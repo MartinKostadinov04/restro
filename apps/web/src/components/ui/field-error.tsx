@@ -1,16 +1,50 @@
-import type * as React from 'react'
+'use client'
 
-/**
- * The error line under a shared date or time field (#450). Its line is always there, empty or not,
- * and the words are drawn on top of it, outside the flow: the field is left by the press on Save
- * (blur comes between mouse-down and mouse-up), so an error that pushed the content down would
- * move Save out from under the finger and the press would land on nothing. Nothing below moves
- * whether the line is empty, one line long, or wraps in a narrow field.
- *
- * The words never take pointer events, so a press that starts on them still reaches the control
- * beneath. A message that has to wrap (a long Bulgarian line on a phone) runs its second line over
- * the gap below the slot without moving anything.
- */
+import * as React from 'react'
+
+// The error line under a shared date or time field (#450). A field is left by the press on Save:
+// the blur comes between mouse-down and mouse-up (touchstart and touchend on a phone). An error
+// that took room then would push Save down, and the press would land on nothing. So the words
+// are drawn in the flow, where they never cover anything and wrap inside the field, but they
+// appear only once no pointer is pressed. The blur itself is not delayed, and the field is marked
+// invalid at once; only the line waits for the finger or button to come up. The press ends one
+// task after the pointer comes up, so the click has been delivered first; a touch keeps
+// TOUCH_RELEASE_MS more, so the browser's own mouse events for it are over too.
+
+/** How long after a finger comes up the error may take its room. */
+const TOUCH_RELEASE_MS = 100
+
+let pressed = false
+let releaseTimer: ReturnType<typeof setTimeout> | undefined
+const listeners = new Set<() => void>()
+
+function setPressed(next: boolean) {
+  if (pressed === next) return
+  pressed = next
+  for (const listener of Array.from(listeners)) listener()
+}
+
+function down() {
+  clearTimeout(releaseTimer)
+  setPressed(true)
+}
+
+function up(event: Event) {
+  clearTimeout(releaseTimer)
+  const touch = event instanceof PointerEvent && event.pointerType === 'touch'
+  releaseTimer = setTimeout(() => setPressed(false), touch ? TOUCH_RELEASE_MS : 0)
+}
+
+// The press is tracked for the whole life of the page, not only while an error waits: the press
+// that matters starts before any error exists. A pointer let go outside the window, or a window
+// that lost focus mid-press, ends it too.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', down, true)
+  window.addEventListener('pointerup', up, true)
+  window.addEventListener('pointercancel', up, true)
+  window.addEventListener('blur', up)
+}
+
 export function FieldError({
   id,
   children,
@@ -19,17 +53,34 @@ export function FieldError({
   /** The message, or nothing while the field is fine. */
   children?: React.ReactNode
 }) {
+  const [visible, setVisible] = React.useState(false)
+  const has = Boolean(children)
+
+  // Runs when the message appears or goes, never for a later press: a line already showing stays.
+  React.useEffect(() => {
+    if (!has) {
+      setVisible(false)
+      return
+    }
+    if (!pressed) {
+      setVisible(true)
+      return
+    }
+    const wake = () => {
+      if (pressed) return
+      listeners.delete(wake)
+      setVisible(true)
+    }
+    listeners.add(wake)
+    return () => {
+      listeners.delete(wake)
+    }
+  }, [has])
+
+  if (!has || !visible) return null
   return (
-    <div className="relative min-h-6" data-testid="field-error-slot">
-      {children ? (
-        <p
-          id={id}
-          role="alert"
-          className="pointer-events-none absolute top-1 left-0 w-max max-w-[min(32rem,calc(100vw-2rem))] min-w-full text-sm text-destructive"
-        >
-          {children}
-        </p>
-      ) : null}
-    </div>
+    <p id={id} role="alert" className="mt-1 text-sm text-destructive">
+      {children}
+    </p>
   )
 }

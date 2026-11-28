@@ -46,20 +46,21 @@ function DateOnly({ initial = '', onValue }: { initial?: string; onValue?: (v: s
 }
 
 /**
- * #450: the error line appears when the field is left, which is between mouse-down and mouse-up on
- * Save, so it must not move what is below it. jsdom has no layout, so this holds the structure that
- * guarantees it (a slot that is there before the error, with the words out of the flow); the press
- * itself is e2e/publish.spec.ts, on the real screen.
+ * #450: a field is left by the press on Save, and an error line that took room then would move Save
+ * between mouse-down and mouse-up. The field is marked invalid at once, but the line waits for the
+ * pointer to come up. Returns the field's two states for the caller to check.
  */
-function expectErrorTakesNoRoom(before: HTMLElement | null) {
-  expect(before, 'the error line has its space before any error').not.toBeNull()
-  const slots = document.querySelectorAll('[data-testid="field-error-slot"]')
-  expect(slots).toHaveLength(1)
-  expect(slots[0]).toBe(before)
-  const alert = screen.getByRole('alert')
-  expect(slots[0]?.contains(alert)).toBe(true)
-  expect(alert.className).toContain('absolute')
-  expect(alert.className).toContain('pointer-events-none')
+async function pressSaveAfterTyping(field: HTMLElement, text: string) {
+  const user = userEvent.setup()
+  await user.type(field, text)
+  const save = screen.getByRole('button', { name: 'Save' })
+  await user.pointer({ keys: '[MouseLeft>]', target: save })
+  const whileDown = {
+    invalid: field.getAttribute('aria-invalid'),
+    alert: screen.queryByRole('alert'),
+  }
+  await user.pointer({ keys: '[/MouseLeft]' })
+  return { whileDown, after: await screen.findByRole('alert') }
 }
 
 describe('TimeField', () => {
@@ -170,13 +171,17 @@ describe('TimeField', () => {
     expect(seen).not.toHaveBeenCalledWith('25:00')
   })
 
-  it('keeps its error line out of the flow, so Save does not move when it shows (#450)', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<Time />)
-    const before = document.querySelector<HTMLElement>('[data-testid="field-error-slot"]')
-    await user.type(screen.getByLabelText('Time'), '99:99')
-    await user.tab()
-    expectErrorTakesNoRoom(before)
+  it('shows its error line only once the press that left the field is over (#450)', async () => {
+    renderWithIntl(
+      <>
+        <Time />
+        <button type="button">Save</button>
+      </>,
+    )
+    const { whileDown, after } = await pressSaveAfterTyping(screen.getByLabelText('Time'), '99:99')
+    expect(whileDown.invalid).toBe('true')
+    expect(whileDown.alert, 'the line moved Save while it was pressed').toBeNull()
+    expect(after.textContent).toMatch(/24-hour/)
   })
 
   it('speaks Bulgarian when the interface does', async () => {
@@ -242,12 +247,19 @@ describe('DateField', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
   })
 
-  it('keeps its error line out of the flow, so Save does not move when it shows (#450)', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<DateOnly />)
-    const before = document.querySelector<HTMLElement>('[data-testid="field-error-slot"]')
-    await user.type(screen.getByLabelText('Night'), '31.02.2026')
-    await user.tab()
-    expectErrorTakesNoRoom(before)
+  it('shows its error line only once the press that left the field is over (#450)', async () => {
+    renderWithIntl(
+      <>
+        <DateOnly />
+        <button type="button">Save</button>
+      </>,
+    )
+    const { whileDown, after } = await pressSaveAfterTyping(
+      screen.getByLabelText('Night'),
+      '31.02.2026',
+    )
+    expect(whileDown.invalid).toBe('true')
+    expect(whileDown.alert, 'the line moved Save while it was pressed').toBeNull()
+    expect(after.textContent).toMatch(/day\.month\.year/)
   })
 })
