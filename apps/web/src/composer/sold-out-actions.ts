@@ -4,7 +4,9 @@
 // `server/sold-out/service.ts`, in the shape of ./tag-actions.ts: it checks who is asking
 // (`requireTenant`: the tenant is the person's organisation, never the request's), that the venue
 // is theirs and that their role may mark items sold out, parses its input with Zod and calls the
-// service, which writes through apply() (rule 1) and queues the job that remakes `live.json`.
+// Studio's mark (`server/sold-out/studio.ts`), which writes the tap's one Log entry through
+// applyService, then the change through apply() (rule 1), and queues the job that remakes
+// `live.json`.
 // Then it revalidates the venue page so the client gets the fresh view in the same round trip.
 // There is no input that means "on sale": `soldOut: false` only removes OUR mark (rule 5).
 import { idSchema } from '@restro/core'
@@ -16,7 +18,7 @@ import { logError } from '@/server/log'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canMarkSoldOut } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { setItemsSoldOut } from '@/server/sold-out/service'
+import { markSoldOutInStudio } from '@/server/sold-out/studio'
 import { onSharedDevice } from '@/server/staff/shared-device'
 import { getVenue } from '@/server/venues'
 
@@ -43,12 +45,13 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
     // The tenant's rows are all the database hides: another venue's item is refused here (RR-72).
     const ours = await itemsOfVenue(getPool(), organization.id, venue.id, itemIds)
     if (itemIds.some((id) => !ours.has(id))) return { ok: false, error: 'not_found' }
-    const result = await setItemsSoldOut(
+    const result = await markSoldOutInStudio(
       {
         pool: getPool(),
         tenantId: organization.id,
         venueId,
-        actor: `user:${user.id}`,
+        userId: user.id,
+        sessionId,
         canMark: canMarkSoldOut(organization.role),
       },
       { enqueue: enqueueJob },

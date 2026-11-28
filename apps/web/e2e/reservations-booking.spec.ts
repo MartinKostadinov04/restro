@@ -264,6 +264,54 @@ test('an edit over somebody else’s change is refused and never saves over thei
   await expect(page.getByTestId('rv-f-guests')).toHaveValue('6')
 })
 
+test('a date error at 390 px in Bulgarian covers nothing, and the first press on Save lands (#450)', async ({
+  browser,
+}) => {
+  const phone = await person(browser, TONIGHT_OWNER_EMAIL, PHONE)
+  try {
+    const { page } = phone
+    // The longest line the field can say: the Bulgarian "not a date" one, which wraps on a phone.
+    await phone.context.addCookies([
+      { name: 'NEXT_LOCALE', value: 'bg', url: new URL(page.url()).origin },
+    ])
+    await openList(page)
+    await page.getByTestId('rv-new').first().click()
+    await expect(form(page)).toBeVisible()
+    const day = page.getByTestId('rv-f-day')
+    await day.fill('31.02.2026')
+    const save = page.getByTestId('rv-f-save')
+    await save.scrollIntoViewIfNeeded()
+    const where = await save.boundingBox()
+    if (where === null) throw new Error('Save is not drawn')
+
+    // The first press: leaving the field must not move Save, and the press lands (a refused Save
+    // gives the focus back to the field that is wrong).
+    await page.mouse.move(where.x + where.width / 2, where.y + where.height / 2)
+    await page.mouse.down()
+    await expect(day).toHaveAttribute('aria-invalid', 'true')
+    expect(await save.boundingBox(), 'the error line moved Save').toEqual(where)
+    await page.mouse.up()
+    await expect(day).toBeFocused()
+
+    // Once the press is over the line takes its room in the flow: whole, and over nothing.
+    const error = page.getByRole('alert').filter({ hasText: 'Въведете дата' })
+    await expect(error).toBeVisible()
+    await expect(error).toContainText('например 10.11.2026.')
+    const errorBox = await error.boundingBox()
+    const nextBox = await page.getByTestId('rv-f-time').boundingBox()
+    if (errorBox === null || nextBox === null)
+      throw new Error('the error or the next field is not drawn')
+    expect(errorBox.y + errorBox.height, 'the error runs into the next field').toBeLessThanOrEqual(
+      nextBox.y,
+    )
+    expect(errorBox.x + errorBox.width, 'the error runs off the screen').toBeLessThanOrEqual(
+      PHONE.width,
+    )
+  } finally {
+    await phone.context.close()
+  }
+})
+
 test('the form holds at 390 px, and leaving it asks before anything typed is lost', async ({
   browser,
 }) => {

@@ -12,8 +12,16 @@
 // makes the entry worth reading: the night’s line then names the bartender, not the tablet, which
 // is what D147’s 01:00 scene asks of it.
 //
-// The entry names our own item id and nothing else: no POS id (rule 3), no free text, and not the
-// item's name either, which the Log has no field for. Taking a mark off is the same command with
+// The same command writes the Studio's line (#516): an owner or admin marking items from the
+// composer or the item sheet comes `via: 'studio'`, so the night's Log says where the mark was
+// made, and the menu change still goes through apply() after it.
+//
+// One tap is one entry, however many items it marks (#516): a bulk mark in the Studio reads as one
+// line naming its items, the way Tonight's one-item tap reads. The entry names our own item ids and
+// nothing else: no POS id (rule 3), no free text, and not the item's name, which the Log resolves
+// when it is read so a renamed item reads by its current name (#514). One item is `itemId`, as
+// Tonight has always written it; several are `items` (their count) and `item1`…`itemN`, because an
+// entry's details are flat facts (`log.ts`). Taking a mark off is the same command with
 // `soldOut: false` and lands as its own entry, so an item marked and put back twice reads as four
 // lines, in order.
 
@@ -35,19 +43,46 @@ const MarkSchema = z.strictObject({
 /** The `sold_out.mark` command, as its schema parses it. */
 export type SoldOutMark = z.output<typeof MarkSchema>
 
-/** Writes one Log entry per item: the night's record of who marked what. */
-async function recordSoldOutMark(stx: ServiceTx, command: SoldOutMark): Promise<ServiceResult> {
-  const itemIds = [...new Set(command.itemIds)].sort()
-  for (const itemId of itemIds) {
-    await stx.log({
-      kind: command.soldOut ? 'sold_out.marked' : 'sold_out.cleared',
-      details: { itemId },
-    })
+/**
+ * The entry's details for the items of one tap: `itemId` for one, else `items` and `item1`…`itemN`
+ * in order. `itemIdsOfLogEntry` reads both back.
+ */
+export function soldOutEntryDetails(itemIds: readonly string[]): Record<string, string | number> {
+  if (itemIds.length === 1) return { itemId: itemIds[0] as string }
+  const details: Record<string, string | number> = { items: itemIds.length }
+  itemIds.forEach((itemId, index) => {
+    details[`item${index + 1}`] = itemId
+  })
+  return details
+}
+
+/** The item ids a sold-out entry (or an item's alert) names, in order; empty when it names none. */
+export function itemIdsOfLogEntry(details: Readonly<Record<string, unknown>>): string[] {
+  const one = details.itemId
+  if (typeof one === 'string') return [one]
+  const count = details.items
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1) return []
+  const ids: string[] = []
+  for (let index = 1; index <= Math.min(count, MAX_SOLD_OUT_ITEMS); index += 1) {
+    const id = details[`item${index}`]
+    if (typeof id === 'string') ids.push(id)
   }
+  return ids
+}
+
+/** Writes the tap's one Log entry: the night's record of who marked what, and where. */
+async function recordSoldOutMark(stx: ServiceTx, command: SoldOutMark): Promise<ServiceResult> {
+  // In the order of the tap (the Studio's selection), each item once: the Log shows the first
+  // names of a bulk mark, so they are the ones the person picked first.
+  const itemIds = [...new Set(command.itemIds)]
+  await stx.log({
+    kind: command.soldOut ? 'sold_out.marked' : 'sold_out.cleared',
+    details: soldOutEntryDetails(itemIds),
+  })
   return accepted(null, { details: { items: itemIds.length, soldOut: command.soldOut } })
 }
 
-/** `sold_out.mark` (D147, #437): the Log entry of a mark made where orders are reviewed. */
+/** `sold_out.mark` (D147, #437, #516): the Log entry of a mark made in Tonight or the Studio. */
 export function soldOutMark() {
   return defineCommand({
     schema: MarkSchema,

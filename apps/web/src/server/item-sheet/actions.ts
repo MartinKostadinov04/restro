@@ -17,7 +17,7 @@ import { enqueueJob } from '../jobs'
 import { logError } from '../log'
 import { canEditMenu, canMarkSoldOut } from '../roles'
 import { requireTenant } from '../session'
-import { setItemsSoldOut } from '../sold-out/service'
+import { markSoldOutInStudio } from '../sold-out/studio'
 import { onSharedDevice } from '../staff/shared-device'
 import {
   keepOverride,
@@ -62,6 +62,8 @@ interface Session {
   readonly scope: SheetScope
   readonly services: SheetServices
   readonly actor: SheetActor
+  /** The session the person signed in with: the sold-out mark's Log entry names it (#516). */
+  readonly sessionId: string
 }
 
 /** Names of the organisation's people by user id, for the history. */
@@ -107,6 +109,7 @@ async function session(
       userNames: (userIds) => userNames(organization.id, userIds),
     },
     actor: { userId: user.id },
+    sessionId,
   }
 }
 
@@ -257,13 +260,14 @@ export async function setItemSoldOutAction(
   const ids = idsOf(target, itemId)
   const flag = z.boolean().safeParse(soldOut)
   if (!ids.success || !flag.success) return BAD_REQUEST
-  return save(ids.data, async ({ scope, services, actor }) => {
-    const outcome = await setItemsSoldOut(
+  return save(ids.data, async ({ scope, services, actor, sessionId }) => {
+    const outcome = await markSoldOutInStudio(
       {
         pool: scope.pool,
         tenantId: scope.tenantId,
         venueId: scope.venueId as VenueId,
-        actor: `user:${actor.userId}`,
+        userId: actor.userId,
+        sessionId,
         canMark: scope.canMarkSoldOut === true,
       },
       { enqueue: enqueueJob },

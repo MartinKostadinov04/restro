@@ -20,6 +20,7 @@ import { nightCsvRows } from './night-csv'
 import {
   clockIn,
   logLineView,
+  menuTextIn,
   nightView,
   REASON_WORD_CODES,
   reasonWordOf,
@@ -209,6 +210,7 @@ const line = (fields: Partial<LogLine> = {}): LogLine => ({
   openBills: null,
   callKinds: [],
   settingKeys: [],
+  items: [],
   ...fields,
 })
 
@@ -252,6 +254,50 @@ describe('a Log line', () => {
       )
       expect(view.alertTitle, kind).toBe('Table 1: an order couldn’t be confirmed')
     }
+  })
+
+  it("names a sold-out line's items in the admin's language, counting the ones gone (#514)", () => {
+    const mojito = { name: { bg_BG: 'Мохито', en_US: 'Mojito' }, defaultLocale: 'bg_BG' }
+    const view = logLineView(
+      line({ kind: 'sold_out.marked', via: 'tonight', items: [mojito, null] }),
+      input,
+    )
+    expect(view.soldOut).toEqual({ names: ['Mojito'], unnamed: 1, studio: false })
+    const bg = logLineView(line({ kind: 'sold_out.cleared', via: 'studio', items: [mojito] }), {
+      ...input,
+      locale: 'bg',
+    })
+    expect(bg.soldOut).toEqual({ names: ['Мохито'], unnamed: 0, studio: true })
+    // Only the sold-out kinds carry it.
+    expect('soldOut' in logLineView(line(), input)).toBe(false)
+  })
+
+  it("names an out-of-stock alert's item by the guest menu's name, and none when it is gone", () => {
+    const named = logLineView(
+      line({
+        kind: 'alert.raised',
+        reason: 'item_out_of_stock',
+        items: [{ name: { bg_BG: 'Мохито', en_US: 'Mojito' }, defaultLocale: 'bg_BG' }],
+      }),
+      input,
+    )
+    expect(named.alertTitle).toBe('Out of stock in Mistral: Mojito. Hidden from the guest menu.')
+    const gone = logLineView(
+      line({ kind: 'alert.done', reason: 'item_out_of_stock', items: [null] }),
+      input,
+    )
+    expect(gone.alertTitle).toBe('Out of stock in Mistral: an item. Hidden from the guest menu.')
+  })
+
+  it('takes a menu text in the reader’s language, else the menu’s default, else the first', () => {
+    const both = { bg_BG: 'Мохито', en_US: 'Mojito' }
+    expect(menuTextIn('bg', { name: both, defaultLocale: 'en_US' })).toBe('Мохито')
+    expect(menuTextIn('en', { name: both, defaultLocale: 'bg_BG' })).toBe('Mojito')
+    const noEnglish = { bg_BG: 'Мохито', de_DE: 'Mojito-DE' }
+    expect(menuTextIn('en', { name: noEnglish, defaultLocale: 'de_DE' })).toBe('Mojito-DE')
+    expect(menuTextIn('en', { name: noEnglish, defaultLocale: null })).toBe('Мохито')
+    expect(menuTextIn('en', null)).toBeNull()
+    expect(menuTextIn('en', { name: {}, defaultLocale: 'bg_BG' })).toBeNull()
   })
 
   it('keeps the answer apart from an ordinary move', () => {

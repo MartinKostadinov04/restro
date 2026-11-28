@@ -155,6 +155,9 @@ describe("the Log's sentences", () => {
         line(kind, { scope: { kind: 'table', name: null }, cause: 'unreachable', guard: 'other' }),
         line(kind, { setting: [...SETTING_WORDS], paymentReason: 'table_freed' }),
         line(kind, { paymentReason: 'release_refused' }),
+        line(kind, { soldOut: { names: ['Mojito'], unnamed: 0, studio: false } }),
+        line(kind, { soldOut: { names: ['A', 'B', 'C', 'D'], unnamed: 1, studio: true } }),
+        line(kind, { soldOut: { names: [], unnamed: 3, studio: false } }),
       ]) {
         logSentence(variant, context('en', used))
         logSentence(variant, context('bg', used))
@@ -438,5 +441,54 @@ describe('the screen round lines (S15, S20)', () => {
     expect(logSentence(line('payment.state', base), charged)).toBe(
       'Payment for Table 7, €95.00: captured',
     )
+  })
+})
+
+// A sold-out line names its items by the guest menu's names (#514) and says when it was the
+// Studio (#516); an item no menu holds any more is counted, never named by an id.
+describe('the sold-out lines', () => {
+  const en = context('en', new Set())
+  const bgSay = context('bg', new Set())
+  const items = (names: string[], unnamed = 0, studio = false) => ({
+    soldOut: { names, unnamed, studio },
+  })
+
+  it('names the item, in both languages', () => {
+    expect(logSentence(line('sold_out.marked', items(['Mojito'])), en)).toBe(
+      'Marked sold out tonight: Mojito',
+    )
+    expect(logSentence(line('sold_out.cleared', items(['Мохито'])), bgSay)).toBe(
+      'Върнато в продажба: Мохито',
+    )
+  })
+
+  it('says a mark was made in the Studio', () => {
+    expect(logSentence(line('sold_out.marked', items(['Mojito', 'Gin'], 0, true)), en)).toBe(
+      'Marked sold out tonight in the Studio: Mojito, Gin',
+    )
+    expect(logSentence(line('sold_out.cleared', items(['Мохито'], 0, true)), bgSay)).toBe(
+      'Върнато в продажба в студиото: Мохито',
+    )
+  })
+
+  it('names three items of a bulk mark and counts the rest with the ones gone', () => {
+    expect(
+      logSentence(line('sold_out.marked', items(['A', 'B', 'C', 'D', 'E'], 1, true)), en),
+    ).toBe('Marked sold out tonight in the Studio: A, B, C and 3 more')
+    expect(logSentence(line('sold_out.marked', items(['Мохито'], 2)), bgSay)).toBe(
+      'Отбелязано като изчерпано тази вечер: Мохито и още 2',
+    )
+  })
+
+  it('still reads, with no id, when the item is no longer on any menu', () => {
+    expect(logSentence(line('sold_out.marked', items([], 1)), en)).toBe('Marked sold out tonight')
+    expect(logSentence(line('sold_out.cleared', items([], 1, true)), en)).toBe(
+      'Put back on sale in the Studio',
+    )
+    expect(logSentence(line('sold_out.marked', items([], 4)), bgSay)).toBe(
+      'Отбелязано като изчерпано тази вечер: 4 артикула',
+    )
+    // A line from before the view carried items reads as it always did.
+    expect(logSentence(line('sold_out.marked'), en)).toBe('Marked sold out tonight')
   })
 })

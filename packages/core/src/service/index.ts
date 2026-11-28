@@ -296,6 +296,7 @@ export {
   ANSWER_REASONS,
   canReadNight,
   type ExportDays,
+  type LogItemName,
   type LogLine,
   type LogPage,
   MAX_EXPORT_DAYS,

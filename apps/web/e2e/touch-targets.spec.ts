@@ -645,3 +645,31 @@ test.describe('Venue › Reservations', () => {
     }
   })
 })
+
+// The Publish bar is on every venue screen, and its buttons share the floor with the rest (S11 of
+// the 11-18 screen round, #488): "Open the guest page" was 37 px tall on a laptop because the bar
+// drew its own wrapping class over the shared one. The boxes are measured as drawn, so a disabled
+// button counts too, and the hit-area probe covers the rest of the bar.
+test('the Publish bar: every button is at least 44 px tall on a laptop too (#488)', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 1180, height: 820 } })
+  const page = await context.newPage()
+  try {
+    expect(
+      await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
+      'the context reports a fine pointer',
+    ).toBe(false)
+    await openComposer(page)
+    const bar = page.getByTestId('publish-bar')
+    await expect(bar).toBeVisible()
+    for (const id of ['guest-link', 'publish-button']) {
+      const box = await bar.getByTestId(id).boundingBox()
+      expect(box, `${id} is drawn`).not.toBeNull()
+      expect(box?.height ?? 0, `${id} height`).toBeGreaterThanOrEqual(FLOOR)
+    }
+    await expectFloor(page, 'the Publish bar', 1, '[data-testid="publish-bar"]')
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+})

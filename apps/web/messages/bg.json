@@ -2663,7 +2663,15 @@
     "sold_mark_t": "Изчерпано тази вечер: {name}",
     "sold_back_t": "Върнато в продажба: {name}",
     "lg_sold_out": "Отбелязано като изчерпано тази вечер",
-    "lg_back_on_sale": "Върнато в продажба"
+    "lg_back_on_sale": "Върнато в продажба",
+    "lg_sold_out_items": "Отбелязано като изчерпано тази вечер: {items}",
+    "lg_sold_out_studio": "Отбелязано като изчерпано тази вечер в студиото",
+    "lg_sold_out_studio_items": "Отбелязано като изчерпано тази вечер в студиото: {items}",
+    "lg_sold_out_cleared_items": "Върнато в продажба: {items}",
+    "lg_sold_out_cleared_studio": "Върнато в продажба в студиото",
+    "lg_sold_out_cleared_studio_items": "Върнато в продажба в студиото: {items}",
+    "lg_sold_out_more": "{names} и още {n}",
+    "lg_sold_out_count": "{n} артикула"
   },
   "reservations": {
     "title": "Резервации",

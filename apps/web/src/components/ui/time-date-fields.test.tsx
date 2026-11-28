@@ -45,6 +45,24 @@ function DateOnly({ initial = '', onValue }: { initial?: string; onValue?: (v: s
   )
 }
 
+/**
+ * #450: a field is left by the press on Save, and an error line that took room then would move Save
+ * between mouse-down and mouse-up. The field is marked invalid at once, but the line waits for the
+ * pointer to come up. Returns the field's two states for the caller to check.
+ */
+async function pressSaveAfterTyping(field: HTMLElement, text: string) {
+  const user = userEvent.setup()
+  await user.type(field, text)
+  const save = screen.getByRole('button', { name: 'Save' })
+  await user.pointer({ keys: '[MouseLeft>]', target: save })
+  const whileDown = {
+    invalid: field.getAttribute('aria-invalid'),
+    alert: screen.queryByRole('alert'),
+  }
+  await user.pointer({ keys: '[/MouseLeft]' })
+  return { whileDown, after: await screen.findByRole('alert') }
+}
+
 describe('TimeField', () => {
   it('hands back HH:mm from "0530" and shows it normalised on leaving', async () => {
     const user = userEvent.setup()
@@ -153,6 +171,19 @@ describe('TimeField', () => {
     expect(seen).not.toHaveBeenCalledWith('25:00')
   })
 
+  it('shows its error line only once the press that left the field is over (#450)', async () => {
+    renderWithIntl(
+      <>
+        <Time />
+        <button type="button">Save</button>
+      </>,
+    )
+    const { whileDown, after } = await pressSaveAfterTyping(screen.getByLabelText('Time'), '99:99')
+    expect(whileDown.invalid).toBe('true')
+    expect(whileDown.alert, 'the line moved Save while it was pressed').toBeNull()
+    expect(after.textContent).toMatch(/24-hour/)
+  })
+
   it('speaks Bulgarian when the interface does', async () => {
     const user = userEvent.setup()
     renderWithIntl(<Time />, { locale: 'bg' })
@@ -214,5 +245,21 @@ describe('DateField', () => {
     await user.type(screen.getByLabelText('Night'), '31.02.2026')
     await user.tab()
     expect(screen.getByRole('alert')).toBeTruthy()
+  })
+
+  it('shows its error line only once the press that left the field is over (#450)', async () => {
+    renderWithIntl(
+      <>
+        <DateOnly />
+        <button type="button">Save</button>
+      </>,
+    )
+    const { whileDown, after } = await pressSaveAfterTyping(
+      screen.getByLabelText('Night'),
+      '31.02.2026',
+    )
+    expect(whileDown.invalid).toBe('true')
+    expect(whileDown.alert, 'the line moved Save while it was pressed').toBeNull()
+    expect(after.textContent).toMatch(/day\.month\.year/)
   })
 })
