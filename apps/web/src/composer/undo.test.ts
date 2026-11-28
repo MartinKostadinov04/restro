@@ -1,5 +1,6 @@
 // What takes a Studio change back (./undo.ts): the inverse of each change, built from the view
 // before it, and the check that the thing still stands as the change left it. Pure.
+import { type NodeId, newId } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import type { ComposerOp } from './reducer'
@@ -18,6 +19,7 @@ import {
   restoredSections,
   sectionMoveStands,
 } from './undo'
+import type { ComposerSection } from './view-model'
 
 describe('hide and show', () => {
   it('counts a hide of ours, never the till’s or another setting’s', () => {
@@ -312,6 +314,55 @@ describe('delete', () => {
     ])
     expect(back.unsortedIds).toEqual([ids.water])
     expect(back.sections[ids.cocktails]?.childIds).toEqual([ids.classics])
+  })
+
+  it('puts a section from the middle of the top level back in the middle', () => {
+    const { view, ids } = makeTestView()
+    const middle = newId('nd')
+    const withMiddle = reduceView(view, {
+      type: 'addSection',
+      section: { ...(view.sections[ids.beer] as ComposerSection), id: middle, sortKey: 'a05' },
+    })
+    expect(withMiddle.rootIds).toEqual([ids.cocktails, middle, ids.beer])
+    const deleted = deletedSectionOf(withMiddle, middle)
+    if (deleted === null) throw new Error('unreachable')
+    const gone = reduceView(withMiddle, { type: 'deleteSection', sectionId: middle })
+    expect(gone.rootIds).toEqual([ids.cocktails, ids.beer])
+    const back = reduceView(gone, {
+      type: 'restoreSection',
+      sections: deleted.sections,
+      placements: deleted.placements,
+    })
+    expect(back.rootIds).toEqual([ids.cocktails, middle, ids.beer])
+    expect(back.sections[middle]?.sortKey).toBe('a05')
+  })
+
+  it('puts a middle sub-section back among its siblings too', () => {
+    const { view, ids } = makeTestView()
+    const extra = [newId('nd'), newId('nd')]
+    let withKids = view
+    for (const [index, id] of extra.entries()) {
+      withKids = reduceView(withKids, {
+        type: 'addSection',
+        section: {
+          ...(view.sections[ids.stirred] as ComposerSection),
+          id,
+          parentId: ids.classics,
+          sortKey: `a${index + 1}`,
+        },
+      })
+    }
+    // Stirred (a0), extra[0] (a1), extra[1] (a2): the middle one goes and comes back.
+    expect(withKids.sections[ids.classics]?.childIds).toEqual([ids.stirred, ...extra])
+    const [middle] = extra as [NodeId, NodeId]
+    const deleted = deletedSectionOf(withKids, middle)
+    if (deleted === null) throw new Error('unreachable')
+    const back = reduceView(reduceView(withKids, { type: 'deleteSection', sectionId: middle }), {
+      type: 'restoreSection',
+      sections: deleted.sections,
+      placements: deleted.placements,
+    })
+    expect(back.sections[ids.classics]?.childIds).toEqual([ids.stirred, ...extra])
   })
 
   it('shows an item again in the lists it was in when the delete is taken back', () => {

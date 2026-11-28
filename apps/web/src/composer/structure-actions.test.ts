@@ -678,6 +678,47 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       expect(await status(ids.drinks)).toBe('archived')
     })
 
+    it('puts a section from the middle of the list back exactly where it was (same parent, same key)', async () => {
+      const [one, two, three] = [newId('nd'), newId('nd'), newId('nd')]
+      await change('manual', [
+        ...section(one, menu, 'Едно'),
+        ...section(two, menu, 'Две'),
+        ...section(three, menu, 'Три'),
+      ])
+      const position = async () =>
+        (
+          await owner.query<{ id: string; parent_id: string; sort_key: string; status: string }>(
+            `select id, parent_id, sort_key, status from restro.nodes
+               where id = any($1) order by sort_key collate "C", id`,
+            [[one, two, three]],
+          )
+        ).rows
+      const before = await position()
+      expect(before.map((row) => row.id)).toEqual([one, two, three])
+
+      expect(await deleteSectionAction({ venueId: hand, menuId: menu, sectionId: two })).toEqual({
+        ok: true,
+      })
+      expect((await position()).find((row) => row.id === two)?.status).toBe('archived')
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sections: [{ id: two, hidden: false }],
+          parentId: null,
+          placements: [],
+        }),
+      ).toEqual({ ok: true })
+
+      // The same order, the same parent, the same sort key: a restore changes the status only.
+      const after = await position()
+      expect(after.map((row) => row.id)).toEqual([one, two, three])
+      expect(after.map((row) => [row.parent_id, row.sort_key])).toEqual(
+        before.map((row) => [row.parent_id, row.sort_key]),
+      )
+      expect(after.find((row) => row.id === two)?.status).toBe('active')
+    })
+
     it('brings a deleted section back with its sub-section, its statuses and its placements', async () => {
       expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
         ok: true,
