@@ -13,7 +13,9 @@ const CODE_ONLY = { code: true, docs: false }
 describe('classifyFile', () => {
   it('runs the code gate for the fixture the unit tests read (#593)', () => {
     // load-compat.test.ts and look.test.ts read it; only the code gate's `unit` job runs them.
-    expect(classifyFile('docs/guides/shell-handoff/barsy-demo-snapshot.json')).toEqual(CODE_AND_DOCS)
+    expect(classifyFile('docs/guides/shell-handoff/barsy-demo-snapshot.json')).toEqual(
+      CODE_AND_DOCS,
+    )
   })
 
   it('runs both gates for any non-Markdown file under docs/', () => {
