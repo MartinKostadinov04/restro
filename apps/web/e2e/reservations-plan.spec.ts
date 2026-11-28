@@ -67,6 +67,42 @@ let venueId = ''
 let owner: { context: BrowserContext; page: Page }
 let nights: { day: string; before: string }
 
+test('the wheel scrolls the page over the plan, the box fits the window, and zoom asks no server', async () => {
+  const { page } = owner
+  await openPlan(page)
+
+  // The box is never taller than the window (#561).
+  const box = await plan(page).boundingBox()
+  const innerHeight = await page.evaluate(() => window.innerHeight)
+  expect(box?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(innerHeight)
+
+  // A plain wheel over the plan moves the page, not the plan; Ctrl + wheel zooms it.
+  const before = await roomTransform(page)
+  const at = await plan(page).boundingBox()
+  await page.mouse.move((at?.x ?? 0) + (at?.width ?? 0) / 2, (at?.y ?? 0) + (at?.height ?? 0) / 2)
+  const scrolled = await page.evaluate(() => window.scrollY)
+  await page.mouse.wheel(0, 300)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrolled)
+  expect(await roomTransform(page)).toBe(before)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -300)
+  await page.keyboard.up('Control')
+  await expect.poll(() => roomTransform(page)).not.toBe(before)
+  await page.getByTestId('rv-zoom-fit').click()
+
+  // Zoom is view state: right after the live read has just run, a burst of zoom taps sends none.
+  await page.waitForRequest((request) => request.method() === 'POST')
+  const posts: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST') posts.push(request.url())
+  })
+  for (let tap = 0; tap < 7; tap += 1) {
+    await page.getByTestId('rv-zoom-in').click()
+    await page.getByTestId('rv-zoom-out').click()
+  }
+  expect(posts).toEqual([])
+})
+
 /** Enters the plan afresh, as a hostess coming back to the screen does. */
 async function openPlan(page: Page) {
   await page.goto(`/venues/${venueId}/reservations?view=plan`)
@@ -123,7 +159,7 @@ test('the plan is one tap from the list, and its legend names all five states', 
   // The legend is on the screen, not behind anything, and every state is a word beside a symbol.
   const legend = page.getByTestId('rv-legend').getByRole('listitem')
   // A table open for phones is not a state of its own: only a party sitting makes a spot busy (#419).
-  await expect(legend).toHaveText(['Free', 'Held', 'Sitting', 'Late', 'Blocked'])
+  await expect(legend).toHaveText(['No reservation', 'Held', 'Sitting', 'Late', 'Blocked'])
   for (const state of ['free', 'held', 'sitting', 'late', 'blocked']) {
     await expect(page.getByTestId('rv-legend').locator(`[data-state="${state}"] svg`)).toHaveCount(
       1,
