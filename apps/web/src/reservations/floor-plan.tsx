@@ -11,7 +11,7 @@
 // the spot's own sheet, never a drag. The plan is where the two taps of a seating are spent: the
 // spot, then the one button on its sheet.
 //
-// Moving and zooming is `plan-zoom.ts`: pinch, wheel and drag, the −, + and "fit" buttons (which
+// Moving and zooming is `plan-zoom.ts`: pinch, Ctrl + wheel and drag (a plain wheel scrolls the page), the −, + and "fit" buttons (which
 // is the alternative WCAG 2.2 AA asks of every dragging gesture, 2.5.7), and the keyboard on the
 // plan itself (2.1.1). Tab walks the spots, because every spot is a button.
 //
@@ -52,6 +52,13 @@ import { useRootFontScale } from './use-root-font-scale'
 const NIGHTS_AHEAD = 60
 /** How far back the plan of a night can be read (D141, 9.21: a month). */
 const NIGHTS_BACK = 31
+
+/**
+ * The plan's box: as tall as the window leaves after the controls above it, never taller than the
+ * window itself, so the whole box can be on screen at once (#561). `dvh`, so a phone's moving
+ * address bar does not push its bottom out of sight.
+ */
+const PLAN_BOX_HEIGHT = 'h-[min(60dvh,calc(100dvh-8rem))] min-h-80'
 
 /** The nights the night button may open: a month back, and the nights still to come. */
 function plannedNights(today: string): string[] {
@@ -162,6 +169,8 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
   const { view, frameWidth, zoomIn, zoomOut, fit, onKeyDown, dragged } = usePlanView(frameEl, {
     opening,
     room: plan.extent,
+    // The wheel scrolls the page; zoom is the buttons, a pinch or Ctrl + wheel (#561).
+    wheelScrollsPage: true,
   })
   const { run, busy, pinSheet } = useReservationRun({ device: frame.device })
 
@@ -355,7 +364,9 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
 
   const body = (() => {
     if (reading || (plan.spots.length === 0 && loading)) {
-      return <Skeleton className="h-[60vh] min-h-80 w-full rounded-lg" data-testid="rv-plan-wait" />
+      return (
+        <Skeleton className={`${PLAN_BOX_HEIGHT} w-full rounded-lg`} data-testid="rv-plan-wait" />
+      )
     }
     if (failed && plan.spots.length === 0) return <FailedBlock text={t('p_fail')} />
     if (plan.tooOld) return null
@@ -404,7 +415,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
         </div>
         <div
           ref={setFrameEl}
-          className="relative h-[60vh] min-h-80 touch-none overflow-hidden rounded-lg border bg-muted/40 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
+          className={`relative ${PLAN_BOX_HEIGHT} touch-none overflow-hidden rounded-lg border bg-muted/40 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring`}
           data-testid="rv-plan"
         >
           <div
