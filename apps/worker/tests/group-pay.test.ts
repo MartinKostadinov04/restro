@@ -806,7 +806,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     }
     // A fourth on table 4 waits, from its own phone too.
     expect(await payStart('4', [four[3] as Line])).toMatchObject({
-      result: { status: 'rejected', code: 'rate_limited' },
+      result: { status: 'rejected', code: 'table_busy' },
     })
     // Table 1 has one payment of its own: another of its lines still pays.
     const one = await linesOf('1')
