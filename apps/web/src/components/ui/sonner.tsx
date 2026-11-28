@@ -21,7 +21,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme}
       className="toaster group"
-      toastOptions={{ duration: 8000 }}
+      // One duration for every toast (operational-screens.md, Undo). The Undo (and any other action)
+      // button meets the 44 px touch floor on a phone (D123); Sonner's own is 24 px, so it is made
+      // important to win over its stylesheet.
+      toastOptions={{
+        duration: 8000,
+        classNames: { actionButton: 'phone:h-11! phone:min-w-11! phone:px-4!' },
+      }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

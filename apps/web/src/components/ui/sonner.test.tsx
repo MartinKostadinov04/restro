@@ -58,6 +58,15 @@ describe('the toaster', () => {
     expect(closeDialog).not.toHaveBeenCalled()
   })
 
+  it('gives an action button (Undo) the 44 px touch floor on a phone (D123)', async () => {
+    renderWithIntl(<Toaster />)
+    toast('Saved', { action: { label: 'Undo', onClick: vi.fn() } })
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    // Sonner's own button is 24 px tall; these win over its stylesheet on a phone.
+    expect(undo.className).toContain('phone:h-11!')
+    expect(undo.className).toContain('phone:min-w-11!')
+  })
+
   it('a click elsewhere outside the sheet still closes it', async () => {
     const close = vi.fn()
     renderWithIntl(

@@ -489,7 +489,16 @@ describe('"Rename" puts the cursor in the name field (S7)', () => {
   /** A composer whose `startRename` really shows the field, as the screen does. */
   function Harness({ base }: { base: TestState }) {
     const [renaming, setRenaming] = useState<RenameTarget | null>(null)
-    const state: ComposerState = { ...base, renaming, startRename: setRenaming }
+    const state: ComposerState = {
+      ...base,
+      renaming,
+      startRename: setRenaming,
+      // Saving a name ends the edit, as the screen's own does.
+      renameSection: (id, title) => {
+        base.renameSection(id, title)
+        setRenaming(null)
+      },
+    }
     return (
       <WithComposer state={state}>
         <DragDropContext onDragEnd={() => {}}>
@@ -511,6 +520,23 @@ describe('"Rename" puts the cursor in the name field (S7)', () => {
     // Select-all and typing go to the field: Enter saves.
     await userEvent.keyboard('Beers{Enter}')
     expect(base.renameSection).toHaveBeenCalledWith(base.ids.cocktails, 'Beers')
+    // The field closes: the focus goes to the pencil of the same header, not to the page's body.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('section-rename-start')),
+    )
+  })
+
+  it('Escape closes the field and puts the focus back on the pencil too (WCAG 2.4.3)', async () => {
+    const base = venue('hand')
+    renderWithIntl(<Harness base={base} />, { locale: 'en' })
+    await userEvent.click(screen.getByTestId('section-rename-start'))
+    const input = await screen.findByTestId('section-rename-field-input')
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('section-rename-start')),
+    )
+    expect(base.renameSection).not.toHaveBeenCalled()
   })
 
   it('an item made by hand: the same, in its row', async () => {
@@ -521,5 +547,12 @@ describe('"Rename" puts the cursor in the name field (S7)', () => {
     await userEvent.click(await screen.findByTestId('item-rename'))
     const input = await screen.findByTestId('item-rename-field-input')
     await waitFor(() => expect(document.activeElement).toBe(input))
+    // Escape: back to the pencil of the same row.
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(rowOf(base.ids.lager)).getByTestId('item-rename-start'),
+      ),
+    )
   })
 })
