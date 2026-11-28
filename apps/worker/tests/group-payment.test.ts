@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 
 import {
   DEFAULT_ORDERING_SETTINGS,
+  DEFAULT_PAY_FIRST_SETTINGS,
   hashTableCode,
   type IntegrationId,
   newId,
@@ -36,6 +37,7 @@ import {
   type GuestLimit,
   GuestLimiter,
   type GuestLimitName,
+  type GuestStateInput,
   guestAct,
   guestShare,
   guestState,
@@ -505,6 +507,14 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     if (!answer.ok) throw new Error(`no share: ${JSON.stringify(answer)}`)
     return answer.answer
   }
+  /** What a phone of the table is answered by the state, the table's share with it (#596). */
+  async function stateOf(
+    input: { since?: number; handle?: string; queuePayment?: GuestStateInput['queuePayment'] } = {},
+  ) {
+    const answer = await guestState(pool, { code, view: 'menu', limiter: LOOSE, ...input })
+    if (!answer.ok) throw new Error(`no state: ${JSON.stringify(answer)}`)
+    return answer.answer
+  }
   /** Everything was let go: every hold released at the provider, the bill as it was. */
   async function nothingCharged(id: string, reason: string, before: readonly string[]) {
     expect(await stored(id)).toMatchObject({ state: 'released', reason, settled: true })
@@ -850,6 +860,142 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     )
     expect(alerts).toHaveLength(1)
     expect(alerts[0]?.details).toMatchObject({ amountMinor: 6_000, holdId: first.holdId })
+  })
+
+  it('carries the share in the state answer, whole and unchanged (#596)', async () => {
+    // Earlier tests' shares ended long ago.
+    await query(
+      `update restro.payments set settled_at = now() - interval '11 minutes' where venue_id = $1`,
+      [demo.venueId],
+    )
+    // No share: neither answer says anything of one, and the menu polls slowly.
+    const before = await stateOf()
+    expect(before.next).toBe(10_000)
+    expect(before).not.toHaveProperty('share')
+    expect(await stateOf({ since: before.version })).not.toHaveProperty('share')
+
+    const id = await shared()
+    const { handle } = await holding(id, 4_000)
+    const own = await seen()
+    if (own === null) throw new Error('no share')
+    const { next: _, ...share } = own
+    const whole = await stateOf()
+    expect(whole).toMatchObject({ unchanged: false, next: 2_000 })
+    expect(whole.share).toEqual(share)
+    const unchanged = await stateOf({ since: whole.version })
+    expect(unchanged).toMatchObject({ unchanged: true, next: 2_000 })
+    expect(unchanged.share).toEqual(share)
+
+    // The phone with the part's handle sees its part; an unknown or misshapen handle names none.
+    for (const asked of [{}, { since: whole.version }]) {
+      expect((await stateOf({ ...asked, handle })).share?.mine).toMatchObject({
+        state: 'held',
+        amountMinor: 4_000,
+      })
+      for (const other of ['aaaaaaaaaaaaaaaaaaaaaA', 'short']) {
+        expect((await stateOf({ ...asked, handle: other })).share?.mine).toBeNull()
+      }
+    }
+
+    // An ended share is still shown, at the screen's own pace.
+    await overdue(id)
+    await drive(id)
+    const ended = await stateOf()
+    expect(ended).toMatchObject({ next: 10_000, share: { state: 'released' } })
+  })
+
+  it("gives no part for a handle of another table's share, as for an unknown one (#596)", async () => {
+    const { handle } = await holding(await shared(), 4_000)
+    const own = { tableId, code }
+    const [two] = await query<{ id: `tb_${string}` }>(
+      `select id from restro.tables where venue_id = $1 and number = '2'`,
+      [demo.venueId],
+    )
+    if (two === undefined) throw new Error('no table 2')
+    tableId = two.id
+    code = `code${randomUUID().replaceAll('-', '')}`
+    try {
+      await query('update restro.tables set qr_token = $2, qr_code_hash = $3 where id = $1', [
+        tableId,
+        code,
+        await hashTableCode(code),
+      ])
+      await query(
+        `update restro.sittings set ended_at = now(), end_reason = 'staff_closed'
+         where table_id = $1 and ended_at is null`,
+        [tableId],
+      )
+      await query(
+        `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, 'one', 'staff', 'system', 'test')`,
+        [newId('st'), tenantId, demo.venueId, tableId, new Date().toISOString().slice(0, 10)],
+      )
+      sim.host.engine.waiter.addRound('30002', [{ article: '2005', quantity: '2' }])
+      await read()
+      const other = await shared()
+      const answer = await stateOf({ handle })
+      expect(answer.share).toMatchObject({ id: other, mine: null })
+      expect((await stateOf({ since: answer.version, handle })).share?.mine).toBeNull()
+      expect(await guestShare(pool, { code, handle, limiter: LOOSE })).toEqual({
+        ok: false,
+        code: 'unknown_payment',
+      })
+    } finally {
+      tableId = own.tableId
+      code = own.code
+    }
+  })
+
+  it('reads no share where paying or sharing is off, in either answer (#596)', async () => {
+    const id = await shared()
+    // A part asked for and not yet made: a read of the share queues the worker's step again.
+    expect(await askHold(id, 4_000)).toMatchObject({ result: { status: 'accepted' } })
+    const { version } = await stateOf()
+    const queued: string[] = []
+    const queuePayment = async (_: unknown, job: string) => {
+      queued.push(job)
+    }
+    const both = () =>
+      Promise.all([stateOf({ queuePayment }), stateOf({ since: version, queuePayment })])
+
+    // Paused counts as on: a share may still be running.
+    await query('update restro.payment_accounts set paying_paused_at = now() where venue_id = $1', [
+      demo.venueId,
+    ])
+    for (const answer of await both()) expect(answer.share).toMatchObject({ id })
+    expect(queued).toEqual(['prepare', 'prepare'])
+    queued.length = 0
+
+    // The account no longer takes cards: paying is off.
+    const cards = (on: boolean) =>
+      query(
+        `update restro.payment_accounts set checks = jsonb_set(checks, '{cardPayments}', $2::jsonb)
+         where venue_id = $1`,
+        [demo.venueId, JSON.stringify(on)],
+      )
+    await cards(false)
+    try {
+      const [whole, unchanged] = await both()
+      expect(unchanged).toMatchObject({ unchanged: true })
+      expect(whole).not.toHaveProperty('share')
+      expect(unchanged).not.toHaveProperty('share')
+    } finally {
+      await cards(true)
+    }
+
+    // Guests here now pay before they order: sharing is off.
+    await query(
+      `update restro.venues set settings = jsonb_set(settings, '{payFirst}', $2::jsonb) where id = $1`,
+      [demo.venueId, JSON.stringify({ ...DEFAULT_PAY_FIRST_SETTINGS, itemMode: 'pay_first' })],
+    )
+    try {
+      for (const answer of await both()) expect(answer).not.toHaveProperty('share')
+    } finally {
+      await query(`update restro.venues set settings = settings - 'payFirst' where id = $1`, [
+        demo.venueId,
+      ])
+    }
+    expect(queued).toEqual([])
   })
 
   it('is not offered where the POS closes a bill with one card payment only', async () => {

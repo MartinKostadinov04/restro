@@ -39,8 +39,9 @@
 // Sharing the bill by amount (#543, D160 §3): `share.start` and `share.hold` take the same limits and
 // Turnstile as a Pay. The share belongs to the table, not to a phone: its start's handle is made and
 // dropped. Each hold gets its own handle, which `share.withdraw` and `share.returned` name.
-// `guestShare` answers every phone of the table (and of its linked group) with the share; the
-// form's values go only to the phone holding that hold's handle.
+// The state answer carries the share to every phone of the table and of its linked group, where
+// sharing and paying are on (#596); `guestShare` answers the same for the pages loaded before that.
+// The form's values go only to the phone holding that hold's handle.
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
@@ -52,6 +53,7 @@ import {
   paymentLines,
   paymentSteps,
   payments,
+  type ReadTx,
   sentOrders,
   sittings,
   tableOrders,
@@ -74,6 +76,7 @@ import {
 } from '../location-check'
 import { shareRestMinor, sumSignedMinor } from '../money'
 import { type OrderingSettings, readOrderingSettings } from '../ordering-settings'
+import { readPayFirstSettings } from '../pay-first-settings'
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
 import { FAST_POLL_MS } from '../poll-cadence'
 import { hashTableCode } from '../qr'
@@ -99,16 +102,19 @@ import {
   sealLocationPass,
 } from './location-pass'
 import { isFinalPaymentState, type PAY_REFUSALS } from './pay'
-import type { PayFirstState, PayingState } from './pay-first'
+import { type PayFirstState, type PayingState, payingStateOf } from './pay-first'
+import { loadPayingConnection } from './payment-connection'
 import { paymentNumberOf } from './payment-number'
 import {
   type GroupRead,
   readTableState,
+  sharingOffered,
   type TableStateRead,
   type TableStateUnchanged,
 } from './read'
 import type { Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
+import { readTableCapabilities } from './table-capabilities'
 
 /** The screens a phone polls from (design §6): the menu polls slower than the order and the bill. */
 export const GUEST_VIEWS = ['menu', 'order', 'bill'] as const
@@ -175,6 +181,8 @@ export interface GuestTableState {
   readonly table: { readonly label: string }
   /** The open sitting's id while the phone is let see it, else null (#569). */
   readonly sitting?: string | null
+  /** The table's share of the bill (#596); absent where it has none. */
+  readonly share?: GuestTableShare
   /**
    * `notesAndOptions`: notes and options reach the POS's ticket (#78); else the template draws no
    * note field, and items that must have options are ordered from the waiter.
@@ -379,6 +387,8 @@ export interface GuestUnchanged {
   readonly night: GuestNight['state']
   /** Likewise for the linked group (#319): another member table's change leaves this version. */
   readonly groupKey: number
+  /** The table's share as it stands now (#596): its parts move under an unchanged version. */
+  readonly share?: GuestTableShare
 }
 
 /** A command's answer as a phone gets it. */
@@ -846,6 +856,10 @@ export interface GuestStateInput {
   readonly jobId?: string
   /** The limits' counts; this process's own unless a test passes another. */
   readonly limiter?: GuestLimiter
+  /** The phone's hold handle from `X-Restro-Payment`, when it holds one: never logged or stored. */
+  readonly handle?: string
+  /** Queues the worker's next step when the share waits on it (recovery after a lost job). */
+  readonly queuePayment?: QueuePayment
   /** Queues a fresh reading of the table's bill (the web's job queue); errors are the caller's. */
   readonly queueReading?: (target: {
     readonly tenantId: string
@@ -927,26 +941,61 @@ export async function guestState(
         ),
     )
   }
+  // The table's share travels in the state (#596), so a phone polls one address. A whole read says
+  // itself where sharing and paying stand (paused counts: a share may be on, D72); an unchanged one
+  // does not, so the share's read asks. A misshapen handle names no part, as an unknown one.
+  const share =
+    !state.unchanged && (!state.sharing || state.paying.state === 'off')
+      ? null
+      : await readShare(pool, target, {
+          handleHash:
+            input.handle !== undefined && HANDLE_PATTERN.test(input.handle)
+              ? hashPaymentHandle(input.handle)
+              : null,
+          queuePayment: input.queuePayment,
+          checkOffered: state.unchanged,
+        })
   if (state.unchanged) {
     return {
       ok: true,
-      answer: {
-        unchanged: true,
-        version: state.version,
-        next: cadence(input.view, false),
-        location: location.state,
-        night: nightOf(guard, now).state,
-        groupKey: state.group?.key ?? 0,
-      },
+      answer: withShare(
+        {
+          unchanged: true,
+          version: state.version,
+          next: cadence(input.view, false),
+          location: location.state,
+          night: nightOf(guard, now).state,
+          groupKey: state.group?.key ?? 0,
+        },
+        share,
+      ),
     }
   }
   return {
     ok: true,
-    answer: walked(
-      projectGuestState(state, input.view, location, nightOf(guard, now), guard.timezone),
-      state,
+    answer: withShare(
+      walked(
+        projectGuestState(state, input.view, location, nightOf(guard, now), guard.timezone),
+        state,
+      ),
+      share,
     ),
   }
+}
+
+/**
+ * The answer with the table's share, where it has one: left out otherwise, never null. A share not
+ * yet final keeps the phone on the fast poll, on any screen; an `unconfirmed` one is not final to a
+ * phone, as a manager's answer still moves it (D127 3.5).
+ */
+function withShare<T extends GuestTableState | GuestUnchanged>(
+  answer: T,
+  share: GuestTableShare | null,
+): T {
+  if (share === null) return answer
+  const ended = isFinalPaymentState(share.state) && share.state !== 'unconfirmed'
+  const next = ended ? answer.next : GUEST_POLL_MS.fast
+  return { ...answer, next, share }
 }
 
 function guestContext(
@@ -2174,7 +2223,7 @@ export async function guestPayment(
 const SHARE_SHOWN_AFTER_MS = 10 * 60_000
 
 /** What every phone of the table, and of its linked group, sees of a share of the bill. */
-export interface GuestShareView {
+export interface GuestTableShare {
   readonly id: string
   /** The short number the guests show the waiter (`paymentNumberOf`). */
   readonly number: string
@@ -2218,6 +2267,10 @@ export interface GuestShareView {
   } | null
   /** The venue's time zone (IANA). */
   readonly timeZone: string
+}
+
+/** The share as `guestShare` answers it, with its own poll's pace. */
+export interface GuestShareView extends GuestTableShare {
   readonly next: number
 }
 
@@ -2233,10 +2286,8 @@ export interface GuestShareInput {
 }
 
 /**
- * Reads the table's share of the bill for any of its phones (#543): the latest group payment
- * covering the table (#542: any table of its linked group), still open or ended in the last ten
- * minutes. Every phone sees what is held and what is left; the phone holding a hold's handle sees
- * its own hold and card form. Nothing here is a local success (D72): each figure is the engine's.
+ * `guestShare`'s answer, for the pages loaded before the state carried the share (#596): the same
+ * share under the same per-code limit, and `unknown_payment` for a handle that names no part of it.
  */
 export async function guestShare(
   pool: DbPool,
@@ -2254,6 +2305,50 @@ export async function guestShare(
     return { ok: false, code: 'unknown_payment' }
   }
   const handleHash = input.handle === undefined ? null : hashPaymentHandle(input.handle)
+  const share = await readShare(pool, target, {
+    handleHash,
+    queuePayment: input.queuePayment,
+    checkOffered: false,
+  })
+  // A phone with a hold's handle whose share or part is not this table's.
+  if (handleHash !== null && (share === null || share.mine === null)) {
+    return { ok: false, code: 'unknown_payment' }
+  }
+  return { ok: true, answer: share === null ? null : { ...share, next: PAYMENT_POLL_MS } }
+}
+
+/** Whether sharing and paying are both on at the table now: what a whole state read would say. */
+async function sharingStands(tx: ReadTx, target: CodeTarget): Promise<boolean> {
+  const capabilities = await readTableCapabilities(tx, target.tableId)
+  const [venue] = await tx
+    .select({ settings: venues.settings })
+    .from(venues)
+    .where(eq(venues.id, target.venueId))
+  if (!sharingOffered(capabilities, readPayFirstSettings(venue?.settings ?? {}).itemMode)) {
+    return false
+  }
+  return payingStateOf(await loadPayingConnection(tx, target.venueId), false) !== 'off'
+}
+
+/**
+ * Reads the table's share of the bill for any of its phones (#543): the latest group payment
+ * covering the table (#542: any table of its linked group), still open or ended in the last ten
+ * minutes. Every phone sees what is held and what is left; the phone holding a hold's handle sees
+ * its own hold and card form. A handle counts only among the holds of that payment, so one from
+ * another table or venue is as unknown. Nothing here is a local success (D72): each figure is the
+ * engine's.
+ */
+async function readShare(
+  pool: DbPool,
+  target: CodeTarget,
+  input: {
+    readonly handleHash: string | null
+    readonly queuePayment: QueuePayment | undefined
+    /** True where the caller has not seen that sharing and paying are on here. */
+    readonly checkOffered: boolean
+  },
+): Promise<GuestTableShare | null> {
+  const { handleHash } = input
   const now = new Date()
 
   const found = await withTenant(pool, target.tenantId, async (tx) => {
@@ -2283,6 +2378,8 @@ export async function guestShare(
       .orderBy(desc(payments.createdAt))
       .limit(1)
     if (payment === undefined) return null
+    // Asked only once there is a share to show: most polls find none.
+    if (input.checkOffered && !(await sharingStands(tx, target))) return null
     const holds = await tx
       .select()
       .from(paymentHolds)
@@ -2308,15 +2405,11 @@ export async function guestShare(
       .where(eq(venues.id, target.venueId))
     return { payment, holds, lines, bills: reading?.bills, venue }
   })
-  if (found === null) {
-    // A phone with a hold's handle whose share is gone from the table: not this table's.
-    return handleHash === null ? { ok: true, answer: null } : { ok: false, code: 'unknown_payment' }
-  }
+  if (found === null) return null
   const { payment, holds, lines } = found
   const sharedMinor = payment.sharedMinor ?? 0
   const mine =
     handleHash === null ? null : (holds.find((hold) => hold.handleHash === handleHash) ?? null)
-  if (handleHash !== null && mine === null) return { ok: false, code: 'unknown_payment' }
 
   // The worker's next step, queued again where a job was lost: a hold to ask for or let go is the
   // prepare step's; a deadline passed is the check's.
@@ -2346,7 +2439,7 @@ export async function guestShare(
   for (const [key, value] of Object.entries(mine?.formValues ?? {})) {
     if (typeof value === 'string') values[key] = value
   }
-  const answer: GuestShareView = {
+  const answer: GuestTableShare = {
     id: payment.id,
     number: paymentNumberOf(payment.id),
     state: payment.state,
@@ -2387,7 +2480,6 @@ export async function guestShare(
                 : null,
           },
     timeZone: found.venue?.timezone ?? 'Europe/Sofia',
-    next: PAYMENT_POLL_MS,
   }
   // Every backend value of the bill, the share and its holds, the provider's references and the
   // form's values among them: none may appear outside the phone's own form (rule 3).
@@ -2401,7 +2493,7 @@ export async function guestShare(
     backend,
   )
   if (paths.length > 0) throw new ForbiddenValueError(paths)
-  return { ok: true, answer }
+  return answer
 }
 
 // ---------------------------------------------------------------------------------------------
