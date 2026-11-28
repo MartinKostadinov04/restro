@@ -46,6 +46,7 @@ import { planOpening, roomStyle, usePlanView } from './plan-zoom'
 import { type ComingParty, SpotSheet } from './spot-sheet'
 import { RV_SPOT_STATES } from './spot-states'
 import { useReservationRun } from './use-reservation-run'
+import { useRootFontScale } from './use-root-font-scale'
 
 /** How many nights ahead the night button lists: bookings are taken for them. */
 const NIGHTS_AHEAD = 60
@@ -157,6 +158,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
       ),
     [plan.day, plan.extent, plan.planId, plan.spots],
   )
+  const fontScale = useRootFontScale()
   const { view, frameWidth, zoomIn, zoomOut, fit, onKeyDown, dragged } = usePlanView(frameEl, {
     opening,
     room: plan.extent,
@@ -425,6 +427,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
                   line={spotLine(one)}
                   stateWord={stateWord(one.state)}
                   selected={one.id === openSpot}
+                  fontScale={fontScale}
                   drawn={
                     frameWidth > 0
                       ? drawnSize(one.place, plan.extent, frameWidth * view.scale)

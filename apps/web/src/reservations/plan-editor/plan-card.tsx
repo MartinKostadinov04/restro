@@ -386,7 +386,10 @@ export function PlanCard({ view, runner }: { view: ReservationsView; runner: Run
         </p>
       ) : null}
 
+      {/* One canvas per plan: another plan in the picker opens on its own whole view, not on the
+          last plan's zoom (#494). */}
       <PlanCanvas
+        key={plan.id}
         spots={canvasSpots}
         room={room}
         selected={selected}

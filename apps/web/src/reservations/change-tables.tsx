@@ -146,6 +146,8 @@ export function ChangeTablesSheet({
     (id: string) => plan?.spots.find((spot) => spot.id === id)?.name ?? '',
     [plan],
   )
+  // The chosen spots the plan can name: the count the line's plural follows.
+  const chosenNames = chosen.map(spotName).filter(Boolean)
 
   /** A tap on the plan: on or off, a swap offered, or a block refused by its name. */
   const tap = useCallback(
@@ -426,14 +428,11 @@ export function ChangeTablesSheet({
             />
           )}
           {/* «Избрано място: 3», «Избрани места: 9, 10»: the spots by name, and the word in the number
-              of the spots chosen, so «3» never reads as a count (S5, #496). */}
+              of the spots named, so «3» never reads as a count (S5, #496). */}
           <p data-testid="rv-ct-chosen" className="[overflow-wrap:anywhere]">
-            {chosen.length === 0
+            {chosenNames.length === 0
               ? t('ct_chosen_none')
-              : t('ct_chosen', {
-                  n: chosen.length,
-                  spots: chosen.map(spotName).filter(Boolean).join(', '),
-                })}
+              : t('ct_chosen', { n: chosenNames.length, spots: chosenNames.join(', ') })}
           </p>
           {swap === null ? null : (
             <div className="flex flex-wrap items-center gap-2" data-testid="rv-ct-swap">

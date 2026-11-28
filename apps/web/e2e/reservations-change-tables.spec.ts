@@ -265,8 +265,8 @@ test('the sheet reads whole at 390 px, with the plan’s own zoom and nothing pu
     // one tap away.
     await expect(sheet.getByTestId('rv-pick-list')).toBeVisible()
     await expect(sheet.getByTestId('rv-pick-plan')).toHaveCount(0)
-    // One spot or several, in the word's own number (#496).
-    await expect(sheet.getByTestId('rv-ct-chosen')).toContainText(/Chosen spots?: /)
+    // One spot, in the word's own number (#496): since the swap Иванова holds Сепаре 1 alone.
+    await expect(sheet.getByTestId('rv-ct-chosen')).toHaveText('Chosen spot: Сепаре 1')
     await sheet.getByTestId('rv-ct-plan').click()
 
     const frame = sheet.getByTestId('rv-pick-plan')

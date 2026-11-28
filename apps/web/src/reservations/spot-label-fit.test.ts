@@ -2,7 +2,7 @@
 // «1…» on a 38 px tile read as spot 1.
 import { describe, expect, it } from 'vitest'
 
-import { nameWidthPx, spotLabelFit } from './spot-label-fit'
+import { nameWidthPx, rootFontScale, spotLabelFit } from './spot-label-fit'
 
 describe('a spot’s name on its tile', () => {
   it('drops the kind’s symbol before it cuts the name, at the walk’s 38 px', () => {
@@ -44,5 +44,55 @@ describe('a spot’s name on its tile', () => {
     expect(nameWidthPx('Ш')).toBeGreaterThan(nameWidthPx('1'))
     expect(nameWidthPx('1')).toBeGreaterThan(nameWidthPx('.'))
     expect(nameWidthPx('101')).toBeGreaterThan(nameWidthPx('10'))
+  })
+
+  it('counts an emoji or a CJK character as about 1.2 em, and a joiner as nothing', () => {
+    expect(nameWidthPx('🍸', 10)).toBeCloseTo(13)
+    expect(nameWidthPx('卡', 10)).toBeCloseTo(13)
+    expect(nameWidthPx('🍸', 10)).toBeGreaterThan(nameWidthPx('Ш', 10))
+    // A variation selector adds no width to the emoji before it.
+    expect(nameWidthPx('❤️', 10)).toBeCloseTo(nameWidthPx('❤', 10))
+    // Three cocktails on a 48 px tile: 3 × 14.4 + 1 = 44.2 px, more than the 36 px inside.
+    expect(spotLabelFit('🍸🍸🍸', { width: 48, height: 40 })).toBe('none')
+  })
+
+  it('measures the name at the browser’s text size', () => {
+    // At the default size «15» fits a 38 px tile; at 150 % text it is 18 px type and does not.
+    expect(spotLabelFit('15', { width: 38, height: 38 }, 1)).toBe('bare')
+    expect(spotLabelFit('15', { width: 38, height: 38 }, 1.5)).toBe('none')
+    // A 24 px tile holds a line of 12 px type but not of 24 px type (200 % text).
+    expect(spotLabelFit('9', { width: 200, height: 24 }, 1)).toBe('symbol')
+    expect(spotLabelFit('9', { width: 200, height: 24 }, 2)).toBe('none')
+    // A broken reading falls back to the default size.
+    expect(spotLabelFit('15', { width: 38, height: 38 }, Number.NaN)).toBe('bare')
+    expect(spotLabelFit('15', { width: 38, height: 38 }, 0)).toBe('bare')
+  })
+
+  it('never shows a name its tile cannot hold whole at a larger text size', () => {
+    for (const scale of [1.25, 1.5, 2]) {
+      for (const name of ['9', '15', 'Сепаре 12', 'VIP 🍾']) {
+        for (let width = 10; width <= 300; width += 3) {
+          const fit = spotLabelFit(name, { width, height: 80 }, scale)
+          const room = width - 4 - 8 * scale
+          const text = nameWidthPx(name, 12 * scale)
+          if (fit === 'bare') expect(text).toBeLessThanOrEqual(room)
+          if (fit === 'symbol') expect(text + 18 * scale).toBeLessThanOrEqual(room)
+        }
+      }
+    }
+  })
+})
+
+describe('the browser’s text size', () => {
+  it('reads the root font size over 16 px', () => {
+    expect(rootFontScale('16px')).toBe(1)
+    expect(rootFontScale('20px')).toBe(1.25)
+    expect(rootFontScale('32px')).toBe(2)
+  })
+
+  it('falls back to the default when the reading is unusable', () => {
+    expect(rootFontScale('')).toBe(1)
+    expect(rootFontScale('medium')).toBe(1)
+    expect(rootFontScale('0px')).toBe(1)
   })
 })

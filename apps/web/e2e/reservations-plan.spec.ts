@@ -361,6 +361,10 @@ test('at 390 px the plan opens at the zoom where its median spot is a 44 px targ
     expect(sizes).toHaveLength(8)
     const sorted = [...sizes].sort((a, b) => a - b)
     expect(sorted[Math.floor(sorted.length / 2)]).toBeGreaterThanOrEqual(44)
+    // The fixture's median spot is 80 units of a 640-unit room, about 44.5 px at the whole plan in
+    // this frame, so the plan opens whole (no zoom past 1 to check); its two 40-unit stools stay
+    // under 44 px, which is what opening on the smallest spot would have zoomed in for.
+    expect(sorted[0]).toBeLessThan(44)
     // The keys' hint is for a keyboard: a phone has none to press (S7).
     await expect(phone.page.getByText(/arrows move the plan/i)).toBeHidden()
     // «Show the whole plan» is one tap back to the room at a glance.

@@ -2702,7 +2702,7 @@
     "sh_no_spots": "Още няма",
     "sh_until": "Запазени до",
     "sh_arrived": "Пристигнаха",
-    "sh_ended": "{status, select, finished {Тръгнаха си} cancelled {Отменена} declined {Отказана} other {Затворена}}",
+    "sh_ended": "{status, select, finished {Тръгнаха си} no_show {Не дойдоха} not_seated {Не бяха настанени} cancelled {Отменена} declined {Отказана} other {Затворена}}",
     "sh_note": "Бележка",
     "sh_asked": "Желана зона",
     "asked_for": "Желана зона: {area}",

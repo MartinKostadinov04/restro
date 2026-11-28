@@ -2702,7 +2702,7 @@
     "sh_no_spots": "None yet",
     "sh_until": "Held until",
     "sh_arrived": "Arrived",
-    "sh_ended": "{status, select, finished {Left} cancelled {Cancelled} declined {Declined} other {Closed}}",
+    "sh_ended": "{status, select, finished {Left} no_show {No-show} not_seated {Not seated} cancelled {Cancelled} declined {Declined} other {Closed}}",
     "sh_note": "Note",
     "sh_asked": "Asked for",
     "asked_for": "Asked for: {area}",

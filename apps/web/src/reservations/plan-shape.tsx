@@ -149,11 +149,14 @@ export function SpotTile({
   onOpen,
   label,
   drawn = null,
+  fontScale = 1,
 }: {
   spot: RvSpotView
   box: PlanBox
   /** Its size on screen in pixels; unknown (null) before the frame is measured. */
   drawn?: { readonly width: number; readonly height: number } | null
+  /** The browser's text size over the default (`useRootFontScale`), which the name is measured at. */
+  fontScale?: number
   symbol: SpotSymbol
   kindLabel: string
   /** The state line as the words module writes it ("Blocked · repair"). */
@@ -165,7 +168,7 @@ export function SpotTile({
   label: string
 }) {
   const corner = cornerClassOf(spot.place.shape)
-  const fit = spotLabelFit(spot.name, drawn)
+  const fit = spotLabelFit(spot.name, drawn, fontScale)
   const named = fit !== 'none'
   const lined =
     drawn === null || (drawn.width >= LINE_FROM.width && drawn.height >= LINE_FROM.height)

@@ -114,8 +114,9 @@ export interface FrameSize {
  * The view that shows the whole of `bounds` (a box inside `room`) as large as the frame holds it on
  * both sides, centred in the frame: the plan's "whole plan" (#494). The night plan fits its room;
  * the editor, whose room starts at the grid's origin, fits its spots, so the empty grid before the
- * first spot never takes a third of the frame. Where nothing can be measured, the room is drawn at
- * the frame's width.
+ * first spot never takes a third of the frame. Never past `PLAN_ZOOM_MAX`: a plan of one small spot
+ * is drawn as large as the plan goes, so the next + or pinch never jumps out. Where nothing can be
+ * measured, the room is drawn at the frame's width.
  */
 export function fitView(bounds: GridBox, room: GridBox, frame: FrameSize): PlanView {
   if (
@@ -127,10 +128,12 @@ export function fitView(bounds: GridBox, room: GridBox, frame: FrameSize): PlanV
   ) {
     return FIT
   }
-  // Pixels per grid unit: whichever side of the frame runs out first.
-  const unit = Math.min(frame.width / bounds.width, frame.height / bounds.height)
+  // Pixels per grid unit: whichever side of the frame runs out first, up to the largest zoom.
+  const fits = Math.min(frame.width / bounds.width, frame.height / bounds.height)
+  const scale = Math.min((fits * room.width) / frame.width, PLAN_ZOOM_MAX)
+  const unit = (scale * frame.width) / room.width
   return {
-    scale: (unit * room.width) / frame.width,
+    scale,
     x: (frame.width - bounds.width * unit) / 2 - (bounds.x - room.x) * unit,
     y: (frame.height - bounds.height * unit) / 2 - (bounds.y - room.y) * unit,
   }
@@ -187,7 +190,8 @@ export function planOpening(
 /**
  * The view a plan opens at on a touch screen: the zoom where its median spot is a 44 px target,
  * with the first spot in the middle of the frame. The room is kept against the frame's edges, so
- * a first spot in a corner opens with the room's start there, never with empty space beside it.
+ * a first spot in a corner opens with the room's start there, never with empty space beside it;
+ * on a side where the whole room fits (a wide, low room's height), the room is centred instead.
  * Where the median spot is that large on the whole plan already, it opens on the whole plan.
  */
 export function openingView(opening: PlanOpening, frame: FrameSize): PlanView {
@@ -204,7 +208,7 @@ export function openingView(opening: PlanOpening, frame: FrameSize): PlanView {
   const unit = (frame.width * scale) / room.width
   const drawn = { width: room.width * unit, height: room.height * unit }
   const centre = (at: number, start: number, side: number, span: number) =>
-    clamp(side / 2 - (at - start) * unit, Math.min(0, side - span), 0)
+    span <= side ? (side - span) / 2 : clamp(side / 2 - (at - start) * unit, side - span, 0)
   return {
     scale,
     x: centre(opening.first.x, room.x, frame.width, drawn.width),

@@ -86,6 +86,20 @@ describe('the whole plan', () => {
     expect(wholeView({}, { width: 400, height: 400 })).toEqual({ scale: 1, x: 0, y: 0 })
   })
 
+  it('never fits past the largest zoom, so one small spot does not open the plan on itself', () => {
+    // One 20-unit stool in the 1,000-unit room would fill a 400 px frame at 50×.
+    const frame = { width: 400, height: 400 }
+    const view = fitView(spot(490, 390, 20, 20), ROOM, frame)
+    expect(view.scale).toBe(PLAN_ZOOM_MAX)
+    // Still centred on it, and a zoom in from there stays at the largest zoom.
+    const drawn = drawnBox(view, spot(490, 390, 20, 20), ROOM, frame.width)
+    expect(drawn.left + drawn.width / 2).toBeCloseTo(frame.width / 2)
+    expect(drawn.top + drawn.height / 2).toBeCloseTo(frame.height / 2)
+    expect(zoomAbout(view, 1.25, { x: 200, y: 200 }, leastScale(view.scale)).scale).toBe(
+      PLAN_ZOOM_MAX,
+    )
+  })
+
   it('fits the room unless a screen names its own bounds', () => {
     const frame = { width: 400, height: 300 }
     expect(wholeView({ room: club }, frame)).toEqual(fitView(club, club, frame))
@@ -177,6 +191,16 @@ describe('where a plan opens', () => {
     const opening = planOpening('k', [spot(0, 0, 40, 40)], ROOM)
     if (opening === null) throw new Error('no opening')
     expect(openingView(opening, { width: 358, height: 500 })).toMatchObject({ x: 0, y: 0 })
+  })
+
+  it('centres the room on a side it is drawn shorter than the frame', () => {
+    // A 4,000 × 400 room opened at the largest zoom on a 358 × 500 frame is 358 px tall.
+    const room = { x: 0, y: 0, width: 4000, height: 400 }
+    const opening = planOpening('k', [spot(2000, 0, 20, 20)], room)
+    if (opening === null) throw new Error('no opening')
+    const view = openingView(opening, { width: 358, height: 500 })
+    expect(view.scale).toBe(PLAN_ZOOM_MAX)
+    expect(view.y).toBeCloseTo((500 - 358) / 2)
   })
 
   it('opens on the whole plan where its median spot is already a 44 px target there', () => {
