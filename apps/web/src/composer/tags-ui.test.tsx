@@ -350,6 +350,35 @@ describe('the Tags panel', () => {
     expect(within(screen.getByTestId('tag-archived-list')).getByText('Old')).toBeTruthy()
   })
 
+  it('moves a tag down one place from its "…" menu, the first having no Up (WCAG 2.5.7)', async () => {
+    const state = panel()
+    const [first] = screen.getAllByTestId('tag-row')
+    await userEvent.click(within(first as HTMLElement).getByTestId('tag-menu'))
+    expect(screen.queryByTestId('tag-move-up')).toBeNull()
+    await userEvent.click(await screen.findByTestId('tag-move-down'))
+    // Signature goes after Spicy: before Local.
+    expect(state.moveTag).toHaveBeenCalledWith(state.ids.signature, state.ids.local)
+  })
+
+  it('moves a tag up one place, the last having no Down', async () => {
+    const state = panel()
+    const last = screen.getAllByTestId('tag-row')[2]
+    await userEvent.click(within(last as HTMLElement).getByTestId('tag-menu'))
+    expect(screen.queryByTestId('tag-move-down')).toBeNull()
+    await userEvent.click(await screen.findByTestId('tag-move-up'))
+    expect(state.moveTag).toHaveBeenCalledWith(state.ids.local, state.ids.spicy)
+  })
+
+  it('offers no "…" menu when there is only one tag to order', () => {
+    const state = makeTestState()
+    state.view = {
+      ...state.view,
+      tagIds: [state.ids.signature],
+    }
+    panel(state)
+    expect(screen.queryByTestId('tag-menu')).toBeNull()
+  })
+
   it('creates a tag with a name in each language and a colour', async () => {
     const state = panel()
     await userEvent.click(screen.getByTestId('tag-new'))

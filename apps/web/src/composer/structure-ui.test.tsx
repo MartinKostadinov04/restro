@@ -2,18 +2,20 @@
 // The Studio's Structure on a screen (brief S6; D88, D89, D90, D92, D129): the subtabs, the menu
 // switcher, a section's layout toggle, which structure actions
 // a venue made by hand and a venue with a till offer, the "Overrides to review" badge, renaming in
-// place and the "Delete?" dialog. The server actions and the navigation are the only fakes.
+// place, Move up and Move down, and where the focus goes after "Rename". Delete asks nothing: its
+// toast takes it back (composer-undo.test.tsx). The server actions and the navigation are the only
+// fakes.
 import { DragDropContext } from '@hello-pangea/dnd'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
 
-import type { ComposerState } from './composer-context'
+import type { ComposerState, RenameTarget } from './composer-context'
 import { ComposerSubtabs } from './composer-subtabs'
-import { DeleteDialog } from './delete-dialog'
 import { ItemPane } from './item-pane'
 import { MenuBar } from './menu-bar'
 import { SectionTree } from './section-tree'
@@ -207,11 +209,12 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     expect(within(rowOf(state.ids.lager)).getByTestId('item-rename-start')).toBeTruthy()
   })
 
-  it('a venue made by hand: the item’s delete asks first', async () => {
+  it('a venue made by hand: the item’s delete is one tap, with no question first', async () => {
     const state = venue('hand')
     await itemMenu(state, state.ids.lager)
     await userEvent.click(await screen.findByTestId('item-delete'))
     expect(state.deleteItem).toHaveBeenCalledWith(state.ids.lager)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('a venue with a till: a till section is renamed and hidden, never deleted', async () => {
@@ -380,26 +383,143 @@ describe('"Overrides to review" (V12)', () => {
   })
 })
 
-describe('the "Delete?" dialog', () => {
-  it('names what goes and where its items go, and deletes only when confirmed', async () => {
-    const onConfirm = vi.fn()
-    const onOpenChange = vi.fn()
-    renderWithIntl(
-      <DeleteDialog
-        target={{ kind: 'section', name: 'Cocktails' }}
-        onConfirm={onConfirm}
-        onOpenChange={onOpenChange}
-      />,
-      { locale: 'en' },
+describe('Move up and Move down in the "…" menu (WCAG 2.5.7)', () => {
+  /** Opens the menu of an item in the open pane. */
+  async function openItemMenu(state: TestState, itemId: string) {
+    inComposer(state, <ItemPane />)
+    await userEvent.click(within(rowOf(itemId)).getByTestId('item-menu'))
+    await screen.findByRole('menuitem', { name: /^Open/ })
+  }
+
+  it('an item in a list may go up or down, one place; the first has no Up, the last no Down', async () => {
+    const state = venue('till')
+    state.selection = state.ids.beer
+    await openItemMenu(state, state.ids.lager)
+    expect(screen.queryByTestId('item-move-up')).toBeNull()
+    await userEvent.click(screen.getByTestId('item-move-down'))
+    expect(state.moveItemDown).toHaveBeenCalledWith(state.ids.lager, state.ids.beer)
+  })
+
+  it('the last item has Up and no Down', async () => {
+    const state = venue('till')
+    state.selection = state.ids.beer
+    await openItemMenu(state, state.ids.stout)
+    expect(screen.queryByTestId('item-move-down')).toBeNull()
+    await userEvent.click(screen.getByTestId('item-move-up'))
+    expect(state.moveItemUp).toHaveBeenCalledWith(state.ids.stout, state.ids.beer)
+  })
+
+  it('a list of one has neither', async () => {
+    const state = venue('till')
+    state.selection = state.ids.classics
+    await openItemMenu(state, state.ids.daiquiri)
+    expect(screen.queryByTestId('item-move-up')).toBeNull()
+    expect(screen.queryByTestId('item-move-down')).toBeNull()
+  })
+
+  it('Unsorted is in name order: no Up or Down there', async () => {
+    const state = venue('till')
+    state.selection = 'unsorted'
+    await openItemMenu(state, state.ids.water)
+    expect(screen.queryByTestId('item-move-up')).toBeNull()
+    expect(screen.queryByTestId('item-move-down')).toBeNull()
+  })
+
+  it('a list filtered by tag has none either, as it cannot be dragged', async () => {
+    const state = venue('till')
+    state.selection = state.ids.beer
+    state.tagFilter = new Set([state.ids.signature])
+    for (const id of [state.ids.lager, state.ids.stout]) {
+      const item = state.view.items[id]
+      if (!item) throw new Error('the test view has Lager and Stout')
+      ;(state.view.items as Record<string, typeof item>)[id] = {
+        ...item,
+        tags: [state.ids.signature],
+      }
+    }
+    await openItemMenu(state, state.ids.stout)
+    expect(screen.queryByTestId('item-move-up')).toBeNull()
+  })
+
+  it('a member sees neither: reading the menu changes nothing (RR-70)', async () => {
+    const state = venue('till', { canEdit: false, canMarkSoldOut: false })
+    state.selection = state.ids.beer
+    await openItemMenu(state, state.ids.stout)
+    expect(screen.queryByTestId('item-move-up')).toBeNull()
+    expect(screen.queryByTestId('item-move-down')).toBeNull()
+  })
+
+  async function openSectionMenu(state: TestState, sectionId: string) {
+    inComposer(state, <SectionTree />)
+    const row = screen
+      .getAllByTestId('section-node')
+      .find((node) => node.getAttribute('data-section-id') === sectionId)
+    await userEvent.click(
+      within(row as HTMLElement).getAllByTestId('section-menu')[0] as HTMLElement,
     )
-    const dialog = screen.getByTestId('delete-dialog')
-    expect(within(dialog).getByText('Delete Cocktails?')).toBeTruthy()
-    expect(dialog.textContent).toContain('Their items move to Unsorted')
-    // The way out says what stays (S17).
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep the section' }))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-    expect(onConfirm).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByTestId('delete-confirm'))
-    expect(onConfirm).toHaveBeenCalledTimes(1)
+    await screen.findByTestId('section-rename')
+  }
+
+  it('the first section has Down and no Up', async () => {
+    const state = venue('till')
+    await openSectionMenu(state, state.ids.cocktails)
+    expect(screen.queryByTestId('section-move-up')).toBeNull()
+    await userEvent.click(screen.getByTestId('section-move-down'))
+    expect(state.moveSectionDown).toHaveBeenCalledWith(state.ids.cocktails)
+  })
+
+  it('the last section has Up and no Down', async () => {
+    const state = venue('till')
+    await openSectionMenu(state, state.ids.beer)
+    expect(screen.queryByTestId('section-move-down')).toBeNull()
+    await userEvent.click(screen.getByTestId('section-move-up'))
+    expect(state.moveSectionUp).toHaveBeenCalledWith(state.ids.beer)
+  })
+
+  it('a section alone under its parent has neither', async () => {
+    const state = venue('till')
+    state.expanded = new Set([state.ids.cocktails, state.ids.classics])
+    await openSectionMenu(state, state.ids.classics)
+    expect(screen.queryByTestId('section-move-up')).toBeNull()
+    expect(screen.queryByTestId('section-move-down')).toBeNull()
+  })
+})
+
+describe('"Rename" puts the cursor in the name field (S7)', () => {
+  /** A composer whose `startRename` really shows the field, as the screen does. */
+  function Harness({ base }: { base: TestState }) {
+    const [renaming, setRenaming] = useState<RenameTarget | null>(null)
+    const state: ComposerState = { ...base, renaming, startRename: setRenaming }
+    return (
+      <WithComposer state={state}>
+        <DragDropContext onDragEnd={() => {}}>
+          <SectionTree />
+          <ItemPane />
+        </DragDropContext>
+      </WithComposer>
+    )
+  }
+
+  it('a section: after "…" › Rename the focus is in the title field, not back on the "…" button', async () => {
+    const base = venue('hand')
+    renderWithIntl(<Harness base={base} />, { locale: 'en' })
+    const trigger = within(screen.getByTestId('item-pane')).getAllByTestId('section-menu')[0]
+    await userEvent.click(trigger as HTMLElement)
+    await userEvent.click(await screen.findByTestId('section-rename'))
+    const input = await screen.findByTestId('section-rename-field-input')
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    // Select-all and typing go to the field: Enter saves.
+    await userEvent.keyboard('Beers{Enter}')
+    expect(base.renameSection).toHaveBeenCalledWith(base.ids.cocktails, 'Beers')
+  })
+
+  it('an item made by hand: the same, in its row', async () => {
+    const base = venue('hand')
+    base.selection = base.ids.beer
+    renderWithIntl(<Harness base={base} />, { locale: 'en' })
+    await userEvent.click(within(rowOf(base.ids.lager)).getByTestId('item-menu'))
+    await userEvent.click(await screen.findByTestId('item-rename'))
+    const input = await screen.findByTestId('item-rename-field-input')
+    await waitFor(() => expect(document.activeElement).toBe(input))
   })
 })

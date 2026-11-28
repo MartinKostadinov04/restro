@@ -62,6 +62,8 @@ import {
   placeItemAction,
   renameItemAction,
   renameSectionAction,
+  restoreItemAction,
+  restoreSectionAction,
   setItemHiddenAction,
   setSectionHiddenAction,
   setSectionLayoutAction,
@@ -73,7 +75,6 @@ import {
   type Selection,
   type TagDraft,
 } from './composer-context'
-import { DeleteDialog } from './delete-dialog'
 import {
   DROP_TARGET_ATTR,
   parseDraggable,
@@ -110,6 +111,21 @@ import {
 } from './tag-actions'
 import { TagsPanel } from './tags-panel'
 import { childIdsOf, flattenSections } from './tree'
+import {
+  deletedItemOf,
+  deletedSectionOf,
+  type ItemMove,
+  inverseItemMove,
+  inverseSectionMove,
+  itemHiddenIs,
+  itemMoveKind,
+  itemMoveStands,
+  nextActiveTag,
+  restoredSections,
+  type SectionMove,
+  sectionMoveStands,
+  type UndoPlan,
+} from './undo'
 import type {
   ComposerIssue,
   ComposerItem,
@@ -201,9 +217,8 @@ export function Composer({
   const [ticked, setTicked] = useState<ReadonlySet<NodeId>>(new Set())
   const [filterIds, setFilterIds] = useState<ReadonlySet<TagId>>(new Set())
   const [tagsOpen, setTagsOpen] = useState(false)
-  // The name being edited in place, and what waits for "Delete?" to be confirmed.
+  // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
-  const [deleting, setDeleting] = useState<RenameTarget | null>(null)
   // A rename writes the language the composer shows; one the venue does not use is its main one.
   const renameLocale = enabledLocales.includes(locale) ? locale : defaultLocale
   // Only items and tags that still exist and are active count.
@@ -216,15 +231,24 @@ export function Composer({
     [filterIds, view.tags],
   )
 
+  // The view as it is now, for an Undo pressed some seconds after the change it takes back.
+  const latestView = useRef(view)
+  latestView.current = view
+
   /**
    * Applies a change on screen now and writes it in the background; a refusal rolls it back.
    * Resolves true when the write was saved (callers that must wait for it, such as a new tag the
-   * item sheet is about to use, await it).
+   * item sheet is about to use, await it). A change that can be taken back says so in a toast with
+   * Undo (`undo`).
    */
-  function mutate(op: ComposerOp, write: () => Promise<ActionResult>): Promise<boolean> {
+  function mutate(
+    op: ComposerOp | null,
+    write: () => Promise<ActionResult>,
+    undo?: UndoPlan<ActionResult>,
+  ): Promise<boolean> {
     return new Promise((resolve) => {
       startTransition(async () => {
-        applyOptimistic(op)
+        if (op !== null) applyOptimistic(op)
         let result: ActionResult
         try {
           result = await write()
@@ -233,8 +257,34 @@ export function Composer({
         }
         if (!result.ok) toast.error(t(`errors.${result.error}`, { source: view.tillLabel }))
         else if (result.warning === 'live_not_queued') toast.warning(t('soldOut.liveLater'))
+        if (result.ok && undo !== undefined) offerUndo(undo)
         resolve(result.ok)
       })
+    })
+  }
+
+  /**
+   * The toast that says what happened and takes it back with one tap (operational-screens.md,
+   * Undo): the inverse is written through the same server actions, so it is one more change set.
+   * It is only sent while the thing still stands as the change left it; otherwise the Undo says so
+   * and writes nothing, never over a newer change.
+   */
+  function offerUndo(undo: UndoPlan<ActionResult>) {
+    toast.success(undo.text, {
+      id: undo.id,
+      action: {
+        label: owner('st_undo'),
+        onClick: () => {
+          if (!undo.stillCurrent(latestView.current)) {
+            toast.error(t('errors.stale'), {
+              duration: Number.POSITIVE_INFINITY,
+              closeButton: true,
+            })
+            return
+          }
+          void mutate(undo.op, undo.write)
+        },
+      },
     })
   }
 
@@ -272,9 +322,36 @@ export function Composer({
     index?: number,
   ) {
     const keys = toSectionId === null ? [] : itemKeys(toSectionId, itemId, index)
-    mutate({ type: 'placeItem', itemId, fromSectionId, toSectionId, keys }, () =>
-      placeItemAction({ venueId, menuId, itemId, fromSectionId, toSectionId, keys }),
+    const move: ItemMove = { itemId, fromSectionId, toSectionId, keys }
+    const inverse = inverseItemMove(view, move)
+    mutate(
+      { type: 'placeItem', itemId, fromSectionId, toSectionId, keys },
+      () => placeItemAction({ venueId, menuId, itemId, fromSectionId, toSectionId, keys }),
+      inverse === null
+        ? undefined
+        : {
+            id: `move:${itemId}`,
+            text:
+              itemMoveKind(move) === 'reordered'
+                ? t('undo.reordered')
+                : toSectionId === null
+                  ? t('undo.movedUnsorted')
+                  : t('undo.movedTo', {
+                      section: sectionTitle(view, toSectionId, t('untitledSection')),
+                    }),
+            stillCurrent: (now) => itemMoveStands(now, move),
+            op: { type: 'placeItem', ...inverse },
+            write: () => placeItemAction({ venueId, menuId, ...inverse }),
+          },
     )
+  }
+
+  /** One step up or down in the list the item is in (the "…" menu's Move up and Move down). */
+  function stepItem(itemId: NodeId, sectionId: NodeId, step: -1 | 1) {
+    const list = view.placements[sectionId] ?? []
+    const at = list.findIndex((placement) => placement.itemId === itemId)
+    if (at < 0 || at + step < 0 || at + step >= list.length) return
+    placeItem(itemId, sectionId, sectionId, at + step)
   }
 
   function moveSection(sectionId: NodeId, parentId: NodeId | null, index?: number) {
@@ -285,8 +362,27 @@ export function Composer({
       index === undefined
         ? [{ id: sectionId, key: keyAtEnd(others) }]
         : planKeys(others, sectionId, index)
-    mutate({ type: 'moveSection', sectionId, parentId, keys }, () =>
-      moveSectionAction({ venueId, menuId, sectionId, parentId, keys }),
+    const move: SectionMove = { sectionId, parentId, keys }
+    const inverse = inverseSectionMove(view, move)
+    const reordered = view.sections[sectionId]?.parentId === parentId
+    mutate(
+      { type: 'moveSection', sectionId, parentId, keys },
+      () => moveSectionAction({ venueId, menuId, sectionId, parentId, keys }),
+      inverse === null
+        ? undefined
+        : {
+            id: `move:${sectionId}`,
+            text: reordered
+              ? t('undo.reordered')
+              : parentId === null
+                ? t('undo.movedTop')
+                : t('undo.movedTo', {
+                    section: sectionTitle(view, parentId, t('untitledSection')),
+                  }),
+            stillCurrent: (now) => sectionMoveStands(now, move),
+            op: { type: 'moveSection', ...inverse },
+            write: () => moveSectionAction({ venueId, menuId, ...inverse }),
+          },
     )
     if (parentId !== null) {
       setCollapsed((current) => {
@@ -295,6 +391,15 @@ export function Composer({
         return next
       })
     }
+  }
+
+  /** One step up or down among the sections of the same parent. */
+  function stepSection(sectionId: NodeId, step: -1 | 1) {
+    const parentId = view.sections[sectionId]?.parentId ?? null
+    const siblings = childIdsOf(view, parentId)
+    const at = siblings.indexOf(sectionId)
+    if (at < 0 || at + step < 0 || at + step >= siblings.length) return
+    moveSection(sectionId, parentId, at + step)
   }
 
   function createSection(parentId: NodeId | null, title: LocalizedText) {
@@ -408,16 +513,32 @@ export function Composer({
       // The till's hide (and any other layer's) is not ours to undo (rule 5).
       if (!item || item.hiddenBy === 'till' || item.hiddenBy === 'other') return
       const hidden = item.hiddenBy === null
-      mutate({ type: 'setItemHidden', itemId, hidden }, () =>
-        setItemHiddenAction({ venueId, menuId, itemId, hidden }),
+      mutate(
+        { type: 'setItemHidden', itemId, hidden },
+        () => setItemHiddenAction({ venueId, menuId, itemId, hidden }),
+        {
+          id: `hide:${itemId}`,
+          text: t(hidden ? 'undo.hidden' : 'undo.shown'),
+          stillCurrent: (now) => itemHiddenIs(now, itemId, hidden),
+          op: { type: 'setItemHidden', itemId, hidden: !hidden },
+          write: () => setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden }),
+        },
       )
     },
     toggleSectionHidden: (sectionId) => {
       const section = view.sections[sectionId]
       if (!section) return
       const hidden = !section.hidden
-      mutate({ type: 'setSectionHidden', sectionId, hidden }, () =>
-        setSectionHiddenAction({ venueId, menuId, sectionId, hidden }),
+      mutate(
+        { type: 'setSectionHidden', sectionId, hidden },
+        () => setSectionHiddenAction({ venueId, menuId, sectionId, hidden }),
+        {
+          id: `hide:${sectionId}`,
+          text: t(hidden ? 'undo.hidden' : 'undo.shown'),
+          stillCurrent: (now) => now.sections[sectionId]?.hidden === hidden,
+          op: { type: 'setSectionHidden', sectionId, hidden: !hidden },
+          write: () => setSectionHiddenAction({ venueId, menuId, sectionId, hidden: !hidden }),
+        },
       )
     },
     setSectionLayout: (sectionId, layout: SectionLayout) => {
@@ -430,22 +551,95 @@ export function Composer({
     startRename: setRenaming,
     renameSection: (sectionId, title) => {
       setRenaming(null)
-      mutate({ type: 'renameSection', sectionId, title, locale: renameLocale }, () =>
-        renameSectionAction({ venueId, menuId, sectionId, title: { [renameLocale]: title } }),
+      // Undo writes the name it had (there is nothing to go back to when it had none).
+      const before = view.sections[sectionId]?.title ?? ''
+      mutate(
+        { type: 'renameSection', sectionId, title, locale: renameLocale },
+        () => renameSectionAction({ venueId, menuId, sectionId, title: { [renameLocale]: title } }),
+        before === ''
+          ? undefined
+          : {
+              id: `rename:${sectionId}`,
+              text: t('undo.renamed', { name: title }),
+              stillCurrent: (now) => now.sections[sectionId]?.title === title,
+              op: { type: 'renameSection', sectionId, title: before, locale: renameLocale },
+              write: () =>
+                renameSectionAction({
+                  venueId,
+                  menuId,
+                  sectionId,
+                  title: { [renameLocale]: before },
+                }),
+            },
       )
     },
     renameItem: (itemId, name) => {
       setRenaming(null)
-      mutate({ type: 'renameItem', itemId, name, locale: renameLocale }, () =>
-        renameItemAction({ venueId, menuId, itemId, name: { [renameLocale]: name } }),
+      const before = view.items[itemId]?.name ?? ''
+      mutate(
+        { type: 'renameItem', itemId, name, locale: renameLocale },
+        () => renameItemAction({ venueId, menuId, itemId, name: { [renameLocale]: name } }),
+        before === ''
+          ? undefined
+          : {
+              id: `rename:${itemId}`,
+              text: t('undo.renamed', { name }),
+              stillCurrent: (now) => now.items[itemId]?.name === name,
+              op: { type: 'renameItem', itemId, name: before, locale: renameLocale },
+              write: () =>
+                renameItemAction({ venueId, menuId, itemId, name: { [renameLocale]: before } }),
+            },
       )
     },
+    // Delete asks nothing: the toast takes it back (D107), through the restore actions.
     deleteSection: (sectionId) => {
-      if (view.sections[sectionId]) setDeleting({ kind: 'section', id: sectionId })
+      const deleted = deletedSectionOf(view, sectionId)
+      if (deleted === null) return
+      mutate(
+        { type: 'deleteSection', sectionId },
+        () => deleteSectionAction({ venueId, menuId, sectionId }),
+        {
+          id: `delete:${sectionId}`,
+          text: t('undo.deletedSection'),
+          stillCurrent: (now) => now.sections[sectionId] === undefined,
+          op: {
+            type: 'restoreSection',
+            sections: deleted.sections,
+            placements: deleted.placements,
+          },
+          write: () =>
+            restoreSectionAction({
+              venueId,
+              menuId,
+              sections: restoredSections(deleted),
+              parentId: deleted.parentId,
+              placements: deleted.placements,
+            }),
+        },
+      )
     },
     deleteItem: (itemId) => {
-      if (view.items[itemId]) setDeleting({ kind: 'item', id: itemId })
+      const deleted = deletedItemOf(view, itemId)
+      if (deleted === null) return
+      if (openItemId === itemId) clearOpenItem()
+      mutate({ type: 'deleteItem', itemId }, () => deleteItemAction({ venueId, menuId, itemId }), {
+        id: `delete:${itemId}`,
+        text: t('undo.deletedItem'),
+        stillCurrent: (now) => now.items[itemId] === undefined,
+        op: { type: 'restoreItem', item: deleted.item, placements: deleted.placements },
+        write: () =>
+          restoreItemAction({
+            venueId,
+            menuId,
+            itemId,
+            hidden: deleted.item.hiddenBy === 'status',
+          }),
+      })
     },
+    moveItemUp: (itemId, sectionId) => stepItem(itemId, sectionId, -1),
+    moveItemDown: (itemId, sectionId) => stepItem(itemId, sectionId, 1),
+    moveSectionUp: (sectionId) => stepSection(sectionId, -1),
+    moveSectionDown: (sectionId) => stepSection(sectionId, 1),
     moveItemToSection: (itemId, fromSectionId, toSectionId) =>
       placeItem(itemId, fromSectionId, toSectionId),
     moveSectionTo: (sectionId, parentId) => moveSection(sectionId, parentId),
@@ -471,8 +665,18 @@ export function Composer({
       )
     },
     moveTag: (id, beforeId) => {
-      void mutate({ type: 'moveTag', tagId: id, beforeId }, () =>
-        moveTagAction({ venueId, id, beforeId }),
+      // Undo puts the tag before the one that followed it.
+      const wasBefore = nextActiveTag(view, id)
+      void mutate(
+        { type: 'moveTag', tagId: id, beforeId },
+        () => moveTagAction({ venueId, id, beforeId }),
+        {
+          id: `move:${id}`,
+          text: t('undo.reordered'),
+          stillCurrent: (now) => nextActiveTag(now, id) === beforeId,
+          op: { type: 'moveTag', tagId: id, beforeId: wasBefore },
+          write: () => moveTagAction({ venueId, id, beforeId: wasBefore }),
+        },
       )
     },
     setTagArchived: (id, archived) => {
@@ -531,8 +735,21 @@ export function Composer({
         (id) => view.items[id] !== undefined && view.items[id]?.offSale === null,
       )
       if (ids.length === 0) return
-      void mutate({ type: 'setSoldOut', itemIds: ids, soldOut }, () =>
-        setItemsSoldOutAction({ venueId, itemIds: ids, soldOut }),
+      // Undo goes back only for the items this changed.
+      const changed = ids.filter((id) => view.items[id]?.soldOutTonight !== soldOut)
+      void mutate(
+        { type: 'setSoldOut', itemIds: ids, soldOut },
+        () => setItemsSoldOutAction({ venueId, itemIds: ids, soldOut }),
+        changed.length === 0
+          ? undefined
+          : {
+              id: `sold_out:${changed.join(',')}`,
+              text: t(soldOut ? 'undo.soldOut' : 'undo.backOnSale', { count: changed.length }),
+              stillCurrent: (now) =>
+                changed.every((id) => now.items[id]?.soldOutTonight === soldOut),
+              op: { type: 'setSoldOut', itemIds: changed, soldOut: !soldOut },
+              write: () => setItemsSoldOutAction({ venueId, itemIds: changed, soldOut: !soldOut }),
+            },
       )
     },
 
@@ -724,23 +941,6 @@ export function Composer({
 
   const sectionOptions = flattenSections(view)
 
-  /** Deletes what the dialog asked about, once it is confirmed. */
-  function confirmDelete() {
-    const target = deleting
-    setDeleting(null)
-    if (target === null) return
-    if (target.kind === 'section') {
-      mutate({ type: 'deleteSection', sectionId: target.id }, () =>
-        deleteSectionAction({ venueId, menuId, sectionId: target.id }),
-      )
-      return
-    }
-    if (openItemId === target.id) clearOpenItem()
-    mutate({ type: 'deleteItem', itemId: target.id }, () =>
-      deleteItemAction({ venueId, menuId, itemId: target.id }),
-    )
-  }
-
   return (
     <TillLabelProvider label={view.tillLabel}>
       <ComposerProvider
@@ -873,23 +1073,6 @@ export function Composer({
           onOpenChange={setTagsOpen}
           defaultLocale={defaultLocale}
           enabledLocales={enabledLocales}
-        />
-        <DeleteDialog
-          target={
-            deleting === null
-              ? null
-              : {
-                  kind: deleting.kind,
-                  name:
-                    deleting.kind === 'section'
-                      ? sectionTitle(view, deleting.id, t('untitledSection'))
-                      : itemName(view, deleting.id, t('unnamedItem')),
-                }
-          }
-          onConfirm={confirmDelete}
-          onOpenChange={(open) => {
-            if (!open) setDeleting(null)
-          }}
         />
 
         {openItemId ? (

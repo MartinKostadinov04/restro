@@ -453,11 +453,22 @@ test('creates a section of our own, nests it under another and hides it', async 
   await page.reload()
   await openSection(renamed)
 
-  // And delete it again (D92: a section of the venue's own can be deleted, after a question).
+  // And delete it (D92: a section of the venue's own can be deleted). Nothing is asked: the toast
+  // takes it back (D107), and the section comes back where it was.
   await page.getByTestId('item-pane').getByTestId('section-menu').click()
   await page.getByTestId('section-delete').click()
-  await expect(page.getByTestId('delete-dialog')).toContainText(renamed)
-  await page.getByTestId('delete-confirm').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(treeRow(renamed)).toHaveCount(0)
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Секцията е изтрита' })
+  await expect(toast).toBeVisible()
+  await toast.getByRole('button', { name: 'Отмяна' }).click()
+  await expect(treeRow(renamed)).toHaveCount(1)
+  await settle()
+
+  // Delete it for good this time.
+  await openSection(renamed)
+  await page.getByTestId('item-pane').getByTestId('section-menu').click()
+  await page.getByTestId('section-delete').click()
   await expect(treeRow(renamed)).toHaveCount(0)
   await settle()
   await page.reload()

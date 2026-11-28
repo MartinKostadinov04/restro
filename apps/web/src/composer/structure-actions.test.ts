@@ -28,6 +28,8 @@ import {
   deleteSectionAction,
   renameItemAction,
   renameSectionAction,
+  restoreItemAction,
+  restoreSectionAction,
   setSectionLayoutAction,
 } from './actions'
 
@@ -491,6 +493,149 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         { ok: false, error: 'invalid' },
       )
       expect(await status(ids.tillItem)).toBe('active')
+    })
+  })
+
+  // The Undo of a delete. By now the tests above have deleted Drinks (with Classics, whose items
+  // went to Unsorted) and the soup.
+  describe('restoreItemAction and restoreSectionAction (the Undo of a delete)', () => {
+    it('refuses a plain member, and a venue with a till', async () => {
+      asked.role = 'member'
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
+      ).toEqual({ ok: false, error: 'not_allowed' })
+      asked.role = 'owner'
+      expect(
+        await restoreItemAction({
+          venueId: till,
+          menuId: tillMenu,
+          itemId: ids.tillItem,
+          hidden: false,
+        }),
+      ).toEqual({ ok: false, error: 'till_venue' })
+      expect(await status(ids.soup)).toBe('archived')
+    })
+
+    it('leaves an item that is not deleted as it is, and one of another venue', async () => {
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.mojito, hidden: true }),
+      ).toEqual({ ok: false, error: 'stale' })
+      // Not hidden by a restore that finds nothing to restore.
+      expect(await status(ids.mojito)).toBe('active')
+      expect(
+        await restoreItemAction({
+          venueId: hand,
+          menuId: menu,
+          itemId: ids.tillItem,
+          hidden: false,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' })
+    })
+
+    it('brings a deleted item back where it was, as it was (shown or hidden)', async () => {
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
+      ).toEqual({ ok: true })
+      expect(await status(ids.soup)).toBe('active')
+      // Its place in Food was never taken away.
+      expect(await placementsOf(ids.soup)).toEqual([ids.food])
+      // Again: it is not deleted any more, so the Undo does nothing the second time.
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
+      ).toEqual({ ok: false, error: 'stale' })
+      // An item that was hidden by its status comes back hidden.
+      expect(await deleteItemAction({ venueId: hand, menuId: menu, itemId: ids.soup })).toEqual({
+        ok: true,
+      })
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: true }),
+      ).toEqual({ ok: true })
+      expect(await status(ids.soup)).toBe('hidden')
+    })
+
+    const drinks = {
+      sections: [
+        { id: ids.drinks, hidden: false },
+        { id: ids.classics, hidden: true },
+      ],
+      parentId: null,
+      placements: [
+        { itemId: ids.mojito, sectionId: ids.drinks, sortKey: 'a0' },
+        { itemId: ids.daiquiri, sectionId: ids.classics, sortKey: 'a0' },
+      ],
+    }
+
+    it('refuses a member, an item that is not the venue’s and a parent that is gone', async () => {
+      asked.role = 'member'
+      expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
+        ok: false,
+        error: 'not_allowed',
+      })
+      asked.role = 'owner'
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          placements: [{ itemId: ids.tillItem, sectionId: ids.drinks, sortKey: 'a0' }],
+        }),
+      ).toEqual({ ok: false, error: 'not_found' })
+      // The section it sat under was deleted meanwhile: nothing is written under a deleted parent.
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          sections: [{ id: ids.classics, hidden: false }],
+          parentId: ids.drinks,
+          placements: [],
+        }),
+      ).toEqual({ ok: false, error: 'stale' })
+      expect(await status(ids.drinks)).toBe('archived')
+      expect(await status(ids.classics)).toBe('archived')
+      expect(await placementsOf(ids.mojito)).toEqual([])
+    })
+
+    it('refuses a placement into a section that is not in the list, and a live section', async () => {
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          placements: [{ itemId: ids.mojito, sectionId: ids.food, sortKey: 'a0' }],
+        }),
+      ).toEqual({ ok: false, error: 'invalid' })
+      // Food was never deleted: it is not restored, and nothing else in the call is written.
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          sections: [...drinks.sections, { id: ids.food, hidden: false }],
+        }),
+      ).toEqual({ ok: false, error: 'stale' })
+      expect(await status(ids.drinks)).toBe('archived')
+    })
+
+    it('brings a deleted section back with its sub-section, its statuses and its placements', async () => {
+      expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
+        ok: true,
+      })
+      expect(await status(ids.drinks)).toBe('active')
+      expect(await status(ids.classics)).toBe('hidden')
+      expect(await placementsOf(ids.mojito)).toEqual([ids.drinks])
+      expect(await placementsOf(ids.daiquiri)).toEqual([ids.classics])
+      // The history keeps both steps (rule 2).
+      const events = await owner.query(
+        `select 1 from restro.events where node_id = $1 and op = 'setNodeStatus'`,
+        [ids.drinks],
+      )
+      expect(events.rowCount).toBeGreaterThanOrEqual(2)
+      // Taken back once: the second Undo finds a section that is there and does nothing.
+      expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
+        ok: false,
+        error: 'stale',
+      })
     })
   })
 })

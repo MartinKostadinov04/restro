@@ -53,6 +53,8 @@ import {
   createSectionOps,
   moveSectionOps,
   placeItemOps,
+  restoreItemOps,
+  restoreSectionOps,
   setItemHiddenOps,
   setSectionHiddenOps,
 } from './ops'
@@ -105,6 +107,20 @@ const SetSectionLayoutInput = z.strictObject({
   layout: z.enum(SECTION_LAYOUTS),
 })
 const ItemInput = z.strictObject({ ...Scope, itemId: nodeId })
+const RestoreItemInput = z.strictObject({ ...Scope, itemId: nodeId, hidden: z.boolean() })
+const RestoreSectionInput = z.strictObject({
+  ...Scope,
+  /** The section the delete was asked for, and the sections that went with it. */
+  sections: z
+    .array(z.strictObject({ id: nodeId, hidden: z.boolean() }))
+    .min(1)
+    .max(200),
+  /** The section the first one sat under (`null` = the menu). */
+  parentId: nodeId.nullable(),
+  placements: z
+    .array(z.strictObject({ itemId: nodeId, sectionId: nodeId, sortKey: SortKeySchema }))
+    .max(5000),
+})
 const RenameItemInput = z.strictObject({ ...Scope, itemId: nodeId, name: Text })
 
 /** What a build step gets: who and where. */
@@ -469,5 +485,57 @@ export async function deleteItemAction(input: unknown): Promise<ActionResult> {
     const doc = await handMadeItem(context, itemId)
     if (doc === null || !('nodes' in doc)) return doc
     return [{ op: 'setNodeStatus', node: { id: itemId }, status: 'archived' }]
+  })
+}
+
+/** A refusal for an Undo that finds the thing no longer as the delete left it. */
+const STALE: ActionResult = { ok: false, error: 'stale' }
+
+/**
+ * Takes a deleted item back (the Undo of "Delete item"): only an item that is still deleted, in a
+ * venue without a till (the only place a delete is allowed, D89). An item that is not deleted any
+ * more is left as it is: `stale`, never written over.
+ */
+export async function restoreItemAction(input: unknown): Promise<ActionResult> {
+  const parsed = RestoreItemInput.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId, menuId, itemId, hidden } = parsed.data
+  return perform({ venueId, menuId }, async (context) => {
+    if (await venueHasTill(context.tenantId, context.venueId)) return TILL_VENUE
+    const node = await getNodeBasics(context.tenantId, itemId)
+    if (node?.type !== 'item') return null
+    if (!(await ofVenue(context, itemId))) return NOT_FOUND
+    if (node.status !== 'archived') return STALE
+    return restoreItemOps({ itemId, hidden })
+  })
+}
+
+/**
+ * Takes a deleted section, and the sections that went with it, back (the Undo of "Delete
+ * section"), with the placements the delete removed. Every section named must still be deleted,
+ * and the section it sat under must still be there; every item named must be a live item of the
+ * menu. Anything else is `stale`: nothing is written.
+ */
+export async function restoreSectionAction(input: unknown): Promise<ActionResult> {
+  const parsed = RestoreSectionInput.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId, menuId, sections, parentId, placements } = parsed.data
+  return perform({ venueId, menuId }, async (context) => {
+    const ids = sections.map((section) => section.id)
+    if (new Set(ids).size !== ids.length) return null
+    if (!(await inMenu(context, ...ids))) return null
+    for (const id of ids) {
+      const node = await getNodeBasics(context.tenantId, id)
+      if (node?.type !== 'section') return null
+      if (node.status !== 'archived') return STALE
+    }
+    if (parentId !== null && !(await liveSection(context, parentId))) return STALE
+    if (placements.some((placement) => !ids.includes(placement.sectionId))) return null
+    const itemIds = [...new Set(placements.map((placement) => placement.itemId))]
+    if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+    // A live item of this menu: one deleted meanwhile is not placed back into a section.
+    const live = new Set((await composerDocument(context)).nodes.map((node) => node.id))
+    if (itemIds.some((id) => !live.has(id))) return STALE
+    return restoreSectionOps({ sections, placements })
   })
 }

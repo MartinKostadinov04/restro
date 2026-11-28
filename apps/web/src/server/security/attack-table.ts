@@ -200,6 +200,31 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'restoreItemAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return composer.restoreItemAction({
+        venueId: x.id,
+        menuId: x.menu,
+        itemId: x.item,
+        hidden: false,
+      })
+    },
+  },
+  {
+    action: 'restoreSectionAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return composer.restoreSectionAction({
+        venueId: x.id,
+        menuId: x.menu,
+        sections: [{ id: x.section, hidden: false }],
+        parentId: null,
+        placements: [{ itemId: x.item, sectionId: x.section, sortKey: 'a1' }],
+      })
+    },
+  },
+  {
     action: 'setItemPaymentModeAction',
     call: (v) => {
       const x = v.venues[0]
@@ -1828,6 +1853,31 @@ export const MIXED: readonly Attack[] = [
     call: (v, a) => {
       const m = a.venues[0]
       return composer.deleteItemAction({ venueId: m.id, menuId: m.menu, itemId: v.venues[0].item })
+    },
+  },
+  {
+    action: 'restoreItemAction',
+    call: (v, a) => {
+      const m = a.venues[0]
+      return composer.restoreItemAction({
+        venueId: m.id,
+        menuId: m.menu,
+        itemId: v.venues[0].item,
+        hidden: false,
+      })
+    },
+  },
+  {
+    action: 'restoreSectionAction',
+    call: (v, a) => {
+      const m = a.venues[0]
+      return composer.restoreSectionAction({
+        venueId: m.id,
+        menuId: m.menu,
+        sections: [{ id: v.venues[0].section, hidden: false }],
+        parentId: null,
+        placements: [{ itemId: v.venues[0].item, sectionId: v.venues[0].section, sortKey: 'a1' }],
+      })
     },
   },
   {
