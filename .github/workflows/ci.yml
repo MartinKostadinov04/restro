@@ -101,15 +101,24 @@ jobs:
           fi
           if [ "$EVENT" = "pull_request" ] || ! [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
             # --no-renames lists both the old and the new path of a moved file.
-            if files=$(git diff --name-only --no-renames "${range[@]}") && [ -n "$files" ]; then
-              code=false
-              docs=false
-              while IFS= read -r file; do
-                case "$file" in
-                  docs/* | *.md | .claude/*) docs=true ;;
-                  *) code=true ;;
+            if files=$(git -c core.quotePath=false diff --name-only --no-renames "${range[@]}") && [ -n "$files" ]; then
+              # The rule is in scripts/ci-classify.mjs, pinned by scripts/ci-classify.test.ts:
+              # Markdown and .claude/ are docs only, but a non-Markdown file under docs/ (the demo
+              # snapshot JSON that two unit tests read) runs the code gate too, as does the one
+              # Markdown guide the app serves. core.quotePath=false above keeps non-ASCII paths
+              # unquoted. If the script itself fails, code=true and docs=true stay: when in doubt,
+              # run everything.
+              if kinds=$(node scripts/ci-classify.mjs <<< "$files"); then
+                read -r code_kv docs_kv <<< "$kinds"
+                code="${code_kv#code=}"
+                docs="${docs_kv#docs=}"
+                case "$code $docs" in
+                  "true true" | "true false" | "false true") ;;
+                  *) echo "Unexpected classifier output '$kinds'; running everything."; code=true; docs=true ;;
                 esac
-              done <<< "$files"
+              else
+                echo "Could not classify the files; running everything."
+              fi
             else
               echo "No file list for ${range[*]}; running everything."
             fi
