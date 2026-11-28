@@ -37,6 +37,7 @@ import {
 import { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm'
 
 import { soldOutTonightOf } from '../apply/sold-out'
+import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
 import { TEAM_ALERT_KINDS } from './alert-rules'
 import type { ServiceActor } from './context'
@@ -53,6 +54,7 @@ import {
 } from './reservation-counts'
 import { sentOrderLinesOf } from './sent-lines'
 import { type ServiceDayTotals, serviceDayTotals } from './service-day-close'
+import { itemIdsOfLogEntry } from './sold-out-mark'
 import { withoutTipMinor } from './staff-amount'
 
 /** The states that never reached the bill: what "Not added" counts. */
@@ -640,6 +642,55 @@ export interface LogLine {
    * so the Log says which setting changed (S15); empty for any other entry and where none are kept.
    */
   readonly settingKeys: readonly string[]
+  /**
+   * The items a sold-out mark or an item's alert names (#514), in the entry's order, each by the
+   * public name the guest menu shows now (`publicItemNames`), or null for an item no published
+   * menu of the venue holds any more. Never an id (rule 3). Empty for every other entry.
+   */
+  readonly items: readonly (LocalizedText | null)[]
+}
+
+/** The kinds whose entries may name items (`itemIdsOfLogEntry`): sold-out marks and alerts. */
+const ITEM_LOG_KINDS: ReadonlySet<string> = new Set([
+  'sold_out.marked',
+  'sold_out.cleared',
+  'alert.raised',
+  'alert.done',
+  'alert.cleared',
+])
+
+/** The item ids a Log entry names: a sold-out mark's or an item alert's; none for other kinds. */
+function itemIdsOfLine(kind: string, details: Readonly<Record<string, unknown>>): string[] {
+  return ITEM_LOG_KINDS.has(kind) ? itemIdsOfLogEntry(details) : []
+}
+
+/**
+ * The guest menu's public names of these items (#514): each item's `name` in the current
+ * snapshot of one of the venue's menus, which is what the guests' phones show now, so a renamed
+ * item reads by its new name. One query for the whole page. An item no published menu holds (put
+ * in the bin, hidden, never published) has no entry; the Log words that without the item.
+ */
+async function publicItemNames(
+  tx: ReadTx,
+  venueId: string,
+  itemIds: readonly string[],
+): Promise<ReadonlyMap<string, LocalizedText>> {
+  const names = new Map<string, LocalizedText>()
+  if (itemIds.length === 0) return names
+  const found = await tx.execute<{ item_id: string; name: unknown }>(sql`
+    select ids.id as item_id, s.body -> 'items' -> ids.id -> 'name' as name
+    from restro.publish_pointers p
+    join restro.snapshots s on s.id = p.current_snapshot_id
+    cross join unnest(${sql.param([...itemIds])}::text[]) as ids(id)
+    where p.venue_id = ${venueId}
+      and s.body -> 'items' -> ids.id -> 'name' is not null
+    order by p.menu_id`)
+  for (const row of found.rows) {
+    if (names.has(row.item_id)) continue
+    const name = LocalizedTextSchema.safeParse(row.name)
+    if (name.success && Object.keys(name.data).length > 0) names.set(row.item_id, name.data)
+  }
+  return names
 }
 
 /** A page of the Log for one day. */
@@ -814,6 +865,9 @@ export async function readLog(
       tx,
       page.map((row) => row.actor),
     )
+    const itemNames = await publicItemNames(tx, reader.venue.id, [
+      ...new Set(page.flatMap((row) => itemIdsOfLine(row.kind, row.details))),
+    ])
 
     const dayRows = await tx
       .selectDistinct({ day: logEntries.serviceDate })
@@ -892,6 +946,7 @@ export async function readLog(
                     ?.split(',')
                     .filter((key) => key !== '') ?? [])
                 : [],
+            items: itemIdsOfLine(row.kind, row.details).map((id) => itemNames.get(id) ?? null),
           }
         }),
       },

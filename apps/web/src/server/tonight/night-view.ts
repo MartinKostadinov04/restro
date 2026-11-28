@@ -4,7 +4,7 @@
 // database. Plain data, safe to send to the browser: our ids and public fields only (rule 3),
 // times as text in the venue's zone, money as minor units (the screen formats it through the
 // `money` module).
-import { REFUSAL_CODES } from '@restro/core'
+import { type LocalizedText, REFUSAL_CODES } from '@restro/core'
 import {
   type AlertLocale,
   alertMessage,
@@ -497,6 +497,30 @@ export interface LogLineView {
    * (the receipt is to be brought again), `paymentNumber` the number the guest shows.
    */
   readonly receipt?: { readonly undone: boolean; readonly paymentNumber: string | null }
+  /**
+   * A sold-out line's items (#514), by the guest menu's names in the reader's language, and how
+   * many it named that no published menu holds any more (worded as "and N more", never an id).
+   * Only on `sold_out.marked` and `sold_out.cleared` lines.
+   */
+  readonly soldOut?: {
+    readonly names: readonly string[]
+    readonly unnamed: number
+    /** Marked in the Studio (#516) rather than in Tonight. */
+    readonly studio: boolean
+  }
+}
+
+/**
+ * A menu text in the reader's language: the locale of that language (`bg_BG` for `bg`), else the
+ * first text the item has. Null for none.
+ */
+export function menuTextIn(locale: AlertLocale, text: LocalizedText | null): string | null {
+  if (text === null) return null
+  const entries = Object.entries(text).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== '',
+  )
+  const own = entries.find(([key]) => key === locale || key.startsWith(`${locale}_`))
+  return (own ?? entries[0])?.[1] ?? null
 }
 
 /** The Log's day as the screen draws it. */
@@ -540,6 +564,10 @@ export function logLineView(
 ): LogLineView {
   const alerting =
     line.kind === 'alert.raised' || line.kind === 'alert.done' || line.kind === 'alert.cleared'
+  const itemNames = line.items.map((name) => menuTextIn(input.locale, name))
+  const named = itemNames.filter((name): name is string => name !== null)
+  // An item alert names its one item (an out-of-stock notice, #514): by the guest menu's name.
+  const alertItem = named[0]
   const answered =
     line.kind === 'sent_order.state' && line.reason !== null
       ? line.reason === 'staff_found'
@@ -566,7 +594,12 @@ export function logLineView(
       ? alertMessage(
           {
             kind: line.reason ?? '',
-            details: line.scope?.kind === 'bar' ? { scope: 'bar', barName: line.scope.name } : {},
+            details:
+              line.scope?.kind === 'bar'
+                ? { scope: 'bar', barName: line.scope.name }
+                : alertItem === undefined
+                  ? {}
+                  : { name: alertItem },
           },
           {
             locale: input.locale,
@@ -629,6 +662,15 @@ export function logLineView(
           receipt: {
             undone: line.toState === 'to_bring',
             paymentNumber: line.paymentId === null ? null : paymentNumberOf(line.paymentId),
+          },
+        }
+      : {}),
+    ...(line.kind === 'sold_out.marked' || line.kind === 'sold_out.cleared'
+      ? {
+          soldOut: {
+            names: named,
+            unnamed: itemNames.length - named.length,
+            studio: line.via === 'studio',
           },
         }
       : {}),
