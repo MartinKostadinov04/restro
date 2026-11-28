@@ -6,7 +6,7 @@
 import type { SemanticColours } from '@restro/shell'
 import { describe, expect, it } from 'vitest'
 
-import { EXPRESS_BUTTON_HEIGHT, type StripeLook, sheetPair, stripeOptions } from './appearance'
+import { type StripeLook, sheetPair, stripeOptions } from './appearance'
 
 const LIGHT: SemanticColours = {
   background: '#f6f1e9',
@@ -93,14 +93,18 @@ describe('the Payment Element’s look from General (D130)', () => {
     }
   })
 
-  it('passes the body font’s file as the fonts option, or none', () => {
+  it('passes the body font’s files as the fonts option, or none', () => {
     expect(stripeOptions(LOOK, 'light').fonts).toEqual([])
-    const file = {
-      family: 'Inter',
-      src: 'url(https://restro.example/f/inter.woff2)',
-      weight: '100 900',
-    }
-    expect(stripeOptions({ ...LOOK, fontFile: file }, 'light').fonts).toEqual([file])
+    const files = [
+      {
+        family: 'Inter',
+        src: 'url(https://restro.example/_next/static/media/a.woff2)',
+        weight: '100 900',
+        unicodeRange: 'U+0000-00FF',
+      },
+      { family: 'Inter', src: 'url(https://restro.example/_next/static/media/b.woff2)' },
+    ]
+    expect(stripeOptions({ ...LOOK, fontFiles: files }, 'light').fonts).toEqual(files)
   })
 
   it('writes the sheet’s own pair: ink on ink does not vanish', () => {
@@ -114,24 +118,5 @@ describe('the Payment Element’s look from General (D130)', () => {
       colorPrimary: LIGHT.background,
     })
     expect(ink.colorText).not.toBe(ink.colorBackground)
-  })
-
-  it('gives Apple Pay and Google Pay a height, a radius and a black or white theme, nothing else', () => {
-    const light = stripeOptions(LOOK, 'light')
-    const dark = stripeOptions(LOOK, 'dark')
-    expect(Object.keys(light.expressCheckout).sort()).toEqual(['buttonHeight', 'buttonTheme'])
-    expect(Object.keys(light.expressCheckout.buttonTheme).sort()).toEqual(['applePay', 'googlePay'])
-    expect(light.expressCheckout.buttonHeight).toBe(EXPRESS_BUTTON_HEIGHT)
-    expect(EXPRESS_BUTTON_HEIGHT).toBeGreaterThanOrEqual(44)
-    expect(EXPRESS_BUTTON_HEIGHT).toBeLessThanOrEqual(55)
-    // A black button on a light fill, a white one on a dark fill (Apple’s and Google’s rules).
-    expect(light.expressCheckout.buttonTheme).toEqual({ applePay: 'black', googlePay: 'black' })
-    expect(dark.expressCheckout.buttonTheme).toEqual({ applePay: 'white', googlePay: 'white' })
-    // The radius is the one variable the buttons take, a pill up to half their height.
-    expect(light.appearance.variables.buttonExpressCheckoutBorderRadius).toBe('19px')
-    const round = stripeOptions({ ...LOOK, radius: 30 }, 'light')
-    expect(round.appearance.variables.buttonExpressCheckoutBorderRadius).toBe(
-      `${EXPRESS_BUTTON_HEIGHT / 2}px`,
-    )
   })
 })

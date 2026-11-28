@@ -30,9 +30,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChosenFace, preloadFace } from '@/faces/chosen-face'
 import { MenuNotice, MenuSkeleton } from '@/faces/notices'
 import { faceEntry } from '@/faces/registry'
-import { FONT_STACKS, plainFontStack } from '@/fonts'
+import { FONT_STACKS, fontVariableOfFamily, plainFontStack } from '@/fonts'
 import { cleanAddressBar } from '../connectors/card-forms'
-import { cardFormLookOf } from './card-form-look'
+import { cardFormLookOf, fontFilesOf } from './card-form-look'
 import { CDN_BASE } from './cdn'
 import {
   buildContext,
@@ -361,10 +361,17 @@ export function GuestMenu(props: GuestMenuProps) {
   )
   // The card form looks as the venue's General does (#258, D130): from the snapshot's view, so the
   // page reads no database (rule 4).
-  const cardLook = useMemo(
-    () => (view === null ? null : cardFormLookOf(view, plainFontStack)),
-    [view],
-  )
+  const cardLook = useMemo(() => {
+    if (view === null) return null
+    const look = cardFormLookOf(view, plainFontStack)
+    // The body font's files, so the card form draws in it (#281); read in the browser only.
+    const fontFiles = fontFilesOf(
+      typeof document === 'undefined' ? undefined : document,
+      view.theme.font,
+      fontVariableOfFamily(view.theme.font),
+    )
+    return fontFiles.length === 0 ? look : { ...look, fontFiles }
+  }, [view])
   const services = useTableServices(sharedOrder ? tableToken : null, cardLook)
 
   const switchLanguage = useCallback(

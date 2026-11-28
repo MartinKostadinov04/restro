@@ -1,6 +1,7 @@
 import { buildCustomRoute } from 'next/dist/lib/build-custom-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { fontHeaders } from './src/font-headers'
 import { frameHeaders } from './src/frame-headers'
 import { GUEST_PAGE_SOURCES, guestContentSecurityPolicy, guestHeaders } from './src/guest/headers'
 
@@ -29,10 +30,21 @@ describe('the guest pages send no referrer (A5-F5)', () => {
     const { default: config } = await import('./next.config')
     const rules = await config.headers?.()
     // The admin pages' framing rules (DA-O8) follow the guest pages' rules.
-    expect(rules).toEqual([...guestHeaders(), ...frameHeaders()])
+    expect(rules).toEqual([...guestHeaders(), ...frameHeaders(), ...fontHeaders()])
     const sources = (rules ?? []).map((rule) => rule.source)
     expect(sources).toContain('/m/:path*')
     expect(sources).toContain('/t/:path*')
+  })
+
+  it('lets a cross-origin frame fetch the font files and nothing else (#281)', () => {
+    const [rule, ...rest] = fontHeaders()
+    expect(rest).toEqual([])
+    expect(rule?.headers).toEqual([{ key: 'Access-Control-Allow-Origin', value: '*' }])
+    // Only `.woff2` files under next/font's media folder.
+    const pattern = new RegExp(`^${(rule?.source ?? '').replace(':file', '')}$`)
+    expect(pattern.test('/_next/static/media/abc123-s.p.woff2')).toBe(true)
+    expect(pattern.test('/_next/static/media/photo.png')).toBe(false)
+    expect(pattern.test('/_next/static/chunks/abc.woff2')).toBe(false)
   })
 })
 
