@@ -377,19 +377,32 @@ describe.skipIf(!hasDatabase)(
           return answer.detail?.lines[0]
         }
         const mark = [`edition:service:${day}`, 'manual'] as const
-        await addSent('off_till', { state: 'added', reference: 'OFF-1', tableIndex: 0 })
-        await addSent('off_both', { state: 'added', reference: 'OFF-2', tableIndex: 0 })
-        await addSent('off_marked', { state: 'added', reference: 'OFF-3', tableIndex: 0 })
-        await addSent('off_on', { state: 'added', reference: 'OFF-4', tableIndex: 0 })
-        await seedItem('off_till', [['till', 'till:sim']])
-        await seedItem('off_both', [['till', 'till:sim'], mark])
-        await seedItem('off_marked', [mark])
-        await seedItem('off_on', [])
-        expect(await read('off_till')).toMatchObject({ soldOut: false, offSale: 'till' })
-        // Marked by us and off sale in the POS: both facts come back, and the POS's word holds.
-        expect(await read('off_both')).toMatchObject({ soldOut: true, offSale: 'till' })
-        expect(await read('off_marked')).toMatchObject({ soldOut: true, offSale: null })
-        expect(await read('off_on')).toMatchObject({ soldOut: false, offSale: null })
+        try {
+          await addSent('off_till', { state: 'added', reference: 'OF1', tableIndex: 0 })
+          await addSent('off_both', { state: 'added', reference: 'OF2', tableIndex: 0 })
+          await addSent('off_marked', { state: 'added', reference: 'OF3', tableIndex: 0 })
+          await addSent('off_on', { state: 'added', reference: 'OF4', tableIndex: 0 })
+          await seedItem('off_till', [['till', 'till:sim']])
+          await seedItem('off_both', [['till', 'till:sim'], mark])
+          await seedItem('off_marked', [mark])
+          await seedItem('off_on', [])
+          expect(await read('off_till')).toMatchObject({ soldOut: false, offSale: 'till' })
+          // Marked by us and off sale in the POS: both facts come back, and the POS's word holds.
+          expect(await read('off_both')).toMatchObject({ soldOut: true, offSale: 'till' })
+          expect(await read('off_marked')).toMatchObject({ soldOut: true, offSale: null })
+          expect(await read('off_on')).toMatchObject({ soldOut: false, offSale: null })
+        } finally {
+          // Later tests count the day's orders: leave it as found.
+          const names = ['off_till', 'off_both', 'off_marked', 'off_on']
+          const items = names.map((name) => ids[`${name}.item`])
+          await world.owner.query('delete from restro.field_values where node_id = any($1)', [
+            items,
+          ])
+          await world.owner.query('delete from restro.nodes where id = any($1)', [items])
+          await world.owner.query('delete from restro.sent_orders where id = any($1)', [
+            names.map((name) => ids[name]),
+          ])
+        }
       })
     })
 
