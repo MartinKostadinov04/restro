@@ -1001,6 +1001,7 @@
             "not_allowed": "Only an owner can delete a venue.",
             "invalid": "This venue could not be found.",
             "name_mismatch": "The name does not match. Type it exactly as shown.",
+            "prepayments_open": "Some bookings still hold a prepayment. Answer or cancel them first.",
             "venue_archived": "This venue was deleted.",
             "failed": "Restro couldn't delete the venue. Nothing changed; try again."
           }
@@ -2644,6 +2645,7 @@
     "lg_rv_set_refund_wording": "Refund wording changed",
     "lg_rv_prepay_asked": "Prepayment asked",
     "lg_rv_prepay_held": "Prepayment held on the guest's card",
+    "lg_rv_prepay_due": "Prepayment: to be taken",
     "lg_rv_prepay_taken": "Prepayment taken",
     "lg_rv_prepay_released": "Prepayment let go: nothing taken",
     "lg_rv_prepay_not_held": "Prepayment never held: nothing taken",
@@ -3088,6 +3090,7 @@
     "pp_title": "Prepayment",
     "pp_asked": "{amount} asked · the guest's card is not held yet",
     "pp_held": "{amount} held on the guest's card · Confirm takes it",
+    "pp_held_answered": "{amount} held on the guest's card",
     "pp_taken": "{amount} taken",
     "pp_released": "Let go · nothing taken",
     "pp_not_taken": "Could not be taken · nothing taken",
@@ -3097,6 +3100,7 @@
     "pp_min": "The smallest amount your payment account takes is {min}.",
     "pp_above": "At most {held}: the amount held is never raised.",
     "pp_settled": "The prepayment is already taken or let go.",
+    "pp_answered": "The request is already answered: the amount no longer changes.",
     "pp_cant": "Only someone who sets the pay rule changes the amount.",
     "pp_done": "Prepayment amount: {amount}",
     "pp_pin": "Prepayment amount for {party}",

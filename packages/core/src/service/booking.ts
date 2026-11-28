@@ -63,7 +63,7 @@ import {
 import { guestCanCancel } from './reservations/guest-link'
 import { bookingCalendarOf, bookingPageOn } from './reservations/online'
 import { readOnlineSettings } from './reservations/online-settings'
-import { prepaymentAccountOf } from './reservations/prepayment'
+import { prepaymentAccountOf, prepaymentNotTaken } from './reservations/prepayment'
 import { refused, type ServiceResult } from './results'
 
 /**
@@ -558,11 +558,15 @@ export interface BookingPrepaymentRead {
 }
 
 /** A payment state as the page shows it. */
-function standingOf(state: string, hasForm: boolean): BookingPrepaymentStanding {
+function standingOf(
+  payment: { readonly state: string; readonly reason: string | null },
+  hasForm: boolean,
+): BookingPrepaymentStanding {
+  const { state } = payment
   if (state === 'awaiting_guest') return hasForm ? 'form' : 'preparing'
   if (state === 'held') return 'held'
   if (state === 'captured') return 'taken'
-  if (state === 'capture_failed') return 'not_taken'
+  if (prepaymentNotTaken(payment)) return 'not_taken'
   if (state === 'released' || state === 'cancelling') return 'released'
   return 'preparing'
 }
@@ -594,6 +598,7 @@ export async function readBookingPrepayment(
         providerKind: payments.providerKind,
         formValues: payments.formValues,
         sessionEndsAt: payments.sessionEndsAt,
+        reason: payments.reason,
       })
       .from(payments)
       .where(
@@ -625,7 +630,7 @@ export async function readBookingPrepayment(
   }
   const atForm = row.state === 'awaiting_guest' && Object.keys(values).length > 0
   return {
-    state: standingOf(row.state, atForm),
+    state: standingOf(row, atForm),
     form: atForm ? { provider: row.providerKind, values } : null,
   }
 }

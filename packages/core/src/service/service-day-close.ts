@@ -37,6 +37,7 @@ import {
   sentOrders,
   serviceDays,
   sittings,
+  TABLE_PAYMENT_KINDS,
 } from '@restro/db'
 import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm'
 
@@ -93,6 +94,12 @@ export async function serviceDayTotals(
     PAYMENT_UNCONFIRMED_REASONS.map((reason) => sql`${reason}`),
     sql`, `,
   )
+  // A night's money is what its tables paid. A booking's prepayment (#582) is dated by the night
+  // it is for and taken when the booking is answered, so it is left out of every payment figure.
+  const tableKinds = sql`kind in (${sql.join(
+    TABLE_PAYMENT_KINDS.map((kind) => sql`${kind}`),
+    sql`, `,
+  )})`
   const result = await tx.execute<Record<keyof ServiceDayTotals, string>>(sql`
     select
       (select count(*) from restro.sittings
@@ -118,18 +125,19 @@ export async function serviceDayTotals(
       (select count(*) from restro.pauses
         where venue_id = ${venueId} and service_date = ${day}) as "pauses",
       (select count(*) from restro.payments
-        where venue_id = ${venueId} and service_date = ${day}) as "payments",
+        where venue_id = ${venueId} and service_date = ${day} and ${tableKinds}) as "payments",
       (select coalesce(sum(captured_minor), 0) from restro.payments
-        where venue_id = ${venueId} and service_date = ${day}) as "capturedMinor",
+        where venue_id = ${venueId} and service_date = ${day} and ${tableKinds})
+        as "capturedMinor",
       (select coalesce(sum(tip_minor), 0) from restro.payments
-        where venue_id = ${venueId} and service_date = ${day} and captured_minor is not null)
-        as "tipMinor",
+        where venue_id = ${venueId} and service_date = ${day} and captured_minor is not null
+        and ${tableKinds}) as "tipMinor",
       (select count(*) from restro.payments
         where venue_id = ${venueId} and service_date = ${day} and state = 'unconfirmed'
-        and reason in (${unconfirmedReasons})) as "paymentsUnconfirmed",
+        and reason in (${unconfirmedReasons}) and ${tableKinds}) as "paymentsUnconfirmed",
       (select coalesce(sum(amount_minor), 0) from restro.payments
         where venue_id = ${venueId} and service_date = ${day} and state = 'unconfirmed'
-        and reason in (${unconfirmedReasons})) as "unconfirmedMinor"`)
+        and reason in (${unconfirmedReasons}) and ${tableKinds}) as "unconfirmedMinor"`)
   const row = result.rows[0]
   if (row === undefined) throw new Error('the day totals query returned no row')
   return Object.fromEntries(

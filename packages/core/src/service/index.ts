@@ -617,8 +617,10 @@ export {
   PREPAYMENT_OPEN_STATES,
   type PrepaymentStep,
   prepaymentAccountOf,
+  prepaymentCaptureDue,
   prepaymentCaptureMinor,
   prepaymentNextStep,
+  prepaymentNotTaken,
 } from './reservations/prepayment'
 export {
   isLate,

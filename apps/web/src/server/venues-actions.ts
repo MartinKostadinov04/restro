@@ -397,6 +397,7 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
     if (error instanceof Error && 'digest' in error) throw error
     if (error instanceof ProvisionError) {
       if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
+      if (error.code === 'prepayments_open') return { ok: false, error: 'prepayments_open' }
       if (error.code === 'invalid_input' || error.code === 'venue_missing') {
         return { ok: false, error: 'invalid' }
       }

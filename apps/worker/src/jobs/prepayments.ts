@@ -5,18 +5,21 @@
 //   priced          make the hold (`createHold`) → `prepayment.hold_created`: the card form waits
 //   awaiting_guest  the check reads the provider (`readPayment`) → `prepayment.check`: held, let go
 //                   when the provider dropped it, `cancelling` once the form's time is over
-//   held            the reservation decides (`prepaymentNextStep`): confirmed → `capture`, then
-//                   `prepayment.captured`; declined, cancelled, deleted → `prepayment.cancel`;
-//                   a request nobody answered waits (D136 2.27), its hold read back at its deadline
+//   held            the commands' order decides (`prepaymentNextStep`): confirmed → `capture`, then
+//                   `prepayment.captured`; declined, cancelled, deleted before that →
+//                   `prepayment.cancel`; a request nobody answered waits (D136 2.27), its hold
+//                   read back at its deadline
 //   cancelling      release the hold (`release`; `findByPaymentId` when the hold's call had no
 //                   answer) → `prepayment.settle`
 //
 // Every provider call is recorded before and after (`payment.step`, D127 3.9) under a key that is
-// the same on every retry, so a call that landed is never made twice; an unknown outcome is read
-// back before anything else. Only the provider methods the table payment uses are called. The
-// platform's gate (`prepaymentsAllowed`) is read before a hold is asked for: closed, the
-// prepayment is let go, never held. This module must not import `./payments.ts` (it imports this
-// one): what it needs from there comes in as a `PrepaymentKit`.
+// the same on every retry, so a call that landed is never made twice. A refused or unanswered
+// capture or release is read back before anything is settled, a reading that says the money was
+// taken is recorded as taken whatever was asked, and a hold that still stands after its release was
+// refused is asked again under a new key until it is gone. Only the provider methods the table
+// payment uses are called. The platform's gate (`prepaymentsAllowed`) is read before a hold is asked
+// for: closed, the prepayment is let go, never held. This module must not import `./payments.ts`
+// (it imports this one): what it needs from there comes in as a `PrepaymentKit`.
 
 import {
   type Currency,
@@ -28,6 +31,7 @@ import {
 } from '@restro/core'
 import {
   type PAYMENT_STEP_NAMES,
+  prepaymentCaptureDue,
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentOf,
@@ -93,7 +97,7 @@ export type PrepaymentRunOutcome =
   | { readonly kind: 'at'; readonly state: string }
   | { readonly kind: 'missing' }
 
-/** The prepayment and what its reservation says of it. */
+/** The prepayment, what its reservation says of it, and whether it is to be taken. */
 async function read(kit: PrepaymentKit) {
   return withTenant(kit.pool, kit.target.tenantId, async (tx) => {
     const [row] = await tx
@@ -110,7 +114,8 @@ async function read(kit: PrepaymentKit) {
       })
       .from(reservations)
       .where(eq(reservations.id, payment.reservationId))
-    return { payment, reservation: reservation ?? null }
+    const captureDue = await prepaymentCaptureDue(tx, payment.reservationId, payment.id)
+    return { payment, reservation: reservation ?? null, captureDue }
   })
 }
 
@@ -136,6 +141,7 @@ function readingOf(read: ProviderPayment) {
     currency: read.currency,
     amountMinor: read.amountMinor,
     heldMinor: read.heldMinor,
+    capturedMinor: read.capturedMinor,
     captureBefore: read.captureBefore,
     threeDs: read.threeDs,
     authorisationCode: read.authorisationCode,
@@ -229,7 +235,18 @@ async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   }
 }
 
-/** `cancelling`: release the hold, if there is one, then settle the prepayment `released`. */
+/** Records that the money was taken, as the provider answered or reads it. */
+async function recordTaken(kit: PrepaymentKit, paymentId: string, capturedMinor: number) {
+  await kit.apply({
+    type: 'prepayment.captured',
+    paymentId,
+    outcome: 'captured',
+    capturedMinor,
+    code: null,
+  })
+}
+
+/** `cancelling`: release the hold, if there is one, then settle the prepayment. */
 async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   const settle = () =>
     kit.apply({
@@ -238,6 +255,16 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
       from: 'cancelling',
       reason: 'cancelled',
     })
+  /**
+   * Records what a reading shows: taken (a capture of ours that landed, or the venue's own in its
+   * dashboard), or let go. False where the hold may still stand.
+   */
+  const ended = async (reading: ProviderPayment): Promise<boolean> => {
+    if (reading.status === 'captured') await recordTaken(kit, payment.id, reading.capturedMinor)
+    else if (isOver(reading)) await settle()
+    else return false
+    return true
+  }
   const account = await kit.account()
   if (account === null || account.accountRef === null) {
     if (payment.providerPaymentRef === null && (await kit.latestStep('createHold')) === null) {
@@ -259,20 +286,22 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
       throw kit.retry('the provider could not say whether a prepayment hold was made')
     }
     await find('done', found.value === null ? 'none' : 'found')
-    if (found.value === null || isOver(found.value)) {
+    if (found.value === null) {
       await settle()
       return
     }
+    if (await ended(found.value)) return
     paymentRef = found.value.ref.provider
   }
-  // A release the provider refused is never sent again: the hold is read back (the recovery does
-  // it every 10 minutes) until the provider drops it, at its capture deadline at the latest.
+  // A release the provider refused is read back first (the recovery does it every 10 minutes).
+  // Where the hold still stands it is asked again under a new key (`not_landed`), until it lands or
+  // the provider drops the hold: a guest's money must not stay held.
   const lastRelease = await kit.latestStep('release')
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
     const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
     if (!reading.complete) throw kit.retry('the refused prepayment hold could not be read back')
-    if (isOver(reading.value)) await settle()
-    return
+    if (await ended(reading.value)) return
+    await kit.recordStep('release', await kit.providerKey('release'))('unknown', 'not_landed')
   }
   const idempotencyKey = await kit.providerKey('release')
   const step = kit.recordStep('release', idempotencyKey)
@@ -298,16 +327,13 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     await settle()
     return
   }
-  // Unknown or refused: read back. Gone is done; still held is tried again (unknown, with a new
-  // key) or read back later (refused).
+  // Unknown or refused: read back. Gone or taken is done; still held is tried again with a new
+  // key, at once (unknown) or by the recovery (refused).
   const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
   const gone = reading.complete && isOver(reading.value)
   if (outcome.kind === 'refused') {
     await step('refused', outcome.refusal.code)
-    if (gone) {
-      await settle()
-      return
-    }
+    if (reading.complete && (await ended(reading.value))) return
     kit.log.error(
       { paymentId: payment.id, code: outcome.refusal.code },
       'the provider refused to release a prepayment Restro let go',
@@ -316,14 +342,17 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   }
   const still = reading.complete && reading.value.status === 'held'
   await step('unknown', gone ? 'landed' : still ? 'not_landed' : 'unknown')
-  if (gone) {
-    await settle()
-    return
-  }
+  if (reading.complete && (await ended(reading.value))) return
   throw kit.retry('the prepayment release has an unknown outcome')
 }
 
-/** `held`, its booking confirmed: take the amount (never above what the card holds). */
+/**
+ * Refusals of a capture that say nothing about whether the money can be taken: our key was used
+ * with another request, or the payment is taken already. The reading answers instead.
+ */
+const NOT_A_NO: readonly string[] = ['key_reused', 'already_captured']
+
+/** `held`, to be taken: take the amount (never above what the card holds). */
 async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Promise<void> {
   const account = await kit.account()
   if (account === null || account.accountRef === null) {
@@ -336,22 +365,6 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   const provider = kit.provider(payment.providerKind)
   const accountRef = providerRef(account.accountRef)
   const paymentRef = providerRef(payment.providerPaymentRef)
-  const captured = (capturedMinor: number) =>
-    kit.apply({
-      type: 'prepayment.captured',
-      paymentId: payment.id,
-      outcome: 'captured',
-      capturedMinor,
-      code: null,
-    })
-  const failed = (code: string) =>
-    kit.apply({
-      type: 'prepayment.captured',
-      paymentId: payment.id,
-      outcome: 'refused',
-      capturedMinor: null,
-      code,
-    })
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
   await step('attempting')
@@ -364,30 +377,34 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   }
   if (outcome.kind === 'done') {
     await step('done')
-    await captured(outcome.result.capturedMinor)
+    await recordTaken(kit, payment.id, outcome.result.capturedMinor)
     return
   }
-  if (outcome.kind === 'refused' && outcome.refusal.code !== 'already_captured') {
-    await step('refused', outcome.refusal.code)
-    await failed(outcome.refusal.code)
-    return
-  }
-  // Unknown, or captured already: read back. Still held is tried again with a new key.
+  // Refused or unanswered: the provider is read before anything is settled, since an earlier call
+  // of ours may have landed, its answer lost.
+  const refusal = outcome.kind === 'refused' ? outcome.refusal.code : null
   const reading = await provider.readPayment(accountRef, paymentRef)
   const landed = reading.complete && reading.value.status === 'captured'
   const gone = reading.complete && isOver(reading.value)
-  const answer = landed ? 'landed' : gone ? 'gone' : reading.complete ? 'not_landed' : 'unknown'
-  await step(
-    outcome.kind === 'refused' ? 'refused' : 'unknown',
-    outcome.kind === 'refused' ? outcome.refusal.code : answer,
-  )
+  const held = reading.complete && reading.value.status === 'held'
+  // Nothing said no and the hold stands: asked again with a new key (`not_landed`).
+  const again = held && (refusal === null || NOT_A_NO.includes(refusal))
+  if (refusal !== null && !again) await step('refused', refusal)
+  else await step('unknown', landed ? 'landed' : gone ? 'gone' : held ? 'not_landed' : 'unknown')
   if (reading.complete && landed) {
-    await captured(reading.value.capturedMinor)
+    await recordTaken(kit, payment.id, reading.value.capturedMinor)
     return
   }
-  // The hold is gone: no capture can land any more.
-  if (gone) {
-    await failed('not_held')
+  // A no with the money not taken: the hold, where it still stands, is let go next.
+  if (gone || (held && !again)) {
+    await kit.apply({
+      type: 'prepayment.captured',
+      paymentId: payment.id,
+      outcome: 'refused',
+      capturedMinor: null,
+      code: refusal ?? 'not_held',
+      holdStands: held,
+    })
     return
   }
   throw kit.retry('the prepayment capture has an unknown outcome')
@@ -395,7 +412,7 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
 
 /** A held prepayment: what its reservation says now. */
 async function decide(kit: PrepaymentKit, found: Read): Promise<void> {
-  const next = prepaymentNextStep(found.reservation)
+  const next = prepaymentNextStep(found.reservation, found.captureDue)
   if (next === 'capture') {
     await capture(kit, found)
     return

@@ -2,7 +2,8 @@
 
 // The Prepayment line of a reservation's sheet (#582; spec #322, Implementation Decisions 4; D136):
 // how the booking's prepayment stands — asked (the guest's card not held yet), held, taken, let go,
-// or not taken — and, while it is asked or held, the amount Confirm takes. The amount is typed in
+// or not taken — and, while the request waits for its answer, the amount Confirm takes (from the
+// answer on it never changes). The amount is typed in
 // place and saved on Enter or when the field is left, with Undo on the toast; it is at most what the
 // card holds (a hold is never raised) and at least the smallest amount the venue's payment account
 // takes. A role without `reservations.pay_rule` reads the line as text and one line saying who may;
@@ -83,6 +84,7 @@ export function usePrepaymentAmount({
             return t('pp_above', { held: money(details.heldMinor, currency) })
           }
           if (error === 'prepayment_settled') return t('pp_settled')
+          if (error === 'prepayment_answered') return t('pp_answered')
           return null
         },
         after: () => {
@@ -128,7 +130,11 @@ export function PrepaymentSection({
   if (prepayment === null) return null
 
   const amount = money(prepayment.amountMinor, prepayment.currency)
-  const open = prepayment.state === 'asked' || prepayment.state === 'held'
+  // The amount changes while the request waits for its answer: Confirm asks for the capture.
+  const answered = detail.row.status !== 'requested'
+  const open = !answered && (prepayment.state === 'asked' || prepayment.state === 'held')
+  const words =
+    answered && prepayment.state === 'held' ? 'pp_held_answered' : STATE_WORDS[prepayment.state]
   // On a shared device the field is drawn and the PIN sheet names the person (D141).
   const may = (frame.can.payRule || frame.device) && onAmount !== undefined
   const party: PartyName = detail.row.name ?? t('no_name')
@@ -171,7 +177,7 @@ export function PrepaymentSection({
     <section className="space-y-2" data-testid="rv-prepay">
       <h3 className="font-medium">{t('pp_title')}</h3>
       <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-state">
-        {t(STATE_WORDS[prepayment.state], { amount })}
+        {t(words, { amount })}
       </p>
       {open && may ? (
         <div className="grid gap-1">

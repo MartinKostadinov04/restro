@@ -849,7 +849,8 @@ export async function cancelReservation(
   })
   // A guest with an address is told (#576, D136); the caller queues the email from the answer.
   const email = await guestEmailOwed(stx, reservation, 'reservation_cancelled')
-  // A cancel, the guest's own included, lets the prepayment go (D136, #582).
+  // A cancel, the guest's own included, lets a prepayment go that was not yet to be taken; once
+  // Confirm found the card held, the money is kept (D136, #582).
   owePrepaymentStep(stx, reservation)
   return accepted(null, { details: { reservationId: reservation.id, ...email } })
 }
@@ -898,7 +899,7 @@ export async function deleteReservation(
     reason: command.reason ?? undefined,
     details: { freed: freed.join(',') },
   })
-  // Out of the book: no money is kept for a line nobody sees (#582). Restore does not hold again.
+  // As a cancel (D136, #582): a hold not yet to be taken is let go. Restore does not hold again.
   owePrepaymentStep(stx, reservation)
   return accepted(null, { details: { reservationId: reservation.id } })
 }

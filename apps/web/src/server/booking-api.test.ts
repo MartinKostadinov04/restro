@@ -13,6 +13,7 @@ const core = vi.hoisted(() => ({
   readBookingNight: vi.fn(),
   readBookingSpots: vi.fn(),
   requestBooking: vi.fn(),
+  readBookingPrepayment: vi.fn(),
 }))
 const log = vi.hoisted(() => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }))
 
@@ -21,10 +22,13 @@ vi.mock('@restro/core/service', async (importOriginal) => ({
   readBookingNight: core.readBookingNight,
   readBookingSpots: core.readBookingSpots,
   requestBooking: core.requestBooking,
+  readBookingPrepayment: core.readBookingPrepayment,
 }))
 vi.mock('./log', () => log)
 
-const { handleBookingNight, handleBookingRequest } = await import('./booking-api')
+const { handleBookingNight, handleBookingPayment, handleBookingRequest } = await import(
+  './booking-api'
+)
 
 const ORG = newId('tn')
 const VENUE = newId('vn')
@@ -41,7 +45,7 @@ function deps(limits: Partial<BadCodeLimits> = {}) {
       blockAfter: 100,
       ...limits,
     })
-  return { pool, humanCheck, requests: limiter(), nights: limiter() }
+  return { pool, humanCheck, requests: limiter(), nights: limiter(), payments: limiter() }
 }
 
 const FORM = {
@@ -330,5 +334,27 @@ describe('POST /api/booking', () => {
       expect(text).not.toContain(value)
     }
     expect(text).toContain(VENUE)
+  })
+})
+
+describe('GET /api/booking/payment', () => {
+  it('makes a network that asks about prepayments too often wait, before core is asked', async () => {
+    core.readBookingPrepayment.mockReset()
+    core.readBookingPrepayment.mockResolvedValue(null)
+    const limited = deps({ blockAfter: 2 })
+    const ask = () =>
+      handleBookingPayment(
+        new Request(`http://localhost/api/booking/payment?organization=${ORG}&venue=${VENUE}`, {
+          headers: {
+            'X-Forwarded-For': '203.0.113.9',
+            'X-Restro-Payment': 'h'.repeat(22),
+          },
+        }),
+        limited,
+      )
+    expect((await ask()).status).toBe(404)
+    const second = await ask()
+    expect(second.status).toBe(429)
+    expect(await second.json()).toEqual({ code: 'rate_limited' })
   })
 })

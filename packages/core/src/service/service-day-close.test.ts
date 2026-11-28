@@ -116,6 +116,32 @@ describe.skipIf(!hasDatabase)('closing a service day (as the restro_app role)', 
         randomUUID(),
       ],
     )
+    // A booking of the day whose prepayment was taken (#582): never a part of the night's money.
+    const booking = `rv_${randomUUID().replaceAll('-', '')}`
+    await world.owner.query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $4::date + time '22:00', 'booking', 'cancelled', 4, 'Maria',
+               'restro', 'system', 'test-seed')`,
+      [booking, world.tenantId, world.venueId, CLOSED_DAY],
+    )
+    await world.owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+          amount_minor, tip_minor, captured_minor, currency, provider_kind, settled_at,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 3000, 0, 3000, 'EUR', 'sim',
+               now(), 'guest', 'guest', 'test-seed')`,
+      [
+        `py_${randomUUID().replaceAll('-', '')}`,
+        world.tenantId,
+        world.venueId,
+        booking,
+        CLOSED_DAY,
+        createHash('sha256').update(randomUUID()).digest('hex'),
+      ],
+    )
     const sittingToday = await world.openSitting(t3)
     sentToday = await world.addSentOrder({
       tableId: t3,

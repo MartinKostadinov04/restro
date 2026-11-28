@@ -21,10 +21,12 @@
 // one is simply unknown. Both answers are `no-store`. Nothing about the guest (the name, the phone,
 // the email, the note, the address) is logged: only the event and the venue.
 //
-// The limits: a network may send 20 requests and ask about 120 nights in 10 minutes, then waits 15
-// minutes (the bad-code limiter's mechanism, `guard/bad-codes.ts`; a club's guests usually book
-// from their own networks, and a request that is the same request again is one row). Turnstile is
-// the real gate on the write.
+// The limits: a network may send 20 requests, ask about 120 nights and ask how a prepayment
+// stands 1500 times in 10 minutes, then waits 15 minutes (the bad-code limiter's mechanism,
+// `guard/bad-codes.ts`; a club's guests usually book from their own networks, and a request that is
+// the same request again is one row). The page asks about its prepayment every 2 seconds while its
+// card form is open, so that limit allows five guests of one network at once; the handle is 128
+// random bits, so the limit is against load. Turnstile is the real gate on the write.
 //
 // The logic sits here, apart from the route files, so tests can call it with their own pool.
 
@@ -70,6 +72,7 @@ export interface BookingApiDeps {
   readonly now?: () => Date
   readonly requests?: BadCodeLimiter
   readonly nights?: BadCodeLimiter
+  readonly payments?: BadCodeLimiter
   /** The key the guest's own link is made with (#579); without it a request gets no link. */
   readonly guestLinkKey?: string
   /** Queues the request's email in the command's transaction (#579); tests pass their own. */
@@ -117,9 +120,17 @@ const NIGHT_LIMITS = {
   blockAfter: 120,
 }
 
+/** How many times a network may ask about a prepayment in the window before it waits. */
+const PAYMENT_LIMITS = {
+  ...BAD_CODE_LIMITS,
+  turnstileAfter: Number.MAX_SAFE_INTEGER,
+  blockAfter: 1500,
+}
+
 /** The process's limiters (one web instance at pilot scale, as the bad-code limiter). */
 export const bookingRequests = new BadCodeLimiter(REQUEST_LIMITS)
 export const bookingNights = new BadCodeLimiter(NIGHT_LIMITS)
+export const bookingPayments = new BadCodeLimiter(PAYMENT_LIMITS)
 
 /** True when the network may go on; counts this ask. */
 function allowed(limiter: BadCodeLimiter, request: Request): boolean {
@@ -257,6 +268,9 @@ export async function handleBookingPayment(
   const url = new URL(request.url)
   const parsed = BookingPaymentQuerySchema.safeParse(Object.fromEntries(url.searchParams))
   if (!parsed.success) return json({ code: 'invalid_request' }, 400)
+  if (!allowed(deps.payments ?? bookingPayments, request)) {
+    return json({ code: 'rate_limited' }, 429)
+  }
   const handle = paymentHandleOf(request)
   if (handle === undefined) return json({ code: 'unknown_payment' }, 404)
   const queue = deps.queuePayment

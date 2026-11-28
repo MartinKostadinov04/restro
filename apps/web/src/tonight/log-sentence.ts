@@ -137,6 +137,7 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
 const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
   asked: 'lg_rv_prepay_asked',
   held: 'lg_rv_prepay_held',
+  due: 'lg_rv_prepay_due',
   taken: 'lg_rv_prepay_taken',
   released: 'lg_rv_prepay_released',
   not_held: 'lg_rv_prepay_not_held',

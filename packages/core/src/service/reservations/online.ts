@@ -133,6 +133,8 @@ export async function setOnlineBooking(
 
 /** What a guest's request names: never a status or a time (the command decides). */
 export interface ReservationRequestCommand {
+  /** The page's own id for the request: the same one again is the same request. */
+  readonly actionId: string
   readonly serviceDate: string
   readonly partySize: number
   readonly guestName: string
@@ -203,18 +205,20 @@ export async function requestReservation(
       held.length === pick.spotIds.length &&
       pick.spotIds.every((spotId) => held.includes(spotId))
     if (!samePick) return refuse('already_requested')
-    // The handle the page holds now is the new one, while the card form still stands (#582).
-    const prepaymentId = await repeatPrepayment(
-      stx,
-      already.id,
-      command.prepaymentHandleHash ?? null,
-    )
+    // A booking with a prepayment answers only the page that asked for it (#582): that page gets
+    // the handle it holds now, while the card form still stands. Anybody else is told the night
+    // is asked for already, and nothing about the card.
+    const prepaid = await repeatPrepayment(stx, already.id, {
+      actionId: command.actionId,
+      handleHash: command.prepaymentHandleHash ?? null,
+    })
+    if (prepaid.kind === 'other') return refuse('already_requested')
     return accepted(null, {
       details: {
         reservationId: already.id,
         repeated: true,
         status: already.status,
-        ...(prepaymentId === null ? {} : { prepaymentId }),
+        ...(prepaid.kind === 'replaced' ? { prepaymentId: prepaid.paymentId } : {}),
       },
     })
   }
@@ -285,6 +289,7 @@ export async function requestReservation(
       serviceDate: command.serviceDate,
       guestId,
       handleHash: command.prepaymentHandleHash ?? null,
+      actionId: command.actionId,
     },
     online,
   )

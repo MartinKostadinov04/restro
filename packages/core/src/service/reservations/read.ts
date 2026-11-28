@@ -39,6 +39,7 @@ import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
+import { prepaymentNotTaken } from './prepayment'
 import { nightWritable, type ReservationRefusal } from './rows'
 import {
   endedByNightEnd,
@@ -225,7 +226,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 /**
  * The sheet's prepayment, from the reservation's `prepay_` columns and its payment: the payment says
- * what is held, and a capture that failed (`capture_failed`) reads as not taken.
+ * what is held, and a capture the provider refused reads as not taken (`prepaymentNotTaken`).
  */
 async function prepaymentOfRow(
   tx: ReadTx,
@@ -244,7 +245,11 @@ async function prepaymentOfRow(
     row.prepayPaymentId === null
       ? []
       : await tx
-          .select({ state: payments.state, amountMinor: payments.amountMinor })
+          .select({
+            state: payments.state,
+            reason: payments.reason,
+            amountMinor: payments.amountMinor,
+          })
           .from(payments)
           .where(
             and(
@@ -254,7 +259,7 @@ async function prepaymentOfRow(
             ),
           )
   const state =
-    payment?.state === 'capture_failed'
+    payment !== undefined && prepaymentNotTaken(payment)
       ? 'not_taken'
       : row.prepayState === 'held' || row.prepayState === 'taken' || row.prepayState === 'released'
         ? row.prepayState

@@ -2,8 +2,10 @@
 // jobs' real code on Postgres as the restro_app role, against the simulated payment provider
 // (`@restro/sim-pay`): the guest's request asks it, the worker makes the hold and the guest's card
 // holds it; Confirm takes it (held → taken) and Decline lets it go (held → released), each provider
-// call recorded before and after. A prepayment never carries a table or a sitting. Nothing real is
-// reached: the provider is the simulator.
+// call recorded before and after. A prepayment never carries a table or a sitting. The money paths
+// that go wrong are here too: a lost answer, a refused capture or release, money the provider shows
+// taken, and a cancellation that races the capture. Nothing real is reached: the provider is the
+// simulator.
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -14,9 +16,11 @@ import {
   serviceDate,
   type VenueId,
 } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { archiveVenue, provisionTenant, provisionVenue } from '@restro/core/apply'
 import {
   applyService,
+  cancelGuestBooking,
+  guestLinkToken,
   requestBooking,
   type ServiceCommand,
   type ServiceContext,
@@ -28,7 +32,7 @@ import {
   ManualClock as SimPayClock,
   SimPayEngine,
 } from '@restro/sim-pay'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
@@ -49,6 +53,8 @@ const NIGHT = { opens: '22:00', lastOrders: '04:30', closes: '05:30' }
 const HOURS = { mon: NIGHT, tue: NIGHT, wed: NIGHT, thu: NIGHT, fri: NIGHT, sat: NIGHT, sun: NIGHT }
 /** The venue's prepayment: 20.00 in its currency. */
 const AMOUNT_MINOR = 2000
+/** The guest-link key (`GUEST_LINK_KEY`) the guest's own Cancel is opened with. */
+const LINK_KEY = `prepayment-test-key-${'k'.repeat(32)}`
 
 describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", () => {
   let db: TestDatabase
@@ -144,24 +150,50 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       )
     ).map((row) => `${row.step}:${row.outcome}`)
 
-  /** A guest's request from the booking page, its prepayment held on his card. */
-  async function heldBooking() {
-    const asked = await requestBooking(pool, {
+  const somePhone = () => `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`
+  /** The guest's request as the booking page sends it. */
+  const ask = (request: { actionId?: string; phone?: string; serviceDate?: string } = {}) =>
+    requestBooking(pool, {
       tenantId,
       venueId,
-      actionId: randomUUID(),
-      serviceDate: night,
+      actionId: request.actionId ?? randomUUID(),
+      serviceDate: request.serviceDate ?? night,
       partySize: 4,
       guestName: 'Мария Петрова',
-      phone: `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
+      phone: request.phone ?? somePhone(),
       email: 'maria-582@example.test',
       note: null,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),
       prepaymentsAllowed: true,
+      guestLinkKey: LINK_KEY,
       queueJobs: async () => {},
     })
+
+  const run = (paymentId: string) => preparePayment(env(), target(paymentId), deps())
+  const confirm = (reservationId: string) =>
+    apply({ type: 'reservation.confirm', reservationId } as ServiceCommand)
+  const decline = (reservationId: string) =>
+    apply({ type: 'reservation.decline', reservationId } as ServiceCommand)
+  const atProvider = (paymentId: string) =>
+    engine.paymentsOf(providerRef(accountRef), paymentId as never)[0]
+  /** A capture made past the worker's records: the venue's dashboard, or a call we lost. */
+  const captureAtProvider = (
+    paymentRef: ReturnType<typeof providerRef>,
+    idempotencyKey: string,
+    amountMinor = AMOUNT_MINOR,
+  ) =>
+    provider.capture({
+      accountRef: providerRef(accountRef),
+      paymentRef,
+      amountMinor,
+      idempotencyKey,
+    })
+
+  /** A guest's request from the booking page, its prepayment held on his card. */
+  async function heldBooking(serviceDay?: string) {
+    const asked = await ask({ serviceDate: serviceDay })
     if (asked.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(asked)}`)
     expect(asked.prepaymentHandle).toEqual(expect.any(String))
     const reservationId = asked.details.reservationId as string
@@ -190,6 +222,8 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     })
     return { reservationId, paymentId, ref }
   }
+
+  afterEach(() => engine.clearFaults())
 
   beforeAll(async () => {
     db = await createTestDatabase()
@@ -327,5 +361,222 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     await expect(
       query('update restro.payments set reservation_id = null where id = $1', [paymentId]),
     ).rejects.toThrow(/payments_table_or_reservation/)
+  })
+
+  it('records money the provider shows taken when the release finds it so', async () => {
+    const { reservationId, paymentId, ref } = await heldBooking()
+    await captureAtProvider(ref, `dashboard:${paymentId}`)
+    await decline(reservationId)
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'captured',
+      captured_minor: String(AMOUNT_MINOR),
+    })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'taken' })
+  })
+
+  it('records money the provider shows taken on a held prepayment at its check', async () => {
+    const { reservationId, paymentId, ref } = await heldBooking()
+    await captureAtProvider(ref, `dashboard:${paymentId}`, 1500)
+
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'captured',
+    })
+    expect(await stored(paymentId)).toMatchObject({ state: 'captured', captured_minor: '1500' })
+    expect(await reservation(reservationId)).toMatchObject({
+      status: 'requested',
+      prepay_state: 'taken',
+      prepay_minor: '1500',
+    })
+  })
+
+  it('keeps the amount once Confirm asked for the capture, through a lost answer', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await confirm(reservationId)
+    // The capture lands, its answer is lost and the read back fails: nothing is concluded.
+    engine.fault('capture', { kind: 'land_then_timeout' })
+    engine.failReads()
+    await expect(run(paymentId)).rejects.toThrow(/unknown outcome/)
+    engine.clearFaults()
+
+    const { result } = await applyService(
+      pool,
+      {
+        type: 'reservation.prepayment_amount',
+        reservationId,
+        amountMinor: 1500,
+        providerMinimumMinor: 50,
+      } as ServiceCommand,
+      staff(),
+    )
+    expect(result).toMatchObject({ status: 'refused', code: 'prepayment_answered' })
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await stored(paymentId)).toMatchObject({ captured_minor: String(AMOUNT_MINOR) })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'taken' })
+  })
+
+  it('reads back a capture refused for its key: the earlier call had taken the money', async () => {
+    const { reservationId, paymentId, ref } = await heldBooking()
+    await confirm(reservationId)
+    // An earlier call under the worker's key, with another amount, whose answer was lost.
+    await captureAtProvider(ref, `${paymentId}:capture`, 1500)
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await stored(paymentId)).toMatchObject({ state: 'captured', captured_minor: '1500' })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'taken' })
+  })
+
+  it('asks again under a new key when the key is refused and the card still holds', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await confirm(reservationId)
+    engine.fault('capture', { kind: 'refuse', code: 'key_reused' })
+
+    await expect(run(paymentId)).rejects.toThrow(/unknown outcome/)
+    expect(await stored(paymentId)).toMatchObject({ state: 'held' })
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+  })
+
+  it('records a capture that landed before the worker could write it down', async () => {
+    const { reservationId, paymentId, ref } = await heldBooking()
+    await confirm(reservationId)
+    await captureAtProvider(ref, `${paymentId}:capture`)
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await stored(paymentId)).toMatchObject({ captured_minor: String(AMOUNT_MINOR) })
+    expect(atProvider(paymentId)).toMatchObject({
+      status: 'captured',
+      capturedMinor: AMOUNT_MINOR,
+    })
+  })
+
+  it('takes the money once when a capture got no answer and never landed', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await confirm(reservationId)
+    engine.fault('capture', { kind: 'timeout_before' })
+
+    await expect(run(paymentId)).rejects.toThrow(/unknown outcome/)
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(atProvider(paymentId)).toMatchObject({ capturedMinor: AMOUNT_MINOR })
+  })
+
+  it.each(['capture_refused', 'access_lost'] as const)(
+    'lets the hold go when the capture is refused (%s): capture_failed',
+    async (code) => {
+      const { reservationId, paymentId } = await heldBooking()
+      await confirm(reservationId)
+      engine.fault('capture', { kind: 'refuse', code })
+
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'capture_failed' })
+      expect(await stored(paymentId)).toMatchObject({ reason: code, captured_minor: null })
+      expect(atProvider(paymentId)).toMatchObject({ status: 'released', heldMinor: 0 })
+    },
+  )
+
+  it('asks a refused release again until it lands, then settles capture_failed', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await confirm(reservationId)
+    engine.fault('capture', { kind: 'refuse', code: 'capture_refused' })
+    engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+    expect(atProvider(paymentId)).toMatchObject({ status: 'held' })
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'capture_failed' })
+    expect(atProvider(paymentId)).toMatchObject({ status: 'released', heldMinor: 0 })
+  })
+
+  it.each([
+    ['landed', 'land_then_timeout'],
+    ['never landed', 'timeout_before'],
+  ] as const)('releases once when the release got no answer and %s', async (_, kind) => {
+    const { reservationId, paymentId } = await heldBooking()
+    await decline(reservationId)
+    engine.fault('release', { kind })
+
+    if (kind === 'timeout_before') await expect(run(paymentId)).rejects.toThrow(/unknown outcome/)
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+    expect(atProvider(paymentId)).toMatchObject({ status: 'released', capturedMinor: 0 })
+  })
+
+  it('keeps the money when the guest cancels after Confirm, the capture not run yet', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await confirm(reservationId)
+    const cancelled = await cancelGuestBooking(pool, {
+      tenantId,
+      venueId,
+      token: guestLinkToken(LINK_KEY, reservationId),
+      guestLinkKey: LINK_KEY,
+      actionId: randomUUID(),
+      humanToken: 'token',
+      humanCheck: async () => 'passed',
+    })
+    expect(cancelled).toMatchObject({ status: 'accepted' })
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await reservation(reservationId)).toMatchObject({
+      status: 'cancelled',
+      prepay_state: 'taken',
+    })
+  })
+
+  it('releases when the booking is cancelled before Confirm', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await apply({ type: 'reservation.cancel', reservationId } as ServiceCommand)
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+    expect(atProvider(paymentId)).toMatchObject({ status: 'released', capturedMinor: 0 })
+  })
+
+  it("takes the money when the night's end sweeps the booking before the capture ran", async () => {
+    // A night of its own: the sweep moves every party of the night.
+    const later = new Date(`${night}T12:00:00Z`)
+    later.setUTCDate(later.getUTCDate() + 1)
+    const otherNight = later.toISOString().slice(0, 10)
+    const { reservationId, paymentId } = await heldBooking(otherNight)
+    await confirm(reservationId)
+    later.setUTCDate(later.getUTCDate() + 2)
+    const { result } = await applyService(
+      pool,
+      { type: 'reservation_night.sweep', serviceDate: otherNight } as ServiceCommand,
+      {
+        tenantId,
+        venueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: `sweep-${randomUUID()}`,
+        now: later,
+      },
+    )
+    expect(result).toMatchObject({ status: 'accepted', details: { changed: true } })
+    expect(await reservation(reservationId)).toMatchObject({ status: 'no_show' })
+
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'taken' })
+  })
+
+  it('gives the card form back only to the page that asked: the same action id', async () => {
+    const phone = somePhone()
+    const actionId = randomUUID()
+    const first = await ask({ phone, actionId })
+    if (first.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(first)}`)
+
+    // Somebody else with the guest's number, night and pick.
+    const stranger = await ask({ phone })
+    expect(stranger).toMatchObject({ status: 'refused', code: 'already_requested' })
+    expect(JSON.stringify(stranger)).not.toContain('prepaymentHandle')
+
+    const again = await ask({ phone, actionId })
+    expect(again).toMatchObject({ status: 'accepted', prepaymentHandle: expect.any(String) })
+  })
+
+  // Last: without the refusal it deletes the venue every other case uses.
+  it('refuses to delete a venue while a prepayment is held', async () => {
+    await heldBooking()
+    await expect(archiveVenue(pool, tenantId, venueId)).rejects.toMatchObject({
+      code: 'prepayments_open',
+    })
   })
 })

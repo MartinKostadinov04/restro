@@ -71,8 +71,17 @@ export function openOwnerPool(): pg.Pool {
 
 /** Tenant tables emptied by `cleanUp`, children before parents (foreign keys). */
 const TABLES_CHILDREN_FIRST = [
-  // The reservation tables (migration 0046) first: they refer to the staff members, the plans and
-  // the venues the lists below empty.
+  // The paying tables (migration 0030) first, before the service tables they refer to and before
+  // the reservations a prepayment names (0064, #582).
+  'payment_refunds',
+  'payment_steps',
+  // A group payment's cards (0058), after the refunds and steps that name them (#546).
+  'payment_holds',
+  'payment_lines',
+  'payments',
+  'payment_accounts',
+  // The reservation tables (migration 0046): they refer to the staff members, the plans and the
+  // venues the lists below empty.
   'guest_private_notes',
   'reservation_spots',
   'reservations',
@@ -82,14 +91,6 @@ const TABLES_CHILDREN_FIRST = [
   'venue_spot_kinds',
   'reservation_settings',
   'reservation_nights',
-  // The paying tables (migration 0030), before the service tables they refer to.
-  'payment_refunds',
-  'payment_steps',
-  // A group payment's cards (0058), after the refunds and steps that name them (#546).
-  'payment_holds',
-  'payment_lines',
-  'payments',
-  'payment_accounts',
   // The service tables (migration 0028), written by core/service's tests.
   'sent_order_notes',
   'log_entries',

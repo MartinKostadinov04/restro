@@ -15,11 +15,26 @@
 //   a delete or the night's end lets it go (`release`, then `prepayment.settle`); a request nobody
 //   answered yet waits, and never cancels itself (D136 2.27). The answer owes the worker its step
 //   (`owePrepaymentStep`); the recovery tick is the backstop.
+// - **Keep or release is decided by the commands' order** (D136): the first command that finds the
+//   booking confirmed with the card held records that it is to be taken (`markCaptureDue`, a Log
+//   entry), and nothing after it, a cancel or a delete included, lets it go by itself. A booking
+//   cancelled before that is let go.
+// - A reading that says the money was taken is always recorded (`recordCaptured`), whoever took it:
+//   a capture of ours whose answer was lost, or the venue in its provider's dashboard.
+// - A capture the provider refuses while the hold still stands lets the hold go, and the prepayment
+//   ends `capture_failed`, "not taken" (`NOT_TAKEN`).
 //
 // Money is integer minor units of the venue's currency (rule 8). The guest is told by email when it
 // is taken and when his card is no longer held; neither email is a receipt (D175).
 
-import { paymentAccounts, payments, reservationSettings, reservations } from '@restro/db'
+import {
+  logEntries,
+  paymentAccounts,
+  payments,
+  type ReadTx,
+  reservationSettings,
+  reservations,
+} from '@restro/db'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId } from '../../ids'
@@ -51,11 +66,14 @@ const CONFIRMED_STATUSES: readonly string[] = [
  * The step a held prepayment takes for its reservation (D136): taken once the booking is confirmed
  * (or confirmed itself), let go once it is declined, cancelled or taken out of the book, and kept
  * while the request waits for an answer. A reservation gone or of an unknown status lets it go:
- * money is never taken for a booking Restro cannot show.
+ * money is never taken for a booking Restro cannot show. Once a command recorded that it is to be
+ * taken (`captureDue`, `markCaptureDue`), what happens to the booking after changes nothing.
  */
 export function prepaymentNextStep(
   reservation: { readonly status: string; readonly deletedAt: Date | null } | null,
+  captureDue = false,
 ): PrepaymentStep {
+  if (captureDue) return 'capture'
   if (reservation === null || reservation.deletedAt !== null) return 'release'
   if (reservation.status === 'requested') return 'wait'
   return CONFIRMED_STATUSES.includes(reservation.status) ? 'capture' : 'release'
@@ -63,6 +81,45 @@ export function prepaymentNextStep(
 
 /** The payment states a prepayment is in before it is final. */
 const OPEN_STATES = ['priced', 'awaiting_guest', 'held', 'cancelling'] as const
+
+/** The states a hold of ours may still stand in, so a capture of it can be found. */
+const CAPTURABLE_STATES: readonly string[] = ['awaiting_guest', 'held', 'cancelling']
+
+/**
+ * The start of a `cancelling` prepayment's reason when its capture was refused: once the hold is
+ * let go it ends `capture_failed`, with the provider's code as its reason.
+ */
+const NOT_TAKEN = 'not_taken_'
+
+/** True where the prepayment's capture was refused: it was not taken, and will not be. */
+export function prepaymentNotTaken(payment: {
+  readonly state: string
+  readonly reason: string | null
+}): boolean {
+  if (payment.state === 'capture_failed') return true
+  return payment.state === 'cancelling' && (payment.reason ?? '').startsWith(NOT_TAKEN)
+}
+
+/** True where a command recorded that this prepayment is to be taken (`markCaptureDue`). */
+export async function prepaymentCaptureDue(
+  tx: Pick<ReadTx, 'select'>,
+  reservationId: string,
+  paymentId: string,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ seq: logEntries.seq })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.reservationId, reservationId),
+        eq(logEntries.paymentId, paymentId),
+        eq(logEntries.kind, 'reservation.prepayment'),
+        eq(logEntries.toState, 'due'),
+      ),
+    )
+    .limit(1)
+  return row !== undefined
+}
 
 /** The venue's account, when it can take a prepayment now: connected and not paused. */
 export async function prepaymentAccountOf(
@@ -132,6 +189,8 @@ export async function askPrepayment(
     readonly serviceDate: string
     readonly guestId: string
     readonly handleHash: string | null
+    /** The page's id for the request: only it gets a new handle (`repeatPrepayment`). */
+    readonly actionId: string
   },
   online: OnlineSettings,
 ): Promise<string | null> {
@@ -143,6 +202,11 @@ export async function askPrepayment(
   const paymentId = newId('py')
   const amountMinor = online.prepaymentMinor
   const currency = stx.venue.currency
+  // An action id names one payment of the business: a page that books a second night keeps its id.
+  const [used] = await stx.tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(eq(payments.actionId, booking.actionId))
   await stx.tx.insert(payments).values({
     id: paymentId,
     tenantId: stx.tenantId,
@@ -156,7 +220,7 @@ export async function askPrepayment(
     kind: 'prepayment',
     state: 'priced',
     handleHash: booking.handleHash,
-    actionId: null,
+    actionId: used === undefined ? booking.actionId : null,
     amountMinor,
     currency,
     providerKind: account.providerKind,
@@ -185,24 +249,38 @@ export async function askPrepayment(
 }
 
 /**
- * The prepayment of a repeated request (the guest tapped again, or lost the first answer): the
- * handle the page holds now is the new one, so the hash is replaced while the card form still
- * stands; null when the booking has none, or it is past the card form.
+ * What a request that names a booking already asked for does with its prepayment. Only the page
+ * that made the request, known by its action id, gets a new card-form handle (`replaced`, while the
+ * form still stands; `own` once past it). Anybody else who sends the same name, number, night and
+ * pick is `other`, and the caller refuses him: the handle opens the guest's card form, and
+ * replacing it would lock the guest out of his own. `none`: the booking has no prepayment.
  */
 export async function repeatPrepayment(
   stx: ServiceTx,
   reservationId: string,
-  handleHash: string | null,
-): Promise<string | null> {
-  if (handleHash === null) return null
+  request: { readonly actionId: string; readonly handleHash: string | null },
+): Promise<
+  | { readonly kind: 'none' | 'other' | 'own' }
+  | { readonly kind: 'replaced'; readonly paymentId: string }
+> {
   const [row] = await stx.tx
-    .select({ id: reservations.prepayPaymentId })
+    .select({ id: payments.id, actionId: payments.actionId })
     .from(reservations)
+    .innerJoin(
+      payments,
+      and(
+        eq(payments.tenantId, reservations.tenantId),
+        eq(payments.id, reservations.prepayPaymentId),
+        eq(payments.kind, 'prepayment'),
+      ),
+    )
     .where(and(eq(reservations.id, reservationId), eq(reservations.venueId, stx.venueId)))
-  if (row?.id == null) return null
-  const moved = await stx.tx
+  if (row === undefined) return { kind: 'none' }
+  if (row.actionId !== request.actionId) return { kind: 'other' }
+  if (request.handleHash === null) return { kind: 'own' }
+  const [moved] = await stx.tx
     .update(payments)
-    .set({ handleHash, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ handleHash: request.handleHash, ...stx.provenance, updatedAt: sql`now()` })
     .where(
       and(
         eq(payments.id, row.id),
@@ -211,7 +289,43 @@ export async function repeatPrepayment(
       ),
     )
     .returning({ id: payments.id })
-  return moved[0]?.id ?? null
+  return moved === undefined ? { kind: 'own' } : { kind: 'replaced', paymentId: moved.id }
+}
+
+/**
+ * Records that a held prepayment is to be taken, once: called by the command that finds the booking
+ * confirmed with the card held, which is Confirm, or the check that finds the card held on a booking
+ * already confirmed. Both hold the reservation's row lock, so a cancel comes either before it (the
+ * hold is let go) or after it (the money is kept, D136), whenever the worker runs. The record is a
+ * Log entry, kept as long as a payment's.
+ */
+async function markCaptureDue(
+  stx: ServiceTx,
+  reservation: Pick<Reservation, 'id' | 'guestId'>,
+  paymentId: string,
+): Promise<void> {
+  if (await prepaymentCaptureDue(stx.tx, reservation.id, paymentId)) return
+  await logPrepayment(stx, reservation, paymentId, 'due', {})
+}
+
+/**
+ * Confirm's part (D136): a held prepayment is to be taken from this moment, and the worker is owed
+ * its step. Called with the reservation as it was locked.
+ */
+export async function confirmPrepayment(
+  stx: ServiceTx,
+  reservation: Pick<Reservation, 'id' | 'guestId' | 'prepayPaymentId' | 'prepayState'>,
+): Promise<void> {
+  const paymentId = reservation.prepayPaymentId
+  if (paymentId !== null && reservation.prepayState === 'held') {
+    // A plain read: the reservation's lock is held already, and a payment ranks before it.
+    const [payment] = await stx.tx
+      .select({ state: payments.state })
+      .from(payments)
+      .where(and(eq(payments.id, paymentId), eq(payments.kind, 'prepayment')))
+    if (payment?.state === 'held') await markCaptureDue(stx, reservation, paymentId)
+  }
+  owePrepaymentStep(stx, reservation)
 }
 
 /**
@@ -349,10 +463,11 @@ export const PrepaymentAmountSchema = z.strictObject({
 export type PrepaymentAmountCommand = z.output<typeof PrepaymentAmountSchema>
 
 /**
- * Changes the amount a booking's prepayment takes at Confirm, while it is held or still asked: a
- * hold is never raised, so the amount is at most what was asked (`above_held`), and at least the
- * provider's smallest (`below_minimum`). Once taken or let go it no longer changes
- * (`prepayment_settled`).
+ * Changes the amount a booking's prepayment takes at Confirm, while it is held or still asked and
+ * the request waits for its answer: a hold is never raised, so the amount is at most what was asked
+ * (`above_held`), and at least the provider's smallest (`below_minimum`). Once taken or let go it no
+ * longer changes (`prepayment_settled`). Nor once the request is answered (`prepayment_answered`):
+ * Confirm asks for that amount, and a capture once sent keeps it.
  */
 export async function setPrepaymentAmount(
   stx: ServiceTx,
@@ -372,6 +487,7 @@ export async function setPrepaymentAmount(
   if (reservation.prepayState !== 'asked' && reservation.prepayState !== 'held') {
     return refuse('prepayment_settled')
   }
+  if (reservation.status !== 'requested') return refuse('prepayment_answered')
   if (command.amountMinor < command.providerMinimumMinor) {
     return refused(null, 'below_minimum', { minimumMinor: command.providerMinimumMinor })
   }
@@ -426,14 +542,19 @@ async function lockBoth(
   stx: ServiceTx,
   paymentId: string,
 ): Promise<
-  | { readonly payment: PrepaymentRow; readonly reservation: Reservation }
+  | {
+      readonly payment: PrepaymentRow
+      readonly reservation: Reservation
+      readonly captureDue: boolean
+    }
   | { readonly refusal: ServiceResult }
 > {
   const payment = await lockPrepayment(stx, paymentId)
   if (payment === null) return { refusal: refused(null, 'payment_missing') }
   const reservation = await lockReservation(stx, payment.reservationId)
   if (reservation === null) return { refusal: refused(null, 'payment_missing') }
-  return { payment, reservation }
+  const captureDue = await prepaymentCaptureDue(stx.tx, reservation.id, payment.id)
+  return { payment, reservation, captureDue }
 }
 
 /** An accepted worker answer naming the payment, where it stands, and the next step. */
@@ -442,13 +563,14 @@ function at(
   state: string,
   changed: boolean,
   reservation?: Pick<Reservation, 'status' | 'deletedAt'>,
+  captureDue = false,
 ): ServiceResult {
   return accepted(null, {
     details: {
       paymentId: payment.id,
       state,
       changed,
-      ...(reservation === undefined ? {} : { next: prepaymentNextStep(reservation) }),
+      ...(reservation === undefined ? {} : { next: prepaymentNextStep(reservation, captureDue) }),
     },
   })
 }
@@ -492,20 +614,24 @@ async function markReservation(
 }
 
 /**
- * Lets the prepayment go: `released`, and the reservation with it where its card was held (the
- * guest is told his card is no longer held). A card never held leaves the booking's "Prepayment
- * pending" as it was: it never cancels itself (D136 2.27).
+ * Lets the prepayment go once nothing is held at the provider: `released`, or `capture_failed`
+ * where its capture was refused (`NOT_TAKEN`), and the reservation with it where its card was held
+ * (the guest is told his card is no longer held). A card never held leaves the booking's "Prepayment
+ * pending" as it was: it never cancels itself (D136 2.27). Answers the state it settled in.
  */
 async function letGo(
   stx: ServiceTx,
   payment: PrepaymentRow,
   reservation: Reservation,
-  reason: string,
-): Promise<void> {
-  await settle(stx, payment, 'released', { reason })
+  why: string,
+): Promise<'released' | 'capture_failed'> {
+  const notTaken = why.startsWith(NOT_TAKEN)
+  const state = notTaken ? 'capture_failed' : 'released'
+  const reason = notTaken ? why.slice(NOT_TAKEN.length) : why
+  await settle(stx, payment, state, { reason })
   if (reservation.prepayState !== 'held' || reservation.prepayPaymentId !== payment.id) {
     await logPrepayment(stx, reservation, payment.id, 'not_held', {}, reason)
-    return
+    return state
   }
   await markReservation(stx, reservation, payment, 'released')
   await logPrepayment(
@@ -520,6 +646,43 @@ async function letGo(
     reason,
   )
   await owePrepaymentEmail(stx, reservation, 'prepayment_released')
+  return state
+}
+
+/**
+ * The money was taken, as the provider reads it, whoever took it: our capture, its answer lost or
+ * not, or the venue in its provider's dashboard. Recorded wherever our hold may still have stood,
+ * whatever the booking became since: the reservation reads taken and the guest is told.
+ */
+async function recordCaptured(
+  stx: ServiceTx,
+  payment: PrepaymentRow,
+  reservation: Reservation,
+  captured: number | null,
+): Promise<ServiceResult> {
+  if (!CAPTURABLE_STATES.includes(payment.state)) {
+    return at(payment, payment.state, false, reservation)
+  }
+  if (
+    captured === null ||
+    captured <= 0 ||
+    payment.amountMinor === null ||
+    captured > payment.amountMinor
+  ) {
+    return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+  }
+  await settle(stx, payment, 'captured', { capturedMinor: captured, reason: null })
+  await markReservation(stx, reservation, payment, 'taken')
+  await stx.tx
+    .update(reservations)
+    .set({ prepayMinor: captured, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(reservations.id, reservation.id))
+  await logPrepayment(stx, reservation, payment.id, 'taken', {
+    amountMinor: captured,
+    currency: payment.currency,
+  })
+  await owePrepaymentEmail(stx, reservation, 'prepayment_taken')
+  return at(payment, 'captured', true, reservation)
 }
 
 const paymentId = idSchema('py')
@@ -542,6 +705,7 @@ const ReadingSchema = z.strictObject({
   currency: z.string().regex(/^[A-Z]{3}$/),
   amountMinor: MinorSchema,
   heldMinor: MinorSchema,
+  capturedMinor: MinorSchema,
   captureBefore: z.iso.datetime({ offset: true }).nullable(),
   threeDs: CodeSchema.nullable(),
   authorisationCode: z.string().min(1).max(64).nullable(),
@@ -599,10 +763,12 @@ export async function prepaymentHoldCreated(
 }
 
 /**
- * `prepayment.check`: the provider's reading. At the card form: a hold for exactly the amount →
- * `held` (and the reservation reads held); a payment the provider cancelled → `released`; past the
- * form's time → `cancelling`. Held: a hold the provider no longer holds (it ran out at its capture
- * deadline) → `released`, `expired`. Anything else changes nothing.
+ * `prepayment.check`: the provider's reading. Money read as taken is recorded (`recordCaptured`).
+ * At the card form: a hold for exactly the amount → `held` (and the reservation reads held; a
+ * booking already confirmed is to be taken); a payment the provider cancelled → `released`; past
+ * the form's time → `cancelling`. Held: a hold the provider no longer holds (it ran out at its
+ * capture deadline) → `released`, `expired`, or `capture_failed` where it was to be taken. Anything
+ * else changes nothing.
  */
 export const PrepaymentCheckSchema = z.strictObject({
   type: z.literal('prepayment.check'),
@@ -616,17 +782,24 @@ export async function prepaymentCheck(
 ): Promise<ServiceResult> {
   const locked = await lockBoth(stx, command.paymentId)
   if ('refusal' in locked) return locked.refusal
-  const { payment, reservation } = locked
+  const { payment, reservation, captureDue } = locked
   const read = command.reading
   if (payment.providerPaymentRef !== read.ref) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
   }
+  if (read.status === 'captured') {
+    return recordCaptured(stx, payment, reservation, read.capturedMinor)
+  }
   if (payment.state === 'held') {
     if (read.status === 'released' || read.status === 'failed') {
-      await letGo(stx, payment, reservation, 'expired')
-      return at(payment, 'released', true, reservation)
+      if (captureDue) {
+        await logPrepayment(stx, reservation, payment.id, 'not_taken', {}, 'hold_expired')
+      }
+      const why = captureDue ? `${NOT_TAKEN}hold_expired` : 'expired'
+      const state = await letGo(stx, payment, reservation, why)
+      return at(payment, state, true, reservation)
     }
-    return at(payment, 'held', false, reservation)
+    return at(payment, 'held', false, reservation, captureDue)
   }
   if (payment.state !== 'awaiting_guest') return at(payment, payment.state, false, reservation)
   if (
@@ -652,7 +825,10 @@ export async function prepaymentCheck(
       amountMinor: payment.amountMinor,
       currency: payment.currency,
     })
-    return at(payment, 'held', true, reservation)
+    // A booking confirmed before its card was held (it confirmed itself, or Confirm came first).
+    const confirmed = prepaymentNextStep(reservation) === 'capture'
+    if (confirmed) await markCaptureDue(stx, reservation, payment.id)
+    return at(payment, 'held', true, reservation, confirmed)
   }
   if (read.status === 'released') {
     await letGo(stx, payment, reservation, 'expired')
@@ -688,12 +864,12 @@ export async function prepaymentCancel(
 ): Promise<ServiceResult> {
   const locked = await lockBoth(stx, command.paymentId)
   if ('refusal' in locked) return locked.refusal
-  const { payment, reservation } = locked
+  const { payment, reservation, captureDue } = locked
   if (!(['priced', 'awaiting_guest', 'held'] as readonly string[]).includes(payment.state)) {
     return at(payment, payment.state, false, reservation)
   }
   // Never let go on a guess: the reservation decides, read here under its lock.
-  if (prepaymentNextStep(reservation) !== 'release' && payment.state === 'held') {
+  if (prepaymentNextStep(reservation, captureDue) !== 'release' && payment.state === 'held') {
     return refused(null, 'prepayment_kept')
   }
   await stx.tx
@@ -746,13 +922,15 @@ export async function prepaymentSettle(
   if ('refusal' in locked) return locked.refusal
   const { payment, reservation } = locked
   if (payment.state !== command.from) return at(payment, payment.state, false, reservation)
-  await letGo(stx, payment, reservation, payment.reason ?? command.reason)
-  return at(payment, 'released', true, reservation)
+  const state = await letGo(stx, payment, reservation, payment.reason ?? command.reason)
+  return at(payment, state, true, reservation)
 }
 
 /**
- * `prepayment.captured`: the capture's outcome. Taken: the reservation reads taken and the guest
- * is told (never a receipt, D175). Refused: `capture_failed`, and the sheet says it was not taken.
+ * `prepayment.captured`: the capture's outcome, as read back from the provider. Taken: recorded
+ * wherever our hold may still have stood (`recordCaptured`), and the guest is told (never a
+ * receipt, D175). Refused, and read back as not taken: the sheet says so at once. A hold that still
+ * stands (`holdStands`) is let go first (`cancelling`), and the prepayment ends `capture_failed`.
  */
 export const PrepaymentCapturedSchema = z.strictObject({
   type: z.literal('prepayment.captured'),
@@ -760,6 +938,7 @@ export const PrepaymentCapturedSchema = z.strictObject({
   outcome: z.enum(['captured', 'refused']),
   capturedMinor: MinorSchema.nullable(),
   code: CodeSchema.nullable(),
+  holdStands: z.boolean().optional(),
 })
 
 export async function prepaymentCaptured(
@@ -769,35 +948,28 @@ export async function prepaymentCaptured(
   const locked = await lockBoth(stx, command.paymentId)
   if ('refusal' in locked) return locked.refusal
   const { payment, reservation } = locked
-  if (payment.state !== 'held') return at(payment, payment.state, false, reservation)
   if (command.outcome === 'captured') {
-    const captured = command.capturedMinor
-    if (captured === null || payment.amountMinor === null || captured > payment.amountMinor) {
-      return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
-    }
-    await settle(stx, payment, 'captured', { capturedMinor: captured })
-    await markReservation(stx, reservation, payment, 'taken')
-    await stx.tx
-      .update(reservations)
-      .set({ prepayMinor: captured, ...stx.provenance, updatedAt: sql`now()` })
-      .where(eq(reservations.id, reservation.id))
-    await logPrepayment(stx, reservation, payment.id, 'taken', {
-      amountMinor: captured,
-      currency: payment.currency,
-    })
-    await owePrepaymentEmail(stx, reservation, 'prepayment_taken')
-    return at(payment, 'captured', true, reservation)
+    return recordCaptured(stx, payment, reservation, command.capturedMinor)
   }
-  await settle(stx, payment, 'capture_failed', { reason: command.code ?? 'capture_refused' })
-  await logPrepayment(
-    stx,
-    reservation,
-    payment.id,
-    'not_taken',
-    {},
-    command.code ?? 'capture_refused',
-  )
-  return at(payment, 'capture_failed', true, reservation)
+  if (payment.state !== 'held') return at(payment, payment.state, false, reservation)
+  const code = command.code ?? 'capture_refused'
+  await logPrepayment(stx, reservation, payment.id, 'not_taken', {}, code)
+  const why = `${NOT_TAKEN}${code}`.slice(0, 64)
+  if (command.holdStands === true) {
+    await stx.tx
+      .update(payments)
+      .set({
+        state: 'cancelling',
+        reason: why,
+        formValues: null,
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(payments.id, payment.id))
+    return at(payment, 'cancelling', true, reservation)
+  }
+  const state = await letGo(stx, payment, reservation, why)
+  return at(payment, state, true, reservation)
 }
 
 /** The amount Confirm takes: the sheet's amount, never above what the card holds. */

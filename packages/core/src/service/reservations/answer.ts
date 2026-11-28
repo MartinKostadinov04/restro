@@ -15,7 +15,7 @@ import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { claimSpots, openReservation, releaseHeldSpots, writeHeldSpots } from './book'
 import { guestEmailOwed } from './guest-email'
-import { owePrepaymentStep } from './prepayment'
+import { confirmPrepayment, owePrepaymentStep } from './prepayment'
 import { refuse, spotsOfReservation } from './rows'
 import { moveStatus, type ReservationStatus } from './status'
 
@@ -92,8 +92,9 @@ export async function confirmReservation(
   })
   // A guest with an address is told, with the night, the hour, the party and the spots (#578).
   const email = await guestEmailOwed(stx, reservation, 'reservation_confirmed')
-  // Confirm takes the prepayment (D136): the worker does it, once the card holds it (#582).
-  owePrepaymentStep(stx, reservation)
+  // Confirm takes the prepayment (D136): from now where the card holds it, else once it does. The
+  // worker does it (#582).
+  await confirmPrepayment(stx, reservation)
   return accepted(null, { details: { reservationId: reservation.id, ...email } })
 }
 

@@ -79,7 +79,10 @@ export interface RecoveryRow {
   readonly changedMs: number
   /** Its hold's capture deadline has passed. */
   readonly captureDue: boolean
-  /** Its latest release was refused (not `not_found`): it is read back, never released again. */
+  /**
+   * Its latest release was refused (not `not_found`): it is read back. A table's payment is never
+   * released again; a prepayment's hold that still stands is (#582).
+   */
   readonly releaseRefused: boolean
   /** The last check could not read its hold: released only once a read shows it (`cancel`). */
   readonly holdUnread: boolean

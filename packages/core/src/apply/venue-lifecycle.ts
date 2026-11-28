@@ -24,7 +24,7 @@
 // delete wait for the save. Like the other writers of a venue's own settings, none of the three
 // writes an `events` row: that changelog is about nodes and their values.
 
-import { type DbPool, venues, venueTables } from '@restro/db'
+import { type DbPool, payments, venues, venueTables } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 
@@ -142,7 +142,9 @@ export interface ArchivedVenue {
 /**
  * Deletes a venue by archiving it (see the header): sets `archived_at`, releases the till link and
  * reports the table tokens, all in one transaction, so a failure rolls all of it back. Archiving an
- * archived venue changes nothing. Refuses a venue the tenant does not have (`venue_missing`).
+ * archived venue changes nothing. Refuses a venue the tenant does not have (`venue_missing`), and
+ * one with a booking's prepayment still open (`prepayments_open`, #582): every service write is
+ * refused for a deleted venue, so a hold on a guest's card could be neither taken nor let go.
  */
 export async function archiveVenue(
   pool: DbPool,
@@ -163,6 +165,21 @@ export async function archiveVenue(
         releasedTill: false,
         tableTokens: [],
       }
+    }
+    // The venue's row is locked, so no request asks for a new one meanwhile.
+    const [open] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.venueId, venueId),
+          eq(payments.kind, 'prepayment'),
+          isNull(payments.settledAt),
+        ),
+      )
+      .limit(1)
+    if (open !== undefined) {
+      throw new ProvisionError('prepayments_open', `the venue ${venueId} has open prepayments`)
     }
     const tableTokens = await tableTokensOf(tx, venueId)
 

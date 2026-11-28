@@ -35,8 +35,8 @@ const frame = (payRule: boolean, device = false): RvFrame => ({
 })
 
 /** The parts of a sheet's read the line uses: the row's id and name, and the prepayment. */
-const detail = (prepayment: ReservationPrepaymentRead | null) =>
-  ({ row: { id: 'rv_one', name: 'Maria' }, prepayment }) as unknown as RvDetailView
+const detail = (prepayment: ReservationPrepaymentRead | null, status = 'requested') =>
+  ({ row: { id: 'rv_one', name: 'Maria', status }, prepayment }) as unknown as RvDetailView
 
 const HELD: ReservationPrepaymentRead = {
   state: 'held',
@@ -142,5 +142,21 @@ describe("the sheet's Prepayment line (#582)", () => {
       />,
     )
     expect(screen.getByTestId('rv-prepay-amount')).toBeTruthy()
+  })
+
+  it('offers no change of the amount once the request is answered: Confirm asked for it', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={detail(HELD, 'reserved')}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toMatch(
+      /20[.,]00 held on the guest's card$/,
+    )
+    expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-cant')).toBeNull()
   })
 })
