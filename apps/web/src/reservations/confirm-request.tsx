@@ -25,6 +25,7 @@ import {
 import { WRAPS } from '@/lib/wrapping'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
 import { NoPlanYet } from './no-plan'
+import { useSpotCalled } from './plan-words'
 import { PickWait, SpotList, SpotPlan, usePickerWay, usePickPlan } from './spot-picker'
 import type { RvRunSpec } from './use-reservation-run'
 
@@ -43,6 +44,7 @@ export function ConfirmRequestDialog({
   onClose: () => void
 }) {
   const t = useTranslations('reservations')
+  const called = useSpotCalled()
   const [picker, setPicker] = usePickerWay()
   const pick = usePickPlan(frame, detail.day)
   const [selected, setSelected] = useState<readonly string[]>(detail.spotIds)
@@ -57,8 +59,12 @@ export function ConfirmRequestDialog({
     const hold = spot?.holds.find((one) => one.reservationId === details.reservationId)
     if (spot === undefined || hold === undefined) return null
     return hold.kind === 'block'
-      ? t('bk_taken_block', { spot: spot.name, time: hold.time })
-      : t('bk_taken', { party: hold.name ?? t('no_name'), spot: spot.name, time: hold.time })
+      ? t('bk_taken_block', { spot: called(spot.name), time: hold.time })
+      : t('bk_taken', {
+          party: hold.name ?? t('no_name'),
+          spot: called(spot.name),
+          time: hold.time,
+        })
   }
 
   return (

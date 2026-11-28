@@ -58,7 +58,7 @@ import { READ_FAILED, readAttempt } from '@/tonight/read-attempt'
 import { ReadFailed } from '@/tonight/tab-parts'
 
 import { ConfirmDialog } from './confirm-dialog'
-import { useGuestsText, useStatusWord } from './reservation-words'
+import { useGuestsText, useSpotsText, useStatusWord } from './reservation-words'
 import { type RvRunSpec, useRvFailureText } from './use-reservation-run'
 
 /** One labelled line; nothing is drawn where there is nothing to say. */
@@ -168,6 +168,7 @@ function Details({ card }: { card: RvGuestCardView }) {
   const t = useTranslations('reservations')
   const dateText = useDateText()
   const guests = useGuestsText()
+  const spotsText = useSpotsText()
   const word = useStatusWord()
   return (
     <>
@@ -195,7 +196,7 @@ function Details({ card }: { card: RvGuestCardView }) {
                   <Badge variant="outline">{word(one.status)}</Badge>
                 </p>
                 <p className="text-muted-foreground [overflow-wrap:anywhere]">
-                  {[guests(one.partySize), one.spots.join(', ')]
+                  {[guests(one.partySize), spotsText(one.spots)]
                     .filter((part): part is string => part !== null && part !== '')
                     .join(' · ')}
                 </p>

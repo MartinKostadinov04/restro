@@ -19,7 +19,14 @@
 // Nothing stored becomes markup here either (`plan-markup.test.tsx` scans this folder): a spot's
 // name is a React child, the class comes from the folder's corner name, the style is per cent built
 // from checked whole numbers.
-import { movePlace, type PlanBox, resizePlace, type SpotPlace, type SpotSymbol } from '@restro/core'
+import {
+  movePlace,
+  type PlanBox,
+  planExtent,
+  resizePlace,
+  type SpotPlace,
+  type SpotSymbol,
+} from '@restro/core'
 import { MaximizeIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import {
@@ -101,10 +108,14 @@ export function PlanCanvas({
   const liveRef = useRef(live)
   liveRef.current = live
   const gesture = useRef<Gesture | null>(null)
+  // "Whole plan" frames the spots themselves, as the night plan does (`planExtent`, #494): the room
+  // starts at the grid's origin, and the empty grid before the first spot is not the plan.
+  const fitTo = spots.length === 0 ? null : planExtent(spots.map((spot) => spot.place))
   // Settings is a long page: a plain wheel scrolls it, Ctrl-wheel zooms; a spot being dragged
   // holds the room still under it.
   const { view, zoomIn, zoomOut, fit, onKeyDown } = usePlanView(frameEl, {
     room,
+    fitTo,
     wheelScrollsPage: true,
     paused: () => gesture.current !== null,
   })

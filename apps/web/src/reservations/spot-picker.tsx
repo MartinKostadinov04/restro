@@ -28,6 +28,7 @@ import type { RvFrame, RvKindView, RvPlanView, RvSpotView } from '@/server/reser
 import { drawnSize, KindSymbol, SpotTile } from './plan-shape'
 import { useSpotCalled, useSpotLine, useSpotStateWord } from './plan-words'
 import { planOpening, roomStyle, usePlanView } from './plan-zoom'
+import { useRootFontScale } from './use-root-font-scale'
 
 /** More spots than this and the list is searchable by name. */
 const SEARCH_FROM = 12
@@ -284,6 +285,7 @@ export function SpotPlan({
       ),
     [plan.day, plan.extent, plan.planId, plan.spots],
   )
+  const fontScale = useRootFontScale()
   const { view, frameWidth, zoomIn, zoomOut, fit, onKeyDown, dragged } = usePlanView(frameEl, {
     opening,
     room: plan.extent,
@@ -352,6 +354,7 @@ export function SpotPlan({
                 line={line(spot)}
                 stateWord={stateWord(spot.state)}
                 selected={selected.includes(spot.id)}
+                fontScale={fontScale}
                 drawn={
                   frameWidth > 0
                     ? drawnSize(spot.place, plan.extent, frameWidth * view.scale)

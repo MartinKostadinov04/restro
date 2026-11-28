@@ -264,6 +264,7 @@ test('the plan moves and zooms by keyboard alone, and the buttons do the same', 
   // and the keys work from anywhere inside the region.
   await page.getByTestId('rv-zoom-out').focus()
   const first = await roomTransform(page)
+  const whole = await roomScale(page)
 
   // 2.1.1: the arrows move the plan and plus and minus zoom it, with no pointer at all.
   await page.keyboard.press('ArrowRight')
@@ -272,7 +273,7 @@ test('the plan moves and zooms by keyboard alone, and the buttons do the same', 
   await page.keyboard.press('+')
   const zoomed = await roomTransform(page)
   expect(zoomed).not.toBe(moved)
-  expect(await roomScale(page)).toBeGreaterThan(1)
+  expect(await roomScale(page)).toBeGreaterThan(whole)
   // Back to the whole room in one key.
   await page.keyboard.press('0')
   expect(await roomTransform(page)).toBe(first)
@@ -323,13 +324,18 @@ test('at 390 px the plan reads, the long name clips, and the sheet holds all of 
     )
     expect(overflow).toBeLessThanOrEqual(1)
 
-    // „Бар 12 вляво“ is wider than its stool: the tile clips it, the sheet reads it whole.
+    // „Бар 12 вляво“ is wider than its stool: the tile shows the whole name or none, never a cut
+    // one that reads as another spot (#492), and the sheet reads it whole.
     const stool = spotNamed(phone.page, 'Бар 12').first()
-    const clipped = await stool
-      .locator('span.truncate')
-      .first()
-      .evaluate((node) => node.scrollWidth > node.clientWidth + 1)
-    expect(clipped).toBe(true)
+    await expect(stool).toHaveAttribute('data-labelled', 'false')
+    for (const tile of await spots(phone.page).all()) {
+      if ((await tile.getAttribute('data-labelled')) !== 'true') continue
+      const cut = await tile
+        .locator('span.truncate')
+        .first()
+        .evaluate((node) => node.scrollWidth > node.clientWidth + 1)
+      expect(cut, (await tile.getAttribute('title')) ?? '').toBe(false)
+    }
     const drawer = await openSpot(phone.page, 'Бар 12 вляво')
     await expect(drawer).toContainText('Бар 12 вляво')
   } finally {
@@ -337,25 +343,28 @@ test('at 390 px the plan reads, the long name clips, and the sheet holds all of 
   }
 })
 
-test('at 390 px the plan opens at the zoom where every spot is a 44 px target', async ({
+test('at 390 px the plan opens at the zoom where its median spot is a 44 px target', async ({
   browser,
 }) => {
   const phone = await person(browser, TONIGHT_OWNER_EMAIL, PHONE, true)
   try {
     await openPlan(phone.page)
-    // Restro's floor (D123; S17): the smallest spot decides the opening zoom, so every spot is at
-    // least 44 px on both sides before the hostess pinches anything.
-    await expect.poll(() => roomScale(phone.page)).toBeGreaterThan(1)
+    // Restro's floor (D123; S17, #493): the median spot decides the opening zoom, so a typical
+    // spot is at least 44 px on both sides before the hostess pinches anything, and a few small
+    // stools do not open the plan on three spots.
     const sizes = await spots(phone.page).evaluateAll((nodes) =>
       nodes.map((node) => {
         const box = node.getBoundingClientRect()
-        return { name: node.textContent ?? '', width: box.width, height: box.height }
+        return Math.min(box.width, box.height)
       }),
     )
     expect(sizes).toHaveLength(8)
-    for (const size of sizes) {
-      expect(Math.min(size.width, size.height), size.name).toBeGreaterThanOrEqual(44)
-    }
+    const sorted = [...sizes].sort((a, b) => a - b)
+    expect(sorted[Math.floor(sorted.length / 2)]).toBeGreaterThanOrEqual(44)
+    // The fixture's median spot is 80 units of a 640-unit room, about 44.5 px at the whole plan in
+    // this frame, so the plan opens whole (no zoom past 1 to check); its two 40-unit stools stay
+    // under 44 px, which is what opening on the smallest spot would have zoomed in for.
+    expect(sorted[0]).toBeLessThan(44)
     // The keys' hint is for a keyboard: a phone has none to press (S7).
     await expect(phone.page.getByText(/arrows move the plan/i)).toBeHidden()
     // «Show the whole plan» is one tap back to the room at a glance.

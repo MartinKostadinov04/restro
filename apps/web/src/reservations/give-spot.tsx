@@ -74,18 +74,8 @@ export function GiveSpotDialog({
               : t('w_waited', { party: named, duration: waited })}
           </DialogDescription>
         </DialogHeader>
+        {/* The list first, then the plan: the same order as Change tables and the booking form. */}
         <div className="flex min-w-0 flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={picker === 'plan' ? 'default' : 'outline'}
-            aria-pressed={picker === 'plan'}
-            className={WRAPS}
-            data-testid="rv-give-plan"
-            onClick={() => setPicker('plan')}
-          >
-            {t('bk_spots_plan')}
-          </Button>
           <Button
             type="button"
             size="sm"
@@ -96,6 +86,17 @@ export function GiveSpotDialog({
             onClick={() => setPicker('list')}
           >
             {t('bk_spots_pick')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={picker === 'plan' ? 'default' : 'outline'}
+            aria-pressed={picker === 'plan'}
+            className={WRAPS}
+            data-testid="rv-give-plan"
+            onClick={() => setPicker('plan')}
+          >
+            {t('bk_spots_plan')}
           </Button>
         </div>
         <div aria-busy={busy}>

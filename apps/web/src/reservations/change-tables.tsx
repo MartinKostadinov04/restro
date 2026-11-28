@@ -146,6 +146,8 @@ export function ChangeTablesSheet({
     (id: string) => plan?.spots.find((spot) => spot.id === id)?.name ?? '',
     [plan],
   )
+  // The chosen spots the plan can name: the count the line's plural follows.
+  const chosenNames = chosen.map(spotName).filter(Boolean)
 
   /** A tap on the plan: on or off, a swap offered, or a block refused by its name. */
   const tap = useCallback(
@@ -425,11 +427,12 @@ export function ChangeTablesSheet({
               onTap={tap}
             />
           )}
-          {/* «Избрани места: 9, 10»: the spots by name, so «9» never reads as a count (S5). */}
+          {/* «Избрано място: 3», «Избрани места: 9, 10»: the spots by name, and the word in the number
+              of the spots named, so «3» never reads as a count (S5, #496). */}
           <p data-testid="rv-ct-chosen" className="[overflow-wrap:anywhere]">
-            {chosen.length === 0
+            {chosenNames.length === 0
               ? t('ct_chosen_none')
-              : t('ct_chosen', { spots: chosen.map(spotName).filter(Boolean).join(', ') })}
+              : t('ct_chosen', { n: chosenNames.length, spots: chosenNames.join(', ') })}
           </p>
           {swap === null ? null : (
             <div className="flex flex-wrap items-center gap-2" data-testid="rv-ct-swap">
@@ -485,7 +488,7 @@ export function ChangeTablesSheet({
   const question =
     asking === null ? null : asking.step === 'swap' ? (
       <ConfirmDialog
-        title={t('ct_swap_t', { party: nameOf(asking.hold.name) })}
+        title={t('ct_swap_t')}
         body={swapBody(asking.hold)}
         doLabel={t('ct_swap_do')}
         keepLabel={t('ct_no_swap')}

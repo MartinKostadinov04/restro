@@ -43,6 +43,8 @@ import type { CSSProperties } from 'react'
 import { cn } from '@/lib/utils'
 import type { RvPlanView, RvSpotState, RvSpotView } from '@/server/reservations/view'
 
+import { spotLabelFit } from './spot-label-fit'
+
 /** The box the plan is drawn inside, as the read side measured it. */
 export type PlanBox = RvPlanView['extent']
 
@@ -115,8 +117,7 @@ export function placeStyle(place: SpotPlace, box: PlanBox): CSSProperties {
   }
 }
 
-/** How large a spot must be drawn, in pixels, before its name and then its state line show. */
-const NAME_FROM = { width: 32, height: 20 } as const
+/** How large a spot must be drawn, in pixels, before its state line shows (its name: `spotLabelFit`). */
 const LINE_FROM = { width: 44, height: 40 } as const
 
 /** A spot's size on screen: its share of the room times the room's drawn width. */
@@ -132,9 +133,10 @@ export function drawnSize(
 /**
  * One spot on the plan: its name, its kind's symbol and its state in a word — the three things the
  * ticket asks a tile to carry. A button, so Tab reaches every spot and Enter opens it (2.1.1). The
- * name shows once the spot is drawn large enough to hold it, and the state line once it can hold
- * two lines (S7); smaller than that, the words stay for a screen reader and the tile is its shape,
- * its state's surface and symbol. The whole of a clipped line is in the sheet.
+ * name shows once the spot is drawn large enough to hold all of it — first without the kind's
+ * symbol, then with it (`spotLabelFit`; a cut name misreads, #492) — and the state line once it can
+ * hold two lines (S7); smaller than that, the words stay for a screen reader and the tile is its
+ * shape, its state's surface and symbol. The whole of a clipped state line is in the sheet.
  */
 export function SpotTile({
   spot,
@@ -147,11 +149,14 @@ export function SpotTile({
   onOpen,
   label,
   drawn = null,
+  fontScale = 1,
 }: {
   spot: RvSpotView
   box: PlanBox
   /** Its size on screen in pixels; unknown (null) before the frame is measured. */
   drawn?: { readonly width: number; readonly height: number } | null
+  /** The browser's text size over the default (`useRootFontScale`), which the name is measured at. */
+  fontScale?: number
   symbol: SpotSymbol
   kindLabel: string
   /** The state line as the words module writes it ("Blocked · repair"). */
@@ -163,8 +168,8 @@ export function SpotTile({
   label: string
 }) {
   const corner = cornerClassOf(spot.place.shape)
-  const named =
-    drawn === null || (drawn.width >= NAME_FROM.width && drawn.height >= NAME_FROM.height)
+  const fit = spotLabelFit(spot.name, drawn, fontScale)
+  const named = fit !== 'none'
   const lined =
     drawn === null || (drawn.width >= LINE_FROM.width && drawn.height >= LINE_FROM.height)
   return (
@@ -194,7 +199,7 @@ export function SpotTile({
           !named && 'sr-only',
         )}
       >
-        <KindSymbol symbol={symbol} className="size-3.5" />
+        {fit === 'bare' ? null : <KindSymbol symbol={symbol} className="size-3.5" />}
         <span className="truncate">{spot.name}</span>
       </span>
       <span

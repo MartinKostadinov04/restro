@@ -211,11 +211,13 @@ test('a spot somebody booked later is refused by their name, and a blocked one b
 test('the swap is one save: both seated parties end on the other’s spots, codes and all', async () => {
   const { page } = owner
   const sheet = await changeTablesOf(page, 'Иванова')
-  // Петров is at Сепаре 1 right now: tapping it asks to swap, naming him.
+  // Петров is at Сепаре 1 right now: tapping it asks to swap. The title names no party, so a
+  // walk-in called «Компания на бара» never reads «с компанията на Компания на бара» (#497); the
+  // body names both.
   await tap(sheet, 'Сепаре 1')
   const ask = page.getByTestId('rv-ct-swap-dialog')
   await expect(ask).toBeVisible()
-  await expect(ask).toContainText('Swap spots with Петров?')
+  await expect(ask).toContainText("Swap the two parties' spots?")
   // The question says where each party ends, not just the verb (S22).
   await expect(ask).toContainText('Иванова goes to Сепаре 1, and Петров to')
   await expect(ask).toContainText('The table codes follow each party.')
@@ -263,7 +265,8 @@ test('the sheet reads whole at 390 px, with the plan’s own zoom and nothing pu
     // one tap away.
     await expect(sheet.getByTestId('rv-pick-list')).toBeVisible()
     await expect(sheet.getByTestId('rv-pick-plan')).toHaveCount(0)
-    await expect(sheet.getByTestId('rv-ct-chosen')).toContainText('Chosen spots: ')
+    // One spot, in the word's own number (#496): since the swap Иванова holds Сепаре 1 alone.
+    await expect(sheet.getByTestId('rv-ct-chosen')).toHaveText('Chosen spot: Сепаре 1')
     await sheet.getByTestId('rv-ct-plan').click()
 
     const frame = sheet.getByTestId('rv-pick-plan')
