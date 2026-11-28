@@ -946,6 +946,8 @@ export interface NightRead {
   readonly closedAt: Date | null
   /** Staff ended this night (`reservation_nights.closed_at`): nothing ends it again. */
   readonly ended: boolean
+  /** When staff ended it (`reservation_nights.closed_at`); null while it has not been ended. */
+  readonly endedAt: Date | null
   /** `night.view_full`: tips, the CSV and part 2's manager sections. */
   readonly full: boolean
   readonly fix: readonly NightFixRow[]
@@ -1196,6 +1198,7 @@ export async function readNight(
         dayEndsAt: venue.dayEndsAt,
         closedAt,
         ended: record?.closedAt != null,
+        endedAt: record?.closedAt ?? null,
         full: reader.held.has('night.view_full'),
         fix,
         sent: { counts: sent.counts, notAdded: sent },

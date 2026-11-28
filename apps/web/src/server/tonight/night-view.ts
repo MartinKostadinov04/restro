@@ -681,6 +681,8 @@ export interface NightView {
   readonly dayEndsAt: string
   /** Staff ended this night: the page offers no "End the night" (S13). */
   readonly ended: boolean
+  /** When staff ended it, `HH:mm` in the venue's zone; null while it has not been ended. */
+  readonly endedAt: string | null
   readonly full: boolean
   readonly days: readonly string[]
   /** Section 1: problems that still wait for an answer, as screen 1's rows. */
@@ -722,6 +724,7 @@ export function nightView(night: NightRead, timezone: string): NightView {
     hasService: night.hasService,
     dayEndsAt: night.dayEndsAt,
     ended: night.ended,
+    endedAt: clock(night.endedAt),
     full: night.full,
     days: night.days,
     fix: night.fix.filter((row) => row.answer === null).map((row) => fixRow(row, clock)),
