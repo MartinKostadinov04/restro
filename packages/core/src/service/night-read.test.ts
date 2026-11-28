@@ -469,6 +469,7 @@ describe.skipIf(!hasDatabase)(
           payments: 0,
           capturedMinor: 0,
           tipMinor: 0,
+          paymentsTipped: 0,
           paymentsUnconfirmed: 0,
           unconfirmedMinor: 0,
         })
@@ -512,6 +513,31 @@ describe.skipIf(!hasDatabase)(
         // The written totals win over a recount (the rows of the day were not the whole night).
         expect(read.night.totals).toMatchObject({ sittings: 7, sentOrders: 9, addedMinor: 4200 })
         expect(read.night.totals.waiterCalls).toBe(0)
+        // A night closed before the funnel was written: unknown, never 0 (#358).
+        expect(read.night.totals).toMatchObject({
+          menusOpened: null,
+          sendsTried: null,
+          languageChosen: null,
+          posAnswerSeconds: null,
+        })
+        expect(read.night.money?.paymentsTipped).toBeNull()
+      })
+
+      it('gives the funnel to night.view and the tip count only to night.view_full', async () => {
+        const staff = await readNight(world.app, input(user(nightUser)))
+        if (!staff.ok) throw new Error(staff.code)
+        // Counted live: a day with no events reads zeros, and the funnel is in the totals.
+        expect(staff.night.totals).toMatchObject({
+          menusOpened: 0,
+          sendsRefused: 0,
+          languageChosen: {},
+        })
+        expect(staff.night.money).toBeNull()
+        expect(JSON.stringify(staff.night)).not.toContain('paymentsTipped')
+        const manager = await readNight(world.app, input(user(managerUser)))
+        if (!manager.ok) throw new Error(manager.code)
+        expect(manager.night.totals).toMatchObject({ menusOpened: 0 })
+        expect(manager.night.money).toMatchObject({ paymentsTipped: 0 })
       })
 
       it('holds the message of a closed day: counts and the problems, nothing else', async () => {

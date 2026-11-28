@@ -10,6 +10,14 @@
 // - **Putting one reservation back** is one admin's action on one reservation
 //   (`reservation.put_back`). There is no bulk undo, here or anywhere.
 //
+// **The night's end does not write `service_days`** (#571, read from the acceptance walk of 11-25).
+// That row is the service day's own close (`service_day.close`, `service-day-close.ts`): the worker
+// writes it once the service day has *ended* (07:00 by default, D45), and the command refuses
+// `day_not_ended` for the day that still runs. A night ended at 02:00, early or at the closing
+// hour, therefore has `night.closed` in the Log and `reservation_nights.closed_at`, and no
+// `service_days` row until the next morning's worker run. That is as designed; a check for the row
+// straight after ending the night will not find it.
+//
 // The close is the ordering side's own "keep paying" close (`closeOpenTables` with `keepPaying`):
 // a table whose card is still held keeps its code until its payment ends, and the closing hour's
 // later ticks close it then. The plain close-all is never used here (D138, log 12.17). Nothing in

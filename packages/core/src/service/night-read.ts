@@ -53,7 +53,7 @@ import {
   storedReservationCounts,
 } from './reservation-counts'
 import { sentOrderLinesOf } from './sent-lines'
-import { type ServiceDayTotals, serviceDayTotals } from './service-day-close'
+import { type ReadServiceDayTotals, readStoredTotals, serviceDayTotals } from './service-day-close'
 import { itemIdsOfLogEntry } from './sold-out-mark'
 import { withoutTipMinor } from './staff-amount'
 
@@ -996,6 +996,8 @@ export interface NightMoney {
   readonly payments: number
   readonly capturedMinor: number
   readonly tipMinor: number
+  /** Payments that carried a tip; null on a night closed before it was counted (unknown). */
+  readonly paymentsTipped: number | null
   /** Payments left `unconfirmed` and what they hold on cards (#115): answered after the close. */
   readonly paymentsUnconfirmed: number
   readonly unconfirmedMinor: number
@@ -1024,10 +1026,18 @@ export interface NightRead {
     /** The ones that never reached the bill, newest first (the first page). */
     readonly notAdded: SentOrderPage
   }
-  /** Part 1's totals: no payments, no tips. */
+  /**
+   * Part 1's totals: no payments, no tips. The phone's funnel (#358, `night.view`) is in them; on a
+   * night closed before it was written each of its numbers is null, unknown and never 0.
+   */
   readonly totals: Omit<
-    ServiceDayTotals,
-    'payments' | 'capturedMinor' | 'tipMinor' | 'paymentsUnconfirmed' | 'unconfirmedMinor'
+    ReadServiceDayTotals,
+    | 'payments'
+    | 'capturedMinor'
+    | 'tipMinor'
+    | 'paymentsTipped'
+    | 'paymentsUnconfirmed'
+    | 'unconfirmedMinor'
   >
   readonly money: NightMoney | null
   /**
@@ -1054,7 +1064,7 @@ async function totalsOfDay(
   venueId: string,
   day: string,
 ): Promise<{
-  readonly totals: ServiceDayTotals
+  readonly totals: ReadServiceDayTotals
   readonly closedAt: Date | null
   readonly written: Readonly<Record<string, unknown>> | null
 }> {
@@ -1064,12 +1074,13 @@ async function totalsOfDay(
     .where(and(eq(serviceDays.venueId, venueId), eq(serviceDays.serviceDate, day)))
   if (closed === undefined)
     return { totals: await serviceDayTotals(tx, venueId, day), closedAt: null, written: null }
-  const live = await serviceDayTotals(tx, venueId, day)
-  // A key an older close didn't write reads as 0; the live count fills no gap in a closed day.
-  const stored = Object.fromEntries(
-    Object.keys(live).map((key) => [key, Number(closed.totals[key] ?? 0)]),
-  ) as unknown as ServiceDayTotals
-  return { totals: stored, closedAt: closed.closedAt, written: closed.totals }
+  // What the close wrote, and only that: a key an older close didn't write reads as unknown
+  // (`null`), and the live count fills no gap in a closed day (#358).
+  return {
+    totals: readStoredTotals(closed.totals),
+    closedAt: closed.closedAt,
+    written: closed.totals,
+  }
 }
 
 /**
@@ -1239,6 +1250,7 @@ export async function readNight(
       payments: paymentCount,
       capturedMinor,
       tipMinor,
+      paymentsTipped,
       paymentsUnconfirmed,
       unconfirmedMinor,
       ...part1
@@ -1278,6 +1290,7 @@ export async function readNight(
                 payments: paymentCount,
                 capturedMinor,
                 tipMinor,
+                paymentsTipped,
                 paymentsUnconfirmed,
                 unconfirmedMinor,
               }
