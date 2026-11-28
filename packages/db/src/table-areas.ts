@@ -10,19 +10,20 @@
 //   purpose, because the database refusing a payment that points at nothing is protection the
 //   service relies on. Do not "fix" them; tests/table-areas.test.ts asserts nothing about money.
 // - This list, tests/table-areas.test.ts and any later schema split read the same definition.
-// - Core is the default: a table in `TABLE_ACCESS` that is not named below is core. So a new table
-//   of the events area MUST be named below the day it is created, or the foreign-key test never
-//   looks at it; the naming test in tests/table-areas.test.ts catches the obvious forgetting.
+// - Core is the default here: a table in `TABLE_ACCESS` that is not named below is core. The
+//   decision is still forced, by the test: tests/table-areas.test.ts pins every table and its area
+//   in one literal (#364), so a table added to `TABLE_ACCESS` fails CI until someone states its
+//   area there. The full list lives in the test because it names the connector's tables, which
+//   the vendor-words guardrail (D67) keeps out of `packages/db/src` and does not scan in tests.
 //
-// Adding a table: put it in `TABLE_ACCESS` (see table-access.ts); if it is not core, name it below.
-// A table of guest-event analytics (D103, T84) belongs to `events` and must not reference a core
-// table: ids of core rows are plain text, validated by a CHECK, as `guest_events` does (migration
-// 0045). The reservation tables (#323) are not here yet: they join `bookings`' own area when they
-// land.
+// Adding a table: put it in `TABLE_ACCESS` (see table-access.ts); if it is not core, name it below;
+// then add it, with its area, to the pinned list in tests/table-areas.test.ts. A table of
+// guest-event analytics (D103, T84) belongs to `events` and must not reference a core table: ids of
+// core rows are plain text, validated by a CHECK, as `guest_events` does (migration 0045).
 import { type RestroTableName, TABLE_ACCESS } from './table-access'
 
 /** The areas D103 names for the later schema split. */
-export type TableArea = 'core' | 'events' | 'money' | 'auth' | 'jobs'
+export type TableArea = 'core' | 'events' | 'money' | 'auth' | 'jobs' | 'bookings'
 
 /**
  * The tables that are NOT core, by area. Core is everything else in `TABLE_ACCESS`: the venues,
@@ -60,6 +61,17 @@ export const NON_CORE_TABLE_AREAS = {
 
   // --- jobs: the worker's own bookkeeping (the pg-boss queue itself lives in schema `pgboss`) --
   worker_heartbeats: 'jobs',
+
+  // --- bookings: reservations (#323, D103). Foreign keys into the core are allowed, as money's. --
+  floor_plans: 'bookings',
+  spots: 'bookings',
+  venue_spot_kinds: 'bookings',
+  reservations: 'bookings',
+  reservation_spots: 'bookings',
+  reservation_settings: 'bookings',
+  reservation_nights: 'bookings',
+  guests: 'bookings',
+  guest_private_notes: 'bookings',
 } as const satisfies Partial<Record<RestroTableName, Exclude<TableArea, 'core'>>>
 
 /**
