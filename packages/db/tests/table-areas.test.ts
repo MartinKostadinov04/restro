@@ -6,8 +6,9 @@
 // them beyond naming them as the proof that the catalogue query sees real keys.
 //
 // It reads the live catalogue after `pnpm db:migrate` (not a hand-kept list of keys), so a table
-// created tomorrow is covered the day it exists. Which table belongs to which area is the one list
-// in src/table-areas.ts, the same one a later schema split reads.
+// created tomorrow is covered the day it exists. Which table belongs to which area is defined in
+// src/table-areas.ts, the list a later schema split reads; PINNED_AREAS below writes it out table
+// by table, so a table added without a stated area fails here (#364).
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -204,8 +205,7 @@ describe('the table areas list', () => {
       expect(TABLE_ACCESS, name).toHaveProperty(name)
   })
 
-  // Core is the default, so a new events table that was not named would be checked by nothing.
-  // The naming catches the obvious case; the rule in table-areas.ts says to name it on creation.
+  // A second, narrower check beside PINNED_AREAS: a table named for guest events is in events.
   it('keeps every table named for guest events in the events area (core is only the default)', () => {
     const named = Object.keys(TABLE_ACCESS).filter((name) => /^guest_event/.test(name))
     expect(named.length).toBeGreaterThan(0)

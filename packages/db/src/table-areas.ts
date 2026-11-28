@@ -62,7 +62,7 @@ export const NON_CORE_TABLE_AREAS = {
   // --- jobs: the worker's own bookkeeping (the pg-boss queue itself lives in schema `pgboss`) --
   worker_heartbeats: 'jobs',
 
-  // --- bookings: reservations (#323, D103). Foreign keys into the core are allowed, as money's. --
+  // --- bookings: reservations (#323, D103). The rule covers guest events only, as for money. ---
   floor_plans: 'bookings',
   spots: 'bookings',
   venue_spot_kinds: 'bookings',
