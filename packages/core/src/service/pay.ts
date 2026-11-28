@@ -1125,12 +1125,16 @@ export function paymentCheck() {
         await release(stx, payment, 'expired')
         return at(command, payment, 'released', true)
       }
-      // Not held (yet): the deadlines decide (design §6). While the guest's bank asks for a step,
-      // the confirm deadline stretches to the session's end.
+      // Not held (yet): the deadlines decide (design §6). While the guest can still act, the
+      // confirm deadline stretches to the session's end (#378): the bank asks for a step, or the
+      // card form stands open after a refused attempt (a failed authentication, a decline) that
+      // the guest has just made and may try again. A payment nobody touched reads neither way and
+      // is released at the confirm deadline.
+      const guestCanAct = read.needsGuestAction || read.status === 'failed'
       const now = (await stx.dbNow()).getTime()
       const sessionOver = payment.sessionEndsAt !== null && now >= payment.sessionEndsAt.getTime()
       const confirmOver = payment.confirmBy !== null && now >= payment.confirmBy.getTime()
-      if (sessionOver || (confirmOver && !read.needsGuestAction)) {
+      if (sessionOver || (confirmOver && !guestCanAct)) {
         await stx.tx
           .update(payments)
           .set({
@@ -1143,7 +1147,7 @@ export function paymentCheck() {
           .where(eq(payments.id, payment.id))
         return at(command, payment, 'cancelling', true)
       }
-      if (confirmOver && read.needsGuestAction && payment.sessionEndsAt !== null) {
+      if (confirmOver && guestCanAct && payment.sessionEndsAt !== null) {
         await stx.tx
           .update(payments)
           .set({ confirmBy: payment.sessionEndsAt, ...stx.provenance, updatedAt: sql`now()` })

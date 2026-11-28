@@ -562,6 +562,42 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
     await worker({ type: 'payment.settle', paymentId: id, from: 'cancelling', reason: 'cancelled' })
   })
 
+  it('stretches the confirm deadline after a failed authentication, as for an open step (#378)', async () => {
+    const { id } = await awaiting()
+    await world.owner.query(
+      `update restro.payments set confirm_by = now() - interval '1 second' where id = $1`,
+      [id],
+    )
+    const failed = { status: 'failed', heldMinor: 0, threeDs: 'failed' }
+    expect(await check(id, 1_000, failed)).toMatchObject({ details: { state: 'awaiting_guest' } })
+    const { rows } = await world.owner.query<{ stretched: boolean }>(
+      'select confirm_by = session_ends_at as stretched from restro.payments where id = $1',
+      [id],
+    )
+    expect(rows[0]?.stretched).toBe(true)
+    // Nothing more happens by the session's end: released then.
+    await world.owner.query(
+      `update restro.payments set session_ends_at = now() - interval '1 second' where id = $1`,
+      [id],
+    )
+    expect(await check(id, 1_000, failed)).toMatchObject({ details: { state: 'cancelling' } })
+    expect(await stored(id)).toMatchObject({ reason: 'expired', form_values: null })
+    await worker({ type: 'payment.settle', paymentId: id, from: 'cancelling', reason: 'cancelled' })
+  })
+
+  it('still releases a payment nobody touched at the confirm deadline (#378)', async () => {
+    const { id } = await awaiting()
+    await world.owner.query(
+      `update restro.payments set confirm_by = now() - interval '1 second' where id = $1`,
+      [id],
+    )
+    expect(
+      await check(id, 1_000, { status: 'awaiting_guest', heldMinor: 0, threeDs: null }),
+    ).toMatchObject({ details: { state: 'cancelling' } })
+    expect(await stored(id)).toMatchObject({ reason: 'expired', form_values: null })
+    await worker({ type: 'payment.settle', paymentId: id, from: 'cancelling', reason: 'cancelled' })
+  })
+
   describe('refusals', () => {
     const refusal = async (answer: Awaited<ReturnType<ReturnType<typeof phone>['act']>>) => {
       expect(answer.result.status).toBe('rejected')
