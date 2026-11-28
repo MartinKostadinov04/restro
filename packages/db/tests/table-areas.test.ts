@@ -6,8 +6,9 @@
 // them beyond naming them as the proof that the catalogue query sees real keys.
 //
 // It reads the live catalogue after `pnpm db:migrate` (not a hand-kept list of keys), so a table
-// created tomorrow is covered the day it exists. Which table belongs to which area is the one list
-// in src/table-areas.ts, the same one a later schema split reads.
+// created tomorrow is covered the day it exists. Which table belongs to which area is defined in
+// src/table-areas.ts, the list a later schema split reads; PINNED_AREAS below writes it out table
+// by table, so a table added without a stated area fails here (#364).
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -47,6 +48,154 @@ function crossing(keys: readonly ForeignKey[], from: TableArea, to: TableArea): 
     .map((key) => `${key.from} -> ${key.to} (${key.constraint})`)
 }
 
+/**
+ * Every table of `TABLE_ACCESS` and the area it belongs to, written out (#364). src/table-areas.ts
+ * makes core the default, so without this a new table would turn core silently and D103's rule
+ * would never look at it. Here a table added to `TABLE_ACCESS` and not to this list fails, and so
+ * does a table listed here that is not there. The list is in the test because it names the
+ * connector's tables: the vendor-words guardrail (D67) keeps them out of `src` and skips tests.
+ */
+const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
+  // core: venues, menus and documents, publishing, tables and service, the connector, the purge
+  tenants: 'core',
+  venues: 'core',
+  templates: 'core',
+  integrations: 'core',
+  barsy_venues: 'core',
+  menus: 'core',
+  nodes: 'core',
+  placements: 'core',
+  field_values: 'core',
+  source_records: 'core',
+  source_links: 'core',
+  events: 'core',
+  job_runs: 'core',
+  places: 'core',
+  assets: 'core',
+  areas: 'core',
+  tables: 'core',
+  menu_routes: 'core',
+  venue_slug_history: 'core',
+  organization_slug_history: 'core',
+  snapshots: 'core',
+  publish_pointers: 'core',
+  item_first_published: 'core',
+  tags: 'core',
+  design_styles: 'core',
+  tombstones: 'core',
+  purge_log: 'core',
+  bars: 'core',
+  sittings: 'core',
+  table_orders: 'core',
+  sent_orders: 'core',
+  sent_order_notes: 'core',
+  locks: 'core',
+  bill_readings: 'core',
+  log_entries: 'core',
+  waiter_calls: 'core',
+  alerts: 'core',
+  pauses: 'core',
+  service_days: 'core',
+  staff_members: 'core',
+  venue_roles: 'core',
+  staff_assignments: 'core',
+  shared_devices: 'core',
+  push_subscriptions: 'core',
+  // events: guest events, no foreign key into the core (D103)
+  guest_events: 'events',
+  // money (D125, D126)
+  payments: 'money',
+  payment_lines: 'money',
+  payment_steps: 'money',
+  payment_holds: 'money',
+  payment_refunds: 'money',
+  payment_accounts: 'money',
+  provider_notices: 'money',
+  // bookings: reservations (#323)
+  floor_plans: 'bookings',
+  spots: 'bookings',
+  venue_spot_kinds: 'bookings',
+  reservations: 'bookings',
+  reservation_spots: 'bookings',
+  reservation_settings: 'bookings',
+  reservation_nights: 'bookings',
+  guests: 'bookings',
+  guest_private_notes: 'bookings',
+  // auth: Better Auth and Restro's own admin team
+  operators: 'auth',
+  auth_user: 'auth',
+  auth_session: 'auth',
+  auth_account: 'auth',
+  auth_verification: 'auth',
+  auth_organization: 'auth',
+  auth_member: 'auth',
+  auth_invitation: 'auth',
+  // jobs: the worker's own bookkeeping
+  worker_heartbeats: 'jobs',
+}
+
+const WHAT_TO_DO =
+  'decide its area; name it in src/table-areas.ts unless it is core; add it to PINNED_AREAS here'
+
+/** Where the pinned list and the code disagree, one readable line each; empty when they agree. */
+function areaDrift(
+  pinned: Readonly<Record<string, TableArea>>,
+  actual: Readonly<Record<string, TableArea>>,
+): string[] {
+  const lines: string[] = []
+  for (const name of Object.keys(actual).sort()) {
+    const want = pinned[name]
+    if (want === undefined) lines.push(`${name}: in TABLE_ACCESS but not pinned (${WHAT_TO_DO})`)
+    else if (want !== actual[name])
+      lines.push(`${name}: pinned as ${want}, but src/table-areas.ts says ${actual[name]}`)
+  }
+  for (const name of Object.keys(pinned).sort()) {
+    if (!(name in actual)) lines.push(`${name}: pinned but not in TABLE_ACCESS (remove it here)`)
+  }
+  return lines
+}
+
+describe('the pinned area of every table (#364)', () => {
+  it('states an area for every table, and src/table-areas.ts agrees with it', () => {
+    expect(areaDrift(PINNED_AREAS, TABLE_AREAS)).toEqual([])
+  })
+
+  it('fails, saying what to do, for a table added to TABLE_ACCESS and not pinned', () => {
+    const actual = { ...TABLE_AREAS, zz_new_table: 'core' as const }
+    expect(areaDrift(PINNED_AREAS, actual)).toEqual([
+      `zz_new_table: in TABLE_ACCESS but not pinned (${WHAT_TO_DO})`,
+    ])
+  })
+
+  it('fails for a table pinned but not in TABLE_ACCESS', () => {
+    const pinned = { ...PINNED_AREAS, zz_gone: 'events' as const }
+    expect(areaDrift(pinned, TABLE_AREAS)).toEqual([
+      'zz_gone: pinned but not in TABLE_ACCESS (remove it here)',
+    ])
+  })
+
+  it('fails for a table whose pinned area differs from the code (a silent default to core)', () => {
+    const pinned = { ...PINNED_AREAS, reservations: 'core' as const }
+    expect(areaDrift(pinned, TABLE_AREAS)).toEqual([
+      'reservations: pinned as core, but src/table-areas.ts says bookings',
+    ])
+  })
+
+  it('puts the reservation tables in the bookings area', () => {
+    expect(tablesInArea('bookings')).toEqual([
+      'floor_plans',
+      'guest_private_notes',
+      'guests',
+      'reservation_nights',
+      'reservation_settings',
+      'reservation_spots',
+      'reservations',
+      'spots',
+      'venue_spot_kinds',
+    ])
+  })
+})
+
 describe('the table areas list', () => {
   const areas: Record<string, TableArea> = TABLE_AREAS
 
@@ -56,8 +205,7 @@ describe('the table areas list', () => {
       expect(TABLE_ACCESS, name).toHaveProperty(name)
   })
 
-  // Core is the default, so a new events table that was not named would be checked by nothing.
-  // The naming catches the obvious case; the rule in table-areas.ts says to name it on creation.
+  // A second, narrower check beside PINNED_AREAS: a table named for guest events is in events.
   it('keeps every table named for guest events in the events area (core is only the default)', () => {
     const named = Object.keys(TABLE_ACCESS).filter((name) => /^guest_event/.test(name))
     expect(named.length).toBeGreaterThan(0)
