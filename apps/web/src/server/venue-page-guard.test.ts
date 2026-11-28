@@ -1,5 +1,5 @@
 // The one table of who opens which venue address (#460, plan K1): every screen × every kind of
-// visitor, through the guard every venue page calls. A page of its own (`pages.test.ts`) checks that
+// visitor, through the guard every venue page calls. `venue-pages.test.ts` checks that
 // each page calls it with its screen; this checks what the guard answers.
 import { VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

@@ -9,6 +9,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '@/server/db'
+import { venueScreenPaths } from '@/server/revalidate-venue'
 import {
   hasDatabase,
   openOwnerPool,
@@ -233,7 +234,7 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
         currency: 'EUR',
       })
       expect(await placements(request.id)).toEqual([{ section_id: sectionId, sort_key: 'a5' }])
-      expect(revalidated).toEqual([`/venues/${venueId}`])
+      expect(revalidated).toEqual(venueScreenPaths(venueId))
     })
 
     it('converts the typed price with core’s money module, comma or point, never a float', async () => {

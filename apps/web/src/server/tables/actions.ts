@@ -7,10 +7,10 @@
 // its print sheet are revalidated, so the client gets the fresh tab in the same round trip. The
 // one action that changes nothing, `revealCodesAction`, refreshes nothing: the tab asks it for its
 // codes once the page is up (#70).
-import { idSchema, venuePath } from '@restro/core'
+import { idSchema } from '@restro/core'
 import { findVenueTable } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { defaultQrBaseUrl, serverEnv } from '../env'
@@ -127,7 +127,7 @@ async function perform(
     })
     if (result.ok) {
       // The venue's address and every screen under it, the print sheet too.
-      revalidatePath(venuePath(found.id), 'layout')
+      revalidateVenueScreens(found.id)
     }
     return result
   } catch (error) {

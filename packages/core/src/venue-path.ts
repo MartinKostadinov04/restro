@@ -32,8 +32,8 @@ export type VenuePathQuery = Readonly<Record<string, string | null | undefined>>
 
 /**
  * The address of a venue's screen: `/venues/<id>/<screen>?<query>#<fragment>`. Without a screen it
- * is the venue's own address, which opens the person's first screen there and is what a server
- * action refreshes with everything under it. The query keeps the order it is given.
+ * is the venue's own address, which opens the person's first screen there. The query keeps the order
+ * it is given.
  */
 export function venuePath(
   venueId: string,

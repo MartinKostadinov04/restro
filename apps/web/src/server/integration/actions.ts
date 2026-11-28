@@ -11,9 +11,10 @@
 // to the service to be sealed, and goes no further. It is never logged (errors are logged through
 // `logError`, which prints an error's class and message, and nothing here puts input in a
 // message), never returned, and never stored in the clear.
-import { idSchema, venuePath } from '@restro/core'
+import { idSchema } from '@restro/core'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateAllVenueScreens, revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { serverEnv } from '../env'
@@ -79,7 +80,7 @@ const services = (): IntegrationServices => ({
 function revalidateOrganisation(): void {
   revalidatePath('/settings/integrations')
   revalidatePath('/venues')
-  revalidatePath('/venues/[venueId]', 'page')
+  revalidateAllVenueScreens()
 }
 
 /** Runs one organisation-wide action for the signed-in person's organisation. */
@@ -127,7 +128,7 @@ async function performVenue(
     }
     const result = await run(scope, services())
     if (result.ok) {
-      revalidatePath(venuePath(found.id), 'layout')
+      revalidateVenueScreens(found.id)
       revalidatePath('/settings/integrations')
     }
     return result

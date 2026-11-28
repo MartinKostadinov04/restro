@@ -4,9 +4,9 @@
 // through `settings.alerts_set` (a `record` Log entry, `settings.alerts` and a sign-in of the last
 // 15 minutes); a person's Telegram id is unlinked through `staff.link_telegram`; a link to open and
 // the test message come from the worker (it holds the bot), which checks the same right.
-import { idSchema, venuePath } from '@restro/core'
-import { revalidatePath } from 'next/cache'
+import { idSchema } from '@restro/core'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig } from '../reveal'
 import { qrSvg } from '../tables/qr-image'
@@ -43,7 +43,7 @@ export async function setRecipientsAction(input: unknown): Promise<SettingsResul
       type: 'settings.alerts_set',
       changes: { alertRecipientUserIds: parsed.data.userIds },
     })
-    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }
@@ -57,7 +57,7 @@ export async function unlinkGroupAction(input: unknown): Promise<SettingsResult>
       type: 'settings.alerts_set',
       changes: { telegramChatId: null },
     })
-    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }
@@ -72,7 +72,7 @@ export async function unlinkPersonAction(input: unknown): Promise<SettingsResult
       staffMemberId: parsed.data.staffMemberId,
       telegramUserId: null,
     })
-    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }

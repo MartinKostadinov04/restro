@@ -211,6 +211,13 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
     ['studio', 'menu=mn_1&section=nd_9&item=nd_4', everything, null],
     ['studio', 'item=nd_4&menu=mn_1', everything, null],
     ['studio', 'menu=mn_1&view=log', everything, '/venues/vn_1/studio?menu=mn_1'],
+    // The old Design subtab is the Design page, on the same menu and part (D129, D159).
+    [
+      'studio',
+      'sub=design&menu=mn_1&part=pt_2',
+      everything,
+      '/venues/vn_1/design?menu=mn_1&part=pt_2',
+    ],
     ['tables', '', everything, null],
     ['tables', 'view=log', everything, '/venues/vn_1/tables'],
     ['tonight', 'view=log', everything, null],
@@ -299,7 +306,7 @@ describe('legacyVenueAddress: an old ?tab= link leads to the screen it meant (#4
     ['tab=composer&menu=mn_1', 'studio', { menu: 'mn_1' }],
     ['tab=composer&sub=structure', 'studio', { sub: 'structure' }],
     // The Design subtab and the old Design tab are the Design page (D129).
-    ['tab=studio&sub=design&menu=mn_1', 'design', { menu: 'mn_1' }],
+    ['tab=studio&sub=design&menu=mn_1&part=pt_2', 'design', { menu: 'mn_1', part: 'pt_2' }],
     ['tab=design&menu=mn_1', 'design', { menu: 'mn_1' }],
     ['tab=tables&view=log', 'tables', {}],
     ['tab=tonight&view=log&day=2026-11-18', 'tonight', { view: 'log', day: '2026-11-18' }],

@@ -1,6 +1,4 @@
 // /venues/<id>/studio: the Studio, the venue's menu (Structure here, Design its own page; D129).
-import { venuePath } from '@restro/core'
-import { redirect } from 'next/navigation'
 import { Suspense } from 'react'
 
 import { VenueScreenFrame, venueScreenMetadata } from '@/components/admin/venue-screen-frame'
@@ -18,14 +16,7 @@ export default async function StudioPage({
 }: PageProps<'/venues/[venueId]/studio'>) {
   const context = await venuePageGuard((await params).venueId, 'studio')
   const query = await searchParams
-  // The old Design subtab is the Design page now, on the same menu (D129).
-  if (query.sub === 'design') {
-    redirect(
-      venuePath(context.venue.id, 'design', {
-        menu: typeof query.menu === 'string' ? query.menu : undefined,
-      }),
-    )
-  }
+  // The old Design subtab (`sub=design`) is sent on to the Design page, on the same menu (D129).
   keepScreenAddress(context, 'studio', query)
   const { organization, venue } = context
   return (

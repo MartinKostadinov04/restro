@@ -316,7 +316,7 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         })
         expect((await values(target.sectionId, 'layout'))[0]?.value).toBe('vertical')
       }
-      expect(revalidated).toContain(`/venues/${till}`)
+      expect(revalidated).toContain(`/venues/${till}/studio`)
     })
 
     it('refuses a layout that is not one', async () => {

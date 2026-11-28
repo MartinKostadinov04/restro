@@ -7,7 +7,7 @@
 // table), the assignment of tags to items through `setItemTags`, which builds one atomic change
 // set for `apply()` (rule 1). Then it revalidates the venue page so the client gets the fresh
 // view in the same round trip.
-import { idSchema, TagColorSchema, TagLabelSchema, venuePath } from '@restro/core'
+import { idSchema, TagColorSchema, TagLabelSchema } from '@restro/core'
 import {
   ApplyError,
   archiveTag,
@@ -20,11 +20,10 @@ import {
   type TagWriteResult,
   updateTag,
 } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
@@ -85,7 +84,7 @@ async function perform(
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
     const result = await run({ tenantId: organization.id, userId: user.id, venueId: found.id })
-    if (result.ok) revalidatePath(venuePath(found.id), 'layout')
+    if (result.ok) revalidateVenueScreens(found.id)
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

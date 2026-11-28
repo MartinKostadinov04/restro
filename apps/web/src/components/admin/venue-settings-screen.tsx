@@ -1,7 +1,6 @@
 // A module's Settings, or the venue's own (D156), each a screen of its own (#460): what the person
 // holds there decides the sections they see (#87), and every command checks it again. Only the open
 // section reads its data; the others are skeletons until chosen (`?section=`, D97).
-import type { VenueScreen } from '@restro/core'
 import { Suspense } from 'react'
 
 import { VenueSettingsGeneral } from '@/components/admin/venue-settings-general'
@@ -25,6 +24,7 @@ import {
   type SettingsModule,
   type SettingsRights,
   type SettingsSectionValue,
+  type SettingsVenueScreen,
   settingsModuleOfScreen,
   settingsSectionAt,
   type VenueQuery,
@@ -47,7 +47,7 @@ export interface SettingsScreen {
  */
 export async function openSettingsScreen(
   context: VenuePageContext,
-  screen: VenueScreen,
+  screen: SettingsVenueScreen,
   query: VenueQuery,
 ): Promise<SettingsScreen> {
   const module = settingsModuleOfScreen(screen)
@@ -90,7 +90,7 @@ export function VenueSettingsScreen({
   query,
 }: {
   context: VenuePageContext
-  screen: VenueScreen
+  screen: SettingsVenueScreen
   settings: SettingsScreen
   query: VenueQuery
 }) {

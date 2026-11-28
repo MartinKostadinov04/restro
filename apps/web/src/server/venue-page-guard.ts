@@ -10,6 +10,7 @@ import { notFound, redirect } from 'next/navigation'
 import {
   NO_SETTINGS_RIGHTS,
   type SettingsOffer,
+  type SettingsVenueScreen,
   screenAddressRedirect,
   type VenueQuery,
 } from '@/components/admin/workspace-tab-defs'
@@ -83,8 +84,19 @@ const NO_SETTINGS_OFFER: SettingsOffer = { hasTill: false, rights: NO_SETTINGS_R
 /**
  * Sends the request on to the one address it means (C1, C9: another screen's parameters left
  * behind, a Settings section resolved to its module's Settings), or does nothing when it is that
- * address already. A Settings screen passes what the person is offered there.
+ * address already. A Settings screen must pass what the person is offered there.
  */
+export function keepScreenAddress(
+  context: VenuePageContext,
+  screen: SettingsVenueScreen,
+  query: VenueQuery,
+  offer: SettingsOffer,
+): void
+export function keepScreenAddress(
+  context: VenuePageContext,
+  screen: Exclude<VenueScreen, SettingsVenueScreen>,
+  query: VenueQuery,
+): void
 export function keepScreenAddress(
   context: VenuePageContext,
   screen: VenueScreen,

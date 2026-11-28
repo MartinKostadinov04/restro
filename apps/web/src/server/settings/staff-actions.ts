@@ -6,15 +6,15 @@
 // minutes again and writes the `record` Log entry. A PIN is drawn by Restro and shown only
 // through `pin.reveal` (logged) and the worker's reveal endpoint: the add and new-PIN results
 // carry it once, for the screen to show for 30 seconds; nothing here stores or logs it.
-import { idSchema, venuePath } from '@restro/core'
+import { idSchema } from '@restro/core'
 import {
   DEFAULT_ROLE_KINDS,
   isFreshSignIn,
   PERMISSIONS,
   PIN_FALL_ACTIONS,
 } from '@restro/core/service'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig, revealPinsFor } from '../reveal'
 import { staffServiceOptions } from '../staff/service'
@@ -110,7 +110,7 @@ async function change(
       own,
       service: staffServiceOptions(),
     })
-    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }
@@ -127,7 +127,7 @@ export async function addPersonAction(input: unknown): Promise<PinResult> {
     )
     if (!added.ok) return added
     const id = String(added.details.staffMemberId ?? '')
-    revalidatePath(venuePath(scope.venueId), 'layout')
+    revalidateVenueScreens(scope.venueId)
     return {
       ok: true,
       details: added.details,
@@ -166,7 +166,7 @@ export async function newPinAction(input: unknown): Promise<PinResult> {
       { service: staffServiceOptions() },
     )
     if (!done.ok) return done
-    revalidatePath(venuePath(scope.venueId), 'layout')
+    revalidateVenueScreens(scope.venueId)
     return {
       ok: true,
       details: done.details,

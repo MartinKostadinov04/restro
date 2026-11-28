@@ -22,7 +22,6 @@ import {
   menuPath,
   type TenantId,
   type VenueId,
-  venuePath,
 } from '@restro/core'
 import {
   addVenueFromTillVenue,
@@ -38,8 +37,8 @@ import {
 } from '@restro/core/apply'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-
 import { suggestSlug } from '@/lib/slug'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from './db'
 import { signInTooOld } from './fresh-sign-in'
@@ -270,7 +269,7 @@ export async function renameVenueSlugAction(input: unknown): Promise<RenameVenue
     }
 
     revalidatePath('/venues')
-    revalidatePath(venuePath(venueId), 'layout')
+    revalidateVenueScreens(venueId)
     return {
       ok: true,
       slug: renamed.slug,

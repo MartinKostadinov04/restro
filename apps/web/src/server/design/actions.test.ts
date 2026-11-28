@@ -17,6 +17,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
+import { venueScreenPaths } from '../revalidate-venue'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from '../test-database'
 import { saveDesignAction } from './actions'
 import { loadDesign } from './service'
@@ -129,7 +130,7 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
       })
       expect(stored?.values.general).toMatchObject({ body_font: 'lora', screen: 'dark' })
       expect(stored?.overrides?.dark?.background).toBe('#0e0d0c')
-      expect(revalidated).toEqual([`/venues/${venueId}`])
+      expect(revalidated).toEqual(venueScreenPaths(venueId))
     })
 
     it('appends one event with the person and the job for every save', async () => {

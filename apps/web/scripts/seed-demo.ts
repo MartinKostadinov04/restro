@@ -13,6 +13,7 @@
 // state: the organisation, the venue, the instance, the menu, the plan and the staff are found
 // before they are made, and the night is keyed by the service day, so a second run on the same
 // night adds nothing twice.
+import { venuePath } from '@restro/core'
 import { provisionTenant } from '@restro/core/apply'
 import { authMember, authOrganization } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
@@ -156,9 +157,9 @@ async function main(): Promise<void> {
       '',
       'The demo club is ready.',
       `  Staff screens   ${base}/venues`,
-      `  This venue      ${base}/venues/${club.venueId}`,
+      `  This venue      ${base}${venuePath(club.venueId, 'studio')}`,
       `  Guest menu      ${base}${club.path}`,
-      `  QR sheet        ${base}/venues/${club.venueId}/tables/print`,
+      `  QR sheet        ${base}${venuePath(club.venueId, 'tables-print')}`,
       '  Sign in as      ' + DEMO_PEOPLE.map((person) => person.email).join(', '),
       '  Password        the one in your .env.local (DEV_ADMIN_PASSWORD)',
       '',

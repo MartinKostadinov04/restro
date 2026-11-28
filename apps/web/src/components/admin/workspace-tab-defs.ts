@@ -23,6 +23,7 @@ import {
   SlidersHorizontalIcon,
   UsersIcon,
 } from 'lucide-react'
+import { PART_PARAM } from '@/design/part-address'
 
 /** What a tab is, without its content (the page supplies the content per value). */
 export interface WorkspaceTabDef {
@@ -228,8 +229,11 @@ export interface SettingsOffer {
   readonly rights: SettingsRights
 }
 
+/** A screen that is a Settings: the venue's own, Ordering's or Reservations' (D156). */
+export type SettingsVenueScreen = 'settings' | 'ordering-settings' | 'reservations-settings'
+
 /** The screen each module's Settings is (D156): the venue's own, Ordering's, Reservations'. */
-export const SETTINGS_SCREEN_OF: Readonly<Record<SettingsModule, VenueScreen>> = {
+export const SETTINGS_SCREEN_OF: Readonly<Record<SettingsModule, SettingsVenueScreen>> = {
   venue: 'settings',
   ordering: 'ordering-settings',
   reservations: 'reservations-settings',
@@ -274,7 +278,7 @@ export function tabOfScreen(screen: VenueScreen): WorkspaceTabValue | null {
  */
 const KEPT_PARAMS: Readonly<Partial<Record<VenueScreen, readonly string[]>>> = {
   studio: ['menu', 'section', 'item', 'sub'],
-  design: ['menu'],
+  design: ['menu', PART_PARAM],
   tonight: ['view', 'day'],
   reservations: ['view', 'day', 'guest'],
 }
@@ -288,6 +292,15 @@ function keptOf(screen: VenueScreen, query: VenueQuery): VenuePathQuery {
   const kept: Record<string, string | undefined> = {}
   for (const key of KEPT_PARAMS[screen] ?? []) kept[key] = oneOf(query, key)
   return kept
+}
+
+/**
+ * The one address of a screen that is not a Settings: its own parameters kept, the others left
+ * behind, and the Studio's old Design subtab (`sub=design`) the Design page, on the same menu (D129).
+ */
+function plainScreenAddress(screen: VenueScreen, query: VenueQuery): VenueAddress {
+  const shown = screen === 'studio' && oneOf(query, 'sub') === 'design' ? 'design' : screen
+  return { screen: shown, query: keptOf(shown, query) }
 }
 
 /**
@@ -335,7 +348,7 @@ export function canonicalScreenAddress(
   offer: SettingsOffer,
 ): VenueAddress {
   const module = settingsModuleOfScreen(screen)
-  if (module === null) return { screen, query: keptOf(screen, query) }
+  if (module === null) return plainScreenAddress(screen, query)
   const section = settingsSectionAt(module, oneOf(query, 'section'), offer)
   return {
     screen: SETTINGS_SCREEN_OF[SETTINGS_MODULE_OF[section]],
@@ -374,14 +387,9 @@ export function screenAddressRedirect(
  */
 export function legacyVenueAddress(query: VenueQuery): VenueAddress {
   const requested = oneOf(query, 'tab')
-  const sub = oneOf(query, 'sub')
-  const studioTab = requested === undefined || requested === 'composer' || requested === 'studio'
-  if (requested === 'design' || (studioTab && sub === 'design')) {
-    return { screen: 'design', query: keptOf('design', query) }
-  }
+  if (requested === 'design') return plainScreenAddress('design', query)
   const tab = workspaceTabOf(requested, { reservations: true })
-  if (tab !== 'settings')
-    return { screen: SCREEN_OF_TAB[tab], query: keptOf(SCREEN_OF_TAB[tab], query) }
+  if (tab !== 'settings') return plainScreenAddress(SCREEN_OF_TAB[tab], query)
   const asked =
     requested === 'integration'
       ? 'general'

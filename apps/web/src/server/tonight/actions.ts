@@ -6,7 +6,7 @@
 // action — or, with no PIN, the person whose own short session is still on the device (D141 12.11,
 // #324); then it calls tables.ts, whose service write path checks the permission. The mark of a
 // payment table is a settings change: it takes no PIN, only the person's own sign-in.
-import { idSchema, venuePath } from '@restro/core'
+import { idSchema } from '@restro/core'
 import {
   endpointHashOf,
   PushSubscribeSchema,
@@ -16,8 +16,8 @@ import {
   readVenueAccess,
   type ServiceActor,
 } from '@restro/core/service'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { queuePaymentStep } from '../guest-api'
@@ -120,7 +120,7 @@ async function perform(
       account: `user:${user.id}`,
       signedInAt,
     })
-    if (result.ok) revalidatePath(venuePath(venue.id), 'layout')
+    if (result.ok) revalidateVenueScreens(venue.id)
     // The person the device remembers may not do this one: the sheet asks for a PIN, so whoever
     // may (a manager's PIN lifts a pause) can type theirs, instead of the tablet saying no to
     // somebody who never asked. A PIN typed for this very action keeps its own refusal.
