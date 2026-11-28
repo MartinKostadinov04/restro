@@ -15,7 +15,7 @@ Read only what your task needs; the big documents are for looking things up (Mar
 Fact precedence: official POS docs (barsy: docs.lukanet.com) > the architecture doc > the tracker.
 
 ## Scope right now
-QR → phone only (D38). Current phase (D79): ordering from the menu is open (Martin 10-21, map #29). Part 1, ordering onto the table's bill and the Tonight screen, is built on the stage branch `or/foundation` from spec #64 and its tickets, against the simulated POS (`sim-pos`) until Mistral answers. Paying in the app (part 2) follows its own spec, with Stripe as the provider (D126, D125). Parked: the connector foundation (CF-05 to CF-08) and the Mistral connector (#48). Never: POS webhooks or POS-registration code (D41; a payment provider's notices are fine, D125), or any write to a live venue's POS (rule 7).
+QR → phone only (D38). Current phase (D79): ordering from the menu is open (Martin 10-21, map #29). Part 1, ordering onto the table's bill and the Tonight screen, is built from spec #64 and its tickets, against the simulated POS (`sim-pos`) until Mistral answers. Paying in the app (part 2) follows its own spec, with Stripe as the provider (D126, D125). Parked: the connector foundation (CF-05 to CF-08) and the Mistral connector (#48). Never: POS webhooks or POS-registration code (D41; a payment provider's notices are fine, D125), or any write to a live venue's POS (rule 7).
 
 The guest template's service screens (bag, bill, call a waiter, pay, receipt) exist in the face (D71). Guests see them only once the platform supports them, and they follow D72: no local success.
 
@@ -51,7 +51,7 @@ The guest template's service screens (bag, bill, call a waiter, pay, receipt) ex
 - Delete rows from app code, except the three row kinds `apply()` removes as the action itself (`placements`, `field_values`, `source_links`) and Better Auth's session and verification rows. Erasing venue data, or anything in bulk, is only the purge job's, through its dedicated role `restro_purge` (D83).
 - Enable or use the Supabase Data API / anon keys.
 - Commit secrets or `.env*` files (only `.env.example`).
-- Push to `main`, merge your own pull request, or deploy anywhere.
+- Push, commit or merge anything into `main`, merge your own pull request, or deploy anywhere. `main` is production; only Martin moves it, by merging the promotion from `staging` (D179).
 - Run migrations against staging or production from a local machine.
 - Invent a POS method, parameter or behaviour its official docs don't state.
 - Add a dependency your ticket doesn't name.
@@ -60,7 +60,7 @@ The guest template's service screens (bag, bill, call a waiter, pay, receipt) ex
 Put the question in your report, with your recommendation, when: a rule or doc section is ambiguous or conflicts; a POS behaviour is undocumented; you need a new dependency or a schema change beyond your ticket; a UX choice is unspecified; a test can only pass by weakening a rule. State unknowns as unknowns.
 
 ## Testing, and when a task is done
-**Done** = `pnpm lint && pnpm typecheck && pnpm deps:check` pass locally, plus CI green on your pull request. **Tests run in GitHub's CI (Martin 10-28):** locally, run only the test files you are writing or changing (`pnpm vitest run --project <package dir> <paths> --reporter=dot`); the rest of each package's tests and every Playwright spec run in CI. Open your pull request early (a draft is fine) and push; wait for the result with `gh pr checks <n> --watch` in the background (never a foreground poll loop), read failures with `gh run view <run> --log-failed`, and fix them in the same pull request. CI runs the full gate on every pull request, or only the docs checks (`.github/workflows/docs-checks.yml`) for a change to `docs/`, Markdown or `.claude/` alone.
+**Done** = `pnpm lint && pnpm typecheck && pnpm deps:check` pass locally, plus CI green on your pull request. **Tests run in GitHub's CI (Martin 10-28):** locally, run only the test files you are writing or changing (`pnpm vitest run --project <package dir> <paths> --reporter=dot`); the rest of each package's tests and every Playwright spec run in CI. Open your pull request early (a draft is fine) and push; wait for the result with `gh pr checks <n> --watch` in the background (never a foreground poll loop), read failures with `gh run view <run> --log-failed`, and fix them in the same pull request. CI (`.github/workflows/ci.yml`) runs on every pull request: the full gate, or only its docs checks for a change to `docs/`, Markdown or `.claude/` alone. Its last job, `checks`, is the one result branch rules require.
 
 **Fallback, only when GitHub's Actions minutes stop being free** (the repo is public, so they are; a check that fails at once with zero steps means billing, read its annotations): the old local gate. Run the tests of every package you touched and any Playwright spec you wrote or changed (`pnpm --filter @restro/web run test:e2e e2e/<spec>.spec.ts --reporter=line`; it builds first), with at most two agents running tests at once (`docs/agents/lead.md`), and tell the lead.
 
@@ -79,7 +79,7 @@ The full `pnpm test`, `pnpm build` and the whole Playwright suite are CI's job, 
 - **Logs:** structured (pino), never personal data, never secrets.
 - **Tests:** unit for pure logic, fast-check property tests for rules 5, 6 and 8, integration tests on Postgres for `apply()` and RLS, contract tests for every face.
 - **Deliverables (D114):** research, an opinion, a process map or a review is a file in `docs/deliverables/` (`docs/agents/domain.md` → Deliverables).
-- **Git:** a branch per task, `<stage>/<slug>` (e.g. `ad/01-menus`); conventional commit messages.
+- **Git (D179):** a short-lived branch per task, `<area>/<slug>` (e.g. `ad/01-menus`), cut from `staging`, with its pull request into `staging` unless your ticket names another base; conventional commit messages.
 
 ## Report format (final message of every agent task)
 At most about one page (400 words). The diff shows the details; the report says what the lead cannot see in it.
