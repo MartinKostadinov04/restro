@@ -147,6 +147,7 @@ export function ItemSheet({
   const t = useTranslations('itemSheet')
   const composer = useTranslations('composer')
   const owner = useTranslations('ownerSettings')
+  const composerErrors = useTranslations('composer.errors')
   const inSentence = useModeInSentence()
   const uiLocale = useLocale()
   const params = useParams<{ venueId?: string }>()
@@ -222,6 +223,8 @@ export function ItemSheet({
   )
 
   const data = loaded.status === 'ready' ? loaded.data : null
+  const latestSoldOut = useRef<boolean | null>(null)
+  latestSoldOut.current = data?.sale.soldOutTonight ?? null
   const assetUrls = useMemo(
     () => (data?.image?.url ? { [data.image.assetId]: data.image.url } : {}),
     [data?.image?.assetId, data?.image?.url],
@@ -248,7 +251,17 @@ export function ItemSheet({
         id: `sold_out:${itemId}`,
         action: {
           label: owner('st_undo'),
-          onClick: () => void run(setItemSoldOutAction(target, itemId, !soldOut)),
+          onClick: () => {
+            // Only while the item still stands as this left it; never over a newer change.
+            if (latestSoldOut.current !== soldOut) {
+              toast.error(composerErrors('stale'), {
+                duration: Number.POSITIVE_INFINITY,
+                closeButton: true,
+              })
+              return
+            }
+            void run(setItemSoldOutAction(target, itemId, !soldOut))
+          },
         },
       })
     }

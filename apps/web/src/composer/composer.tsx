@@ -551,12 +551,14 @@ export function Composer({
     startRename: setRenaming,
     renameSection: (sectionId, title) => {
       setRenaming(null)
-      // Undo writes the name it had (there is nothing to go back to when it had none).
+      // Undo writes the name it had: only when the name shown is the one in the language written
+      // (nothing to go back to when it had none, and a name shown from another language is not
+      // this language's to write back).
       const before = view.sections[sectionId]?.title ?? ''
       mutate(
         { type: 'renameSection', sectionId, title, locale: renameLocale },
         () => renameSectionAction({ venueId, menuId, sectionId, title: { [renameLocale]: title } }),
-        before === ''
+        before === '' || renameLocale !== locale
           ? undefined
           : {
               id: `rename:${sectionId}`,
@@ -579,7 +581,7 @@ export function Composer({
       mutate(
         { type: 'renameItem', itemId, name, locale: renameLocale },
         () => renameItemAction({ venueId, menuId, itemId, name: { [renameLocale]: name } }),
-        before === ''
+        before === '' || renameLocale !== locale
           ? undefined
           : {
               id: `rename:${itemId}`,

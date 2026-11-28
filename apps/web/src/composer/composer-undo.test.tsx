@@ -386,7 +386,7 @@ describe('sold out', () => {
       itemIds: [ids.negroni],
       soldOut: true,
     })
-    const undo = undoOf('Marked sold out tonight')
+    const undo = undoOf('Item marked sold out tonight')
     rendered.rerender(
       screenOf(
         {

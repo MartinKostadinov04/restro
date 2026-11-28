@@ -798,7 +798,7 @@
       "rejected": "The change cannot be made. For example, sections can be nested three levels deep at most, and a tag that was archived meanwhile cannot be added.",
       "failed": "Something went wrong. The change was not saved, try again.",
       "till_section": "This section comes from {source}: it can be hidden, not deleted.",
-      "stale": "This has changed since, so Undo did nothing. Change it by hand if you still want it back."
+      "stale": "This has changed since, so “Undo” did nothing. Change it by hand if you still want it back."
     },
     "issues": {
       "fallback": "Needs attention.",
@@ -935,8 +935,8 @@
       "movedUnsorted": "Moved to Unsorted",
       "deletedSection": "Section deleted",
       "deletedItem": "Item deleted",
-      "soldOut": "{count, plural, one {Marked sold out tonight} other {# items marked sold out tonight}}",
-      "backOnSale": "{count, plural, one {Back on sale} other {# items back on sale}}"
+      "soldOut": "{count, plural, one {Item marked sold out tonight} other {# items marked sold out tonight}}",
+      "backOnSale": "{count, plural, one {Item back on sale} other {# items back on sale}}"
     }
   },
   "workspace": {

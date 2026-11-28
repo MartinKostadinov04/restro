@@ -37,7 +37,7 @@ import {
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
 import { menuInUse } from '@/server/composer/menu'
-import { deleteSectionPlan, renamePlan } from '@/server/composer/structure'
+import { deleteSectionPlan, isTillLinked, renamePlan } from '@/server/composer/structure'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
@@ -523,19 +523,38 @@ export async function restoreSectionAction(input: unknown): Promise<ActionResult
   return perform({ venueId, menuId }, async (context) => {
     const ids = sections.map((section) => section.id)
     if (new Set(ids).size !== ids.length) return null
-    if (!(await inMenu(context, ...ids))) return null
+    // Everything below is read from the menu's own document, never from what the client says.
+    const doc = await composerDocument(context)
+    const byId = new Map(doc.nodes.map((node) => [node.id, node]))
     for (const id of ids) {
-      const node = await getNodeBasics(context.tenantId, id)
+      const node = byId.get(id)
       if (node?.type !== 'section') return null
       if (node.status !== 'archived') return STALE
     }
-    if (parentId !== null && !(await liveSection(context, parentId))) return STALE
+    // The first section is the one that was deleted; the others went with it, each under one of
+    // the list (so no other deleted section is brought back by the way).
+    const [top, ...rest] = ids
+    if (top === undefined) return null
+    for (const id of rest) {
+      const parent = byId.get(id)?.parentId ?? null
+      if (parent === null || !ids.includes(parent)) return null
+    }
+    if (byId.get(top)?.parentId !== (parentId ?? context.menuId)) return null
+    if (parentId !== null) {
+      const parent = byId.get(parentId)
+      if (parent?.type !== 'section' || parent.status === 'archived') return STALE
+    }
+    // A section that mirrors a category of the till is not ours to bring back (D92, rule 6).
+    if (ids.some((id) => isTillLinked(doc, id))) return TILL_SECTION
     if (placements.some((placement) => !ids.includes(placement.sectionId))) return null
     const itemIds = [...new Set(placements.map((placement) => placement.itemId))]
     if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
     // A live item of this menu: one deleted meanwhile is not placed back into a section.
-    const live = new Set((await composerDocument(context)).nodes.map((node) => node.id))
-    if (itemIds.some((id) => !live.has(id))) return STALE
+    const live = (id: NodeId) => {
+      const node = byId.get(id)
+      return node?.type === 'item' && node.status !== 'archived'
+    }
+    if (!itemIds.every(live)) return STALE
     return restoreSectionOps({ sections, placements })
   })
 }
