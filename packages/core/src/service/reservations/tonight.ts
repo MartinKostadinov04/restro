@@ -29,6 +29,7 @@ import {
   releaseHeldSpots,
   writeHeldSpots,
 } from './book'
+import { guestEmailOwed } from './guest-email'
 import { lockReservation, nextQueueKey, type Reservation, refuse, spotsOfReservation } from './rows'
 import {
   endedByNightEnd,
@@ -78,6 +79,11 @@ export async function setReservationStatus(
       details: { reservationId: reservation.id, status: from, changed: false },
     })
   }
+  // A request becomes Reserved only by Confirm, which claims its spots and emails the guest
+  // (`reservation.confirm`, #578): a bare status move would do neither.
+  if (from === 'requested' && command.status === 'reserved') {
+    return refuse('status_move_not_allowed')
+  }
   const move = moveStatus(from, command.status)
   if (!move.ok) return refuse(move.code)
   const to = move.status
@@ -107,12 +113,17 @@ export async function setReservationStatus(
     reason: command.reason ?? undefined,
     details: { freed: freed.join(','), ...tableWorkDetails(closing.close.work) },
   })
+  // Cancelled through this door is the Cancel button's act too (above), so the guest is told the
+  // same way (#576).
+  const email =
+    to === 'cancelled' ? await guestEmailOwed(stx, reservation, 'reservation_cancelled') : {}
   return accepted(null, {
     details: {
       reservationId: reservation.id,
       status: to,
       changed: true,
       ...tableWorkDetails(closing.close.work),
+      ...email,
     },
   })
 }

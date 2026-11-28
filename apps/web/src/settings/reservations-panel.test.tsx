@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addClosedDateAction,
   removeClosedDateAction,
+  saveOnlineBookingAction,
+  saveOnlineGuestsAction,
   saveReservationRulesAction,
 } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
@@ -18,6 +20,8 @@ vi.mock('@/server/settings/reservations-actions', () => ({
   saveReservationRulesAction: vi.fn(),
   addClosedDateAction: vi.fn(),
   removeClosedDateAction: vi.fn(),
+  saveOnlineBookingAction: vi.fn(),
+  saveOnlineGuestsAction: vi.fn(),
 }))
 vi.mock('@/server/settings/plan-actions', () => ({
   startPlanAction: vi.fn(),
@@ -33,6 +37,7 @@ vi.mock('sonner', () => ({
 }))
 
 const VENUE = 'vn_0000000000000000000001'
+const ADDRESS = 'https://restro.example/book/night-group/club-night'
 
 function view(
   settings: Partial<ReservationsView['settings']> = {},
@@ -48,10 +53,15 @@ function view(
       phoneRequired: true,
       editPastNights: false,
       privateNotesOn: true,
+      bookingPage: false,
+      guestMay: 'night',
+      autoConfirm: false,
+      bookingOffer: { spots: false, areas: false },
       closedDates: [],
       spots: [],
       ...settings,
     },
+    bookingAddress: ADDRESS,
     plan: { plans: [], spots: [], kinds: [], tables: [], unreadable: 0 },
     ...more,
   }
@@ -60,7 +70,13 @@ function view(
 const OK = { ok: true, details: {} } as const
 
 beforeEach(() => {
-  for (const action of [saveReservationRulesAction, addClosedDateAction, removeClosedDateAction]) {
+  for (const action of [
+    saveReservationRulesAction,
+    addClosedDateAction,
+    removeClosedDateAction,
+    saveOnlineBookingAction,
+    saveOnlineGuestsAction,
+  ]) {
     vi.mocked(action).mockReset()
     vi.mocked(action).mockResolvedValue(OK)
   }
@@ -96,6 +112,79 @@ describe('Settings › Reservations', () => {
         phoneRequired: true,
       }),
     )
+  })
+
+  it('switches online booking at once, with Undo that sends the previous value (#577)', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    expect(screen.getByText('Guests can ask for a table on your booking page')).toBeTruthy()
+    // Off: nothing to copy yet; on at once, the address and the embed code show (#581).
+    expect(screen.queryByTestId('rs-booking-address')).toBeNull()
+    expect(screen.getByTestId('rs-embed-off').textContent).toBe(
+      'The booking page is off. Turn on Online booking to get its address and embed code.',
+    )
+    await user.click(screen.getByRole('switch', { name: 'Online booking' }))
+    await waitFor(() =>
+      expect(saveOnlineBookingAction).toHaveBeenCalledWith({ venueId: VENUE, bookingPage: true }),
+    )
+    expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe('Online booking is on.')
+    expect(screen.getByTestId('rs-booking-address').getAttribute('href')).toBe(ADDRESS)
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void }
+    }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(saveOnlineBookingAction).toHaveBeenLastCalledWith({
+        venueId: VENUE,
+        bookingPage: false,
+      }),
+    )
+  })
+
+  it('shows online booking as text to a role that may not change it (#577)', () => {
+    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true }, { canChange: false })} />)
+    expect(screen.queryByRole('switch', { name: 'Online booking' })).toBeNull()
+    expect(screen.getByTestId('rs-booking-value').textContent).toBe('On')
+  })
+
+  it('offers the booking page address and its embed code, each with Copy, to a read-only role too (#581)', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true }, { canChange: false })} />)
+    const embed = screen.getByTestId('rs-embed')
+    expect(within(embed).getByRole('heading', { name: 'Embed on your website' })).toBeTruthy()
+    expect(screen.getByTestId('rs-booking-address').getAttribute('href')).toBe(ADDRESS)
+    const code = screen.getByTestId('rs-embed-code').textContent
+    expect(code).toBe(
+      `<iframe src="${ADDRESS}" title="Book a table" width="100%" height="800" style="border:0" loading="lazy"></iframe>`,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Copy Booking page address' }))
+    expect(writeText).toHaveBeenLastCalledWith(ADDRESS)
+    expect(vi.mocked(toast.success)).toHaveBeenLastCalledWith('Copied', { id: 'rs-embed-copied' })
+
+    await user.click(screen.getByRole('button', { name: 'Copy Embed code' }))
+    expect(writeText).toHaveBeenLastCalledWith(code)
+  })
+
+  it('says what to do when the browser does not copy (#581)', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true })} />)
+    await user.click(screen.getByRole('button', { name: 'Copy Embed code' }))
+    expect(vi.mocked(toast.error)).toHaveBeenLastCalledWith(
+      'This browser didn’t copy it. Select the text and copy it yourself.',
+      { id: 'rs-embed-copied' },
+    )
+  })
+
+  it('shows no address and no snippet without a full address: no organisation address, or no absolute origin (#581)', () => {
+    renderWithIntl(
+      <ReservationsPanel view={view({ bookingPage: true }, { bookingAddress: null })} />,
+    )
+    expect(screen.queryByTestId('rs-embed')).toBeNull()
   })
 
   it('names the consequence of editing a night that has passed, in one line', () => {
@@ -167,6 +256,106 @@ describe('Settings › Reservations', () => {
     )
     // The first value has nothing to go back to, so its toast carries no Undo.
     expect(vi.mocked(toast.success).mock.calls[0]?.[1]).not.toHaveProperty('action')
+  })
+})
+
+describe('what guests may do, and bookings that confirm themselves (#580)', () => {
+  const DRAWN = { bookingOffer: { spots: true, areas: true } }
+
+  it('keeps the Area and spot choices off until a plan is drawn, linking to the editor', () => {
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    expect(screen.getByRole('group', { name: 'What guests may do' })).toBeTruthy()
+    const night = screen.getByRole('radio', { name: 'Ask for a night' }) as HTMLInputElement
+    expect(night.checked).toBe(true)
+    for (const name of [/Choose an area/, /Pick their own spot/]) {
+      expect((screen.getByRole('radio', { name }) as HTMLInputElement).disabled).toBe(true)
+    }
+    const link = screen.getByTestId('rs-guests-spot-plan')
+    expect(link.textContent).toBe('Draw your plan first')
+    expect(link.getAttribute('href')).toBe('#rs-plan')
+    expect(document.getElementById('rs-plan')).not.toBeNull()
+  })
+
+  it('says why the Area choice is off when no visible Area holds a spot', () => {
+    renderWithIntl(
+      <ReservationsPanel view={view({ bookingOffer: { spots: true, areas: false } })} />,
+    )
+    expect(
+      (screen.getByRole('radio', { name: /Choose an area/ }) as HTMLInputElement).disabled,
+    ).toBe(true)
+    expect(screen.getByText('Link a spot to a table in an area first')).toBeTruthy()
+    expect(
+      (screen.getByRole('radio', { name: /Pick their own spot/ }) as HTMLInputElement).disabled,
+    ).toBe(false)
+  })
+
+  it('saves a choice at once, with Undo that sends the previous one', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view(DRAWN)} />)
+    await user.click(screen.getByRole('radio', { name: 'Pick their own spot' }))
+    await waitFor(() =>
+      expect(saveOnlineGuestsAction).toHaveBeenCalledWith({ venueId: VENUE, guestMay: 'spot' }),
+    )
+    expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe('Guests pick their own spot.')
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void }
+    }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(saveOnlineGuestsAction).toHaveBeenLastCalledWith({
+        venueId: VENUE,
+        guestMay: 'night',
+        autoConfirm: false,
+      }),
+    )
+  })
+
+  it('keeps the switch off, with its one line, unless guests pick their own spot', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderWithIntl(<ReservationsPanel view={view(DRAWN)} />)
+    const off = screen.getByRole('switch', { name: 'Confirm bookings by themselves' })
+    expect((off as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('rs-auto-why').textContent).toBe(
+      'Only where the guest picked their own spot, so a spot is never booked twice.',
+    )
+    unmount()
+    renderWithIntl(<ReservationsPanel view={view({ ...DRAWN, guestMay: 'spot' })} />)
+    expect(screen.queryByTestId('rs-auto-why')).toBeNull()
+    await user.click(screen.getByRole('switch', { name: 'Confirm bookings by themselves' }))
+    await waitFor(() =>
+      expect(saveOnlineGuestsAction).toHaveBeenCalledWith({ venueId: VENUE, autoConfirm: true }),
+    )
+  })
+
+  it('words a refusal of the command in the screen words', async () => {
+    const user = userEvent.setup()
+    vi.mocked(saveOnlineGuestsAction).mockResolvedValue({ ok: false, error: 'plan_missing' })
+    renderWithIntl(<ReservationsPanel view={view(DRAWN)} />)
+    await user.click(screen.getByRole('radio', { name: 'Choose an area' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe('Draw your plan first')
+    expect(
+      (screen.getByRole('radio', { name: 'Ask for a night' }) as HTMLInputElement).checked,
+    ).toBe(true)
+  })
+
+  it('shows both values as text to a role that may not change them', () => {
+    renderWithIntl(
+      <ReservationsPanel
+        view={view({ ...DRAWN, guestMay: 'spot', autoConfirm: true }, { canChange: false })}
+      />,
+    )
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getByTestId('rs-guests-value').textContent).toBe('Pick their own spot')
+    expect(screen.getByTestId('rs-auto-value').textContent).toBe('On')
+  })
+
+  it('fits the longest Bulgarian line in words that wrap', () => {
+    renderWithIntl(<ReservationsPanel view={view({ ...DRAWN, guestMay: 'spot' })} />, {
+      locale: 'bg',
+    })
+    const line = screen.getByText('Потвърждавай сама резервациите, в които гостът е избрал място')
+    expect(line.className).toContain('break-words')
   })
 })
 

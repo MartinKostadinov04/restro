@@ -5,13 +5,18 @@
 // code is the only access control there is (D27) and it sits in the address (`/t/<code>`, then
 // the fragment of `/m/<venue>#t=<code>`, D122 §9; an older link may still carry `?t=`). Without a
 // policy the browser sends the address as `Referer` to every other origin the page loads from,
-// such as a CDN that serves the photos (A5-F5).
+// such as a CDN that serves the photos (A5-F5). The same on `/book/*`: a guest's own link to his
+// booking carries its token in the path (`/book/<organisation>/<venue>/<token>`, #579).
 //
 // `Content-Security-Policy` (#114, D127; design §11): the page loads a payment provider's card
 // form, so it says where scripts may come from, which frames it may open and where it may talk to.
 // It allows the card forms' hosts (each provider's `connectors/<kind>/card-form-hosts.json`) and what the page already
 // used (Cloudflare's Turnstile at Send and Pay, the CDN of the published files), and nothing more.
-// It sets only these three directives: images, fonts and styles are not restricted by it.
+// It sets only these three directives: images, fonts and styles are not restricted by it. It is
+// sent on the menu and the table address only: the booking page's policy is its framing rule
+// (src/frame-headers.ts, #581, D178), which the proxy sends from the environment at run time, and
+// one response carries one such policy (the later one replaces the earlier), so the card form's
+// directives never reached `/book` (the admin's framing rule replaced them until #581).
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -65,7 +70,7 @@ export interface HeaderRule {
 }
 
 /** The paths of the guest's pages, as Next.js header sources (`:path*` also matches no segment). */
-export const GUEST_PAGE_SOURCES = ['/m/:path*', '/t/:path*'] as const
+export const GUEST_PAGE_SOURCES = ['/m/:path*', '/t/:path*', '/book/:path*'] as const
 
 /** Cloudflare's Turnstile (a script and a frame, #76). */
 const TURNSTILE_HOST = 'https://challenges.cloudflare.com'
@@ -113,7 +118,13 @@ export function guestContentSecurityPolicy(
   ].join('; ')
 }
 
-/** The header rules of the guest's pages. */
+/** The guest's pages that carry the card form's policy: the menu and the table address. */
+const CARD_FORM_PAGE_SOURCES: readonly string[] = ['/m/:path*', '/t/:path*']
+
+/**
+ * The header rules of the guest's pages: no referrer on all three, the card form's policy on the
+ * menu and the table address.
+ */
 export function guestHeaders(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): HeaderRule[] {
@@ -121,7 +132,9 @@ export function guestHeaders(
     source,
     headers: [
       { key: 'Referrer-Policy', value: 'no-referrer' },
-      { key: 'Content-Security-Policy', value: guestContentSecurityPolicy(env) },
+      ...(CARD_FORM_PAGE_SOURCES.includes(source)
+        ? [{ key: 'Content-Security-Policy', value: guestContentSecurityPolicy(env) }]
+        : []),
     ],
   }))
 }

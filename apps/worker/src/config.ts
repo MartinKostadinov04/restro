@@ -23,6 +23,8 @@ import { isSealKeyPair, parseSealPrivateKey } from '@restro/core/seal-open'
 import type { SimEnv } from '@restro/sim-pos'
 import { z } from 'zod'
 
+import type { GuestLinkConfig } from './guest-email/link'
+
 /** Port of the health endpoint when WORKER_HEALTH_PORT is not set. */
 export const DEFAULT_HEALTH_PORT = 8081
 
@@ -109,8 +111,23 @@ export interface WorkerConfig {
    * email key (it will serve login links and the digest too) and is needed only when that is set.
    * Never logged: a secret.
    */
-  readonly receiptEmail?: ReceiptEmailConfig | null
+  readonly receiptEmail?: EmailServiceConfig | null
+  /**
+   * The email service every other guest email goes through (#576): a reservation's news, from the
+   * venue's name. GUEST_EMAIL_FROM_ADDRESS switches them on and needs RESEND_API_KEY; null: no
+   * guest is emailed about his reservation (one warning at start). Never logged: a secret.
+   */
+  readonly guestEmail?: EmailServiceConfig | null
+  /**
+   * What a guest email's own link to his booking is made with (#579): GUEST_LINK_KEY (the web
+   * app's, the same value) and PUBLIC_BASE_URL (the guest pages' address). Null without both: the
+   * emails carry no link. The key is a secret, never logged.
+   */
+  readonly guestLink?: GuestLinkConfig | null
 }
+
+/** How the worker writes a guest's own booking link (#579): `guest-email/link.ts`. */
+export type { GuestLinkConfig }
 
 /** How the database is backed up (ticket #320; D103). */
 export interface BackupConfig {
@@ -122,8 +139,8 @@ export interface BackupConfig {
   readonly pgDumpPath: string | null
 }
 
-/** Where a receipt file is emailed from (#186; D127). */
-export interface ReceiptEmailConfig {
+/** Where a guest email is sent from: a receipt file (#186; D127), or any other (#576). */
+export interface EmailServiceConfig {
   /** The email service's API key. A secret. */
   readonly apiKey: string
   /** An address on the sending domain verified with the service; the venue's name is its display name. */
@@ -238,13 +255,30 @@ const BAD_REVEAL_TOKEN =
   'must be 32 to 256 characters without spaces (generate one with: openssl rand -base64 32).'
 const BAD_BILL_ID_KEY =
   'must be 32 to 256 characters without spaces (generate one with: openssl rand -base64 32).'
+const BAD_GUEST_LINK_KEY =
+  'must be 32 to 256 characters without spaces (generate one with: openssl rand -base64 32).'
+const BAD_PUBLIC_BASE_URL =
+  'must be an https:// address (http:// only for this PC and the local network).'
+const PUBLIC_BASE_URL_MISSING = 'is not set. The guest link (GUEST_LINK_KEY) needs it.'
 const BAD_POS_SYNC = 'must be on or off.'
 const BAD_TELEGRAM_TOKEN = 'must be the bot token BotFather gave (digits, a colon, then letters).'
 const BAD_TELEGRAM_CHAT = 'must be a Telegram chat id: digits, with a minus sign for a group.'
 const BAD_HEALTHCHECKS_URL = 'must be an https:// address.'
 const BAD_RESEND_KEY = 'must be a Resend API key (it starts with re_).'
-const BAD_RECEIPT_FROM = 'must be one email address on the sending domain verified with Resend.'
+const BAD_FROM_ADDRESS = 'must be one email address on the sending domain verified with Resend.'
 const RESEND_KEY_MISSING = 'is not set. Receipt emails (RECEIPT_FROM_ADDRESS) need it.'
+/** One address on the verified sending domain (RECEIPT_FROM_ADDRESS, GUEST_EMAIL_FROM_ADDRESS). */
+const fromAddress = () =>
+  z.preprocess(
+    unsetWhenBlank,
+    z
+      .string()
+      .trim()
+      .max(254)
+      .pipe(z.email({ error: BAD_FROM_ADDRESS }))
+      .optional(),
+  )
+const RESEND_KEY_MISSING_FOR_GUESTS = 'is not set. Guest emails (GUEST_EMAIL_FROM_ADDRESS) need it.'
 const BAD_VAPID_PUBLIC_KEY =
   'must be a base64url public key (pnpm exec web-push generate-vapid-keys).'
 const BAD_VAPID_PRIVATE_KEY = 'must be a base64url private key. It goes with VAPID_PUBLIC_KEY.'
@@ -383,6 +417,27 @@ function environmentSchema(defaultWorkerId: () => string) {
           .regex(/^\S{32,256}$/, { error: BAD_BILL_ID_KEY })
           .optional(),
       ),
+      GUEST_LINK_KEY: z.preprocess(
+        unsetWhenBlank,
+        z
+          .string()
+          .trim()
+          .regex(/^\S{32,256}$/, { error: BAD_GUEST_LINK_KEY })
+          .optional(),
+      ),
+      PUBLIC_BASE_URL: z.preprocess(
+        unsetWhenBlank,
+        z
+          .string()
+          .trim()
+          // The web app's rule for the same value: plain http only for this PC and the local
+          // network (the QR codes of a phone on the same Wi-Fi, .env.example).
+          .regex(
+            /^(https:\/\/[^\s/]+|http:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?)\/?$/,
+            { error: BAD_PUBLIC_BASE_URL },
+          )
+          .optional(),
+      ),
       WORKER_POS_SYNC: z.preprocess(
         unsetWhenBlank,
         z
@@ -448,15 +503,8 @@ function environmentSchema(defaultWorkerId: () => string) {
           .regex(/^re_[A-Za-z0-9_-]{8,200}$/, { error: BAD_RESEND_KEY })
           .optional(),
       ),
-      RECEIPT_FROM_ADDRESS: z.preprocess(
-        unsetWhenBlank,
-        z
-          .string()
-          .trim()
-          .max(254)
-          .pipe(z.email({ error: BAD_RECEIPT_FROM }))
-          .optional(),
-      ),
+      RECEIPT_FROM_ADDRESS: fromAddress(),
+      GUEST_EMAIL_FROM_ADDRESS: fromAddress(),
       WORKER_SEND: z.preprocess(
         unsetWhenBlank,
         z
@@ -491,6 +539,11 @@ function environmentSchema(defaultWorkerId: () => string) {
       }
       if (env.RESEND_API_KEY === undefined && env.RECEIPT_FROM_ADDRESS !== undefined) {
         issue('RESEND_API_KEY', RESEND_KEY_MISSING)
+      } else if (env.RESEND_API_KEY === undefined && env.GUEST_EMAIL_FROM_ADDRESS !== undefined) {
+        issue('RESEND_API_KEY', RESEND_KEY_MISSING_FOR_GUESTS)
+      }
+      if (env.GUEST_LINK_KEY !== undefined && env.PUBLIC_BASE_URL === undefined) {
+        issue('PUBLIC_BASE_URL', PUBLIC_BASE_URL_MISSING)
       }
       if (env.WORKER_PRIVATE_HOSTS?.some((host) => !SINGLE_LABEL_HOST.test(host))) {
         issue('WORKER_PRIVATE_HOSTS', BAD_PRIVATE_HOSTS)
@@ -611,6 +664,14 @@ function environmentSchema(defaultWorkerId: () => string) {
           env.RESEND_API_KEY !== undefined && env.RECEIPT_FROM_ADDRESS !== undefined
             ? { apiKey: env.RESEND_API_KEY, fromAddress: env.RECEIPT_FROM_ADDRESS }
             : null,
+        guestEmail:
+          env.RESEND_API_KEY !== undefined && env.GUEST_EMAIL_FROM_ADDRESS !== undefined
+            ? { apiKey: env.RESEND_API_KEY, fromAddress: env.GUEST_EMAIL_FROM_ADDRESS }
+            : null,
+        guestLink:
+          env.GUEST_LINK_KEY !== undefined && env.PUBLIC_BASE_URL !== undefined
+            ? { key: env.GUEST_LINK_KEY, baseUrl: env.PUBLIC_BASE_URL.replace(/\/$/, '') }
+            : null,
         alerts: {
           telegramToken: env.TELEGRAM_BOT_TOKEN ?? null,
           teamChatId: env.TELEGRAM_TEAM_CHAT_ID ?? null,
@@ -665,6 +726,8 @@ function describeIssue(issue: z.core.$ZodIssue): string {
  * | `TELEGRAM_TEAM_CHAT_ID` | the Restro team's Telegram chat; without it the team is not messaged | unset |
  * | `HEALTHCHECKS_PING_URL` | the https address pinged every minute (the outside watchdog) | unset |
  * | `RESEND_API_KEY`, `RECEIPT_FROM_ADDRESS` | the email service for the venue's electronic receipt ; RECEIPT_FROM_ADDRESS switches receipt emails on and needs the key; without it no receipt file is emailed (#186) | unset |
+ * | `GUEST_EMAIL_FROM_ADDRESS` | the address every other guest email is sent from (a reservation's news, #576), under the venue's name; switches them on and needs `RESEND_API_KEY`; without it no guest is emailed and the worker warns once | unset |
+ * | `GUEST_LINK_KEY`, `PUBLIC_BASE_URL` | the key of a guest's own booking link (#579, the web app's same value; 32+ characters) and the guest pages' https address; the key needs the address; without the key the guest emails carry no link | unset |
  * | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push identity (all three, or none) | unset |
  */
 export function loadConfig(

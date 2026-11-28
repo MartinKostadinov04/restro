@@ -50,6 +50,7 @@ const row = (over: Partial<ReservationRow> = {}): ReservationRow => ({
   note: 'Birthday',
   reason: null,
   spots: ['Table 7'],
+  askedFor: null,
   seatedAt: null,
   endedAt: null,
   late: false,
@@ -85,8 +86,9 @@ const night = (over: Partial<ReservationNightRead> = {}): ReservationNightRead =
 })
 
 describe('the states the screen knows', () => {
-  it('lists all eight of them (D138), in the order a night runs in', () => {
+  it('lists all nine of them (D138, #578), in the order a night runs in', () => {
     expect([...RV_STATUSES]).toEqual([
+      'requested',
       'reserved',
       'waiting',
       'seated',
@@ -94,7 +96,7 @@ describe('the states the screen knows', () => {
       'no_show',
       'not_seated',
       'cancelled',
-      'requested',
+      'declined',
     ])
   })
 })

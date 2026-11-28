@@ -608,6 +608,18 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       reservations.removeClosedDateAction({ venueId: v.venues[0].id, date: '2030-12-24' }),
   },
+  // The online booking switch (#577): B may not open A's booking page.
+  {
+    action: 'saveOnlineBookingAction',
+    call: (v) =>
+      reservations.saveOnlineBookingAction({ venueId: v.venues[0].id, bookingPage: true }),
+  },
+  // What guests may choose (#580): B may not change what A's booking page offers.
+  {
+    action: 'saveOnlineGuestsAction',
+    call: (v) =>
+      reservations.saveOnlineGuestsAction({ venueId: v.venues[0].id, guestMay: 'night' }),
+  },
   {
     action: 'startPlanAction',
     call: (v) =>
@@ -1258,6 +1270,24 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return nightBook.cancelBookingAction({ venueId: x.id, reservationId: x.reservation })
+    },
+  },
+  {
+    action: 'confirmRequestAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.confirmRequestAction({
+        venueId: x.id,
+        reservationId: x.reservation,
+        spotIds: [x.spot],
+      })
+    },
+  },
+  {
+    action: 'declineRequestAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.declineRequestAction({ venueId: x.id, reservationId: x.reservation })
     },
   },
   {
@@ -2498,6 +2528,23 @@ export const MIXED: readonly Attack[] = [
     action: 'cancelBookingAction',
     call: (v, a) =>
       nightBook.cancelBookingAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
+      }),
+  },
+  {
+    action: 'confirmRequestAction',
+    call: (v, a) =>
+      nightBook.confirmRequestAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
+        spotIds: [v.venues[0].spot],
+      }),
+  },
+  {
+    action: 'declineRequestAction',
+    call: (v, a) =>
+      nightBook.declineRequestAction({
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
       }),

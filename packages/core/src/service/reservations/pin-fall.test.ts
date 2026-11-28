@@ -35,12 +35,22 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'spot_kind.save': null,
   'spot_kind.remove': null,
   'reservation_settings.set': null,
+  // #577: the booking page's switch is settings-class, and a guest's request has no PIN at all.
+  'reservation_online.set': null,
+  // #580: what guests may choose and the self-confirm switch are settings-class too.
+  'reservation_online_guests.set': null,
+  'reservation.request': null,
+  // #579: the guest's own link has no PIN either.
+  'reservation.guest_cancel': null,
   'guest.save': null,
   'guest.private_note': null,
   'guest.erase': null,
   'reservation.create': 'create',
   'reservation.edit': 'edit',
   'reservation.cancel': 'cancel',
+  // #578: answering an online request writes the booking book (D141 names it).
+  'reservation.confirm': 'answer',
+  'reservation.decline': 'answer',
   'reservation.delete': 'delete',
   'reservation.restore': 'restore',
   'reservation.copy': 'copy',
@@ -182,6 +192,7 @@ describe('where the PIN falls', () => {
       'create',
       'edit',
       'cancel',
+      'answer',
       'delete',
       'restore',
       'put_back',
@@ -193,6 +204,7 @@ describe('where the PIN falls', () => {
     expect(actionsBehindPin({ status: 'pin', create: 'tap', edit: 'tap' })).toEqual([
       'status',
       'cancel',
+      'answer',
       'delete',
       'restore',
       'put_back',

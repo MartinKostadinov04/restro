@@ -7,7 +7,8 @@
 // The permissions are D141's eight, no more:
 // - `reservations.tonight` — the hostess's taps: arrivals, the waiting list, the plan's spots,
 //   **taking** a booking (create, copy), **working** any booking whoever took it (edit, cancel:
-//   D135 13.18, S20 of the 11-18 screen round) and taking out one she made herself (#328);
+//   D135 13.18, S20 of the 11-18 screen round), **answering** an online request (confirm,
+//   decline: #578) and taking out one she made herself (#328);
 // - `reservations.manage` — the manager's acts on the booking book (D135: "stays the manager's"):
 //   take out another's, restore, and put back what the night's end closed; being the wider key,
 //   it also edits and cancels (`alsoPermittedBy`);
@@ -44,6 +45,7 @@ import { idSchema } from '../../ids'
 import { SPOT_PLACE_FIELDS, SPOT_SYMBOLS, spotPlaceIssues } from '../../spot-shapes'
 import { type CommandDefinition, defineCommand } from '../definition'
 import { endTheNightNow } from '../night-end'
+import { confirmReservation, declineReservation } from './answer'
 import {
   arriveReservation,
   holdReservationSpots,
@@ -60,10 +62,15 @@ import {
   editReservation,
   restoreReservation,
 } from './book'
+import { BOOKING_SPOTS_PICKED_MAX } from './booking-plan'
 import { changeTables } from './change-tables'
 import { addClosedDate, ClosedDateSchema, removeClosedDate } from './closed-dates'
+import { cancelReservationByGuest } from './guest-link'
 import { eraseGuest, saveGuest, setGuestPrivateNote } from './guests'
 import { sweepPassedNight } from './night'
+import { requestReservation, setOnlineBooking } from './online'
+import { setOnlineGuests } from './online-choice'
+import { GUEST_MAY_VALUES } from './online-settings'
 import { TurnMinutesSchema } from './overlap'
 import { SetPayRuleSchema, setReservationPayRule } from './pay-rule'
 import { PinActionsSchema } from './pin-fall'
@@ -122,8 +129,9 @@ const party = {
 const partySize = z.number().int().min(1).max(500)
 
 /**
- * The status a command may move a reservation to: every one of the eight **except** Requested,
- * which part 2 owns and nothing in part 1 creates (D136), and **except Seated**, because marking a
+ * The status a command may move a reservation to: every one of the nine **except** Requested,
+ * which only a booking made online starts in (D136), **except Declined**, which only the answer to
+ * a request gives (`reservation.decline`, or the night's end: #578), and **except Seated**, because marking a
  * party present opens its table's codes and so has a command of its own (`reservation.arrive`,
  * #329). Leaving Seated out of the schema is what makes a second seat path impossible rather than
  * merely unlikely: a caller asking for it is refused before any handler runs. Listed rather than
@@ -282,6 +290,38 @@ export const RESERVATION_COMMANDS = {
     idempotency: 'by_nature',
     handle: setReservationSettings,
   }),
+  // The booking page on or off (#577; spec #322 story 26). A settings-class switch like the rest of
+  // the reservation settings: the person's own sign-in, the password again after a stale one. It
+  // locks the venue's row because `online` is written back whole.
+  'reservation_online.set': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation_online.set'),
+      bookingPage: z.boolean(),
+    }),
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: setOnlineBooking,
+  }),
+  // What guests may do on the booking page, and whether a booking confirms itself (#580; spec #322
+  // stories 26, 27). Settings-class like the switch above, and locked the same way.
+  'reservation_online_guests.set': defineCommand({
+    schema: z
+      .strictObject({
+        type: z.literal('reservation_online_guests.set'),
+        guestMay: z.enum(GUEST_MAY_VALUES).optional(),
+        autoConfirm: z.boolean().optional(),
+      })
+      .refine((value) => value.guestMay !== undefined || value.autoConfirm !== undefined),
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: setOnlineGuests,
+  }),
   // --- The guest records (D140) ----------------------------------------------------------------
   'guest.save': defineCommand({
     schema: z.strictObject({
@@ -392,6 +432,78 @@ export const RESERVATION_COMMANDS = {
     alsoPermittedBy: ['reservations.manage'],
     idempotency: 'by_nature',
     handle: cancelReservation,
+  }),
+  // Answering an online request (#578; spec #322, Implementation Decision 2): Confirm makes it
+  // Reserved and gives it its spots in the same command, refusing a spot taken meanwhile by name;
+  // Decline makes it Declined. Each emails a guest with an address. Both write the booking book, so
+  // both take four digits on a shared device (D141: "confirm or decline an online request").
+  'reservation.confirm': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation.confirm'),
+      reservationId,
+      spotIds: spotIds.optional(),
+    }),
+    origins: ['staff'],
+    // Answering a request is whoever works tonight's reservations (#578); four digits on a shared
+    // device (D141). The booking book's key alone does not widen it (S20 pins the widened list).
+    permission: 'reservations.tonight',
+    idempotency: 'by_nature',
+    handle: confirmReservation,
+  }),
+  'reservation.decline': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation.decline'),
+      reservationId,
+    }),
+    origins: ['staff'],
+    // Answering a request is whoever works tonight's reservations (#578); four digits on a shared
+    // device (D141). The booking book's key alone does not widen it (S20 pins the widened list).
+    permission: 'reservations.tonight',
+    idempotency: 'by_nature',
+    handle: declineReservation,
+  }),
+  // A guest's request from the booking page (#577; D136): the one reservation command a guest
+  // sends. It names the night, the party and how to reach him, and where the venue offers them an
+  // Area or his own spots (#580); never a status or a time: it arrives as Requested and a hostess
+  // answers it, unless his own spot confirms it (`online-choice.ts`). No permission (a guest holds none);
+  // what guards it is Turnstile, checked by its caller before it reaches here (`requestBooking`),
+  // and the venue's own switch, checked inside.
+  'reservation.request': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation.request'),
+      /** The page's own id for this tap: a retry of the same request is answered the same. */
+      actionId: z.uuid(),
+      serviceDate,
+      partySize: z.number().int().min(1).max(50),
+      guestName: z.string().trim().min(1).max(80),
+      phone: z.string().trim().min(6).max(40),
+      email: z.email().max(200),
+      note: z.string().trim().max(500).nullable().optional(),
+      /** The Area asked for, where the venue offers Areas (#580). */
+      areaId: idSchema('ar').nullable().optional(),
+      /** The spots the guest picked himself, where the venue offers spots (#580). */
+      spotIds: z.array(spotId).max(BOOKING_SPOTS_PICKED_MAX).optional(),
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: requestReservation,
+  }),
+  // The guest calls his booking off from his own link (#579; spec #322 stories 8 and 34): a guest
+  // command like the request, with no permission. What lets it in is the link: it carries the hash
+  // of the link's token (never the token), and only the booking with that hash is touched.
+  // Turnstile is checked by its caller first (`cancelGuestBooking`).
+  'reservation.guest_cancel': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation.guest_cancel'),
+      /** The page's own id for this tap. */
+      actionId: z.uuid(),
+      tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: cancelReservationByGuest,
   }),
   // D135's "delete": the line leaves the night's list without becoming a cancellation nobody made.
   // The row stays (app code deletes nothing), so Restore can put it back and the Log still names it.

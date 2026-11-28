@@ -91,6 +91,7 @@ const RESERVATION_STATE_WORDS: Readonly<Record<string, string>> = {
   cancelled: 'lg_rv_s_cancelled',
   not_seated: 'lg_rv_s_not_seated',
   requested: 'lg_rv_s_requested',
+  declined: 'lg_rv_s_declined',
   deleted: 'lg_rv_s_deleted',
 }
 
@@ -117,6 +118,13 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
   private_list: 'lg_rv_set_private',
   closed_date_added: 'lg_rv_set_closed_added',
   closed_date_removed: 'lg_rv_set_closed_removed',
+  booking_page_on: 'lg_rv_set_booking_on',
+  booking_page_off: 'lg_rv_set_booking_off',
+  guests_may_night: 'lg_rv_set_guests_night',
+  guests_may_area: 'lg_rv_set_guests_area',
+  guests_may_spot: 'lg_rv_set_guests_spot',
+  auto_confirm_on: 'lg_rv_set_auto_on',
+  auto_confirm_off: 'lg_rv_set_auto_off',
 }
 
 /** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */

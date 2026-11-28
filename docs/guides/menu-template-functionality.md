@@ -327,6 +327,36 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 | `restBelowMinimum` | Refusal: would leave the others a rest nobody could pay (`rest_below_minimum`) | Така ще остане по-малко от {min} за останалите. | That would leave less than {min} for the others. |
 
 
+## The booking page
+
+### Book a table
+- **Shell key:** none; the renderer's optional booking screen (`BookingHostProps`, shell `booking.ts`), drawn at `/book/<organisation>/<venue>`
+- **Status:** supported
+- **Drawn means:** (#577; spec #322) a page of its own, not a screen of the menu: it needs no table code. The host gives the screen the venue's Style (`view`, the menu snapshot's), what the venue's booking file says (`booking`: `bookingViewOf`, the venue's name, whether online booking is on, and the nights it offers with their labels) and the form's binding; the words are the shell's (`stringsFor(locale).booking`, both languages). The template draws:
+  - with online booking on, the form: the night (a list of the nights the club is open, from today to 90 nights ahead; a night outside the hours or already past is not in it; a closed date is in it, marked "(closed)"), how many guests, name, phone and email (all required) and a note (optional), then "Send the request";
+  - a chosen night the club closed, or one the server's night answer (`binding.night`) refuses, says why in the refusal's words, which always name another way ("The club is closed that night. Choose another night, or call the club."), with Send off; a refused request shows its refusal the same way (`binding.refusal`) and the form stays filled;
+  - while sending, "Sending…" and Send off; once the server took it (D72, `binding.stage` `sent`), the answer in place of the form: "Your request is with the club" and "The club will look at it and send you an email.", never before;
+  - where the venue lets guests choose an Area (#580, `booking.guestMay` `area`): "Area", a required list of the Areas it offers (`booking.areas`, only visible Areas that hold a spot), first "Choose an area"; the request carries the one chosen (`areaId`);
+  - where the venue lets guests pick their own spot (#580, `guestMay` `spot`): "Your spot", the venue's plans drawn as staff see them (`booking.plans`: each spot placed in per cent of its plan's box, with its shape, rotation, name, seats and Area name), each spot a toggle whose name says its name, Area, seats and state ("free", "taken", "picked"), never by colour alone; "Checking which spots are free…" until the night's answer (`binding.night.spots`) says free or taken per spot, and nothing can be pressed meanwhile; a taken spot cannot be pressed; the guest may pick several, and none ("No spot picked: the club will seat you."). The plan keeps its proportions and never draws a spot narrower than a touch target: on a phone it scrolls sideways inside its own frame, never the page. A pick never carries over to another night, and a spot the night's answer reads taken is no longer picked;
+  - a spot somebody took meanwhile is refused at the write ("Someone just took that spot. Pick another one on the plan."): the host reads the night again, the plan shows it taken and the form stays filled;
+  - a booking that confirmed itself (`binding.stage` `confirmed`): "Your booking is confirmed" and "Your spot is kept for you. You will get an email." in place of the form;
+  - with online booking off, "No online bookings" and "This club takes no online bookings. Call the club or ask at the door.", with no form and no link.
+  - A renderer without a booking screen gets the host's notice "Online booking is not available" instead (shell words `unavailableTitle`, `unavailableText`).
+- **What the platform does (#577):** the owner's switch (Settings › Reservations › Online booking) and the venue's hours and closed dates make the booking file `b/<venue id>.json`, which the worker publishes beside the menu (prefixed ids and public fields only). `GET /api/booking/night` answers one thing, whether a night can be booked; `POST /api/booking` sends the request behind Turnstile (action `booking_request`) as the guest command `reservation.request`, which arrives as Requested with no spot; a hostess answers it in Reservations (#578). The guest chooses no status or id, and a spot only where the venue offers it (#580).
+- **What the platform does (#580):** the owner's "What guests may do" (ask for a night, choose an area, pick their own spot) and "Confirm bookings by themselves" (Settings › Reservations › Online booking) go into the booking file as `guest_may`, with the visible Areas that hold a spot (`areas`) for an Area or a spot, and the plans (`plans`, spots with their place, symbol, seats and Area; never the Table a spot sends its orders to, rule 3) for a spot. Without a plan drawn the Area and spot choices are off. Where guests pick their spot, the night's answer adds free or taken per spot, and nothing else (a blocked spot reads taken). A request names an Area (stored; staff read "Asked for: {area}" in the night's list and the sheet) or spots, which go through the same overlap rule as staff bookings, under the night's lock, so two guests never hold one spot. With a spot picked and the switch on, the booking is written Reserved and the confirmed email is queued in the same transaction (`POST /api/booking` answers `confirmed`); without a spot it is Requested, whatever the switch says (D136).
+- **Where:** D72, D101, D105, D136
+
+### Your own booking (the guest's link)
+- **Shell key:** `BookingHostProps.guestLink` (`GuestLinkBinding`, shell `booking.ts`), drawn by the same booking screen at `/book/<organisation>/<venue>/<token>`
+- **Status:** supported
+- **Drawn means:** (#579; spec #322 stories 8 and 34) with `guestLink` set the screen draws that one booking instead of the form, whether or not the page takes requests now; the words are the shell's (`stringsFor(locale).bookingLink`, both languages). The template draws:
+  - the heading "Your booking" and the facts as a list: the night, the hour, how many guests, the spots (left out until the club gives any) and the status ("Waiting for the club’s answer", "Confirmed", "You came", "Cancelled", "The club could not take it", "The night is over"); never a phone number, a note, an id or anything about another booking;
+  - while the booking can still be called off (`booking.canCancel`), "Cancel the booking"; it asks once ("Cancel this booking? The club will be told. You cannot undo this from the link.", "Yes, cancel it" / "No, keep it"), shows "Cancelling…" while it goes, and says "Your booking is cancelled. The club has been told." only once the server's answer shows it cancelled (D72);
+  - once the night has started (`booking.nightStarted`), no Cancel, and "The night has started. To change the booking, call the club."; a refused Cancel shows its refusal (`guestLink.refusal`);
+  - a link that opens nothing (`stage` `gone`: unknown, malformed or past its days alike), one plain page: "This booking has passed" and "This link no longer opens a booking. Call the club if you need to."; a read that failed (`failed`), "Try again".
+- **What the platform does (#579):** every online request gets a link whose token (43 random-looking characters, an HMAC of the booking under `GUEST_LINK_KEY`) is stored only as a hash; the "We got your request" email and every later email about the booking (confirmed, declined, cancelled) carry it. `GET /api/booking/link/<token>` reads that one booking; `POST` to the same path is the Cancel, behind Turnstile (action `booking_cancel`), as the guest command `reservation.guest_cancel`: Cancelled, a Log entry with the guest as its actor, and the cancellation email; staff see it on the list as any cancellation. It is refused once the night has started (the venue's service day). The token travels in the path only; an unknown, malformed or expired token gets the same 404. The link stops opening the booking 7 days after its night.
+- **Where:** D72, D101, D105, D136
+
 ## Later
 
 ### Request a song from the DJ
@@ -334,12 +364,6 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 - **Status:** decided, not in the contract yet
 - **Drawn means:** nothing yet; the slot and contract wait for the song-request port (T82, Q78).
 - **Where:** D99, D100
-
-### Reserve a table
-- **Shell key:** none yet
-- **Status:** planned
-- **Drawn means:** nothing; reservations are a hosted page first, after ordering from the menu.
-- **Where:** D101
 
 ---
 

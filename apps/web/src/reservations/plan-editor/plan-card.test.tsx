@@ -90,9 +90,14 @@ function view(plan: Plan, canChange = true): ReservationsView {
       phoneRequired: true,
       editPastNights: false,
       privateNotesOn: true,
+      bookingPage: false,
+      guestMay: 'night',
+      autoConfirm: false,
+      bookingOffer: { spots: false, areas: false },
       closedDates: [],
       spots: [],
     },
+    bookingAddress: null,
     plan,
   }
 }

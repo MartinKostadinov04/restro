@@ -14,9 +14,11 @@
 //
 // `via` is left to the engine's own default for a staff command, because the Log's `via` list has
 // no value for the reservations screens yet (the report's open question).
-import { newId } from '@restro/core'
+import { JOB_NAMES, newId } from '@restro/core'
 import {
   applyService,
+  guestEmailJobOf,
+  type QueueExecutor,
   type RefusalCode,
   type ServiceActor,
   type ServiceResult,
@@ -24,6 +26,7 @@ import {
 import type { Venue } from '@restro/db'
 
 import { getPool } from '../db'
+import { enqueueJobIn } from '../jobs'
 import { logError } from '../log'
 import { requireTenant } from '../session'
 import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
@@ -74,6 +77,13 @@ export type RvCommand =
       readonly spotIds?: readonly string[]
     }
   | { readonly type: 'reservation.cancel'; readonly reservationId: string }
+  /** Answering an online request (#578): Confirm with its spots, or Decline. */
+  | {
+      readonly type: 'reservation.confirm'
+      readonly reservationId: string
+      readonly spotIds?: readonly string[]
+    }
+  | { readonly type: 'reservation.decline'; readonly reservationId: string }
   | { readonly type: 'reservation.delete'; readonly reservationId: string }
   | { readonly type: 'reservation.restore'; readonly reservationId: string }
   | {
@@ -255,6 +265,22 @@ function answer(result: ServiceResult, who: string | null): RvWriteResult {
 }
 
 /**
+ * Queues the guest email a command's answer owes (#576): a cancelled booking whose guest has an
+ * email address. Only the worker sends it. The job rides in the command's own transaction (#592,
+ * the outbox pattern): a queue that cannot take it fails the write, so a cancel is never saved
+ * without its email.
+ */
+async function queueGuestEmail(
+  result: ServiceResult,
+  scope: { readonly tenantId: string; readonly venueId: string },
+  queue: QueueExecutor,
+): Promise<void> {
+  const job = guestEmailJobOf(result, scope)
+  if (job === null) return
+  await enqueueJobIn(queue, JOB_NAMES.guestEmail, job)
+}
+
+/**
  * Runs one reservations command for a venue of the signed-in person's organisation, as the account
  * or as the person a PIN names. The tenant is the person's organisation, never the request's, and
  * another tenant's venue comes back as `venue_missing` (row-level security).
@@ -298,17 +324,18 @@ export async function performReservationWrite(
         fromSession = true
       }
     }
+    const scope = { tenantId: organization.id, venueId: venue.id }
     const { result } = await applyService(
       getPool(),
       typeof command === 'function' ? command(venue) : command,
       {
-        tenantId: organization.id,
-        venueId: venue.id,
+        ...scope,
         origin: 'staff',
         actor,
         jobId: newId('jb'),
         ...(signedInAt === undefined ? {} : { signedInAt }),
       },
+      { queueJobs: (accepted, queue) => queueGuestEmail(accepted, scope, queue) },
     )
     // The person the device remembers may not block: the screen asks for a PIN, so whoever may can
     // type theirs, instead of the tablet saying no to somebody who never asked (D141, #324). A PIN

@@ -460,6 +460,106 @@ export interface PayingStrings {
   readonly share: ShareStrings
 }
 
+/** The words of the booking page (#577): the form, the answer screen and the refusals. */
+export interface BookingStrings {
+  readonly title: string
+  readonly intro: string
+  readonly night: string
+  /** A night the club closed, as the night list shows it. */
+  readonly closedMark: (label: string) => string
+  readonly partySize: string
+  readonly name: string
+  readonly phone: string
+  readonly email: string
+  readonly note: string
+  readonly send: string
+  readonly sending: string
+  readonly noNights: string
+  readonly sentTitle: string
+  readonly sentText: string
+  readonly offTitle: string
+  readonly offText: string
+  /** A template that has no booking page. */
+  readonly unavailableTitle: string
+  readonly unavailableText: string
+  /** The Area choice (#580): its label, and the empty first option. */
+  readonly area: string
+  readonly areaPick: string
+  /** The spot choice (#580): the plan's heading, how to use it, and each spot's state in words. */
+  readonly spots: string
+  readonly spotsHint: string
+  readonly spotsChecking: string
+  readonly spotFree: string
+  readonly spotTaken: string
+  readonly spotPicked: string
+  /** A spot's seats, "4 seats". */
+  readonly spotSeats: (seats: number) => string
+  /** The spots picked so far, or that none is and the club will place the party. */
+  readonly spotsPicked: (names: string) => string
+  readonly noSpotPicked: string
+  /** The answer screen of a booking that confirmed itself (#580, D136). */
+  readonly confirmedTitle: string
+  readonly confirmedText: string
+  readonly refusals: {
+    readonly booking_off: string
+    readonly closed_night: string
+    readonly outside_hours: string
+    readonly too_far: string
+    readonly night_passed: string
+    readonly invalid_phone: string
+    readonly human_check: string
+    readonly rate_limited: string
+    readonly invalid_request: string
+    readonly unavailable: string
+    /** Somebody took a picked spot meanwhile (#580): the plan is shown again. */
+    readonly spot_taken: string
+    /** The guest asked for this night before, with another choice: the first request stands. */
+    readonly already_requested: string
+  }
+}
+
+/** The words of a guest's own link to his booking (#579). */
+export interface BookingLinkStrings {
+  readonly title: string
+  readonly night: string
+  readonly time: string
+  readonly partySize: string
+  readonly spots: string
+  readonly state: string
+  /** How the booking stands, by `GuestBookingState`. */
+  readonly states: {
+    readonly requested: string
+    readonly confirmed: string
+    readonly arrived: string
+    readonly cancelled: string
+    readonly declined: string
+    readonly ended: string
+  }
+  readonly cancel: string
+  /** The one question before a cancel: the club is told, and the link cannot undo it. */
+  readonly confirmText: string
+  readonly confirm: string
+  readonly keep: string
+  readonly cancelling: string
+  /** Once the club has the cancellation. */
+  readonly cancelledText: string
+  /** The night has started: a change is a call to the club. */
+  readonly nightStarted: string
+  /** The one page for a link that opens nothing: unknown, malformed or past its days. */
+  readonly goneTitle: string
+  readonly goneText: string
+  readonly loadFailedText: string
+  readonly retry: string
+  readonly refusals: {
+    readonly night_started: string
+    readonly link_unknown: string
+    readonly human_check: string
+    readonly rate_limited: string
+    readonly invalid_request: string
+    readonly unavailable: string
+  }
+}
+
 /** The words of one language. `lang` is the language the strings are really in. */
 export interface Strings {
   readonly lang: Locale
@@ -482,6 +582,8 @@ export interface Strings {
   readonly dietary: { readonly [D in DietaryLabel]: string }
   readonly guest: GuestStrings
   readonly services: ServiceStrings
+  readonly booking: BookingStrings
+  readonly bookingLink: BookingLinkStrings
 }
 
 const EN: Strings = {
@@ -883,6 +985,89 @@ const EN: Strings = {
         'Allow location so we know you’re at the table. Otherwise your waiter tells you the total.',
       allowLocation: 'Allow location',
       callWaiter: 'Call a waiter',
+    },
+  },
+  booking: {
+    title: 'Book a table',
+    intro: 'Ask for a table for one night. The club looks at your request and answers by email.',
+    night: 'Night',
+    closedMark: (label) => `${label} (closed)`,
+    partySize: 'Guests',
+    name: 'Name',
+    phone: 'Phone',
+    email: 'Email',
+    note: 'Note (optional)',
+    send: 'Send the request',
+    sending: 'Sending…',
+    noNights: 'There is no night to book right now. Call the club to ask for a table.',
+    sentTitle: 'Your request is with the club',
+    sentText: 'The club will look at it and send you an email.',
+    offTitle: 'No online bookings',
+    offText: 'This club takes no online bookings. Call the club or ask at the door.',
+    unavailableTitle: 'Online booking is not available',
+    unavailableText: 'This page cannot take bookings. Call the club to ask for a table.',
+    area: 'Area',
+    areaPick: 'Choose an area',
+    spots: 'Your spot',
+    spotsHint: 'Tap a free spot to pick it. You can pick more than one.',
+    spotsChecking: 'Checking which spots are free…',
+    spotFree: 'free',
+    spotTaken: 'taken',
+    spotPicked: 'picked',
+    spotSeats: (seats) => (seats === 1 ? '1 seat' : `${seats} seats`),
+    spotsPicked: (names) => `Picked: ${names}`,
+    noSpotPicked: 'No spot picked: the club will seat you.',
+    confirmedTitle: 'Your booking is confirmed',
+    confirmedText: 'Your spot is kept for you. You will get an email.',
+    refusals: {
+      booking_off:
+        'This club takes no online bookings right now. Call the club to ask for a table.',
+      closed_night: 'The club is closed that night. Choose another night, or call the club.',
+      outside_hours: 'The club is not open that night. Choose another night.',
+      too_far: 'That night is too far ahead. Choose a nearer night, or call the club.',
+      night_passed: 'That night has passed. Choose another night.',
+      invalid_phone: 'Check the phone number.',
+      human_check: 'We could not check that you are a person. Try again.',
+      rate_limited: 'Slow down a moment.',
+      invalid_request: 'Check the form and try again.',
+      unavailable: 'The request did not go through. Try again in a moment.',
+      spot_taken: 'Someone just took that spot. Pick another one on the plan.',
+      already_requested: 'You already asked for this night. The club will write to you.',
+    },
+  },
+  bookingLink: {
+    title: 'Your booking',
+    night: 'Night',
+    time: 'Time',
+    partySize: 'Guests',
+    spots: 'Spots',
+    state: 'Status',
+    states: {
+      requested: 'Waiting for the club’s answer',
+      confirmed: 'Confirmed',
+      arrived: 'You came',
+      cancelled: 'Cancelled',
+      declined: 'The club could not take it',
+      ended: 'The night is over',
+    },
+    cancel: 'Cancel the booking',
+    confirmText: 'Cancel this booking? The club will be told. You cannot undo this from the link.',
+    confirm: 'Yes, cancel it',
+    keep: 'No, keep it',
+    cancelling: 'Cancelling…',
+    cancelledText: 'Your booking is cancelled. The club has been told.',
+    nightStarted: 'The night has started. To change the booking, call the club.',
+    goneTitle: 'This booking has passed',
+    goneText: 'This link no longer opens a booking. Call the club if you need to.',
+    loadFailedText: 'The booking did not load. Try again in a moment.',
+    retry: 'Try again',
+    refusals: {
+      night_started: 'The night has started. To change the booking, call the club.',
+      link_unknown: 'This link no longer opens a booking. Call the club if you need to.',
+      human_check: 'We could not check that you are a person. Try again.',
+      rate_limited: 'Slow down a moment.',
+      invalid_request: 'Something went wrong. Try again.',
+      unavailable: 'The cancellation did not go through. Try again in a moment.',
     },
   },
 }
@@ -1295,6 +1480,91 @@ const BG: Strings = {
         'Разрешете местоположение, за да знаем, че сте на масата. Иначе сервитьорът ще ви каже сумата.',
       allowLocation: 'Разреши местоположение',
       callWaiter: 'Повикай сервитьор',
+    },
+  },
+  booking: {
+    title: 'Резервирайте маса',
+    intro: 'Заявете маса за една вечер. Клубът ще прегледа заявката и ще ви отговори по имейл.',
+    night: 'Вечер',
+    closedMark: (label) => `${label} (затворено)`,
+    partySize: 'Брой гости',
+    name: 'Име',
+    phone: 'Телефон',
+    email: 'Имейл',
+    note: 'Бележка (по желание)',
+    send: 'Изпрати заявката',
+    sending: 'Изпраща се…',
+    noNights: 'В момента няма вечер за резервация. Обадете се на клуба, за да заявите маса.',
+    sentTitle: 'Заявката ви е при клуба',
+    sentText: 'Клубът ще я прегледа и ще ви изпрати имейл.',
+    offTitle: 'Без онлайн резервации',
+    offText: 'Този клуб не приема онлайн резервации. Обадете се на клуба или попитайте на входа.',
+    unavailableTitle: 'Онлайн резервациите не са достъпни',
+    unavailableText: 'Тази страница не приема резервации. Обадете се на клуба, за да заявите маса.',
+    area: 'Зона',
+    areaPick: 'Изберете зона',
+    spots: 'Вашето място',
+    spotsHint: 'Докоснете свободно място, за да го изберете. Може да изберете повече от едно.',
+    spotsChecking: 'Проверяваме кои места са свободни…',
+    spotFree: 'свободно',
+    spotTaken: 'заето',
+    spotPicked: 'избрано',
+    spotSeats: (seats) => (seats === 1 ? '1 място' : `${seats} места`),
+    spotsPicked: (names) => `Избрани: ${names}`,
+    noSpotPicked: 'Без избрано място: клубът ще ви настани.',
+    confirmedTitle: 'Резервацията ви е потвърдена',
+    confirmedText: 'Мястото е запазено за вас. Ще получите имейл.',
+    refusals: {
+      booking_off:
+        'В момента клубът не приема онлайн резервации. Обадете се на клуба, за да заявите маса.',
+      closed_night: 'Клубът е затворен тази вечер. Изберете друга вечер или се обадете на клуба.',
+      outside_hours: 'Клубът не работи тази вечер. Изберете друга вечер.',
+      too_far:
+        'Тази вечер е твърде далеч напред. Изберете по-близка вечер или се обадете на клуба.',
+      night_passed: 'Тази вечер вече мина. Изберете друга вечер.',
+      invalid_phone: 'Проверете телефонния номер.',
+      human_check: 'Не успяхме да проверим, че сте човек. Опитайте отново.',
+      rate_limited: 'Малко по-бавно, моля.',
+      invalid_request: 'Проверете формата и опитайте отново.',
+      unavailable: 'Заявката не беше изпратена. Опитайте отново след малко.',
+      spot_taken: 'Някой току-що зае това място. Изберете друго от плана.',
+      already_requested: 'Вече сте заявили тази вечер. Клубът ще ви пише.',
+    },
+  },
+  bookingLink: {
+    title: 'Вашата резервация',
+    night: 'Вечер',
+    time: 'Час',
+    partySize: 'Брой гости',
+    spots: 'Места',
+    state: 'Статус',
+    states: {
+      requested: 'Чака отговор от клуба',
+      confirmed: 'Потвърдена',
+      arrived: 'Посетена',
+      cancelled: 'Отменена',
+      declined: 'Клубът не можа да я приеме',
+      ended: 'Вечерта мина',
+    },
+    cancel: 'Отменете резервацията',
+    confirmText:
+      'Да отменим ли резервацията? Клубът ще бъде уведомен. От линка това не може да се върне.',
+    confirm: 'Да, отменете я',
+    keep: 'Не, запазете я',
+    cancelling: 'Отменя се…',
+    cancelledText: 'Резервацията ви е отменена. Клубът е уведомен.',
+    nightStarted: 'Вечерта вече започна. За промяна се обадете на клуба.',
+    goneTitle: 'Тази резервация е минала',
+    goneText: 'Този линк вече не отваря резервация. Обадете се на клуба, ако е нужно.',
+    loadFailedText: 'Резервацията не се зареди. Опитайте отново след малко.',
+    retry: 'Опитайте отново',
+    refusals: {
+      night_started: 'Вечерта вече започна. За промяна се обадете на клуба.',
+      link_unknown: 'Този линк вече не отваря резервация. Обадете се на клуба, ако е нужно.',
+      human_check: 'Не успяхме да проверим, че сте човек. Опитайте отново.',
+      rate_limited: 'Малко по-бавно, моля.',
+      invalid_request: 'Нещо се обърка. Опитайте отново.',
+      unavailable: 'Отмяната не мина. Опитайте отново след малко.',
     },
   },
 }
