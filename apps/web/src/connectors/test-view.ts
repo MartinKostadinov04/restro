@@ -38,6 +38,7 @@ export function instanceView(overrides: Partial<InstanceView> = {}): InstanceVie
     name: 'barsy – Sofia',
     host: 'demo.barsyonline.com',
     hasCredentials: true,
+    takesCredentials: true,
     status: 'connected',
     statusDetail: null,
     lastCheckedAt: '2026-10-09T10:00:00.000Z',

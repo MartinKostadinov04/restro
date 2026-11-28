@@ -11,7 +11,7 @@ import {
 import { hashTableCode, newId } from '@restro/core'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BadCodeLimiter } from '../guard/bad-codes'
+import { BAD_CODE_LIMITS, BadCodeLimiter } from '../guard/bad-codes'
 import { serveCdn } from './cdn'
 import { cdnSource, inactivePageHtml, tableTokenResponse } from './table-token'
 
@@ -144,9 +144,18 @@ describe('/t/<code> (no database)', () => {
     for (const response of unavailable) {
       const html = (await response.text()).replaceAll('&#39;', "'")
       expect(html).toContain("The menu can't open right now.")
-      expect(html).toContain('Try again in a minute.')
       expect(html).toContain('Менюто не може да се отвори в момента.')
-      expect(html).toContain('Опитайте пак след минута.')
+      // A 503 is a moment; a 429 states the block's real wait, the one `Retry-After` carries.
+      if (response.status === 429) {
+        const minutes = Math.ceil(BAD_CODE_LIMITS.blockMs / 60_000)
+        expect(response.headers.get('retry-after')).toBe(String(BAD_CODE_LIMITS.blockMs / 1000))
+        expect(html).toContain(`Try again in ${minutes} min.`)
+        expect(html).toContain(`Опитайте пак след ${minutes} мин.`)
+        expect(html).not.toContain('in a minute')
+      } else {
+        expect(html).toContain('Try again in a minute.')
+        expect(html).toContain('Опитайте пак след минута.')
+      }
       expect(html).not.toContain('not active')
       expect(html).not.toContain('не е активен')
       // The page's other properties are the 404's.

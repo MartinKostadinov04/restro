@@ -13,6 +13,8 @@ export interface SyncGateInput {
   /** Null when the venue has no instance. */
   readonly integration: {
     readonly hasCredentials: boolean
+    /** False for a system with no login: there is nothing to save first. */
+    readonly takesCredentials: boolean
     readonly status: IntegrationStatus
   } | null
   /** The venue is linked to one of the installation's venues. */
@@ -25,7 +27,10 @@ export interface SyncGateInput {
 /** The first thing that stands in the way, in the order a manager would fix it. */
 export function syncGate(input: SyncGateInput): SyncGate {
   if (!input.canManage) return { enabled: false, reason: 'not_manager' }
-  if (!input.integration?.hasCredentials) return { enabled: false, reason: 'no_credentials' }
+  if (!input.integration) return { enabled: false, reason: 'no_credentials' }
+  if (input.integration.takesCredentials && !input.integration.hasCredentials) {
+    return { enabled: false, reason: 'no_credentials' }
+  }
   if (input.activeJob === 'connect') return { enabled: false, reason: 'checking' }
   if (input.integration.status !== 'connected') return { enabled: false, reason: 'not_connected' }
   if (!input.venueLinked) return { enabled: false, reason: 'no_till_venue' }
@@ -39,6 +44,8 @@ export interface SyncAllGateInput {
   /** Null when the instance does not exist. */
   readonly integration: {
     readonly hasCredentials: boolean
+    /** False for a system with no login: there is nothing to save first. */
+    readonly takesCredentials: boolean
     readonly status: IntegrationStatus
   } | null
   /** How many venues of ours use the instance. */
@@ -51,7 +58,10 @@ export interface SyncAllGateInput {
 /** The same question for "Sync everything now": one pull per linked venue the system can read. */
 export function syncAllGate(input: SyncAllGateInput): SyncGate {
   if (!input.canManage) return { enabled: false, reason: 'not_manager' }
-  if (!input.integration?.hasCredentials) return { enabled: false, reason: 'no_credentials' }
+  if (!input.integration) return { enabled: false, reason: 'no_credentials' }
+  if (input.integration.takesCredentials && !input.integration.hasCredentials) {
+    return { enabled: false, reason: 'no_credentials' }
+  }
   if (input.activeJob === 'connect') return { enabled: false, reason: 'checking' }
   if (input.integration.status !== 'connected') return { enabled: false, reason: 'not_connected' }
   if (input.linkedVenues === 0) return { enabled: false, reason: 'no_till_venue' }

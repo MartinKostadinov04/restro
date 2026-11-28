@@ -120,6 +120,11 @@ describe('the Status card of an instance', () => {
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
   })
 
+  it('offers the check for a system that takes no credentials', () => {
+    card({ hasCredentials: false, takesCredentials: false, status: 'connected' })
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
+  })
+
   it('shows why a check could not be queued', async () => {
     const user = userEvent.setup()
     actions.checkConnectionAction.mockResolvedValue({ ok: false, error: 'queue_unavailable' })

@@ -24,6 +24,7 @@ export function parseSimHost(input: string): HostCheck {
 
 export const simServer: ConnectorServer = {
   kind: 'sim',
+  takesCredentials: false,
   // A floor reading is the simulated POS's only job: it stands for both the check and the pull.
   jobNames: { connect: JOB_NAMES.floorRead, pull: JOB_NAMES.floorRead },
   installationConfigKeys: ['sim_scenario'],

@@ -142,7 +142,9 @@ export function InstancePanel({
         {canManage ? <RemoveButton instance={instance} /> : null}
       </header>
 
-      <ConnectCard instance={instance} canManage={canManage} sealReady={sealReady} />
+      {instance.takesCredentials ? (
+        <ConnectCard instance={instance} canManage={canManage} sealReady={sealReady} />
+      ) : null}
       <StatusCard instance={instance} canManage={canManage} />
       {SettingsCard ? (
         <SettingsCard integrationId={instance.id} canManage={canManage} data={instance.settings} />

@@ -130,7 +130,9 @@ export function StatusCard({
           {moment(instance.lastCheckedAt) ?? t('status.never')}
         </Row>
       </dl>
-      {canManage && instance.hasCredentials && !instance.activeJob ? (
+      {canManage &&
+      (instance.hasCredentials || !instance.takesCredentials) &&
+      !instance.activeJob ? (
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" onClick={checkAgain} disabled={pending}>
             {t('status.checkAgain')}
