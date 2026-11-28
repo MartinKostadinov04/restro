@@ -352,6 +352,23 @@ describe.skipIf(!hasDatabase)(
 
       it('says which lines the POS has off sale, and keeps that apart from our own mark (rule 5)', async () => {
         const hash = '0'.repeat(64)
+        // A till row must name the till's record it came from (field_values_till_provenance).
+        const integrationId = newId('in')
+        const recordId = newId('sr')
+        await world.owner.query(
+          `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', $3)`,
+          [
+            integrationId,
+            world.tenantId,
+            `${integrationId.slice(3, 15).toLowerCase()}.offsale.test`,
+          ],
+        )
+        await world.owner.query(
+          `insert into restro.source_records
+             (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw, payload)
+           values ($1, $2, $3, 'article', 'ext-off-sale', 'master', $4, '{}', '{}'::jsonb)`,
+          [recordId, world.tenantId, integrationId, hash],
+        )
         const seedItem = async (name: string, rows: readonly (readonly [string, string])[]) => {
           const itemId = ids[`${name}.item`] as string
           await world.owner.query(
@@ -362,9 +379,18 @@ describe.skipIf(!hasDatabase)(
             await world.owner.query(
               `insert into restro.field_values
                (tenant_id, node_id, field_key, layer, scope, value, value_hash, source, job_id,
-                actor, observed_at)
-               values ($1, $2, 'for_sale', $3, 'master', 'false'::jsonb, $4, $5, 'test', 'system', now())`,
-              [world.tenantId, itemId, layer, hash, source],
+                actor, observed_at, source_record_id, mapping_version)
+               values ($1, $2, 'for_sale', $3, 'master', 'false'::jsonb, $4, $5, 'test', 'system',
+                now(), $6, $7)`,
+              [
+                world.tenantId,
+                itemId,
+                layer,
+                hash,
+                source,
+                layer === 'till' ? recordId : null,
+                layer === 'till' ? 1 : null,
+              ],
             )
           }
         }
@@ -399,6 +425,8 @@ describe.skipIf(!hasDatabase)(
             items,
           ])
           await world.owner.query('delete from restro.nodes where id = any($1)', [items])
+          await world.owner.query('delete from restro.source_records where id = $1', [recordId])
+          await world.owner.query('delete from restro.integrations where id = $1', [integrationId])
           await world.owner.query('delete from restro.sent_orders where id = any($1)', [
             names.map((name) => ids[name]),
           ])
