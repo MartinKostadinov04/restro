@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import * as React from 'react'
 
+import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { parseTimeText, stepTime } from '@/lib/clock-date-text'
 import { cn } from '@/lib/utils'
@@ -137,11 +138,7 @@ export function TimeField({
           reportValidity(false)
         }}
       />
-      {blurredInvalid ? (
-        <p id={errorId} role="alert" className="mt-1 text-sm text-destructive">
-          {t('timeInvalid')}
-        </p>
-      ) : null}
+      <FieldError id={errorId}>{blurredInvalid ? t('timeInvalid') : null}</FieldError>
     </div>
   )
 }

@@ -56,6 +56,9 @@ export function MenuBar({
   const [, startNavigation] = useTransition()
 
   const nameOf = (menu: MenuChoice) => menu.name ?? venueName
+  // The trigger names the open menu from the first paint: Radix fills an empty SelectValue from
+  // the option list only once the page has hydrated, which left it blank for seconds (S35).
+  const current = menus.find((menu) => menu.id === currentId)
 
   function openMenu(menuId: string) {
     if (menuId === currentId) return
@@ -82,7 +85,7 @@ export function MenuBar({
               className="w-full min-w-0 sm:w-72"
               data-testid="menu-switcher"
             >
-              <SelectValue />
+              <SelectValue>{current === undefined ? undefined : nameOf(current)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {menus.map((menu) => (

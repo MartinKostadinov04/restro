@@ -45,6 +45,23 @@ function DateOnly({ initial = '', onValue }: { initial?: string; onValue?: (v: s
   )
 }
 
+/**
+ * #450: the error line appears when the field is left, which is between mouse-down and mouse-up on
+ * Save, so it must not move what is below it. jsdom has no layout, so this holds the structure that
+ * guarantees it (a slot that is there before the error, with the words out of the flow); the press
+ * itself is e2e/publish.spec.ts, on the real screen.
+ */
+function expectErrorTakesNoRoom(before: HTMLElement | null) {
+  expect(before, 'the error line has its space before any error').not.toBeNull()
+  const slots = document.querySelectorAll('[data-testid="field-error-slot"]')
+  expect(slots).toHaveLength(1)
+  expect(slots[0]).toBe(before)
+  const alert = screen.getByRole('alert')
+  expect(slots[0]?.contains(alert)).toBe(true)
+  expect(alert.className).toContain('absolute')
+  expect(alert.className).toContain('pointer-events-none')
+}
+
 describe('TimeField', () => {
   it('hands back HH:mm from "0530" and shows it normalised on leaving', async () => {
     const user = userEvent.setup()
@@ -153,6 +170,15 @@ describe('TimeField', () => {
     expect(seen).not.toHaveBeenCalledWith('25:00')
   })
 
+  it('keeps its error line out of the flow, so Save does not move when it shows (#450)', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<Time />)
+    const before = document.querySelector<HTMLElement>('[data-testid="field-error-slot"]')
+    await user.type(screen.getByLabelText('Time'), '99:99')
+    await user.tab()
+    expectErrorTakesNoRoom(before)
+  })
+
   it('speaks Bulgarian when the interface does', async () => {
     const user = userEvent.setup()
     renderWithIntl(<Time />, { locale: 'bg' })
@@ -214,5 +240,14 @@ describe('DateField', () => {
     await user.type(screen.getByLabelText('Night'), '31.02.2026')
     await user.tab()
     expect(screen.getByRole('alert')).toBeTruthy()
+  })
+
+  it('keeps its error line out of the flow, so Save does not move when it shows (#450)', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DateOnly />)
+    const before = document.querySelector<HTMLElement>('[data-testid="field-error-slot"]')
+    await user.type(screen.getByLabelText('Night'), '31.02.2026')
+    await user.tab()
+    expectErrorTakesNoRoom(before)
   })
 })

@@ -834,7 +834,14 @@ export function Composer({
                     aria-label={t('chooseSection')}
                     data-testid="section-picker"
                   >
-                    <SelectValue placeholder={t('chooseSection')} />
+                    {/* Named from the first paint, not once Radix has hydrated (S35). */}
+                    <SelectValue placeholder={t('chooseSection')}>
+                      {selection === null
+                        ? undefined
+                        : selection === UNSORTED_KEY
+                          ? `${t('unsorted')} (${view.unsortedIds.length})`
+                          : sectionTitle(view, selection, t('untitledSection'))}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {sectionOptions.map(({ id, depth }) => (
