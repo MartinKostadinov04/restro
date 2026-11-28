@@ -66,10 +66,15 @@ import { readTableCapabilities } from './table-capabilities'
 
 /**
  * The pay-first refusals that take the pay part alone and leave the Send's bill lines to go (#293,
- * DA-1): the payment's own limits, the venue's smallest card payment and the table's open payments.
- * Every other refusal is about the round itself or about paying here, and refuses the whole Send.
+ * DA-1): the phone's own payment limits (`rate_limited`), the venue's smallest card payment
+ * and the table's three open payments (`table_busy`, #517). Every other refusal is about the round
+ * itself or about paying here, and refuses the whole Send.
  */
-const PAY_FIRST_PART_ONLY: ReadonlySet<string> = new Set(['below_minimum', 'rate_limited'])
+const PAY_FIRST_PART_ONLY: ReadonlySet<string> = new Set([
+  'below_minimum',
+  'rate_limited',
+  'table_busy',
+])
 
 /** The letters a reference is drawn from: no 0/O, 1/I/L, 2/Z, 5/S, 8/B, G or so look-alikes. */
 export const REFERENCE_ALPHABET = 'ACDEFHJKMNPQRTUVWXY34679'

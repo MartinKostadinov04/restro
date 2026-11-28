@@ -891,7 +891,7 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
       expect(await refusal(await start(friend, ['L2']))).toBe('turnstile')
     })
 
-    it("rate_limited: the phone's open payment, and the table's three", async () => {
+    it("rate_limited: the phone's open payment; table_busy: the table's three (#517)", async () => {
       const payer = phone()
       paymentIdOf(await start(payer, ['L1']))
       expect(await refusal(await start(payer, ['L2']))).toBe('rate_limited')
@@ -907,7 +907,7 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
         tipMinor: null,
         tipPercent: null,
       })
-      expect(await refusal(answer)).toBe('rate_limited')
+      expect(await refusal(answer)).toBe('table_busy')
     })
 
     it('sitting_ended: the table has no open sitting', async () => {

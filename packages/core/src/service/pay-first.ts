@@ -313,7 +313,7 @@ export async function preparePayFirst(
   }
   // Payments made at another table of the linked group that cover this one count too (#542).
   const open = await openPaymentsOn(stx, [tableId])
-  if ((open.get(tableId) ?? 0) >= TABLE_OPEN_PAYMENTS) return { ok: false, code: 'rate_limited' }
+  if ((open.get(tableId) ?? 0) >= TABLE_OPEN_PAYMENTS) return { ok: false, code: 'table_busy' }
 
   return {
     ok: true,

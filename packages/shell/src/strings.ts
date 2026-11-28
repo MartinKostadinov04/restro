@@ -846,6 +846,7 @@ const EN: Strings = {
       paying_not_offered: 'Ask your waiter to pay.',
       paying_paused: 'Card payments are paused right now. Ask your waiter.',
       being_paid: 'Someone is already paying for this line.',
+      table_busy: 'Others at your table are paying. Try again in a minute.',
       bill_changed: 'Your bill changed since you opened it.',
       table_not_read: 'A table’s bill can’t be read right now. Try again in a moment.',
       ask_waiter_to_split: 'Ask your waiter to split this bill.',
@@ -1339,6 +1340,7 @@ const BG: Strings = {
       paying_not_offered: 'За да платите, попитайте сервитьора.',
       paying_paused: 'Плащането с карта е спряно в момента. Попитайте сервитьора.',
       being_paid: 'Някой вече плаща този ред.',
+      table_busy: 'Други на масата ви плащат в момента. Опитайте отново след минута.',
       bill_changed: 'Сметката ви се промени, откакто я отворихте.',
       table_not_read:
         'Сметката на една от масите не може да се прочете в момента. Опитайте отново след малко.',

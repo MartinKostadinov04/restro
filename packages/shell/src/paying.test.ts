@@ -595,6 +595,12 @@ describe("the guest words of the bill and paying (the guide's table, 10-28)", ()
     expect(refusalText(words, 'rate_limited', { command: 'pay.start' })).toBe(
       'Too many tries. Wait a moment and try again.',
     )
+    expect(refusalText(words, 'table_busy', { command: 'pay.start' })).toBe(
+      'Others at your table are paying. Try again in a minute.',
+    )
+    expect(refusalText(stringsFor('bg_BG').services, 'table_busy', { command: 'pay.start' })).toBe(
+      'Други на масата ви плащат в момента. Опитайте отново след минута.',
+    )
     expect(refusalText(words, 'rate_limited', { command: 'order.add' })).toBe(
       words.refusals.rate_limited,
     )
