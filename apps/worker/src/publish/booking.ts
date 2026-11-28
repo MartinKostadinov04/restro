@@ -10,7 +10,7 @@
 // or code, nor an Area's POS key (#580: the plans and Areas a guest picks from name the spot and the
 // Area, never the Table a spot sends its orders to).
 import { bookingFileBytes, bookingPath, type PublishStore, publishPutOptions } from '@restro/assets'
-import type { VenueId } from '@restro/core'
+import { prepaymentsAllowed, type VenueId } from '@restro/core'
 import { bookingBackendValues, forbiddenPaths, readBookingFile } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
@@ -18,6 +18,8 @@ export interface BookingFileDeps {
   readonly pool: DbPool
   readonly store: PublishStore
   readonly now: () => Date
+  /** The platform's prepayment gate (#582); read from the environment when not given. */
+  readonly prepaymentsAllowed?: boolean
 }
 
 export type BookingFileResult =
@@ -35,7 +37,9 @@ export async function writeBookingFile(
   deps: BookingFileDeps,
   scope: { readonly tenantId: string; readonly venueId: string },
 ): Promise<BookingFileResult> {
-  const file = await readBookingFile(deps.pool, scope.tenantId, scope.venueId, deps.now())
+  const file = await readBookingFile(deps.pool, scope.tenantId, scope.venueId, deps.now(), {
+    prepaymentsAllowed: deps.prepaymentsAllowed ?? prepaymentsAllowed(process.env),
+  })
   if (file === null) return { status: 'unknown_venue' }
   const leaks = forbiddenPaths(file, await bookingBackendValues(deps.pool, file, scope))
   if (leaks.length > 0) {

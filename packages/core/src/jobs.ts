@@ -355,6 +355,9 @@ export const GUEST_EMAIL_KINDS = [
   'reservation_declined',
   // The booking page's request was taken (#579): it carries the guest's own link.
   'reservation_requested',
+  // A booking's prepayment was taken, or its card is no longer held (#582). Neither is a receipt.
+  'prepayment_taken',
+  'prepayment_released',
 ] as const
 
 /** One kind of guest email. */

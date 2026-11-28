@@ -13,6 +13,10 @@
 // every request, from the environment it runs in. The config's rule for `/book/*` is the fallback
 // should the proxy ever miss a request: its own origin only. It carries no `X-Frame-Options`, which
 // cannot name another site.
+//
+// Since #582 the booking page also holds a card form (a booking's prepayment), so its one
+// `Content-Security-Policy` is the card form's policy (src/guest/headers.ts) and its framing rule,
+// merged (`bookingPagePolicy`): a second header would replace the first.
 
 import type { HeaderRule } from './guest/headers'
 
@@ -38,8 +42,21 @@ export function bookingFramePolicy(origins: readonly string[]): string {
   return ["frame-ancestors 'self'", ...origins].join(' ')
 }
 
-/** The admin's framing rule, and the booking page's fallback (its own origin only). */
-export function frameHeaders(): HeaderRule[] {
+/**
+ * The booking page's one `Content-Security-Policy` (#582): the card form's directives
+ * (`guestContentSecurityPolicy`), then its framing rule. With no card form policy, the framing rule
+ * alone.
+ */
+export function bookingPagePolicy(cardFormPolicy: string, origins: readonly string[]): string {
+  const framing = bookingFramePolicy(origins)
+  return cardFormPolicy.trim() === '' ? framing : `${cardFormPolicy}; ${framing}`
+}
+
+/**
+ * The admin's framing rule, and the booking page's fallback (its own origin only, with the card
+ * form's policy when given).
+ */
+export function frameHeaders(cardFormPolicy = ''): HeaderRule[] {
   return [
     {
       source: ADMIN_FRAME_SOURCE,
@@ -50,7 +67,7 @@ export function frameHeaders(): HeaderRule[] {
     },
     {
       source: BOOKING_FRAME_SOURCE,
-      headers: [{ key: 'Content-Security-Policy', value: bookingFramePolicy([]) }],
+      headers: [{ key: 'Content-Security-Policy', value: bookingPagePolicy(cardFormPolicy, []) }],
     },
   ]
 }

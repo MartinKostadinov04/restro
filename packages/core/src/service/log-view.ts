@@ -59,6 +59,7 @@ export const LOG_KIND_GROUP = {
   'reservation.spots': 'orders',
   'reservation.restored': 'orders',
   'reservation.pay_rule': 'orders',
+  'reservation.prepayment': 'money',
   'night.closed': 'orders',
   'plan.changed': 'settings',
   'spot.changed': 'settings',

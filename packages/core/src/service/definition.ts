@@ -83,6 +83,14 @@ export interface ServiceTx extends LeaseTx {
     readonly kind: GuestEmailKind
     readonly entry: number
   }): void
+  /**
+   * Says that this command owes a payment its next worker step (#582): a reservation's answer
+   * (Confirm, Decline, a cancel, the night's end) decides whether its held prepayment is taken or
+   * let go, and the worker does it. The engine hands the ids to the caller's `queueJobs` with the
+   * accepted answer, in this same transaction (#592); a refusal drops them. The recovery tick is
+   * the backstop for a caller that queues none.
+   */
+  owePaymentStep(paymentId: string): void
   /** Appends a Log entry with this command's venue, day and provenance. */
   log(entry: LogEntryInput): Promise<void>
   /**

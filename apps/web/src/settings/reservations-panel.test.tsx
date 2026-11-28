@@ -59,9 +59,11 @@ function view(
       bookingOffer: { spots: false, areas: false },
       closedDates: [],
       spots: [],
+      prepayment: { on: false, amountMinor: null, wording: {}, refundWording: {} },
       ...settings,
     },
     bookingAddress: ADDRESS,
+    prepayment: { allowed: false, payingOn: false, currency: 'EUR', minimumMinor: 50 },
     plan: { plans: [], spots: [], kinds: [], tables: [], unreadable: 0 },
     ...more,
   }

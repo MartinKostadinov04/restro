@@ -3895,7 +3895,7 @@ const RESERVATION_STATUS_VALUES = sql.raw(
   `('requested', 'reserved', 'waiting', 'seated', 'finished', 'no_show', 'cancelled', 'not_seated', 'declined')`,
 )
 
-/** What a reservation's prepayment is doing (D136). Declared here; part 1 writes none of it. */
+/** What a reservation's prepayment is doing (D136): written by the prepayment's commands (#582). */
 export const RESERVATION_PREPAY_STATES = ['none', 'asked', 'held', 'taken', 'released'] as const
 
 const RESERVATION_PREPAY_STATE_VALUES = sql.raw(`('none', 'asked', 'held', 'taken', 'released')`)
@@ -3913,8 +3913,8 @@ const RESERVATION_PREPAY_STATE_VALUES = sql.raw(`('none', 'asked', 'held', 'take
  * writes a Log entry naming the reservation (D141), so ticket #329 reads where the party was from
  * the Log rather than from a second copy that could disagree with it.
  *
- * The four `prepay_` columns are D136's money record, declared here and written by nothing in
- * part 1: integer minor units only (rule 8), never a float.
+ * The four `prepay_` columns are D136's money record, written by the booking's prepayment (#582,
+ * `core/service/reservations/prepayment.ts`): integer minor units only (rule 8), never a float.
  */
 export const reservations = restro.table(
   'reservations',

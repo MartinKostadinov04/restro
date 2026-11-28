@@ -14,14 +14,17 @@
 //   party, spots and state, and whether it can still be called off. No phone, no note, no id.
 // - `cancelGuestBooking` — the link's Cancel, behind Turnstile, written as the guest command
 //   `reservation.guest_cancel` with the token's hash.
+// - `readBookingPrepayment` — how the request's prepayment stands (#582), by the page's own handle:
+//   the card form's values while the guest is at it, and nothing else about the payment.
 //
 // Read-only reads run on `withTenant`; the guest's write is the service write path's.
 
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 
 import {
   areas,
   type DbPool,
+  payments,
   reservationSettings,
   reservationSpots,
   reservations,
@@ -51,7 +54,7 @@ import {
   guestLinkTokenHash,
 } from './booking-link'
 import type { ServiceOptions } from './engine'
-import type { HumanCheck } from './guest'
+import { type HumanCheck, hashPaymentHandle, type QueuePayment } from './guest'
 import {
   type BookingSpotState,
   bookingPlanOf,
@@ -60,6 +63,7 @@ import {
 import { guestCanCancel } from './reservations/guest-link'
 import { bookingCalendarOf, bookingPageOn } from './reservations/online'
 import { readOnlineSettings } from './reservations/online-settings'
+import { prepaymentAccountOf } from './reservations/prepayment'
 import { refused, type ServiceResult } from './results'
 
 /**
@@ -81,6 +85,7 @@ async function bookingVenue(
         timezone: venues.timezone,
         serviceDayEndsAt: venues.serviceDayEndsAt,
         settings: venues.settings,
+        currency: venues.currency,
       })
       .from(venues)
       .where(and(eq(venues.id, venueId), isNull(venues.archivedAt)))
@@ -101,16 +106,23 @@ async function bookingVenue(
       guestMay === 'night' || !withOffer
         ? { areas: [], plans: [] }
         : await bookingPlanOf(tx, venueId)
-    return { venue, settings: settings ?? null, guestMay, offer }
+    // Whether the venue's account can take a prepayment now (#582): read only for the file.
+    const account = withOffer ? await prepaymentAccountOf(tx, venueId) : null
+    return { venue, settings: settings ?? null, guestMay, offer, account }
   })
 }
 
-/** The content of `b/<venue id>.json` at `now`, or null when the tenant has no such live venue. */
+/**
+ * The content of `b/<venue id>.json` at `now`, or null when the tenant has no such live venue.
+ * `prepaymentsAllowed` is the platform's gate (`prepaymentsAllowed`, read by the caller from its
+ * environment, #582): closed, the file asks for no prepayment, whatever the venue's setting says.
+ */
 export async function readBookingFile(
   pool: DbPool,
   tenantId: string,
   venueId: string,
   now: Date,
+  options: { readonly prepaymentsAllowed?: boolean } = {},
 ): Promise<BookingFile | null> {
   const found = await bookingVenue(pool, tenantId, venueId)
   if (found === null) return null
@@ -148,6 +160,23 @@ export async function readBookingFile(
               ...spot.place,
             })),
           })),
+    prepayment: prepaymentOfFile(found, options.prepaymentsAllowed === true),
+  }
+}
+
+/** The file's prepayment (#582): the venue's amount and wording, where a booking asks for one. */
+function prepaymentOfFile(
+  found: NonNullable<Awaited<ReturnType<typeof bookingVenue>>>,
+  allowed: boolean,
+): BookingFile['prepayment'] {
+  if (!allowed || found.account === null || !bookingPageOn(found.settings)) return null
+  const online = readOnlineSettings(found.settings?.online)
+  if (!online.prepayment || online.prepaymentMinor === null) return null
+  return {
+    amount_minor: online.prepaymentMinor,
+    currency: found.venue.currency,
+    wording: { ...online.prepaymentWording },
+    refund_wording: { ...online.refundWording },
   }
 }
 
@@ -276,16 +305,28 @@ export interface BookingRequestInput {
    * (#580, owed through `stx.oweGuestEmail`).
    */
   readonly queueJobs?: ServiceOptions['queueJobs']
+  /**
+   * Whether the platform lets prepayments run here (`prepaymentsAllowed`, read by the caller from
+   * its environment, #582). Off: no prepayment is asked, whatever the venue's setting says.
+   */
+  readonly prepaymentsAllowed?: boolean
 }
 
 /**
- * A guest's request for a night: Turnstile first, then `reservation.request` as a guest command
- * with no table. The answer is the command's: accepted with the reservation's id, or a named code.
+ * The request's answer, and the payment handle of the prepayment it asked (#582): the page's own
+ * secret for its card form, given once and never stored (only its hash is, D127 2.2).
+ */
+export type BookingRequestResult = ServiceResult & { readonly prepaymentHandle?: string }
+
+/**
+ * A guest's request for a night: Turnstile first (the pay step's check too, #582: the request is
+ * what asks for the prepayment), then `reservation.request` as a guest command with no table. The
+ * answer is the command's: accepted with the reservation's id, or a named code.
  */
 export async function requestBooking(
   pool: DbPool,
   input: BookingRequestInput,
-): Promise<ServiceResult> {
+): Promise<BookingRequestResult> {
   const token = input.humanToken
   const verdict =
     token === undefined || input.humanCheck === undefined
@@ -296,6 +337,9 @@ export async function requestBooking(
     return refused(input.actionId, 'human_check')
   }
   if (verdict === 'unavailable') input.onGuard?.('human_check_open')
+  // The card form's handle (#582), made only while prepayments may run: the command asks a
+  // prepayment only when it gets the hash.
+  const handle = input.prepaymentsAllowed === true ? randomBytes(16).toString('base64url') : null
   const { result } = await applyService(
     pool,
     {
@@ -311,6 +355,7 @@ export async function requestBooking(
       ...(input.spotIds === undefined || input.spotIds.length === 0
         ? {}
         : { spotIds: [...input.spotIds] }),
+      ...(handle === null ? {} : { prepaymentHandleHash: hashPaymentHandle(handle) }),
     },
     {
       tenantId: input.tenantId,
@@ -326,7 +371,8 @@ export async function requestBooking(
       ...(input.queueJobs === undefined ? {} : { queueJobs: input.queueJobs }),
     },
   )
-  return result
+  const asked = result.status === 'accepted' && typeof result.details.prepaymentId === 'string'
+  return handle !== null && asked ? { ...result, prepaymentHandle: handle } : result
 }
 
 /** How a guest's booking reads through his own link (#579): nothing about anyone else. */
@@ -491,4 +537,95 @@ export async function cancelGuestBooking(
     input.queueJobs === undefined ? {} : { queueJobs: input.queueJobs },
   )
   return result
+}
+
+/** A payment handle's shape: 16 random bytes, base64url (as the table's, `guest.ts`). */
+const PREPAYMENT_HANDLE = /^[A-Za-z0-9_-]{22}$/
+
+/** How a booking's prepayment stands, as the booking page shows it (the shell's states). */
+export type BookingPrepaymentStanding =
+  | 'preparing'
+  | 'form'
+  | 'held'
+  | 'taken'
+  | 'released'
+  | 'not_taken'
+
+/** The booking page's prepayment, by its handle: how it stands, and the card form's values. */
+export interface BookingPrepaymentRead {
+  readonly state: BookingPrepaymentStanding
+  readonly form: { readonly provider: string; readonly values: Record<string, string> } | null
+}
+
+/** A payment state as the page shows it. */
+function standingOf(state: string, hasForm: boolean): BookingPrepaymentStanding {
+  if (state === 'awaiting_guest') return hasForm ? 'form' : 'preparing'
+  if (state === 'held') return 'held'
+  if (state === 'captured') return 'taken'
+  if (state === 'capture_failed') return 'not_taken'
+  if (state === 'released' || state === 'cancelling') return 'released'
+  return 'preparing'
+}
+
+/**
+ * The prepayment the page's handle names (#582), or null for none of this venue's (an unknown
+ * handle reads as nothing, so nothing says whether another exists). Only a prepayment: a table's
+ * payment never answers here. Its next step is queued as the table's poll queues one: the prepare
+ * while it is priced or cancelling, the check once the card form's time is over; `returned` (the
+ * guest is back from the card form) queues the check at once.
+ */
+export async function readBookingPrepayment(
+  pool: DbPool,
+  input: {
+    readonly tenantId: string
+    readonly venueId: string
+    readonly handle: string
+    readonly returned?: boolean
+    readonly queuePayment?: QueuePayment
+  },
+): Promise<BookingPrepaymentRead | null> {
+  if (!PREPAYMENT_HANDLE.test(input.handle)) return null
+  const handleHash = hashPaymentHandle(input.handle)
+  const found = await withTenant(pool, input.tenantId, async (tx) => {
+    const [row] = await tx
+      .select({
+        id: payments.id,
+        state: payments.state,
+        providerKind: payments.providerKind,
+        formValues: payments.formValues,
+        sessionEndsAt: payments.sessionEndsAt,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.handleHash, handleHash),
+          eq(payments.venueId, input.venueId),
+          eq(payments.kind, 'prepayment'),
+        ),
+      )
+    return row === undefined ? null : { row, now: new Date() }
+  })
+  if (found === null) return null
+  const { row, now } = found
+  const target = { tenantId: input.tenantId, venueId: input.venueId, paymentId: row.id }
+  const overdue =
+    row.state === 'awaiting_guest' &&
+    row.sessionEndsAt !== null &&
+    row.sessionEndsAt.getTime() <= now.getTime()
+  const job =
+    row.state === 'priced' || row.state === 'cancelling'
+      ? 'prepare'
+      : row.state === 'awaiting_guest' && (overdue || input.returned === true)
+        ? 'check'
+        : null
+  if (job !== null) await input.queuePayment?.(target, job)
+  const values: Record<string, string> = {}
+  for (const [key, value] of Object.entries(row.formValues ?? {})) {
+    if (typeof value === 'string') values[key] = value
+  }
+  const atForm = row.state === 'awaiting_guest' && Object.keys(values).length > 0
+  return {
+    state: standingOf(row.state, atForm),
+    form: atForm ? { provider: row.providerKind, values } : null,
+  }
 }

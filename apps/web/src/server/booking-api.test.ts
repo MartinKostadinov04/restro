@@ -198,6 +198,7 @@ describe('POST /api/booking', () => {
         { query: vi.fn() },
         {
           guestEmails: [{ reservationId: newId('rv'), kind: 'reservation_confirmed', entry: 'lg' }],
+          paymentSteps: [],
         },
       )
       return { status: 'accepted', actionId: ACTION, ref: null, details: { status: 'reserved' } }

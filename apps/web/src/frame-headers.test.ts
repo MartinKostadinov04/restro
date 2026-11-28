@@ -5,7 +5,7 @@
 import { buildCustomRoute } from 'next/dist/lib/build-custom-route'
 import { describe, expect, it } from 'vitest'
 
-import { bookingFramePolicy, frameHeaders } from './frame-headers'
+import { bookingFramePolicy, bookingPagePolicy, frameHeaders } from './frame-headers'
 
 const [rule, booking] = frameHeaders()
 if (rule === undefined || booking === undefined) throw new Error('no framing rule')
@@ -83,5 +83,20 @@ describe("the booking page's framing policy (#581, D178)", () => {
     for (const path of ['/booking', '/m/club/venue', '/venues']) {
       expect(bookingPattern.test(path), path).toBe(false)
     }
+  })
+})
+
+describe("the booking page's one policy (#582)", () => {
+  it("puts the card form's directives first and the framing rule last, in one header", () => {
+    expect(bookingPagePolicy("script-src 'self'", ['https://club.example'])).toBe(
+      "script-src 'self'; frame-ancestors 'self' https://club.example",
+    )
+    expect(frameHeaders("script-src 'self'")[1]?.headers).toEqual([
+      { key: 'Content-Security-Policy', value: "script-src 'self'; frame-ancestors 'self'" },
+    ])
+  })
+
+  it('is the framing rule alone without a card form policy', () => {
+    expect(bookingPagePolicy('', [])).toBe(bookingFramePolicy([]))
   })
 })

@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { fontHeaders } from './src/font-headers'
 import { frameHeaders } from './src/frame-headers'
-import { GUEST_PAGE_SOURCES, guestContentSecurityPolicy, guestHeaders } from './src/guest/headers'
+import {
+  CARD_FORM_POLICY_KEY,
+  GUEST_PAGE_SOURCES,
+  guestContentSecurityPolicy,
+  guestHeaders,
+} from './src/guest/headers'
 
 // The real headers on a running server are checked by e2e/guest.spec.ts. This reads the config
 // itself: the rule has to be wired in, not just defined.
@@ -30,7 +35,11 @@ describe('the guest pages send no referrer (A5-F5)', () => {
     const { default: config } = await import('./next.config')
     const rules = await config.headers?.()
     // The admin pages' framing rules (DA-O8) follow the guest pages' rules.
-    expect(rules).toEqual([...guestHeaders(), ...frameHeaders(), ...fontHeaders()])
+    expect(rules).toEqual([
+      ...guestHeaders(),
+      ...frameHeaders(guestContentSecurityPolicy()),
+      ...fontHeaders(),
+    ])
     const sources = (rules ?? []).map((rule) => rule.source)
     expect(sources).toContain('/m/:path*')
     expect(sources).toContain('/t/:path*')
@@ -77,14 +86,20 @@ describe('every rule that reaches a path, applied the way Next.js applies them',
   )
 
   it.each(['/book/club-nosht/main-bar', `/book/club-nosht/main-bar/${'Ab0_'.repeat(10)}Ab0`])(
-    'gives %s no referrer and its own origin as the fallback framing policy, which the proxy replaces with the configured one (#581, D178)',
+    'gives %s no referrer and the card form policy with its own origin as the fallback framing policy, which the proxy replaces with the configured one (#581, D178, #582)',
     async (path) => {
       expect(await headersOf(path)).toEqual({
         'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "frame-ancestors 'self'",
+        'Content-Security-Policy': `${guestContentSecurityPolicy()}; frame-ancestors 'self'`,
       })
     },
   )
+
+  it("hands the card form policy to the proxy, for the booking page's one header (#582)", async () => {
+    vi.spyOn(process, 'loadEnvFile').mockImplementation(() => {})
+    const { default: config } = await import('./next.config')
+    expect(config.env?.[CARD_FORM_POLICY_KEY]).toBe(guestContentSecurityPolicy())
+  })
 })
 
 describe("the guest link's token is never printed (#579)", () => {

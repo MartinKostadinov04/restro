@@ -52,6 +52,7 @@ import { guestEmailOwed } from './guest-email'
 import { venuePhoneKey } from './guests'
 import { confirmOwnPick, confirmsItself, guestPickOf } from './online-choice'
 import { readOnlineSettings } from './online-settings'
+import { askPrepayment, repeatPrepayment } from './prepayment'
 import {
   lockGuestByPhone,
   lockSettings,
@@ -142,6 +143,8 @@ export interface ReservationRequestCommand {
   readonly areaId?: string | null
   /** The spots the guest picked himself, when the venue offers spots (#580). */
   readonly spotIds?: readonly string[]
+  /** The hash of the page's payment handle, while prepayments may run (#582). */
+  readonly prepaymentHandleHash?: string
 }
 
 /** The statuses that mean the guest already has this night: asking again changes nothing. */
@@ -200,8 +203,19 @@ export async function requestReservation(
       held.length === pick.spotIds.length &&
       pick.spotIds.every((spotId) => held.includes(spotId))
     if (!samePick) return refuse('already_requested')
+    // The handle the page holds now is the new one, while the card form still stands (#582).
+    const prepaymentId = await repeatPrepayment(
+      stx,
+      already.id,
+      command.prepaymentHandleHash ?? null,
+    )
     return accepted(null, {
-      details: { reservationId: already.id, repeated: true, status: already.status },
+      details: {
+        reservationId: already.id,
+        repeated: true,
+        status: already.status,
+        ...(prepaymentId === null ? {} : { prepaymentId }),
+      },
     })
   }
 
@@ -263,6 +277,18 @@ export async function requestReservation(
       opened: '',
     },
   })
+  // The prepayment, where the venue asks for one (#582): asked now, held once the guest's card is.
+  const prepaymentId = await askPrepayment(
+    stx,
+    {
+      reservationId,
+      serviceDate: command.serviceDate,
+      guestId,
+      handleHash: command.prepaymentHandleHash ?? null,
+    },
+    online,
+  )
+  const prepaid: { prepaymentId?: string } = prepaymentId === null ? {} : { prepaymentId }
   // With the switch on and his own spot picked, the booking confirms itself (D136, #580): it owes
   // the confirmed email in place of "We got your request" (#579). Either email carries the guest's
   // link (the worker makes it from the hash stored above).
@@ -273,12 +299,15 @@ export async function requestReservation(
       guestId,
       spotIds: pick.spotIds,
     })
-    return accepted(null, { details: { reservationId, repeated: false, status: 'reserved' } })
+    // Confirmed at booking: the prepayment is taken as soon as the card holds it (D136).
+    return accepted(null, {
+      details: { reservationId, repeated: false, status: 'reserved', ...prepaid },
+    })
   }
   // "We got your request" (#579), with the guest's link, to the address on his record.
   const email = await guestEmailOwed(stx, { kind: 'booking', guestId }, 'reservation_requested')
   return accepted(null, {
-    details: { reservationId, repeated: false, status: 'requested', ...email },
+    details: { reservationId, repeated: false, status: 'requested', ...prepaid, ...email },
   })
 }
 

@@ -41,6 +41,7 @@ const detail = (over: Partial<RvDetailView> = {}): RvDetailView => ({
   payRule: { rule: null, beaten: [] },
   history: [],
   endedByNightEnd: false,
+  prepayment: null,
   ...over,
 })
 

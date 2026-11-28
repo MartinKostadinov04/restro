@@ -45,7 +45,7 @@ import {
 import { serverEnv } from './env'
 import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from './guard/bad-codes'
 import { readCapped } from './guest-api'
-import { enqueueJobIn } from './jobs'
+import { enqueueJobIn, enqueuePaymentStepsIn } from './jobs'
 import { logError, logInfo } from './log'
 import { turnstileCheck } from './turnstile'
 
@@ -216,9 +216,11 @@ function queueCancelEmail(scope: {
   readonly organization: string
   readonly venue: string
 }): NonNullable<ServiceOptions['queueJobs']> {
-  return async (result, queue) => {
+  return async (result, queue, owed) => {
     const job = guestEmailJobOf(result, { tenantId: scope.organization, venueId: scope.venue })
     if (job !== null) await enqueueJobIn(queue, JOB_NAMES.guestEmail, job)
+    // The guest's cancel lets the booking's prepayment go (#582).
+    await enqueuePaymentStepsIn(queue, owed)
   }
 }
 

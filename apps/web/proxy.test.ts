@@ -96,6 +96,15 @@ describe("proxy (the booking page's framing policy, #581, D178)", () => {
     ).toBe("frame-ancestors 'self' https://other.example")
   })
 
+  it("merges the card form's policy and the framing rule into one header (#582)", () => {
+    vi.stubEnv('BOOKING_FRAME_ANCESTORS', 'https://club.example')
+    vi.stubEnv('RESTRO_CARD_FORM_POLICY', "script-src 'self'; frame-src 'self'")
+    const response = proxy(request('/book/night-group/club-night'))
+    expect(response.headers.get('content-security-policy')).toBe(
+      "script-src 'self'; frame-src 'self'; frame-ancestors 'self' https://club.example",
+    )
+  })
+
   it('sends no framing header elsewhere: the admin keeps its config rule', () => {
     vi.stubEnv('BOOKING_FRAME_ANCESTORS', 'https://club.example')
     const response = proxy(request('/venues', 'restro.session_token=abc.def'))

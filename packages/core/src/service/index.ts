@@ -96,6 +96,10 @@ export {
 export {
   type BookingNightAnswer,
   type BookingRequestInput,
+  type BookingPrepaymentRead,
+  type BookingPrepaymentStanding,
+  type BookingRequestResult,
+  readBookingPrepayment,
   bookingBackendValues,
   cancelGuestBooking,
   type GuestCancelInput,
@@ -515,6 +519,25 @@ export {
   readOnlineSettings,
 } from './reservations/online-settings'
 export {
+  PREPAYMENT_FORM_MS,
+  PREPAYMENT_OPEN_STATES,
+  type PrepaymentStep,
+  prepaymentAccountOf,
+  prepaymentCaptureMinor,
+  prepaymentNextStep,
+} from './reservations/prepayment'
+export {
+  foundByTable,
+  isPrepayment,
+  isTablePaymentKind,
+  type Prepayment,
+  prepaymentOf,
+  type TablePayment,
+  type TablePaymentKind,
+  tablePaymentOf,
+  tablePaymentOnly,
+} from './payment-kind'
+export {
   type ClaimedStretch,
   heldStretch,
   holdsSpotAt,
@@ -606,6 +629,7 @@ export {
   type ReservationHistoryLine,
   type ReservationNightRead,
   type ReservationPayRuleRead,
+  type ReservationPrepaymentRead,
   type ReservationReadRefusal,
   type ReservationRow,
   readReservationAccess,

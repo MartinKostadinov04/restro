@@ -16,6 +16,7 @@ import type { Venue } from '@restro/db'
 
 import { getPool } from '../db'
 import { defaultQrBaseUrl } from '../env'
+import { type PrepaymentTerms, prepaymentTermsOf } from '../prepayment-terms'
 
 /** Everything the section draws. */
 export interface ReservationsView {
@@ -30,6 +31,11 @@ export interface ReservationsView {
   readonly bookingAddress: string | null
   /** The floor plan as the editor draws it (#397). */
   readonly plan: PlanEditorRead
+  /**
+   * A booking's prepayment (#582): whether the platform lets the switch show at all, whether
+   * Paying is set up, the currency and the provider's smallest amount.
+   */
+  readonly prepayment: PrepaymentTerms
   /** True when the person holds `settings.reservations`: otherwise the section is read-only. */
   readonly canChange: boolean
   /** The signed-in person's email, for the password again. */
@@ -74,10 +80,11 @@ export async function loadReservationsView(input: {
   readonly email: string
 }): Promise<ReservationsView> {
   const today = serviceDate(new Date(), input.venue.timezone, input.venue.serviceDayEndsAt)
-  const [settings, plan, organization] = await Promise.all([
+  const [settings, plan, organization, prepayment] = await Promise.all([
     readReservationSettings(getPool(), input.tenantId, input.venue.id),
     readPlanEditor(getPool(), input.tenantId, input.venue.id, today),
     organizationAddress(getPool(), input.tenantId),
+    prepaymentTermsOf(input.tenantId, input.venue),
   ])
   return {
     venueId: input.venue.id,
@@ -88,6 +95,7 @@ export async function loadReservationsView(input: {
       defaultQrBaseUrl(),
     ),
     plan,
+    prepayment,
     canChange: input.canChange,
     email: input.email,
   }

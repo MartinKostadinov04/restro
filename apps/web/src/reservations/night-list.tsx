@@ -49,6 +49,7 @@ import { DayPicker, useDateText } from '@/tonight/day-picker'
 import { useLiveFeed } from '@/tonight/live-feed'
 import { FailedBlock, NewLine, NothingHere, RowsSkeleton } from '@/tonight/tab-parts'
 import { useBookingActions } from './booking-actions'
+import { usePrepaymentAmount } from './reservation-prepayment'
 import { BookingForm, type BookingMode } from './booking-form'
 import { type ChangeTablesParty, ChangeTablesSheet } from './change-tables'
 import { CopyDialog } from './copy-dialog'
@@ -239,6 +240,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
   const { reload } = feed
   const actions = useBookingActions({ frame, run, onChanged: reload })
   const door = useDoorActions({ frame, run, onChanged: reload })
+  const prepaymentAmount = usePrepaymentAmount({ frame, run, onChanged: reload })
   /** This night may be written, and by this role: the booking controls are drawn. */
   const writable = night.refusal === null
   const mayTake = frame.can.tonight && writable
@@ -523,6 +525,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
           }
           onGuests={mayTake ? (detail) => setCounting(detail) : null}
           onPayRule={actions.payRule}
+          onPrepaymentAmount={prepaymentAmount}
           onChangeTables={
             mayTake
               ? (detail) => setMoving({ reservationId: detail.row.id, name: detail.row.name, day })

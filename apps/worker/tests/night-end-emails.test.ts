@@ -34,7 +34,7 @@ describe('queueNightEndEmails (#578)', () => {
   it('sends one guest-email job per owed email, on the command’s own transaction', async () => {
     const { queue, send } = fakeQueue()
     const emails = [owed(ONE, 11), owed(TWO, 12)]
-    await queueNightEndEmails(queue)(ACCEPTED, TX, { guestEmails: emails })
+    await queueNightEndEmails(queue)(ACCEPTED, TX, { guestEmails: emails, paymentSteps: [] })
     expect(send).toHaveBeenCalledTimes(2)
     for (const [index, call] of send.mock.calls.entries()) {
       const [name, data, options] = call as unknown as [string, object, { db: unknown }]
@@ -46,7 +46,7 @@ describe('queueNightEndEmails (#578)', () => {
 
   it('sends nothing when the night’s end owed no email', async () => {
     const { queue, send } = fakeQueue()
-    await queueNightEndEmails(queue)(ACCEPTED, TX, { guestEmails: [] })
+    await queueNightEndEmails(queue)(ACCEPTED, TX, { guestEmails: [], paymentSteps: [] })
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -54,7 +54,7 @@ describe('queueNightEndEmails (#578)', () => {
     const send = vi.fn(async () => Promise.reject(new Error('the queue is down')))
     const queue = { send } as unknown as JobQueue
     await expect(
-      queueNightEndEmails(queue)(ACCEPTED, TX, { guestEmails: [owed(ONE, 11)] }),
+      queueNightEndEmails(queue)(ACCEPTED, TX, { guestEmails: [owed(ONE, 11)], paymentSteps: [] }),
     ).rejects.toThrow('the queue is down')
   })
 })

@@ -12,11 +12,14 @@
 // form, so it says where scripts may come from, which frames it may open and where it may talk to.
 // It allows the card forms' hosts (each provider's `connectors/<kind>/card-form-hosts.json`) and what the page already
 // used (Cloudflare's Turnstile at Send and Pay, the CDN of the published files), and nothing more.
-// It sets only these three directives: images, fonts and styles are not restricted by it. It is
-// sent on the menu and the table address only: the booking page's policy is its framing rule
-// (src/frame-headers.ts, #581, D178), which the proxy sends from the environment at run time, and
-// one response carries one such policy (the later one replaces the earlier), so the card form's
-// directives never reached `/book` (the admin's framing rule replaced them until #581).
+// It sets only these three directives: images, fonts and styles are not restricted by it. The
+// config sends it on the menu and the table address. The booking page holds a card form too since
+// #582 (its prepayment), but its policy is also its framing rule (src/frame-headers.ts, #581,
+// D178), which the proxy sends from the environment at run time, and one response carries one such
+// policy (the later one replaces the earlier). So the booking page's one header is this policy and
+// its framing rule merged (`bookingPagePolicy`): the config hands this policy, made when the image is
+// built, to the proxy as `RESTRO_CARD_FORM_POLICY` (next.config.ts `env`), because the proxy cannot
+// read the connectors' folders where it runs.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -118,7 +121,16 @@ export function guestContentSecurityPolicy(
   ].join('; ')
 }
 
-/** The guest's pages that carry the card form's policy: the menu and the table address. */
+/**
+ * The name under which next.config.ts hands this policy to the proxy (its `env`, fixed when the
+ * image is built), for the booking page's one merged header (#582).
+ */
+export const CARD_FORM_POLICY_KEY = 'RESTRO_CARD_FORM_POLICY'
+
+/**
+ * The guest's pages that carry the card form's policy alone: the menu and the table address. The
+ * booking page carries it merged with its framing rule (src/frame-headers.ts).
+ */
 const CARD_FORM_PAGE_SOURCES: readonly string[] = ['/m/:path*', '/t/:path*']
 
 /**

@@ -505,6 +505,22 @@ export interface BookingStrings {
   /** The answer screen of a booking that confirmed itself (#580, D136). */
   readonly confirmedTitle: string
   readonly confirmedText: string
+  /**
+   * The booking's prepayment (#582; D136): its heading and amount on the form, the card form's
+   * button, and how the prepayment stands after the request. Never "receipt" (D175).
+   */
+  readonly prepayment: {
+    readonly title: string
+    readonly amount: (amount: string) => string
+    readonly hold: (amount: string) => string
+    readonly preparing: string
+    readonly formText: string
+    readonly formFailed: string
+    readonly held: (amount: string) => string
+    readonly taken: (amount: string) => string
+    readonly released: string
+    readonly notTaken: string
+  }
   readonly refusals: {
     readonly booking_off: string
     readonly closed_night: string
@@ -1028,6 +1044,18 @@ const EN: Strings = {
     noSpotPicked: 'No spot picked: the club will seat you.',
     confirmedTitle: 'Your booking is confirmed',
     confirmedText: 'Your spot is kept for you. You will get an email.',
+    prepayment: {
+      title: 'Prepayment',
+      amount: (amount) => `The club asks for a prepayment of ${amount}.`,
+      hold: (amount) => `Hold ${amount} on my card`,
+      preparing: 'Getting the card form ready…',
+      formText: 'Your card is only held now. The amount is taken when the club confirms.',
+      formFailed: 'The card form didn’t load. Try again in a moment.',
+      held: (amount) => `Your card holds ${amount}. It is taken only when the club confirms.`,
+      taken: (amount) => `The prepayment of ${amount} is taken.`,
+      released: 'Nothing was taken from your card.',
+      notTaken: 'The prepayment was not taken. The club will write to you.',
+    },
     refusals: {
       booking_off:
         'This club takes no online bookings right now. Call the club to ask for a table.',
@@ -1527,6 +1555,19 @@ const BG: Strings = {
     noSpotPicked: 'Без избрано място: клубът ще ви настани.',
     confirmedTitle: 'Резервацията ви е потвърдена',
     confirmedText: 'Мястото е запазено за вас. Ще получите имейл.',
+    prepayment: {
+      title: 'Предплащане',
+      amount: (amount) => `Клубът иска предплащане от ${amount}.`,
+      hold: (amount) => `Задръж ${amount} по картата ми`,
+      preparing: 'Подготвяме формата за карта…',
+      formText: 'Сега сумата само се задържа по картата ви. Взима се, когато клубът потвърди.',
+      formFailed: 'Формата за карта не се зареди. Опитайте отново след малко.',
+      held: (amount) =>
+        `По картата ви са задържани ${amount}. Сумата се взима само когато клубът потвърди.`,
+      taken: (amount) => `Предплащането от ${amount} е взето.`,
+      released: 'Нищо не е взето от картата ви.',
+      notTaken: 'Предплащането не беше взето. Клубът ще ви пише.',
+    },
     refusals: {
       booking_off:
         'В момента клубът не приема онлайн резервации. Обадете се на клуба, за да заявите маса.',

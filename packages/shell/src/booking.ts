@@ -18,6 +18,9 @@ import {
   type BookingCalendar,
   type BookingFile,
   type BookingGuestMay,
+  CURRENCIES,
+  type Currency,
+  formatMoney,
   GUEST_BOOKING_STATES,
   idSchema,
   isServiceDay,
@@ -33,6 +36,7 @@ import { z } from 'zod'
 /** The most spots one request picks (the file's own cap), for a face to stop the picker at. */
 export { BOOKING_SPOTS_PICKED_MAX }
 
+import type { PayFormSlot } from './services'
 import { type BookingStrings, stringsFor } from './strings'
 import type { ViewModel } from './view-model'
 
@@ -144,11 +148,91 @@ export type BookingRefusal = (typeof BOOKING_REFUSALS)[number]
  * `confirmed`: the booking confirmed itself, the guest having picked his own spot (#580, D136).
  */
 export const BookingReplySchema = z.discriminatedUnion('ok', [
-  z.strictObject({ ok: z.literal(true), confirmed: z.boolean().optional() }),
+  z.strictObject({
+    ok: z.literal(true),
+    confirmed: z.boolean().optional(),
+    /**
+     * The prepayment the request asked (#582): the page's own handle for its card form, given once
+     * (only its hash is stored, D127 2.2). The page sends it back in `X-Restro-Payment`.
+     */
+    prepayment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).optional(),
+  }),
   z.strictObject({ ok: z.literal(false), refusal: z.enum(BOOKING_REFUSALS) }),
 ])
 
 export type BookingReply = z.output<typeof BookingReplySchema>
+
+// ─── The booking's prepayment (#582; D136) ──────────────────────────────────────────────────────
+// Where the venue asks for one, the booking file names the amount and the club's words, the form
+// shows them before the guest sends, and the request's answer carries the card form's handle. The
+// page then asks `GET /api/booking/payment?organization=<tn_>&venue=<vn_>` (the handle in
+// `X-Restro-Payment`) how it stands, mounts the provider's card form when the answer has it, and
+// says `POST` to the same address when the guest is back from it. The card is only held at
+// booking; Confirm takes it, Decline lets it go (D136). The page never decides an outcome (D72).
+
+/** How a booking's prepayment stands, as the page shows it. */
+export const BOOKING_PREPAYMENT_STATES = [
+  'preparing',
+  'form',
+  'held',
+  'taken',
+  'released',
+  'not_taken',
+] as const
+
+export type BookingPrepaymentState = (typeof BOOKING_PREPAYMENT_STATES)[number]
+
+/** The query of the prepayment's endpoint: the venue it is of. */
+export const BookingPaymentQuerySchema = z.strictObject({
+  organization: idSchema('tn'),
+  venue: idSchema('vn'),
+})
+
+/** `GET /api/booking/payment`'s answer: where it stands, and the card form's values at the form. */
+export const BookingPaymentReplySchema = z.strictObject({
+  state: z.enum(BOOKING_PREPAYMENT_STATES),
+  form: z
+    .strictObject({
+      provider: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+      values: z.record(z.string(), z.string()),
+    })
+    .nullable(),
+})
+
+export type BookingPaymentReply = z.output<typeof BookingPaymentReplySchema>
+
+/** The prepayment as the form shows it: the amount as text, and the club's words for it. */
+export interface BookingPrepaymentView {
+  /** The amount, formatted for the guest's language ("20,00 €"). */
+  readonly amount: string
+  /** The club's prepayment wording in the guest's language (or the club's first), or null. */
+  readonly wording: string | null
+  /** The club's refund wording, likewise. */
+  readonly refundWording: string | null
+}
+
+/** The club's words in the guest's language: his own, else Bulgarian, else the first there is. */
+function wordingIn(words: Readonly<Record<string, string>>, locale: Locale): string | null {
+  const language = locale.slice(0, 2)
+  const text = words[language] ?? words.bg ?? Object.values(words)[0] ?? ''
+  return text.trim() === '' ? null : text
+}
+
+/** The file's prepayment as the form shows it, or null where none is asked. */
+export function bookingPrepaymentViewOf(
+  file: Pick<BookingFile, 'prepayment'>,
+  locale: Locale,
+): BookingPrepaymentView | null {
+  const prepayment = file.prepayment
+  if (prepayment === null) return null
+  const currency = prepayment.currency as Currency
+  if (!CURRENCIES.includes(currency)) return null
+  return {
+    amount: formatMoney(prepayment.amount_minor, currency, locale),
+    wording: wordingIn(prepayment.wording, locale),
+    refundWording: wordingIn(prepayment.refund_wording, locale),
+  }
+}
 
 /** A refusal code from the command, as the page's words know it; anything else is `unavailable`. */
 export function bookingRefusalOf(code: string): BookingRefusal {
@@ -215,6 +299,8 @@ export interface BookingView {
   readonly areas: readonly BookingAreaView[]
   /** The plans a guest picks his spot on, where offered; the current one first. */
   readonly plans: readonly BookingPlanView[]
+  /** The prepayment a booking asks for (#582), or null for none. */
+  readonly prepayment: BookingPrepaymentView | null
 }
 
 /** The calendar of a published booking file. */
@@ -259,6 +345,7 @@ export function bookingViewOf(file: BookingFile, locale: Locale, now: Date): Boo
     guestMay: offered,
     areas: offered === 'area' ? file.areas.map(({ id, name }) => ({ id, name })) : [],
     plans: offered === 'spot' ? file.plans.map((plan) => bookingPlanViewOf(plan, file)) : [],
+    prepayment: file.on ? bookingPrepaymentViewOf(file, locale) : null,
   }
 }
 
@@ -298,10 +385,11 @@ export function bookingPlanViewOf(
 }
 
 /**
- * Where the request stands: being filled in, on its way, with the club (the server said so), or
- * confirmed: a booking that confirmed itself, the guest having picked his own spot (#580).
+ * Where the request stands: being filled in, on its way, at the prepayment's card form (#582: the
+ * request is with the club, and the page waits for the card), with the club (the server said so),
+ * or confirmed: a booking that confirmed itself, the guest having picked his own spot (#580).
  */
-export type BookingStage = 'form' | 'sending' | 'sent' | 'confirmed'
+export type BookingStage = 'form' | 'sending' | 'paying' | 'sent' | 'confirmed'
 
 /** What the host binds: its state to draw and the two things the page can ask (D72). */
 export interface BookingBinding {
@@ -317,6 +405,14 @@ export interface BookingBinding {
   readonly checkNight: (night: string) => void
   /** Sends the request. The page shows the answer screen only once the server took it. */
   readonly send: (form: BookingForm) => void
+  /** How the request's prepayment stands (#582), as the server last said; null for none. */
+  readonly prepayment?: BookingPrepaymentState | null
+  /**
+   * The card form's slot (#582), as the table's pay screen has it (`ServiceBinding.payForm`): the
+   * face puts an empty element where the form belongs while `prepayment` is `form`, and the page
+   * fills it. Absent where the host has no form.
+   */
+  readonly payForm?: PayFormSlot
 }
 
 // ─── The guest's own link (#579; spec #322 stories 8 and 34) ─────────────────────────────────────

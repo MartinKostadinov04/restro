@@ -28,6 +28,7 @@ const BOOKING: BookingView = {
   guestMay: 'night',
   areas: [],
   plans: [],
+  prepayment: null,
 }
 
 /** A plan of three spots (#580): T1 in the Hall, T2 with no Area, and a round Bar. */

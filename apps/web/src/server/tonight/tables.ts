@@ -200,6 +200,10 @@ export async function endNight(
         for (const job of owed.guestEmails) {
           await services.enqueueIn(queue, JOB_NAMES.guestEmail, job)
         }
+        // A request the night's end declined lets its prepayment go (#582).
+        for (const step of owed.paymentSteps) {
+          await services.enqueueIn(queue, JOB_NAMES.paymentPrepare, step)
+        }
       },
     },
   )

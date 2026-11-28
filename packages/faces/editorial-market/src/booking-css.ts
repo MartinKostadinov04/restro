@@ -86,6 +86,18 @@ export const BOOKING_CSS = `
   color: var(--rm-text);
   overflow-wrap: anywhere;
 }
+.bk-prepayment {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--rm-text) 16%, transparent);
+  border-radius: var(--rm-radius);
+  overflow-wrap: anywhere;
+}
+.bk-prepayment h2 {
+  margin: 0 0 6px;
+}
+.bk-prepayment p {
+  margin: 6px 0 0;
+}
 .bk-send {
   box-sizing: border-box;
   width: 100%;

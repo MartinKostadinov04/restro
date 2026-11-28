@@ -58,6 +58,7 @@ const FILE: BookingFile = {
   guest_may: 'night',
   areas: [],
   plans: [],
+  prepayment: null,
 } as BookingFile
 
 // Wednesday 25 November 2026, 18:00 in Sofia.
@@ -125,6 +126,7 @@ describe('the booking view', () => {
       guestMay: 'night',
       areas: [],
       plans: [],
+      prepayment: null,
     })
   })
 

@@ -51,6 +51,8 @@ import { defineJob, type JobDefinition, type JobQueue } from './types'
 export interface GuestEmailNews extends ReservationFacts {
   readonly status: string
   readonly deleted: boolean
+  /** The booking's prepayment state (#582): `none`, `asked`, `held`, `taken` or `released`. */
+  readonly prepayState?: string
   /** The Log's latest entry of the news's kind about this reservation. */
   readonly latestEntry: number | null
   /** The guest record's email; null without a record, an email, or once he is erased. */
@@ -74,6 +76,9 @@ const STILL_TRUE: Readonly<Record<GuestEmailKind, (news: GuestEmailNews) => bool
   reservation_confirmed: (news) => news.status === 'reserved',
   reservation_declined: (news) => news.status === 'declined',
   reservation_requested: (news) => news.status === 'requested',
+  // #582: the prepayment's news is true while the booking's prepayment still reads so.
+  prepayment_taken: (news) => news.prepayState === 'taken',
+  prepayment_released: (news) => news.prepayState === 'released',
 }
 
 /** The guest's own link to the booking (#579): `guest-email/link.ts`. */
@@ -121,6 +126,9 @@ export const readGuestEmailNews: GuestEmailReader = (pool, job) =>
         startsAt: reservations.startsAt,
         partySize: reservations.partySize,
         tokenHash: reservations.guestTokenHash,
+        prepayState: reservations.prepayState,
+        prepayMinor: reservations.prepayMinor,
+        prepayCurrency: reservations.prepayCurrency,
         email: guests.email,
         venueName: venues.name,
         venueSlug: venues.slug,
@@ -163,6 +171,11 @@ export const readGuestEmailNews: GuestEmailReader = (pool, job) =>
     return {
       status: row.status,
       deleted: row.deletedAt !== null,
+      prepayState: row.prepayState,
+      prepayment:
+        row.prepayMinor === null || row.prepayCurrency === null
+          ? null
+          : { amountMinor: row.prepayMinor, currency: row.prepayCurrency },
       serviceDate: row.serviceDate,
       startsAt: row.startsAt,
       partySize: row.partySize,
@@ -288,12 +301,12 @@ export function createGuestEmailJob(options: {
 }
 
 /**
- * The `queueJobs` of the worker's runs that end a night (#578): the closing hour and the sweep of a
- * passed night. One `guest-email` job per request the night's end declined (`owed.guestEmails`),
- * sent in the command's own transaction (#592), so the declines and their emails are saved
- * together or not at all.
+ * The `queueJobs` of the worker's commands that owe jobs beyond their answer, sent in the
+ * command's own transaction (#592), so the write and its jobs are saved together or not at all:
+ * one `guest-email` job per email owed (`owed.guestEmails`), and one `payment-prepare` per
+ * prepayment step owed (`owed.paymentSteps`, #582).
  */
-export function queueNightEndEmails(queue: JobQueue): NonNullable<ServiceOptions['queueJobs']> {
+export function queueOwedJobs(queue: JobQueue): NonNullable<ServiceOptions['queueJobs']> {
   return async (_result, db, owed) => {
     for (const job of owed.guestEmails) {
       const prepared = prepareJob(JOB_NAMES.guestEmail, job)
@@ -303,5 +316,20 @@ export function queueNightEndEmails(queue: JobQueue): NonNullable<ServiceOptions
         db,
       })
     }
+    for (const step of owed.paymentSteps) {
+      const prepared = prepareJob(JOB_NAMES.paymentPrepare, step)
+      await queue.send(JOB_NAMES.paymentPrepare, prepared.data, {
+        singletonKey: prepared.singletonKey,
+        ...(prepared.group === undefined ? {} : { group: prepared.group }),
+        db,
+      })
+    }
   }
 }
+
+/**
+ * The `queueJobs` of the worker's runs that end a night (#578): the closing hour and the sweep of a
+ * passed night. One `guest-email` job per request the night's end declined, and the prepayment
+ * steps the night's end owes (#582: a request it declined lets its prepayment go).
+ */
+export const queueNightEndEmails = queueOwedJobs

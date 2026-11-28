@@ -125,6 +125,23 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
   guests_may_spot: 'lg_rv_set_guests_spot',
   auto_confirm_on: 'lg_rv_set_auto_on',
   auto_confirm_off: 'lg_rv_set_auto_off',
+  // A booking's prepayment (#582).
+  prepayment_on: 'lg_rv_set_prepay_on',
+  prepayment_off: 'lg_rv_set_prepay_off',
+  prepayment_amount: 'lg_rv_set_prepay_amount',
+  prepayment_wording: 'lg_rv_set_prepay_wording',
+  refund_wording: 'lg_rv_set_refund_wording',
+}
+
+/** Each move of a booking's prepayment (#582, D136). */
+const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
+  asked: 'lg_rv_prepay_asked',
+  held: 'lg_rv_prepay_held',
+  taken: 'lg_rv_prepay_taken',
+  released: 'lg_rv_prepay_released',
+  not_held: 'lg_rv_prepay_not_held',
+  not_taken: 'lg_rv_prepay_not_taken',
+  amount: 'lg_rv_prepay_amount',
 }
 
 /** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
@@ -290,6 +307,12 @@ export const SENTENCES = {
           'lg_rv_pr_venue',
       ),
     }),
+  // A booking's prepayment (#582): asked, held, taken or let go.
+  'reservation.prepayment': (l, c) =>
+    c.say(
+      (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
+        'lg_rv_prepay_other',
+    ),
   // The night's end (#332; D138): at the closing hour, or an admin's early end, with the bills it
   // found still open — the closing hour's warning, counted and named here.
   'night.closed': (l, c) =>
