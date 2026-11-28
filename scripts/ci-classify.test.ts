@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
@@ -23,6 +24,19 @@ describe('classifyFile', () => {
   it('runs the code gate for the one Markdown guide the app serves', () => {
     expect(classifyFile('docs/guides/qr-links.md')).toEqual(CODE_AND_DOCS)
     expect(classifyFile('docs/guides/other.md')).toEqual(DOCS_ONLY)
+  })
+
+  it('runs the code gate for every guide the app serves, so a new guide cannot fall back to docs only', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../apps/web/src/server/guides.ts', import.meta.url)),
+      'utf8',
+    )
+    const map = /const GUIDES = \{([^}]*)\}/.exec(source)?.[1] ?? ''
+    const files = [...map.matchAll(/:\s*'([^']+\.md)'/g)].map((match) => match[1])
+    expect(files).toContain('qr-links.md')
+    for (const file of files) {
+      expect(classifyFile(`docs/guides/${file}`)).toEqual(CODE_AND_DOCS)
+    }
   })
 
   it('keeps Markdown docs-only, under docs/ or anywhere else', () => {
