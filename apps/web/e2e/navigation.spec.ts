@@ -175,10 +175,10 @@ test('open a venue from the sidebar: its screens by module, then switch venue on
   await page.getByTestId('venue-nav-all').click()
   await expect(page).toHaveURL(/\/venues$/)
   await expect(page.getByTestId('venue-card')).toHaveCount(3)
-  // From the overview a venue opens on its first screen: there is no screen to carry.
+  // From the overview a venue opens on its first screen, the Studio: there is no screen to carry.
   await expect(venueItem(page, 'Aurora Bar')).toHaveAttribute(
     'href',
-    /\/venues\/vn_[0-9A-Za-z]{22}$/,
+    /\/venues\/vn_[0-9A-Za-z]{22}\/studio$/,
   )
 })
 
