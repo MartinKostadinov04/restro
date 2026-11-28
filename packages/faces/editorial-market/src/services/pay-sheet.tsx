@@ -139,6 +139,8 @@ function payBlockText(
       return w.notUpToDate
     case 'nothing_picked':
       return w.nothingPicked
+    case 'being_paid':
+      return w.billBeingPaid
     // The POS's discount is as big as the ticked lines: there is nothing a card can be charged.
     case 'nothing_owed':
       return w.nothingOwed

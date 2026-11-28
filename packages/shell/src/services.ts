@@ -536,6 +536,11 @@ export interface TableBillView {
    * `sentAt`, so the two compare). Absent where the host does not say.
    */
   readonly readAt?: number
+  /**
+   * The same moment on the server's clock (milliseconds), the one a payment's `paidAt` is on:
+   * the two compare without the phone's clock (#586). Absent from an older server.
+   */
+  readonly serverReadAt?: number
   /** False when the latest reading failed: the last good bill is drawn marked not up to date. */
   readonly complete: boolean
   readonly currency: Currency
@@ -629,7 +634,12 @@ export interface PayingView {
    * The last payment this phone made, for "Same amount as 4 minutes ago. Pay again?" (D127): its
    * amount and how long ago it was made, or null. Kept by the host in the tab, never stored.
    */
-  readonly recent: { readonly amountMinor: number; readonly agoSeconds: number } | null
+  readonly recent: {
+    readonly amountMinor: number
+    readonly agoSeconds: number
+    /** When a whole-bill payment was confirmed (ms, from the server's `paidAt`); absent for a pay-first one (#586). */
+    readonly billPaidAt?: number
+  } | null
 }
 
 /** One line of this phone's payment. */

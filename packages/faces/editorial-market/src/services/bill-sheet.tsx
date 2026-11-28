@@ -13,6 +13,7 @@
 // ticket.
 
 import {
+  billTotal,
   type GroupTableView,
   lineNameText,
   type PayingStrings,
@@ -100,9 +101,12 @@ function TableLines({
 function GroupTable({
   table,
   money,
+  settling,
 }: {
   readonly table: GroupTableView
   readonly money: (minor: number) => string
+  /** This phone's payment is confirmed and no newer reading is in: no amounts left to pay (#586). */
+  readonly settling: boolean
 }) {
   const { words, guest } = useServicesRequired()
   const w = words.paying
@@ -120,10 +124,12 @@ function GroupTable({
         {table.complete ? null : <em data-slot="bill.group.updating">{w.tableUpdating}</em>}
       </header>
       {empty ? null : <TableLines parts={table.parts} money={money} />}
-      <p className="ro-sum">
-        <span>{w.leftToPay}</span>
-        <b>{money(table.owedMinor)}</b>
-      </p>
+      {settling ? null : (
+        <p className="ro-sum">
+          <span>{w.leftToPay}</span>
+          <b>{money(table.owedMinor)}</b>
+        </p>
+      )}
       <PaidInApp lines={table.paidLines} money={money} />
     </section>
   )
@@ -162,8 +168,12 @@ export function BillSheet() {
   // Where one payment covers the linked group (#542), Pay opens with every member's lines ticked,
   // so it reads the group's total.
   const payOwed = payableBill(state)?.owedMinor ?? 0
-  const owed =
-    table !== null && payOwed > 0
+  // After this phone's confirmed payment the old amounts would contradict the Paid screen until a
+  // newer reading is in: no owed line and no Pay then, the same word as the header (#586).
+  const settling = billTotal(state, locale).kind === 'settling'
+  const owed = settling
+    ? null
+    : table !== null && payOwed > 0
       ? money(payOwed)
       : bill !== null && bill.total.minor > 0
         ? bill.total.text
@@ -226,12 +236,22 @@ export function BillSheet() {
           <h4 className="ro-h">{w.groupTitle}</h4>
           {group.tables.map((member, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a member table carries no id (rule 3)
-            <GroupTable key={index} table={member} money={money} />
+            <GroupTable key={index} table={member} money={money} settling={settling} />
           ))}
-          <div className="ro-sum is-big" data-slot="bill.group.owed" data-design-part="bill.total">
-            <span>{w.groupLeftToPay}</span>
-            <b>{money(group.owedMinor)}</b>
-          </div>
+          {settling ? (
+            <p className="ro-notice" data-slot="bill.settling" role="status">
+              {w.settlingNote}
+            </p>
+          ) : (
+            <div
+              className="ro-sum is-big"
+              data-slot="bill.group.owed"
+              data-design-part="bill.total"
+            >
+              <span>{w.groupLeftToPay}</span>
+              <b>{money(group.owedMinor)}</b>
+            </div>
+          )}
           {group.complete ? null : (
             <p className="ro-allergy" data-slot="bill.group.not_final">
               {w.groupNotFinal}
@@ -242,10 +262,16 @@ export function BillSheet() {
       {group !== undefined || tableLines.length === 0 ? null : (
         <>
           <TableLines parts={table?.parts ?? []} money={money} />
-          <p className="ro-sum" data-slot="bill.owed">
-            <span>{w.leftToPay}</span>
-            <b>{money(table?.owedMinor ?? 0)}</b>
-          </p>
+          {settling ? (
+            <p className="ro-notice" data-slot="bill.settling" role="status">
+              {w.settlingNote}
+            </p>
+          ) : (
+            <p className="ro-sum" data-slot="bill.owed">
+              <span>{w.leftToPay}</span>
+              <b>{money(table?.owedMinor ?? 0)}</b>
+            </p>
+          )}
         </>
       )}
       {rounds.length === 0 || bill === null ? null : (
