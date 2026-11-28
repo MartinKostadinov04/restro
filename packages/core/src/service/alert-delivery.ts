@@ -111,6 +111,8 @@ export interface PlannedAlert {
   readonly delivery: DeliveryState
   /** The venue group's message to edit, once sent. */
   readonly telegramRef: string | null
+  /** Receivers this alert is kept from although its kind's rule names them (`quietReceivers`). */
+  readonly quietFor?: readonly Receiver[]
 }
 
 /** What the planner is given. */
@@ -154,7 +156,10 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
   for (const receiver of RECEIVERS) {
     if (!reachable[receiver]) continue
     for (const kind of kinds) {
-      const ofKind = alerts.filter((alert) => alert.kind === kind)
+      const ofKind = alerts.filter(
+        (alert) => alert.kind === kind && alert.quietFor?.includes(receiver) !== true,
+      )
+      if (ofKind.length === 0) continue
       const audience = ofKind[0]?.audience ?? 'venue'
       const rule = ruleOf(kind, audience)
       const forReceiver = receiverRule(rule, receiver)

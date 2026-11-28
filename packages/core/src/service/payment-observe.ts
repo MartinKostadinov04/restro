@@ -9,6 +9,10 @@
 // The payment must be the one the provider names, captured on Restro's side for the amount the
 // provider says; anything else is refused and changes nothing.
 //
+// The worker also reads the night's captured payments back once per service day (#503,
+// `nightlyRefundReads`), so a lost notice cannot hide a refund: the same reading, marked `check:
+// 'nightly'` so the owners' push says the nightly check found it.
+//
 // A group payment has no provider payment of its own: each guest's card is one (`payment_holds`).
 // A reading of one card (#546) is matched to that card, its refunds to that card's rows, and its
 // refunded total kept on the card; the payment's total is the sum over its cards. A hold has no
@@ -39,6 +43,17 @@ import { accepted, refused } from './results'
 // is restated here in the database's words: an amount is integer minor units (rule 8), and a
 // provider's id has the database's ref pattern.
 const MinorSchema = z.int().nonnegative()
+
+/** What a reading with no refund list changes of the refunds: nothing. */
+const NO_REFUNDS = {
+  added: 0,
+  failed: 0,
+  named: 0,
+  unmatched: 0,
+  confirmed: 0,
+  stray: 0,
+  strayRows: [],
+} as const
 
 /** How long a payment is kept after its dispute closed (M6, D122 §8). */
 export const DISPUTE_RETENTION_MONTHS = 6
@@ -77,6 +92,8 @@ export function paymentObserve() {
       dispute: z.enum(PAYMENT_DISPUTE_STATES).nullable(),
       /** The provider's answer-by date of the dispute (ISO), where it gives one. */
       disputeDueAt: z.iso.datetime().nullable().default(null),
+      /** `nightly`: the worker's backup read of the night's payments (#503), not a notice's. */
+      check: z.literal('nightly').optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -111,8 +128,15 @@ export function paymentObserve() {
       // amount leave the total as it was.
       const refunds =
         command.refunds === null
-          ? { added: 0, failed: 0, named: 0, unmatched: 0, confirmed: 0, stray: 0 }
-          : await reconcileRefunds(stx, locked, command.refunds, refundedMinor)
+          ? NO_REFUNDS
+          : await reconcileRefunds(
+              stx,
+              locked,
+              command.refunds,
+              refundedMinor,
+              undefined,
+              command.check,
+            )
       if (
         payment.refundedMinor === refundedMinor &&
         payment.dispute === command.dispute &&
@@ -131,7 +155,7 @@ export function paymentObserve() {
       const dispute = await observeDispute(stx, locked, command.dispute, dueAt)
       // A refund that carries our stamp and no row of ours was made with Restro's refund key without
       // Restro's code: the route is switched off and the owners are told (the tripwire, 148).
-      if (refunds.stray > 0) await tripStrayRefund(stx, payment.id)
+      if (refunds.stray > 0) await tripStrayRefund(stx, payment, refunds.strayRows)
 
       await stx.tx
         .update(payments)
@@ -167,6 +191,7 @@ interface ObserveCommand {
   readonly capturedMinor: number
   readonly refunds: Parameters<typeof reconcileRefunds>[2] | null
   readonly dispute: string | null
+  readonly check?: 'nightly' | undefined
 }
 
 /**
@@ -202,11 +227,15 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
   }
   const refunds =
     command.refunds === null
-      ? { added: 0, failed: 0, named: 0, unmatched: 0, confirmed: 0, stray: 0 }
-      : await reconcileRefunds(stx, locked, command.refunds, refundedMinor, {
-          holdId: hold.id,
-          refundedMinor: hold.refundedMinor,
-        })
+      ? NO_REFUNDS
+      : await reconcileRefunds(
+          stx,
+          locked,
+          command.refunds,
+          refundedMinor,
+          { holdId: hold.id, refundedMinor: hold.refundedMinor },
+          command.check,
+        )
   if (
     hold.refundedMinor === refundedMinor &&
     refunds.added + refunds.failed + refunds.named + refunds.confirmed + refunds.stray === 0
@@ -219,7 +248,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
       },
     })
   }
-  if (refunds.stray > 0) await tripStrayRefund(stx, payment.id)
+  if (refunds.stray > 0) await tripStrayRefund(stx, payment, refunds.strayRows)
   await stx.tx
     .update(paymentHolds)
     .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })

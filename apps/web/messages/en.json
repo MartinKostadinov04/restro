@@ -2222,7 +2222,7 @@
     "push_unsupported": "This browser can't show alerts. Open Tonight in an up-to-date Chrome or Safari.",
     "push_install": "To get alerts on this device, add Restro to the Home Screen first: tap Share, then Add to Home Screen, and open it from there.",
     "errors": {
-      "refund_route_off": "Refunds from Restro are switched off at this venue. Use the provider's dashboard.",
+      "refund_route_off": "Refunds from Restro are switched off at this venue until Restro's team checks and switches them back on. Meanwhile, refund in the provider's dashboard.",
       "refund_already": "This line was refunded already.",
       "refund_not_tonight": "Only tonight's payments can be refunded here. Use the provider's dashboard.",
       "payment_not_captured": "This payment was not charged.",
@@ -2243,6 +2243,7 @@
       "call_lapsed": "That call has already lapsed.",
       "pause_missing": "That pause is already over.",
       "restro_pause": "Restro lifts this pause by itself. You don't need to do anything.",
+      "restro_only": "Only Restro's team switches refunds from Restro back on, after checking.",
       "bar_missing": "That bar is gone. The page will refresh.",
       "alert_missing": "That alert is already closed.",
       "no_receipt_to_bring": "There's no receipt to bring for this payment. The page will refresh.",

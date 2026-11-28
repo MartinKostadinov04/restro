@@ -70,9 +70,11 @@ export const PAYMENT_STUCK_KIND = 'payment_stuck'
 export const PAYMENT_ACCOUNT_LOST_KIND = 'payment_account_lost'
 
 /**
- * The venue made a refund in its provider's dashboard (#222; decision log 5.3, 5.8): the group is
- * told once, with the table and no amount. The storno itself is a to-do read from the refund rows,
- * not this alert; it closes when that to-do is answered or the refund did not go through.
+ * A refund the provider shows (#222; decision log 5.3, 5.8): the group is told once, with the table
+ * and no amount. The storno itself is a to-do read from the refund rows, not this alert; it closes
+ * when that to-do is answered or the refund did not go through. A refund with no row of ours (made
+ * in the provider's dashboard or anywhere outside Restro, `outsideRestro`) is also pushed to the
+ * owners, with its amount and time, at any hour (#503); Restro's own refunds are not.
  */
 export const PAYMENT_REFUNDED_KIND = 'payment_refunded'
 /**
@@ -83,8 +85,8 @@ export const PAYMENT_REFUNDED_KIND = 'payment_refunded'
 export const PAYMENT_REFUND_ALARM_KIND = 'payment_refund_alarm'
 /**
  * Restro's own refunds were stopped at a venue (148): a refund carrying Restro's stamp had no row of
- * ours (a leaked key or a bug, never a busy night). It closes itself when an owner switches the route
- * back on.
+ * ours (a leaked key or a bug, never a busy night). It closes itself when Restro's team switches the
+ * route back on after checking (#503); owners cannot.
  */
 export const PAYMENT_REFUND_ROUTE_OFF_KIND = 'payment_refund_route_off'
 /**
@@ -287,14 +289,23 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // managers (who hold `money.follow_up`) are pushed at once and the owners are reminded after an
   // hour; the venue's group and the Restro team are told once. Its words carry no amounts.
   // A refund and a dispute are paperwork with a deadline in days, never minutes (decision log
-  // 5.3, 5.11): the venue's group is told once, with no push and no reminder. The alert closes
-  // when the storno is answered or the dispute closes; the day's close may clear one nobody
-  // closed, since the to-do itself is read from the payment records (#162).
-  [PAYMENT_REFUNDED_KIND]: { ...NOBODY, venueTelegram: venueGroup },
-  // The alarm and the stray-refund stop over Restro's own refunds (148). The stop closes when an owner
-  // switches the route on. Not a money alert of D122 §7 (those seven are about one card payment): a refund is only ever
-  // sent during service, so these are told as a pause of paying is, to the ticked accounts (owners and
-  // managers hold `money.follow_up`) and the team once, with a reminder to the owners after an hour.
+  // 5.3, 5.11): the venue's group is told once, with no reminder. The alert closes when the storno
+  // is answered or the dispute closes; the day's close may clear one nobody closed, since the to-do
+  // itself is read from the payment records (#162). A refund outside Restro is also pushed once to
+  // the owners, with its amount, at any hour (#503): a refund nobody at the venue made must not wait
+  // for the next opening. Which alert pushes is the alert's own (`quietReceivers`).
+  [PAYMENT_REFUNDED_KIND]: {
+    ...NOBODY,
+    outsideServiceHours: true,
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null, ownersOnly: true },
+    venueTelegram: venueGroup,
+  },
+  // The alarm and the stray-refund stop over Restro's own refunds (148). Not money alerts of D122 §7
+  // (those seven are about one card payment): they are told as a pause of paying is, to the ticked
+  // accounts (owners and managers hold `money.follow_up`) and the team once, with a reminder to the
+  // owners after an hour. The stop closes when Restro's team switches the route on, and is told at
+  // any hour (#503): the nightly read may find the stray refund after closing, and the stop is then
+  // the owners' only push about it (the refund's own alert stays quiet, `quietReceivers`).
   [PAYMENT_REFUND_ALARM_KIND]: {
     ...NOBODY,
     push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
@@ -303,6 +314,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [PAYMENT_REFUND_ROUTE_OFF_KIND]: {
     ...NOBODY,
     closesItself: true,
+    outsideServiceHours: true,
     push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
@@ -316,6 +328,21 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
+}
+
+/**
+ * The receivers one alert is kept from although its kind's rule names them (#503): a refund's push
+ * goes to the owners only for a refund outside Restro (`outsideRestro`), and not when another alert
+ * already told them of it (`ownersToldBy`: the stray refund's stop, so the owners get one alert, not
+ * two). Restro's own refunds stay silent there, as before. Every other alert keeps its kind's rule.
+ */
+export function quietReceivers(
+  kind: string,
+  details: Readonly<Record<string, unknown>>,
+): readonly ('push' | 'venueTelegram' | 'team')[] {
+  if (kind !== PAYMENT_REFUNDED_KIND) return []
+  const pushed = details.outsideRestro === true && details.ownersToldBy === undefined
+  return pushed ? [] : ['push']
 }
 
 /** The rule of a kind; one this ticket does not know follows its audience (venue, or Restro's team). */

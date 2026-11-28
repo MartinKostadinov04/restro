@@ -28,7 +28,8 @@
 // cut-off (Martin: "I am not interested into imposing limits"). The nightly alarm
 // (`refund-tripwire.ts`) only tells owners to look and blocks nothing. The one thing that stops the
 // route is a refund made with Restro's key that has no row of ours (`tripStrayRefund`): a leaked key
-// or a bug, not a person.
+// or a bug, not a person. Only Restro's team switches it back on, after checking (#503, Martin
+// 11-28): the key's IP lock is set but never relied on, so an owner's tap is no proof it is safe.
 //
 // Locks: the payment's route locks (`lockRoute`: the table's order, the refund alert, the payment), then
 // the payment's refund rows. The venue's account row is taken last, `FOR UPDATE`, when a stray refund
@@ -71,7 +72,10 @@ import { accepted, refused } from './results'
 /** The Tonight permission of "Not served": whoever may answer a sent order and the alerts. */
 export const REFUND_LINE_PERMISSION = 'alerts.answer' as const
 
-/** The owners' permission, which also switches the route back on (D125 2.2). */
+/**
+ * The permission the route's switch is checked against: Restro's admin team holds it
+ * (`OPERATOR_PERMISSIONS`), and the command refuses every actor but an operator besides (#503).
+ */
 const ROUTE_PERMISSION = 'settings.connect_payments' as const
 
 /** The alerts of the nightly alarm and of a stray refund are for owners and managers. */
@@ -258,13 +262,66 @@ async function checkNight(stx: ServiceTx, subjectId: string): Promise<void> {
 
 /**
  * A refund that carries Restro's stamp and has no row of ours (`reconcileRefunds`): somebody used
- * Restro's refund key without Restro's code. The route goes off and the owners are told, at once.
+ * Restro's refund key without Restro's code. The route goes off and the owners are told, at once,
+ * by one alert (#503): the stop names the first such refund's amount and time, and that refund's
+ * own alert (`payment_refunded`) keeps only its storno message for the venue's group. The night's
+ * alarm is not raised for it: it counts Restro's own refunds. A stray refund found while the route
+ * is already off pushes as any refund outside Restro does. The payment's table may be none.
  */
-export async function tripStrayRefund(stx: ServiceTx, paymentId: string): Promise<void> {
-  if (await switchOff(stx, 'stray')) {
-    await raiseAlert(stx, PAYMENT_REFUND_ROUTE_OFF_KIND, paymentId, { reason: 'stray' })
-  }
-  if (!(await alarmRaised(stx))) await raiseAlert(stx, PAYMENT_REFUND_ALARM_KIND, paymentId, {})
+export async function tripStrayRefund(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  strays: readonly { readonly refundId: string; readonly amountMinor: number }[],
+): Promise<void> {
+  if (!(await switchOff(stx, 'stray'))) return
+  const [first] = strays
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: PAYMENT_REFUND_ROUTE_OFF_KIND,
+    audience: 'venue',
+    subjectId: payment.id,
+    permission: ALERT_PERMISSION,
+    details: {
+      reason: 'stray',
+      providerKind: payment.providerKind,
+      ...(first === undefined
+        ? {}
+        : {
+            refundId: first.refundId,
+            amountMinor: first.amountMinor,
+            currency: payment.currency,
+            seenAt: (await stx.dbNow()).toISOString(),
+          }),
+    },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    reason: PAYMENT_REFUND_ROUTE_OFF_KIND,
+    details: { alertId: id },
+  })
+  if (first === undefined) return
+  // The refund's own alert was raised a moment ago, under the payment's route lock.
+  await stx.tx
+    .update(alerts)
+    .set({
+      details: sql`${alerts.details} || ${JSON.stringify({ ownersToldBy: id })}::jsonb`,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        eq(alerts.kind, PAYMENT_REFUNDED_KIND),
+        eq(alerts.subjectId, payment.id),
+        sql`${alerts.details} ->> 'refundId' = ${first.refundId}`,
+      ),
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -627,10 +684,12 @@ export function paymentRefundSent() {
 }
 
 /**
- * `payment_account.refund_route_on` (an owner): switches Restro's own refunds back on after a
- * stray refund (one made with Restro's key that has no row of ours) stopped them, and closes the
- * alert about it. Nothing else ever stops the route: the nightly alarm blocks nothing. The venue's
- * own provider dashboard never stopped working.
+ * `payment_account.refund_route_on` (Restro's admin team only, #503): switches Restro's own refunds
+ * back on after a stray refund (one made with Restro's key that has no row of ours) stopped them,
+ * once the team has checked, and closes the alert about it. Any actor that is not an operator is
+ * refused `restro_only`, an owner included, as a Restro pause is (`ordering.lift`). Nothing else ever
+ * stops the route: the nightly alarm blocks nothing. The venue's own provider dashboard never
+ * stopped working.
  */
 export function paymentRefundRouteOn() {
   return defineCommand({
@@ -639,6 +698,7 @@ export function paymentRefundRouteOn() {
     permission: ROUTE_PERMISSION,
     idempotency: 'by_nature',
     async handle(stx) {
+      if (stx.actor.kind !== 'operator') return refused(null, 'restro_only')
       const switched = await stx.tx
         .update(paymentAccounts)
         .set({
