@@ -27,9 +27,8 @@ one left off, at its section 6.
 
 | | Why |
 | --- | --- |
-| `or/foundation` merged into `main` | staging deploys from the `staging` branch, which is fast-forwarded from `main`, and the paying code and its 18 migrations are not there yet |
+| The paying code on `staging` | staging deploys from the `staging` branch (D179); the ordering and paying work reached it with #554 |
 | PR #199 merged | it is the migration runner, and it only runs from the `staging` branch |
-| Your acceptance walk done | so what reaches the deploy path is code you have seen working |
 
 Section 5 (Railway) does not wait for any of those and can be done first.
 
@@ -38,17 +37,16 @@ comes from the branch called `staging`, never from `main` directly. The reposito
 environment allows no other branch, so a run started from anywhere else is refused before it can
 touch the database, and the approval bar below is a second lock, not the only one.
 
-`staging` is kept level with `main` (Martin 11-26). Every time a pull request lands on `main`,
-the lead fast-forwards `staging` onto it (`git push origin origin/main:staging`), so the branch
-staging deploys from is never behind what has been reviewed and merged. Nothing is ever committed
-to `staging` itself: it only ever points at a commit that is already on `main`, and it is only
-ever moved forward.
+`staging` is where every reviewed change lands first (D179, Martin 11-28). A ticket's pull
+request goes into `staging` once it is reviewed and its CI is green, and the lead merges it.
+`main` is production: it moves only when you merge the promotion pull request from `staging`
+into `main`, after your walk on staging. Nothing is committed to `main` any other way, so `main`
+never holds a change that `staging` lacks.
 
-Moving the branch deploys nothing. It moves a pointer, and both things that read it still wait
-for you: the migration runner below needs your approval, and Coolify is wired to the public
-repository with no webhook, so it builds only when you press deploy (`staging-coolify.md` §4.1).
-If you ever want staging held back on an older commit while `main` moves on, say so and it is
-left where it is — that is a change to this routine, not something that happens on its own.
+Merging into `staging` deploys nothing. Both things that read the branch still wait for you: the
+migration runner below needs your approval, and Coolify is wired to the public repository with no
+webhook, so it builds only when you press deploy (`staging-coolify.md` §4.1). If you want staging
+held on an older commit, don't press deploy: what runs is what you last deployed.
 
 ## 2. The five GitHub environment secrets (about 20 minutes)
 
