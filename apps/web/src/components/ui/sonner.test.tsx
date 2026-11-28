@@ -65,6 +65,8 @@ describe('the toaster', () => {
     // Sonner's own button is 24 px tall; these win over its stylesheet on a phone.
     expect(undo.className).toContain('phone:h-11!')
     expect(undo.className).toContain('phone:min-w-11!')
+    // The shared focus ring (button.tsx), not Sonner's own shadow.
+    expect(undo.className).toContain('focus-visible:ring-ring!')
   })
 
   it('a click elsewhere outside the sheet still closes it', async () => {
