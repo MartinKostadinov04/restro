@@ -63,6 +63,9 @@ services:
       # up to three https origins separated by commas. Blank means none. A bad value stops the web
       # app at start-up.
       BOOKING_FRAME_ANCESTORS: ${BOOKING_FRAME_ANCESTORS:-}
+      # The key of a guest's own booking link (#579): the same value as the worker's. 32 to 256
+      # characters without spaces; blank means booking requests are taken but carry no link.
+      GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
     volumes:
       - restro-data:/data
     depends_on:
@@ -120,6 +123,12 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RECEIPT_FROM_ADDRESS: ${RECEIPT_FROM_ADDRESS:-}
+      # A reservation's guest emails (#576): blank means no guest is emailed. Needs RESEND_API_KEY.
+      GUEST_EMAIL_FROM_ADDRESS: ${GUEST_EMAIL_FROM_ADDRESS:-}
+      # The guest's own booking link in those emails (#579): the web app's GUEST_LINK_KEY, and the
+      # guest pages' address. The worker refuses GUEST_LINK_KEY without PUBLIC_BASE_URL.
+      GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
     volumes:
       - restro-data:/data
     healthcheck:
