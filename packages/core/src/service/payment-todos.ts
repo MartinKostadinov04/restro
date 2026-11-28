@@ -150,8 +150,8 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
   const times = await receiptTimes(tx, venueId, [...new Set(rows.map((row) => row.paymentId))])
-  // Joined on their table: a prepayment's refund (#582) is the venue's own, outside Restro (D136),
-  // with no receipt of the POS to storno, so it is no to-do here.
+  // Joined on their table: a prepayment's refund (#582) is made at the venue's provider, outside
+  // Restro (D136). Nothing records it yet (#584 does), so there is none to list here.
   return rows.map(foundByTable).map(({ settledAt, capturedMinor, ...row }) => ({
     ...row,
     chargeMinor: row.amountMinor,
@@ -244,8 +244,8 @@ export async function disputesToDo(tx: ReadTx, venueId: string): Promise<readonl
     .where(and(eq(payments.venueId, venueId), eq(payments.dispute, 'open')))
     .orderBy(asc(payments.disputeDueAt), desc(payments.disputeOpenedAt), asc(payments.id))
     .limit(MAX_TODOS)
-  // Joined on their table: a prepayment's dispute (#582) is the venue's own at its provider and is
-  // not listed here (the dispute alert still names it).
+  // Joined on their table: a prepayment's dispute (#582) is the venue's own at its provider.
+  // Nothing records it yet: `payment.observe` locks a table's payment only.
   return rows
     .map(foundByTable)
     .map((row) => ({ ...row, paymentNumber: paymentNumberOf(row.paymentId) }))
