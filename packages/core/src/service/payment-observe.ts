@@ -8,12 +8,19 @@
 // (`refunds: null`, a dispute's notice) leaves the refunds as they are.
 // The payment must be the one the provider names, captured on Restro's side for the amount the
 // provider says; anything else is refused and changes nothing.
+//
+// A group payment has no provider payment of its own: each guest's card is one (`payment_holds`).
+// A reading of one card (#546) is matched to that card, its refunds to that card's rows, and its
+// refunded total kept on the card; the payment's total is the sum over its cards. A hold has no
+// dispute columns yet, so a reading that shows a dispute on one card is refused as before and the
+// worker's warning stays.
 
-import { alerts, PAYMENT_DISPUTE_STATES, payments } from '@restro/db'
-import { eq, sql } from 'drizzle-orm'
+import { alerts, PAYMENT_DISPUTE_STATES, paymentHolds, payments } from '@restro/db'
+import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
+import { addMinor } from '../money'
 import { PAYMENT_DISPUTED_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
@@ -80,6 +87,7 @@ export function paymentObserve() {
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
+      if (payment.sharedMinor !== null) return observeCard(stx, locked, command)
       if (
         payment.providerKind !== command.providerKind ||
         payment.providerPaymentRef !== command.providerPaymentRef
@@ -148,6 +156,93 @@ export function paymentObserve() {
           storedMinor: payment.refundedMinor,
         },
       })
+    },
+  })
+}
+
+/** What `observeCard` reads of `payment.observe`'s reading. */
+interface ObserveCommand {
+  readonly providerKind: string
+  readonly providerPaymentRef: string
+  readonly capturedMinor: number
+  readonly refunds: Parameters<typeof reconcileRefunds>[2] | null
+  readonly dispute: string | null
+}
+
+/**
+ * The provider's reading of one card of a group payment (#546): the card must be one of this
+ * payment's, captured for the amount the provider says. Its refunds are matched to its own rows
+ * (Restro's refund of a line to that card, or the venue's own in its dashboard), its total kept on
+ * the card, and the payment's total is the sum over its cards. A dispute on one card is refused:
+ * a hold has nowhere to keep one yet.
+ */
+async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveCommand) {
+  const { payment } = locked
+  // The holds are written only under the payment's lock, which `lockRoute` holds.
+  const holds = await stx.tx
+    .select()
+    .from(paymentHolds)
+    .where(eq(paymentHolds.paymentId, payment.id))
+  const hold = holds.find(
+    (row) =>
+      row.providerKind === command.providerKind &&
+      row.providerPaymentRef === command.providerPaymentRef,
+  )
+  if (hold === undefined || payment.providerKind !== command.providerKind) {
+    return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+  }
+  if (command.dispute !== null) {
+    return refused(null, 'payment_mismatch', { reason: 'card_dispute' })
+  }
+  if (hold.capturedMinor === null) return refused(null, 'payment_not_captured')
+  const refundedMinor =
+    command.refunds === null ? hold.refundedMinor : refundTotalMinor(command.refunds)
+  if (hold.capturedMinor !== command.capturedMinor || refundedMinor > hold.capturedMinor) {
+    return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+  }
+  const refunds =
+    command.refunds === null
+      ? { added: 0, failed: 0, named: 0, unmatched: 0, confirmed: 0, stray: 0 }
+      : await reconcileRefunds(stx, locked, command.refunds, refundedMinor, {
+          holdId: hold.id,
+          refundedMinor: hold.refundedMinor,
+        })
+  if (
+    hold.refundedMinor === refundedMinor &&
+    refunds.added + refunds.failed + refunds.named + refunds.confirmed + refunds.stray === 0
+  ) {
+    return accepted(null, {
+      details: {
+        changed: false,
+        refundsUnmatched: refunds.unmatched,
+        storedMinor: hold.refundedMinor,
+      },
+    })
+  }
+  if (refunds.stray > 0) await tripStrayRefund(stx, payment.id)
+  await stx.tx
+    .update(paymentHolds)
+    .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
+    .where(and(eq(paymentHolds.id, hold.id), eq(paymentHolds.paymentId, payment.id)))
+  const paymentRefundedMinor = holds.reduce(
+    (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
+    0,
+  )
+  await stx.tx
+    .update(payments)
+    .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(payments.id, payment.id))
+  return accepted(null, {
+    details: {
+      changed: true,
+      refundedMinor,
+      dispute: null,
+      refundsAdded: refunds.added,
+      refundsFailed: refunds.failed,
+      refundsUnmatched: refunds.unmatched,
+      refundsConfirmed: refunds.confirmed,
+      refundsStray: refunds.stray,
+      storedMinor: hold.refundedMinor,
     },
   })
 }

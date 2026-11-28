@@ -78,6 +78,7 @@ import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
 import { groupPaysAcross } from './group-pay'
 import type { LeaseScope } from './leases'
+import { lineRefundStanding } from './line-refund-state'
 import { activePausesOfTable, pausesOfVenue } from './pause-scope'
 import {
   menusWithPayFirstItem,
@@ -553,10 +554,14 @@ async function sittingBills(
       ? []
       : await tx
           .select({
+            refundId: paymentRefunds.id,
             paymentId: paymentRefunds.paymentId,
             position: paymentRefunds.linePosition,
+            holdId: paymentRefunds.holdId,
+            amountMinor: paymentRefunds.amountMinor,
             failedAt: paymentRefunds.failedAt,
             confirmedAt: paymentRefunds.confirmedAt,
+            actor: paymentRefunds.actor,
           })
           .from(paymentRefunds)
           .where(
@@ -566,12 +571,11 @@ async function sittingBills(
             ),
           )
           .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
-  const refundOf = (paymentId: string, position: number): LineRefundState | null => {
-    const rows = refundRows.filter((r) => r.paymentId === paymentId && r.position === position)
-    const live = rows.findLast((r) => r.failedAt === null)
-    if (live !== undefined) return live.confirmedAt === null ? 'sending' : 'refunded'
-    return rows.length === 0 ? null : 'failed'
-  }
+  // A group payment's line has one row per card (#546): "refunded" once every card is confirmed.
+  const refundOf = (paymentId: string, position: number): LineRefundState | null =>
+    lineRefundStanding(
+      refundRows.filter((r) => r.paymentId === paymentId && r.position === position),
+    )?.state ?? null
   const read = new Map<string, SittingBill>()
   for (const table of input.tables) {
     const reading = readings.get(table.tableId)

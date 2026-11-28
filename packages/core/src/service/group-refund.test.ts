@@ -1,0 +1,424 @@
+// "Not served" on a line of a group payment (#546, D160 §3, 2.15), on a real Postgres as the
+// restro_app role: four friends paid 40, 30, 15 and 15 of a €100 bill and a €12 cocktail cannot be
+// made, so the four cards get back 4.80, 3.60, 1.80 and 1.80, one refund row per card with its own
+// id (its idempotency key) and the staff's actor; a second tap pays no card twice, and the database
+// refuses a second live row for a card; each card is "refunded" only from the provider's list of
+// that card, the line only once every card is (D72); a card whose refund did not go through is
+// tried again with a new row, and the line reads "being sent" meanwhile; the night's alarm counts the
+// line once. The table is in no linked group: a group payment needs none. Skipped without a database.
+import { createHash, randomUUID } from 'node:crypto'
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { hasDatabase } from '../apply/test-database'
+import { newId } from '../ids'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import type { ServiceActor, ServiceContext } from './context'
+import { applyService, readPaymentDetail, type ServiceCommand } from './index'
+import { REFUND_CARD_TRIES } from './payment-refunds'
+
+describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_app role)', () => {
+  let world: ServiceWorld
+  let waiterId: string
+  let readerId: string
+
+  beforeAll(async () => {
+    world = await openServiceWorld('group-refund')
+    waiterId = await world.addUser('member')
+    await world.addStaff(['alerts.answer'], waiterId)
+    readerId = await world.addUser('member')
+    await world.addStaff(['log.view'], readerId)
+    await world.owner.query(
+      `insert into restro.payment_accounts
+         (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
+       values ($1, $2, 'sim-pay', $3, 'connected', now(), 'restro', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId, `simacct_${randomUUID().replaceAll('-', '')}`],
+    )
+  })
+  afterAll(async () => {
+    await world?.close()
+  })
+
+  const user = (userId: string): ServiceActor => ({ kind: 'user', userId, sessionId: 'session-1' })
+  const context = (actor: ServiceActor, origin: ServiceContext['origin'] = 'staff') =>
+    ({
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      origin,
+      actor,
+      jobId: `group-refund-${randomUUID()}`,
+      via: origin === 'staff' ? 'tonight' : 'worker',
+    }) as ServiceContext
+  const run = async (command: unknown, ctx: ServiceContext) =>
+    (await applyService(world.app, command as ServiceCommand, ctx)).result
+  const worker = () => context({ kind: 'system' }, 'worker')
+  const tap = (paymentId: string, position = 1) =>
+    run({ type: 'payment.refund_line', paymentId, position }, context(user(waiterId)))
+
+  interface Card {
+    readonly id: string
+    readonly ref: string
+    readonly capturedMinor: number
+  }
+
+  /**
+   * A captured group payment of €100 at table `table`: one card per part (with a tip on each if
+   * given), line 1 a €12 cocktail, line 2 the rest of the bill.
+   */
+  async function sharedBill(
+    parts: readonly number[],
+    options: { table?: number; tip?: number; refunded?: readonly number[] } = {},
+  ): Promise<{ id: string; cards: Card[] }> {
+    const table = world.tables[options.table ?? 0] as string
+    const open = await world.owner.query<{ id: string; day: string }>(
+      'select id, service_date::text as day from restro.sittings where table_id = $1 and ended_at is null',
+      [table],
+    )
+    const sitting =
+      open.rows[0] ??
+      (
+        await world.owner.query<{ id: string; day: string }>(
+          'select id, service_date::text as day from restro.sittings where id = $1',
+          [await world.openSitting(table)],
+        )
+      ).rows[0]
+    if (sitting === undefined) throw new Error('no sitting')
+    const shared = parts.reduce((sum, part) => sum + part, 0)
+    const tip = options.tip ?? 0
+    const total = shared + tip * parts.length
+    const id = newId('py')
+    await world.owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
+          amount_minor, tip_minor, captured_minor, refunded_minor, currency, provider_kind,
+          shared_minor, receipt_number, fiscal_memory_number, settled_at, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6::date, 'on_bill', 'captured', $7, $8, $9, $8, 0, 'EUR', 'sim-pay',
+               $10, 'R-000546', 'FM-12345', now(), 'restro', 'system', 'test-seed')`,
+      [
+        id,
+        world.tenantId,
+        world.venueId,
+        table,
+        sitting.id,
+        sitting.day,
+        createHash('sha256').update(id).digest('hex'),
+        total,
+        tip * parts.length,
+        shared,
+      ],
+    )
+    const cards: Card[] = []
+    for (const [index, part] of parts.entries()) {
+      const hold = newId('ph')
+      const ref = `simpay_${randomUUID().replaceAll('-', '')}`
+      const refunded = options.refunded?.[index] ?? 0
+      await world.owner.query(
+        `insert into restro.payment_holds
+           (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
+            captured_minor, refunded_minor, currency, provider_kind, provider_payment_ref, settled_at,
+            created_at, source, actor, job_id)
+         values ($1, $2, $3, $4, 'captured', $5, $6, $7, $6, $8, 'EUR', 'sim-pay', $9, now(),
+                 now() + make_interval(secs => $10), 'restro', 'system', 'test-seed')`,
+        [
+          hold,
+          world.tenantId,
+          world.venueId,
+          id,
+          createHash('sha256').update(hold).digest('hex'),
+          part + tip,
+          tip,
+          refunded,
+          ref,
+          index,
+        ],
+      )
+      cards.push({ id: hold, ref, capturedMinor: part + tip })
+    }
+    const lines = [
+      { closedMinor: 1_200, name: 'Mojito' },
+      { closedMinor: shared - 1_200, name: 'The rest' },
+    ]
+    for (const [index, line] of lines.entries()) {
+      await world.owner.query(
+        `insert into restro.payment_lines
+           (tenant_id, venue_id, payment_id, table_id, position, quantity, pos_amount_minor,
+            display_name, closed_minor, closed_quantity, open, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, '1', $6, $7, $6, '1', false, 'restro', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, id, table, index + 1, line.closedMinor, line.name],
+      )
+    }
+    return { id, cards }
+  }
+
+  const rowsOf = async (paymentId: string) =>
+    (
+      await world.owner.query<{
+        id: string
+        hold_id: string | null
+        line_position: number | null
+        amount_minor: string
+        failed_at: Date | null
+        confirmed_at: Date | null
+        actor: string
+        source: string
+      }>(
+        // In the cards' order, then oldest first: one tap writes every card's row at one moment.
+        `select r.id, r.hold_id, r.line_position, r.amount_minor, r.failed_at, r.confirmed_at,
+                r.actor, r.source
+           from restro.payment_refunds r
+           left join restro.payment_holds h on h.id = r.hold_id
+          where r.payment_id = $1
+          order by h.created_at, r.seen_at, r.created_at`,
+        [paymentId],
+      )
+    ).rows
+  const refundedOf = async (paymentId: string) => {
+    const holds = await world.owner.query<{ id: string; refunded_minor: string }>(
+      'select id, refunded_minor from restro.payment_holds where payment_id = $1',
+      [paymentId],
+    )
+    const payment = await world.owner.query<{ refunded_minor: string }>(
+      'select refunded_minor from restro.payments where id = $1',
+      [paymentId],
+    )
+    return {
+      cards: new Map(holds.rows.map((row) => [row.id, Number(row.refunded_minor)])),
+      payment: Number(payment.rows[0]?.refunded_minor ?? -1),
+    }
+  }
+  const lineState = async (paymentId: string) => {
+    const read = await readPaymentDetail(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: user(readerId),
+      paymentId,
+    })
+    if (!read.ok) throw new Error(read.code)
+    return read.detail?.lines.find((line) => line.position === 1)?.refund ?? null
+  }
+  /** The provider's reading of one card: its refunds as listed. */
+  const observe = (
+    paymentId: string,
+    card: Card,
+    refunds: readonly { ref: string; amountMinor: number; failed?: boolean; rf?: string }[],
+  ) =>
+    run(
+      {
+        type: 'payment.observe',
+        paymentId,
+        providerKind: 'sim-pay',
+        providerPaymentRef: card.ref,
+        capturedMinor: card.capturedMinor,
+        refunds: refunds.map((refund) => ({
+          ref: refund.ref,
+          amountMinor: refund.amountMinor,
+          failed: refund.failed ?? false,
+          ...(refund.rf === undefined ? {} : { restroRefundId: refund.rf }),
+        })),
+        dispute: null,
+        disputeDueAt: null,
+      },
+      worker(),
+    )
+
+  it('counts the line once in the night’s alarm, however many cards it went to', async () => {
+    // Alone on the night, €12 of €100 is far past 1 %: four rows would be "three refunds or more".
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500], { table: 2 })
+    expect(await tap(bill.id)).toMatchObject({ status: 'accepted', details: { cards: 4 } })
+    const alarms = await world.owner.query(
+      "select id from restro.alerts where venue_id = $1 and kind = 'payment_refund_alarm'",
+      [world.venueId],
+    )
+    expect(alarms.rows).toHaveLength(0)
+  })
+
+  it('refunds 4.80, 3.60, 1.80 and 1.80 to the four cards, a row each with the staff’s actor', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    const result = await tap(bill.id)
+    expect(result).toMatchObject({
+      status: 'accepted',
+      details: { amountMinor: 1_200, paymentId: bill.id, cards: 4 },
+    })
+    const rows = await rowsOf(bill.id)
+    expect(rows.map((row) => [row.hold_id, Number(row.amount_minor)])).toEqual([
+      [bill.cards[0]?.id, 480],
+      [bill.cards[1]?.id, 360],
+      [bill.cards[2]?.id, 180],
+      [bill.cards[3]?.id, 180],
+    ])
+    for (const row of rows) {
+      expect(row).toMatchObject({ line_position: 1, actor: `user:${waiterId}`, source: 'staff' })
+    }
+    // Each its own id: each its own idempotency key.
+    expect(new Set(rows.map((row) => row.id)).size).toBe(4)
+    // Every card's refund is in the Log with the staff member who confirmed it.
+    const log = await world.owner.query<{ actor: string; details: Record<string, unknown> }>(
+      "select actor, details from restro.log_entries where payment_id = $1 and kind = 'payment.refund_requested' order by seq",
+      [bill.id],
+    )
+    expect(log.rows.map((entry) => entry.details.holdId)).toEqual(bill.cards.map((card) => card.id))
+    expect(log.rows.every((entry) => entry.actor === `user:${waiterId}`)).toBe(true)
+    // The venue's group is told once, for the line.
+    const told = await world.owner.query(
+      "select id from restro.alerts where kind = 'payment_refunded' and subject_id = $1",
+      [bill.id],
+    )
+    expect(told.rows).toHaveLength(1)
+    expect(await lineState(bill.id)).toMatchObject({ state: 'sending', amountMinor: 1_200 })
+  })
+
+  it('pays no card twice: a second tap is refused, and the database refuses a second row', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    expect(await tap(bill.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
+    expect(await rowsOf(bill.id)).toHaveLength(4)
+    const card = bill.cards[0] as Card
+    await expect(
+      world.owner.query(
+        `insert into restro.payment_refunds
+           (id, tenant_id, venue_id, payment_id, origin, line_position, hold_id, amount_minor,
+            service_date, source, actor, job_id)
+         values ($1, $2, $3, $4, 'line', 1, $5, 480, current_date, 'staff', 'system', 'test-seed')`,
+        [newId('rf'), world.tenantId, world.venueId, bill.id, card.id],
+      ),
+    ).rejects.toThrow(/payment_refunds_line_hold_unique/)
+    // Nor can a row name a card of another payment.
+    const other = await sharedBill([5_000, 5_000])
+    await expect(
+      world.owner.query(
+        `insert into restro.payment_refunds
+           (id, tenant_id, venue_id, payment_id, origin, line_position, hold_id, amount_minor,
+            service_date, source, actor, job_id)
+         values ($1, $2, $3, $4, 'line', 2, $5, 480, current_date, 'staff', 'system', 'test-seed')`,
+        [newId('rf'), world.tenantId, world.venueId, other.id, card.id],
+      ),
+    ).rejects.toThrow(/payment_refunds_hold_fk/)
+  })
+
+  it('reads "refunded" only once the provider lists every card’s refund (D72)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const rows = await rowsOf(bill.id)
+    for (const [index, row] of rows.entries()) {
+      const sent = await run(
+        {
+          type: 'payment.refund_sent',
+          refundId: row.id,
+          outcome: 'sent',
+          providerRefundRef: `re_card_${index}`,
+        },
+        worker(),
+      )
+      expect(sent).toMatchObject({ status: 'accepted', details: { changed: true } })
+    }
+    for (const [index, card] of bill.cards.entries()) {
+      expect((await lineState(bill.id))?.state).toBe('sending')
+      const row = rows[index]
+      const read = await observe(bill.id, card, [
+        { ref: `re_card_${index}`, amountMinor: Number(row?.amount_minor), rf: row?.id },
+      ])
+      expect(read).toMatchObject({
+        status: 'accepted',
+        details: { refundsConfirmed: 1, refundsStray: 0 },
+      })
+    }
+    expect(await lineState(bill.id)).toMatchObject({ state: 'refunded', amountMinor: 1_200 })
+    // What each card got back is kept on the card; the payment's is the sum.
+    const refunded = await refundedOf(bill.id)
+    expect(bill.cards.map((card) => refunded.cards.get(card.id))).toEqual([480, 360, 180, 180])
+    expect(refunded.payment).toBe(1_200)
+    // The same reading again changes nothing.
+    expect(
+      await observe(bill.id, bill.cards[0] as Card, [
+        { ref: 're_card_0', amountMinor: 480, rf: rows[0]?.id },
+      ]),
+    ).toMatchObject({ details: { changed: false } })
+  })
+
+  it('a card’s refund that did not go through is tried again, and the line reads "being sent"', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const failCard = async () => {
+      const live = (await rowsOf(bill.id)).find(
+        (row) => row.hold_id === bill.cards[1]?.id && row.failed_at === null,
+      )
+      if (live === undefined) return null
+      return run(
+        { type: 'payment.refund_sent', refundId: live.id, outcome: 'failed', code: 'declined' },
+        worker(),
+      )
+    }
+    expect(await failCard()).toMatchObject({ status: 'accepted', details: { changed: true } })
+    let card = (await rowsOf(bill.id)).filter((row) => row.hold_id === bill.cards[1]?.id)
+    // The failed row paid nothing; a new row, its own id and key, is the retry, for the same 3.60.
+    expect(card.map((row) => [Number(row.amount_minor), row.failed_at === null])).toEqual([
+      [360, false],
+      [360, true],
+    ])
+    expect(card[1]?.actor).toBe('system')
+    expect((await lineState(bill.id))?.state).toBe('sending')
+    for (let tries = 2; tries <= REFUND_CARD_TRIES; tries += 1) await failCard()
+    card = (await rowsOf(bill.id)).filter((row) => row.hold_id === bill.cards[1]?.id)
+    // Its tries ran out: no row stands for that card, and none is made again.
+    expect(card).toHaveLength(REFUND_CARD_TRIES)
+    expect(card.every((row) => row.failed_at !== null)).toBe(true)
+    // The other cards are still on their way: the line still reads "being sent", for what they get.
+    expect(await lineState(bill.id)).toMatchObject({ state: 'sending', amountMinor: 840 })
+    // The venue's group's alert stays while other cards' refunds stand.
+    const open = await world.owner.query(
+      "select id from restro.alerts where kind = 'payment_refunded' and subject_id = $1 and done_at is null",
+      [bill.id],
+    )
+    expect(open.rows).toHaveLength(1)
+  })
+
+  it('never gives a card back more than it was charged less what it already got back', async () => {
+    // The card that paid 40 already got 39.90 back in the venue's dashboard: 10 cents of room.
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500], { refunded: [3_990] })
+    await tap(bill.id)
+    const rows = await rowsOf(bill.id)
+    const amounts = rows.map((row) => Number(row.amount_minor))
+    expect(amounts[0]).toBe(10)
+    expect(amounts.reduce((sum, amount) => sum + amount, 0)).toBe(1_200)
+    // Tips are charged but not weighed: each card's share is of what it paid of the bill.
+    const tipped = await sharedBill([4_000, 3_000, 1_500, 1_500], { tip: 500 })
+    await tap(tipped.id)
+    expect((await rowsOf(tipped.id)).map((row) => Number(row.amount_minor))).toEqual([
+      480, 360, 180, 180,
+    ])
+  })
+
+  it('records the venue’s own refund of one card on that card, and refuses a dispute it cannot keep', async () => {
+    const bill = await sharedBill([5_000, 5_000])
+    const card = bill.cards[1] as Card
+    expect(await observe(bill.id, card, [{ ref: 're_dashboard', amountMinor: 700 }])).toMatchObject(
+      { status: 'accepted', details: { refundsAdded: 1 } },
+    )
+    const rows = await rowsOf(bill.id)
+    expect(rows).toMatchObject([{ hold_id: card.id, line_position: null }])
+    const refunded = await refundedOf(bill.id)
+    expect(refunded.cards.get(card.id)).toBe(700)
+    expect(refunded.payment).toBe(700)
+    // A reading of a provider payment that is none of this payment's cards changes nothing.
+    expect(
+      await observe(bill.id, { ...card, ref: 'simpay_not_ours' }, [
+        { ref: 're_x', amountMinor: 1 },
+      ]),
+    ).toMatchObject({ status: 'refused', code: 'payment_mismatch' })
+    expect(
+      await run(
+        {
+          type: 'payment.observe',
+          paymentId: bill.id,
+          providerKind: 'sim-pay',
+          providerPaymentRef: card.ref,
+          capturedMinor: card.capturedMinor,
+          refunds: null,
+          dispute: 'open',
+          disputeDueAt: null,
+        },
+        worker(),
+      ),
+    ).toMatchObject({ status: 'refused', code: 'payment_mismatch' })
+  })
+})

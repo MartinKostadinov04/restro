@@ -13,6 +13,13 @@
 //   3. The guest's bill says "refund being sent" until Restro reads the refund back from the provider
 //      (`payment.observe`, `confirmRefund`): "refunded" is never a local success (D72).
 //
+// A group payment (#546, D160 §3, 2.15) has one card per guest (`payment_holds`). Its line is refunded
+// to every card that paid, in proportion to what each paid (`splitRefundMinor`, rule 8): one refund
+// row per card, each its own idempotency key, through the same worker job and provider step. It is
+// once per line per card (the second unique index), the night's alarm counts the line once, and the
+// line reads "refunded" only once every card's refund is read back. A card whose refund did not go
+// through is tried again (`afterRefundFailed`).
+//
 // The bounds, all here and checked in one function (`refundBoundsProblem`), at the tap and again by
 // the worker before the call: only a payment Restro captured, only a line the POS closed and only at
 // most the amount it closed that line for (per unit for part of a line), once per line (the unique
@@ -32,6 +39,7 @@ import {
   authOrganization,
   type DbPool,
   paymentAccounts,
+  paymentHolds,
   paymentLines,
   paymentRefunds,
   payments,
@@ -42,15 +50,21 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
-import { addMinor, decimalToMinor, ratioOfMinor, subtractMinor } from '../money'
+import { addMinor, decimalToMinor, ratioOfMinor, splitRefundMinor, subtractMinor } from '../money'
 import {
   PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { lockRoute, refusedLock } from './pay-route'
-import { closeAlertRows, insertRefundAlert, openAlertsOf } from './payment-refunds'
+import { type Locked, lockRoute, refusedLock } from './pay-route'
+import {
+  afterRefundFailed,
+  cardOf,
+  closeAlertRows,
+  insertRefundAlert,
+  type RefundRow,
+} from './payment-refunds'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
 
@@ -195,7 +209,8 @@ async function nightTotals(stx: ServiceTx) {
   const [refunded] = await stx.tx
     .select({
       total: sql<string>`coalesce(sum(${paymentRefunds.amountMinor}), 0)`,
-      count: sql<string>`count(*)`,
+      // A refund of a line, however many cards of a group payment it went to (#546).
+      count: sql<string>`count(distinct (${paymentRefunds.paymentId}, ${paymentRefunds.linePosition}))`,
     })
     .from(paymentRefunds)
     .where(
@@ -310,6 +325,14 @@ export function paymentRefundLine() {
       }
       const amountMinor = refundAmountMinor(line.closedMinor, line.closedQuantity, command.quantity)
       if (amountMinor === null) return refused(null, 'refund_above_line')
+      if (payment.sharedMinor !== null) {
+        const paidLine = {
+          position: line.position,
+          closedMinor: line.closedMinor,
+          closedQuantity: line.closedQuantity,
+        }
+        return refundGroupLine(stx, payment, paidLine, rows, { amountMinor })
+      }
       const unsentMinor = rows
         .filter(
           (row) => row.origin === 'line' && row.failedAt === null && row.providerRefundRef === null,
@@ -355,6 +378,147 @@ export function paymentRefundLine() {
       await insertRefundAlert(stx, payment, id)
       await checkNight(stx, payment.id)
       return accepted(null, { details: { refundId: id, amountMinor, paymentId: payment.id } })
+    },
+  })
+}
+
+/** What the bounds see of one card of a group payment: the card's charge and refunds (#546). */
+function cardBounds(
+  payment: { readonly state: string; readonly serviceDate: string },
+  hold: typeof paymentHolds.$inferSelect,
+): RefundBoundsInput['payment'] {
+  return {
+    state: payment.state === 'captured' && hold.state === 'captured' ? 'captured' : hold.state,
+    providerPaymentRef: hold.providerPaymentRef,
+    capturedMinor: hold.capturedMinor,
+    refundedMinor: hold.refundedMinor,
+    serviceDate: payment.serviceDate,
+  }
+}
+
+/**
+ * What a card's own rows still owe it, not yet in what the provider lists as refunded: Restro's
+ * refunds of it that did not fail and are not read back yet.
+ */
+function pendingOnCard(rows: readonly RefundRow[], holdId: string): number {
+  return rows
+    .filter(
+      (row) =>
+        row.holdId === holdId &&
+        row.origin === 'line' &&
+        row.failedAt === null &&
+        row.confirmedAt === null,
+    )
+    .reduce((total, row) => addMinor(total, row.amountMinor), 0)
+}
+
+/**
+ * "Not served" on a line of a group payment (#546, D160 §3, 2.15): the line's amount is split across
+ * the cards that paid, in proportion to what each paid of the bill (its part, without its tip),
+ * none above what it was charged less what it already got back (`splitRefundMinor`). One row per
+ * card with a share, each with its own id as its idempotency key and the staff's actor and job, one
+ * Log entry each; one alert for the venue's group and one count in the night's alarm, for the line.
+ */
+async function refundGroupLine(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  line: {
+    readonly position: number
+    readonly closedMinor: number
+    readonly closedQuantity: string
+  },
+  rows: readonly RefundRow[],
+  refund: { readonly amountMinor: number },
+) {
+  // The holds are written only under the payment's lock, which `lockRoute` holds (group-payment.ts).
+  const holds = await stx.tx
+    .select()
+    .from(paymentHolds)
+    .where(eq(paymentHolds.paymentId, payment.id))
+    .orderBy(asc(paymentHolds.createdAt), asc(paymentHolds.id))
+  const cards = holds.filter(
+    (hold) =>
+      hold.state === 'captured' &&
+      hold.providerPaymentRef !== null &&
+      hold.capturedMinor !== null &&
+      hold.capturedMinor > 0,
+  )
+  if (payment.state !== 'captured' || cards.length === 0) {
+    return refused(null, 'payment_not_captured')
+  }
+  if (payment.serviceDate !== stx.serviceDate) return refused(null, 'refund_not_tonight')
+  const split = splitRefundMinor(
+    refund.amountMinor,
+    cards.map((hold) => {
+      const captured = hold.capturedMinor ?? 0
+      const already = addMinor(hold.refundedMinor, pendingOnCard(rows, hold.id))
+      return {
+        // What the card paid of the bill: its part, never above what was taken.
+        paidMinor: Math.min(subtractMinor(hold.amountMinor, hold.tipMinor), captured),
+        roomMinor: already >= captured ? 0 : subtractMinor(captured, already),
+      }
+    }),
+  )
+  if (split === null) return refused(null, 'refund_above_payment')
+  const shares = cards.flatMap((hold, index) => {
+    const share = split[index] ?? 0
+    return share > 0 ? [{ hold, amountMinor: share }] : []
+  })
+  for (const { hold, amountMinor } of shares) {
+    const problem = refundBoundsProblem({
+      payment: cardBounds(payment, hold),
+      line,
+      amountMinor,
+      unsentMinor: pendingOnCard(rows, hold.id),
+      serviceDate: stx.serviceDate,
+    })
+    if (problem !== null) return refused(null, problem)
+  }
+
+  const seenAt = await stx.dbNow()
+  const ids: string[] = []
+  for (const { hold, amountMinor } of shares) {
+    const id = newId('rf')
+    ids.push(id)
+    await stx.tx.insert(paymentRefunds).values({
+      id,
+      tenantId: stx.tenantId,
+      venueId: stx.venueId,
+      paymentId: payment.id,
+      origin: 'line',
+      linePosition: line.position,
+      holdId: hold.id,
+      amountMinor,
+      seenAt,
+      serviceDate: stx.serviceDate,
+      ...stx.provenance,
+    })
+    await stx.log({
+      kind: 'payment.refund_requested',
+      paymentId: payment.id,
+      tableId: payment.tableId,
+      sittingId: payment.sittingId,
+      toState: 'requested',
+      details: {
+        refundId: id,
+        amountMinor,
+        line: line.position,
+        holdId: hold.id,
+        providerKind: payment.providerKind,
+      },
+    })
+  }
+  const [first] = ids
+  if (first === undefined) return refused(null, 'refund_above_line')
+  // The venue's group is told once for the line; each card's row is its own storno to-do.
+  await insertRefundAlert(stx, payment, first)
+  await checkNight(stx, payment.id)
+  return accepted(null, {
+    details: {
+      refundId: first,
+      amountMinor: refund.amountMinor,
+      paymentId: payment.id,
+      cards: ids.length,
     },
   })
 }
@@ -427,6 +591,7 @@ export function paymentRefundSent() {
             refundId: row.id,
             amountMinor: row.amountMinor,
             providerKind: payment.providerKind,
+            ...cardOf(row),
           },
         })
         return accepted(null, { details: { refundId: row.id, changed: true } })
@@ -451,9 +616,11 @@ export function paymentRefundSent() {
           refundId: row.id,
           amountMinor: row.amountMinor,
           providerKind: payment.providerKind,
+          ...cardOf(row),
         },
       })
-      await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, row.id))
+      // One card of a group payment is tried again; else the refund's alert closes, as before.
+      await afterRefundFailed(stx, locked, { ...row, failedAt: await stx.dbNow() })
       return accepted(null, { details: { refundId: row.id, changed: true } })
     },
   })
@@ -514,6 +681,11 @@ export interface PendingRefund {
   readonly venueId: string
   readonly refundId: string
   readonly paymentId: string
+  /**
+   * The card of a group payment the refund goes to (#546); null on a payment with one card. For a
+   * card, the provider's payment, the state and the amounts below are that card's.
+   */
+  readonly holdId: string | null
   readonly providerKind: string
   /** *Backend*: the provider's ids; only the worker reads them. */
   readonly accountRef: string
@@ -549,24 +721,39 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
           venueId: paymentRefunds.venueId,
           refundId: paymentRefunds.id,
           paymentId: paymentRefunds.paymentId,
+          holdId: paymentRefunds.holdId,
           providerKind: payments.providerKind,
           accountRef: paymentAccounts.accountRef,
-          providerPaymentRef: payments.providerPaymentRef,
+          // A card of a group payment (#546): its own provider payment, state and amounts.
+          providerPaymentRef: sql<
+            string | null
+          >`case when ${paymentRefunds.holdId} is null then ${payments.providerPaymentRef} else ${paymentHolds.providerPaymentRef} end`,
           providerRefundRef: paymentRefunds.providerRefundRef,
           amountMinor: paymentRefunds.amountMinor,
-          state: payments.state,
-          capturedMinor: payments.capturedMinor,
-          refundedMinor: payments.refundedMinor,
+          state: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.state}
+            when ${payments.state} = 'captured' and ${paymentHolds.state} = 'captured' then 'captured'
+            else coalesce(${paymentHolds.state}, 'missing') end`,
+          capturedMinor: sql<
+            string | null
+          >`case when ${paymentRefunds.holdId} is null then ${payments.capturedMinor} else ${paymentHolds.capturedMinor} end`,
+          refundedMinor: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.refundedMinor} else ${paymentHolds.refundedMinor} end`,
           serviceDate: payments.serviceDate,
           refundServiceDate: paymentRefunds.serviceDate,
           closedMinor: paymentLines.closedMinor,
           closedQuantity: paymentLines.closedQuantity,
-          unsentMinor: sql<string>`coalesce((select sum(r.amount_minor) from ${paymentRefunds} r
-            where r.payment_id = ${paymentRefunds.paymentId} and r.origin = 'line'
-              and r.failed_at is null and r.provider_refund_ref is null), 0)`,
+          // On one card, as before: Restro's refunds the provider has no id of yet. On a card of a
+          // group payment: its refunds not read back yet, which its listed total does not hold.
+          unsentMinor: sql<string>`case when ${paymentRefunds.holdId} is null then
+            coalesce((select sum(r.amount_minor) from ${paymentRefunds} r
+              where r.payment_id = ${paymentRefunds.paymentId} and r.origin = 'line'
+                and r.failed_at is null and r.provider_refund_ref is null), 0)
+            else coalesce((select sum(r.amount_minor) from ${paymentRefunds} r
+              where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
+                and r.origin = 'line' and r.failed_at is null and r.confirmed_at is null), 0) end`,
         })
         .from(paymentRefunds)
         .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+        .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
         .innerJoin(
           paymentAccounts,
           and(
@@ -598,14 +785,15 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         venueId: row.venueId,
         refundId: row.refundId,
         paymentId: row.paymentId,
+        holdId: row.holdId,
         providerKind: row.providerKind,
         accountRef: row.accountRef,
         providerPaymentRef: row.providerPaymentRef,
         providerRefundRef: row.providerRefundRef,
         amountMinor: row.amountMinor,
         state: row.state,
-        capturedMinor: row.capturedMinor,
-        refundedMinor: row.refundedMinor,
+        capturedMinor: row.capturedMinor === null ? null : Number(row.capturedMinor),
+        refundedMinor: Number(row.refundedMinor),
         serviceDate: row.serviceDate,
         refundServiceDate: row.refundServiceDate,
         closedMinor: row.closedMinor,
