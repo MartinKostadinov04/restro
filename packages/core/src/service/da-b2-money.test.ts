@@ -253,7 +253,7 @@ describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro
     }
   })
 
-  it("with three payments open at the table, a friend's beer still goes as rate_limited (D127)", async () => {
+  it("with three payments open at the table, a friend's beer still goes and the pay part says table_busy (D127, #517)", async () => {
     await add(gin, 1)
     expect((await send([], [line(gin, 1)])).result).toMatchObject({ status: 'accepted' })
     await add(vodka, 1)
@@ -266,7 +266,7 @@ describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro
     const { result } = await send([line(beer, 1)], [line(vodka, 1)])
     expect(result).toMatchObject({
       status: 'accepted',
-      details: { payFirstRefused: 'rate_limited' },
+      details: { payFirstRefused: 'table_busy' },
     })
     // The beer went; the fourth payment was not made and the vodka waits in the bag.
     expect(await sentOrdersOfSitting()).toEqual(['on_bill', 'pay_first', 'pay_first', 'pay_first'])
