@@ -1,7 +1,5 @@
 import type * as React from 'react'
 
-import { cn } from '@/lib/utils'
-
 /**
  * The error line under a shared date or time field (#450). Its line is always there, empty or not,
  * and the words are drawn on top of it, outside the flow: the field is left by the press on Save
@@ -10,17 +8,16 @@ import { cn } from '@/lib/utils'
  * whether the line is empty, one line long, or wraps in a narrow field.
  *
  * The words never take pointer events, so a press that starts on them still reaches the control
- * beneath.
+ * beneath. A message that has to wrap (a long Bulgarian line on a phone) runs its second line over
+ * the gap below the slot without moving anything.
  */
 export function FieldError({
   id,
   children,
-  className,
 }: {
   id: string
   /** The message, or nothing while the field is fine. */
   children?: React.ReactNode
-  className?: string
 }) {
   return (
     <div className="relative min-h-6" data-testid="field-error-slot">
@@ -28,10 +25,7 @@ export function FieldError({
         <p
           id={id}
           role="alert"
-          className={cn(
-            'pointer-events-none absolute top-1 left-0 w-max max-w-[min(24rem,calc(100vw-3rem))] min-w-full text-sm text-destructive',
-            className,
-          )}
+          className="pointer-events-none absolute top-1 left-0 w-max max-w-[min(32rem,calc(100vw-2rem))] min-w-full text-sm text-destructive"
         >
           {children}
         </p>

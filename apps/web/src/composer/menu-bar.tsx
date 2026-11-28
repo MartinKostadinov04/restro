@@ -85,7 +85,18 @@ export function MenuBar({
               className="w-full min-w-0 sm:w-72"
               data-testid="menu-switcher"
             >
-              <SelectValue>{current === undefined ? undefined : nameOf(current)}</SelectValue>
+              <SelectValue>
+                {current === undefined ? undefined : (
+                  <>
+                    <span className="truncate">{nameOf(current)}</span>
+                    {current.live ? (
+                      <Badge variant="success" className="ml-1">
+                        {t('live')}
+                      </Badge>
+                    ) : null}
+                  </>
+                )}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {menus.map((menu) => (
