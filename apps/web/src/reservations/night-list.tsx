@@ -49,7 +49,6 @@ import { DayPicker, useDateText } from '@/tonight/day-picker'
 import { useLiveFeed } from '@/tonight/live-feed'
 import { FailedBlock, NewLine, NothingHere, RowsSkeleton } from '@/tonight/tab-parts'
 import { useBookingActions } from './booking-actions'
-import { usePrepaymentAmount } from './reservation-prepayment'
 import { BookingForm, type BookingMode } from './booking-form'
 import { type ChangeTablesParty, ChangeTablesSheet } from './change-tables'
 import { CopyDialog } from './copy-dialog'
@@ -64,6 +63,7 @@ import {
   type ReservationFilter,
   waitingQueue,
 } from './night-filters'
+import { usePrepaymentAmount } from './reservation-prepayment'
 import { ReservationRow } from './reservation-row'
 import { ReservationSheet } from './reservation-sheet'
 import { useFilterWord, useGuestsText } from './reservation-words'

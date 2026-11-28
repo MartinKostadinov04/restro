@@ -333,7 +333,10 @@ function paymentQuery(tx: ReadTx) {
     .leftJoin(sentOrders, eq(sentOrders.id, payments.sentOrderId))
 }
 
-function rowOf(selected: Omit<PaymentSelect, 'tableId'> & { tableId: string | null }, full: boolean): NightPaymentRow {
+function rowOf(
+  selected: Omit<PaymentSelect, 'tableId'> & { tableId: string | null },
+  full: boolean,
+): NightPaymentRow {
   // Every query here joins the payment's table (`paymentQuery`), so a reservation's prepayment
   // (#582), which has none, is never one of the night's payments: it is the booking's own money.
   const row = foundByTable(selected)

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { venuePath } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -9,6 +10,7 @@ import {
   removeClosedDateAction,
   saveOnlineBookingAction,
   saveOnlineGuestsAction,
+  saveOnlinePrepaymentAction,
   saveReservationRulesAction,
 } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
@@ -22,6 +24,7 @@ vi.mock('@/server/settings/reservations-actions', () => ({
   removeClosedDateAction: vi.fn(),
   saveOnlineBookingAction: vi.fn(),
   saveOnlineGuestsAction: vi.fn(),
+  saveOnlinePrepaymentAction: vi.fn(),
 }))
 vi.mock('@/server/settings/plan-actions', () => ({
   startPlanAction: vi.fn(),
@@ -78,6 +81,7 @@ beforeEach(() => {
     removeClosedDateAction,
     saveOnlineBookingAction,
     saveOnlineGuestsAction,
+    saveOnlinePrepaymentAction,
   ]) {
     vi.mocked(action).mockReset()
     vi.mocked(action).mockResolvedValue(OK)
@@ -358,6 +362,127 @@ describe('what guests may do, and bookings that confirm themselves (#580)', () =
     })
     const line = screen.getByText('Потвърждавай сама резервациите, в които гостът е избрал място')
     expect(line.className).toContain('break-words')
+  })
+})
+
+describe("a booking's prepayment (#582)", () => {
+  const ALLOWED = { allowed: true, payingOn: true, currency: 'EUR', minimumMinor: 50 } as const
+
+  it('is not there at all where the platform does not allow prepayments', () => {
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    expect(screen.queryByTestId('rs-prepay')).toBeNull()
+  })
+
+  it('leads to Paying in one line, with no switch, until Paying is set up', () => {
+    renderWithIntl(
+      <ReservationsPanel view={view({}, { prepayment: { ...ALLOWED, payingOn: false } })} />,
+    )
+    expect(screen.queryByTestId('rs-prepay-on')).toBeNull()
+    const link = within(screen.getByTestId('rs-prepay-paying')).getByRole('link')
+    expect(link.textContent).toBe('Set up Paying first')
+    expect(link.getAttribute('href')).toBe(
+      venuePath(VENUE, 'ordering-settings', { section: 'paying' }),
+    )
+  })
+
+  it('asks for the amount first, and refuses one below the smallest the account takes, naming it', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view({}, { prepayment: ALLOWED })} />)
+    await user.click(screen.getByTestId('rs-prepay-on'))
+    expect(await screen.findByText('Set the amount first.')).toBeTruthy()
+    await user.type(screen.getByTestId('rs-prepay-amount'), '0.40')
+    await user.tab()
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert').map((line) => line.textContent)).toContainEqual(
+        expect.stringMatching(/The smallest amount your payment account takes is .*0[.,]50/),
+      ),
+    )
+    expect(saveOnlinePrepaymentAction).not.toHaveBeenCalled()
+  })
+
+  it('switches it on with the amount it shows, in one write with Undo', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view({}, { prepayment: ALLOWED })} />)
+    // Off, the amount is a draft: leaving the field saves nothing.
+    await user.type(screen.getByTestId('rs-prepay-amount'), '20{Enter}')
+    expect(saveOnlinePrepaymentAction).not.toHaveBeenCalled()
+    await user.click(screen.getByTestId('rs-prepay-on'))
+    await waitFor(() =>
+      expect(saveOnlinePrepaymentAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        prepayment: true,
+        prepaymentMinor: 2000,
+      }),
+    )
+    expect(saveOnlinePrepaymentAction).toHaveBeenCalledTimes(1)
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void }
+    }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(saveOnlinePrepaymentAction).toHaveBeenLastCalledWith({
+        venueId: VENUE,
+        prepayment: false,
+      }),
+    )
+  })
+
+  it('saves a new amount on its own once the switch is on', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(
+      <ReservationsPanel
+        view={view(
+          { prepayment: { on: true, amountMinor: 2000, wording: {}, refundWording: {} } },
+          { prepayment: ALLOWED },
+        )}
+      />,
+    )
+    const field = screen.getByTestId('rs-prepay-amount')
+    await user.clear(field)
+    await user.type(field, '25.50{Enter}')
+    await waitFor(() =>
+      expect(saveOnlinePrepaymentAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        prepaymentMinor: 2550,
+      }),
+    )
+  })
+
+  it('saves each language of the wording when its field is left', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view({}, { prepayment: ALLOWED })} />)
+    await user.type(screen.getByTestId('rs-refundWording-bg'), 'Връщаме сумата до 24 часа.')
+    await user.tab()
+    await waitFor(() =>
+      expect(saveOnlinePrepaymentAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        refundWording: { language: 'bg', text: 'Връщаме сумата до 24 часа.' },
+      }),
+    )
+  })
+
+  it('shows the values as text to a role that may not change them', () => {
+    renderWithIntl(
+      <ReservationsPanel
+        view={view(
+          {
+            prepayment: {
+              on: true,
+              amountMinor: 2000,
+              wording: { en: 'A prepayment of 20 is held.' },
+              refundWording: {},
+            },
+          },
+          { canChange: false, prepayment: ALLOWED },
+        )}
+      />,
+    )
+    expect(screen.queryByTestId('rs-prepay-on')).toBeNull()
+    expect(screen.getByTestId('rs-prepay-value').textContent).toBe('On')
+    expect(screen.getByTestId('rs-prepay-amount-value').textContent).toMatch(/20[.,]00/)
+    expect(screen.getByTestId('rs-prepaymentWording').textContent).toContain(
+      'A prepayment of 20 is held.',
+    )
   })
 })
 

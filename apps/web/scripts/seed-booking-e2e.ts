@@ -27,6 +27,14 @@
 //   owner <email>       makes that account (the admin password of .env.local) the owner of Booking
 //                       Club, so the guest link's test can read the club's list (#579).
 //
+//   prepay <provider kind> <account>   connects Booking Club's venue to that test account of the
+//                       provider (the spec names both: this script names no provider), gives the
+//                       club an owner for the hostess's Confirm, and asks every booking for a
+//                       prepayment of 20.00 with the club's own wording (#582); then writes the
+//                       booking file again with the platform's prepayment gate open. It prints the
+//                       club's and the venue's ids (`seed_booking_e2e_prepay`). The `seed` step after
+//                       it turns the prepayment off again (it writes the online settings whole).
+//
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on this
 // machine. It prints one JSON line (`seed_booking_e2e_done`) with the page's path, a night that can
 // be booked (two from today) and the closed one.
@@ -198,6 +206,80 @@ async function booked(night: string, name: string): Promise<void> {
   }
 }
 
+/** The prepayment's wording on the page, in English: the spec reads it back. */
+const PREPAY_WORDING = 'The prepayment is part of your bill on the night.'
+const REFUND_WORDING = 'If the club declines, nothing is taken.'
+
+/** Booking Club asks for a prepayment through that provider's test account (#582). */
+async function prepay(providerKind: string, accountRef: string): Promise<void> {
+  if (!/^[0-9A-Za-z_-]{3,64}$/.test(accountRef)) {
+    throw new Error('the account is not an account reference')
+  }
+  const pool = getPool()
+  const [venue] = await withTenant(pool, TENANT_ID, (tx) =>
+    tx.select().from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)),
+  )
+  if (venue === undefined) throw new Error('Demo Bar went missing: run `seed` first')
+  const owner = new pg.Pool({ connectionString: process.env.DATABASE_URL_OWNER, max: 1 })
+  try {
+    await owner.query(
+      `insert into restro.payment_accounts
+         (tenant_id, venue_id, provider_kind, account_ref, state, checks, connected_at, source, actor, job_id)
+       values ($1, $2, $3, $4, 'connected', '{"cardPayments":true}'::jsonb, now(), 'restro', 'system', 'e2e-booking-prepay')
+       on conflict (tenant_id, venue_id) do update
+         set provider_kind = excluded.provider_kind, account_ref = excluded.account_ref,
+             state = 'connected', paying_paused_at = null, updated_at = now()`,
+      [TENANT_ID, venue.id, providerKind, accountRef],
+    )
+    await owner.query(
+      `update restro.reservation_settings
+          set online = online || $3::jsonb, updated_at = now()
+        where tenant_id = $1 and venue_id = $2`,
+      [
+        TENANT_ID,
+        venue.id,
+        JSON.stringify({
+          prepayment: true,
+          prepaymentMinor: 2000,
+          prepaymentWording: { en: PREPAY_WORDING },
+          refundWording: { en: REFUND_WORDING },
+        }),
+      ],
+    )
+    // An owner for the hostess's Confirm, which the provider's harness sends.
+    const userId = 'e2e-booking-prepay-owner'
+    await owner.query(
+      `insert into restro.auth_user (id, name, email) values ($1, 'Booking Owner', $2)
+       on conflict (id) do nothing`,
+      [userId, `${userId}@example.test`],
+    )
+    await owner.query(
+      `insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, 'owner')
+       on conflict (id) do nothing`,
+      [`mb-${userId}`, TENANT_ID, userId],
+    )
+  } finally {
+    await owner.end()
+  }
+  const store = await createPublishStore(publishStoreConfig(process.env))
+  const written = await writeBookingFile(
+    { pool, store, now: () => new Date(), prepaymentsAllowed: true },
+    { tenantId: TENANT_ID, venueId: venue.id },
+  )
+  if (written.status !== 'done')
+    throw new Error(`the booking file was not written: ${written.status}`)
+  console.log(
+    JSON.stringify({
+      level: 'info',
+      event: 'seed_booking_e2e_prepay',
+      tenant_id: TENANT_ID,
+      venue_id: venue.id,
+      wording: PREPAY_WORDING,
+      refund_wording: REFUND_WORDING,
+    }),
+  )
+}
+
 /** The account as Booking Club's owner, made or given back its password (as seed-tonight-e2e does). */
 async function makeOwner(email: string): Promise<void> {
   const { password } = readAdminCredentials(process.env)
@@ -259,11 +341,13 @@ const run =
           ? booked(first, second)
           : step === 'owner' && first !== undefined
             ? makeOwner(first)
-            : Promise.reject(
-                new Error(
-                  'seed <sim host> <on|off> [night|area|spot] | requested <night> | asked <night> | booked <night> <name> | owner <email>',
-                ),
-              )
+            : step === 'prepay' && first !== undefined && second !== undefined
+              ? prepay(first, second)
+              : Promise.reject(
+                  new Error(
+                    'seed <sim host> <on|off> [night|area|spot] | requested <night> | asked <night> | booked <night> <name> | owner <email> | prepay <provider kind> <account>',
+                  ),
+                )
 run
   .then(async () => {
     await getPool().end()

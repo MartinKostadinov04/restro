@@ -105,8 +105,6 @@ import {
   type PAYMENT_STEP_NAMES,
   PAYMENT_UNCONFIRMED_REASONS,
   PAYMENT_WRITE_PAUSE_MS,
-  type TablePayment,
-  tablePaymentOf,
   type PaymentStepLines,
   PaymentStepLinesSchema,
   payFirstTableNote,
@@ -116,7 +114,9 @@ import {
   type ServiceOptions,
   SHARE_CAPTURE_TRIES,
   sentOrderLinesOf,
+  type TablePayment,
   tableLabel,
+  tablePaymentOf,
 } from '@restro/core/service'
 import {
   type DbPool,
@@ -149,9 +149,9 @@ import { assertSimAllowed, serviceConnectorFor, serviceContext } from '../servic
 import type { Limiter } from '../sync/limiter'
 import { type Bounded, bounded } from './connection'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
+import { queueOwedJobs } from './guest-email'
 import { toOrderLine } from './order-send'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
-import { queueOwedJobs } from './guest-email'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
 import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
 

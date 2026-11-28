@@ -11,6 +11,7 @@ import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
 
+import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { setPrepaymentAmountAction } from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
@@ -44,7 +45,14 @@ export function usePrepaymentAmount({
   const money = useMoney()
   const venueId = frame.venueId
   return useCallback(
-    ({ reservationId, party, amountMinor, previousMinor, currency, settled }: PrepaymentAmountChange) =>
+    ({
+      reservationId,
+      party,
+      amountMinor,
+      previousMinor,
+      currency,
+      settled,
+    }: PrepaymentAmountChange) =>
       run({
         id: `rv-prepay-amount:${reservationId}`,
         done: t('pp_done', { amount: money(amountMinor, currency) }),
@@ -178,6 +186,7 @@ export function PrepaymentSection({
               value={text}
               disabled={busy}
               aria-invalid={problem === null ? undefined : true}
+              aria-describedby={problem === null ? undefined : `rv-prepay-problem-${detail.row.id}`}
               data-testid="rv-prepay-amount"
               onChange={(event) => {
                 setText(event.target.value)
@@ -197,11 +206,8 @@ export function PrepaymentSection({
           <p className="text-muted-foreground">
             {t('pp_amount_d', { held: money(prepayment.heldMinor, prepayment.currency) })}
           </p>
-          {problem === null ? null : (
-            <p className="text-destructive" role="alert" data-testid="rv-prepay-problem">
-              {problem}
-            </p>
-          )}
+          {/* The shared error line (#450): it takes its room once the press that left the field is over. */}
+          <FieldError id={`rv-prepay-problem-${detail.row.id}`}>{problem}</FieldError>
         </div>
       ) : null}
       {open && onAmount !== undefined && !may ? (

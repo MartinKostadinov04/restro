@@ -4,7 +4,6 @@
 // and whether a booking confirms itself (#580) are here, the ones a screen shows, and the
 // prepayment's switch, amount and wording (#582).
 
-
 import { type DbPool, reservationSettings, spots, venueSpotKinds, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 import { bookingPlanOf } from './booking-plan'

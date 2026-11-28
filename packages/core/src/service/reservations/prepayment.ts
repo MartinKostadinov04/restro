@@ -22,9 +22,8 @@
 import { paymentAccounts, payments, reservationSettings, reservations } from '@restro/db'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
-
-import type { GuestEmailKind } from '../../jobs'
 import { idSchema, newId } from '../../ids'
+import type { GuestEmailKind } from '../../jobs'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -277,7 +276,10 @@ export async function setOnlinePrepayment(
   const online = readOnlineSettings(existing.online)
   const prepayment = command.prepayment ?? online.prepayment
   const prepaymentMinor = command.prepaymentMinor ?? online.prepaymentMinor
-  if (command.prepaymentMinor !== undefined && command.prepaymentMinor < command.providerMinimumMinor) {
+  if (
+    command.prepaymentMinor !== undefined &&
+    command.prepaymentMinor < command.providerMinimumMinor
+  ) {
     return refused(null, 'below_minimum', { minimumMinor: command.providerMinimumMinor })
   }
   if (prepayment && !online.prepayment) {
@@ -506,10 +508,17 @@ async function letGo(
     return
   }
   await markReservation(stx, reservation, payment, 'released')
-  await logPrepayment(stx, reservation, payment.id, 'released', {
-    amountMinor: payment.amountMinor,
-    currency: payment.currency,
-  }, reason)
+  await logPrepayment(
+    stx,
+    reservation,
+    payment.id,
+    'released',
+    {
+      amountMinor: payment.amountMinor,
+      currency: payment.currency,
+    },
+    reason,
+  )
   await owePrepaymentEmail(stx, reservation, 'prepayment_released')
 }
 
@@ -553,7 +562,10 @@ export async function prepaymentHoldCreated(
   const locked = await lockBoth(stx, command.paymentId)
   if ('refusal' in locked) return locked.refusal
   const { payment, reservation } = locked
-  if (payment.providerPaymentRef !== null && payment.providerPaymentRef !== command.providerPaymentRef) {
+  if (
+    payment.providerPaymentRef !== null &&
+    payment.providerPaymentRef !== command.providerPaymentRef
+  ) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
   }
   if (payment.state === 'priced') {
@@ -575,7 +587,11 @@ export async function prepaymentHoldCreated(
   if (payment.state === 'cancelling' && payment.providerPaymentRef === null) {
     await stx.tx
       .update(payments)
-      .set({ providerPaymentRef: command.providerPaymentRef, ...stx.provenance, updatedAt: sql`now()` })
+      .set({
+        providerPaymentRef: command.providerPaymentRef,
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
       .where(eq(payments.id, payment.id))
     return at(payment, 'cancelling', true, reservation)
   }
@@ -773,7 +789,14 @@ export async function prepaymentCaptured(
     return at(payment, 'captured', true, reservation)
   }
   await settle(stx, payment, 'capture_failed', { reason: command.code ?? 'capture_refused' })
-  await logPrepayment(stx, reservation, payment.id, 'not_taken', {}, command.code ?? 'capture_refused')
+  await logPrepayment(
+    stx,
+    reservation,
+    payment.id,
+    'not_taken',
+    {},
+    command.code ?? 'capture_refused',
+  )
   return at(payment, 'capture_failed', true, reservation)
 }
 

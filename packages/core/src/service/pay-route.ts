@@ -63,7 +63,6 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
-import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
   freePaymentTable,
   type LeaseKey,
@@ -89,6 +88,7 @@ import {
 } from './pay'
 import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
+import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import type { Permission } from './permissions'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'

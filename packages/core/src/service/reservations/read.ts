@@ -256,9 +256,7 @@ async function prepaymentOfRow(
   const state =
     payment?.state === 'capture_failed'
       ? 'not_taken'
-      : row.prepayState === 'held' ||
-          row.prepayState === 'taken' ||
-          row.prepayState === 'released'
+      : row.prepayState === 'held' || row.prepayState === 'taken' || row.prepayState === 'released'
         ? row.prepayState
         : 'asked'
   return {

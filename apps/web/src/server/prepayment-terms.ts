@@ -3,12 +3,7 @@
 // venue's Paying is set up, and the smallest amount its payment account takes, read from the
 // provider's declared capabilities through the connectors' registry (no provider is named here, and
 // nothing reaches a provider: `minimumMinor` is a plain table of the provider's minimums).
-import {
-  CARD_FLOOR_MINOR,
-  CURRENCIES,
-  type Currency,
-  prepaymentsAllowed,
-} from '@restro/core'
+import { CARD_FLOOR_MINOR, CURRENCIES, type Currency, prepaymentsAllowed } from '@restro/core'
 import { readPayingConnection } from '@restro/core/service'
 import type { Venue } from '@restro/db'
 

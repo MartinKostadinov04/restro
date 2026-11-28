@@ -72,6 +72,17 @@ import { requestReservation, setOnlineBooking } from './online'
 import { setOnlineGuests } from './online-choice'
 import { GUEST_MAY_VALUES } from './online-settings'
 import { TurnMinutesSchema } from './overlap'
+import { SetPayRuleSchema, setReservationPayRule } from './pay-rule'
+import { PinActionsSchema } from './pin-fall'
+import {
+  removePlan,
+  removeSpot,
+  removeSpotKind,
+  savePlan,
+  saveSpot,
+  saveSpotKind,
+  setSpotSeats,
+} from './plan'
 import {
   OnlinePrepaymentSchema,
   PrepaymentAmountSchema,
@@ -90,17 +101,6 @@ import {
   setOnlinePrepayment,
   setPrepaymentAmount,
 } from './prepayment'
-import { SetPayRuleSchema, setReservationPayRule } from './pay-rule'
-import { PinActionsSchema } from './pin-fall'
-import {
-  removePlan,
-  removeSpot,
-  removeSpotKind,
-  savePlan,
-  saveSpot,
-  saveSpotKind,
-  setSpotSeats,
-} from './plan'
 import { setReservationSettings } from './settings'
 import {
   addToWaitingList,

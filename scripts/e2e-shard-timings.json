@@ -6,6 +6,7 @@
     "booking-embed.spec.ts": 15,
     "booking-link.spec.ts": 25,
     "booking-page.spec.ts": 20,
+    "booking-prepayment.spec.ts": 10,
     "booking-spot.spec.ts": 22,
     "composer.spec.ts": 34,
     "design-specimens.spec.ts": 7,

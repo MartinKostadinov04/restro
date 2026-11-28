@@ -5,9 +5,11 @@
 // Decline lets it go.
 //
 //   - "Ask for a prepayment" and its amount are one reversible write, saved at once with Undo (the
-//     previous values sent again). The amount is typed in place and saved on Enter or when the field
-//     is left; Escape puts the saved value back. An amount below the smallest the venue's payment
-//     account takes is refused, naming that smallest.
+//     previous values sent again). While the switch is off the typed amount is a draft that goes
+//     with the switch; while it is on the amount saves on Enter or when the field is left (not when
+//     it is left for the switch, whose write carries it: a save then would disable the switch under
+//     the press). Escape puts the saved value back. An amount below the smallest the venue's
+//     payment account takes is refused, naming that smallest.
 //   - The club's own prepayment and refund wording (D136: a lawyer's text goes here), one field per
 //     language, each saved when it is left.
 //   - Without Paying set up the switch is not offered: one line, "Set up Paying first", leads there.
@@ -19,6 +21,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
 
+import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -139,6 +142,9 @@ export function OnlinePrepaymentRows({
       setProblem(typed)
       return
     }
+    // The amount it shows goes with the switch when it changed: one write.
+    const amount =
+      typeof typed === 'number' && amountText.trim() !== savedText ? { prepaymentMinor: typed } : {}
     setOn(next)
     setProblem(null)
     run(
@@ -146,8 +152,7 @@ export function OnlinePrepaymentRows({
         saveOnlinePrepaymentAction({
           venueId: view.venueId,
           prepayment: next,
-          // Switched on with the amount it shows: one write.
-          ...(next && typeof typed === 'number' ? { prepaymentMinor: typed } : {}),
+          ...(next && typeof typed === 'number' ? { prepaymentMinor: typed } : amount),
         }),
       {
         done: t(next ? 'rs_done_prepay_on' : 'rs_done_prepay_off'),
@@ -169,6 +174,8 @@ export function OnlinePrepaymentRows({
       return
     }
     setProblem(null)
+    // Off, the amount is a draft: it is saved with the switch.
+    if (!saved.on) return
     run(() => saveOnlinePrepaymentAction({ venueId: view.venueId, prepaymentMinor: typed }), {
       done: t('rs_done_prepay_amount', { amount: amountWord(typed) }),
       words,
@@ -188,8 +195,7 @@ export function OnlinePrepaymentRows({
   function saveWording(key: WordingKey, language: Language, text: string) {
     const before = (key === 'prepaymentWording' ? saved.wording : saved.refundWording)[language]
     run(
-      () =>
-        saveOnlinePrepaymentAction({ venueId: view.venueId, [key]: { language, text: text } }),
+      () => saveOnlinePrepaymentAction({ venueId: view.venueId, [key]: { language, text: text } }),
       {
         done: t(key === 'prepaymentWording' ? 'rs_done_prepay_wording' : 'rs_done_refund_wording'),
         words,
@@ -224,13 +230,15 @@ export function OnlinePrepaymentRows({
             data-testid="rs-prepay-on"
           />
         ) : (
-          <SettingValue testId="rs-prepay-value">{saved.on ? t('rs_on') : t('rs_off')}</SettingValue>
+          <SettingValue testId="rs-prepay-value">
+            {saved.on ? t('rs_on') : t('rs_off')}
+          </SettingValue>
         )}
       </SettingRow>
       {terms.payingOn ? null : (
         <p className="break-words px-3 pb-3 text-sm" data-testid="rs-prepay-paying">
           <Link
-            href={venuePath(view.venueId, 'settings', { section: 'paying' })}
+            href={venuePath(view.venueId, 'ordering-settings', { section: 'paying' })}
             className="tap-area underline underline-offset-2"
           >
             {t('rs_prepay_paying_first')}
@@ -265,24 +273,22 @@ export function OnlinePrepaymentRows({
                     setProblem(null)
                   }
                 }}
-                onBlur={saveAmount}
+                onBlur={(event) => {
+                  // Left for the switch: its write carries the amount.
+                  if (event.relatedTarget?.id === 'rs-prepay-on') return
+                  saveAmount()
+                }}
               />
               <span className="text-sm text-muted-foreground">{terms.currency}</span>
             </div>
-            {problemText === null ? null : (
-              <p
-                id="rs-prepay-amount-problem"
-                className="text-sm text-destructive"
-                role="alert"
-                data-testid="rs-prepay-amount-problem"
-              >
-                {problemText}
-              </p>
-            )}
+            {/* The shared error line (#450): it takes its room once the press that left the field is over. */}
+            <FieldError id="rs-prepay-amount-problem">{problemText}</FieldError>
           </div>
         ) : (
           <SettingValue testId="rs-prepay-amount-value">
-            {saved.amountMinor === null ? t('rs_prepay_amount_unset') : amountWord(saved.amountMinor)}
+            {saved.amountMinor === null
+              ? t('rs_prepay_amount_unset')
+              : amountWord(saved.amountMinor)}
           </SettingValue>
         )}
       </SettingRow>
