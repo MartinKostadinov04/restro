@@ -323,6 +323,7 @@ const night = (fields: Partial<NightRead> = {}): NightRead => ({
   dayEndsAt: '07:00',
   closedAt: new Date('2026-10-27T05:05:00Z'),
   ended: false,
+  endedAt: null,
   full: true,
   fix: [
     {

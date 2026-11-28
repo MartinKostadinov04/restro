@@ -31,7 +31,7 @@ import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
 import { DayPicker } from './day-picker'
 import { useLiveFeed } from './live-feed'
 import { LogExport } from './log-export'
-import { foldOrderSteps } from './log-groups'
+import { foldOrderSteps, stepOf } from './log-groups'
 import { logSentence, type Say } from './log-sentence'
 import { useMoney } from './money'
 import { PAGE } from './pages'
@@ -72,7 +72,7 @@ function Content({ initial, frame }: { initial: LogView; frame: Frame }) {
   const [limit, setLimit] = useState(PAGE)
   const [open, setOpen] = useState<string | null>(null)
   const [payment, setPayment] = useState<string | null>(null)
-  /** The sent orders whose steps are open, by sent order: a new step keeps them open. */
+  /** The sent orders and payments whose steps are open, by their id: a new step keeps them open. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const day = initial.day
 
@@ -150,7 +150,7 @@ function Content({ initial, frame }: { initial: LogView; frame: Frame }) {
             const words = sentence(line)
             if (words === null) return null
             const opens = line.sentOrderId ?? line.paymentId
-            const order = line.sentOrderId
+            const order = stepOf(line)
             const expanded = order !== null && unfolded.has(order)
             const content = (
               <>

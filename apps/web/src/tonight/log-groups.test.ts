@@ -36,3 +36,47 @@ describe('folding a sent order’s steps', () => {
     ])
   })
 })
+
+describe('folding a payment’s steps (#491)', () => {
+  const pay = (seq: number, kind: LogLineView['kind'], paymentId: string | null) =>
+    ({ seq, kind, paymentId, sentOrderId: null }) as LogLineView
+  const shape = (rows: ReturnType<typeof foldOrderSteps>) =>
+    rows.map((row) => [row.line.seq, row.steps.map((step) => step.seq)])
+
+  it('keeps one row per payment at its newest step, the older steps under it', () => {
+    const rows = foldOrderSteps([
+      pay(7, 'payment.state', 'py_a'),
+      pay(6, 'payment.state', 'py_a'),
+      pay(5, 'pause.started', null),
+      pay(4, 'payment.state', 'py_b'),
+      pay(3, 'payment.state', 'py_a'),
+      pay(2, 'payment.state', 'py_a'),
+      pay(1, 'payment.state', 'py_a'),
+    ])
+    expect(shape(rows)).toEqual([
+      [7, [6, 3, 2, 1]],
+      [5, []],
+      [4, []],
+    ])
+  })
+
+  it('leaves a payment’s answer and refund lines as rows of their own', () => {
+    const rows = foldOrderSteps([
+      pay(4, 'payment.answered', 'py_a'),
+      pay(3, 'payment.refund_seen', 'py_a'),
+      pay(2, 'payment.state', 'py_a'),
+      pay(1, 'payment.state', 'py_a'),
+    ])
+    expect(shape(rows)).toEqual([
+      [4, []],
+      [3, []],
+      [2, [1]],
+    ])
+  })
+
+  it('does not fold payment lines that name no payment', () => {
+    expect(
+      foldOrderSteps([pay(2, 'payment.state', null), pay(1, 'payment.state', null)]),
+    ).toHaveLength(2)
+  })
+})

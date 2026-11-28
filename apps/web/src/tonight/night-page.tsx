@@ -23,6 +23,7 @@ import { DayPicker, useDateText } from './day-picker'
 import { useMoney } from './money'
 import { NightEndDialog } from './night-end'
 import { type NightSlots, visibleSections } from './night-slots'
+import { nightStateLine, reservationsAreSoFar } from './night-state'
 import { clockAt, OfflineLine } from './offline-line'
 import { PAGE } from './pages'
 import { readAttempt } from './read-attempt'
@@ -132,6 +133,9 @@ function Content({ view, frame, slots }: { view: NightView; frame: Frame; slots:
     [t('nt_t_alerts'), String(view.totals.alerts)],
   ]
 
+  const line = nightStateLine(view)
+  const stateText = 'time' in line ? t(line.key, { time: line.time }) : t(line.key)
+
   const door = view.reservations
   const reservationRows: [string, string][] =
     door === null
@@ -174,9 +178,7 @@ function Content({ view, frame, slots }: { view: NightView; frame: Frame; slots:
             {t('nt_day', { date: dateText(view.day) })}
           </h3>
           <p className="text-sm text-muted-foreground" data-testid="night-state">
-            {view.today
-              ? t('nt_live', { time: view.dayEndsAt })
-              : t('nt_closed', { time: view.dayEndsAt })}
+            {stateText}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -317,6 +319,11 @@ function Content({ view, frame, slots }: { view: NightView; frame: Frame; slots:
 
           {reservationRows.length === 0 ? null : (
             <Section id="night-reservations" title={t('nt_res')}>
+              {reservationsAreSoFar(view) ? (
+                <p className="text-sm text-muted-foreground" data-testid="night-reservations-sofar">
+                  {t('nt_res_sofar')}
+                </p>
+              ) : null}
               <dl className="divide-y rounded-lg border" data-testid="night-reservations-list">
                 {reservationRows.map(([label, value]) => (
                   <div

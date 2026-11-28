@@ -314,7 +314,9 @@ function Content({
 
   const needs = (
     <section aria-labelledby="needs-title" className="min-w-0 space-y-3">
-      <h2 id="needs-title" className="text-lg font-semibold">
+      {/* Below lg the phone's switch already says "Needs you" with its count (#487): the heading
+          stays for a screen reader and the section's name, and is not drawn twice. */}
+      <h2 id="needs-title" className="text-lg font-semibold max-lg:sr-only">
         {t('needs')}
         {view.rows.length > 0 ? (
           <span className="ml-2 text-muted-foreground" data-testid="needs-count">
