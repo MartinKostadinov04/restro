@@ -179,7 +179,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D172](decisions/D172.md) | Staging runs on Coolify on Martin's own server; production's host stays open | firm; refines D43 and D103 for staging only; refined by D179 |
 | [D173](decisions/D173.md) | A cache of an outside system's own objects is written by one narrow writer beside the two write paths | firm; refines rule 1 and D122 §9 by naming the third kind of data; replaces the lead's provisional ruling of 11-25 on #520 |
 | [D174](decisions/D174.md) | A song row is kept only while something refers to it and refreshed by its id before its thirty days are up | firm; settles #522's retention and source, replacing "keeps songs permanently"; the imported catalogue becomes #567 |
-| [D175](decisions/D175.md) | A prepayment's receipt is due when the money is taken: the POS issues it, emailed where it can, and the till to-do is the fallback | pending (proposed to Martin 11-25); refines D136 |
+| [D175](decisions/D175.md) | A prepayment's receipt is due when the money is taken: the POS issues it, emailed where it can, and the till to-do is the fallback | firm (Martin 11-28); refines D136 |
 | [D179](decisions/D179.md) | Three branch lines: dev branches into `staging`, which Martin walks and promotes to `main`, which is production | firm; refines D172 (staging builds from `staging`) |
 
 ## Not repeated here
