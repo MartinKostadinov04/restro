@@ -289,6 +289,8 @@ export function SpotPlan({
   const { view, frameWidth, zoomIn, zoomOut, fit, onKeyDown, dragged } = usePlanView(frameEl, {
     opening,
     room: plan.extent,
+    // The sheet around the picker scrolls with the wheel; zoom is the buttons or Ctrl + wheel.
+    wheelScrollsPage: true,
   })
   const kindOf = (spot: RvSpotView) => plan.kinds.find((kind) => kind.key === spot.kind) ?? null
   const shown = kindKey === 'all' ? plan.spots : plan.spots.filter((spot) => spot.kind === kindKey)
