@@ -22,6 +22,16 @@ export interface CardFormLook {
   readonly density: 'compact' | 'comfortable' | 'spacious'
   readonly textSize: 'standard' | 'large'
   readonly sheet: 'ink' | 'panel' | 'page'
+  /**
+   * The body font's files at public https addresses the provider's frame can fetch (#281), one per
+   * subset; absent where the page has none (a development server on http, a font not served).
+   */
+  readonly fontFiles?: readonly {
+    readonly family: string
+    readonly src: string
+    readonly weight?: string
+    readonly unicodeRange?: string
+  }[]
 }
 
 /** What the page gives a card form besides the element. */

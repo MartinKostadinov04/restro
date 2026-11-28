@@ -2,8 +2,8 @@
 // D125). A pure function from the colours and roles of both screens, the body font, the corners, the
 // density and the text size to the Appearance API's options. Nothing here loads Stripe or draws
 // anything: the card form (card-form.ts) hands `appearance` and `fonts` of the result to
-// `stripe.elements` (#258). The Express Checkout options are for an Express Checkout Element, which
-// the form does not create: Apple Pay and Google Pay show inside the Payment Element.
+// `stripe.elements` (#258). The form creates no Express Checkout Element (#281): Apple Pay and
+// Google Pay show inside the Payment Element, so there are no Express Checkout options here.
 //   https://docs.stripe.com/elements/appearance-api.md
 //
 // What goes through, and what does not:
@@ -11,10 +11,10 @@
 //     `fontSizeBase`, `spacingUnit`, `borderRadius`. No `rules`: Click to edit stops at Stripe's frame.
 //   - Stripe's own default stays for `colorDanger` (and success, warning): General has no role for them.
 //   - The custom font is the `fonts` option of `stripe.elements`, not part of the appearance.
-//   - The Express Checkout buttons (Apple Pay, Google Pay) keep their own look by Apple's and Google's
-//     rules: they take a height, a corner radius and a black or white theme, nothing else.
+//   - The Apple Pay and Google Pay buttons inside the Payment Element keep their own look by Apple's
+//     and Google's rules.
 
-import { relativeLuminance, type SemanticColours } from '@restro/shell'
+import type { SemanticColours } from '@restro/shell'
 
 /** The Payment Element's sheet is one of the three colours of the renderer's Sheets option. */
 export type SheetColour = 'ink' | 'panel' | 'page'
@@ -33,6 +33,8 @@ export interface FontFile {
   readonly src: string
   /** A `font-weight` (a range for a variable font: `100 900`). */
   readonly weight?: string
+  /** The `unicode-range` of this file's subset (Latin, Cyrillic), as the page's own rule has it. */
+  readonly unicodeRange?: string
 }
 
 /** What General gives the Payment Element. */
@@ -42,8 +44,8 @@ export interface StripeLook {
   readonly colorsDark: SemanticColours
   /** The body font as a CSS stack, as the renderer's `--rm-font` has it. */
   readonly fontFamily: string
-  /** The body font's file, when the page serves one Stripe can fetch. */
-  readonly fontFile?: FontFile | null
+  /** The body font's files (one per subset), when the page serves ones Stripe can fetch. */
+  readonly fontFiles?: readonly FontFile[] | null
   /** General's corners, as the theme's radius in pixels (`CORNER_RADIUS`). */
   readonly radius: number
   readonly density: Density
@@ -52,26 +54,14 @@ export interface StripeLook {
   readonly sheet?: SheetColour
 }
 
-/** What `stripe.elements` and `elements.create('expressCheckout')` take. */
+/** What `stripe.elements` takes. */
 export interface StripeOptions {
   readonly appearance: {
     readonly theme: 'flat'
     readonly variables: Readonly<Record<string, string>>
   }
-  /** The `fonts` option of `stripe.elements`: the body font's file, or none. */
-  readonly fonts: readonly {
-    readonly family: string
-    readonly src: string
-    readonly weight?: string
-  }[]
-  /** The Express Checkout Element's options: a height and a black or white theme (the radius is a variable). */
-  readonly expressCheckout: {
-    readonly buttonHeight: number
-    readonly buttonTheme: {
-      readonly applePay: 'black' | 'white'
-      readonly googlePay: 'black' | 'white'
-    }
-  }
+  /** The `fonts` option of `stripe.elements`: the body font's files, or none. */
+  readonly fonts: readonly FontFile[]
 }
 
 /** Stripe's spacing unit per density (its default is 4 px, the renderer's comfortable). */
@@ -86,12 +76,6 @@ const FONT_SIZE_BASE: Readonly<Record<TextSize, string>> = {
   standard: '16px',
   large: '18px',
 }
-
-/** The Express Checkout buttons' height: 48 px, inside Stripe's 40 to 55 and over the 44 px target. */
-export const EXPRESS_BUTTON_HEIGHT = 48
-
-/** The pill's factor of the renderer's buttons (`--rm-pill`). */
-const PILL = 1.6
 
 /** The writing and the fill of a sheet, from the screen's colours (css.ts: `ink` is the text colour). */
 export function sheetPair(
@@ -108,11 +92,6 @@ export function sheetPair(
   }
 }
 
-/** True for a fill the writing on it should be light. */
-function isDark(hex: string): boolean {
-  return relativeLuminance(hex) < 0.4
-}
-
 /**
  * The options for one screen. The primary colour is the one the form draws its selected tab, its
  * links and its focus ring in: the accent as text where the venue's pairs promise it reads on the
@@ -123,8 +102,7 @@ export function stripeOptions(look: StripeLook, screen: Screen): StripeOptions {
   const sheet = look.sheet ?? 'panel'
   const pair = sheetPair(colors, sheet)
   const radius = Math.max(0, Math.round(look.radius))
-  const pill = Math.round(radius * PILL)
-  const fonts = look.fontFile == null ? [] : [{ ...look.fontFile }]
+  const fonts = (look.fontFiles ?? []).map((file) => ({ ...file }))
   return {
     appearance: {
       theme: 'flat',
@@ -136,17 +114,8 @@ export function stripeOptions(look: StripeLook, screen: Screen): StripeOptions {
         fontSizeBase: FONT_SIZE_BASE[look.textSize],
         spacingUnit: SPACING_UNIT[look.density],
         borderRadius: `${radius}px`,
-        // The Express Checkout buttons are pills like the renderer's buttons, up to half their height.
-        buttonExpressCheckoutBorderRadius: `${Math.min(pill, EXPRESS_BUTTON_HEIGHT / 2)}px`,
       },
     },
     fonts,
-    expressCheckout: {
-      buttonHeight: EXPRESS_BUTTON_HEIGHT,
-      // Apple's and Google's rules: a black button on a light fill, a white one on a dark fill.
-      buttonTheme: isDark(pair.background)
-        ? { applePay: 'white', googlePay: 'white' }
-        : { applePay: 'black', googlePay: 'black' },
-    },
   }
 }

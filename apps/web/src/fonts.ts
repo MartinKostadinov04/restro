@@ -80,6 +80,12 @@ const FALLBACKS: Record<FontKind, string> = {
 /** The CSS variable a font's loader defines. */
 const variableOf = (id: string) => `--font-${id}`
 
+/** The CSS variable that holds a venue's font (by family name) on the page, or null if it is not one of the six. */
+export function fontVariableOfFamily(family: string): string | null {
+  const font = THEME_FONTS.find((entry) => entry.family === family)
+  return font === undefined ? null : variableOf(font.id)
+}
+
 /**
  * A font's stack without a CSS variable, for a frame that cannot read the page's (a provider's card
  * form, D130): the installed family of that name, then a system font of the same kind.

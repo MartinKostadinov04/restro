@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { NextConfig } from 'next'
 
+import { fontHeaders } from './src/font-headers'
 import { frameHeaders } from './src/frame-headers'
 import { guestHeaders } from './src/guest/headers'
 
@@ -28,10 +29,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // No referrer from the guest's pages: the table code is in their address (src/guest/headers.ts).
   // No other site frames the admin (src/frame-headers.ts, DA-O8).
-  headers: async () => [...guestHeaders(), ...frameHeaders()],
   // The development server prints each request's path; a guest's own booking link carries its
   // token in the path (#579), so those paths are never printed. (`next start` logs no requests.)
   logging: { incomingRequests: { ignore: GUEST_LINK_PATHS } },
+  // Font files get a CORS header (#281): the card form's frame fetches the venue's font from here.
+  headers: async () => [...guestHeaders(), ...frameHeaders(), ...fontHeaders()],
   // Workspace packages export TypeScript source (see README, "Workspace packages"),
   // so Next has to compile them. @restro/barsy is deliberately absent: the web app
   // never imports it (CLAUDE.md, import boundaries).

@@ -264,8 +264,21 @@ describe("the venue's look reaches stripe.elements (#258, D130)", () => {
         }),
       },
     })
-    // No file for the font is served: the option is left out, not sent empty.
+    // The look carries no font file: the option is left out, not sent empty.
     expect(given).not.toHaveProperty('fonts')
+  })
+
+  it('hands the body font’s files to stripe.elements as the fonts option (#281)', async () => {
+    const files = [
+      {
+        family: 'Inter',
+        src: 'url(https://restro.example/_next/static/media/a.woff2)',
+        weight: '100 900',
+        unicodeRange: 'U+0000-00FF',
+      },
+    ]
+    const given = await optionsFor({ ...LOOK, fontFiles: files })
+    expect(given?.fonts).toEqual(files)
   })
 
   it('passes nothing of the look when the page has none: Stripe’s own default draws', async () => {
