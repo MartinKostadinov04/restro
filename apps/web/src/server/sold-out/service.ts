@@ -5,7 +5,8 @@
 // Who may: through the Studio (the composer and the item sheet), owners and admins (D46: waiters
 // never use our admin), whose mark `./studio.ts` logs first (#516); from Tonight, whoever reviews
 // orders (D147, #437). Both callers write the night's Log entry through `sold_out.mark` before
-// calling this; this function writes no Log entry of its own. Any venue, a POS venue included (D147). What it writes: core's
+// calling this; this function writes no Log entry of its own. Any venue, a POS venue included
+// (D147). What it writes: core's
 // `setSoldOutTonight`, one atomic change set through `apply()` that sets `for_sale = false` in the
 // venue's service edition, or clears that row. It has no way to write `true`: "back on sale" only
 // removes OUR mark, so an item barsy has off sale stays off sale. What it queues afterwards:

@@ -71,12 +71,9 @@ export async function markSoldOutInStudio(
       jobId: newId('jb'),
     },
   )
-  if (result.status !== 'accepted') {
-    logError('studio_sold_out_refused', new Error(result.code))
-    return { ok: false, error: failureOf(result.code) }
-  }
+  if (result.status !== 'accepted') return { ok: false, error: failureOf(result.code) }
   const actor: Actor = `user:${scope.userId}`
-  return setItemsSoldOut(
+  const saved = await setItemsSoldOut(
     {
       pool: scope.pool,
       tenantId: scope.tenantId,
@@ -88,4 +85,7 @@ export async function markSoldOutInStudio(
     services,
     input,
   )
+  // The Log already says the person marked: the failure is worth a line of its own, as Tonight's.
+  if (!saved.ok) logError('studio_sold_out_not_saved', new Error(saved.error))
+  return saved
 }

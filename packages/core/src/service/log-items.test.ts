@@ -132,13 +132,12 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
     expect(lines.filter((line) => line.kind === 'sold_out.marked')).toHaveLength(2)
     const [line] = lines
     expect(line?.via).toBe('studio')
-    // The command sorts the ids it names; the line keeps that order.
-    const byId = new Map<string, unknown>([
-      [GIN, { bg_BG: 'Джин тоник', en_US: 'Gin tonic' }],
-      [MOJITO, { bg_BG: 'Мохито', en_US: 'Mojito' }],
-      [GONE, null],
+    // In the order of the tap.
+    expect(line?.items).toEqual([
+      { bg_BG: 'Джин тоник', en_US: 'Gin tonic' },
+      { bg_BG: 'Мохито', en_US: 'Mojito' },
+      null,
     ])
-    expect(line?.items).toEqual([GIN, MOJITO, GONE].sort().map((id) => byId.get(id)))
     expect(JSON.stringify(lines)).not.toContain('nd_')
   })
 

@@ -131,7 +131,7 @@ describe.skipIf(!hasDatabase)('a sold-out mark in the Log (as the restro_app rol
     const written = (await lines()).slice(before)
     expect(written).toHaveLength(1)
     expect(written[0]).toMatchObject({ kind: 'sold_out.marked', via: 'tonight' })
-    expect(written[0]?.details).toEqual(soldOutEntryDetails([ITEM, OTHER].sort()))
+    expect(written[0]?.details).toEqual(soldOutEntryDetails([ITEM, OTHER]))
   })
 
   it("takes an owner's mark made in the Studio, and says it came from there", async () => {
@@ -144,7 +144,7 @@ describe.skipIf(!hasDatabase)('a sold-out mark in the Log (as the restro_app rol
         kind: 'sold_out.marked',
         actor: `user:${ownerUserId}`,
         via: 'studio',
-        details: soldOutEntryDetails([ITEM, OTHER].sort()),
+        details: soldOutEntryDetails([OTHER, ITEM]),
       },
     ])
   })

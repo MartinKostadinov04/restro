@@ -72,7 +72,9 @@ export function itemIdsOfLogEntry(details: Readonly<Record<string, unknown>>): s
 
 /** Writes the tap's one Log entry: the night's record of who marked what, and where. */
 async function recordSoldOutMark(stx: ServiceTx, command: SoldOutMark): Promise<ServiceResult> {
-  const itemIds = [...new Set(command.itemIds)].sort()
+  // In the order of the tap (the Studio's selection), each item once: the Log shows the first
+  // names of a bulk mark, so they are the ones the person picked first.
+  const itemIds = [...new Set(command.itemIds)]
   await stx.log({
     kind: command.soldOut ? 'sold_out.marked' : 'sold_out.cleared',
     details: soldOutEntryDetails(itemIds),

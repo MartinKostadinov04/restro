@@ -1754,7 +1754,7 @@ const SERVICE_SOURCE_VALUES = sql.raw(`('guest', 'staff', 'worker', 'provider', 
 const SERVICE_ACTOR_PATTERN = sql.raw(
   `'^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'`,
 )
-/** Where a staff answer came from (D122 §7); `studio` is a sold-out mark made in the Studio (#516). */
+/** Where a staff answer came from (D122 §7); `studio`: a sold-out mark made in the Studio (#516). */
 const VIA_VALUES = sql.raw(`('guest_page', 'tonight', 'telegram', 'worker', 'provider', 'studio')`)
 
 /** The provenance columns of a service row: its last write's source, actor and job (rule 2). */
