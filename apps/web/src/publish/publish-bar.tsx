@@ -20,6 +20,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { WRAPS } from '@/lib/wrapping'
 import type { PublishBarMenu, PublishBarView, PublishBlock } from '@/server/publish/view'
 
 import { publishBlock, targetOf, useBlockReason } from './publish-button'
@@ -34,9 +35,6 @@ interface Row {
 
 /** The change count a row shows: what differs, or everything for a first publish. */
 const countOf = (menu: PublishBarMenu): number => menu.changes ?? 0
-
-/** A button's words wrap when large text would run them off a phone (RR-79). */
-const WRAPS = 'h-auto min-h-9 max-w-full whitespace-normal'
 
 export function PublishBar({
   view,

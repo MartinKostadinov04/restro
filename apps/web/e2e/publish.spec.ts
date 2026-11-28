@@ -518,7 +518,7 @@ test('Settings › Publish: the Automation settings save the sync mode and "publ
   expect(await settings()).toMatchObject({ sync: { mode: 'auto' }, after: 'auto' })
 })
 
-test('Settings › Publish: Save is pressable while the time is still being typed (#428)', async () => {
+test('Settings › Publish: Save is pressable while the time is still being typed (#428), and the first press lands when the error line appears (#450)', async () => {
   await open(page, AUTOMATION)
   const time = page.getByTestId('automation-time')
   const stored = async () =>
@@ -538,12 +538,19 @@ test('Settings › Publish: Save is pressable while the time is still being type
   await expect(page.getByTestId('automation-saved')).toBeVisible()
   expect(await stored()).toBe(typed)
 
-  // A value that is not a time blocks the save and takes the focus.
+  // A value that is not a time blocks the save and takes the focus. The first press counts (#450):
+  // pressing Save leaves the field, whose error line appears between mouse-down and mouse-up, and
+  // it must not move Save out from under the pointer, or the press lands on nothing and the field
+  // is never given the focus back.
   await time.fill('99:99')
-  // Leaving the field shows its error line, which moves Save down: let that settle first.
-  await time.blur()
+  const save = page.getByTestId('automation-save')
+  const where = await save.boundingBox()
+  if (where === null) throw new Error('Save is not drawn')
+  await page.mouse.move(where.x + where.width / 2, where.y + where.height / 2)
+  await page.mouse.down()
   await expect(time).toHaveAttribute('aria-invalid', 'true')
-  await page.getByTestId('automation-save').click()
+  expect(await save.boundingBox(), 'the error line moved Save').toEqual(where)
+  await page.mouse.up()
   await expect(time).toBeFocused()
   await expect(page.getByTestId('automation-saved')).toHaveCount(0)
   expect(await stored()).toBe(typed)

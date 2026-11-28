@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import * as React from 'react'
 
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { formatDateText, parseDateText, stepDate } from '@/lib/clock-date-text'
 import { cn } from '@/lib/utils'
@@ -102,8 +103,8 @@ export function DateField({
   const invalid = blurredInvalid || ariaInvalid === true || ariaInvalid === 'true'
 
   return (
-    <div className={cn('relative min-w-0', className)}>
-      <div className="flex items-center gap-1">
+    <div className={cn('min-w-0', className)}>
+      <div className="relative flex items-center gap-1">
         <Input
           {...props}
           id={fieldId}
@@ -160,30 +161,26 @@ export function DateField({
         >
           <CalendarDays aria-hidden />
         </Button>
+        <input
+          ref={picker}
+          type="date"
+          tabIndex={-1}
+          aria-hidden
+          value={value}
+          min={min}
+          max={max}
+          className="pointer-events-none absolute right-0 bottom-0 size-px opacity-0"
+          onChange={(event) => {
+            if (event.target.value !== '') {
+              setDraft(null)
+              setBlurredInvalid(false)
+              reportValidity(false)
+              emit(event.target.value)
+            }
+          }}
+        />
       </div>
-      <input
-        ref={picker}
-        type="date"
-        tabIndex={-1}
-        aria-hidden
-        value={value}
-        min={min}
-        max={max}
-        className="pointer-events-none absolute right-0 bottom-0 size-px opacity-0"
-        onChange={(event) => {
-          if (event.target.value !== '') {
-            setDraft(null)
-            setBlurredInvalid(false)
-            reportValidity(false)
-            emit(event.target.value)
-          }
-        }}
-      />
-      {blurredInvalid ? (
-        <p id={errorId} role="alert" className="mt-1 text-sm text-destructive">
-          {t('dateInvalid')}
-        </p>
-      ) : null}
+      <FieldError id={errorId}>{blurredInvalid ? t('dateInvalid') : null}</FieldError>
     </div>
   )
 }
