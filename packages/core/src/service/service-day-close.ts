@@ -10,6 +10,8 @@
 //
 // The 31-day rows (notes, waiter calls, alerts, pauses, `night` Log entries) carry no column of
 // their own: the purge counts their 31 days from their service day (`serviceRetentionCutoffs`).
+// This is the only writer of `service_days`, and only for a day that has ended: ending the night
+// (`night.end`, the closing hour; `night-end.ts`) does not write it (#571).
 // A day is closed once: a repeat finds its `service_days` row and changes nothing (`by_state`).
 // A day whose payments or sent orders are still moving waits (`payments_open`, `orders_open`): a
 // payment held, cancelling or awaiting the guest at the day's end goes on afterwards, so the
@@ -50,7 +52,7 @@ import { accepted, refused, type ServiceResult } from './results'
 import { SETTLED_STATES } from './sent-order'
 
 /** What `service_days.totals` holds for a closed day: counts and minor-unit sums only. */
-export interface ServiceDayTotals {
+export interface ServiceDayTotals extends FunnelTotals {
   readonly sittings: number
   readonly sentOrders: number
   readonly sentOrdersAdded: number
@@ -75,6 +77,127 @@ export interface ServiceDayTotals {
   readonly paymentsUnconfirmed: number
   /** What those hold on the guests' cards, in minor units. */
   readonly unconfirmedMinor: number
+  /**
+   * The day's payments that carried a tip above zero (D144 §2: tip conversion is this over
+   * `payments`). Counted under the same rule as `tipMinor`: a captured payment. With `payments`
+   * and `tipMinor` it is money's: `night.view_full` only.
+   */
+  readonly paymentsTipped: number
+}
+
+/**
+ * The phone's side of the night (D144 §2), counted from the day's `guest_events` and, for the one
+ * timing, from its `sent_order.state` Log entries. Counts of the guest's own taps: they say
+ * nothing of what the venue took, so they are `night.view`.
+ */
+export interface FunnelTotals {
+  readonly menusOpened: number
+  readonly itemsOpened: number
+  readonly linesAdded: number
+  readonly linesRemoved: number
+  readonly sendsTried: number
+  /** `order.send_attempted` with an outcome other than `ok`. */
+  readonly sendsRefused: number
+  readonly paysStarted: number
+  readonly paysFinished: number
+  /** `pay.finished` with an outcome other than `ok`. */
+  readonly paysFailed: number
+  /** Calls opened on a phone; `waiterCalls` counts the service rows, the pair is useful. */
+  readonly callsOpened: number
+  /** Distinct sittings, so scan-to-send is a rate over sittings and not over taps. */
+  readonly sittingsWithMenuOpened: number
+  readonly sittingsWithLinesAdded: number
+  /** Locale to the number of times it was chosen: `{ bg_BG: 12, en_GB: 3 }`. */
+  readonly languageChosen: Readonly<Record<string, number>>
+  /**
+   * The median seconds the POS took to answer a sent order the phone sent (from `sending` to the
+   * answer, whole seconds); null when no sent order of the day was answered by the POS.
+   */
+  readonly posAnswerSeconds: number | null
+}
+
+/** The numbers a night closed before #358 does not hold. */
+const FUNNEL_COUNT_KEYS = [
+  'menusOpened',
+  'itemsOpened',
+  'linesAdded',
+  'linesRemoved',
+  'sendsTried',
+  'sendsRefused',
+  'paysStarted',
+  'paysFinished',
+  'paysFailed',
+  'callsOpened',
+  'sittingsWithMenuOpened',
+  'sittingsWithLinesAdded',
+] as const satisfies readonly (keyof FunnelTotals)[]
+
+/** What a night's totals may lack: written after the first fourteen (#358). */
+type LateKey = keyof FunnelTotals | 'paymentsTipped'
+
+/**
+ * A closed day's totals as a reader gets them: the numbers a night closed before #358 never wrote
+ * are `null`, which means unknown. They are never 0: a zero would say "nobody opened the menu"
+ * about a night nobody counted, and a tip conversion over an unknown count would be a lie.
+ * (`posAnswerSeconds` is `null` too when a counted night had no POS answer to take a median of.)
+ */
+export type ReadServiceDayTotals = Omit<ServiceDayTotals, LateKey> & {
+  readonly [K in LateKey]: ServiceDayTotals[K] | null
+}
+
+/** The first fourteen numbers: they read 0 where an old close lacks one, as they always did. */
+const ORIGINAL_KEYS = [
+  'sittings',
+  'sentOrders',
+  'sentOrdersAdded',
+  'sentOrdersNotSent',
+  'sentOrdersUnconfirmed',
+  'addedMinor',
+  'waiterCalls',
+  'alerts',
+  'pauses',
+  'payments',
+  'capturedMinor',
+  'tipMinor',
+  'paymentsUnconfirmed',
+  'unconfirmedMinor',
+] as const satisfies readonly (keyof ServiceDayTotals)[]
+
+/** A counted number in a stored object: a finite number, else unknown. */
+function storedNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/**
+ * Reads what `service_days.totals` holds. The original fourteen read 0 where missing, as before.
+ * A key written later (the funnel, `paymentsTipped`) that is absent reads `null`, unknown, and the
+ * live count never fills the gap in a closed day (D144: a night is not recomputed from rows that
+ * may since have been swept).
+ */
+export function readStoredTotals(stored: Readonly<Record<string, unknown>>): ReadServiceDayTotals {
+  const original = Object.fromEntries(
+    ORIGINAL_KEYS.map((key) => [key, storedNumber(stored[key]) ?? 0]),
+  ) as unknown as Pick<ServiceDayTotals, (typeof ORIGINAL_KEYS)[number]>
+  const counted = Object.fromEntries(
+    [...FUNNEL_COUNT_KEYS, 'paymentsTipped', 'posAnswerSeconds'].map((key) => [
+      key,
+      storedNumber(stored[key]),
+    ]),
+  ) as unknown as Pick<
+    ReadServiceDayTotals,
+    (typeof FUNNEL_COUNT_KEYS)[number] | 'paymentsTipped' | 'posAnswerSeconds'
+  >
+  const language = stored.languageChosen
+  const languageChosen =
+    typeof language === 'object' && language !== null && !Array.isArray(language)
+      ? Object.fromEntries(
+          Object.entries(language).flatMap(([locale, n]) => {
+            const count = storedNumber(n)
+            return count === null ? [] : [[locale, count]]
+          }),
+        )
+      : null
+  return { ...original, ...counted, languageChosen }
 }
 
 /**
@@ -92,7 +215,9 @@ export async function serviceDayTotals(
     PAYMENT_UNCONFIRMED_REASONS.map((reason) => sql`${reason}`),
     sql`, `,
   )
-  const result = await tx.execute<Record<keyof ServiceDayTotals, string>>(sql`
+  const result = await tx.execute<
+    Record<(typeof ORIGINAL_KEYS)[number] | 'paymentsTipped', string>
+  >(sql`
     select
       (select count(*) from restro.sittings
         where venue_id = ${venueId} and service_date = ${day}) as "sittings",
@@ -128,12 +253,80 @@ export async function serviceDayTotals(
         and reason in (${unconfirmedReasons})) as "paymentsUnconfirmed",
       (select coalesce(sum(amount_minor), 0) from restro.payments
         where venue_id = ${venueId} and service_date = ${day} and state = 'unconfirmed'
-        and reason in (${unconfirmedReasons})) as "unconfirmedMinor"`)
+        and reason in (${unconfirmedReasons})) as "unconfirmedMinor",
+      (select count(*) from restro.payments
+        where venue_id = ${venueId} and service_date = ${day} and captured_minor is not null
+        and tip_minor > 0) as "paymentsTipped"`)
   const row = result.rows[0]
   if (row === undefined) throw new Error('the day totals query returned no row')
-  return Object.fromEntries(
+  const counted = Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, Number(value)]),
-  ) as unknown as ServiceDayTotals
+  ) as unknown as Omit<ServiceDayTotals, keyof FunnelTotals>
+  return { ...counted, ...(await funnelTotals(tx, venueId, day)) }
+}
+
+/**
+ * The phone's funnel of one day: one pass over the day's `guest_events` (the
+ * `(venue_id, service_date, kind)` index serves the day), and one over the day's POS answers. A
+ * day with no events gives zeros; the median is `null` where there is nothing to take it of.
+ */
+export async function funnelTotals(
+  tx: Pick<ReadTx, 'execute'>,
+  venueId: string,
+  day: string,
+): Promise<FunnelTotals> {
+  const events = await tx.execute<Record<string, unknown>>(sql`
+    select
+      count(*) filter (where kind = 'menu.opened') as "menusOpened",
+      count(*) filter (where kind = 'item.opened') as "itemsOpened",
+      count(*) filter (where kind = 'order.line_added') as "linesAdded",
+      count(*) filter (where kind = 'order.line_removed') as "linesRemoved",
+      count(*) filter (where kind = 'order.send_attempted') as "sendsTried",
+      count(*) filter (where kind = 'order.send_attempted' and outcome is distinct from 'ok')
+        as "sendsRefused",
+      count(*) filter (where kind = 'pay.started') as "paysStarted",
+      count(*) filter (where kind = 'pay.finished') as "paysFinished",
+      count(*) filter (where kind = 'pay.finished' and outcome is distinct from 'ok')
+        as "paysFailed",
+      count(*) filter (where kind = 'waiter.call_opened') as "callsOpened",
+      count(distinct sitting_id) filter (where kind = 'menu.opened') as "sittingsWithMenuOpened",
+      count(distinct sitting_id) filter (where kind = 'order.line_added')
+        as "sittingsWithLinesAdded",
+      coalesce(
+        (select jsonb_object_agg(chosen.locale, chosen.n)
+           from (select locale, count(*) as n from restro.guest_events
+                  where venue_id = ${venueId} and service_date = ${day}
+                    and kind = 'language.chosen' and locale is not null
+                  group by locale) chosen),
+        '{}'::jsonb) as "languageChosen"
+    from restro.guest_events
+    where venue_id = ${venueId} and service_date = ${day}`)
+  const row = events.rows[0]
+  if (row === undefined) throw new Error('the funnel query returned no row')
+  // The POS's answer: the time from a sent order entering `sending` to the Log entry that settles
+  // it as Added or Not sent from `sending` or `checking`. An answer a person gave later
+  // (Unconfirmed to Added) is not the POS's, and a Not sent from `waiting` never reached it.
+  const answers = await tx.execute<{ median: string | null }>(sql`
+    select round(percentile_cont(0.5) within group (
+             order by extract(epoch from entry.at - sent.sent_at)))::text as "median"
+      from restro.sent_orders sent
+      join restro.log_entries entry on entry.sent_order_id = sent.id
+     where sent.venue_id = ${venueId} and sent.service_date = ${day}
+       and sent.sent_at is not null
+       and entry.kind = 'sent_order.state'
+       and entry.from_state in ('sending', 'checking')
+       and entry.to_state in ('added', 'not_sent')`)
+  const median = answers.rows[0]?.median
+  const language = row.languageChosen as Record<string, number | string>
+  return {
+    ...(Object.fromEntries(
+      FUNNEL_COUNT_KEYS.map((key) => [key, Number(row[key])]),
+    ) as unknown as Pick<FunnelTotals, (typeof FUNNEL_COUNT_KEYS)[number]>),
+    languageChosen: Object.fromEntries(
+      Object.entries(language).map(([locale, n]) => [locale, Number(n)]),
+    ),
+    posAnswerSeconds: median === null || median === undefined ? null : Number(median),
+  }
 }
 
 /** What an alert's `details.clearedAt` and its Log line's `at` say: the day's close cleared it. */
