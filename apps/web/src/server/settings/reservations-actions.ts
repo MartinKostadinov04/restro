@@ -9,7 +9,7 @@
 import { idSchema } from '@restro/core'
 import { GUEST_MAY_VALUES } from '@restro/core/service'
 import { z } from 'zod'
-import { revalidateVenueScreens, revalidateVenueScreens } from '@/server/revalidate-venue'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { queueBookingFile } from './booking-file'
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'

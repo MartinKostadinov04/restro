@@ -7,7 +7,7 @@
 // the booking page offers, so a save queues the venue's booking file with it (#577).
 import { idSchema } from '@restro/core'
 import { z } from 'zod'
-import { revalidateVenueScreens, revalidateVenueScreens } from '@/server/revalidate-venue'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { queueBookingFile } from './booking-file'
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
