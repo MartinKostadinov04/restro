@@ -122,7 +122,7 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
     expect(line).toMatchObject({
       kind: 'sold_out.marked',
       via: 'tonight',
-      items: [{ bg_BG: 'Мохито', en_US: 'Mojito' }],
+      items: [{ name: { bg_BG: 'Мохито', en_US: 'Mojito' }, defaultLocale: 'bg_BG' }],
     })
   })
 
@@ -134,8 +134,8 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
     expect(line?.via).toBe('studio')
     // In the order of the tap.
     expect(line?.items).toEqual([
-      { bg_BG: 'Джин тоник', en_US: 'Gin tonic' },
-      { bg_BG: 'Мохито', en_US: 'Mojito' },
+      { name: { bg_BG: 'Джин тоник', en_US: 'Gin tonic' }, defaultLocale: 'bg_BG' },
+      { name: { bg_BG: 'Мохито', en_US: 'Mojito' }, defaultLocale: 'bg_BG' },
       null,
     ])
     expect(JSON.stringify(lines)).not.toContain('nd_')
@@ -150,7 +150,9 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
     expect(renamed.rejected).toEqual([])
     await publish()
     const oldest = (await logLines()).filter((line) => line.kind === 'sold_out.marked').at(-1)
-    expect(oldest?.items).toEqual([{ bg_BG: 'Мохито XL', en_US: 'Mojito XL' }])
+    expect(oldest?.items).toEqual([
+      { name: { bg_BG: 'Мохито XL', en_US: 'Mojito XL' }, defaultLocale: 'bg_BG' },
+    ])
   })
 
   it("names an out-of-stock alert's item the same way, and a gone one as null", async () => {
@@ -177,7 +179,7 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
     const alerts = (await logLines()).filter((line) => line.kind === 'alert.raised')
     expect(alerts.map((line) => line.items)).toEqual([
       [null],
-      [{ bg_BG: 'Джин тоник', en_US: 'Gin tonic' }],
+      [{ name: { bg_BG: 'Джин тоник', en_US: 'Gin tonic' }, defaultLocale: 'bg_BG' }],
     ])
   })
 
@@ -186,5 +188,13 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
       (line) => !line.kind.startsWith('sold_out.') && !line.kind.startsWith('alert.'),
     )
     expect(others.every((line) => line.items.length === 0)).toBe(true)
+  })
+
+  it('names nothing from a menu in the bin, though its publish pointer stays', async () => {
+    // Last: it puts the venue's one menu in the bin, as binning a menu does.
+    await world.owner.query(`update restro.menus set deleted_at = now() where id = $1`, [menuId])
+    const marks = (await logLines()).filter((line) => line.kind === 'sold_out.marked')
+    expect(marks.length).toBeGreaterThan(0)
+    expect(marks.every((line) => line.items.every((item) => item === null))).toBe(true)
   })
 })

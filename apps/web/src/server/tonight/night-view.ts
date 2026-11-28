@@ -4,10 +4,11 @@
 // database. Plain data, safe to send to the browser: our ids and public fields only (rule 3),
 // times as text in the venue's zone, money as minor units (the screen formats it through the
 // `money` module).
-import { type LocalizedText, REFUSAL_CODES } from '@restro/core'
+import { REFUSAL_CODES } from '@restro/core'
 import {
   type AlertLocale,
   alertMessage,
+  type LogItemName,
   type LogKind,
   type LogLine,
   type LogPage,
@@ -511,16 +512,18 @@ export interface LogLineView {
 }
 
 /**
- * A menu text in the reader's language: the locale of that language (`bg_BG` for `bg`), else the
- * first text the item has. Null for none.
+ * An item's guest-menu name in the reader's language: the locale of that language (`bg_BG` for
+ * `bg`), else the menu's default language, else the first text the item has, as the composer
+ * falls back. Null for none.
  */
-export function menuTextIn(locale: AlertLocale, text: LocalizedText | null): string | null {
-  if (text === null) return null
-  const entries = Object.entries(text).filter(
+export function menuTextIn(locale: AlertLocale, item: LogItemName | null): string | null {
+  if (item === null) return null
+  const entries = Object.entries(item.name).filter(
     (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== '',
   )
   const own = entries.find(([key]) => key === locale || key.startsWith(`${locale}_`))
-  return (own ?? entries[0])?.[1] ?? null
+  const fallback = entries.find(([key]) => key === item.defaultLocale)
+  return (own ?? fallback ?? entries[0])?.[1] ?? null
 }
 
 /** The Log's day as the screen draws it. */

@@ -647,7 +647,14 @@ export interface LogLine {
    * public name the guest menu shows now (`publicItemNames`), or null for an item no published
    * menu of the venue holds any more. Never an id (rule 3). Empty for every other entry.
    */
-  readonly items: readonly (LocalizedText | null)[]
+  readonly items: readonly (LogItemName | null)[]
+}
+
+/** An item's public name in the guest menu, with that menu's default language to fall back on. */
+export interface LogItemName {
+  readonly name: LocalizedText
+  /** The snapshot's `locales.default` (`bg_BG`); null where the snapshot names none. */
+  readonly defaultLocale: string | null
 }
 
 /** The kinds whose entries may name items (`itemIdsOfLogEntry`): sold-out marks and alerts. */
@@ -668,18 +675,22 @@ function itemIdsOfLine(kind: string, details: Readonly<Record<string, unknown>>)
  * The guest menu's public names of these items (#514): each item's `name` in the current
  * snapshot of one of the venue's menus, which is what the guests' phones show now, so a renamed
  * item reads by its new name. One query for the whole page. An item no published menu holds (put
- * in the bin, hidden, never published) has no entry; the Log words that without the item.
+ * in the bin, hidden, never published) has no entry; the Log words that without the item. A
+ * menu in the bin names nothing, though its pointer stays. An item on several menus takes its
+ * name from the first menu by id: the same item reads the same on every line of the page.
  */
 async function publicItemNames(
   tx: ReadTx,
   venueId: string,
   itemIds: readonly string[],
-): Promise<ReadonlyMap<string, LocalizedText>> {
-  const names = new Map<string, LocalizedText>()
+): Promise<ReadonlyMap<string, LogItemName>> {
+  const names = new Map<string, LogItemName>()
   if (itemIds.length === 0) return names
-  const found = await tx.execute<{ item_id: string; name: unknown }>(sql`
-    select ids.id as item_id, s.body -> 'items' -> ids.id -> 'name' as name
+  const found = await tx.execute<{ item_id: string; name: unknown; default_locale: unknown }>(sql`
+    select ids.id as item_id, s.body -> 'items' -> ids.id -> 'name' as name,
+           s.body -> 'locales' ->> 'default' as default_locale
     from restro.publish_pointers p
+    join restro.menus m on m.id = p.menu_id and m.deleted_at is null
     join restro.snapshots s on s.id = p.current_snapshot_id
     cross join unnest(${sql.param([...itemIds])}::text[]) as ids(id)
     where p.venue_id = ${venueId}
@@ -688,7 +699,9 @@ async function publicItemNames(
   for (const row of found.rows) {
     if (names.has(row.item_id)) continue
     const name = LocalizedTextSchema.safeParse(row.name)
-    if (name.success && Object.keys(name.data).length > 0) names.set(row.item_id, name.data)
+    if (!name.success || Object.keys(name.data).length === 0) continue
+    const defaultLocale = typeof row.default_locale === 'string' ? row.default_locale : null
+    names.set(row.item_id, { name: name.data, defaultLocale })
   }
   return names
 }

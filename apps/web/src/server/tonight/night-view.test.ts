@@ -257,7 +257,7 @@ describe('a Log line', () => {
   })
 
   it("names a sold-out line's items in the admin's language, counting the ones gone (#514)", () => {
-    const mojito = { bg_BG: 'Мохито', en_US: 'Mojito' }
+    const mojito = { name: { bg_BG: 'Мохито', en_US: 'Mojito' }, defaultLocale: 'bg_BG' }
     const view = logLineView(
       line({ kind: 'sold_out.marked', via: 'tonight', items: [mojito, null] }),
       input,
@@ -277,7 +277,7 @@ describe('a Log line', () => {
       line({
         kind: 'alert.raised',
         reason: 'item_out_of_stock',
-        items: [{ bg_BG: 'Мохито', en_US: 'Mojito' }],
+        items: [{ name: { bg_BG: 'Мохито', en_US: 'Mojito' }, defaultLocale: 'bg_BG' }],
       }),
       input,
     )
@@ -289,12 +289,15 @@ describe('a Log line', () => {
     expect(gone.alertTitle).toBe('Out of stock in Mistral: an item. Hidden from the guest menu.')
   })
 
-  it('takes a menu text in the reader’s language, else the first one the item has', () => {
-    expect(menuTextIn('bg', { bg_BG: 'Мохито', en_US: 'Mojito' })).toBe('Мохито')
-    expect(menuTextIn('en', { bg_BG: 'Мохито', en_US: 'Mojito' })).toBe('Mojito')
-    expect(menuTextIn('en', { bg_BG: 'Мохито' })).toBe('Мохито')
+  it('takes a menu text in the reader’s language, else the menu’s default, else the first', () => {
+    const both = { bg_BG: 'Мохито', en_US: 'Mojito' }
+    expect(menuTextIn('bg', { name: both, defaultLocale: 'en_US' })).toBe('Мохито')
+    expect(menuTextIn('en', { name: both, defaultLocale: 'bg_BG' })).toBe('Mojito')
+    const noEnglish = { bg_BG: 'Мохито', de_DE: 'Mojito-DE' }
+    expect(menuTextIn('en', { name: noEnglish, defaultLocale: 'de_DE' })).toBe('Mojito-DE')
+    expect(menuTextIn('en', { name: noEnglish, defaultLocale: null })).toBe('Мохито')
     expect(menuTextIn('en', null)).toBeNull()
-    expect(menuTextIn('en', {})).toBeNull()
+    expect(menuTextIn('en', { name: {}, defaultLocale: 'bg_BG' })).toBeNull()
   })
 
   it('keeps the answer apart from an ordinary move', () => {
