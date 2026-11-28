@@ -251,6 +251,19 @@ describe.skipIf(!hasDatabase)('the night’s end (as the restro_app role)', () =
     ).toMatchObject({ closed: 0 })
     expect(await logCount('night.closed')).toBe(1)
     expect((await sittingEnd(paying as string))?.ended_at).toBeNull()
+    // The night's end is not the service day's close (#571): `service_days` stays empty for the
+    // night until its service day has ended, and the close refuses the night while it runs.
+    expect(
+      (
+        await world.owner.query(
+          'select 1 from restro.service_days where venue_id = $1 and service_date = $2',
+          [world.venueId, NIGHT],
+        )
+      ).rowCount,
+    ).toBe(0)
+    expect(
+      await run({ type: 'service_day.close', serviceDate: NIGHT }, worker(AFTER_CLOSING)),
+    ).toMatchObject({ status: 'refused', code: 'day_not_ended' })
 
     // A booking on the ended night is taken, and the form is told the night is closed.
     const checks = await readBookingChecks(world.app, {
