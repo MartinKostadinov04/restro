@@ -2,9 +2,10 @@
 # (docs/agents/lead.md; docs/architecture/stack.md "Environments and delivery", step 6).
 # The rule itself, with its tests, is scripts/freeze-window.mjs.
 #
-# A pull request into `production` fails inside the window unless it carries the label
-# `freeze-override` (Martin adds it for an approved fix). The check re-runs when a label is
-# added or removed.
+# A pull request into `main` fails inside the window unless it carries the label `freeze-override`
+# (Martin adds it for an approved fix). `main` is production and moves only when Martin promotes
+# `staging` into it, so a pull request into `main` is a promotion to production. The check
+# re-runs when a label is added or removed.
 #
 # Known limit: this check is evaluated on PR activity, so a PR that went green before Thursday
 # 18:00 can still be merged inside the window. The production deploy pipeline (added with
@@ -15,7 +16,7 @@ name: Production freeze check
 on:
   pull_request:
     branches:
-      - production
+      - main
     types:
       - opened
       - reopened
