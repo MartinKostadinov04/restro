@@ -133,6 +133,11 @@ export async function reconcileRefunds(
   locked: Locked,
   refunds: readonly ObservedRefund[],
   totalMinor: number,
+  /**
+   * For a reading of one card of a group payment (#546): that card's rows only, and what the card
+   * held as refunded before. Left out, the payment's own rows and total, as ever.
+   */
+  card?: { readonly holdId: string; readonly refundedMinor: number },
 ): Promise<{
   readonly added: number
   readonly failed: number
@@ -147,11 +152,16 @@ export async function reconcileRefunds(
   const rows = await stx.tx
     .select()
     .from(paymentRefunds)
-    .where(eq(paymentRefunds.paymentId, payment.id))
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, payment.id),
+        card === undefined ? undefined : eq(paymentRefunds.holdId, card.holdId),
+      ),
+    )
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .for('update')
   const byRef = new Map<string, RefundRow>()
-  let recorded = payment.refundedMinor
+  let recorded = card?.refundedMinor ?? payment.refundedMinor
   let rowsMinor = 0
   for (const row of rows) {
     if (row.providerRefundRef !== null) byRef.set(row.providerRefundRef, row)
@@ -216,7 +226,7 @@ export async function reconcileRefunds(
         recorded = subtractMinor(recorded, refund.amountMinor)
         continue
       }
-      await addRefundRow(stx, locked, refund)
+      await addRefundRow(stx, locked, refund, card?.holdId ?? null)
       rowsMinor = addMinor(rowsMinor, refund.amountMinor)
       added += 1
     } else if (refund.failed && row.failedAt === null) {
@@ -260,11 +270,15 @@ async function confirmRefund(stx: ServiceTx, locked: Locked, row: RefundRow): Pr
       refundId: row.id,
       amountMinor: row.amountMinor,
       providerKind: payment.providerKind,
+      ...cardOf(row),
     },
   })
 }
 
-/** A refund the provider says did not go through: its row is marked and its alert closes. */
+/**
+ * A refund the provider says did not go through: its row is marked and its alert closes. One card's
+ * refund of a group payment's line is tried again instead (`afterRefundFailed`).
+ */
 async function markRefundFailed(stx: ServiceTx, locked: Locked, row: RefundRow): Promise<void> {
   const { payment } = locked
   await stx.tx
@@ -281,13 +295,103 @@ async function markRefundFailed(stx: ServiceTx, locked: Locked, row: RefundRow):
       refundId: row.id,
       amountMinor: row.amountMinor,
       providerKind: payment.providerKind,
+      ...cardOf(row),
     },
   })
-  await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, row.id))
+  await afterRefundFailed(stx, locked, row)
+}
+
+/** The card of a group payment a refund went to, for the Log's details; nothing on one card. */
+export function cardOf(row: Pick<RefundRow, 'holdId'>): { holdId?: string } {
+  return row.holdId === null ? {} : { holdId: row.holdId }
+}
+
+/**
+ * How many times one card's refund of a group payment's line is asked of the provider, the first
+ * included, before it stays "did not go through" (#546). A refusal is the provider's final word for
+ * that idempotency key, so each try is a row of its own with its own id and key; the failed row paid
+ * nothing, so a new one can never pay that card twice.
+ */
+export const REFUND_CARD_TRIES = 3
+
+/**
+ * After a refund row did not go through. One card's refund of a group payment's line is tried
+ * again, as a new row with the same amount and the day the staff tapped, until its tries run out;
+ * the line reads "refund being sent" meanwhile (D72). The alert about the refund closes only once
+ * no row of the line stands any more; on a payment with one card, at once, as before.
+ */
+export async function afterRefundFailed(
+  stx: ServiceTx,
+  locked: Locked,
+  row: RefundRow,
+): Promise<void> {
+  const { payment } = locked
+  if (row.origin !== 'line' || row.holdId === null || row.linePosition === null) {
+    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, row.id))
+    return
+  }
+  const lineRows = await stx.tx
+    .select({
+      id: paymentRefunds.id,
+      holdId: paymentRefunds.holdId,
+      failedAt: paymentRefunds.failedAt,
+    })
+    .from(paymentRefunds)
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, payment.id),
+        eq(paymentRefunds.origin, 'line'),
+        eq(paymentRefunds.linePosition, row.linePosition),
+      ),
+    )
+  const tries = lineRows.filter((other) => other.holdId === row.holdId).length
+  if (tries < REFUND_CARD_TRIES) {
+    const id = newId('rf')
+    await stx.tx.insert(paymentRefunds).values({
+      id,
+      tenantId: stx.tenantId,
+      venueId: stx.venueId,
+      paymentId: payment.id,
+      origin: 'line',
+      linePosition: row.linePosition,
+      holdId: row.holdId,
+      amountMinor: row.amountMinor,
+      seenAt: await stx.dbNow(),
+      serviceDate: row.serviceDate,
+      ...stx.provenance,
+    })
+    await stx.log({
+      kind: 'payment.refund_requested',
+      paymentId: payment.id,
+      tableId: payment.tableId,
+      sittingId: payment.sittingId,
+      toState: 'requested',
+      reason: 'retry',
+      details: {
+        refundId: id,
+        retryOf: row.id,
+        amountMinor: row.amountMinor,
+        line: row.linePosition,
+        holdId: row.holdId,
+        providerKind: payment.providerKind,
+      },
+    })
+    return
+  }
+  // The card's tries ran out: the Log and the end of the night show it did not go through (148).
+  if (lineRows.some((other) => other.failedAt === null && other.id !== row.id)) return
+  for (const other of lineRows) {
+    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, other.id))
+  }
 }
 
 /** A new refund: its row, its Log entry and one alert for the venue's group. */
-async function addRefundRow(stx: ServiceTx, locked: Locked, refund: ObservedRefund): Promise<void> {
+async function addRefundRow(
+  stx: ServiceTx,
+  locked: Locked,
+  refund: ObservedRefund,
+  holdId: string | null,
+): Promise<void> {
   const { payment } = locked
   const id = newId('rf')
   await stx.tx.insert(paymentRefunds).values({
@@ -295,6 +399,7 @@ async function addRefundRow(stx: ServiceTx, locked: Locked, refund: ObservedRefu
     tenantId: stx.tenantId,
     venueId: stx.venueId,
     paymentId: payment.id,
+    holdId,
     providerRefundRef: refund.ref,
     amountMinor: refund.amountMinor,
     seenAt: await stx.dbNow(),
@@ -307,7 +412,12 @@ async function addRefundRow(stx: ServiceTx, locked: Locked, refund: ObservedRefu
     tableId: payment.tableId,
     sittingId: payment.sittingId,
     toState: 'seen',
-    details: { refundId: id, amountMinor: refund.amountMinor, providerKind: payment.providerKind },
+    details: {
+      refundId: id,
+      amountMinor: refund.amountMinor,
+      providerKind: payment.providerKind,
+      ...(holdId === null ? {} : { holdId }),
+    },
   })
   await insertRefundAlert(stx, payment, id)
 }

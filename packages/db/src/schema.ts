@@ -3058,6 +3058,11 @@ export const paymentRefunds = restro.table(
      * bill says "refunded" only from then (D72). Null for a `provider` row, which is read by definition.
      */
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    /**
+     * The guest's card of a group payment this refund went to (`payment_holds`, #546): one row per
+     * card, each its own idempotency key. Null on a payment with one card.
+     */
+    holdId: text('hold_id'),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -3067,7 +3072,17 @@ export const paymentRefunds = restro.table(
     // A line is refunded once: a second row for it only after the first did not go through.
     uniqueIndex('payment_refunds_line_unique')
       .on(t.paymentId, t.linePosition)
-      .where(sql`${t.origin} = 'line' and ${t.failedAt} is null`),
+      .where(sql`${t.origin} = 'line' and ${t.failedAt} is null and ${t.holdId} is null`),
+    // On a group payment, once per line per card: no card is refunded twice for one line (#546).
+    uniqueIndex('payment_refunds_line_hold_unique')
+      .on(t.paymentId, t.linePosition, t.holdId)
+      .where(sql`${t.origin} = 'line' and ${t.failedAt} is null and ${t.holdId} is not null`),
+    // A card of this very payment, never another payment's.
+    foreignKey({
+      name: 'payment_refunds_hold_fk',
+      columns: [t.tenantId, t.paymentId, t.holdId],
+      foreignColumns: [paymentHolds.tenantId, paymentHolds.paymentId, paymentHolds.id],
+    }),
     check('payment_refunds_origin', sql`${t.origin} in ('provider', 'line')`),
     check(
       'payment_refunds_line',
@@ -3221,6 +3236,11 @@ export const paymentHolds = restro.table(
     tipMinor: bigint('tip_minor', { mode: 'number' }).notNull().default(0),
     /** What was captured, once captured: never above the amount held. */
     capturedMinor: bigint('captured_minor', { mode: 'number' }),
+    /**
+     * What the provider lists as refunded on this card, as read back (`payment.observe`, #546):
+     * never above what was captured. The payment's `refunded_minor` is the sum over its cards.
+     */
+    refundedMinor: bigint('refunded_minor', { mode: 'number' }).notNull().default(0),
     /** ISO 4217, upper case: the payment's. */
     currency: text('currency').notNull(),
     providerKind: text('provider_kind').notNull(),
@@ -3247,6 +3267,8 @@ export const paymentHolds = restro.table(
   (t) => [
     unique('payment_holds_tenant_id_id_unique').on(t.tenantId, t.id),
     unique('payment_holds_tenant_id_action_id_unique').on(t.tenantId, t.actionId),
+    // What a refund row's card points at: a hold of that refund's own payment (#546).
+    unique('payment_holds_tenant_payment_id_unique').on(t.tenantId, t.paymentId, t.id),
     unique('payment_holds_handle_hash_unique').on(t.handleHash),
     venueFk('payment_holds', t),
     foreignKey({
@@ -3268,6 +3290,10 @@ export const paymentHolds = restro.table(
     check(
       'payment_holds_captured_minor',
       sql`${t.capturedMinor} is null or ${t.capturedMinor} between 0 and ${t.amountMinor}`,
+    ),
+    check(
+      'payment_holds_refunded_minor',
+      sql`${t.refundedMinor} >= 0 and ${t.refundedMinor} <= coalesce(${t.capturedMinor}, 0)`,
     ),
     check('payment_holds_currency', sql`${t.currency} ~ '^[A-Z]{3}$'`),
     check('payment_holds_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),

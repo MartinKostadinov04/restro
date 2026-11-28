@@ -85,6 +85,8 @@ const TABLES_CHILDREN_FIRST = [
   // The paying tables (migration 0030), before the service tables they refer to.
   'payment_refunds',
   'payment_steps',
+  // A group payment's cards (0058), after the refunds and steps that name them (#546).
+  'payment_holds',
   'payment_lines',
   'payments',
   'payment_accounts',

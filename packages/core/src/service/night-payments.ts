@@ -46,6 +46,7 @@ import {
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
 import type { DisputeEvidenceInput, EvidenceWho } from './dispute-evidence'
+import { lineRefundStanding } from './line-refund-state'
 import type { NightPayWhat } from './night-export'
 import {
   accessOf,
@@ -989,6 +990,7 @@ export async function readPaymentDetail(
       .select({
         refundId: paymentRefunds.id,
         position: paymentRefunds.linePosition,
+        holdId: paymentRefunds.holdId,
         amountMinor: paymentRefunds.amountMinor,
         failedAt: paymentRefunds.failedAt,
         confirmedAt: paymentRefunds.confirmedAt,
@@ -1099,26 +1101,22 @@ export async function readPaymentDetail(
               },
       }),
     )
+    // A group payment's line has one row per card (#546): its amount over every card, and
+    // "refunded" once every card is confirmed.
     const lines: PaymentLineDetail[] = lineRows.map((line) => {
-      const refund =
-        lineRefundRows.findLast(
-          (candidate) => candidate.position === line.position && candidate.failedAt === null,
-        ) ?? lineRefundRows.findLast((candidate) => candidate.position === line.position)
+      const refund = lineRefundStanding(
+        lineRefundRows.filter((candidate) => candidate.position === line.position),
+      )
       return {
         ...line,
         refund:
-          refund === undefined
+          refund === null
             ? null
             : {
-                refundId: refund.refundId,
-                state:
-                  refund.failedAt !== null
-                    ? 'failed'
-                    : refund.confirmedAt !== null
-                      ? 'refunded'
-                      : 'sending',
+                refundId: refund.first.refundId,
+                state: refund.state,
                 amountMinor: refund.amountMinor,
-                by: names.get(refund.actor) ?? RESTRO,
+                by: names.get(refund.first.actor) ?? RESTRO,
               },
       }
     })

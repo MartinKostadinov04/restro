@@ -265,6 +265,78 @@ export function sharePartProblem(input: {
   return null
 }
 
+/** One card of a group payment, as a refund split sees it (D160 §3, 2.15). */
+export interface RefundCard {
+  /** What the card paid of the bill (its part, without its tip): the share it is weighed by. */
+  readonly paidMinor: number
+  /** What may still go back to it: what it was charged less what it already got back. */
+  readonly roomMinor: number
+}
+
+/**
+ * Splits one refund across the cards of a group payment in proportion to what each paid (D160 §3,
+ * 2.15; #546), in integer minor units (rule 8, BigInt inside). A card whose proportion is above its
+ * room gets its room, and the rest is split again in proportion among the others. Each card then
+ * gets its proportion rounded down; the cents left by rounding go to the card that paid the most
+ * (ties: the first card), and past its room to the next, so no card ever gets back more than it was
+ * charged less what it already got back. The answer is in the cards' order and sums to
+ * `refundMinor`. Null when the cards' rooms together are below the refund, or nothing was paid.
+ *
+ * `splitRefundMinor(1200, [4000, 3000, 1500, 1500] paid, rooms ample)` → `[480, 360, 180, 180]`.
+ */
+export function splitRefundMinor(
+  refundMinor: number,
+  cards: readonly RefundCard[],
+): number[] | null {
+  assertMinor(refundMinor, 'the refund')
+  for (const card of cards) {
+    assertMinor(card.paidMinor, 'what a card paid')
+    assertMinor(card.roomMinor, "a card's room")
+  }
+  const paid = cards.reduce((total, card) => total + BigInt(card.paidMinor), 0n)
+  const room = cards.reduce((total, card) => total + BigInt(card.roomMinor), 0n)
+  if (BigInt(refundMinor) > room) return null
+  if (refundMinor === 0) return cards.map(() => 0)
+  if (paid === 0n) return null
+
+  // Cards whose proportion is above their room take their room; the rest is weighed again.
+  const shares: (number | null)[] = cards.map(() => null)
+  let remaining = BigInt(refundMinor)
+  for (;;) {
+    const open = cards.flatMap((card, index) => (shares[index] === null ? [{ card, index }] : []))
+    const weight = open.reduce((total, { card }) => total + BigInt(card.paidMinor), 0n)
+    if (weight === 0n) break
+    const capped = open.filter(
+      ({ card }) => remaining * BigInt(card.paidMinor) > BigInt(card.roomMinor) * weight,
+    )
+    if (capped.length === 0) {
+      for (const { card, index } of open) {
+        shares[index] = Number((remaining * BigInt(card.paidMinor)) / weight)
+      }
+      break
+    }
+    for (const { card, index } of capped) {
+      shares[index] = card.roomMinor
+      remaining -= BigInt(card.roomMinor)
+    }
+  }
+  const parts = shares.map((share) => share ?? 0)
+  let left = parts.reduce((total, share) => subtractMinor(total, share), refundMinor)
+  const byPaid = cards
+    .map((card, index) => ({ paid: card.paidMinor, index }))
+    .sort((a, b) => b.paid - a.paid || a.index - b.index)
+  for (const { index } of byPaid) {
+    if (left === 0) break
+    const card = cards[index]
+    const share = parts[index]
+    if (card === undefined || share === undefined) continue
+    const take = Math.min(left, subtractMinor(card.roomMinor, share))
+    parts[index] = addMinor(share, take)
+    left = subtractMinor(left, take)
+  }
+  return parts
+}
+
 const formatters = new Map<string, Intl.NumberFormat>()
 
 /**
