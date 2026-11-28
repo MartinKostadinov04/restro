@@ -42,6 +42,7 @@ import {
 } from '@restro/db'
 import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm'
 
+import { guestEventCountsOfDay } from '../events'
 import { ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { appendLogEntry, recordRetainUntil, tableOfAlert } from './log'
@@ -86,7 +87,7 @@ export interface ServiceDayTotals extends FunnelTotals {
 }
 
 /**
- * The phone's side of the night (D144 §2), counted from the day's `guest_events` and, for the one
+ * The phone's side of the night (D144 §2), counted from the day's guest events and, for the one
  * timing, from its `sent_order.state` Log entries. Counts of the guest's own taps: they say
  * nothing of what the venue took, so they are `night.view`.
  */
@@ -266,8 +267,8 @@ export async function serviceDayTotals(
 }
 
 /**
- * The phone's funnel of one day: one pass over the day's `guest_events` (the
- * `(venue_id, service_date, kind)` index serves the day), and one over the day's POS answers. A
+ * The phone's funnel of one day: the day's guest events counted in `core/events` (one pass, the
+ * `(venue_id, service_date, kind)` index serves the day), and one pass over the day's POS answers. A
  * day with no events gives zeros; the median is `null` where there is nothing to take it of.
  */
 export async function funnelTotals(
@@ -275,34 +276,7 @@ export async function funnelTotals(
   venueId: string,
   day: string,
 ): Promise<FunnelTotals> {
-  const events = await tx.execute<Record<string, unknown>>(sql`
-    select
-      count(*) filter (where kind = 'menu.opened') as "menusOpened",
-      count(*) filter (where kind = 'item.opened') as "itemsOpened",
-      count(*) filter (where kind = 'order.line_added') as "linesAdded",
-      count(*) filter (where kind = 'order.line_removed') as "linesRemoved",
-      count(*) filter (where kind = 'order.send_attempted') as "sendsTried",
-      count(*) filter (where kind = 'order.send_attempted' and outcome is distinct from 'ok')
-        as "sendsRefused",
-      count(*) filter (where kind = 'pay.started') as "paysStarted",
-      count(*) filter (where kind = 'pay.finished') as "paysFinished",
-      count(*) filter (where kind = 'pay.finished' and outcome is distinct from 'ok')
-        as "paysFailed",
-      count(*) filter (where kind = 'waiter.call_opened') as "callsOpened",
-      count(distinct sitting_id) filter (where kind = 'menu.opened') as "sittingsWithMenuOpened",
-      count(distinct sitting_id) filter (where kind = 'order.line_added')
-        as "sittingsWithLinesAdded",
-      coalesce(
-        (select jsonb_object_agg(chosen.locale, chosen.n)
-           from (select locale, count(*) as n from restro.guest_events
-                  where venue_id = ${venueId} and service_date = ${day}
-                    and kind = 'language.chosen' and locale is not null
-                  group by locale) chosen),
-        '{}'::jsonb) as "languageChosen"
-    from restro.guest_events
-    where venue_id = ${venueId} and service_date = ${day}`)
-  const row = events.rows[0]
-  if (row === undefined) throw new Error('the funnel query returned no row')
+  const events = await guestEventCountsOfDay(tx, venueId, day)
   // The POS's answer: the time from a sent order entering `sending` to the Log entry that settles
   // it as Added or Not sent from `sending` or `checking`. An answer a person gave later
   // (Unconfirmed to Added) is not the POS's, and a Not sent from `waiting` never reached it.
@@ -317,14 +291,8 @@ export async function funnelTotals(
        and entry.from_state in ('sending', 'checking')
        and entry.to_state in ('added', 'not_sent')`)
   const median = answers.rows[0]?.median
-  const language = row.languageChosen as Record<string, number | string>
   return {
-    ...(Object.fromEntries(
-      FUNNEL_COUNT_KEYS.map((key) => [key, Number(row[key])]),
-    ) as unknown as Pick<FunnelTotals, (typeof FUNNEL_COUNT_KEYS)[number]>),
-    languageChosen: Object.fromEntries(
-      Object.entries(language).map(([locale, n]) => [locale, Number(n)]),
-    ),
+    ...events,
     posAnswerSeconds: median === null || median === undefined ? null : Number(median),
   }
 }

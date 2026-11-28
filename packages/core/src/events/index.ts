@@ -32,3 +32,4 @@ export {
   type GuestEventSource,
   recordEvents,
 } from './record'
+export { type GuestEventCounts, guestEventCountsOfDay } from './day-counts'
