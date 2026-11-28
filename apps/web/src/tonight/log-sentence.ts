@@ -316,14 +316,51 @@ export const SENTENCES = {
   'guest.erased': (_l, c) => c.say('lg_guest_erased'),
   // The sweep of the parties nobody seated, which the worker does when a night ends unclosed.
   'night.swept': (_l, c) => c.say('lg_rv_night_swept'),
-  // An item marked sold out for the night where orders are reviewed, or put back on sale
-  // (D147, #437). The Log has no field for the item, so the line says what was done, not what.
-  'sold_out.marked': (_l, c) => c.say('lg_sold_out'),
-  'sold_out.cleared': (_l, c) => c.say('lg_back_on_sale'),
+  // An item marked sold out for the night, or put back on sale (D147, #437): in Tonight or in the
+  // Studio (#516), naming the items by the guest menu's names (#514).
+  'sold_out.marked': (l, c) => soldOutText(l, c, 'marked'),
+  'sold_out.cleared': (l, c) => soldOutText(l, c, 'cleared'),
   'lease.taken_over': null,
   'payment.hold_unread': null,
   'payment.hold': null,
 } as const satisfies Record<LogKind, Sentence | null>
+
+/** At most this many item names in one sold-out line; the rest read "and N more". */
+const SOLD_OUT_NAMES_SHOWN = 3
+
+/** The sentence of each sold-out line, by what was done and where, without and with its items. */
+const SOLD_OUT_SENTENCES = {
+  marked: {
+    tonight: ['lg_sold_out', 'lg_sold_out_items'],
+    studio: ['lg_sold_out_studio', 'lg_sold_out_studio_items'],
+  },
+  cleared: {
+    tonight: ['lg_back_on_sale', 'lg_sold_out_cleared_items'],
+    studio: ['lg_sold_out_cleared_studio', 'lg_sold_out_cleared_studio_items'],
+  },
+} as const
+
+/**
+ * A sold-out line: "Marked sold out tonight: Mojito", "… in the Studio: Mojito, Gin and 4 more".
+ * An item no published menu holds any more is counted, never named by its id (rule 3); a line
+ * whose one item is gone says what was done without it.
+ */
+function soldOutText(line: LogLineView, c: SentenceContext, done: 'marked' | 'cleared'): string {
+  const items = line.soldOut
+  const [bare, withItems] = SOLD_OUT_SENTENCES[done][items?.studio === true ? 'studio' : 'tonight']
+  if (items === undefined) return c.say(bare)
+  const shown = items.names.slice(0, SOLD_OUT_NAMES_SHOWN)
+  const more = items.names.length - shown.length + items.unnamed
+  if (shown.length === 0) {
+    return more > 1
+      ? c.say(withItems, { items: c.say('lg_sold_out_count', { n: more }) })
+      : c.say(bare)
+  }
+  const names = shown.join(', ')
+  return c.say(withItems, {
+    items: more === 0 ? names : c.say('lg_sold_out_more', { names, n: more }),
+  })
+}
 
 /** The sentence of a line; null for the kind that never shows. */
 export function logSentence(line: LogLineView, c: SentenceContext): string | null {

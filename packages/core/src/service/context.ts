@@ -19,8 +19,18 @@ export type ServiceOrigin = (typeof SERVICE_ORIGINS)[number]
 /** The `source` column's values (design §2.2; migration 0028's check). */
 export type ServiceSource = 'guest' | 'staff' | 'worker' | 'provider' | 'restro' | 'pos'
 
-/** The `via` column's values: where a write, a staff answer above all, came from (D122 §7). */
-export const VIA_VALUES = ['guest_page', 'tonight', 'telegram', 'worker', 'provider'] as const
+/**
+ * The `via` column's values: where a write, a staff answer above all, came from (D122 §7). The
+ * Studio is where an owner or admin marks items sold out from the menu (#516).
+ */
+export const VIA_VALUES = [
+  'guest_page',
+  'tonight',
+  'telegram',
+  'worker',
+  'provider',
+  'studio',
+] as const
 
 /** One `via`. */
 export type Via = (typeof VIA_VALUES)[number]
@@ -79,7 +89,7 @@ const ACTOR_KINDS_BY_ORIGIN: Readonly<Record<ServiceOrigin, readonly ServiceActo
 /** Where a staff answer may come from; guests and the worker have one place each. */
 const VIA_BY_ORIGIN: Readonly<Record<ServiceOrigin, readonly Via[]>> = {
   guest: ['guest_page'],
-  staff: ['tonight', 'telegram'],
+  staff: ['tonight', 'telegram', 'studio'],
   worker: ['worker', 'provider'],
 }
 

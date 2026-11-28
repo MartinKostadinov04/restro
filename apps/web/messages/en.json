@@ -2650,7 +2650,15 @@
     "sold_mark_t": "Sold out tonight: {name}",
     "sold_back_t": "Back on sale: {name}",
     "lg_sold_out": "Marked sold out tonight",
-    "lg_back_on_sale": "Put back on sale"
+    "lg_back_on_sale": "Put back on sale",
+    "lg_sold_out_items": "Marked sold out tonight: {items}",
+    "lg_sold_out_studio": "Marked sold out tonight in the Studio",
+    "lg_sold_out_studio_items": "Marked sold out tonight in the Studio: {items}",
+    "lg_sold_out_cleared_items": "Put back on sale: {items}",
+    "lg_sold_out_cleared_studio": "Put back on sale in the Studio",
+    "lg_sold_out_cleared_studio_items": "Put back on sale in the Studio: {items}",
+    "lg_sold_out_more": "{names} and {n} more",
+    "lg_sold_out_count": "{n} items"
   },
   "reservations": {
     "title": "Reservations",
