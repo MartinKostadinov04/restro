@@ -632,7 +632,7 @@ export interface PayingView {
   readonly recent: {
     readonly amountMinor: number
     readonly agoSeconds: number
-    /** When a whole-bill payment was confirmed (ms by the phone's clock); absent for a pay-first one (#586). */
+    /** When a whole-bill payment was confirmed (ms, from the server's `paidAt`); absent for a pay-first one (#586). */
     readonly billPaidAt?: number
   } | null
 }
