@@ -179,11 +179,13 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D172](decisions/D172.md) | Staging runs on Coolify on Martin's own server; production's host stays open | firm; refines D43 and D103 for staging only; refined by D179 |
 | [D173](decisions/D173.md) | A cache of an outside system's own objects is written by one narrow writer beside the two write paths | firm; refines rule 1 and D122 §9 by naming the third kind of data; replaces the lead's provisional ruling of 11-25 on #520 |
 | [D174](decisions/D174.md) | A song row is kept only while something refers to it and refreshed by its id before its thirty days are up | firm; settles #522's retention and source, replacing "keeps songs permanently"; the imported catalogue becomes #567 |
-| [D175](decisions/D175.md) | A prepayment's receipt is due when the money is taken: the POS issues it, emailed where it can, and the till to-do is the fallback | firm (Martin 11-28); refines D136 |
+| [D175](decisions/D175.md) | A prepayment's receipt is due when the money is taken: the POS issues it, emailed where it can, and the till to-do is the fallback | firm (Martin 11-28); refines D136; refined by D181 (the one advance discount at an in-app close) |
 | [D176](decisions/D176.md) | An online booking always asks for a phone; the switch that makes it optional covers only bookings staff enter | firm; refines D135 |
 | [D177](decisions/D177.md) | A hostess may confirm an online request without giving it a spot; the spot can be set later | firm; refines D136 |
 | [D178](decisions/D178.md) | Until the club has its own website, only the address configuration names may frame the booking page | firm; refines D136 |
 | [D179](decisions/D179.md) | Three branch lines: dev branches into `staging`, which Martin walks and promotes to `main`, which is production | firm; refines D172 (staging builds from `staging`) |
+| [D180](decisions/D180.md) | A prepaid party's credit is reserved: the app never lets the party pay away the part already paid | firm (Martin 11-28); refines D127 and D137 |
+| [D181](decisions/D181.md) | Where the venue chooses and its POS can, the app takes a party's prepayment off the bill | firm (Martin 11-28); refines D175, D127 3.2 and D148; needs D180 |
 
 ## Not repeated here
 `CLAUDE.md` holds the nine rules, the import boundaries, the testing rules and the report format; `docs/agents/lead.md` the lead workflow; `docs/open-items.md` the open questions and tasks. Proposals (P…), engineering notes, research facts and acceptance runs stay in `docs/tracker.md`.
