@@ -163,6 +163,8 @@ test('open a venue from the sidebar: its screens by module, then switch venue on
 
   // An old link to the Publishing tab opens the venue's own Settings, where its settings went (D97).
   await page.goto(`${new URL(page.url()).pathname}?tab=publishing`)
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(entry(page, 'settings-venue')).toHaveCount(1)
   await expect(page).toHaveURL(/\?tab=settings&section=(general|publish)$/)
   await expect(entry(page, 'settings-venue')).toHaveAttribute('aria-current', 'page')
 

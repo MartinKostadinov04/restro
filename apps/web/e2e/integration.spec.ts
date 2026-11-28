@@ -449,6 +449,8 @@ test('a second connection is added, refused for a used address, and removed for 
 test('an old ?tab=integration link opens the venue’s own Settings', async () => {
   await page.goto(`${venueUrl}?tab=integration`)
   await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="settings-venue"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('menu-source')).toBeVisible()
   await expect(page.getByTestId('menu-source-venue')).toHaveText('Main bar')

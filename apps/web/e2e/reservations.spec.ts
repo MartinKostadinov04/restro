@@ -93,6 +93,8 @@ test('the screen has its own module in the sidebar and opens on tonight, in arri
     'Reservations',
     'Settings',
   ])
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="reservations"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="reservations"]')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: 'Reservations', level: 1 })).toBeVisible()
 

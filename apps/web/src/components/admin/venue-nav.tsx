@@ -271,18 +271,26 @@ interface VenueGroupsProps {
   venue: VenueOption
   tab: string | null
   section: string | null
+  /**
+   * The page is still loading its address's query (the Suspense fallback of `VenueNav`): every
+   * entry of a venue shares one path and only `?tab=` tells them apart, so none is marked open
+   * yet. Marking by a missing `tab` would show the Studio open on any other screen (#620).
+   */
+  queryUnknown?: boolean
   onNavigate: () => void
 }
 
 /** The venue's own menu: one group per part of the venue, the open screen marked. */
-function VenueGroups({ venue, tab, section, onNavigate }: VenueGroupsProps) {
+function VenueGroups({ venue, tab, section, queryUnknown = false, onNavigate }: VenueGroupsProps) {
   const t = useTranslations()
   // The entry tapped shows as open at once, while the page is on its way (the URL catches up).
   const urlKey = `${tab ?? ''}|${section ?? ''}`
   const [tapped, setTapped] = useState<{ key: string; from: string } | null>(null)
   const pending = tapped !== null && tapped.from === urlKey ? tapped.key : null
   const isOpen = (entry: VenueNavEntry) =>
-    pending === null ? isVenueEntryOpen(entry, tab, section) : pending === entry.key
+    pending !== null
+      ? pending === entry.key
+      : !queryUnknown && isVenueEntryOpen(entry, tab, section)
 
   return venueNavGroupsOf({ reservations: venue.reservations === true }).map((group, index) => (
     <SidebarGroup key={group.key} data-testid={`venue-nav-group-${group.key}`}>
@@ -334,7 +342,7 @@ function VenueGroups({ venue, tab, section, onNavigate }: VenueGroupsProps) {
 }
 
 /** Reads `?tab=` and `?section=`, which needs a Suspense boundary; the groups below it do not. */
-function VenueGroupsWithSearch(props: Omit<VenueGroupsProps, 'tab' | 'section'>) {
+function VenueGroupsWithSearch(props: Omit<VenueGroupsProps, 'tab' | 'section' | 'queryUnknown'>) {
   const search = useSearchParams()
   return <VenueGroups {...props} tab={search.get('tab')} section={search.get('section')} />
 }
@@ -399,7 +407,15 @@ export function VenueNav({
     return (
       <nav aria-label={t('venueNav')} data-testid="venue-nav" className="contents">
         <Suspense
-          fallback={<VenueGroups venue={open} tab={null} section={null} onNavigate={onNavigate} />}
+          fallback={
+            <VenueGroups
+              venue={open}
+              tab={null}
+              section={null}
+              queryUnknown
+              onNavigate={onNavigate}
+            />
+          }
         >
           <VenueGroupsWithSearch venue={open} onNavigate={onNavigate} />
         </Suspense>

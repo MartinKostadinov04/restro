@@ -20,13 +20,18 @@ import { sortVenuesByName } from './venue-nav'
 const navigation = vi.hoisted(() => ({
   pathname: '/venues',
   search: '',
+  /** The query is not known yet: `useSearchParams` suspends, as it does on a full page load. */
+  suspendSearch: false,
   push: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: navigation.push }),
   usePathname: () => navigation.pathname,
-  useSearchParams: () => new URLSearchParams(navigation.search),
+  useSearchParams: () => {
+    if (navigation.suspendSearch) throw new Promise(() => {})
+    return new URLSearchParams(navigation.search)
+  },
 }))
 // Server actions and the sign-in client are not what these tests are about.
 vi.mock('@/server/actions', () => ({ switchOrganization: vi.fn() }))
@@ -89,6 +94,7 @@ const venueNamed = (name: string) => {
 }
 
 beforeEach(() => {
+  navigation.suspendSearch = false
   navigation.push.mockReset()
   vi.mocked(switchOrganization).mockReset()
   // The New venue dialog asks for its sources when it opens: none connected, so By hand.
@@ -229,6 +235,16 @@ describe('on a venue’s page (D161)', () => {
       expect(current, search).toEqual([open])
       unmount()
     }
+  })
+
+  it('marks no entry open while the address’s query is still loading (#620)', () => {
+    // The Suspense fallback of a full page load: it has no `?tab=`, and no `tab` means the Studio
+    // once the query is known, so the fallback must not show the Studio open on the Venue settings.
+    navigation.suspendSearch = true
+    renderSidebar({ pathname: '/venues/vn_beta', search: 'tab=settings&section=general' })
+    expect(entry('settings-venue')).toBeTruthy()
+    expect(document.querySelectorAll('[data-nav][aria-current="page"]')).toHaveLength(0)
+    expect(document.querySelectorAll('[data-nav][data-active="true"]')).toHaveLength(0)
   })
 
   it('marks a tapped entry at once, before the page has answered', async () => {
