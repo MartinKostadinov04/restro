@@ -544,6 +544,10 @@ test('Settings › Publish: Save is pressable while the time is still being type
   // is never given the focus back.
   await time.fill('99:99')
   const save = page.getByTestId('automation-save')
+  // The save just before can still read "Saving…" (a different width) when its "Saved" line shows:
+  // measure the button once it is settled.
+  await expect(save).toHaveText('Save')
+  await expect(save).toBeEnabled()
   const where = await save.boundingBox()
   if (where === null) throw new Error('Save is not drawn')
   await page.mouse.move(where.x + where.width / 2, where.y + where.height / 2)

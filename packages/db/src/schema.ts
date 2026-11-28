@@ -2379,7 +2379,7 @@ export const serviceDays = restro.table(
     serviceDate: date('service_date', { mode: 'string' }).notNull(),
     closedAt: timestamp('closed_at', { withTimezone: true }).notNull().defaultNow(),
     /** Counts and minor-unit sums, checked with Zod in core. */
-    totals: jsonb('totals').$type<Record<string, number>>().notNull().default({}),
+    totals: jsonb('totals').$type<Record<string, unknown>>().notNull().default({}),
     mismatches: integer('mismatches').notNull().default(0),
     /**
      * When Telegram accepted the day's end-of-night message (#179), set once by

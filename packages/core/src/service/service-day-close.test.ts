@@ -131,7 +131,7 @@ describe.skipIf(!hasDatabase)('closing a service day (as the restro_app role)', 
          (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
           amount_minor, tip_minor, captured_minor, currency, provider_kind, settled_at,
           source, actor, job_id)
-       values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 3000, 0, 3000, 'EUR', 'sim',
+       values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 3000, 500, 3000, 'EUR', 'sim',
                now(), 'guest', 'guest', 'test-seed')`,
       [
         `py_${randomUUID().replaceAll('-', '')}`,
@@ -251,6 +251,7 @@ describe.skipIf(!hasDatabase)('closing a service day (as the restro_app role)', 
       payments: 1,
       capturedMinor: 1200,
       tipMinor: 200,
+      paymentsTipped: 1,
       // A held card is not unconfirmed: only a settled `unconfirmed` payment counts (#115).
       paymentsUnconfirmed: 0,
       unconfirmedMinor: 0,

@@ -7,6 +7,7 @@
 // `core-events-only-from-event-callers`); which table it writes is pinned by
 // `packages/core/src/write-targets.test.ts`.
 
+export { type GuestEventCounts, guestEventCountsOfDay } from './day-counts'
 export {
   GUEST_EVENT_BATCH_MAX,
   GUEST_EVENT_KIND_NAMES,
