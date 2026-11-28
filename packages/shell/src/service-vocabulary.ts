@@ -103,6 +103,8 @@ export const GUEST_REFUSAL_CODES = [
   'turnstile',
   /** Pay: the table's sitting ended. */
   'sitting_ended',
+  /** Pay: three payments are already open at this table (D127): others are paying; try again. */
+  'table_busy',
   /** Cancel: the hold is already made, the payment is being processed. */
   'too_late',
   /** Pay: the payment named by the phone's handle is not known. */

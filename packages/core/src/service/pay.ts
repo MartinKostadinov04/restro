@@ -88,8 +88,10 @@ export const PAY_REFUSALS = [
   'ask_waiter_to_split',
   /** Turnstile said no. */
   'turnstile',
-  /** Too many payments: this phone's or the table's. */
+  /** Too many payments from this phone. */
   'rate_limited',
+  /** Three payments are already open at this table: others are paying, try again in a minute (D127). */
+  'table_busy',
   /** The table has no open sitting. */
   'sitting_ended',
   /** The hold was made: a cancel comes too late. */
@@ -727,7 +729,7 @@ async function startPayment(
   const covered = [...new Set([command.tableId, ...lines.map((entry) => entry.tableId)])]
   const open = await openPaymentsOn(stx, covered)
   if (covered.some((tableId) => (open.get(tableId) ?? 0) >= TABLE_OPEN_PAYMENTS)) {
-    return refuse('rate_limited')
+    return refuse('table_busy')
   }
 
   const linesMinor = signedSumMinor(lines.map(({ line }) => line.amountMinor))
