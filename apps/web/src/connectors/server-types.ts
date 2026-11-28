@@ -33,6 +33,12 @@ export interface SealBinding {
 
 export interface ConnectorServer {
   readonly kind: IntegrationKind
+  /**
+   * Whether the system asks for an API user and password. False for a system with no login (the
+   * simulated one): the integration layer then skips the credentials gate and the credentials form
+   * for it, and never calls `seal`.
+   */
+  readonly takesCredentials: boolean
   /** The names of the connector's queue jobs, to tell whether one is waiting for an instance. */
   readonly jobNames: { readonly connect: string; readonly pull: string }
   /**
@@ -43,7 +49,7 @@ export interface ConnectorServer {
 
   /** Reduces what the manager typed to the host the instance stores. */
   parseHost(input: string): HostCheck
-  /** Seals the API user and password for the worker; throws core's `SealError` when it cannot. */
+  /** Seals the API user and password for the worker; throws core's `SealError` when it cannot. Not called when `takesCredentials` is false. */
   seal(credentials: { user: string; password: string }, binding: SealBinding): string
   /** Queues the connection check of an instance. */
   queueConnect(

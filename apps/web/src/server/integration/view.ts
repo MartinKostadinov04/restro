@@ -109,6 +109,8 @@ export interface InstanceView {
   readonly host: string
   /** Credentials are stored (sealed); their content never leaves the server. */
   readonly hasCredentials: boolean
+  /** The system asks for credentials at all; false hides the credentials form and skips that gate. */
+  readonly takesCredentials: boolean
   readonly status: IntegrationStatus
   readonly statusDetail: string | null
   readonly lastCheckedAt: string | null

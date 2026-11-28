@@ -275,6 +275,7 @@ async function instanceView(
     name: row.name,
     host: row.host,
     hasCredentials,
+    takesCredentials: connector.takesCredentials,
     status,
     statusDetail: row.statusDetail,
     lastCheckedAt: row.lastCheckedAt?.toISOString() ?? null,
@@ -284,7 +285,7 @@ async function instanceView(
     heldSyncs: heldSyncsWithVenues(read.held, live, links.map(idOf)),
     gate: syncAllGate({
       canManage: scope.canManage,
-      integration: { hasCredentials, status },
+      integration: { hasCredentials, takesCredentials: connector.takesCredentials, status },
       linkedVenues: links.length,
       pullableVenues: links.filter((link) => connector.canPull(link)).length,
       activeJob,
@@ -372,6 +373,7 @@ export async function loadMenuSourceView(scope: VenueScope): Promise<MenuSourceV
         }
   const info = {
     hasCredentials: integration.credentialsSealed !== null,
+    takesCredentials: connector.takesCredentials,
     status: integration.status as IntegrationStatus,
   }
   const view: LinkedMenuSource = {
@@ -632,7 +634,7 @@ export async function checkConnection(
   const instance = await loadInstance(scope, integrationId)
   const connector = instance === null ? null : connectorServer(instance.kind)
   if (instance === null || connector === null) return fail('not_found')
-  if (instance.credentialsSealed === null) return fail('not_ready')
+  if (connector.takesCredentials && instance.credentialsSealed === null) return fail('not_ready')
   const queued = await queueConnect(scope, services, connector, instance.id)
   return queued ? { ok: true, queued } : fail('queue_unavailable')
 }
@@ -740,6 +742,7 @@ export async function syncAll(
     canManage: scope.canManage,
     integration: {
       hasCredentials: instance.credentialsSealed !== null,
+      takesCredentials: connector.takesCredentials,
       status: instance.status as IntegrationStatus,
     },
     linkedVenues: linked.length,
@@ -779,6 +782,7 @@ export async function syncNow(
     canManage: scope.canManage,
     integration: {
       hasCredentials: integration.credentialsSealed !== null,
+      takesCredentials: connector.takesCredentials,
       status: integration.status as IntegrationStatus,
     },
     venueLinked: true,

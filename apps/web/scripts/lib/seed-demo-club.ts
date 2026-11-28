@@ -18,6 +18,7 @@ import {
   CALL_WAITER_KINDS,
   type ChangeSet,
   type ChangeSetOp,
+  DEFAULT_ORDERING_SETTINGS,
   type IntegrationId,
   type LocalizedText,
   menuPath,
@@ -25,6 +26,7 @@ import {
   newId,
   OWNER_TICKS,
   readDesign,
+  readOrderingSettings,
   type VenueId,
 } from '@restro/core'
 import {
@@ -501,7 +503,10 @@ async function seedSettings(scope: Scope): Promise<void> {
   if (!legal.ok) throw new Error(`the club's legal details were refused: ${legal.error}`)
 
   // The night's hours and the venue's spot on the map. The location check is left off, so the
-  // walk can order from a desk; one tap in Settings → Ordering turns it on.
+  // walk can order from a desk; one tap in Settings → Ordering turns it on. Only while the ordering
+  // settings are still the defaults: once they were set (by an earlier run, or by the owner in the
+  // app) a repeat run leaves them alone, so it never undoes what the owner changed (#570).
+  if (!(await orderingIsUntouched(scope))) return seedReservationRules(scope)
   const ordering = await runSettingsCommand(
     scope,
     {
@@ -511,7 +516,23 @@ async function seedSettings(scope: Scope): Promise<void> {
     { own: true },
   )
   if (!ordering.ok) throw new Error(`the club's ordering settings were refused: ${ordering.error}`)
+  await seedReservationRules(scope)
+}
 
+/** Whether the venue's ordering settings are still the defaults (nobody has saved any). */
+async function orderingIsUntouched(scope: Scope): Promise<boolean> {
+  const [row] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+    tx
+      .select({ settings: venues.settings })
+      .from(venues)
+      .where(eq(venues.id, scope.venueId))
+      .limit(1),
+  )
+  const current = readOrderingSettings(row?.settings ?? {})
+  return JSON.stringify(current) === JSON.stringify(DEFAULT_ORDERING_SETTINGS)
+}
+
+async function seedReservationRules(scope: Scope): Promise<void> {
   // The reservation rules. The turn time is the one setting a venue must have before any booking
   // can be taken (D135: no invented default), so nothing in the night works without this.
   const rules = await runSettingsCommand(

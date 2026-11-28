@@ -39,6 +39,14 @@ describe('the simulated POS in the systems picker', () => {
   })
 })
 
+describe('which systems take credentials', () => {
+  it('asks barsy for credentials and the simulated POS for none', () => {
+    const env = { BARSY_ENV: 'development' }
+    expect(connectorServer('barsy', env)?.takesCredentials).toBe(true)
+    expect(connectorServer('sim', env)?.takesCredentials).toBe(false)
+  })
+})
+
 describe('the simulated POS host', () => {
   it('takes a bare host with an optional port, in lower case', () => {
     expect(parseSimHost('localhost:4010')).toEqual({ ok: true, host: 'localhost:4010' })

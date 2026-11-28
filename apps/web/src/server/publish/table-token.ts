@@ -58,6 +58,21 @@ const UNAVAILABLE: Record<'bg' | 'en', PageWords> = {
   en: { title: en.tablePage.unavailableTitle, text: en.tablePage.unavailableText },
 }
 
+/** The 429 page: the same title, and the real wait, rounded up to whole minutes, from `Retry-After`. */
+function blockedWords(retryAfterSeconds: number): Record<'bg' | 'en', PageWords> {
+  const minutes = String(Math.max(1, Math.ceil(retryAfterSeconds / 60)))
+  return {
+    bg: {
+      title: bg.tablePage.unavailableTitle,
+      text: bg.tablePage.blockedText.replace('{minutes}', minutes),
+    },
+    en: {
+      title: en.tablePage.unavailableTitle,
+      text: en.tablePage.blockedText.replace('{minutes}', minutes),
+    },
+  }
+}
+
 /**
  * The "not active" page: both languages, system colours, no venue data, nothing for a search
  * engine. For a code that leads nowhere (404) only: a 503 or 429 says something else (#442).
@@ -101,11 +116,17 @@ const HEADERS = {
 /**
  * The inactive page as a response: 404 (the code leads nowhere: "not active"), 503 (the files
  * cannot be read) or 429 (the network tried too many wrong codes; `retryAfterSeconds` says for
- * how long). The last two say the menu cannot open right now, the same words for both so a
- * blocked network learns nothing about codes (#442).
+ * how long, in the header and on the page). Both say the menu cannot open right now, so a blocked
+ * network learns nothing about codes (#442); only the wait differs: a minute, or the block's own.
  */
 export function inactivePage(status: 404 | 429 | 503 = 404, retryAfterSeconds?: number): Response {
-  return new Response(pageHtml(status === 404 ? NOT_ACTIVE : UNAVAILABLE), {
+  const words =
+    status === 404
+      ? NOT_ACTIVE
+      : status === 429 && retryAfterSeconds !== undefined
+        ? blockedWords(retryAfterSeconds)
+        : UNAVAILABLE
+  return new Response(pageHtml(words), {
     status,
     headers: {
       ...HEADERS,
