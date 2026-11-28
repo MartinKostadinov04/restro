@@ -32,18 +32,41 @@ busy device, not a captured frame) and looked: on the Venue settings screen the 
 that is a few hundred milliseconds; on a slow phone it lasts as long as the main thread is busy. That is a
 fault in the screen, not only in the test. Whether it changes D107's screens is the lead's call.
 
-## Options (not decisions)
+## Options, and what was chosen
 
-1. **Screen: stop the fallback saying "Studio".** Draw the fallback with no entry marked open (or mark by
-   path alone) so the moment is neutral. The duplicate stays in the DOM, so this alone does not stop the
-   test failing.
-2. **Test: wait out the swap, then assert.** `await expect(nav).toHaveCount(1)` before the
-   `aria-current` check. Same repro, 100 reloads at 4×: 24 failures without, **0 with** (61 of the 100 had
-   the duplicate right after load and the wait absorbed it). A nav that stays doubled still fails it.
-   Caution: it also hides the wrong-highlight moment from the one test that happens to notice it, so decide
-   option 1 first. #620 says relaxing the locator is a stop-and-ask, so this was not done.
-3. **Screen: remove the boundary's wait.** Give the nav the tab and section without `useSearchParams`,
-   so nothing is swapped. A bigger change to a screen D107 and D161 govern.
+The lead's answer (11-28): options 1 and 2 together, not 3.
+
+1. **Screen: stop the fallback saying "Studio". Done.** Every entry of a venue shares one path and only
+   `?tab=` tells them apart, so path alone is never unambiguous here; the fallback now marks **no** entry
+   open (`queryUnknown` on `VenueGroups`, `venue-nav.tsx`). The finished nav marks exactly as before. A
+   component test (`app-sidebar.test.tsx`, "marks no entry open while the address's query is still
+   loading") makes `useSearchParams` suspend on the Venue settings address and fails without the change.
+   Checked on the real build with React's reveal held 4 s: the pending sidebar lights nothing.
+2. **Test: wait out the swap, then assert. Done.** `await expect(nav).toHaveCount(1)` before the
+   `aria-current` check, at the six places below. A nav that stays doubled still fails it, and with option 1
+   the swap moment no longer shows a wrong highlight, so nothing is hidden. On the repro (100 reloads, 4×
+   slowdown): 24 failures before; with the wait 0 of 100, although 28 of the 100 had the duplicate right
+   after load.
+3. **Screen: remove the boundary's wait** (give the nav the tab and section without `useSearchParams`).
+   Not done: a bigger change to a screen D107 and D161 govern.
+
+## The audit
+
+Specs that assert on a strict `[data-nav="…"]` locator straight after a full document load (`goto` or
+`reload`), where the same race applies, and got the same wait:
+
+- `admin.spec.ts` (after `reload`; the failing one)
+- `integration.spec.ts` ("an old ?tab=integration link…", after `goto`)
+- `owner-paying.spec.ts` ("connect leaves for the provider's form…", after `goto`)
+- `reservations.spec.ts` ("the screen has its own module…", `openReservations` is a `goto`)
+- `tonight.spec.ts` ("a staff-only sign-in lands…", after `goto('/venues')`; its later click on
+  `[data-nav="tonight"]` is covered by the same wait, the swap happening once per load)
+- `navigation.spec.ts` ("open a venue from the sidebar…", the old `?tab=publishing` link, after `goto`)
+
+Left alone: assertions after a click (a client navigation; 0 duplicates in 50 tab switches, and the
+documented behaviour of `useSearchParams` there), and `toHaveText([...])` on a list of `[data-nav]` entries
+(`design.spec.ts`, `reservations.spec.ts`, `navigation.spec.ts`), which retries and is not strict. Not
+measured: a client navigation that mounts the venue nav fresh (from the venues list into a venue).
 
 ## To reproduce
 
@@ -56,5 +79,5 @@ reload in four fails with the strict-mode message.
 
 I did not reproduce a duplicate lasting the 5 s the CI error's timeout line suggests; that line is the
 configured timeout, and a strict-mode violation fails at the first poll (above), so no 5 s window is
-needed. Any other spec that asserts on a strict `[data-nav]` locator straight after a full load of a venue
-page can meet the same race; I did not audit them.
+needed. Other locators on the sidebar (by role or by text) are doubled in the same window too; the audit
+above covers `[data-nav]` only, and I did not look at those.

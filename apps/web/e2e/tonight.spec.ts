@@ -96,6 +96,8 @@ test('a staff-only sign-in lands on the first screen its role allows (D141)', as
   // Its role works tonight's reservations, so the night's list is the first screen it may open;
   // Tonight is one entry away in the sidebar, under Ordering (D161).
   await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=reservations/)
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="reservations"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="reservations"]')).toHaveAttribute('aria-current', 'page')
   // A staff-only sign-in works at one venue: its name, nothing to switch to.
   await expect(page.getByRole('button', { name: /Switch venue/ })).toHaveCount(0)

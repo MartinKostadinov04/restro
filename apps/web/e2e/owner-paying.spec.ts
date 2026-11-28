@@ -102,6 +102,8 @@ test('connect leaves for the provider’s form, and coming back says it needs mo
   await page.goto(paying())
   await expect(page.getByRole('heading', { name: 'Плащане', level: 2 })).toBeVisible()
   // Paying is one of Ordering's Settings (D156), right after the Ordering section itself.
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="settings-ordering"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="settings-ordering"]')).toHaveAttribute(
     'aria-current',
     'page',

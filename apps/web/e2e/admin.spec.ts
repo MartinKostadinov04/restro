@@ -84,6 +84,8 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   await expect(page).toHaveURL(/\?tab=settings&section=general$/)
   await page.reload()
   await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="settings-venue"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByText('Europe/Sofia')).toBeVisible()
 
