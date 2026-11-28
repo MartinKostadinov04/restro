@@ -44,7 +44,10 @@ let venueId = ''
 
 async function signIn(page: Page, email: string, password = ADMIN_PASSWORD) {
   // A staff-only account (the viewer) lands on its venue's Tonight page, not on the list.
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+)?(\?.*)?$/, password })
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?(\?.*)?$/,
+    password,
+  })
 }
 
 async function open(browser: Browser, email: string, width = 1280, height = 900) {
@@ -54,7 +57,7 @@ async function open(browser: Browser, email: string, width = 1280, height = 900)
   return { context, page }
 }
 
-const paying = (query = '') => `/venues/${venueId}?tab=settings&section=paying${query}`
+const paying = (query = '') => `/venues/${venueId}/ordering/settings?section=paying${query}`
 
 async function noSidewaysScroll(page: Page) {
   const overflow = await page.evaluate(
@@ -163,7 +166,7 @@ test('the missing list: a tick with Undo, Tables & QR, the details, the smallest
   await expect(page.getByTestId('paying-missing-cardTypeInTill')).toBeVisible()
   // The payment-table item goes to Tables & QR.
   await page.getByRole('link', { name: 'Към „Маси и QR“' }).click()
-  await expect(page).toHaveURL(/tab=tables/)
+  await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/tables$`))
 
   await page.goto(paying())
   await page.waitForLoadState('networkidle')
@@ -249,7 +252,7 @@ test('pay first: hidden while card payments are off, 2 taps with Undo once they 
 
   runScript('./e2e/paying-account.ts', 'on')
   // From Ordering's Settings in the sidebar: tap 1 is the section, tap 2 is the control.
-  await page.goto(`/venues/${venueId}?tab=settings&section=hours`)
+  await page.goto(`/venues/${venueId}/ordering/settings`)
   await page.getByRole('tab', { name: 'Плащане' }).click()
   const card = page.getByTestId('paying-pay-first')
   await expect(card).toBeVisible()
@@ -337,7 +340,7 @@ test('a POS venue whose POS can’t take payments has no Paying section', async 
   // An old link to the section stays in Ordering's Settings (its first section), which have no
   // Paying.
   await page.goto(`/venues/${demoVenue}?tab=settings&section=paying`)
-  await expect(page).toHaveURL(/\?tab=settings&section=hours$/)
+  await expect(page).toHaveURL(new RegExp(`/venues/${demoVenue}/ordering/settings$`))
   await expect(page.getByTestId('paying-panel')).toHaveCount(0)
   await page.getByRole('link', { name: 'Настройки на поръчките' }).click()
   await expect(page.getByRole('tab', { name: 'Поръчки' })).toBeVisible()

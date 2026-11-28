@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { connectorLabel, isIntegrationKind, readOrderingSettings } from '@restro/core'
+import { connectorLabel, isIntegrationKind, readOrderingSettings, venuePath } from '@restro/core'
 import {
   type AlertMessage,
   alertLocale,
@@ -86,7 +86,7 @@ const RETRY_AFTER_MS = 30_000
  * the Log falls to Tonight's first view.
  */
 export function pushUrlOf(venueId: string): string {
-  return `/venues/${venueId}?tab=tonight&view=log`
+  return venuePath(venueId, 'tonight', { view: 'log' })
 }
 
 interface Recipient extends PushRecipient {

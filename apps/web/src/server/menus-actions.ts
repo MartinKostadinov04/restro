@@ -22,8 +22,8 @@ import {
   restoreMenu,
   setLiveMenu,
 } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from './db'
 import { enqueueJob } from './jobs'
@@ -70,7 +70,7 @@ async function run<T extends { readonly ok: true }>(
     }
     const result = await write(organization.id, `user:${user.id}`, organization.role)
     if (!result.ok) return { ok: false, error: result.error }
-    revalidatePath(`/venues/${revalidate}`)
+    revalidateVenueScreens(revalidate)
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

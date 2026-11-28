@@ -26,6 +26,7 @@ const WORKER_WAIT = { timeout: 45_000 }
 
 let owner: BrowserContext
 let page: Page
+/** The venue's own address, `/venues/<id>`; each of its screens has a path under it. */
 let venueUrl = ''
 /** The venue's menu address of before D84, `/m/<slug>-<code>` (D68): it still opens the menu. */
 let guestPath = ''
@@ -88,8 +89,8 @@ test('venue with no till: create the venue from the list', async () => {
   await dialog.getByTestId('new-venue-submit').click()
 
   // The new venue opens, with its menu already made: nothing to set up, and no sections yet.
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
-  venueUrl = new URL(page.url()).pathname
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
+  venueUrl = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
   await expect(page.getByTestId('venue-switcher')).toContainText(VENUE_NAME)
   await expect(page.getByRole('heading', { name: 'Studio', level: 1 })).toBeVisible()
   await expect(page.getByTestId('composer')).toBeVisible()
@@ -131,13 +132,13 @@ test('venue with no till: create the venue from the list', async () => {
   )
   await page.getByTestId('new-venue-slug').fill(`${SLUG}-2`)
   await page.getByTestId('new-venue-submit').click()
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   await expect(page.getByTestId('venue-switcher')).toContainText('Same address again')
   await expect(page.getByTestId('venue-header-address')).toHaveText(`/m/no-till-club/${SLUG}-2`)
 })
 
 test('venue with no till: a section, an item with a price, allergens in the item sheet', async () => {
-  await page.goto(venueUrl)
+  await page.goto(`${venueUrl}/studio`)
   await page.getByTestId('new-section-empty').click()
   await page.getByTestId('new-section-name-bg_BG').fill('Коктейли')
   await page.getByTestId('new-section-submit').click()
@@ -187,7 +188,7 @@ test('venue with no till: publish, and the guest page shows the item and its pri
   browser,
 }) => {
   // The Publish button heads every tab (D96); it asks first, listing what goes live.
-  await page.goto(venueUrl)
+  await page.goto(`${venueUrl}/studio`)
   // Streamed parts wait in hidden containers until React shows them: wait until it has.
   await expect(page.locator('[hidden][id*="S:"]')).toHaveCount(0)
   await page.getByTestId('publish-button').click()
@@ -229,7 +230,7 @@ test('venue with no till: publish, and the guest page shows the item and its pri
 test('Settings: the readable part of the address is renamed, and the old link still opens the menu', async ({
   browser,
 }) => {
-  await page.goto(`${venueUrl}?tab=settings`)
+  await page.goto(`${venueUrl}/settings`)
   const code = /^\/m\/.+-([a-z0-9]{12})$/.exec(guestPath)?.[1] ?? ''
   expect(code).not.toBe('')
   // The address row shows the address of D84, /m/<organisation>/<venue>; the header above still
@@ -294,7 +295,7 @@ test('Settings: the readable part of the address is renamed, and the old link st
   }
 
   // A slug that is not one is refused in the field, before anything is sent.
-  await page.goto(`${venueUrl}?tab=settings`)
+  await page.goto(`${venueUrl}/settings`)
   await page.getByTestId('venue-slug-input').fill('Not a slug!')
   await expect(page.getByTestId('venue-slug-invalid')).toBeVisible()
   await expect(page.getByTestId('venue-slug-save')).toBeDisabled()

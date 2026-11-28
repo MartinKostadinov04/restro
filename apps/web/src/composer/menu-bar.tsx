@@ -5,6 +5,7 @@
 // (`?menu=`), and the open section and item are the old menu's, so they go. Menus are added, renamed,
 // ordered and binned in Settings > General. The layout for all menus is part of the design (D129): it
 // lives on the Design page, saved by Done with the rest.
+import { venuePath } from '@restro/core'
 import { SettingsIcon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -97,7 +98,7 @@ export function MenuBar({
             </SelectContent>
           </Select>
           <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
-            <Link href={`/venues/${venueId}?tab=settings&section=general`}>
+            <Link href={venuePath(venueId, 'settings')}>
               <SettingsIcon aria-hidden />
               {t('manage')}
             </Link>

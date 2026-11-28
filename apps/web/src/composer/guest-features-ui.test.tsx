@@ -25,7 +25,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 /** The legal details' form on Settings › Ordering, where the privacy notice link is set. */
-const LEGAL_FORM = `/venues/${VENUE}?tab=settings&section=ordering#ord-legal`
+const LEGAL_FORM = `/venues/${VENUE}/ordering/settings?section=ordering#ord-legal`
 
 /** Filters on, every service off: what a venue has until it chooses. */
 const FEATURES: GuestFeatures = {

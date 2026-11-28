@@ -14,35 +14,31 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import {
+  FIRST_SECTION_OF,
   NO_SETTINGS_RIGHTS,
-  NO_WORKSPACE_RIGHTS,
   SETTINGS_SECTION_DEFS,
   type SettingsModule,
   type SettingsRights,
   type SettingsSectionValue,
-  settingsSectionOf,
+  settingsSectionAt,
   settingsSectionsOf,
-  sharedDeviceTabOf,
-  sharedDeviceTabsOf,
-  WORKSPACE_TAB_DEFS,
-  type WorkspaceRights,
   type WorkspaceTabDef,
-  type WorkspaceTabValue,
-  workspaceTabOf,
-  workspaceTabsOf,
 } from './workspace-tab-defs'
 
 /**
  * The tab a URL parameter names, and the way to choose another. The current tab is *derived* from
  * the URL (the Platform set it while rendering); a choice shows at once (`useOptimistic`) while
  * `router.replace` writes the parameter, keeping the others but those named in `drop` (another
- * tab's state, C1), and the page catches up. Exported for Tonight's and Reservations' views.
+ * tab's state, C1), and the page catches up. The tab an absent parameter means (`unwritten`) is
+ * written as no parameter, the address the page itself keeps for it. Exported for Tonight's and
+ * Reservations' views.
  */
 export function useUrlTab<V extends string>(
   param: string,
   resolve: (requested: string | null) => V,
   isValue: (value: string) => value is V,
   drop: readonly string[] = [],
+  unwritten?: V,
 ): readonly [V, (value: string) => void] {
   const router = useRouter()
   const pathname = usePathname()
@@ -58,10 +54,12 @@ export function useUrlTab<V extends string>(
     if (!isValue(value) || value === current) return
     const params = new URLSearchParams(searchParams.toString())
     for (const key of drop) params.delete(key)
-    params.set(param, value)
+    if (value === unwritten) params.delete(param)
+    else params.set(param, value)
+    const search = params.toString()
     startTransition(() => {
       show(value)
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+      router.replace(search === '' ? pathname : `${pathname}?${search}`, { scroll: false })
     })
   }
   return [current, select] as const
@@ -142,62 +140,13 @@ export function UrlTabs<V extends string>({
   )
 }
 
-interface WorkspaceTabsProps {
-  /** The content of every tab the person is offered (a tab nobody is offered needs none). */
-  contents: Partial<Record<WorkspaceTabValue, ReactNode>>
-  /**
-   * A shared device: Tonight and Reservations only (RR-83). On a person's own sign-in the sidebar
-   * opens the venue's screens (D161) and this row is not drawn.
-   */
-  sharedDevice?: boolean
-  /** What the person holds: Reservations shows only with its key (#326). */
-  rights?: WorkspaceRights
-}
-
-const isWorkspaceTabValue = (value: string): value is WorkspaceTabValue =>
-  WORKSPACE_TAB_DEFS.some((tab) => tab.value === value)
-
 /**
- * The screens of a shared device's venue page (Tonight, Reservations), mirrored in the URL
- * (`?tab=tonight`); a person's own sign-in opens screens from the sidebar instead (D161). Ported
- * from the Platform's PassportEdit.jsx (27-75, 157-179) with its two defects fixed: the tab list is
- * declared once (workspace-tab-defs.ts), and the current tab is *derived* from the URL instead of
- * being set while rendering.
- */
-export function WorkspaceTabs({
-  contents,
-  sharedDevice = false,
-  rights = NO_WORKSPACE_RIGHTS,
-}: WorkspaceTabsProps) {
-  const t = useTranslations('workspace')
-  const defs = (
-    sharedDevice ? sharedDeviceTabsOf(rights) : workspaceTabsOf(rights)
-  ) as readonly (WorkspaceTabDef & { readonly value: WorkspaceTabValue })[]
-  const [current, select] = useUrlTab<WorkspaceTabValue>(
-    'tab',
-    (requested) =>
-      sharedDevice ? sharedDeviceTabOf(requested, rights) : workspaceTabOf(requested, rights),
-    (value): value is WorkspaceTabValue =>
-      isWorkspaceTabValue(value) && defs.some((tab) => tab.value === value),
-  )
-  return (
-    <UrlTabs
-      defs={defs}
-      current={current}
-      select={select}
-      contents={contents}
-      label={t('switchTab')}
-      // A shared device has Tonight and the night's list, two tabs that fit a 390 px phone: no
-      // chooser between them at any width (RR-85, #326).
-      oneRow={sharedDevice}
-    />
-  )
-}
-
-/**
- * The sections of one module's Settings (D156), mirrored in the URL as `?section=` beside `?tab=`,
- * the same port as the workspace tabs: the venue's (General, Staff and roles, Publish, Versioning),
- * Ordering's (Hours, Ordering, Paying, Alerts) or Reservations' one, which needs no row.
+ * The sections of one module's Settings (D156), mirrored in the URL as `?section=` on that module's
+ * Settings screen (#460; none for its first section). Ported from the Platform's PassportEdit.jsx
+ * (27-75, 157-179) with its two defects fixed: the list is declared once (workspace-tab-defs.ts),
+ * and the current section is *derived* from the URL instead of being set while rendering. The
+ * venue's (General, Staff and roles, Publish, Versioning), Ordering's (Hours, Ordering, Paying,
+ * Alerts) or Reservations' one, which needs no row.
  */
 export function SettingsSections({
   hasTill,
@@ -218,10 +167,11 @@ export function SettingsSections({
   const defs = SETTINGS_SECTION_DEFS.filter((def) => sections.includes(def.value))
   const [current, select] = useUrlTab<SettingsSectionValue>(
     'section',
-    (requested) => settingsSectionOf(requested, hasTill, rights),
+    (requested) => settingsSectionAt(module, requested, { hasTill, rights }),
     (value): value is SettingsSectionValue => sections.some((section) => section === value),
     // The payment provider's return (#116) is Paying's: leaving Paying leaves it behind.
     ['connection'],
+    FIRST_SECTION_OF[module],
   )
   return (
     <UrlTabs

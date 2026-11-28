@@ -7,12 +7,11 @@
 // one atomic change set for `apply()` (rule 1). Then it revalidates the venue page.
 import { idSchema, PAYMENT_MODES } from '@restro/core'
 import { ApplyError, itemsOfVenue, PaymentModeError, setItemPaymentMode } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
@@ -66,7 +65,7 @@ export async function setItemPaymentModeAction(input: unknown): Promise<ActionRe
       if (error instanceof ApplyError) return { ok: false, error: 'invalid' }
       throw error
     }
-    revalidatePath(`/venues/${venue.id}`)
+    revalidateVenueScreens(venue.id)
     return { ok: true }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

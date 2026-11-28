@@ -136,8 +136,8 @@ async function snapshot(fileName: string, target: Page = page) {
   await target.screenshot({ path: path.join(dir, fileName), fullPage: true })
 }
 
-/** The path of the venue's page (the demo venue). */
-const venuePath = () => new URL(page.url()).pathname
+/** The venue's own address, `/venues/<id>` (the demo venue), whichever of its screens is open. */
+const venuePath = () => /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
 
 // --- tests -----------------------------------------------------------------------------------
 test('opens on the Studio tab with the demo menu: sections, items, badges', async () => {
@@ -165,9 +165,9 @@ test('the Studio holds Structure and the guest features; Design is a page of its
   const venueNav = page.getByRole('navigation', { name: 'Навигация в заведението' })
   await expect(venueNav.getByRole('link', { name: 'Студио' })).toBeVisible()
   await expect(venueNav.getByRole('link', { name: 'Дизайн' })).toHaveCount(0)
-  // The venue's address, kept: the Design page's own address is longer.
+  // The venue's address, kept: each screen's path is under it (the Studio's `/studio`, `/design`).
   const venue = venuePath()
-  await page.goto(`${venue}?tab=studio`)
+  await page.goto(`${venue}/studio`)
   await expect(page.getByRole('tab', { name: 'Структура' })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -178,7 +178,7 @@ test('the Studio holds Structure and the guest features; Design is a page of its
   await expect(page).toHaveURL(new RegExp(`${venue}/design`))
   await expect(page.getByTestId('design-panel')).toBeVisible()
   await page.getByTestId('design-back').click()
-  await expect(page).toHaveURL(/[?&]tab=studio/)
+  await expect(page).toHaveURL(new RegExp(`${venue}/studio(\\?|$)`))
   await expect(page.getByTestId('composer')).toBeVisible()
 
   // Old links.
@@ -188,16 +188,16 @@ test('the Studio holds Structure and the guest features; Design is a page of its
   }
   await page.goto(`${venue}?tab=composer&sub=structure`)
   // The Studio's own `sub` is kept (D161's one address per screen keeps a screen's parameters).
-  await expect(page).toHaveURL(/[?&]tab=studio&sub=structure$/)
+  await expect(page).toHaveURL(new RegExp(`${venue}/studio\\?sub=structure$`))
   await expect(page.getByTestId('composer')).toBeVisible()
   await page.goto(`${venue}?tab=composer`)
-  await expect(page).toHaveURL(/[?&]tab=studio/)
+  await expect(page).toHaveURL(new RegExp(`${venue}/studio$`))
   await expect(page.getByTestId('composer')).toBeVisible()
 })
 
 test('a menu’s ">" in Settings opens it in the Studio, named in the URL', async () => {
-  await page.goto(`${venuePath()}?tab=settings&section=general`)
-  const open = page.locator('a[href*="tab=studio&menu=nd_"]').first()
+  await page.goto(`${venuePath()}/settings`)
+  const open = page.locator('a[href*="/studio?menu=nd_"]').first()
   const href = (await open.getAttribute('href')) ?? ''
   const menuId = /menu=(nd_[0-9A-Za-z]{22})/.exec(href)?.[1]
   expect(menuId).toBeTruthy()

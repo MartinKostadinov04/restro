@@ -34,15 +34,14 @@ import {
   loadMenuDocument,
   loadUnplacedItems,
 } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-
 import { parseMoneyInput } from '@/fields/money-input'
 import { menuInUse } from '@/server/composer/menu'
 import { deleteSectionPlan, renamePlan } from '@/server/composer/structure'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
@@ -187,7 +186,7 @@ async function perform(
       }
       throw error
     }
-    revalidatePath(`/venues/${venue.id}`)
+    revalidateVenueScreens(venue.id)
     return { ok: true }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

@@ -376,7 +376,7 @@ describe('the Design page', () => {
     expect(adding.mock.calls.some(([name]) => name === 'beforeunload')).toBe(false)
     // Nothing to lose yet: the link just goes.
     const back = screen.getByTestId('design-back')
-    expect(back.getAttribute('href')).toBe(`/venues/${VENUE}?tab=studio&menu=${MENU}`)
+    expect(back.getAttribute('href')).toBe(`/venues/${VENUE}/studio?menu=${MENU}`)
 
     type(brand(), '#16a34a')
     expect(adding.mock.calls.some(([name]) => name === 'beforeunload')).toBe(true)
@@ -391,7 +391,7 @@ describe('the Design page', () => {
     await userEvent.click(
       within(screen.getByTestId('design-leave')).getByRole('button', { name: 'Leave' }),
     )
-    expect(push).toHaveBeenCalledWith(`/venues/${VENUE}?tab=studio&menu=${MENU}`)
+    expect(push).toHaveBeenCalledWith(`/venues/${VENUE}/studio?menu=${MENU}`)
   })
 
   it('picking the Style the venue is on changes nothing: no step, nothing unsaved (C7)', async () => {

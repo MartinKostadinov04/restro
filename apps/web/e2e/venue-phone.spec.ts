@@ -30,10 +30,15 @@ function seed(...args: string[]): string {
 async function signIn(browser: Browser, email: string): Promise<Page> {
   const context = await browser.newContext({ viewport: PHONE })
   const page = await context.newPage()
-  await signInAs(page, email, { lands: /\/venues\/vn_[^/?]+\?tab=\w+|\/venues$/ })
+  await signInAs(page, email, {
+    lands: /\/venues\/vn_[^/?]+\/(studio|tonight|reservations)|\/venues$/,
+  })
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: new URL(page.url()).origin }])
   return page
 }
+
+/** The venue's own address, `/venues/<id>`, from a link to one of its screens (`Open`'s Studio). */
+const venueOf = (href: string | null) => /^\/venues\/vn_[^/?#]+/.exec(href ?? '')?.[0] ?? ''
 
 /** A bar still streaming in has a hidden copy for a moment: only what is on screen counts. */
 function onScreen(page: Page, testId: string) {
@@ -42,6 +47,7 @@ function onScreen(page: Page, testId: string) {
 
 let waiter: Page
 let owner: Page
+/** The Tonight fixture's venue's own address, `/venues/<id>`. */
 let venuePath: string
 
 test.beforeAll(async ({ browser }) => {
@@ -53,7 +59,7 @@ test.beforeAll(async ({ browser }) => {
   owner = await signIn(browser, TONIGHT_OWNER_EMAIL)
   await owner.goto('/venues')
   const href = await owner.getByRole('link', { name: 'Open' }).first().getAttribute('href')
-  venuePath = href ?? ''
+  venuePath = venueOf(href)
 })
 
 test.afterAll(async () => {
@@ -62,7 +68,7 @@ test.afterAll(async () => {
 })
 
 test('the header at 200% text stays inside a 390 px phone (RR-79)', async () => {
-  await owner.goto(`${venuePath}?tab=studio`)
+  await owner.goto(`${venuePath}/studio`)
   await expect(onScreen(owner, 'guest-link')).toBeVisible({ timeout: 30_000 })
   await owner.evaluate(() => {
     document.documentElement.style.fontSize = '200%'
@@ -84,7 +90,7 @@ test('the header at 200% text stays inside a 390 px phone (RR-79)', async () => 
 })
 
 test('on Tonight a waiter is not offered Publish at all (RR-80)', async () => {
-  await waiter.goto(`${venuePath}?tab=tonight`)
+  await waiter.goto(`${venuePath}/tonight`)
   await expect(onScreen(waiter, 'tonight')).toBeVisible({ timeout: 30_000 })
   await expect(waiter.getByTestId('publish-bar')).toHaveCount(0)
   await expect(waiter.getByTestId('publish-button')).toHaveCount(0)
@@ -94,7 +100,7 @@ test('on Tonight a waiter is not offered Publish at all (RR-80)', async () => {
 
 test('on Tonight an owner with nothing to press sees no greyed Publish (RR-80)', async () => {
   // The fixture's venue has no menu: everywhere else the bar says so with its buttons off.
-  await owner.goto(`${venuePath}?tab=tonight`)
+  await owner.goto(`${venuePath}/tonight`)
   await expect(onScreen(owner, 'tonight')).toBeVisible({ timeout: 30_000 })
   await expect(owner.locator('[hidden][id*="S:"]')).toHaveCount(0)
   await expect(owner.getByTestId('publish-button')).toHaveCount(0)
@@ -105,7 +111,7 @@ test('on Tonight an owner with nothing to press sees no greyed Publish (RR-80)',
     fullPage: true,
   })
   // Elsewhere it still heads the page.
-  await owner.goto(`${venuePath}?tab=settings`)
+  await owner.goto(`${venuePath}/settings`)
   await expect(onScreen(owner, 'publish-button')).toBeVisible({ timeout: 30_000 })
   await expect(owner.getByTestId('tonight-publish')).toHaveCount(0)
 })
@@ -115,7 +121,7 @@ test('on Tonight what an owner can press follows the night’s work (RR-80)', as
   const demo = await signIn(browser, ADMIN_EMAIL)
   await demo.goto('/venues')
   const open = demo.getByRole('link', { name: 'Open' }).first()
-  await demo.goto(`${(await open.getAttribute('href')) ?? ''}?tab=tonight`)
+  await demo.goto(`${venueOf(await open.getAttribute('href'))}/tonight`)
   const work = onScreen(demo, 'tonight')
   await expect(work).toBeVisible({ timeout: 30_000 })
   const section = onScreen(demo, 'tonight-publish')
@@ -158,14 +164,17 @@ test('a tablet with an owner’s account is not offered what it would be refused
   await tablet.screenshot({ path: test.info().outputPath('rr-85-tablet-menu.png') })
   await tablet.keyboard.press('Escape')
 
-  // The old links: the organisation's Settings say what they need, the venue's land on Tonight.
+  // The old links: the organisation's Settings say what they need, the venue's land on Tonight,
+  // as its Settings' own path does.
   await tablet.goto('/settings')
   await expect(tablet.getByTestId('settings-own-signin')).toBeVisible({ timeout: 30_000 })
   await expect(tablet.getByTestId('settings-content')).toHaveCount(0)
   await tablet.screenshot({ path: test.info().outputPath('rr-85-tablet-settings.png') })
 
-  await tablet.goto(`${venuePath}?tab=settings`)
-  await expect(tablet).toHaveURL(/\?tab=tonight$/)
+  for (const address of ['?tab=settings', '/settings']) {
+    await tablet.goto(`${venuePath}${address}`)
+    await expect(tablet, address).toHaveURL(new RegExp(`${venuePath}/tonight$`))
+  }
   // Tonight and the night's list are all it has (D141), a row of two even at 390 px: at the door
   // the tab a hostess needs is one tap, never behind a chooser.
   await expect(onScreen(tablet, 'tonight')).toBeVisible({ timeout: 30_000 })
@@ -185,16 +194,16 @@ test('Tonight and the Settings screens wrap at 200% text inside a 390 px phone (
   // A busy night, so the rows, their buttons and the phone's switch are all there to wrap.
   seed('night', 'busy')
   const screens = [
-    ['Tonight', '?tab=tonight', 'tonight'],
-    ['the end of the night', '?tab=tonight&view=night', 'tonight-night'],
-    ['Settings › General', '?tab=settings&section=general', 'settings-general'],
-    ['Settings › Hours', '?tab=settings&section=hours', 'hours-panel'],
-    ['Settings › Ordering', '?tab=settings&section=ordering', 'ordering-panel'],
-    ['Settings › Staff and roles', '?tab=settings&section=staff', 'staff-panel'],
-    ['Settings › Alerts', '?tab=settings&section=alerts', 'alerts-panel'],
+    ['Tonight', '/tonight', 'tonight'],
+    ['the end of the night', '/tonight?view=night', 'tonight-night'],
+    ['Settings › General', '/settings', 'settings-general'],
+    ['Settings › Hours', '/ordering/settings', 'hours-panel'],
+    ['Settings › Ordering', '/ordering/settings?section=ordering', 'ordering-panel'],
+    ['Settings › Staff and roles', '/settings?section=staff', 'staff-panel'],
+    ['Settings › Alerts', '/ordering/settings?section=alerts', 'alerts-panel'],
   ] as const
-  for (const [name, query, testId] of screens) {
-    await owner.goto(`${venuePath}${query}`)
+  for (const [name, screen, testId] of screens) {
+    await owner.goto(`${venuePath}${screen}`)
     await expect(onScreen(owner, testId)).toBeVisible({ timeout: 30_000 })
     await owner.evaluate(() => {
       document.documentElement.style.fontSize = '200%'
@@ -219,7 +228,7 @@ test('a menu row on a 390 px phone puts its name and badge above its buttons (S1
   const demo = await signIn(browser, ADMIN_EMAIL)
   await demo.goto('/venues')
   const open = demo.getByRole('link', { name: 'Open' }).first()
-  await demo.goto(`${(await open.getAttribute('href')) ?? ''}?tab=settings&section=general`)
+  await demo.goto(`${venueOf(await open.getAttribute('href'))}/settings`)
   const rows = onScreen(demo, 'menu-row')
   await expect(rows.first()).toBeVisible({ timeout: 30_000 })
   await expect(rows.first().getByTestId('menu-rename')).toBeVisible()

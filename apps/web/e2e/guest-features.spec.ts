@@ -36,7 +36,7 @@ async function guestFilterControls(browser: Browser): Promise<number> {
 
 /** Sets the filters switch in the Guest features card (the Studio, under Structure) and saves it. */
 async function saveFiltersSwitch(on: boolean) {
-  await page.goto(`/venues/${venueId}?tab=studio`)
+  await page.goto(`/venues/${venueId}/studio`)
   const panel = page.getByTestId('guest-features-panel')
   await expect(panel).toBeVisible()
   const filters = panel.getByRole('switch', { name: FILTERS })
@@ -48,7 +48,7 @@ async function saveFiltersSwitch(on: boolean) {
 
 /** Publishes the menu with the Publish button of the venue header; the worker publishes it. */
 async function publishFromTab() {
-  await page.goto(`/venues/${venueId}`)
+  await page.goto(`/venues/${venueId}/studio`)
   await expect(page.locator('[hidden][id*="S:"]')).toHaveCount(0)
   await page.getByTestId('publish-button').click()
   await page.getByTestId('publish-confirm').click()

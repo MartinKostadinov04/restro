@@ -42,7 +42,10 @@ async function signIn(page: Page, email: string) {
     await page.getByLabel('Парола').fill(ADMIN_PASSWORD)
     await page.getByRole('button', { name: 'Вход' }).click()
     try {
-      await expect(page).toHaveURL(/\/venues(\/vn_[^/?]+\?tab=\w+)?$/, { timeout: 8_000 })
+      await expect(page).toHaveURL(
+        /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations)(\?.*)?)?$/,
+        { timeout: 8_000 },
+      )
       return
     } catch {
       await page.waitForTimeout(10_000)
@@ -60,7 +63,7 @@ const toast = (page: Page, text: string) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text })
 
 async function openNight(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 

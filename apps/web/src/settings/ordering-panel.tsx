@@ -7,7 +7,7 @@
 // "order". Writes go through `settings.ordering_set`. Last, the venue's legal details with its
 // privacy notice link, the form Settings › Paying draws too (#288): the location check and ordering
 // from the phone turn on only once it is filled in.
-import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
+import { decimalToMinor, MoneyError, minorToDecimal, venuePath } from '@restro/core'
 import { ChevronDownIcon, PencilIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -333,10 +333,7 @@ export function OrderingPanel({ view }: { view: OrderingView }) {
             )}
           </Row>
           <p className="p-3 text-sm text-muted-foreground">
-            <Link
-              href={`/venues/${view.venueId}?tab=studio`}
-              className="underline underline-offset-2"
-            >
+            <Link href={venuePath(view.venueId, 'studio')} className="underline underline-offset-2">
               {t('st_call_where')}
             </Link>
           </p>

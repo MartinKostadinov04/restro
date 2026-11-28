@@ -36,7 +36,10 @@ test.setTimeout(120_000)
 
 let page: Page
 let db: pg.Pool
-/** The organisation's venue, once the test has found it (it serves a till venue after `link`). */
+/**
+ * The organisation's venue's own address, `/venues/<id>`, once the test has found it (it serves a
+ * till venue after `link`); each of its screens has a path under it.
+ */
 let venueUrl = ''
 let venueId = ''
 
@@ -106,7 +109,7 @@ test('nothing chosen yet: the picker and an empty state, and a hand-made venue s
     .getByRole('link', { name: 'Отвори' })
     .click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}/)
-  venueUrl = new URL(page.url()).pathname
+  venueUrl = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
   venueId = venueUrl.split('/').pop() ?? ''
   await page.getByRole('link', { name: 'Настройки на заведението' }).click()
   await expect(page.getByTestId('venue-switcher')).toContainText(INTEGRATION_VENUE_NAME)
@@ -237,7 +240,7 @@ test('a venue that serves a venue of the system shows its Menu source: instance,
     `Ползва се от 1 заведение: ${INTEGRATION_VENUE_NAME}.`,
   )
 
-  await page.goto(`${venueUrl}?tab=settings`)
+  await page.goto(`${venueUrl}/settings`)
   await expect(page.getByTestId('menu-source')).toBeVisible()
   // The common part: where the menu comes from, read-only (a venue's source never changes).
   await expect(page.getByTestId('menu-source-instance')).toHaveText('barsy – E2E')
@@ -337,7 +340,7 @@ test('the worker finishes: the run is in the history, one line first, the list u
   )
 
   // The venue's own history is the same run, one line, without the venue column.
-  await page.goto(`${venueUrl}?tab=settings`)
+  await page.goto(`${venueUrl}/settings`)
   await expect(page.getByTestId('history-last')).toContainText('Пълно четене')
   await page.getByTestId('history-toggle').click()
   await expect(page.getByTestId('run-row')).toHaveCount(1)
@@ -448,7 +451,7 @@ test('a second connection is added, refused for a used address, and removed for 
 
 test('an old ?tab=integration link opens the venue’s own Settings', async () => {
   await page.goto(`${venueUrl}?tab=integration`)
-  await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  await expect(page).toHaveURL(new RegExp(`${venueUrl}/settings$`))
   // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveAttribute('aria-current', 'page')
@@ -484,7 +487,7 @@ test('a plain member sees the connection, the history and the Menu source, and c
     await snapshot('s1-integrations-member-bg-light-desktop.png', member)
 
     // The venue's card: what is set, nothing to press.
-    await member.goto(`${venueUrl}?tab=settings`)
+    await member.goto(`${venueUrl}/settings`)
     await expect(member.getByTestId('menu-source')).toBeVisible()
     await expect(member.getByTestId('read-only')).toBeVisible()
     await expect(member.getByTestId('menu-source-venue')).toHaveText('Main bar')
@@ -526,7 +529,7 @@ test('saves the screenshots when SCREENSHOT_DIR is set', async ({ browser }) => 
   await expect(dark.target.getByRole('heading', { name: 'Systems', level: 3 })).toBeVisible()
   await dark.target.getByTestId('history-toggle').click()
   await snapshot('s1-integrations-en-dark-desktop.png', dark.target)
-  await dark.target.goto(`${venueUrl}?tab=settings`)
+  await dark.target.goto(`${venueUrl}/settings`)
   await expect(dark.target.getByTestId('menu-source')).toBeVisible()
   await snapshot('s1-menu-source-card-en-dark-desktop.png', dark.target)
   await dark.context.close()

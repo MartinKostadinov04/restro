@@ -7,10 +7,10 @@
 // `setGuestFeatures`. The change reaches guests with the next publish.
 import { GuestFeaturesSchema, idSchema } from '@restro/core'
 import { GuestFeaturesError, setGuestFeatures } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
@@ -40,7 +40,7 @@ export async function saveGuestFeaturesAction(input: unknown) {
       venueId: parsed.data.venueId,
       features: parsed.data.features,
     })
-    revalidatePath(`/venues/${parsed.data.venueId}`)
+    revalidateVenueScreens(parsed.data.venueId)
     return { ok: true } as const
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

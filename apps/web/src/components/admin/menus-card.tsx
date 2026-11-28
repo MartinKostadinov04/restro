@@ -8,6 +8,7 @@
 // by a till gets its menus from the till (D88), so it has none of the three. Deleted menus wait in
 // a collapsed list, with the day they were deleted and Restore, until the purge erases them.
 // Owners and admins act; everyone else sees the list.
+import { venuePath } from '@restro/core'
 import {
   ArchiveRestoreIcon,
   ArrowDownIcon,
@@ -73,7 +74,7 @@ type ActionError = Extract<MenuActionResult, { ok: false }>['error']
 
 /** Where a menu opens in the composer (S6 reads `menu`). */
 export const composerMenuHref = (venueId: string, menuId: string) =>
-  `/venues/${venueId}?tab=studio&menu=${menuId}`
+  venuePath(venueId, 'studio', { menu: menuId })
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

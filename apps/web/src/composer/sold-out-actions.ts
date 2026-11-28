@@ -9,12 +9,11 @@
 // There is no input that means "on sale": `soldOut: false` only removes OUR mark (rule 5).
 import { idSchema } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-
 import { getPool } from '@/server/db'
 import { enqueueJob } from '@/server/jobs'
 import { logError } from '@/server/log'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canMarkSoldOut } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { setItemsSoldOut } from '@/server/sold-out/service'
@@ -56,7 +55,7 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
       { itemIds, soldOut },
     )
     if (!result.ok) return result
-    revalidatePath(`/venues/${venue.id}`)
+    revalidateVenueScreens(venue.id)
     return result.liveQueued ? { ok: true } : { ok: true, warning: 'live_not_queued' }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

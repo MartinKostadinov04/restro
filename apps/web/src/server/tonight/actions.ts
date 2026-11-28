@@ -16,8 +16,8 @@ import {
   readVenueAccess,
   type ServiceActor,
 } from '@restro/core/service'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { queuePaymentStep } from '../guest-api'
@@ -120,7 +120,7 @@ async function perform(
       account: `user:${user.id}`,
       signedInAt,
     })
-    if (result.ok) revalidatePath(`/venues/${venue.id}`)
+    if (result.ok) revalidateVenueScreens(venue.id)
     // The person the device remembers may not do this one: the sheet asks for a PIN, so whoever
     // may (a manager's PIN lifts a pause) can type theirs, instead of the tablet saying no to
     // somebody who never asked. A PIN typed for this very action keeps its own refusal.

@@ -63,7 +63,7 @@ function Content({ initial, frame }: { initial: SentListView; frame: Frame }) {
   const { shown } = feed
   const counts = shown.counts
 
-  const goToActions = () => router.replace(`${pathname}?tab=tonight`, { scroll: false })
+  const goToActions = () => router.replace(pathname, { scroll: false })
 
   const body = (() => {
     if (feed.failed) return <FailedBlock text={t('so_fail')} />

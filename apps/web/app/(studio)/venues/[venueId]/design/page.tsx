@@ -1,19 +1,22 @@
 // /venues/<id>/design: the Design page (D129), a page of its own outside the admin frame (no
 // sidebar): the panel and the preview take the whole window. It is behind the sign-in like the rest
 // of the admin: the proxy sends a visitor without a session to /login, and this page checks the
-// session and the venue itself. A shared device has no Studio and is sent to Tonight (D122). Any
-// other member of the organisation may look; owners and admins may change it.
-import { notFound, redirect } from 'next/navigation'
+// session and the venue itself (`venuePageGuard`). A shared device has no Studio and is sent to
+// Tonight (D122). Any other member of the organisation may look; owners and admins may change it.
+// The guard answers before anything streams, and the skeleton shows only after it (no `loading.tsx`,
+// which would send a 200 before a 404).
 import { getTranslations } from 'next-intl/server'
+import { Suspense } from 'react'
 
 import { DesignPage } from '@/design/design-page'
+import { DesignSkeleton } from '@/design/design-skeleton'
 import { getAssetStore } from '@/server/assets'
 import { composerMenusOf } from '@/server/composer/menu'
 import { getPool } from '@/server/db'
 import { loadDesign } from '@/server/design/service'
 import { loadMyStyles } from '@/server/design/styles'
 import { requireTenant } from '@/server/session'
-import { onSharedDevice } from '@/server/staff/shared-device'
+import { type VenuePageContext, venuePageGuard } from '@/server/venue-page-guard'
 import { getVenue } from '@/server/venues'
 
 export async function generateMetadata({ params }: PageProps<'/venues/[venueId]/design'>) {
@@ -27,18 +30,28 @@ export default async function VenueDesignPage({
   params,
   searchParams,
 }: PageProps<'/venues/[venueId]/design'>) {
-  const { organization, sessionId } = await requireTenant()
-  // Another tenant's venue and a made-up id both come back as null (row-level security).
-  const venue = await getVenue(organization.id, (await params).venueId)
-  if (!venue) notFound()
-  if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-    redirect(`/venues/${venue.id}?tab=tonight`)
-  }
+  // Another tenant's venue and a made-up id both come back as a 404 (row-level security).
+  const context = await venuePageGuard((await params).venueId, 'design')
   const query = await searchParams
+  return (
+    <Suspense fallback={<DesignSkeleton />}>
+      <LoadedDesignPage context={context} menu={query.menu} />
+    </Suspense>
+  )
+}
+
+/** The Design page once its design, the person's saved styles and the open menu are read. */
+async function LoadedDesignPage({
+  context: { organization, venue },
+  menu,
+}: {
+  context: VenuePageContext
+  menu: string | string[] | undefined
+}) {
   const [initial, myStyles, { current }] = await Promise.all([
     loadDesign(getPool(), organization.id, venue, getAssetStore, organization.role),
     loadMyStyles(getPool(), organization.id, venue.id),
-    composerMenusOf(organization.id, venue.id, query.menu),
+    composerMenusOf(organization.id, venue.id, menu),
   ])
   return (
     <DesignPage

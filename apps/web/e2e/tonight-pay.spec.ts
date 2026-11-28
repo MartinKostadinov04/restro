@@ -63,12 +63,13 @@ async function person(
   return { context, page }
 }
 
-const venueUrl = (page: Page) => page.url().replace(/\?.*$/, '')
+/** The venue's own address, `/venues/<id>`, from whichever of its screens the page is on. */
+const venueUrl = (page: Page) => /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
 
 async function openPay(page: Page, view = 'actions', night = 'pay') {
   seed('night', night)
-  const suffix = view === 'actions' ? '' : `&view=${view}`
-  await page.goto(`${venueUrl(page)}?tab=tonight${suffix}`)
+  const suffix = view === 'actions' ? '' : `?view=${view}`
+  await page.goto(`${venueUrl(page)}/tonight${suffix}`)
   await expect(page.locator('[aria-label="Sections of Tonight"]:visible').first()).toBeVisible()
 }
 
@@ -211,7 +212,7 @@ test("an owner answers in one tap, and the Log words a till answer as the till's
   await expect(rowOf(page, '4')).toHaveCount(0)
 
   // The Log, Money kind: each answer in its own words, none of the till's as "Receipt printed".
-  await page.goto(`${venueUrl(page)}?tab=tonight&view=log`)
+  await page.goto(`${venueUrl(page)}/tonight?view=log`)
   await expect(page.getByTestId('tonight-log')).toBeVisible()
   // A menu still closing from the last pick can eat the click that opens it: open until it's there.
   await expect(async () => {

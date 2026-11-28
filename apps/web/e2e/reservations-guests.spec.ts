@@ -35,7 +35,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -65,12 +65,12 @@ const form = (page: Page) => page.getByTestId('rv-form-sheet')
 const card = (page: Page) => page.getByTestId('rv-guest')
 
 async function openList(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 
 async function openGuests(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations&view=guests`)
+  await page.goto(`/venues/${venueId}/reservations?view=guests`)
   await expect(page.getByTestId('reservations-guests')).toBeVisible()
 }
 

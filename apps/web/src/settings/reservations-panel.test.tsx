@@ -88,7 +88,7 @@ describe('Settings › Reservations', () => {
   it('links to Hours in one line and shows no second copy of the working hours', () => {
     renderWithIntl(<ReservationsPanel view={view()} />)
     const link = screen.getByTestId('rs-hours-link')
-    expect(link.getAttribute('href')).toBe(`/venues/${VENUE}?tab=settings&section=hours`)
+    expect(link.getAttribute('href')).toBe(`/venues/${VENUE}/ordering/settings`)
     expect(link.parentElement?.textContent).toBe("Your club's nights are set in Hours.")
   })
 

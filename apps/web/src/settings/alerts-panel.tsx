@@ -5,6 +5,7 @@
 // (Telegram opens, the owner picks the group, the bot joins and Restro notices by itself), and who
 // may press Done in the group (each person links their own Telegram by scanning a QR). The writes are
 // `settings.alerts_set` and the worker's Telegram link; each change is a `record` Log entry.
+import { venuePath } from '@restro/core'
 import { EllipsisIcon, ExternalLinkIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -95,7 +96,7 @@ export function AlertsPanel({ view }: { view: AlertsView }) {
           <p className="text-sm" data-testid="alerts-no-staff">
             {view.canUnlinkPerson ? (
               <Link
-                href={`/venues/${view.venueId}?tab=settings&section=staff`}
+                href={venuePath(view.venueId, 'settings', { section: 'staff' })}
                 className="underline underline-offset-2"
               >
                 {t('al_no_staff')}

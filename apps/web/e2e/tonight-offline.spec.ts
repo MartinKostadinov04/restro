@@ -52,7 +52,8 @@ async function person(
   return { context, page }
 }
 
-const venueUrl = (page: Page) => page.url().replace(/\?.*$/, '')
+/** The venue's own address, `/venues/<id>`, from whichever of its screens the page is on. */
+const venueUrl = (page: Page) => /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
 const rows = (page: Page) => page.getByTestId('action-row')
 const line = (page: Page) => page.getByTestId('offline-line')
 const toast = (page: Page, text: string | RegExp) =>
@@ -62,7 +63,7 @@ const LINE = /^No connection\. This is how things stood at \d{2}:\d{2}\. It refr
 
 async function openTonight(page: Page, night: string, view = '') {
   seed('night', night)
-  await page.goto(`${venueUrl(page)}?tab=tonight${view}`)
+  await page.goto(`${venueUrl(page)}/tonight${view}`)
 }
 
 let waiter: { context: BrowserContext; page: Page }
@@ -115,7 +116,7 @@ test('Tonight stays on screen with one line while offline, and catches up when i
 
 test('the end-of-night page does the same', async () => {
   const { page, context } = owner
-  await openTonight(page, 'flow', '&view=night')
+  await openTonight(page, 'flow', '?view=night')
   await expect(page.getByTestId('tonight-night')).toBeVisible()
   await expect(page.getByTestId('night-fix-count')).toHaveText('1')
   const calls = page.getByTestId('night-totals-list').locator('div', { hasText: 'Waiter calls' })

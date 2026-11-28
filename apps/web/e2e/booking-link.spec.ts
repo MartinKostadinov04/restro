@@ -76,7 +76,10 @@ async function signIn(page: Page, email: string) {
     await page.getByLabel('Парола').fill(ADMIN_PASSWORD)
     await page.getByRole('button', { name: 'Вход' }).click()
     try {
-      await expect(page).toHaveURL(/\/venues(\/vn_[^/?]+\?tab=\w+)?$/, { timeout: 8_000 })
+      await expect(page).toHaveURL(
+        /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations)(\?.*)?)?$/,
+        { timeout: 8_000 },
+      )
       return
     } catch {
       await page.waitForTimeout(10_000)
@@ -170,7 +173,7 @@ test('a guest opens his own link, cancels, and the club’s list shows it cancel
     const desk = await staff.newPage()
     await signIn(desk, OWNER_EMAIL)
     await staff.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: new URL(desk.url()).origin }])
-    await desk.goto(`/venues/${booking.venue_id}?tab=reservations&day=${seeded.open}`)
+    await desk.goto(`/venues/${booking.venue_id}/reservations?day=${seeded.open}`)
     await expect(desk.getByTestId('reservations-night')).toBeVisible({ timeout: 20_000 })
     const row = desk.getByTestId('rv-row').filter({ hasText: name })
     await expect(row).toHaveAttribute('data-status', 'cancelled')
@@ -211,7 +214,7 @@ test('a Cancel after the club answered shows the booking as it stands, with no d
     const desk = await staff.newPage()
     await signIn(desk, OWNER_EMAIL)
     await staff.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: new URL(desk.url()).origin }])
-    await desk.goto(`/venues/${booking.venue_id}?tab=reservations&day=${seeded.open}`)
+    await desk.goto(`/venues/${booking.venue_id}/reservations?day=${seeded.open}`)
     await expect(desk.getByTestId('reservations-night')).toBeVisible({ timeout: 20_000 })
     await desk.getByTestId('rv-row').filter({ hasText: name }).click()
     await desk.getByTestId('rv-sheet-decline').click()

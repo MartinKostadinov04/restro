@@ -13,8 +13,8 @@ import {
   StyleStatusSchema,
   StyleValuesSchema,
 } from '@restro/core'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
@@ -53,8 +53,8 @@ export async function saveDesignAction(input: unknown): Promise<DesignSaveResult
       { store: getAssetStore, role: organization.role },
     )
     if (result.ok) {
-      revalidatePath(`/venues/${venue.id}`)
-      revalidatePath(`/venues/${venue.id}/design`)
+      // The venue's address and every screen under it, the Design page too.
+      revalidateVenueScreens(venue.id)
     }
     return result
   } catch (error) {

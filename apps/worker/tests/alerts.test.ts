@@ -583,7 +583,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     it('opens the venue’s Log (D120)', async () => {
       await seedAlert('order_unconfirmed')
       await pass()
-      expect(pushed[0]?.payload.url).toBe(`/venues/${venueId}?tab=tonight&view=log`)
+      expect(pushed[0]?.payload.url).toBe(`/venues/${venueId}/tonight?view=log`)
     })
   })
 

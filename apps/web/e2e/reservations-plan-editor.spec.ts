@@ -24,7 +24,9 @@ let firstSpot = ''
 let owner: { context: BrowserContext; page: Page }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+)?(\?.*)?$/ })
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?(\?.*)?$/,
+  })
 }
 
 async function person(browser: Browser, email: string) {
@@ -34,8 +36,8 @@ async function person(browser: Browser, email: string) {
   return { context, page }
 }
 
-const settings = () => `/venues/${venueId}?tab=settings&section=reservations`
-const night = (view = '') => `/venues/${venueId}?tab=reservations${view}`
+const settings = () => `/venues/${venueId}/reservations/settings`
+const night = (view = '') => `/venues/${venueId}/reservations${view}`
 const spots = (page: Page) => page.getByTestId('pe-canvas').getByTestId('pe-spot')
 const rows = (page: Page) => page.getByTestId('pe-spot-row')
 
@@ -68,12 +70,12 @@ test('with no plan, the plan screens say so and lead to the editor', async () =>
   await expect(page.getByTestId('rv-f-pick-plan')).toHaveCount(0)
 
   // The night's plan: the same line, and the way to the editor.
-  await page.goto(night('&view=plan'))
+  await page.goto(night('?view=plan'))
   const none = page.getByTestId('rv-no-plan')
   await expect(none).toContainText('Още няма план на залата')
   await expect(page.getByText('Екипът на Restro рисува')).toHaveCount(0)
   await none.getByTestId('rv-no-plan-go').click()
-  await expect(page).toHaveURL(/tab=settings&section=reservations/)
+  await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/reservations/settings$`))
   await expect(page.getByTestId('pe-empty')).toBeVisible()
 })
 
@@ -148,7 +150,7 @@ test('a booking is put on a spot picked from the plan, and the editor says it ho
   await expect(page.getByTestId('rv-row').filter({ hasText: PARTY.name })).toContainText(first)
 
   // The night's plan draws the spot the editor laid out.
-  await page.goto(night('&view=plan'))
+  await page.goto(night('?view=plan'))
   await expect(page.getByTestId('rv-plan')).toBeVisible()
   await expect(page.getByTestId('rv-spot').filter({ hasText: first })).toHaveCount(1)
 

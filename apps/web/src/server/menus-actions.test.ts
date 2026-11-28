@@ -29,6 +29,7 @@ import {
   restoreMenuAction,
   setLiveMenuAction,
 } from './menus-actions'
+import { venueScreenPaths } from './revalidate-venue'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
 
 const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
@@ -136,7 +137,7 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
     it('adds a menu to a hand-made venue, after the others, not live; and refreshes the venue page', async () => {
       const added = await createMenuAction({ venueId: handMade, name: 'Brunch' })
       expect(added).toMatchObject({ ok: true, menu: { name: 'Brunch', live: false } })
-      expect(revalidated).toEqual([`/venues/${handMade}`])
+      expect(revalidated).toEqual(venueScreenPaths(handMade))
       const menus = await listMenus(getPool(), tenant, handMade)
       expect(menus.map((menu) => [menu.id === liveMenu, menu.name])).toEqual([
         [true, null],
@@ -376,7 +377,7 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
         name: 'Copied',
       })
       expect(imported).toMatchObject({ ok: true, menu: { name: 'Copied', live: false } })
-      expect(revalidated).toEqual([`/venues/${handMade}`])
+      expect(revalidated).toEqual(venueScreenPaths(handMade))
       expect((await listMenus(getPool(), tenant, handMade)).map((menu) => menu.name)).toContain(
         'Copied',
       )

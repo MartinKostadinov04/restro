@@ -41,8 +41,8 @@ const INVALID = { ok: false, error: 'invalid' }
 const done = (data: FormData) => finishSimPayFormAction(null, data)
 
 const VENUE = 'vn_abcdefghij0123456789AB'
-const RETURN = `https://restro.test/venues/${VENUE}?tab=settings&section=paying&connection=return`
-const REFRESH = `https://restro.test/venues/${VENUE}?tab=settings&section=paying&connection=refresh`
+const RETURN = `https://restro.test/venues/${VENUE}/ordering/settings?section=paying&connection=return`
+const REFRESH = `https://restro.test/venues/${VENUE}/ordering/settings?section=paying&connection=refresh`
 
 function form(overrides: Record<string, string> = {}): FormData {
   const data = new FormData()

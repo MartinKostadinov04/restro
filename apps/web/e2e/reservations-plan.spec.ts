@@ -38,7 +38,7 @@ function book(): { day: string; before: string } {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -69,7 +69,7 @@ let nights: { day: string; before: string }
 
 /** Enters the plan afresh, as a hostess coming back to the screen does. */
 async function openPlan(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
   await expect(spots(page).first()).toBeVisible()
 }
@@ -110,7 +110,7 @@ test.afterAll(async () => {
 
 test('the plan is one tap from the list, and its legend names all five states', async () => {
   const { page } = owner
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 
   // One tap: the views are a row at every width, never a dropdown (the ticket's tap budget).
@@ -306,7 +306,7 @@ test('a night that has passed is drawn and read-only, and the plan opens on toni
   await old.getByTestId('rv-spot-close').click()
 
   // Coming back to the tab opens on tonight, whatever night was chosen before.
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await openPlan(page)
   await expect(page.getByTestId('rv-plan-banner')).toHaveCount(0)
 })

@@ -8,8 +8,8 @@
 // with it (#577, #580).
 import { idSchema } from '@restro/core'
 import { GUEST_MAY_VALUES } from '@restro/core/service'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { queueBookingFile } from './booking-file'
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
@@ -54,7 +54,7 @@ async function runAt(
       command,
       booking ? { service: queueBookingFile(scope) } : {},
     )
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }

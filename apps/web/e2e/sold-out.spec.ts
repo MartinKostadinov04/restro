@@ -54,7 +54,7 @@ async function signIn(target: Page, email: string) {
   await signInAs(target, email, { lands: /\/venues$/ })
 }
 
-const composerUrl = () => `/venues/${venueId}`
+const composerUrl = () => `/venues/${venueId}/studio`
 async function openComposer(target: Page = page) {
   await target.goto(composerUrl())
   await expect(target.getByTestId('composer')).toBeVisible()

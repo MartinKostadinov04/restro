@@ -36,7 +36,9 @@ let venueId = ''
 
 async function signIn(page: Page, email: string) {
   // A person who holds more than an operator's rights lands on the venue itself.
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+)?(\?.*)?$/ })
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?(\?.*)?$/,
+  })
 }
 
 async function open(browser: Browser, email: string, width = 1280, height = 900) {
@@ -46,7 +48,7 @@ async function open(browser: Browser, email: string, width = 1280, height = 900)
   return { context, page }
 }
 
-const tables = () => `/venues/${venueId}?tab=tables`
+const tables = () => `/venues/${venueId}/tables`
 
 /** The Nth table card of the Paying Club's one hall: tables 1, 2 and 3 in order. */
 const card = (page: Page, number: 1 | 2 | 3) => page.getByTestId('table-card').nth(number - 1)
@@ -241,7 +243,7 @@ test('a POS venue whose POS can’t take payments shows none of it', async ({ br
     .click()
   await expect(page).toHaveURL(/\/venues\/vn_[^/?]+/)
   const demoVenue = new URL(page.url()).pathname.split('/')[2] ?? ''
-  await page.goto(`/venues/${demoVenue}?tab=tables`)
+  await page.goto(`/venues/${demoVenue}/tables`)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await expect(page.getByTestId('payment-tables-banner')).toHaveCount(0)
   await expect(page.getByTestId('payment-table-badge')).toHaveCount(0)

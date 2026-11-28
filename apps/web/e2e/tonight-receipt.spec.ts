@@ -57,11 +57,12 @@ async function person(
   return { context, page }
 }
 
-const venueUrl = (page: Page) => page.url().replace(/\?.*$/, '')
+/** The venue's own address, `/venues/<id>`, from whichever of its screens the page is on. */
+const venueUrl = (page: Page) => /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
 
 async function open(page: Page, view = 'actions') {
-  const suffix = view === 'actions' ? '' : `&view=${view}`
-  await page.goto(`${venueUrl(page)}?tab=tonight${suffix}`)
+  const suffix = view === 'actions' ? '' : `?view=${view}`
+  await page.goto(`${venueUrl(page)}/tonight${suffix}`)
   await expect(page.locator('[aria-label="Sections of Tonight"]:visible').first()).toBeVisible()
 }
 
@@ -152,7 +153,7 @@ test('one tap on "Brought" clears the row with no PIN, and Undo brings it back',
 
 test('the Log words the mark and its Undo, with the number the guest shows and no amount', async () => {
   const { page } = owner
-  await page.goto(`${venueUrl(page)}?tab=tonight&view=log`)
+  await page.goto(`${venueUrl(page)}/tonight?view=log`)
   await expect(page.getByTestId('tonight-log')).toBeVisible()
   const log = page.getByTestId('log-list')
   await expect(log).toContainText('Receipt for Table 1 brought')

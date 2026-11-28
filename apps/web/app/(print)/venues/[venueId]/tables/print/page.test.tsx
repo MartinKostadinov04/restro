@@ -7,7 +7,7 @@ import { createTranslator } from 'next-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { canManageIntegration } from '@/server/roles'
-import { onSharedDevice } from '@/server/staff/shared-device'
+import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { loadTablesView } from '@/server/tables/service'
 import type { TablesView } from '@/server/tables/view'
 import { SVG, TOKEN_A, VENUE_ID, view } from '@/tables/test-view'
@@ -28,7 +28,9 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`)
   },
 }))
-vi.mock('@/server/staff/shared-device', () => ({ onSharedDevice: vi.fn(async () => false) }))
+vi.mock('@/server/staff/shared-device', () => ({ sharedDeviceOf: vi.fn(async () => null) }))
+vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn(async () => true) }))
+vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn(async () => null) }))
 vi.mock('@/server/assets', () => ({ getAssetStore: vi.fn() }))
 vi.mock('@/server/db', () => ({ getPool: vi.fn(() => ({})) }))
 vi.mock('@/server/design/service', () => ({ loadVenueLogo: vi.fn(async () => null) }))
@@ -93,14 +95,14 @@ function unrevealed(): TablesView {
 beforeEach(() => {
   vi.mocked(loadTablesView).mockReset()
   vi.mocked(canManageIntegration).mockReturnValue(true)
-  vi.mocked(onSharedDevice).mockResolvedValue(false)
+  vi.mocked(sharedDeviceOf).mockResolvedValue(null)
 })
 
 describe('the print page on a shared tablet (C3)', () => {
   it('sends the tablet to Tonight and reads no codes', async () => {
-    vi.mocked(onSharedDevice).mockResolvedValue(true)
+    vi.mocked(sharedDeviceOf).mockResolvedValue({ venueId: VENUE_ID, name: 'Bar tablet' })
     await expect(renderPage(revealed())).rejects.toThrow(
-      'redirect /venues/vn_0123456789ABCDEFGHIJKL?tab=tonight',
+      'redirect /venues/vn_0123456789ABCDEFGHIJKL/tonight',
     )
     expect(loadTablesView).not.toHaveBeenCalled()
   })

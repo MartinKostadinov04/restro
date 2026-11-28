@@ -6,8 +6,8 @@
 // validates the input with Zod, and calls the service. The venue page's Publish bar, its warnings
 // and Settings › Publish and › Versioning are built on them.
 import { AFTER_SYNC_MODES, idSchema, VenueSyncSettingsSchema } from '@restro/core'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { enqueueJob } from '../jobs'
@@ -82,7 +82,8 @@ async function perform(
         : Promise.resolve<PublishActionResult>({ ok: false, error: 'not_allowed' }),
     (error): PublishActionResult => ({ ok: false, error }),
   )
-  if (result.ok && venueIdSchema.safeParse(venue).success) revalidatePath(`/venues/${venue}`)
+  const venueId = venueIdSchema.safeParse(venue)
+  if (result.ok && venueId.success) revalidateVenueScreens(venueId.data)
   return result
 }
 

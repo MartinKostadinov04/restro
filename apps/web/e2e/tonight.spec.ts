@@ -30,7 +30,9 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues\/vn_[^/?]+\?tab=\w+|\/venues$/ })
+  await signInAs(page, email, {
+    lands: /\/venues\/vn_[^/?]+\/(studio|tonight|reservations)|\/venues$/,
+  })
 }
 
 /** The taps of one story, counted: every click on a control goes through `tap`. */
@@ -63,7 +65,9 @@ const tile = (page: Page, name: string) =>
 
 async function openTonight(page: Page, night: string) {
   seed('night', night)
-  await page.goto(`${page.url().replace(/\?.*$/, '')}?tab=tonight`)
+  // The venue's own address, `/venues/<id>`, from whichever of its screens the page is on.
+  const venue = /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
+  await page.goto(`${venue}/tonight`)
   await expect(tonight(page)).toBeVisible()
 }
 
@@ -95,14 +99,14 @@ test('a staff-only sign-in lands on the first screen its role allows (D141)', as
   await page.goto('/venues')
   // Its role works tonight's reservations, so the night's list is the first screen it may open;
   // Tonight is one entry away in the sidebar, under Ordering (D161).
-  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=reservations/)
+  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\/reservations$/)
   // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
   await expect(page.locator('[data-nav="reservations"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="reservations"]')).toHaveAttribute('aria-current', 'page')
   // A staff-only sign-in works at one venue: its name, nothing to switch to.
   await expect(page.getByRole('button', { name: /Switch venue/ })).toHaveCount(0)
   await page.locator('[data-nav="tonight"]').click()
-  await expect(page).toHaveURL(/\?tab=tonight/)
+  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\/tonight$/)
   await expect(page.getByRole('heading', { name: 'Tonight', level: 1 })).toBeVisible()
   await expect(page.locator('[data-nav="tonight"]')).toHaveAttribute('aria-current', 'page')
 })
@@ -112,16 +116,22 @@ test('a shared tablet has no Studio or Tables & QR: an old link lands on Tonight
   await page.goto('/venues')
   // A tablet on a counter is Tonight's (D122 §7): it opens there whatever its role may also
   // work, and reaches the night's list as a tab (#326).
-  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=tonight/)
-  const venue = new URL(page.url()).pathname
-  await page.goto(`${venue}?tab=studio`)
-  await expect(page).toHaveURL(new RegExp(`${venue}\\?tab=tonight`))
-  await page.goto(`${venue}?tab=tables`)
-  await expect(page).toHaveURL(new RegExp(`${venue}\\?tab=tonight`))
+  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\/tonight$/)
+  const venue = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
   // A PIN unlocks Tonight and the night's list only (D122 §9, RR-85, D141): the composer,
-  // Tables & QR and Settings are not tabs it has at all.
-  await page.goto(`${venue}?tab=settings`)
-  await expect(page).toHaveURL(new RegExp(`${venue}\\?tab=tonight`))
+  // Tables & QR and Settings are not tabs it has at all. Their paths, and an old `?tab=` link to
+  // each, land on Tonight.
+  for (const address of [
+    '/studio',
+    '?tab=studio',
+    '/tables',
+    '?tab=tables',
+    '/settings',
+    '?tab=settings',
+  ]) {
+    await page.goto(`${venue}${address}`)
+    await expect(page, address).toHaveURL(new RegExp(`${venue}/tonight$`))
+  }
   const tabs = page.getByRole('tablist', { name: 'Switch tab' }).getByRole('tab')
   await expect(tabs).toHaveText(['Tonight', 'Reservations'])
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0)
