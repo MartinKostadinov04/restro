@@ -181,6 +181,7 @@ What goes where, so you can check the lead's work:
 | `BILL_ID_KEY` | a fresh random value |
 | `GUEST_LINK_KEY` | the same value as the web service's |
 | `PUBLIC_BASE_URL` | the `https://…up.railway.app` address (the guest link in an email leads there) |
+| `GUEST_EMAIL_FROM_ADDRESS` | optional: one address on the domain verified with Resend, for a reservation's guest emails (#576); needs `RESEND_API_KEY`. Blank means no guest is emailed |
 | `ASSET_STORE`, `PUBLISH_STORE` | both `local` |
 | `PAYMENTS_ENV` | `staging` |
 | `STRIPE_SECRET_KEY` | the `rk_test_…` key |
