@@ -37,7 +37,7 @@ function book(): { day: string; before: string } {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -77,7 +77,7 @@ const rowOf = (page: Page, name: string) => rows(page).filter({ hasText: name })
 const form = (page: Page) => page.getByTestId('rv-form-sheet')
 
 async function openList(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 
@@ -112,7 +112,7 @@ test.afterAll(async () => {
 
 test('a booking is taken from a spot on the plan, and more guests than seats only warns', async () => {
   const { page } = owner
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(page.getByTestId('rv-plan')).toBeVisible()
   await page.getByTestId('rv-spot').filter({ hasText: 'Маса 9' }).first().click()
   await page.getByTestId('rv-book-spot').click()

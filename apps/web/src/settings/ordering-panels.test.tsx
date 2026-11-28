@@ -427,7 +427,7 @@ describe('Settings › Ordering', () => {
   })
 
   describe('the privacy notice link (RR-O15, RR-O44)', () => {
-    const LEGAL_FORM = `/venues/${VENUE}?tab=settings&section=ordering#ord-legal`
+    const LEGAL_FORM = `/venues/${VENUE}/ordering/settings?section=ordering#ord-legal`
     const LEGAL: LegalDetails = {
       name: 'Club Nights EOOD',
       eik: '123456789',

@@ -7,6 +7,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '@/server/db'
+import { venueScreenPaths } from '@/server/revalidate-venue'
 import {
   hasDatabase,
   openOwnerPool,
@@ -101,7 +102,7 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
       ordering: false,
       pay: true,
     })
-    expect(revalidated).toEqual([`/venues/${venueId}`])
+    expect(revalidated).toEqual(venueScreenPaths(venueId))
   })
 
   it('lets an admin, and a person with several roles that include one, change them', async () => {

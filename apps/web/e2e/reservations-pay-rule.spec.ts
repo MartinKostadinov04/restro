@@ -39,7 +39,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -61,7 +61,7 @@ const section = (page: Page) => page.getByTestId('rv-pay-rule')
 
 /** Opens the night's list, then one party's sheet, and answers with its pay-rule section. */
 async function openPayRule(page: Page, party: string) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
   await rows(page).filter({ hasText: party }).click()
   await expect(page.getByTestId('rv-sheet')).toBeVisible()

@@ -154,7 +154,7 @@ describe('the Venues group', () => {
     await userEvent.click(screen.getByTestId('new-venue-next'))
     await userEvent.type(await screen.findByTestId('new-venue-name'), 'Sea Bar')
     await userEvent.click(screen.getByTestId('new-venue-submit'))
-    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/venues/vn_new'))
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/venues/vn_new/studio'))
   })
 
   it('does not show "New venue" to members', () => {
@@ -201,61 +201,66 @@ describe('on a venue’s page (D161)', () => {
   }
 
   it('draws the venue’s menu by module instead of the venues list', () => {
-    renderSidebar({ pathname: '/venues/vn_beta', search: 'tab=tonight' })
+    renderSidebar({ pathname: '/venues/vn_beta/tonight' })
     expect(groupLabels()).toEqual(['Menu', 'Ordering', 'Reservations', 'Venue', 'Organisation'])
     expect(screen.queryAllByTestId('venue-nav-item')).toHaveLength(0)
-    expect(entry('studio').getAttribute('href')).toBe('/venues/vn_beta?tab=studio')
-    expect(entry('tables').getAttribute('href')).toBe('/venues/vn_beta?tab=tables')
-    expect(entry('tonight').getAttribute('href')).toBe('/venues/vn_beta?tab=tonight')
-    expect(entry('reservations').getAttribute('href')).toBe('/venues/vn_beta?tab=reservations')
+    expect(entry('studio').getAttribute('href')).toBe('/venues/vn_beta/studio')
+    expect(entry('tables').getAttribute('href')).toBe('/venues/vn_beta/tables')
+    expect(entry('tonight').getAttribute('href')).toBe('/venues/vn_beta/tonight')
+    expect(entry('reservations').getAttribute('href')).toBe('/venues/vn_beta/reservations')
     expect(entry('settings-ordering').getAttribute('href')).toBe(
-      '/venues/vn_beta?tab=settings&section=hours',
+      '/venues/vn_beta/ordering/settings',
     )
     expect(entry('settings-reservations').getAttribute('href')).toBe(
-      '/venues/vn_beta?tab=settings&section=reservations',
+      '/venues/vn_beta/reservations/settings',
     )
-    expect(entry('settings-venue').getAttribute('href')).toBe(
-      '/venues/vn_beta?tab=settings&section=general',
-    )
+    expect(entry('settings-venue').getAttribute('href')).toBe('/venues/vn_beta/settings')
   })
 
   it('marks the open screen, and only it', () => {
-    for (const [search, open] of [
-      ['', 'studio'],
-      ['tab=tonight&view=log', 'tonight'],
-      ['tab=settings&section=alerts', 'settings-ordering'],
-      ['tab=settings&section=reservations', 'settings-reservations'],
-      ['tab=settings&section=staff', 'settings-venue'],
-      ['tab=settings', 'settings-venue'],
+    for (const [pathname, search, open] of [
+      ['/venues/vn_beta/studio', 'menu=mn_1', 'studio'],
+      ['/venues/vn_beta/tonight', 'view=log', 'tonight'],
+      ['/venues/vn_beta/ordering/settings', 'section=alerts', 'settings-ordering'],
+      ['/venues/vn_beta/reservations/settings', '', 'settings-reservations'],
+      ['/venues/vn_beta/settings', 'section=staff', 'settings-venue'],
+      ['/venues/vn_beta/settings', '', 'settings-venue'],
     ] as const) {
-      const { unmount } = renderSidebar({ pathname: '/venues/vn_beta', search })
+      const { unmount } = renderSidebar({ pathname, search })
       const current = [...document.querySelectorAll('[data-nav][aria-current="page"]')].map(
         (link) => link.getAttribute('data-nav'),
       )
-      expect(current, search).toEqual([open])
+      expect(current, pathname).toEqual([open])
       unmount()
     }
   })
 
-  it('marks no entry open while the address’s query is still loading (#620)', () => {
-    // The Suspense fallback of a full page load: it has no `?tab=`, and no `tab` means the Studio
-    // once the query is known, so the fallback must not show the Studio open on the Venue settings.
+  it('marks the open screen from the path alone, while the query is still loading (#620)', () => {
+    // A full page load suspends `useSearchParams`; the screen is in the path (#460), so the mark is
+    // right from the first paint.
     navigation.suspendSearch = true
-    renderSidebar({ pathname: '/venues/vn_beta', search: 'tab=settings&section=general' })
-    expect(entry('settings-venue')).toBeTruthy()
+    renderSidebar({ pathname: '/venues/vn_beta/settings', search: 'section=staff' })
+    const current = [...document.querySelectorAll('[data-nav][aria-current="page"]')].map((link) =>
+      link.getAttribute('data-nav'),
+    )
+    expect(current).toEqual(['settings-venue'])
+  })
+
+  it('marks no entry open on the venue’s own address, which sends on to a screen', () => {
+    renderSidebar({ pathname: '/venues/vn_beta' })
+    expect(entry('studio')).toBeTruthy()
     expect(document.querySelectorAll('[data-nav][aria-current="page"]')).toHaveLength(0)
-    expect(document.querySelectorAll('[data-nav][data-active="true"]')).toHaveLength(0)
   })
 
   it('marks a tapped entry at once, before the page has answered', async () => {
-    renderSidebar({ pathname: '/venues/vn_beta', search: 'tab=studio' })
+    renderSidebar({ pathname: '/venues/vn_beta/studio' })
     await userEvent.click(entry('settings-ordering'))
     expect(entry('settings-ordering').getAttribute('aria-current')).toBe('page')
     expect(entry('studio').getAttribute('aria-current')).toBeNull()
   })
 
   it('leaves the mark alone on a click that opens another browser tab', async () => {
-    renderSidebar({ pathname: '/venues/vn_beta', search: 'tab=studio' })
+    renderSidebar({ pathname: '/venues/vn_beta/studio' })
     const user = userEvent.setup()
     await user.keyboard('{Control>}')
     await user.click(entry('settings-ordering'))
@@ -281,7 +286,10 @@ describe('on a venue’s page (D161)', () => {
   })
 
   it('switches venue from the venue’s name, on the same screen and nothing else of it (C1)', async () => {
-    renderSidebar({ pathname: '/venues/vn_alpha', search: 'tab=settings&section=hours&view=log' })
+    renderSidebar({
+      pathname: '/venues/vn_alpha/ordering/settings',
+      search: 'section=alerts&view=log',
+    })
     const switcher = screen.getByTestId('venue-switcher')
     expect(screen.getByRole('button', { name: 'Alpha Club, Switch venue' })).toBe(switcher)
     await userEvent.click(switcher)
@@ -291,20 +299,20 @@ describe('on a venue’s page (D161)', () => {
       'vn_beta',
       'vn_zebra',
     ])
-    expect(items[1]?.getAttribute('href')).toBe('/venues/vn_beta?tab=settings&section=hours')
+    expect(items[1]?.getAttribute('href')).toBe('/venues/vn_beta/ordering/settings?section=alerts')
     expect(items[0]?.getAttribute('aria-current')).toBe('page')
     expect(screen.getByTestId('venue-nav-all').getAttribute('href')).toBe('/venues')
     expect(screen.getByTestId('venue-nav-new')).toBeTruthy()
   })
 
   it('carries only the screen to another venue', async () => {
-    for (const [search, href] of [
-      ['tab=tonight&view=log&day=2026-11-18', '/venues/vn_beta?tab=tonight'],
-      ['tab=studio&menu=mn_1&item=nd_2', '/venues/vn_beta?tab=studio'],
-      ['tab=nonsense', '/venues/vn_beta'],
-      ['', '/venues/vn_beta'],
+    for (const [pathname, search, href] of [
+      ['/venues/vn_alpha/tonight', 'view=log&day=2026-11-18', '/venues/vn_beta/tonight'],
+      ['/venues/vn_alpha/studio', 'menu=mn_1&item=nd_2', '/venues/vn_beta/studio'],
+      ['/venues/vn_alpha/nonsense', '', '/venues/vn_beta/studio'],
+      ['/venues/vn_alpha', '', '/venues/vn_beta/studio'],
     ] as const) {
-      const { unmount } = renderSidebar({ pathname: '/venues/vn_alpha', search })
+      const { unmount } = renderSidebar({ pathname, search })
       await userEvent.click(screen.getByTestId('venue-switcher'))
       const beta = (await screen.findAllByTestId('venue-nav-item')).find(
         (item) => item.getAttribute('data-venue-id') === 'vn_beta',

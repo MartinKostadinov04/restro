@@ -68,7 +68,9 @@ const TOKEN = /^[0-9A-Za-z]{22}$/
 
 let context: BrowserContext
 let page: Page
+/** Tables & QR, `/venues/<id>/tables`, with the origin. */
 let tabUrl: string
+/** The venue's own address, `/venues/<id>`, with the origin; each screen has a path under it. */
 let venueUrl: string
 let origin: string
 /** The demo venue's address of before, `/m/<slug>-<code>` (D68); its files know the organisation. */
@@ -237,10 +239,10 @@ test.beforeAll(async ({ browser }) => {
     .filter({ hasText: 'Demo Club Sofia' })
     .getByRole('link', { name: 'Отвори' })
     .click()
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   origin = new URL(page.url()).origin
-  venueUrl = page.url()
-  tabUrl = `${venueUrl}?tab=tables`
+  venueUrl = /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
+  tabUrl = `${venueUrl}/tables`
   await page.goto(tabUrl)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
 })

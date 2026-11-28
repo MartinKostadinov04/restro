@@ -45,7 +45,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -78,7 +78,7 @@ let venueId = ''
 let owner: { context: BrowserContext; page: Page }
 
 async function openList(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 
@@ -90,7 +90,7 @@ async function openQueue(page: Page) {
 }
 
 async function openPlan(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
   await expect(spots(page).first()).toBeVisible()
 }
@@ -108,7 +108,7 @@ async function openSpot(page: Page, name: string): Promise<Locator> {
 
 /** Tonight's tile of a table, read afresh: "open" is the codes a phone can use. */
 async function readTile(page: Page, name: string): Promise<string | null> {
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(tile(page, name)).toBeVisible()
   return tile(page, name).getAttribute('data-state')
 }

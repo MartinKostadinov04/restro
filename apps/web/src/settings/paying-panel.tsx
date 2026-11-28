@@ -6,10 +6,16 @@
 // and the venue's legal details for the pay screen (#198). Every control saves at once with Undo, except Disconnect
 // (a dialog: Undo cannot bring the connection back) and the details card (a form with Save). A role
 // without `settings.connect_payments` sees the same, read-only.
-import { decimalToMinor, MIN_CARD_MAX_MINOR, MoneyError, minorToDecimal } from '@restro/core'
+import {
+  decimalToMinor,
+  MIN_CARD_MAX_MINOR,
+  MoneyError,
+  minorToDecimal,
+  venuePath,
+} from '@restro/core'
 import { EllipsisIcon, PencilIcon } from 'lucide-react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -63,7 +69,6 @@ const CONNECT_ERRORS = [
 ]
 
 /** Where the Paying section lives, without `?connection=`. */
-const SECTION_QUERY = '?tab=settings&section=paying'
 
 export function PayingPanel({
   view,
@@ -75,11 +80,12 @@ export function PayingPanel({
   const t = useTranslations('ownerSettings')
   const money = useMoney()
   const router = useRouter()
-  const pathname = usePathname()
   const runner = useSettingsRun(view.email)
   const { pending, run } = runner
   const can = view.canConnect
   const venueId = view.venueId
+  // Paying's own address, with the provider's `connection` dropped once it is read.
+  const payingPath = venuePath(venueId, 'ordering-settings', { section: 'paying' })
   const provider = { provider: view.provider }
   const [leaving, setLeaving] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
@@ -108,16 +114,16 @@ export function PayingPanel({
       onOk: (answer) => {
         const ready = answer.ok && answer.ready
         toast.success(ready ? t('pa_back_ok', provider) : t('pa_back_more', provider))
-        router.replace(`${pathname}${SECTION_QUERY}`)
+        router.replace(payingPath)
         router.refresh()
       },
-      onFail: () => router.replace(`${pathname}${SECTION_QUERY}`),
+      onFail: () => router.replace(payingPath),
     })
   }, [connection, can])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per refresh
   useEffect(() => {
-    if (connection === 'refresh') router.replace(`${pathname}${SECTION_QUERY}`)
+    if (connection === 'refresh') router.replace(payingPath)
   }, [connection])
 
   /** Leaves for the provider's hosted form (connect, continue and reconnect are one call). */
@@ -345,7 +351,7 @@ export function PayingPanel({
                 ) : null}
                 {can && item === 'tables' ? (
                   <Button className={WRAPS_FORM} asChild variant="outline" size="sm">
-                    <Link href={`/venues/${venueId}?tab=tables`}>{t('pa_m_tables_go')}</Link>
+                    <Link href={venuePath(venueId, 'tables')}>{t('pa_m_tables_go')}</Link>
                   </Button>
                 ) : null}
               </li>

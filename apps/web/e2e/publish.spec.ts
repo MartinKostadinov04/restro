@@ -63,14 +63,17 @@ async function signIn(target: Page, email: string) {
  */
 const settled = (target: Page) => expect(target.locator('[hidden][id*="S:"]')).toHaveCount(0)
 
-/** The venue page (a tab, a settings section), once its Publish bar is in. */
+/**
+ * A screen of the venue (its path under `/venues/<id>`, a Settings section in its query), once its
+ * Publish bar is in. The venue's own address opens the Studio.
+ */
 const open = async (target: Page = page, query = '') => {
   await target.goto(`/venues/${venueId}${query}`)
   await settled(target)
   await expect(target.getByTestId('publish-bar')).toBeVisible()
 }
-const VERSIONING = '?tab=settings&section=versioning'
-const AUTOMATION = '?tab=settings&section=publish'
+const VERSIONING = '/settings?section=versioning'
+const AUTOMATION = '/settings?section=publish'
 
 const bar = {
   button: (target: Page = page) => target.getByTestId('publish-button'),
@@ -408,7 +411,7 @@ test('Return to version 1 in Settings › Versioning: the pause warning, the old
   expect(await pauseFlag()).toBe(true)
 
   // The warning heads every tab.
-  await open(page, '?tab=studio')
+  await open(page, '/studio')
   await expect(page.getByTestId('paused-banner')).toBeVisible()
   await page.screenshot({ path: shotPath('en-light-desktop-paused'), fullPage: true })
   await shoot(browser, 'bg-light-desktop-paused', { locale: 'bg', scheme: 'light' })
@@ -641,8 +644,8 @@ test('a plain member sees the page and can change nothing', async ({ browser }) 
     'Only owners and admins can change this.',
   )
   // A section the member may not open lands on General, never on a 404 (S26).
-  await open(member, '?tab=settings&section=staff')
-  await expect(member).toHaveURL(/[?&]section=general(?:&|$)/)
+  await open(member, '/settings?section=staff')
+  await expect(member).toHaveURL(new RegExp(`/venues/${venueId}/settings$`))
   await context.close()
 })
 

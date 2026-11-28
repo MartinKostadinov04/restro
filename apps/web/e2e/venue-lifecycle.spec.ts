@@ -79,7 +79,22 @@ async function snapshot(fileName: string, target: Page = page) {
 const sidebarItem = (target: Page, name: string) =>
   target.getByTestId('venue-nav-item').filter({ hasText: name })
 const switcherName = (target: Page) => target.getByTestId('venue-switcher-name')
-const settingsTab = (id: string) => `/venues/${id}?tab=settings`
+/** The venue's own Settings (General first). */
+const venueSettings = (id: string) => `/venues/${id}/settings`
+
+/** Every path of a venue, its own address first: once it is deleted, each one is a 404. */
+const VENUE_PATHS = [
+  '',
+  '/studio',
+  '/design',
+  '/tables',
+  '/tables/print',
+  '/tonight',
+  '/reservations',
+  '/settings',
+  '/ordering/settings',
+  '/reservations/settings',
+] as const
 
 /** What a guest sees at an address, in a browser that has never been there (no cached files). */
 async function guestText(browser: Browser, address: string): Promise<string> {
@@ -100,7 +115,7 @@ async function guestText(browser: Browser, address: string): Promise<string> {
 
 /** Deletes a venue through its Settings tab, as the owner. */
 async function deleteVenue(target: Page, venueId: string, name: string) {
-  await target.goto(settingsTab(venueId))
+  await target.goto(venueSettings(venueId))
   await target.getByTestId('delete-venue-open').click()
   await target.getByTestId('delete-venue-confirm-input').fill(name)
   await target.getByTestId('delete-venue-confirm').click()
@@ -125,7 +140,7 @@ test.afterAll(async () => {
 })
 
 test('an owner renames the venue; the sidebar and the page follow', async () => {
-  await page.goto(settingsTab(seed.barId))
+  await page.goto(venueSettings(seed.barId))
   await expect(switcherName(page)).toHaveText(BAR)
   const input = page.getByTestId('venue-name-input')
   await expect(input).toHaveValue(BAR)
@@ -237,7 +252,7 @@ test('an owner unpublishes the venue from its card: guests lose the menu; publis
 
   // Publishing is the word to serve the venue again, even with nothing new in the menu: the
   // warning under the header says so on every tab (D97).
-  await page.goto(`/venues/${seed.barId}`)
+  await page.goto(`/venues/${seed.barId}/studio`)
   // Streamed parts wait in hidden containers until React shows them: wait until it has.
   await expect(page.locator('[hidden][id*="S:"]')).toHaveCount(0)
   await expect(page.getByTestId('address-off-banner')).toBeVisible()
@@ -275,7 +290,7 @@ test('an admin renames but cannot delete; a member sees the name as text only', 
 }) => {
   const admin = await person(browser, ADMIN_EMAIL)
   try {
-    await admin.target.goto(settingsTab(seed.barId))
+    await admin.target.goto(venueSettings(seed.barId))
     await expect(admin.target.getByTestId('venue-name-input')).toBeVisible()
     await expect(admin.target.getByTestId('venue-danger-zone')).toHaveCount(0)
     await expect(admin.target.getByTestId('delete-venue-open')).toHaveCount(0)
@@ -298,7 +313,7 @@ test('an admin renames but cannot delete; a member sees the name as text only', 
 
   const member = await person(browser, MEMBER_EMAIL)
   try {
-    await member.target.goto(settingsTab(seed.barId))
+    await member.target.goto(venueSettings(seed.barId))
     await expect(member.target.getByTestId('venue-name')).toHaveText(RENAMED)
     await expect(member.target.getByTestId('venue-name-input')).toHaveCount(0)
     await expect(member.target.getByTestId('venue-danger-zone')).toHaveCount(0)
@@ -307,8 +322,8 @@ test('an admin renames but cannot delete; a member sees the name as text only', 
   }
 })
 
-test('the owner deletes the venue: it leaves the admin and its page is a 404', async () => {
-  await page.goto(settingsTab(seed.barId))
+test('the owner deletes the venue: it leaves the admin and every page of it is a 404', async () => {
+  await page.goto(venueSettings(seed.barId))
   await expect(page.getByTestId('venue-danger-zone')).toBeVisible()
   await page.getByTestId('delete-venue-open').click()
 
@@ -335,10 +350,12 @@ test('the owner deletes the venue: it leaves the admin and its page is a 404', a
   await expect(sidebarItem(page, KEEPER)).toBeVisible()
   await expect(page.getByTestId('venue-card').filter({ hasText: RENAMED })).toHaveCount(0)
 
-  const gone = await page.goto(`/venues/${seed.barId}`)
-  expect(gone?.status()).toBe(404)
-  const goneSettings = await page.goto(settingsTab(seed.barId))
-  expect(goneSettings?.status()).toBe(404)
+  // The venue's own address and each of its screens' paths (#460).
+  for (const screen of VENUE_PATHS) {
+    const address = `/venues/${seed.barId}${screen}`
+    const gone = await page.goto(address)
+    expect(gone?.status(), address).toBe(404)
+  }
 })
 
 test('guests see that the menu is not available, and the table code does not open', async ({
@@ -390,7 +407,7 @@ test('Settings > Deleted venues lists it with the day it was deleted, and Restor
   await expect(page.getByTestId('deleted-venues-empty')).toBeVisible()
   await expect(sidebarItem(page, RENAMED)).toBeVisible()
 
-  const back = await page.goto(settingsTab(seed.barId))
+  const back = await page.goto(venueSettings(seed.barId))
   expect(back?.status()).toBe(200)
   await expect(page.getByTestId('venue-name-input')).toHaveValue(RENAMED)
 })
@@ -399,7 +416,7 @@ test('the restored venue stays off for guests until it is published, then the sa
   browser,
   request,
 }) => {
-  await page.goto(`/venues/${seed.barId}?tab=settings`)
+  await page.goto(venueSettings(seed.barId))
   await expect(page.locator('[hidden][id*="S:"]')).toHaveCount(0)
   await expect(page.getByTestId('address-off-banner')).toBeVisible()
   // The menu is the same as the live one, yet Publish is on: that is how the address comes back.
@@ -461,8 +478,8 @@ test('Delete permanently: the dialog says what goes and asks for the name, then 
   await creating.getByTestId('new-venue-next').click()
   await creating.getByTestId('new-venue-name').fill(PURGED)
   await creating.getByTestId('new-venue-submit').click()
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
-  const venueId = new URL(page.url()).pathname.split('/').pop() ?? ''
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
+  const venueId = new URL(page.url()).pathname.split('/')[2] ?? ''
   await deleteVenue(page, venueId, PURGED)
 
   // The bin says when it erases the venue by itself (30 days after the deletion).

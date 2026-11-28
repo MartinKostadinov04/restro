@@ -70,13 +70,15 @@ async function person(
   return { context, page }
 }
 
-/** The venue's address without a query, from wherever the page is. */
-const venueUrl = (page: Page) => page.url().replace(/\?.*$/, '')
+/** The venue's own address, `/venues/<id>`, from whichever of its screens the page is on. */
+const venueUrl = (page: Page) => /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
 
 async function open(page: Page, night: string | null, view = 'actions', extra = '') {
   if (night !== null) seed('night', night)
-  const suffix = view === 'actions' ? '' : `&view=${view}`
-  await page.goto(`${venueUrl(page)}?tab=tonight${suffix}${extra}`)
+  const query = [view === 'actions' ? '' : `view=${view}`, extra.replace(/^&/, '')]
+    .filter((part) => part !== '')
+    .join('&')
+  await page.goto(`${venueUrl(page)}/tonight${query === '' ? '' : `?${query}`}`)
   // The tab bar from 1024 px, a dropdown below it: whichever is drawn.
   await expect(page.locator('[aria-label="Sections of Tonight"]:visible').first()).toBeVisible()
 }
@@ -143,7 +145,7 @@ test('Tonight lists the Log and the end of the night only for roles that may ope
     'End of night',
   ])
   // A link to the Log opens the first tab for a role without log.view.
-  await waiter.page.goto(`${venueUrl(waiter.page)}?tab=tonight&view=log`)
+  await waiter.page.goto(`${venueUrl(waiter.page)}/tonight?view=log`)
   await expect(waiter.page.getByRole('tab', { name: 'Actions and tables' })).toHaveAttribute(
     'aria-selected',
     'true',

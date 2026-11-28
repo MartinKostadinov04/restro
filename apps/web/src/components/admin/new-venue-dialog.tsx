@@ -12,7 +12,7 @@
 // The dialog only collects and shows; the rules are the server action's (`createVenueAction`),
 // and what step 1 lists is the server's too (`loadNewVenueSourcesAction`, when the dialog opens).
 // Modelled on the composer's "New section" dialog.
-import { isVenueSlug, LOCALES, type Locale } from '@restro/core'
+import { isVenueSlug, LOCALES, type Locale, venuePath } from '@restro/core'
 import { PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -651,7 +651,7 @@ export function NewVenueButton({ testId = 'new-venue' }: { readonly testId?: str
       <NewVenueDialog
         open={open}
         onOpenChange={setOpen}
-        onCreated={(venueId) => router.push(`/venues/${venueId}`)}
+        onCreated={(venueId) => router.push(venuePath(venueId, 'studio'))}
       />
     </>
   )

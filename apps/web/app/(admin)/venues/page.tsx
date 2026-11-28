@@ -1,3 +1,4 @@
+import { venuePath } from '@restro/core'
 import { Building2Icon } from 'lucide-react'
 import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
@@ -37,11 +38,7 @@ export default async function VenuesPage() {
     sessionId,
   })
   if (landing !== null) {
-    redirect(
-      landing.tab === null
-        ? `/venues/${landing.venueId}`
-        : `/venues/${landing.venueId}?tab=${landing.tab}`,
-    )
+    redirect(venuePath(landing.venueId, landing.tab ?? 'studio'))
   }
   const venues = await listVenueCards(getPool(), organization.id)
   const t = await getTranslations('venues')

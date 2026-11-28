@@ -92,7 +92,9 @@ async function stubPush(
 async function signIn(page: Page, email: string) {
   // A staff sign-in lands on a screen of the venue (D141); the tablet's plain account on the
   // venues, until it is a device.
-  await signInAs(page, email, { lands: /\/venues\/vn_[^/?]+\?tab=\w+|\/venues$/ })
+  await signInAs(page, email, {
+    lands: /\/venues\/vn_[^/?]+\/(studio|tonight|reservations)|\/venues$/,
+  })
 }
 
 async function person(
@@ -109,8 +111,8 @@ async function person(
   await page.goto('/venues')
   // The control is on Tonight, and a staff role that works reservations lands on the night's list
   // instead (D141), so this asks for Tonight by name.
-  const landed = new URL(page.url())
-  if (landed.searchParams.has('tab')) await page.goto(`${landed.pathname}?tab=tonight`)
+  const venue = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0]
+  if (venue !== undefined) await page.goto(`${venue}/tonight`)
   return { context, page }
 }
 
@@ -200,7 +202,7 @@ test('on the shared tablet: subscribes the tablet’s account with no PIN, and h
   seed('device', TONIGHT_TABLET_EMAIL)
   await page.goto('/venues')
   // A shared device opens on Tonight, where this control is (D122 §7, #326).
-  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=tonight/)
+  await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\/tonight/)
   await inState(page, 'off')
   await expect(control(page)).toContainText('Alerts on this tablet: off')
   await page.getByRole('button', { name: 'Turn on' }).click()

@@ -20,11 +20,10 @@ import {
   type TagWriteResult,
   updateTag,
 } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
@@ -85,7 +84,7 @@ async function perform(
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
     const result = await run({ tenantId: organization.id, userId: user.id, venueId: found.id })
-    if (result.ok) revalidatePath(`/venues/${found.id}`)
+    if (result.ok) revalidateVenueScreens(found.id)
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

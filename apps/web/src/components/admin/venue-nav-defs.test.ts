@@ -1,5 +1,6 @@
 // The venue sidebar's entries (D161, D156): which a person is shown, where each goes, and which is
 // open for an address. The page decides again; these tables are the sidebar's half.
+import { venueScreenOfPath } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -8,7 +9,7 @@ import {
   venueEntryHref,
   venueNavGroupsOf,
 } from './venue-nav-defs'
-import { settingsSectionsOf } from './workspace-tab-defs'
+import { FIRST_SECTION_OF, settingsModuleOfScreen, settingsSectionsOf } from './workspace-tab-defs'
 
 const keysOf = (reservations: boolean) =>
   venueNavGroupsOf({ reservations }).map((group) => [
@@ -49,49 +50,46 @@ describe('who is shown which entry', () => {
 
 describe('where each entry goes', () => {
   it.each([
-    ['studio', '/venues/vn_1?tab=studio'],
-    ['tables', '/venues/vn_1?tab=tables'],
-    ['tonight', '/venues/vn_1?tab=tonight'],
-    ['reservations', '/venues/vn_1?tab=reservations'],
-    ['settings-ordering', '/venues/vn_1?tab=settings&section=hours'],
-    ['settings-reservations', '/venues/vn_1?tab=settings&section=reservations'],
-    ['settings-venue', '/venues/vn_1?tab=settings&section=general'],
+    ['studio', '/venues/vn_1/studio'],
+    ['tables', '/venues/vn_1/tables'],
+    ['tonight', '/venues/vn_1/tonight'],
+    ['reservations', '/venues/vn_1/reservations'],
+    ['settings-ordering', '/venues/vn_1/ordering/settings'],
+    ['settings-reservations', '/venues/vn_1/reservations/settings'],
+    ['settings-venue', '/venues/vn_1/settings'],
   ])('%s → %s', (key, href) => {
     expect(venueEntryHref('vn_1', byKey(key))).toBe(href)
   })
 
-  it('opens a section every role is offered, on a venue with nothing else', () => {
-    for (const entry of ALL.filter((one) => one.module !== undefined)) {
-      const section = new URL(venueEntryHref('vn_1', entry), 'https://x').searchParams.get(
-        'section',
-      )
-      expect(settingsSectionsOf(false)).toContain(section)
+  it('opens each Settings on its module’s first section, one every role is offered', () => {
+    for (const entry of ALL) {
+      const module = settingsModuleOfScreen(entry.screen)
+      if (module === null) continue
+      expect(new URL(venueEntryHref('vn_1', entry), 'https://x').search).toBe('')
+      expect(settingsSectionsOf(false, undefined, module)).toContain(FIRST_SECTION_OF[module])
     }
   })
 })
 
 describe('which entry is open', () => {
-  const openFor = (tab: string | null, section: string | null) =>
-    ALL.filter((entry) => isVenueEntryOpen(entry, tab, section)).map((entry) => entry.key)
+  const openFor = (pathname: string) =>
+    ALL.filter((entry) => isVenueEntryOpen(entry, venueScreenOfPath(pathname)?.screen ?? null)).map(
+      (entry) => entry.key,
+    )
 
   it.each([
-    [null, null, ['studio']],
-    ['studio', 'nd_9', ['studio']],
-    ['tables', null, ['tables']],
-    ['tonight', null, ['tonight']],
-    ['reservations', null, ['reservations']],
-    ['settings', null, ['settings-venue']],
-    ['settings', 'general', ['settings-venue']],
-    ['settings', 'staff', ['settings-venue']],
-    ['settings', 'publish', ['settings-venue']],
-    ['settings', 'versioning', ['settings-venue']],
-    ['settings', 'hours', ['settings-ordering']],
-    ['settings', 'ordering', ['settings-ordering']],
-    ['settings', 'paying', ['settings-ordering']],
-    ['settings', 'alerts', ['settings-ordering']],
-    ['settings', 'reservations', ['settings-reservations']],
-    ['settings', 'nonsense', ['settings-venue']],
-  ])('tab=%s section=%s → %j', (tab, section, open) => {
-    expect(openFor(tab, section)).toEqual(open)
+    // The venue's own address draws no screen (it sends on), so nothing is marked open.
+    ['/venues/vn_1', []],
+    ['/venues/vn_1/studio', ['studio']],
+    ['/venues/vn_1/tables', ['tables']],
+    ['/venues/vn_1/tables/print', []],
+    ['/venues/vn_1/tonight', ['tonight']],
+    ['/venues/vn_1/reservations', ['reservations']],
+    ['/venues/vn_1/settings', ['settings-venue']],
+    ['/venues/vn_1/ordering/settings', ['settings-ordering']],
+    ['/venues/vn_1/reservations/settings', ['settings-reservations']],
+    ['/venues/vn_1/nonsense', []],
+  ])('%s → %j', (pathname, open) => {
+    expect(openFor(pathname)).toEqual(open)
   })
 })

@@ -29,7 +29,9 @@ const OFF = 'Изключено: всичко по сметката'
 let venueId = ''
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+)?(\?.*)?$/ })
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?(\?.*)?$/,
+  })
 }
 
 async function open(browser: Browser, email: string, width = 1280, height = 900) {
@@ -39,7 +41,7 @@ async function open(browser: Browser, email: string, width = 1280, height = 900)
   return { context, page }
 }
 
-const tables = () => `/venues/${venueId}?tab=tables`
+const tables = () => `/venues/${venueId}/tables`
 
 /** The area's header row (the first row inside the hall) and a table card that can take pay first. */
 const areaRow = (page: Page) => page.getByTestId('hall').getByTestId('pay-first-row').first()

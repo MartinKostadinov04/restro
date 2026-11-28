@@ -7,7 +7,7 @@
 // a small store for each frame on its own window, the frame's page reads it through `window.parent`
 // and subscribes. So a change to the draft reaches the frame at once, and the frame never holds any
 // state of the design's.
-import type { LiveOverlay, MenuSnapshot } from '@restro/core'
+import { type LiveOverlay, type MenuSnapshot, venuePath } from '@restro/core'
 import type { SpecimenPart } from '@restro/editorial-market/preview'
 
 import type { PreviewScheme } from '@/publish/draft-face'
@@ -50,9 +50,9 @@ const STORES_KEY = '__restroDesignFrames'
 
 type StoresWindow = { [STORES_KEY]?: Map<string, FrameStore> }
 
-/** The address of a frame's page. */
+/** The address of a frame's page: under the Design page's own. */
 export function framePath(venueId: string, slot: string): string {
-  return `/venues/${venueId}/design/frame?${new URLSearchParams({ slot }).toString()}`
+  return `${venuePath(venueId, 'design')}/frame?${new URLSearchParams({ slot }).toString()}`
 }
 
 /** The page's side: makes the store of a frame, and the way to give it new content. */

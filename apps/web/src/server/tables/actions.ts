@@ -9,8 +9,8 @@
 // codes once the page is up (#70).
 import { idSchema } from '@restro/core'
 import { findVenueTable } from '@restro/core/apply'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { defaultQrBaseUrl, serverEnv } from '../env'
@@ -126,8 +126,8 @@ async function perform(
       actor: { userId: user.id, sessionId },
     })
     if (result.ok) {
-      revalidatePath(`/venues/${found.id}`)
-      revalidatePath(`/venues/${found.id}/tables/print`)
+      // The venue's address and every screen under it, the print sheet too.
+      revalidateVenueScreens(found.id)
     }
     return result
   } catch (error) {

@@ -13,8 +13,8 @@ import {
   PERMISSIONS,
   PIN_FALL_ACTIONS,
 } from '@restro/core/service'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig, revealPinsFor } from '../reveal'
 import { staffServiceOptions } from '../staff/service'
@@ -110,7 +110,7 @@ async function change(
       own,
       service: staffServiceOptions(),
     })
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }
@@ -127,7 +127,7 @@ export async function addPersonAction(input: unknown): Promise<PinResult> {
     )
     if (!added.ok) return added
     const id = String(added.details.staffMemberId ?? '')
-    revalidatePath(`/venues/${scope.venueId}`)
+    revalidateVenueScreens(scope.venueId)
     return {
       ok: true,
       details: added.details,
@@ -166,7 +166,7 @@ export async function newPinAction(input: unknown): Promise<PinResult> {
       { service: staffServiceOptions() },
     )
     if (!done.ok) return done
-    revalidatePath(`/venues/${scope.venueId}`)
+    revalidateVenueScreens(scope.venueId)
     return {
       ok: true,
       details: done.details,

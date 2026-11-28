@@ -36,7 +36,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 let venueId = ''
@@ -48,12 +48,12 @@ const rows = (page: Page) => page.getByTestId('rv-row')
 const sheet = (page: Page) => page.getByTestId('rv-sheet')
 
 async function openTonight(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(page.getByRole('button', { name: /^(More actions|Още действия)$/ })).toBeVisible()
 }
 
 async function openReservations(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 
@@ -147,7 +147,7 @@ test('the preview counts the open bills and warns before the closing hour; Keep 
 
   // In Bulgarian at 390 px the menu's „Приключи вечерта“ reads whole, and so does the confirm.
   await inBulgarianOnAPhone(page)
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   // On a phone Tonight shows one part at a time: the tables menu sits on the Tables part.
   await page.getByRole('button', { name: 'Маси', exact: true }).click()
   await page.getByRole('button', { name: 'Още действия' }).click()

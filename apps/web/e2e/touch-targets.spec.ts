@@ -199,7 +199,11 @@ async function expectFloor(
   expect(misses, `${where}: controls under ${floorPx} x ${floorPx} px`).toEqual([])
 }
 
-async function signIn(page: Page, email: string, lands = /\/venues(\/vn_[^/?]+\?tab=\w+)?$/) {
+async function signIn(
+  page: Page,
+  email: string,
+  lands = /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/,
+) {
   // A person with one venue may land on it straight away.
   await signInAs(page, email, { lands })
 }
@@ -365,10 +369,10 @@ test('Settings › Staff, Settings › Ordering and the QR links guide: a 44 px 
     await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]+/)
     const venueId = /\/venues\/(vn_[0-9A-Za-z]+)/.exec(page.url())?.[1]
     // The screens' own controls; the header and its trail are measured with the navigation.
-    await page.goto(`/venues/${venueId}?tab=settings&section=staff`)
+    await page.goto(`/venues/${venueId}/settings?section=staff`)
     await expect(page.getByTestId('staff-panel')).toBeVisible()
     await expectFloor(page, 'Settings › Staff', 3, '[data-testid="staff-panel"]')
-    await page.goto(`/venues/${venueId}?tab=settings&section=ordering`)
+    await page.goto(`/venues/${venueId}/ordering/settings?section=ordering`)
     await expect(page.getByTestId('ordering-panel')).toBeVisible()
     await expectFloor(page, 'Settings › Ordering', 3, '[data-testid="ordering-panel"]')
     await page.goto(`/guides/qr-links?venue=${venueId}`)
@@ -449,14 +453,14 @@ function seedTonight(...args: string[]): string {
 async function walkTonight(page: Page, where: string) {
   seedTonight('seed')
   seedTonight('night', 'busy')
-  await signIn(page, TONIGHT_OWNER_EMAIL, /\/venues(\/vn_[^/?]+\?tab=\w+)?$/)
+  await signIn(page, TONIGHT_OWNER_EMAIL, /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/)
   const venue = /\/venues\/vn_[0-9A-Za-z]+/.exec(page.url())?.[0]
   if (venue === undefined) {
     await page.getByTestId('venue-card').first().getByRole('link').first().click()
     await expect(page).toHaveURL(/\/venues\/vn_[^/?]+/)
   }
   const base = /\/venues\/vn_[0-9A-Za-z]+/.exec(page.url())?.[0] ?? ''
-  await page.goto(`${base}?tab=tonight`)
+  await page.goto(`${base}/tonight`)
   const tonight = page.getByTestId('tonight')
   await expect(tonight).toBeVisible()
   await expectFloor(page, `${where}: Tonight`, 5, '[data-testid="tonight"]')
@@ -486,7 +490,7 @@ async function walkTonight(page: Page, where: string) {
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('table-sheet')).toHaveCount(0)
   for (const view of ['sent', 'log', 'night']) {
-    await page.goto(`${base}?tab=tonight&view=${view}`)
+    await page.goto(`${base}/tonight?view=${view}`)
     await expect(page.getByTestId(`tonight-${view}`)).toBeVisible()
     await expectFloor(page, `${where}: Tonight, ${view}`, 2, `[data-testid="tonight-${view}"]`)
   }
@@ -550,7 +554,7 @@ test.describe('Venue › Reservations', () => {
       }
       const venueId = new URL(page.url()).pathname.split('/')[2] ?? ''
 
-      await page.goto(`/venues/${venueId}?tab=reservations`)
+      await page.goto(`/venues/${venueId}/reservations`)
       const night = page.getByTestId('reservations-night')
       await expect(night.getByTestId('rv-row').first()).toBeVisible()
       await expectFloor(page, 'reservations, the night', 6, '[data-testid="reservations-night"]')
@@ -571,7 +575,7 @@ test.describe('Venue › Reservations', () => {
       await expectFloor(page, 'reservations, a reservation', 2, '[data-testid="rv-sheet"]')
       await page.keyboard.press('Escape')
 
-      await page.goto(`/venues/${venueId}?tab=reservations&view=guests`)
+      await page.goto(`/venues/${venueId}/reservations?view=guests`)
       const guests = page.getByTestId('reservations-guests')
       await expect(guests).toBeVisible()
       await expectFloor(page, 'reservations, guests', 2, '[data-testid="reservations-guests"]')
@@ -603,7 +607,7 @@ test.describe('Venue › Reservations', () => {
         await expect(page).toHaveURL(/\/venues\/vn_[^/?]+/)
       }
       const venueId = new URL(page.url()).pathname.split('/')[2] ?? ''
-      await page.goto(`/venues/${venueId}?tab=reservations`)
+      await page.goto(`/venues/${venueId}/reservations`)
       await expect(page.getByTestId('reservations-night')).toBeVisible()
 
       // Change tables opens on the named list on a phone; every row's checkbox is a 44 px target.
@@ -621,7 +625,7 @@ test.describe('Venue › Reservations', () => {
       await expect(changing).toHaveCount(0)
 
       // Give a spot, from a party written onto the waiting list: each row is a 44 px button.
-      await page.goto(`/venues/${venueId}?tab=reservations`)
+      await page.goto(`/venues/${venueId}/reservations`)
       await page.getByTestId('rv-wl-add').click()
       await page.getByTestId('rv-wl-name').fill('Чакаща 44')
       await page.getByTestId('rv-wl-phone').fill('+359 888 777 244')

@@ -6,8 +6,8 @@
 // of the last 15 minutes, and writes one `settings.changed` `record` Log entry. The hours are what
 // the booking page offers, so a save queues the venue's booking file with it (#577).
 import { idSchema } from '@restro/core'
-import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { queueBookingFile } from './booking-file'
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
@@ -28,7 +28,7 @@ export async function saveOrderingAction(input: unknown): Promise<SettingsResult
       { type: 'settings.ordering_set', changes: parsed.data.changes },
       { service: queueBookingFile(scope) },
     )
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })
 }

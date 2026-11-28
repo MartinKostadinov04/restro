@@ -7,6 +7,7 @@
 // the same values as text. The venue's service hours are not repeated here: one line links to Hours.
 // Of part 2's settings only the online booking switch has a control here (#577); the rest (the
 // prepayment and its wording) are stored with their defaults.
+import { venuePath } from '@restro/core'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -117,7 +118,7 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
           {t.rich('rs_hours', {
             hours: (chunks) => (
               <Link
-                href={`/venues/${view.venueId}?tab=settings&section=hours`}
+                href={venuePath(view.venueId, 'ordering-settings')}
                 className="tap-area underline underline-offset-2"
                 data-testid="rs-hours-link"
               >

@@ -30,7 +30,9 @@ let venueId = ''
 async function signIn(page: Page, email: string) {
   // A staff-only account (the viewer) lands on a screen of its venue, not on the list: the
   // night's list, since its role works tonight's reservations (D141, #326).
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+)?(\?.*)?$/ })
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?(\?.*)?$/,
+  })
 }
 
 async function open(browser: Browser, email: string, width = 1280, height = 900) {
@@ -40,7 +42,7 @@ async function open(browser: Browser, email: string, width = 1280, height = 900)
   return { context, page }
 }
 
-const reservations = () => `/venues/${venueId}?tab=settings&section=reservations`
+const reservations = () => `/venues/${venueId}/reservations/settings`
 
 async function noSidewaysScroll(page: Page) {
   const overflow = await page.evaluate(
@@ -83,7 +85,7 @@ test('asks for the hold time first, then opens the switches', async ({ browser }
   // One line links to Hours instead of repeating the working hours.
   await expect(page.getByTestId('rs-hours-link')).toHaveAttribute(
     'href',
-    `/venues/${venueId}?tab=settings&section=hours`,
+    `/venues/${venueId}/ordering/settings`,
   )
   // Nothing saved yet: the hold time is asked for, no switch is drawn, and a closed date waits.
   await expect(page.getByTestId('rs-hold-first')).toBeVisible()

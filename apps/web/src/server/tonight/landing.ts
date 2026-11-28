@@ -58,7 +58,7 @@ export async function staffLandingVenue(input: {
 /** Where a staff-only sign-in lands: the venue, and the screen their role starts a shift on. */
 export interface StaffLanding {
   readonly venueId: string
-  /** The tab to open, or null for the venue's own page. */
+  /** The screen to open, or null for the venue's first one (the Studio). */
   readonly tab: 'reservations' | 'tonight' | null
 }
 
@@ -70,7 +70,7 @@ export interface StaffLanding {
  *
  * A shared device is the one exception, and not a per-person one: a tablet on a counter is
  * Tonight's (D122 §7, RR-83), so it opens there and reaches the night's list as a tab (#326). The
- * tab it may open at all is `sharedDeviceTabOf`'s answer, and this never sends it elsewhere.
+ * screens it may open at all are `venueScreenAnswer`'s to decide, and this never sends it elsewhere.
  */
 export async function staffLanding(input: {
   readonly tenantId: string

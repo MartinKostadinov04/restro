@@ -6,7 +6,7 @@
 // save). The areas and tables that differ are counted here and set in Tables & QR. A role without
 // `settings.connect_payments` sees the same, read-only. The page shows the card only where pay first
 // can take effect, so there is nothing to hide in here.
-import { PAYMENT_MODES, type PaymentMode } from '@restro/core'
+import { PAYMENT_MODES, type PaymentMode, venuePath } from '@restro/core'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useId, useState } from 'react'
@@ -148,7 +148,7 @@ export function PayingPayFirstCard({
           <span>{t('pf_overrides', { count: card.overrides })}</span>
           <Link
             className="font-medium underline underline-offset-4"
-            href={`/venues/${venueId}?tab=tables`}
+            href={venuePath(venueId, 'tables')}
           >
             {t('pa_m_tables_go')}
           </Link>

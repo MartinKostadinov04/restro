@@ -1,8 +1,9 @@
 // The sidebar of a venue's page (D161), declared once: groups by what the venue does — its menu,
-// its modules (ordering, reservations; D155) and the venue itself — each entry opening one of
-// today's addresses (`?tab=…&section=…`). Each module has its own "Settings" (D156). A new module is
-// one group here plus its screens. The page decides again who may open what: a missing entry is a
-// convenience, never the guard.
+// its modules (ordering, reservations; D155) and the venue itself — each entry opening one screen
+// at its own path (`venuePath`, #460). Each module has its own "Settings" (D156). A new module is one
+// group here plus its screens. The page's guard decides again who may open what: a missing entry is
+// a convenience, never the guard.
+import { type VenueScreen, venuePath } from '@restro/core'
 import {
   CalendarDaysIcon,
   ConciergeBellIcon,
@@ -12,13 +13,7 @@ import {
   SettingsIcon,
 } from 'lucide-react'
 
-import {
-  FIRST_SECTION_OF,
-  SETTINGS_MODULE_OF,
-  type SettingsModule,
-  type SettingsSectionValue,
-  type WorkspaceTabValue,
-} from './workspace-tab-defs'
+import { SETTINGS_SCREEN_OF, type SettingsModule } from './workspace-tab-defs'
 
 /** One entry of the venue's sidebar. */
 export interface VenueNavEntry {
@@ -33,9 +28,7 @@ export interface VenueNavEntry {
   readonly tooltipKey?: string
   readonly icon: LucideIcon
   /** The screen it opens. */
-  readonly tab: WorkspaceTabValue
-  /** Settings entries: the module whose sections it opens. */
-  readonly module?: SettingsModule
+  readonly screen: VenueScreen
 }
 
 export type VenueNavGroupKey = 'menu' | 'ordering' | 'reservations' | 'venue'
@@ -51,8 +44,7 @@ const settingsEntry = (module: SettingsModule): VenueNavEntry => ({
   labelKey: 'nav.settings',
   tooltipKey: `nav.settingsOf.${module}`,
   icon: SettingsIcon,
-  tab: 'settings',
-  module,
+  screen: SETTINGS_SCREEN_OF[module],
 })
 
 /** The groups in sidebar order, every entry a person might be offered. */
@@ -61,8 +53,8 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
     key: 'menu',
     labelKey: 'nav.groups.menu',
     entries: [
-      { key: 'studio', labelKey: 'workspace.tabs.studio', icon: LayoutListIcon, tab: 'studio' },
-      { key: 'tables', labelKey: 'workspace.tabs.tables', icon: QrCodeIcon, tab: 'tables' },
+      { key: 'studio', labelKey: 'workspace.tabs.studio', icon: LayoutListIcon, screen: 'studio' },
+      { key: 'tables', labelKey: 'workspace.tabs.tables', icon: QrCodeIcon, screen: 'tables' },
     ],
   },
   {
@@ -73,7 +65,7 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
         key: 'tonight',
         labelKey: 'workspace.tabs.tonight',
         icon: ConciergeBellIcon,
-        tab: 'tonight',
+        screen: 'tonight',
       },
       settingsEntry('ordering'),
     ],
@@ -86,7 +78,7 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
         key: 'reservations',
         labelKey: 'workspace.tabs.reservations',
         icon: CalendarDaysIcon,
-        tab: 'reservations',
+        screen: 'reservations',
       },
       settingsEntry('reservations'),
     ],
@@ -104,34 +96,18 @@ export interface VenueNavViewer {
 export function venueNavGroupsOf(viewer: VenueNavViewer): readonly VenueNavGroup[] {
   return VENUE_NAV_GROUPS.map((group) => ({
     ...group,
-    entries: group.entries.filter((entry) => entry.tab !== 'reservations' || viewer.reservations),
+    entries: group.entries.filter(
+      (entry) => entry.screen !== 'reservations' || viewer.reservations,
+    ),
   })).filter((group) => group.entries.length > 0)
 }
 
 /** The address an entry opens, at one venue. */
 export function venueEntryHref(venueId: string, entry: VenueNavEntry): string {
-  const query =
-    entry.module === undefined
-      ? `tab=${entry.tab}`
-      : `tab=settings&section=${FIRST_SECTION_OF[entry.module]}`
-  return `/venues/${venueId}?${query}`
+  return venuePath(venueId, entry.screen)
 }
 
-/**
- * Whether an entry is the open screen. `tab` and `section` are the URL's, which the page has
- * already made canonical (`venueQueryRedirect`): no `?tab=` is the Studio, no `?section=` General.
- */
-export function isVenueEntryOpen(
-  entry: VenueNavEntry,
-  tab: string | null,
-  section: string | null,
-): boolean {
-  const openTab = tab ?? 'studio'
-  if (entry.tab !== openTab) return false
-  if (entry.module === undefined) return true
-  const module =
-    section !== null && Object.hasOwn(SETTINGS_MODULE_OF, section)
-      ? SETTINGS_MODULE_OF[section as SettingsSectionValue]
-      : 'venue'
-  return module === entry.module
+/** Whether an entry is the open screen: the one the path names (`venueScreenOfPath`). */
+export function isVenueEntryOpen(entry: VenueNavEntry, screen: VenueScreen | null): boolean {
+  return entry.screen === screen
 }
