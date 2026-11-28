@@ -72,6 +72,7 @@ import {
   tipOf,
 } from './pay'
 import { type Locked, move } from './pay-route'
+import { foundByTable, tablePaymentOnly } from './payment-kind'
 import { accepted, refused, type ServiceResult } from './results'
 import { readTableCapabilities } from './table-capabilities'
 
@@ -142,7 +143,8 @@ async function lockShare(
     .from(payments)
     .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
   if (found === undefined || found.sharedMinor === null) return null
-  await lockPaymentTables(stx, found)
+  // A group payment is always a table's `on_bill` payment (`payments_group`), never a prepayment.
+  await lockPaymentTables(stx, foundByTable(found))
   const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
   if (alertHolds.length > 0) {
     stx.rows.claim(
@@ -170,7 +172,8 @@ async function lockShare(
     .for('update')
   if (payment === undefined) return null
   const holds = await holdsOf(stx, payment.id)
-  return { locked: { payment, leases: new Map(), alerts: open }, payment, holds }
+  const share = tablePaymentOnly(payment)
+  return { locked: { payment: share, leases: new Map(), alerts: open }, payment: share, holds }
 }
 
 /** A payment's holds, oldest first. */

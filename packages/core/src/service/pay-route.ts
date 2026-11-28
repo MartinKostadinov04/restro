@@ -63,6 +63,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
+import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
   freePaymentTable,
   type LeaseKey,
@@ -182,15 +183,19 @@ export async function lockRoute(
 ): Promise<Locked | ServiceResult> {
   // The table never changes on a payment; the payment table only under the payment's lock, so a
   // step that finds it changed meanwhile refuses and the worker runs it again.
-  const [found] = await stx.tx
+  const [row] = await stx.tx
     .select({
+      kind: payments.kind,
       tableId: payments.tableId,
+      sittingId: payments.sittingId,
       paymentTableId: payments.paymentTableId,
       sentOrderId: payments.sentOrderId,
     })
     .from(payments)
     .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
-  if (found === undefined) return refused(null, 'payment_missing')
+  // A prepayment never takes the bill's route (#582): it has no table to lock or close.
+  const found = row === undefined ? null : tablePaymentOf(row)
+  if (found === null) return refused(null, 'payment_missing')
   // Every table the payment covers (#542: a linked group's), in table-id order.
   await lockPaymentTables(stx, { id, tableId: found.tableId })
   if (found.sentOrderId !== null) await lockSentOrder(stx, found.sentOrderId)
@@ -216,7 +221,7 @@ export async function lockRoute(
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
   if (payment === undefined) return refused(null, 'payment_missing')
   if (payment.paymentTableId !== found.paymentTableId) return refused(null, 'payment_changed')
-  return { payment, leases, alerts: open }
+  return { payment: tablePaymentOnly(payment), leases, alerts: open }
 }
 
 /** The payment table's lease. */
@@ -413,6 +418,8 @@ export function paymentClaimTable() {
             eq(payments.venueId, stx.venueId),
             inArray(payments.state, ['held', 'queued']),
             isNull(payments.paymentTableId),
+            // A held prepayment (#582) has no payment table either, and queues for none.
+            isTablePaymentKind(),
             sameQueue,
             // A payment whose wait already ran out is cancelled at its own turn, never ahead (P8).
             gt(payments.queueEndsAt, new Date(now)),

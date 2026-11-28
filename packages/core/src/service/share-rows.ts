@@ -8,6 +8,7 @@ import { paymentHolds, paymentLines, payments, type ReadTx } from '@restro/db'
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm'
 
 import { subtractMinor, sumSignedMinor } from '../money'
+import { foundByTable } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 
 /** The payment states while a share gathers its holds. */
@@ -36,7 +37,7 @@ export async function gatheringShares(
   tx: ReadTx,
   venueId: string,
 ): Promise<readonly GatheringShare[]> {
-  const found = await tx
+  const shares = await tx
     .select({
       id: payments.id,
       tableId: payments.tableId,
@@ -53,7 +54,9 @@ export async function gatheringShares(
       ),
     )
     .orderBy(asc(payments.createdAt), asc(payments.id))
-  if (found.length === 0) return []
+  if (shares.length === 0) return []
+  // A group payment is always a table's `on_bill` payment (`payments_group`), never a prepayment.
+  const found = shares.map(foundByTable)
   const ids = found.map((row) => row.id)
   const holds = await tx
     .select({

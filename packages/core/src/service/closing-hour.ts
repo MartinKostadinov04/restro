@@ -18,6 +18,7 @@ import { readOrderingSettings } from '../ordering-settings'
 import { closingHourPassed, type ServiceClock, serviceNightAt } from '../service-hours'
 import type { ServiceTx } from './definition'
 import { endTheNight, nightEnded } from './night-end'
+import { foundBySitting } from './payment-kind'
 import { accepted, type ServiceResult } from './results'
 import { closeOpenTables } from './sittings'
 
@@ -38,10 +39,11 @@ async function sittingsKeptPastClosing(
         lt(payments.serviceDate, today),
       ),
     )
+  // Joined on their sitting: a prepayment has none, so it keeps no sitting open (#582).
   return new Set(
     rows
       .filter((row) => closingHourPassed(row.serviceDate, stx.now, clock))
-      .map((row) => row.sittingId),
+      .map((row) => foundBySitting(row).sittingId),
   )
 }
 

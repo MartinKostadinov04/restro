@@ -8,6 +8,7 @@
 import { logEntries, paymentRefunds, payments, type ReadTx, venueTables } from '@restro/db'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import { foundByTable } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { withoutTipMinor } from './staff-amount'
 
@@ -149,7 +150,9 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
   const times = await receiptTimes(tx, venueId, [...new Set(rows.map((row) => row.paymentId))])
-  return rows.map(({ settledAt, capturedMinor, ...row }) => ({
+  // Joined on their table: a prepayment's refund (#582) is the venue's own, outside Restro (D136),
+  // with no receipt of the POS to storno, so it is no to-do here.
+  return rows.map(foundByTable).map(({ settledAt, capturedMinor, ...row }) => ({
     ...row,
     chargeMinor: row.amountMinor,
     capturedMinor: capturedMinor ?? 0,
@@ -205,7 +208,8 @@ export async function refundsFailedAfterStorno(
     .orderBy(asc(paymentRefunds.failedAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
     .then((rows) =>
-      rows.flatMap((row) =>
+      // Joined on their table, as `refundsToDo`: never a prepayment (#582).
+      rows.map(foundByTable).flatMap((row) =>
         row.failedAt === null
           ? []
           : [
@@ -240,5 +244,9 @@ export async function disputesToDo(tx: ReadTx, venueId: string): Promise<readonl
     .where(and(eq(payments.venueId, venueId), eq(payments.dispute, 'open')))
     .orderBy(asc(payments.disputeDueAt), desc(payments.disputeOpenedAt), asc(payments.id))
     .limit(MAX_TODOS)
-  return rows.map((row) => ({ ...row, paymentNumber: paymentNumberOf(row.paymentId) }))
+  // Joined on their table: a prepayment's dispute (#582) is the venue's own at its provider and is
+  // not listed here (the dispute alert still names it).
+  return rows
+    .map(foundByTable)
+    .map((row) => ({ ...row, paymentNumber: paymentNumberOf(row.paymentId) }))
 }

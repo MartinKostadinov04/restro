@@ -100,6 +100,7 @@ import {
 } from './location-pass'
 import { isFinalPaymentState, type PAY_REFUSALS } from './pay'
 import type { PayFirstState, PayingState } from './pay-first'
+import { tablePaymentOnly } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import {
   type GroupRead,
@@ -2070,7 +2071,8 @@ export async function guestPayment(
       .orderBy(desc(paymentSteps.seq))
       .limit(1)
     return {
-      payment,
+      // Found through the phone's table: a prepayment (#582) has none, so it is never this one.
+      payment: tablePaymentOnly(payment),
       lines,
       receiptStep,
       now: new Date(),

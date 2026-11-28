@@ -44,6 +44,7 @@ import { ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { appendLogEntry, recordRetainUntil, tableOfAlert } from './log'
 import { PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
+import { isTablePaymentKind } from './payment-kind'
 import { lockNightCounts, reservationCounts } from './reservation-counts'
 import { lockNightReservations } from './reservations/rows'
 import { accepted, refused, type ServiceResult } from './results'
@@ -240,6 +241,9 @@ export async function closeServiceDay(
         eq(payments.venueId, stx.venueId),
         eq(payments.serviceDate, day),
         isNull(payments.settledAt),
+        // A reservation's prepayment (#582) is the booking's, settled by its own answer: it never
+        // holds the night's close.
+        isTablePaymentKind(),
       ),
     )
     .limit(1)
