@@ -946,17 +946,39 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     }
   })
 
-  it('reads no share where paying or sharing is off, in either answer (#596)', async () => {
+  it('reads no share where paying or sharing is off, but to a phone holding a part (#596)', async () => {
     const id = await shared()
     // A part asked for and not yet made: a read of the share queues the worker's step again.
-    expect(await askHold(id, 4_000)).toMatchObject({ result: { status: 'accepted' } })
+    const asked = await askHold(id, 4_000)
+    if (!asked.ok || asked.handle === null) throw new Error('no hold')
+    const handle = asked.handle
     const { version } = await stateOf()
     const queued: string[] = []
     const queuePayment = async (_: unknown, job: string) => {
       queued.push(job)
     }
-    const both = () =>
-      Promise.all([stateOf({ queuePayment }), stateOf({ since: version, queuePayment })])
+    const both = (own: { handle?: string } = {}) =>
+      Promise.all([
+        stateOf({ ...own, queuePayment }),
+        stateOf({ ...own, since: version, queuePayment }),
+      ])
+    /** Off for the table, the phone holding a part still sees it, and its step is queued again. */
+    const onlyTheHolder = async () => {
+      for (const own of [{}, { handle: 'aaaaaaaaaaaaaaaaaaaaaA' }]) {
+        const [whole, unchanged] = await both(own)
+        expect(unchanged).toMatchObject({ unchanged: true })
+        expect(whole).not.toHaveProperty('share')
+        expect(unchanged).not.toHaveProperty('share')
+      }
+      expect(queued).toEqual([])
+      const [whole, unchanged] = await both({ handle })
+      expect(unchanged).toMatchObject({ unchanged: true, next: 2_000 })
+      for (const answer of [whole, unchanged]) {
+        expect(answer.share).toMatchObject({ id, mine: { state: 'requested' } })
+      }
+      expect(queued).toEqual(['prepare', 'prepare'])
+      queued.length = 0
+    }
 
     // Paused counts as on: a share may still be running.
     await query('update restro.payment_accounts set paying_paused_at = now() where venue_id = $1', [
@@ -975,10 +997,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       )
     await cards(false)
     try {
-      const [whole, unchanged] = await both()
-      expect(unchanged).toMatchObject({ unchanged: true })
-      expect(whole).not.toHaveProperty('share')
-      expect(unchanged).not.toHaveProperty('share')
+      await onlyTheHolder()
     } finally {
       await cards(true)
     }
@@ -989,13 +1008,12 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       [demo.venueId, JSON.stringify({ ...DEFAULT_PAY_FIRST_SETTINGS, itemMode: 'pay_first' })],
     )
     try {
-      for (const answer of await both()) expect(answer).not.toHaveProperty('share')
+      await onlyTheHolder()
     } finally {
       await query(`update restro.venues set settings = settings - 'payFirst' where id = $1`, [
         demo.venueId,
       ])
     }
-    expect(queued).toEqual([])
   })
 
   it('is not offered where the POS closes a bill with one card payment only', async () => {

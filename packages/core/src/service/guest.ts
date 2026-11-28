@@ -40,8 +40,9 @@
 // Turnstile as a Pay. The share belongs to the table, not to a phone: its start's handle is made and
 // dropped. Each hold gets its own handle, which `share.withdraw` and `share.returned` name.
 // The state answer carries the share to every phone of the table and of its linked group, where
-// sharing and paying are on (#596); `guestShare` answers the same for the pages loaded before that.
-// The form's values go only to the phone holding that hold's handle.
+// sharing and paying are on, and to a phone holding a part of it whatever they say since (#596);
+// `guestShare` answers the same for the pages loaded before that. The form's values go only to the
+// phone holding that hold's handle.
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
@@ -944,17 +945,16 @@ export async function guestState(
   // The table's share travels in the state (#596), so a phone polls one address. A whole read says
   // itself where sharing and paying stand (paused counts: a share may be on, D72); an unchanged one
   // does not, so the share's read asks. A misshapen handle names no part, as an unknown one.
+  const offered = state.unchanged ? null : state.sharing && state.paying.state !== 'off'
+  const handleHash =
+    input.handle !== undefined && HANDLE_PATTERN.test(input.handle)
+      ? hashPaymentHandle(input.handle)
+      : null
+  // A phone with no handle at a table that offers no share has nothing to read.
   const share =
-    !state.unchanged && (!state.sharing || state.paying.state === 'off')
+    handleHash === null && offered === false
       ? null
-      : await readShare(pool, target, {
-          handleHash:
-            input.handle !== undefined && HANDLE_PATTERN.test(input.handle)
-              ? hashPaymentHandle(input.handle)
-              : null,
-          queuePayment: input.queuePayment,
-          checkOffered: state.unchanged,
-        })
+      : await readShare(pool, target, { handleHash, queuePayment: input.queuePayment, offered })
   if (state.unchanged) {
     return {
       ok: true,
@@ -2308,7 +2308,7 @@ export async function guestShare(
   const share = await readShare(pool, target, {
     handleHash,
     queuePayment: input.queuePayment,
-    checkOffered: false,
+    offered: true,
   })
   // A phone with a hold's handle whose share or part is not this table's.
   if (handleHash !== null && (share === null || share.mine === null)) {
@@ -2335,7 +2335,8 @@ async function sharingStands(tx: ReadTx, target: CodeTarget): Promise<boolean> {
  * covering the table (#542: any table of its linked group), still open or ended in the last ten
  * minutes. Every phone sees what is held and what is left; the phone holding a hold's handle sees
  * its own hold and card form. A handle counts only among the holds of that payment, so one from
- * another table or venue is as unknown. Nothing here is a local success (D72): each figure is the
+ * another table or venue is as unknown. Where sharing or paying is off, only a phone holding a part
+ * is answered: its card may be held. Nothing here is a local success (D72): each figure is the
  * engine's.
  */
 async function readShare(
@@ -2344,8 +2345,8 @@ async function readShare(
   input: {
     readonly handleHash: string | null
     readonly queuePayment: QueuePayment | undefined
-    /** True where the caller has not seen that sharing and paying are on here. */
-    readonly checkOffered: boolean
+    /** Whether sharing and paying are on here; null where the caller has not seen. */
+    readonly offered: boolean | null
   },
 ): Promise<GuestTableShare | null> {
   const { handleHash } = input
@@ -2378,13 +2379,17 @@ async function readShare(
       .orderBy(desc(payments.createdAt))
       .limit(1)
     if (payment === undefined) return null
+    const readHolds = () =>
+      tx
+        .select()
+        .from(paymentHolds)
+        .where(eq(paymentHolds.paymentId, payment.id))
+        .orderBy(asc(paymentHolds.createdAt), asc(paymentHolds.id))
+    let holds = handleHash === null ? null : await readHolds()
+    const holder = holds?.some((hold) => hold.handleHash === handleHash) === true
     // Asked only once there is a share to show: most polls find none.
-    if (input.checkOffered && !(await sharingStands(tx, target))) return null
-    const holds = await tx
-      .select()
-      .from(paymentHolds)
-      .where(eq(paymentHolds.paymentId, payment.id))
-      .orderBy(asc(paymentHolds.createdAt), asc(paymentHolds.id))
+    if (!holder && !(input.offered ?? (await sharingStands(tx, target)))) return null
+    holds ??= await readHolds()
     const lines = await tx
       .select({
         ref: paymentLines.posLineRef,
