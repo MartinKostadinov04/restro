@@ -337,6 +337,7 @@ describe.skipIf(!hasDatabase)(
             unitMinor: 250,
             note: 'extra ice',
             soldOut: false,
+            offSale: null,
           },
         ])
         expect(detail?.steps.map((step) => step.toState)).toEqual(['unconfirmed', 'added'])
@@ -347,6 +348,48 @@ describe.skipIf(!hasDatabase)(
         })
         if (!missing.ok) throw new Error(missing.code)
         expect(missing.detail).toBeNull()
+      })
+
+      it('says which lines the POS has off sale, and keeps that apart from our own mark (rule 5)', async () => {
+        const hash = '0'.repeat(64)
+        const seedItem = async (name: string, rows: readonly (readonly [string, string])[]) => {
+          const itemId = ids[`${name}.item`] as string
+          await world.owner.query(
+            `insert into restro.nodes (id, tenant_id, node_type) values ($1, $2, 'item')`,
+            [itemId, world.tenantId],
+          )
+          for (const [layer, source] of rows) {
+            await world.owner.query(
+              `insert into restro.field_values
+               (tenant_id, node_id, field_key, layer, scope, value, value_hash, source, job_id,
+                actor, observed_at)
+               values ($1, $2, 'for_sale', $3, 'master', 'false'::jsonb, $4, $5, 'test', 'system', now())`,
+              [world.tenantId, itemId, layer, hash, source],
+            )
+          }
+        }
+        const read = async (name: string) => {
+          const answer = await readSentOrderDetail(world.app, {
+            ...input(user(nightUser)),
+            sentOrderId: ids[name] as string,
+          })
+          if (!answer.ok) throw new Error(answer.code)
+          return answer.detail?.lines[0]
+        }
+        const mark = [`edition:service:${day}`, 'manual'] as const
+        await addSent('off_till', { state: 'added', reference: 'OFF-1', tableIndex: 0 })
+        await addSent('off_both', { state: 'added', reference: 'OFF-2', tableIndex: 0 })
+        await addSent('off_marked', { state: 'added', reference: 'OFF-3', tableIndex: 0 })
+        await addSent('off_on', { state: 'added', reference: 'OFF-4', tableIndex: 0 })
+        await seedItem('off_till', [['till', 'till:sim']])
+        await seedItem('off_both', [['till', 'till:sim'], mark])
+        await seedItem('off_marked', [mark])
+        await seedItem('off_on', [])
+        expect(await read('off_till')).toMatchObject({ soldOut: false, offSale: 'till' })
+        // Marked by us and off sale in the POS: both facts come back, and the POS's word holds.
+        expect(await read('off_both')).toMatchObject({ soldOut: true, offSale: 'till' })
+        expect(await read('off_marked')).toMatchObject({ soldOut: true, offSale: null })
+        expect(await read('off_on')).toMatchObject({ soldOut: false, offSale: null })
       })
     })
 

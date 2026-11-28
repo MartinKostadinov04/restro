@@ -98,6 +98,7 @@ function Body({
               itemId={line.itemId}
               name={line.name}
               soldOut={line.soldOut}
+              offSale={line.offSale}
               onDone={onAnswered}
             />
           </li>
