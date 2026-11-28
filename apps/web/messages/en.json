@@ -1782,7 +1782,7 @@
     "text": "Ask the staff.",
     "unavailableTitle": "The menu can't open right now.",
     "unavailableText": "Try again in a minute.",
-    "blockedText": "Too many wrong codes from this network. Try again in {minutes} min."
+    "blockedText": "Try again in {minutes} min."
   },
   "design": {
     "readOnly": "Only owners and admins can change the design. You can see how it looks.",

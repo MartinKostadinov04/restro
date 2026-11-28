@@ -152,6 +152,8 @@ describe('/t/<code> (no database)', () => {
         expect(html).toContain(`Try again in ${minutes} min.`)
         expect(html).toContain(`Опитайте пак след ${minutes} мин.`)
         expect(html).not.toContain('in a minute')
+        // Same as the 503: a blocked network learns nothing about codes (#442).
+        expect(html).not.toMatch(/wrong|code|грешни|код/i)
       } else {
         expect(html).toContain('Try again in a minute.')
         expect(html).toContain('Опитайте пак след минута.')
