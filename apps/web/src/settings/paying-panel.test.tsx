@@ -404,8 +404,9 @@ describe('Settings › Paying', () => {
         () => new Promise((resolve) => (answer = resolve)),
       )
       const applies = within(screen.getByTestId('paying-pay-first')).getByRole('switch')
-      // The switch is disabled while the first save is pending; on a slow machine the rollback
-      // shows before that save has settled, and a click on the disabled switch is lost.
+      // The refusal above rolls back the mode before its transition has settled, and every
+      // control is disabled while a save is pending, so a click sent in that gap does nothing
+      // and the switch stays on. Wait for the gap to close rather than for a fast machine.
       await waitFor(() => expect(applies.hasAttribute('disabled')).toBe(false))
       await user.click(applies)
       expect(applies.getAttribute('aria-checked')).toBe('false')

@@ -5,8 +5,8 @@ import { type Browser, expect, type Locator, type Page, test } from '@playwright
 import pg from 'pg'
 
 import { runScript } from './global-setup'
+import { signInAs } from './sign-in'
 import {
-  ADMIN_PASSWORD,
   INTEGRATION_MEMBER_EMAIL,
   INTEGRATION_OWNER_EMAIL,
   INTEGRATION_VENUE_NAME,
@@ -62,20 +62,7 @@ async function jobs(name: string) {
 }
 
 async function signIn(target: Page, email: string) {
-  // Better Auth allows a few sign-ins per 10 seconds, and other specs signed in just before.
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await target.goto('/venues')
-    await target.getByLabel('Имейл').fill(email)
-    await target.getByLabel('Парола').fill(ADMIN_PASSWORD)
-    await target.getByRole('button', { name: 'Вход' }).click()
-    try {
-      await expect(target).toHaveURL(/\/venues$/, { timeout: 5_000 })
-      return
-    } catch {
-      await target.waitForTimeout(10_000)
-    }
-  }
-  throw new Error(`could not sign in as ${email}`)
+  await signInAs(target, email, { lands: /\/venues$/ })
 }
 
 async function openSettings(target: Page) {
@@ -462,6 +449,8 @@ test('a second connection is added, refused for a used address, and removed for 
 test('an old ?tab=integration link opens the venue’s own Settings', async () => {
   await page.goto(`${venueUrl}?tab=integration`)
   await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="settings-venue"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('menu-source')).toBeVisible()
   await expect(page.getByTestId('menu-source-venue')).toHaveText('Main bar')

@@ -12,12 +12,8 @@
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 
 import { runScriptWith } from './global-setup'
-import {
-  ADMIN_PASSWORD,
-  TONIGHT_PIN_PEPPER,
-  TONIGHT_TABLET_EMAIL,
-  TONIGHT_WAITER_EMAIL,
-} from './support'
+import { signInAs } from './sign-in'
+import { TONIGHT_PIN_PEPPER, TONIGHT_TABLET_EMAIL, TONIGHT_WAITER_EMAIL } from './support'
 
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)
@@ -34,22 +30,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  // Better Auth allows a few sign-ins per 10 seconds, and other specs signed in just before.
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await page.goto('/venues')
-    await page.getByLabel('Имейл').fill(email)
-    await page.getByLabel('Парола').fill(ADMIN_PASSWORD)
-    await page.getByRole('button', { name: 'Вход' }).click()
-    try {
-      await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=\w+|\/venues$/, {
-        timeout: 8_000,
-      })
-      return
-    } catch {
-      await page.waitForTimeout(10_000)
-    }
-  }
-  throw new Error(`could not sign in as ${email}`)
+  await signInAs(page, email, { lands: /\/venues\/vn_[^/?]+\?tab=\w+|\/venues$/ })
 }
 
 /** The taps of one story, counted: every click on a control goes through `tap`. */
@@ -115,6 +96,8 @@ test('a staff-only sign-in lands on the first screen its role allows (D141)', as
   // Its role works tonight's reservations, so the night's list is the first screen it may open;
   // Tonight is one entry away in the sidebar, under Ordering (D161).
   await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=reservations/)
+  // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
+  await expect(page.locator('[data-nav="reservations"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="reservations"]')).toHaveAttribute('aria-current', 'page')
   // A staff-only sign-in works at one venue: its name, nothing to switch to.
   await expect(page.getByRole('button', { name: /Switch venue/ })).toHaveCount(0)

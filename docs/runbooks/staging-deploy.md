@@ -27,11 +27,28 @@ one left off, at its section 6.
 
 | | Why |
 | --- | --- |
-| `or/foundation` merged into `main` | staging deploys from `main`, and the paying code and its 18 migrations are not there yet |
-| PR #199 merged | it is the migration runner, and it only runs from `main` |
+| `or/foundation` merged into `main` | staging deploys from the `staging` branch, which is fast-forwarded from `main`, and the paying code and its 18 migrations are not there yet |
+| PR #199 merged | it is the migration runner, and it only runs from the `staging` branch |
 | Your acceptance walk done | so what reaches the deploy path is code you have seen working |
 
 Section 5 (Railway) does not wait for any of those and can be done first.
+
+**The `staging` branch.** Everything that reaches staging — this migration runner and Coolify —
+comes from the branch called `staging`, never from `main` directly. The repository's `staging`
+environment allows no other branch, so a run started from anywhere else is refused before it can
+touch the database, and the approval bar below is a second lock, not the only one.
+
+`staging` is kept level with `main` (Martin 11-26). Every time a pull request lands on `main`,
+the lead fast-forwards `staging` onto it (`git push origin origin/main:staging`), so the branch
+staging deploys from is never behind what has been reviewed and merged. Nothing is ever committed
+to `staging` itself: it only ever points at a commit that is already on `main`, and it is only
+ever moved forward.
+
+Moving the branch deploys nothing. It moves a pointer, and both things that read it still wait
+for you: the migration runner below needs your approval, and Coolify is wired to the public
+repository with no webhook, so it builds only when you press deploy (`staging-coolify.md` §4.1).
+If you ever want staging held back on an older commit while `main` moves on, say so and it is
+left where it is — that is a change to this routine, not something that happens on its own.
 
 ## 2. The five GitHub environment secrets (about 20 minutes)
 
@@ -58,7 +75,7 @@ A sixth, `STAGING_DATABASE_URL_PURGE`, is the worker's and belongs in Railway (�
 ## 3. Run the migration
 
 1. GitHub → **Actions** → in the left list, **DB migrate (staging)** → **Run workflow**.
-2. Branch: **main**. Leave `rotate_app_password` and `rotate_purge_password` **unticked** — they are
+2. Branch: **`staging`**. Leave `rotate_app_password` and `rotate_purge_password` **unticked** — they are
    only for after you have changed a password in §2.
 3. **Run workflow**, then wait for the yellow "waiting for approval" bar and **Review deployments**
    → tick `staging` → **Approve and deploy**.
