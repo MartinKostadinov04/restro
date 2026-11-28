@@ -23,7 +23,7 @@ holds, and this one points back to it where it does. The order and the reasons b
 | | Why |
 | --- | --- |
 | #375 merged into `main` | it puts the Dockerfile and `docker-compose.staging.yml` into the repository; Coolify builds from them |
-| #554 merged (`or/foundation` into `main`) | staging deploys from the `staging` branch, fast-forwarded from `main` (`staging-deploy.md` §1) |
+| #554 merged (the ordering and paying work) | staging deploys from the `staging` branch, where every reviewed change lands first (D179, `staging-deploy.md` §1) |
 | PR #199 merged, the five secrets set, the migration run | `docs/runbooks/staging-deploy.md` §2 and §3, unchanged: the database must have its tables before the app starts |
 | A Turnstile widget for the staging address (§2) | `staging-deploy.md` §4, with that host name as the widget's domain |
 

@@ -199,8 +199,8 @@ Code reaches production only through a green pull request and a check on staging
 | Environment | Runs on | Barsy | Purpose |
 | --- | --- | --- | --- |
 | Local / agent | Node + Postgres (a container or a dev database) | Recorded fixtures (MSW) only | Building and tests |
-| CI | GitHub Actions with a Postgres service container | Recorded fixtures | Every pull request, and pushes to `main` and the stage branches (`<stage>/foundation`) |
-| Staging | Coolify on Martin's own server in the EU, at an `sslip.io` address for now, `restro.synexcloud.com` later (D172): web, worker and `sim-pos` from `docker-compose.staging.yml` | Reads: a pilot venue, through its own API user. Writes: the Barsy test installation only (D33). `sim-pos` runs beside it (Martin's OK, 11-25) | Martin checks changes before release |
+| CI | GitHub Actions with a Postgres service container | Recorded fixtures | Every pull request, and pushes to `main`, `staging` and any feature set's own branch (`<area>/foundation`) |
+| Staging | Coolify on Martin's own server in the EU, at an `sslip.io` address for now, `restro.synexcloud.com` later (D172): web, worker and `sim-pos` from `docker-compose.staging.yml` | Reads: a pilot venue, through its own API user. Writes: the Barsy test installation only (D33). `sim-pos` runs beside it (Martin's OK, 11-25) | Builds from the `staging` branch (D179); Martin walks changes there before promoting them |
 | Production | Railway, EU West (host open again, D172) | Pilot venues, one API user each | Live |
 
 `sim-pos` runs locally and in CI as the pilot POS's stand-in; source kind `sim` is refused by the worker in production and hidden from the source picker there.
@@ -208,10 +208,10 @@ Code reaches production only through a green pull request and a check on staging
 Paying follows the same rule (rule 7, D125): locally and in CI it runs against `sim-pay`, and the first real provider is tested only in its sandbox, with the provider's test accounts, never on a venue's live account. A notice whose live or test flag does not match the environment is refused.
 
 1. An agent works on a branch per ticket, following `CLAUDE.md`.
-2. It opens a pull request per ticket into the stage branch. CI runs the type check, lint, import rules, gitleaks, unit, property, integration and contract tests, and the build. Anything red blocks the merge.
+2. It opens a pull request per ticket into `staging` (D179). CI runs the type check, lint, import rules, gitleaks, unit, property, integration and contract tests, and the build. Anything red blocks the merge.
 3. A second agent reviews the pull request against `CLAUDE.md` and the nine rules (optional: Claude Code's GitHub Action).
-4. After a green CI and review, the lead merges each pull request into the stage branch. Merging to `main` deploys staging; database migrations run as Railway's pre-deploy step.
-5. Playwright end-to-end tests run against staging; Martin checks it and promotes the release to production.
+4. After a green CI and review, the lead merges each pull request into `staging`. Martin deploys staging from that branch in Coolify; database migrations run only from the approved GitHub workflow (D172).
+5. Martin walks staging, then promotes it: he merges the pull request from `staging` into `main`, which is production (D179).
 6. No production deploys from Thursday to Sunday, 18:00–08:00 local, except fixes Martin approves.
 7. Dependency updates arrive as one grouped pull request a month (Renovate), with exact versions; security patches for Next.js and Node go out within 48 hours.
 

@@ -9,7 +9,7 @@ A GitHub issue (`docs/agents/issue-tracker.md`): `to-tickets`' issue template, o
 ## Restro
 - **Model:** Haiku (exact, mechanical) | Sonnet (the default) | Opus or Fable (complex work, and always the **core engine**: `apply()`, resolver, snapshot, sync and deletion, RLS, money, the nine rules) (D58)
 - **Codes it:** lead (only a nine-rule change, a migration or a guardrail) | agent session
-- **Branch:** `<stage>/<slug>` from `<stage branch>`; pull request into `<stage branch>`
+- **Branch:** `<area>/<slug>` from `staging`; pull request into `staging` (D179; a feature set with a branch of its own names that branch instead)
 - **Read:** decisions D…, architecture sections …, Platform files … (`docs/platform-reference.md`)
 - **Stop and ask if:** anything task-specific beyond CLAUDE.md's list
 - **Menu functionality:** none | revises `docs/guides/menu-template-functionality.md` (the ticket adds, changes or removes something a guest can do in the menu; the same change updates the file)
@@ -43,8 +43,9 @@ Testing, done-criteria and the report format come from CLAUDE.md; the ticket doe
 - A finding goes back to the same session (SendMessage) or becomes a new ticket.
 
 ## 4. Merge
-- CI runs on the pull request. When it is green, the lead merges the pull request into the stage branch and closes the issue with a comment naming the merge commit. Locally the lead runs only typecheck and the tests of the merged areas. A conflict is resolved on the task branch, never on the stage branch directly; its touched tests re-run, then CI again.
-- A pull request from a stage branch into `main` gets `pr`'s body plus the plain-language summary for Martin: what changed, why, what he can see or test, and that he can run `/code-review ultra <PR>` (a billed cloud review only he can start) before merging. Merging into `main` is Martin's. Once he has merged it, offer him one codebase-health scan of that stage's code (`upkeep.md` → Codebase health).
+- CI runs on the pull request. When it is green, the lead merges the pull request into `staging` (or the feature set's own branch, D179) and closes the issue with a comment naming the merge commit. Locally the lead runs only typecheck and the tests of the merged areas. A conflict is resolved on the task branch, never on the stage branch directly; its touched tests re-run, then CI again.
+- A feature set's own branch reaches `staging` through one pull request as soon as it holds something that works, reviewed like a ticket's.
+- **The promotion** (D179) is one pull request from `staging` into `main`, opened by the lead after Martin's acceptance walk, outside the deploy-freeze window. Its body is `pr`'s plus the plain-language summary for Martin: what changed since the last promotion, what he walked, the database changes it carries, and that he can run `/code-review ultra <PR>` (a billed cloud review only he can start) before merging. Martin merges it with **Create a merge commit**; the lead never merges into `main`. Once he has merged it, offer him one codebase-health scan of what it promoted (`upkeep.md` → Codebase health).
 
 ## 5. Report to Martin
 A few plain sentences: what is done, what he can try and where, what waits on him. For a ticket with a screen plan, list its stories with their target taps, so he tries those and says which felt long: his taps are the design loop's cheapest signal (D123). Then `retro` if the build went sideways.

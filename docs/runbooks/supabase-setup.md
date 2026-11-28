@@ -88,7 +88,7 @@ db:roles: restro_app created on postgres.<ref>@<pooler host>:5432/postgres; priv
  restro_app   |                   0
 ```
 
-Both scripts are idempotent: run the workflow again after every merge into `main` that adds a migration (staging's containers never migrate the database: this workflow stays the only way, `docs/runbooks/staging-coolify.md` §7).
+Both scripts are idempotent: run the workflow again after every merge into `staging` that adds a migration (staging's containers never migrate the database: this workflow stays the only way, `docs/runbooks/staging-coolify.md` §7).
 
 ## 7. Verify
 
