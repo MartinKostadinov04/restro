@@ -394,8 +394,10 @@ export function billTotal(
       : (state.paying?.recent?.billPaidAt ?? Number.NaN)
   const showsPayment = payment !== null && payment.mode === 'bill' && payment.state === 'captured'
   if (table !== null && (showsPayment || (payment === null && !Number.isNaN(paidAt)))) {
-    const readAt = table.complete ? table.readAt : undefined
-    // Without a time to compare, no reading can be called newer: it keeps settling (the cautious way).
+    // Both times are the server's, so a phone's clock being ahead or behind changes nothing. Without
+    // the reading's server time (an older server) no reading can be called newer: it keeps
+    // settling, the cautious way.
+    const readAt = table.complete ? table.serverReadAt : undefined
     if (!(readAt !== undefined && readAt > paidAt)) return { kind: 'settling' }
   }
   if (state.bill !== null && state.bill.rounds.length > 0) {

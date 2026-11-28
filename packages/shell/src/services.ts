@@ -536,6 +536,11 @@ export interface TableBillView {
    * `sentAt`, so the two compare). Absent where the host does not say.
    */
   readonly readAt?: number
+  /**
+   * The same moment on the server's clock (milliseconds), the one a payment's `paidAt` is on:
+   * the two compare without the phone's clock (#586). Absent from an older server.
+   */
+  readonly serverReadAt?: number
   /** False when the latest reading failed: the last good bill is drawn marked not up to date. */
   readonly complete: boolean
   readonly currency: Currency

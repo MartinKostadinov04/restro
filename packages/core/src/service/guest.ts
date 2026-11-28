@@ -286,6 +286,8 @@ export interface GuestTableState {
   /** The table's bill as the last complete reading showed it, or null. */
   readonly bill: {
     readonly readAgoSeconds: number
+    /** When the reading was made, on the server's clock (an ISO instant), for the phone to compare with a payment's `paidAt` (#586). */
+    readonly readAt?: string
     readonly complete: boolean
     readonly currency: string | null
     readonly totalMinor: number
@@ -735,6 +737,7 @@ export function projectGuestState(
         ? null
         : {
             readAgoSeconds: seconds(now - bill.readAt.getTime()),
+            readAt: bill.readAt.toISOString(),
             complete: bill.complete,
             currency: bill.currency,
             totalMinor: bill.totalMinor,

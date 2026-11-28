@@ -311,6 +311,7 @@ function tableBillOf(bill: GuestTableState['bill'], at: number, now: number): Ta
   return {
     readAgoSeconds: Math.max(bill.readAgoSeconds, Math.floor((now - readAt) / 1000)),
     readAt,
+    ...(bill.readAt === undefined ? {} : { serverReadAt: Date.parse(bill.readAt) }),
     complete: bill.complete,
     currency: 'EUR',
     totalMinor: bill.totalMinor,

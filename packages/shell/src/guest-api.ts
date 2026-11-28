@@ -303,6 +303,8 @@ export const GuestTableStateSchema = z.strictObject({
   bill: z
     .strictObject({
       readAgoSeconds: seconds,
+      /** When the reading was made, on the server's clock: compared with a payment's `paidAt` (#586). */
+      readAt: z.iso.datetime().optional(),
       complete: z.boolean(),
       currency: z.string().length(3).nullable(),
       totalMinor: minor,
