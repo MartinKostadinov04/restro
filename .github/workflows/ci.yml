@@ -2,8 +2,16 @@
 # Third-party actions are pinned to a full commit SHA (the comment names the release).
 name: CI
 
-# A change that touches only documentation, agent docs or skills skips this workflow and runs
-# docs-checks.yml instead (Martin 10-18): the full gate costs about 25 Actions minutes a run.
+# This workflow runs on every pull request and every push to the branches below, so that its one
+# result, `checks`, always exists and a branch rule can require it. A workflow skipped by a path
+# filter leaves a required check "Pending" for ever, which blocks the merge.
+#
+# The cost rule of Martin 10-18 stays: the full gate costs about 25 Actions minutes a run, so a
+# change that touches only documentation, agent docs or skills (`docs/**`, `**/*.md`, `.claude/**`)
+# must not run it. `changes` decides that with plain `git`: `code` is true when the change touches
+# anything outside those paths, `docs` when it touches any of them (a change can be both). The heavy
+# jobs run when `code` is true; the quick `docs` job (lint, secret scan, the guardrails that read
+# the docs) runs when `docs` is true. If `changes` cannot tell, both are true: run everything.
 #
 # The gate is several jobs so that no single job can reach its time limit (#285): `static` (lint,
 # types, import rules, secret scan), `unit` (migrations and the unit and integration tests), `e2e`
@@ -12,10 +20,6 @@ name: CI
 # single gate job always had. `e2e-report` only merges the shards' reports for download.
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.claude/**'
   push:
     branches:
       - main
@@ -26,10 +30,6 @@ on:
       # instead of on the local PC (Martin 10-11). A task branch gets its run through its pull
       # request into the stage branch (Martin 10-17), whatever the branch is named.
       - '**/foundation'
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.claude/**'
 
 permissions:
   contents: read
@@ -63,8 +63,67 @@ env:
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000BB
 
 jobs:
+  # Decides which jobs run. Plain `git`, no action: the history is fetched in full so the base of
+  # a pull request or a push is there to diff against.
+  changes:
+    name: What the change touches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      docs: ${{ steps.diff.outputs.docs }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The base is the pull request's base commit, or the commit before a push. A new branch (an
+      # all-zeros `before`), a force-pushed commit that is no longer here, an empty diff or any other
+      # failure to diff means `code=true, docs=true`: when in doubt, run everything.
+      - name: Which kinds of file changed
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          code=true
+          docs=true
+          if [ "$EVENT" = "pull_request" ]; then
+            range=("$PR_BASE...$PR_HEAD")
+          else
+            range=("$PUSH_BEFORE" "$PUSH_AFTER")
+          fi
+          if [ "$EVENT" = "pull_request" ] || ! [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
+            # --no-renames lists both the old and the new path of a moved file.
+            if files=$(git diff --name-only --no-renames "${range[@]}") && [ -n "$files" ]; then
+              code=false
+              docs=false
+              while IFS= read -r file; do
+                case "$file" in
+                  docs/* | *.md | .claude/*) docs=true ;;
+                  *) code=true ;;
+                esac
+              done <<< "$files"
+            else
+              echo "No file list for ${range[*]}; running everything."
+            fi
+          else
+            echo "A new branch; running everything."
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "code=$code docs=$docs"
+
   static:
     name: Lint, types, import rules, secrets
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -116,6 +175,8 @@ jobs:
 
   unit:
     name: Unit and database tests
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -186,6 +247,8 @@ jobs:
   # not run here (they run in `unit`).
   migrations-hosted-owner:
     name: Migrations as a hosted-style owner
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -255,6 +318,8 @@ jobs:
 
   e2e:
     name: End-to-end tests (shard ${{ matrix.shard }} of 4)
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -332,8 +397,8 @@ jobs:
 
   e2e-report:
     name: Merge the end-to-end reports
-    needs: e2e
-    if: ${{ !cancelled() }}
+    needs: [changes, e2e]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -373,21 +438,75 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The one result to require: it keeps the name the single job had, and is red unless every job
-  # above passed (a skipped or cancelled one counts as red).
+  # The quick gate for a change that touches documentation, agent docs or skills (Martin 10-18,
+  # after the October Actions minutes ran out; it was docs-checks.yml). It runs the checks that read
+  # those files: lint, the secret scan, the repo-level guardrails in scripts/ (decisions index, menu
+  # functionality file, vendor words) and the one app test that reads a guide. A change that also
+  # touches code runs it beside the full gate.
+  docs:
+    name: Lint, secrets, docs guardrails
+    needs: changes
+    if: ${{ needs.changes.outputs.docs == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      # Full history, because gitleaks scans every commit of the push or pull request.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+
+      # The guardrails that read docs/ and .claude/skills/ (decisions, menu functionality file,
+      # vendor words), and apps/web's test of docs/guides/qr-links.md.
+      - name: Docs guardrails
+        run: |
+          pnpm vitest run --project scripts --reporter=dot
+          pnpm vitest run --project apps/web src/guides --reporter=dot
+
+  # The one result to require, and it always runs: it keeps the name the single job had. It is red
+  # unless `changes` succeeded and every other job either succeeded or was skipped because its
+  # condition was false. A failed or cancelled job is red. `e2e-report` is left out, as before: it
+  # only merges reports for download.
   checks:
     name: Lint, types, import rules, secrets, tests, build, e2e
-    needs: [static, unit, migrations-hosted-owner, e2e]
+    needs: [changes, static, unit, migrations-hosted-owner, e2e, docs]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
-      - name: Every job passed
+      - name: Every job passed or was not needed
         env:
-          RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.migrations-hosted-owner.result }} ${{ needs.e2e.result }}
+          CHANGES: ${{ needs.changes.result }}
+          RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.migrations-hosted-owner.result }} ${{ needs.e2e.result }} ${{ needs.docs.result }}
         run: |
-          echo "static, unit, migrations-hosted-owner, e2e: $RESULTS"
+          echo "changes: $CHANGES"
+          echo "static, unit, migrations-hosted-owner, e2e, docs: $RESULTS"
+          [ "$CHANGES" = "success" ] || exit 1
           for result in $RESULTS; do
-            [ "$result" = "success" ] || exit 1
+            [ "$result" = "success" ] || [ "$result" = "skipped" ] || exit 1
           done
