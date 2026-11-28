@@ -74,4 +74,5 @@ runbook said `staging`, and D179 settles it as `staging`.
    deploys nothing.
 
 A fix needed in production goes into `staging` first; the lead then opens a second pull request
-into `main` carrying the same commit, and you merge it the same way.
+into `main` carrying the same commit, and you merge it the same way. GitHub will then show `main`
+as some commits "ahead" of `staging`: those are the merge commits, not changes, and harmless.
