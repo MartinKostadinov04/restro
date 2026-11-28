@@ -551,10 +551,10 @@ export function Composer({
     startRename: setRenaming,
     renameSection: (sectionId, title) => {
       setRenaming(null)
-      // Undo writes the name it had: only when the name shown is the one in the language written
-      // (nothing to go back to when it had none, and a name shown from another language is not
-      // this language's to write back).
+      // Undo puts back what was stored: the name shown, or, when the title shown is another
+      // language's (none stored in this one), nothing: the language is cleared.
       const before = view.sections[sectionId]?.title ?? ''
+      const wasStored = view.sections[sectionId]?.titleFromOtherLanguage !== true
       mutate(
         { type: 'renameSection', sectionId, title, locale: renameLocale },
         () => renameSectionAction({ venueId, menuId, sectionId, title: { [renameLocale]: title } }),
@@ -570,7 +570,8 @@ export function Composer({
                   venueId,
                   menuId,
                   sectionId,
-                  title: { [renameLocale]: before },
+                  title: wasStored ? { [renameLocale]: before } : {},
+                  ...(wasStored ? {} : { clear: [renameLocale] }),
                 }),
             },
       )
@@ -578,6 +579,7 @@ export function Composer({
     renameItem: (itemId, name) => {
       setRenaming(null)
       const before = view.items[itemId]?.name ?? ''
+      const wasStored = view.items[itemId]?.nameFromOtherLanguage !== true
       mutate(
         { type: 'renameItem', itemId, name, locale: renameLocale },
         () => renameItemAction({ venueId, menuId, itemId, name: { [renameLocale]: name } }),
@@ -589,7 +591,13 @@ export function Composer({
               stillCurrent: (now) => now.items[itemId]?.name === name,
               op: { type: 'renameItem', itemId, name: before, locale: renameLocale },
               write: () =>
-                renameItemAction({ venueId, menuId, itemId, name: { [renameLocale]: before } }),
+                renameItemAction({
+                  venueId,
+                  menuId,
+                  itemId,
+                  name: wasStored ? { [renameLocale]: before } : {},
+                  ...(wasStored ? {} : { clear: [renameLocale] }),
+                }),
             },
       )
     },

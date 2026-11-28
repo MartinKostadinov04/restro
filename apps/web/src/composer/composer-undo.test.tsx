@@ -294,6 +294,78 @@ describe('rename', () => {
   })
 })
 
+describe('the Undo of a rename puts back what was stored', () => {
+  it('a name shown from another language: Undo clears this language, it does not copy the text', async () => {
+    const { view, ids } = handMade()
+    const shown = {
+      ...view,
+      items: {
+        ...view.items,
+        [ids.negroni]: { ...view.items[ids.negroni], nameFromOtherLanguage: true },
+      },
+    } as ComposerView
+    const rendered = renderWithIntl(screenOf(shown, ids.menu), { locale: 'en' })
+    await userEvent.click(within(rowOf(ids.negroni)).getByTestId('item-rename-start'))
+    await userEvent.keyboard('Boulevardier{Enter}')
+    const undo = undoOf('Renamed to “Boulevardier”')
+    rendered.rerender(
+      screenOf(
+        {
+          ...view,
+          items: {
+            ...view.items,
+            [ids.negroni]: { ...view.items[ids.negroni], name: 'Boulevardier' },
+          },
+        } as ComposerView,
+        ids.menu,
+      ),
+    )
+    await undo.press()
+    expect(actions.renameItemAction).toHaveBeenLastCalledWith({
+      venueId: VENUE,
+      menuId: ids.menu,
+      itemId: ids.negroni,
+      name: {},
+      clear: ['en_US'],
+    })
+  })
+
+  it('a section: the same', async () => {
+    const { view, ids } = handMade()
+    const shown = {
+      ...view,
+      sections: {
+        ...view.sections,
+        [ids.cocktails]: { ...view.sections[ids.cocktails], titleFromOtherLanguage: true },
+      },
+    } as ComposerView
+    const rendered = renderWithIntl(screenOf(shown, ids.menu), { locale: 'en' })
+    await userEvent.click(screen.getByTestId('section-rename-start'))
+    await userEvent.keyboard('Drinks{Enter}')
+    const undo = undoOf('Renamed to “Drinks”')
+    rendered.rerender(
+      screenOf(
+        {
+          ...view,
+          sections: {
+            ...view.sections,
+            [ids.cocktails]: { ...view.sections[ids.cocktails], title: 'Drinks' },
+          },
+        } as ComposerView,
+        ids.menu,
+      ),
+    )
+    await undo.press()
+    expect(actions.renameSectionAction).toHaveBeenLastCalledWith({
+      venueId: VENUE,
+      menuId: ids.menu,
+      sectionId: ids.cocktails,
+      title: {},
+      clear: ['en_US'],
+    })
+  })
+})
+
 describe('delete asks nothing and can be taken back', () => {
   it('an item: no dialog, "Item deleted", and Undo restores it', async () => {
     const { view, ids } = handMade()

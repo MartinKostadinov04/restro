@@ -375,6 +375,52 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       expect(rows.find((row) => row.layer === 'till')?.value).toEqual({ bg_BG: 'Бира' })
     })
 
+    it('the Undo of a rename on a section of the till leaves no override of ours (D75, D87)', async () => {
+      // The test above put our name over the till's. Saying the till's own text again is what the
+      // Undo does: the override goes, and the till's later renames show again.
+      expect(
+        await renameSectionAction({
+          venueId: till,
+          menuId: tillMenu,
+          sectionId: ids.tillSection,
+          title: { bg_BG: 'Бира' },
+        }),
+      ).toEqual({ ok: true })
+      const rows = await values(ids.tillSection, 'title')
+      expect(rows.map((row) => row.layer)).toEqual(['till'])
+    })
+
+    it('the Undo of a rename that added a language clears it, and writes no fallback text', async () => {
+      expect(
+        await renameSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sectionId: ids.food,
+          title: {},
+          clear: ['en_US'],
+        }),
+      ).toEqual({ ok: true })
+      expect(await values(ids.food, 'title')).toEqual([
+        { layer: 'manual', value: { bg_BG: 'Храна' }, basis: null },
+      ])
+      // The main language cannot be cleared, nor a language and its text at once.
+      for (const call of [
+        { title: {}, clear: ['bg_BG'] },
+        { title: { en_US: 'Food' }, clear: ['en_US'] },
+        { title: {}, clear: ['de_DE'] },
+      ]) {
+        expect(
+          await renameSectionAction({
+            venueId: hand,
+            menuId: menu,
+            sectionId: ids.food,
+            ...call,
+          }),
+          JSON.stringify(call),
+        ).toEqual({ ok: false, error: 'invalid' })
+      }
+    })
+
     it('saving the same title changes nothing; a language the venue lacks or a blank is refused', async () => {
       expect(
         await renameSectionAction({
@@ -452,6 +498,21 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       ).toEqual({ ok: true })
       expect(await values(ids.mojito, 'name')).toEqual([
         { layer: 'manual', value: { bg_BG: 'Мохито', en_US: 'Virgin mojito' }, basis: null },
+      ])
+    })
+
+    it('the Undo of a rename that added a language clears it', async () => {
+      expect(
+        await renameItemAction({
+          venueId: hand,
+          menuId: menu,
+          itemId: ids.mojito,
+          name: {},
+          clear: ['en_US'],
+        }),
+      ).toEqual({ ok: true })
+      expect(await values(ids.mojito, 'name')).toEqual([
+        { layer: 'manual', value: { bg_BG: 'Мохито' }, basis: null },
       ])
     })
 

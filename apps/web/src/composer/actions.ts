@@ -99,7 +99,14 @@ const CreateItemInput = z.strictObject({
 })
 const SetItemHiddenInput = z.strictObject({ ...Scope, itemId: nodeId, hidden: z.boolean() })
 const SetSectionHiddenInput = z.strictObject({ ...Scope, sectionId: nodeId, hidden: z.boolean() })
-const RenameSectionInput = z.strictObject({ ...Scope, sectionId: nodeId, title: Text })
+/** Languages whose own text goes (the Undo of a rename that added one), none of them also in the text. */
+const ClearLocales = z.array(LocaleSchema).max(8).optional()
+const RenameSectionInput = z.strictObject({
+  ...Scope,
+  sectionId: nodeId,
+  title: Text,
+  clear: ClearLocales,
+})
 const SectionInput = z.strictObject({ ...Scope, sectionId: nodeId })
 const SetSectionLayoutInput = z.strictObject({
   ...Scope,
@@ -121,7 +128,12 @@ const RestoreSectionInput = z.strictObject({
     .array(z.strictObject({ itemId: nodeId, sectionId: nodeId, sortKey: SortKeySchema }))
     .max(5000),
 })
-const RenameItemInput = z.strictObject({ ...Scope, itemId: nodeId, name: Text })
+const RenameItemInput = z.strictObject({
+  ...Scope,
+  itemId: nodeId,
+  name: Text,
+  clear: ClearLocales,
+})
 
 /** What a build step gets: who and where. */
 interface Context {
@@ -397,7 +409,7 @@ export async function setSectionLayoutAction(input: unknown): Promise<ActionResu
 export async function renameSectionAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameSectionInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, title } = parsed.data
+  const { venueId, menuId, sectionId, title, clear } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     if (!(await liveSection(context, sectionId))) return null
     const plan = renamePlan({
@@ -406,6 +418,7 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
       nodeType: 'section',
       venueId: context.venueId,
       text: title as LocalizedText,
+      ...(clear === undefined ? {} : { clear }),
       defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })
@@ -455,7 +468,7 @@ async function handMadeItem(context: Context, itemId: NodeId) {
 export async function renameItemAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameItemInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, name } = parsed.data
+  const { venueId, menuId, itemId, name, clear } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     const doc = await handMadeItem(context, itemId)
     if (doc === null || !('nodes' in doc)) return doc
@@ -465,6 +478,7 @@ export async function renameItemAction(input: unknown): Promise<ActionResult> {
       nodeType: 'item',
       venueId: context.venueId,
       text: name as LocalizedText,
+      ...(clear === undefined ? {} : { clear }),
       defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })

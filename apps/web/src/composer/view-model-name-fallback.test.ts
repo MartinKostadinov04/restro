@@ -123,13 +123,13 @@ const document: MenuDocument = {
   })),
 }
 
-function build(nameFallbackIds: NodeId[]) {
+function build(nameFallbackIds: NodeId[], displayLocale: 'bg_BG' | 'en_US' = 'bg_BG') {
   const resolved = resolve(VENUE_MENU_TEMPLATE, document, {
     venueScope: `venue:${venueId}`,
     locales: ['bg_BG', 'en_US'],
     now: '2026-10-09T12:00:00+03:00',
   })
-  return buildComposerView({ doc: document, resolved, displayLocale: 'bg_BG', nameFallbackIds })
+  return buildComposerView({ doc: document, resolved, displayLocale, nameFallbackIds })
 }
 
 // What the connector's `readNameFallbackNodeIds` says: the nodes whose stored till name was
@@ -173,5 +173,28 @@ describe('the warning that a name is the till’s own (D75)', () => {
   it('it is a warning only: the item is still shown to guests', () => {
     expect(view.items[ids.fallback]).toMatchObject({ shown: true, hiddenBy: null })
     expect(view.items[ids.fallback]?.issues.map((issue) => issue.code)).not.toContain('V3')
+  })
+})
+
+describe('a name shown from another language (the Undo of a rename clears, not copies)', () => {
+  const english = build([], 'en_US')
+
+  it('is flagged when the interface language holds no text and another language stands in', () => {
+    expect(english.items[ids.handMade]).toMatchObject({ name: 'Made here' })
+    expect(english.items[ids.handMade]?.nameFromOtherLanguage).toBe(true)
+    expect(english.items[ids.publicName]?.nameFromOtherLanguage).toBe(true)
+    expect(english.sections[ids.publicSection]?.titleFromOtherLanguage).toBe(true)
+  })
+
+  it('is not flagged for a text the interface language holds', () => {
+    expect(english.items[ids.translated]).toMatchObject({ name: 'Translated' })
+    expect(english.items[ids.translated]?.nameFromOtherLanguage).toBeUndefined()
+    const bulgarian = build([])
+    expect(bulgarian.items[ids.handMade]?.nameFromOtherLanguage).toBeUndefined()
+    expect(bulgarian.sections[ids.publicSection]?.titleFromOtherLanguage).toBeUndefined()
+  })
+
+  it('is not flagged for a node with no text at all', () => {
+    expect(english.items[ids.noName]?.nameFromOtherLanguage).toBeUndefined()
   })
 })
