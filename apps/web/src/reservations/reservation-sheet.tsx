@@ -273,7 +273,8 @@ function Body({
       <Line label={t('sh_asked')} value={row.askedFor} />
       <Line label={t('sh_until')} value={row.until} />
       <Line label={t('sh_arrived')} value={row.seatedAt} />
-      <Line label={t('sh_left')} value={row.endedAt} />
+      {/* When the night ended for it, named for how: left, cancelled, declined or closed (#497). */}
+      <Line label={t('sh_ended', { status: row.status })} value={row.endedAt} />
       <Line label={t('sh_note')} value={row.note} />
       <Line label={t('sh_made')} value={detail.made === null ? null : who(detail.made)} />
       <Line label={t('sh_phone')} value={detail.phone ?? t('no_phone')} />

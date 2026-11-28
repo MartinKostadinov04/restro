@@ -159,7 +159,9 @@ export function SpotEditor({
 
       <fieldset className="grid grid-cols-1 gap-2">
         <legend className="mb-2 text-sm font-medium">{t('pe_shape_h')}</legend>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {/* As many columns as the sheet holds, never by the screen's width: four in a narrow sheet
+            pushed «Правоъгълник» out of its button (#497). A long word wraps instead of running out. */}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(9rem,100%),1fr))] gap-2">
           {SPOT_SHAPES.map((shape: SpotShape) => (
             <Button
               key={shape}
@@ -167,7 +169,7 @@ export function SpotEditor({
               variant={place.shape === shape ? 'default' : 'outline'}
               aria-pressed={place.shape === shape}
               disabled={busy}
-              className="min-h-11"
+              className={WRAPS}
               data-testid={`pe-shape-${shape}`}
               onClick={() => {
                 if (place.shape === shape) return

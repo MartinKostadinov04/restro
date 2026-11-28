@@ -29,6 +29,7 @@ import { useDateText } from '@/tonight/day-picker'
 import { HoursHints } from './booking-form'
 import { nextDay } from './booking-values'
 import { NoPlanYet } from './no-plan'
+import { useSpotCalled } from './plan-words'
 import { PickWait, SpotList, usePickPlan } from './spot-picker'
 import { useBookingChecks } from './use-booking-checks'
 import type { RvRunSpec } from './use-reservation-run'
@@ -49,6 +50,7 @@ export function CopyDialog({
   onCopied: () => void
 }) {
   const t = useTranslations('reservations')
+  const called = useSpotCalled()
   const dateText = useDateText()
   const first = nextDay(detail.day < frame.today ? frame.today : detail.day)
   const [day, setDay] = useState(first)
@@ -89,8 +91,12 @@ export function CopyDialog({
         const hold = spot?.holds.find((one) => one.reservationId === details.reservationId)
         if (spot === undefined || hold === undefined) return null
         return hold.kind === 'block'
-          ? t('bk_taken_block', { spot: spot.name, time: hold.time })
-          : t('bk_taken', { party: hold.name ?? t('no_name'), spot: spot.name, time: hold.time })
+          ? t('bk_taken_block', { spot: called(spot.name), time: hold.time })
+          : t('bk_taken', {
+              party: hold.name ?? t('no_name'),
+              spot: called(spot.name),
+              time: hold.time,
+            })
       },
       onDone: onCopied,
     })
@@ -142,10 +148,13 @@ export function CopyDialog({
           {checks?.taken == null ? null : (
             <p className="text-sm text-destructive" role="alert" data-testid="rv-copy-taken">
               {checks.taken.kind === 'block'
-                ? t('bk_taken_block', { spot: checks.taken.spotName, time: checks.taken.time })
+                ? t('bk_taken_block', {
+                    spot: called(checks.taken.spotName),
+                    time: checks.taken.time,
+                  })
                 : t('bk_taken', {
                     party: checks.taken.name ?? t('no_name'),
-                    spot: checks.taken.spotName,
+                    spot: called(checks.taken.spotName),
                     time: checks.taken.time,
                   })}
             </p>

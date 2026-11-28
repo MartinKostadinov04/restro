@@ -82,6 +82,7 @@ import {
 } from './booking-values'
 import { GuestNameField } from './guest-suggest'
 import { NoPlanYet } from './no-plan'
+import { useSpotCalled } from './plan-words'
 import { PickWait, SpotList, SpotPlan, usePickPlan } from './spot-picker'
 import { useBookingChecks } from './use-booking-checks'
 import type { RvRunSpec } from './use-reservation-run'
@@ -150,6 +151,7 @@ export function BookingForm({
   onSaved: () => void
 }) {
   const t = useTranslations('reservations')
+  const called = useSpotCalled()
   const isMobile = useIsMobile()
   const who = useWho()
   const dateText = useDateText()
@@ -275,8 +277,12 @@ export function BookingForm({
         const hold = spot?.holds.find((one) => one.reservationId === details.reservationId)
         if (spot === undefined || hold === undefined) return null
         return hold.kind === 'block'
-          ? t('bk_taken_block', { spot: spot.name, time: hold.time })
-          : t('bk_taken', { party: hold.name ?? t('no_name'), spot: spot.name, time: hold.time })
+          ? t('bk_taken_block', { spot: called(spot.name), time: hold.time })
+          : t('bk_taken', {
+              party: hold.name ?? t('no_name'),
+              spot: called(spot.name),
+              time: hold.time,
+            })
       }
       if (error === 'reservation_stale' && editing !== null) {
         const answer = await reservationDetailAction({
@@ -290,7 +296,7 @@ export function BookingForm({
       }
       return null
     },
-    [editing, frame.venueId, noticeOf, pick.plan, t, who],
+    [called, editing, frame.venueId, noticeOf, pick.plan, t, who],
   )
 
   const validity = useFieldValidity()
@@ -596,10 +602,13 @@ export function BookingForm({
         {seated || checks?.taken == null ? null : (
           <Hint tone="refusal" testId="rv-w-taken">
             {checks.taken.kind === 'block'
-              ? t('bk_taken_block', { spot: checks.taken.spotName, time: checks.taken.time })
+              ? t('bk_taken_block', {
+                  spot: called(checks.taken.spotName),
+                  time: checks.taken.time,
+                })
               : t('bk_taken', {
                   party: checks.taken.name ?? t('no_name'),
-                  spot: checks.taken.spotName,
+                  spot: called(checks.taken.spotName),
                   time: checks.taken.time,
                 })}
           </Hint>
