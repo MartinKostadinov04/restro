@@ -1,7 +1,7 @@
 'use client'
 
 // The tabs of Reservations (#326): the night's list, the floor plan (#327) and Guests (#333). The same bar as the venue's own tabs and Tonight's (UrlTabs: a tab bar from
-// 1024 px, a dropdown below), mirrored in the URL as `?view=` beside `?tab=reservations`. A view
+// 1024 px, a dropdown below), mirrored in the URL as `?view=` on `/venues/<id>/reservations`. A view
 // the role may not open is not listed, so nobody meets a tab they cannot use.
 import { CalendarDaysIcon, LayoutGridIcon, UsersIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'

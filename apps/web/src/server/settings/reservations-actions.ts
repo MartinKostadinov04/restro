@@ -6,7 +6,7 @@
 // the screen words. Nothing here is saved as a whole form. A change the booking page shows (the
 // online booking switch, a closed date, what guests may choose) queues the venue's booking file
 // with it (#577, #580).
-import { idSchema } from '@restro/core'
+import { idSchema, venuePath } from '@restro/core'
 import { GUEST_MAY_VALUES } from '@restro/core/service'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -54,7 +54,7 @@ async function runAt(
       command,
       booking ? { service: queueBookingFile(scope) } : {},
     )
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }

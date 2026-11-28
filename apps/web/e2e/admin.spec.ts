@@ -58,7 +58,7 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
 
   // --- open the venue ------------------------------------------------------------------------
   await cards.first().getByRole('link', { name: 'Отвори' }).click()
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   // The sidebar names the venue (its switcher) and lists its screens by module (D161); the page's
   // heading names the screen. The Studio is open by default (its own spec tests it in depth).
   await expect(page.getByTestId('venue-switcher')).toContainText(VENUE_NAME)
@@ -68,22 +68,23 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
 
   // --- screens live in the URL ---------------------------------------------------------------
   await page.getByRole('link', { name: 'Маси и QR', exact: true }).click()
-  await expect(page).toHaveURL(/\?tab=tables$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/tables$/)
   await expect(page.getByRole('heading', { name: 'Маси и QR', level: 1 })).toBeVisible()
   // No Publishing screen (D97): the Publish button heads every screen (its own spec tests it).
   await expect(page.getByRole('link', { name: 'Публикуване', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('publish-button')).toBeVisible()
 
   await page.getByRole('link', { name: 'Настройки на заведението' }).click()
-  await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   await expect(page.getByText('Europe/Sofia')).toBeVisible()
   await expect(page.getByText('07:00')).toBeVisible()
 
-  // A reload keeps the screen; an address without its section is sent to the one address (C9).
-  await page.goto(`${new URL(page.url()).pathname}?tab=settings`)
-  await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  // A reload keeps the screen; an address that names the first section is sent to the one
+  // address, which names none (C9).
+  await page.goto(`${new URL(page.url()).pathname}?section=general`)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   await page.reload()
-  await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="settings-venue"]')).toHaveAttribute('aria-current', 'page')
@@ -96,7 +97,7 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Venue settings', level: 1 })).toBeVisible()
-  await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
 
   // --- sign out ------------------------------------------------------------------------------
   await page.getByTestId('user-menu').click()

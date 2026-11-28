@@ -1,6 +1,7 @@
 'use client'
 
 import type { PayRule } from '@restro/core'
+import { venuePath } from '@restro/core'
 // One reservation, everything about it (#326; Patterns: "Everything about one thing"): a side
 // sheet on the tablet, a bottom drawer on a phone. The party and its hours, the spots it holds,
 // the note, who took it, and its whole history in the Log's own words — the Log and this sheet
@@ -629,7 +630,12 @@ export function ReservationSheet({
           <DropdownMenuContent align="end">
             {detail.guestId === null ? null : (
               <DropdownMenuItem asChild className="min-h-11" data-testid="rv-guest-card">
-                <Link href={`?tab=reservations&view=guests&guest=${detail.guestId}`}>
+                <Link
+                  href={venuePath(frame.venueId, 'reservations', {
+                    view: 'guests',
+                    guest: detail.guestId,
+                  })}
+                >
                   {t('g_card')}
                 </Link>
               </DropdownMenuItem>

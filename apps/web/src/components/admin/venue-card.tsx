@@ -1,3 +1,4 @@
+import { venuePath } from '@restro/core'
 import { ArrowRightIcon, ExternalLinkIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -68,7 +69,7 @@ export function VenueCard({
       </CardContent>
       <CardFooter className="flex flex-wrap items-center gap-2">
         <Button asChild variant="outline">
-          <Link href={`/venues/${venue.id}`}>
+          <Link href={venuePath(venue.id, 'studio')}>
             {t('open')}
             <ArrowRightIcon aria-hidden />
           </Link>

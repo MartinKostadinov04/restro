@@ -121,7 +121,7 @@ test('the sidebar lists the venues by name, then All venues, New venue and Setti
 
 test('open a venue from the sidebar: its screens by module, then switch venue on the same screen', async () => {
   await venueItem(page, 'Boulevard Club').click()
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   // On a venue's page the sidebar is the venue's (D161): its name on top, which switches venue,
   // and its screens grouped by module; the heading and the browser tab name the screen.
   await expect(switcher(page)).toContainText('Boulevard Club')
@@ -141,7 +141,7 @@ test('open a venue from the sidebar: its screens by module, then switch venue on
 
   // Each module has its own Settings (D156); the venue's own are under Venue.
   await page.getByRole('link', { name: 'Venue settings' }).click()
-  await expect(page).toHaveURL(/\?tab=settings&section=general$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   await expect(page.getByTestId('settings-general')).toBeVisible()
   await expect(entry(page, 'settings-venue')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: 'Venue settings', level: 1 })).toBeVisible()
@@ -154,18 +154,20 @@ test('open a venue from the sidebar: its screens by module, then switch venue on
   await expect(venueItem(page, 'Boulevard Club')).toHaveAttribute('aria-current', 'page')
   await expect(venueItem(page, 'Aurora Bar')).toHaveAttribute(
     'href',
-    /\?tab=settings&section=general$/,
+    /\/venues\/vn_[0-9A-Za-z]{22}\/settings$/,
   )
   await venueItem(page, 'Aurora Bar').click()
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\?tab=settings&section=general$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   await expect(switcher(page)).toContainText('Aurora Bar')
   await expect(entry(page, 'settings-venue')).toHaveAttribute('aria-current', 'page')
 
   // An old link to the Publishing tab opens the venue's own Settings, where its settings went (D97).
-  await page.goto(`${new URL(page.url()).pathname}?tab=publishing`)
+  // The old link is on the venue's own address, `/venues/<id>`, not on a screen's path.
+  const venue = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
+  await page.goto(`${venue}?tab=publishing`)
   // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
   await expect(entry(page, 'settings-venue')).toHaveCount(1)
-  await expect(page).toHaveURL(/\?tab=settings&section=(general|publish)$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings(\?section=publish)?$/)
   await expect(entry(page, 'settings-venue')).toHaveAttribute('aria-current', 'page')
 
   // "All venues", in the switcher, is the overview, with a card for each.
@@ -308,7 +310,7 @@ test('New venue from the sidebar: the new venue opens and is in the list at once
   await dialog.getByTestId('new-venue-name').fill(CREATED_VENUE)
   await dialog.getByTestId('new-venue-submit').click()
 
-  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
+  await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   await expect(switcher(page)).toContainText(CREATED_VENUE)
   // In the switcher's list without a reload, in its place by name, and lit.
   await switcher(page).click()
@@ -393,7 +395,7 @@ test('on a phone the sidebar is a sheet that closes once a venue or a screen is 
     await snapshot('cf-09a-phone-sheet.png', target)
 
     await sheet.getByTestId('venue-nav-item').filter({ hasText: 'Aurora Bar' }).click()
-    await expect(target).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}$/)
+    await expect(target).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
     await expect(target.getByRole('heading', { name: 'Studio', level: 1 })).toBeVisible()
     await expect(sheet).toHaveCount(0)
 
@@ -403,7 +405,7 @@ test('on a phone the sidebar is a sheet that closes once a venue or a screen is 
     if (process.env.SCREENSHOT_DIR) await target.waitForTimeout(500) // the sheet slides in
     await snapshot('d154-phone-venue-sheet.png', target)
     await sheet.locator('[data-nav="tonight"]').click()
-    await expect(target).toHaveURL(/\?tab=tonight$/)
+    await expect(target).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/tonight$/)
     await expect(target.getByRole('heading', { name: 'Tonight', level: 1 })).toBeVisible()
     await expect(sheet).toHaveCount(0)
   } finally {

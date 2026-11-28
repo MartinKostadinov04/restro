@@ -6,6 +6,7 @@
 // for owners and admins, as before (D74). Ported from the item list of the Platform's
 // SidebarLayout.jsx (134-224); the Platform's list was fixed, this one is drawn from the
 // organisation's venues.
+import { type VenueScreen, venuePath, venueScreenOfPath } from '@restro/core'
 import { CheckIcon, ChevronsUpDownIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -37,7 +38,7 @@ import {
   venueEntryHref,
   venueNavGroupsOf,
 } from './venue-nav-defs'
-import { isWorkspaceTab } from './workspace-tab-defs'
+import { settingsModuleOfScreen } from './workspace-tab-defs'
 
 export interface VenueOption {
   id: string
@@ -97,33 +98,36 @@ function VenueMark({ name, large = false }: { name: string; large?: boolean }) {
 }
 
 /**
- * Another venue's address from this one: the same screen (`tab`, and Settings' `section`), nothing
- * of this venue's own state (its open menu, item, view or day; C1). The page sends a screen that
- * venue does not offer to the Studio, and a section to its module's first.
+ * Another venue's address from this one: the same screen (and a Settings' `section`), nothing of
+ * this venue's own state (its open menu, item, view or day; C1). That venue's guard sends a screen
+ * it does not offer elsewhere, and a section to its module's first.
  */
-function sameScreenAt(venueId: string, search: URLSearchParams | null): string {
-  const tab = search?.get('tab') ?? null
-  if (!isWorkspaceTab(tab)) return `${VENUES_PATH}/${venueId}`
-  const section = search?.get('section') ?? null
-  return tab === 'settings' && section !== null
-    ? `${VENUES_PATH}/${venueId}?tab=settings&section=${encodeURIComponent(section)}`
-    : `${VENUES_PATH}/${venueId}?tab=${tab}`
+export function sameScreenAt(
+  venueId: string,
+  pathname: string,
+  search: URLSearchParams | null,
+): string {
+  const screen = venueScreenOfPath(pathname)?.screen ?? null
+  if (screen === null) return venuePath(venueId, 'studio')
+  const section = settingsModuleOfScreen(screen) === null ? null : (search?.get('section') ?? null)
+  return venuePath(venueId, screen, { section })
 }
 
 interface SwitcherItemsProps {
   venues: readonly VenueOption[]
   openId: string
+  pathname: string
   search: URLSearchParams | null
   onNavigate: () => void
 }
 
-function SwitcherVenueItems({ venues, openId, search, onNavigate }: SwitcherItemsProps) {
+function SwitcherVenueItems({ venues, openId, pathname, search, onNavigate }: SwitcherItemsProps) {
   return venues.map((venue) => {
     const open = venue.id === openId
     return (
       <DropdownMenuItem key={venue.id} asChild>
         <Link
-          href={sameScreenAt(venue.id, search)}
+          href={sameScreenAt(venue.id, pathname, search)}
           aria-current={open ? 'page' : undefined}
           data-testid="venue-nav-item"
           data-venue-id={venue.id}
@@ -164,6 +168,7 @@ export function VenueSwitcher({
 }: VenueSwitcherProps) {
   const t = useTranslations('nav')
   const router = useRouter()
+  const pathname = usePathname()
   const { isMobile } = useSidebar()
   const [creating, setCreating] = useState(false)
   const sorted = useMemo(() => sortVenuesByName(venues), [venues])
@@ -226,6 +231,7 @@ export function VenueSwitcher({
                 <SwitcherVenueItems
                   venues={sorted}
                   openId={venue.id}
+                  pathname={pathname}
                   search={null}
                   onNavigate={onNavigate}
                 />
@@ -234,6 +240,7 @@ export function VenueSwitcher({
               <SwitcherVenueItemsWithSearch
                 venues={sorted}
                 openId={venue.id}
+                pathname={pathname}
                 onNavigate={onNavigate}
               />
             </Suspense>
@@ -258,7 +265,7 @@ export function VenueSwitcher({
             onOpenChange={setCreating}
             onCreated={(venueId) => {
               onNavigate()
-              router.push(`${VENUES_PATH}/${venueId}`)
+              router.push(venuePath(venueId, 'studio'))
             }}
           />
         ) : null}
@@ -269,28 +276,19 @@ export function VenueSwitcher({
 
 interface VenueGroupsProps {
   venue: VenueOption
-  tab: string | null
-  section: string | null
-  /**
-   * The page is still loading its address's query (the Suspense fallback of `VenueNav`): every
-   * entry of a venue shares one path and only `?tab=` tells them apart, so none is marked open
-   * yet. Marking by a missing `tab` would show the Studio open on any other screen (#620).
-   */
-  queryUnknown?: boolean
+  /** The open screen, as the path names it (`venueScreenOfPath`); null on no screen's path. */
+  screen: VenueScreen | null
   onNavigate: () => void
 }
 
 /** The venue's own menu: one group per part of the venue, the open screen marked. */
-function VenueGroups({ venue, tab, section, queryUnknown = false, onNavigate }: VenueGroupsProps) {
+function VenueGroups({ venue, screen, onNavigate }: VenueGroupsProps) {
   const t = useTranslations()
-  // The entry tapped shows as open at once, while the page is on its way (the URL catches up).
-  const urlKey = `${tab ?? ''}|${section ?? ''}`
-  const [tapped, setTapped] = useState<{ key: string; from: string } | null>(null)
-  const pending = tapped !== null && tapped.from === urlKey ? tapped.key : null
+  // The entry tapped shows as open at once, while the page is on its way (the path catches up).
+  const [tapped, setTapped] = useState<{ key: string; from: VenueScreen | null } | null>(null)
+  const pending = tapped !== null && tapped.from === screen ? tapped.key : null
   const isOpen = (entry: VenueNavEntry) =>
-    pending !== null
-      ? pending === entry.key
-      : !queryUnknown && isVenueEntryOpen(entry, tab, section)
+    pending !== null ? pending === entry.key : isVenueEntryOpen(entry, screen)
 
   return venueNavGroupsOf({ reservations: venue.reservations === true }).map((group, index) => (
     <SidebarGroup key={group.key} data-testid={`venue-nav-group-${group.key}`}>
@@ -325,7 +323,7 @@ function VenueGroups({ venue, tab, section, queryUnknown = false, onNavigate }: 
                     ) {
                       return
                     }
-                    setTapped({ key: entry.key, from: urlKey })
+                    setTapped({ key: entry.key, from: screen })
                     onNavigate()
                   }}
                 >
@@ -339,12 +337,6 @@ function VenueGroups({ venue, tab, section, queryUnknown = false, onNavigate }: 
       </SidebarMenu>
     </SidebarGroup>
   ))
-}
-
-/** Reads `?tab=` and `?section=`, which needs a Suspense boundary; the groups below it do not. */
-function VenueGroupsWithSearch(props: Omit<VenueGroupsProps, 'tab' | 'section' | 'queryUnknown'>) {
-  const search = useSearchParams()
-  return <VenueGroups {...props} tab={search.get('tab')} section={search.get('section')} />
 }
 
 /**
@@ -371,7 +363,7 @@ function NewVenueItem() {
         open={open}
         onOpenChange={setOpen}
         onCreated={(venueId) => {
-          router.push(`${VENUES_PATH}/${venueId}`)
+          router.push(venuePath(venueId, 'studio'))
         }}
       />
     </SidebarMenuItem>
@@ -406,19 +398,11 @@ export function VenueNav({
   if (open !== null) {
     return (
       <nav aria-label={t('venueNav')} data-testid="venue-nav" className="contents">
-        <Suspense
-          fallback={
-            <VenueGroups
-              venue={open}
-              tab={null}
-              section={null}
-              queryUnknown
-              onNavigate={onNavigate}
-            />
-          }
-        >
-          <VenueGroupsWithSearch venue={open} onNavigate={onNavigate} />
-        </Suspense>
+        <VenueGroups
+          venue={open}
+          screen={venueScreenOfPath(pathname)?.screen ?? null}
+          onNavigate={onNavigate}
+        />
       </nav>
     )
   }
@@ -438,7 +422,7 @@ export function VenueNav({
               className="h-auto min-h-8 phone:h-auto phone:min-h-11 group-data-[collapsible=icon]:min-h-8!"
             >
               <Link
-                href={`${VENUES_PATH}/${venue.id}`}
+                href={venuePath(venue.id, 'studio')}
                 data-testid="venue-nav-item"
                 data-venue-id={venue.id}
                 onClick={onNavigate}

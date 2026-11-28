@@ -9,7 +9,7 @@
 //
 // "Set live" moves the live pointer and then queues a publish of that menu (D90: switching the
 // live menu publishes it), with the person as the actor, the way the Publish bar does.
-import { idSchema, isId, MAX_MENU_NAME_LENGTH } from '@restro/core'
+import { idSchema, isId, MAX_MENU_NAME_LENGTH, venuePath } from '@restro/core'
 import {
   createMenu,
   deleteMenu,
@@ -70,7 +70,7 @@ async function run<T extends { readonly ok: true }>(
     }
     const result = await write(organization.id, `user:${user.id}`, organization.role)
     if (!result.ok) return { ok: false, error: result.error }
-    revalidatePath(`/venues/${revalidate}`)
+    revalidatePath(venuePath(revalidate), 'layout')
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

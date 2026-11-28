@@ -73,11 +73,12 @@ async function person(
   return { context, page }
 }
 
-const venueUrl = (page: Page) => page.url().replace(/\?.*$/, '')
+/** The venue's own address, `/venues/<id>`, from whichever of its screens the page is on. */
+const venueUrl = (page: Page) => /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
 
 async function open(page: Page, view = 'actions') {
-  const suffix = view === 'actions' ? '' : `&view=${view}`
-  await page.goto(`${venueUrl(page)}?tab=tonight${suffix}`)
+  const suffix = view === 'actions' ? '' : `?view=${view}`
+  await page.goto(`${venueUrl(page)}/tonight${suffix}`)
   await page.waitForLoadState('networkidle')
   await expect(page.locator('[aria-label="Sections of Tonight"]:visible').first()).toBeVisible()
 }

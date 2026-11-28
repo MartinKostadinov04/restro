@@ -4,6 +4,7 @@
 // venue has none, or has one with no spots on it. It never says someone else will draw it: the
 // person who may draw it gets one button to Settings › Reservations, everyone else is told plainly
 // who does. A booking can still be taken without a spot; this block only replaces the plan.
+import { venuePath } from '@restro/core'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 
@@ -19,8 +20,7 @@ import { WRAPS } from '@/lib/wrapping'
 import type { RvFrame } from '@/server/reservations/view'
 
 /** Where the plan is drawn. */
-export const planEditorHref = (venueId: string) =>
-  `/venues/${venueId}?tab=settings&section=reservations`
+export const planEditorHref = (venueId: string) => venuePath(venueId, 'reservations-settings')
 
 export function NoPlanYet({
   frame,

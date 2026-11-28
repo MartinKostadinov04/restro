@@ -66,7 +66,7 @@ describe('a live venue', () => {
   it('has Open for the admin and Preview menu for guests, in a new tab', () => {
     card(LIVE)
     expect(screen.getByRole('link', { name: /Open/ }).getAttribute('href')).toBe(
-      `/venues/${VENUE_ID}`,
+      `/venues/${VENUE_ID}/studio`,
     )
     const link = screen.getByRole('link', { name: /Preview menu/ })
     expect(link.getAttribute('href')).toBe('/m/night-group/club-neon')
@@ -91,7 +91,7 @@ describe('a draft', () => {
     expect(button.getAttribute('aria-describedby')).toBe(hint.id)
     // The admin is still one click away.
     expect(screen.getByRole('link', { name: /Open/ }).getAttribute('href')).toBe(
-      `/venues/${VENUE_ID}`,
+      `/venues/${VENUE_ID}/studio`,
     )
   })
 

@@ -129,7 +129,7 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
       })
       expect(stored?.values.general).toMatchObject({ body_font: 'lora', screen: 'dark' })
       expect(stored?.overrides?.dark?.background).toBe('#0e0d0c')
-      expect(revalidated).toEqual([`/venues/${venueId}`, `/venues/${venueId}/design`])
+      expect(revalidated).toEqual([`/venues/${venueId}`])
     })
 
     it('appends one event with the person and the job for every save', async () => {

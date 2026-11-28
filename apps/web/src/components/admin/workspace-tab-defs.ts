@@ -1,9 +1,11 @@
-// The screens of a venue, declared once and kept in the URL as `?tab=…` (and `&section=…` for
-// Settings, D97). On a person's own sign-in the sidebar opens them (D161, venue-nav-defs.ts); a
-// shared device keeps them as one row of tabs (D122 §7). The Platform (PassportEdit.jsx) wrote the
-// tab list twice and let it drift; here a new screen is one entry. Each Settings section belongs to
-// one module (D156): the sidebar opens a module's first section and the page's row shows that
-// module's sections only.
+// The screens of a venue, declared once. Each is at its own path (`venuePath`, #460) and keeps its
+// views in the query (`?view=`, and `?section=` for a Settings, D97); the old `?tab=` links of the
+// venue's page lead there (`legacyVenueAddress`). On a person's own sign-in the sidebar opens them
+// (D161, venue-nav-defs.ts); a shared device keeps them as one row of tabs (D122 §7). The Platform
+// (PassportEdit.jsx) wrote the tab list twice and let it drift; here a new screen is one entry.
+// Each Settings section belongs to one module (D156), whose Settings is a screen of its own: the
+// page's row shows that module's sections only.
+import { type VenuePathQuery, type VenueScreen, venuePath } from '@restro/core'
 import {
   BellIcon,
   CalendarCheckIcon,
@@ -105,15 +107,6 @@ export function sharedDeviceTabsOf(
   return workspaceTabsOf(rights).filter(
     (tab) => tab.value === 'tonight' || tab.value === 'reservations',
   )
-}
-
-/** The tab a `?tab=` value opens on a shared device. */
-export function sharedDeviceTabOf(
-  requested: unknown,
-  rights: WorkspaceRights = NO_WORKSPACE_RIGHTS,
-): WorkspaceTabValue {
-  const tab = workspaceTabOf(requested, rights)
-  return sharedDeviceTabsOf(rights).some((one) => one.value === tab) ? tab : 'tonight'
 }
 
 /**
@@ -235,74 +228,169 @@ export interface SettingsOffer {
   readonly rights: SettingsRights
 }
 
+/** The screen each module's Settings is (D156): the venue's own, Ordering's, Reservations'. */
+export const SETTINGS_SCREEN_OF: Readonly<Record<SettingsModule, VenueScreen>> = {
+  venue: 'settings',
+  ordering: 'ordering-settings',
+  reservations: 'reservations-settings',
+}
+
+/** The module whose Settings a screen is, or null for a screen that is not a Settings. */
+export function settingsModuleOfScreen(screen: VenueScreen): SettingsModule | null {
+  const found = (Object.keys(SETTINGS_SCREEN_OF) as SettingsModule[]).find(
+    (module) => SETTINGS_SCREEN_OF[module] === screen,
+  )
+  return found ?? null
+}
+
+/** The screen a tab of the old venue page is now (`?tab=settings` is the venue's own Settings). */
+const SCREEN_OF_TAB: Readonly<Record<WorkspaceTabValue, VenueScreen>> = {
+  studio: 'studio',
+  tables: 'tables',
+  tonight: 'tonight',
+  reservations: 'reservations',
+  settings: 'settings',
+}
+
+/** The screen a tab of the venue's page opens (a shared device's row names its screens so). */
+export function screenOfTab(tab: WorkspaceTabValue): VenueScreen {
+  return SCREEN_OF_TAB[tab]
+}
+
+/** The tab whose name a screen carries, or null for a screen no tab opens (Design, print). */
+export function tabOfScreen(screen: VenueScreen): WorkspaceTabValue | null {
+  const found = (Object.keys(SCREEN_OF_TAB) as WorkspaceTabValue[]).find(
+    (tab) => SCREEN_OF_TAB[tab] === screen,
+  )
+  return found ?? null
+}
+
 /**
  * The parameters each screen reads, in the order the address writes them. The Studio's `section`
  * is a menu section's id (`item-param.ts`), not a Settings section. Anything else a link carries
  * (another screen's `view`, Paying's `connection` on the Studio) is left behind, so one screen's
- * state never leaks into another's (lane 6 step 0, C1).
+ * state never leaks into another's (lane 6 step 0, C1). A Settings screen's `section` and Paying's
+ * `connection` are resolved by `canonicalScreenAddress` itself.
  */
-const KEPT_PARAMS: Readonly<Record<WorkspaceTabValue, readonly string[]>> = {
+const KEPT_PARAMS: Readonly<Partial<Record<VenueScreen, readonly string[]>>> = {
   studio: ['menu', 'section', 'item', 'sub'],
-  tables: [],
+  design: ['menu'],
   tonight: ['view', 'day'],
   reservations: ['view', 'day', 'guest'],
-  // Settings' `section` and Paying's `connection` are resolved in canonicalVenueQuery itself.
-  settings: [],
+}
+
+function oneOf(query: VenueQuery, key: string): string | undefined {
+  const value = query[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+function keptOf(screen: VenueScreen, query: VenueQuery): VenuePathQuery {
+  const kept: Record<string, string | undefined> = {}
+  for (const key of KEPT_PARAMS[screen] ?? []) kept[key] = oneOf(query, key)
+  return kept
 }
 
 /**
- * The one address a venue link means, as a query string: old and unknown tabs and sections
- * resolved to where they open now (the composer is the Studio, the Integration tab Settings ›
- * General, the Publishing tab Settings › Publish; D97, D129), and only the parameters the screen
- * reads. The Design links (`tab=design`, `sub=design`) are the page's own redirect, before this.
+ * The section a Settings screen of `module` opens for `requested`: the module's first when none or
+ * an unknown one is asked for; a known one where it is offered, whichever module's it is (the
+ * address then moves to that module's Settings); a known one the venue or the person is not
+ * offered (Paying without a POS, Alerts without the right) opens its own module's first.
  */
-export function canonicalVenueQuery(
-  query: VenueQuery,
-  rights: WorkspaceRights,
-  settings: SettingsOffer,
-): string {
-  const one = (key: string): string | undefined => {
-    const value = query[key]
-    return typeof value === 'string' ? value : undefined
-  }
-  const requested = one('tab')
-  const tab = workspaceTabOf(requested, rights)
-  const params = new URLSearchParams({ tab })
-  if (tab === 'settings') {
-    const asked =
-      requested === 'integration'
-        ? 'general'
-        : requested === 'publishing'
-          ? 'publish'
-          : one('section')
-    const section = settingsSectionOf(asked, settings.hasTill, settings.rights)
-    params.set('section', section)
+export function settingsSectionAt(
+  module: SettingsModule,
+  requested: unknown,
+  offer: SettingsOffer,
+): SettingsSectionValue {
+  if (!isSettingsSection(requested)) return FIRST_SECTION_OF[module]
+  return settingsSectionOf(requested, offer.hasTill, offer.rights)
+}
+
+/** The query of a module's Settings showing `section`: none for the module's first section. */
+function settingsQueryOf(
+  section: SettingsSectionValue,
+  connection: string | undefined,
+): VenuePathQuery {
+  return {
+    section: section === FIRST_SECTION_OF[SETTINGS_MODULE_OF[section]] ? undefined : section,
     // The payment provider's return and refresh addresses (#116) are Paying's alone.
-    const connection = one('connection')
-    if (section === 'paying' && connection !== undefined) params.set('connection', connection)
-    return params.toString()
+    connection: section === 'paying' ? connection : undefined,
   }
-  for (const key of KEPT_PARAMS[tab]) {
-    const value = one(key)
-    if (value !== undefined) params.set(key, value)
-  }
-  return params.toString()
+}
+
+/** A venue screen's address: the screen, and what it keeps in its query. */
+export interface VenueAddress {
+  readonly screen: VenueScreen
+  readonly query: VenuePathQuery
 }
 
 /**
- * Where a venue link should be sent instead, as a query string, or null when it already is the one
- * address it means (C9). A link without `?tab=` is the Studio's own and is left as it is.
+ * The one address a request for `screen` with `query` means (C1, C9): only the parameters the
+ * screen reads; on a Settings screen the section resolved against what the person is offered (a
+ * section of another module moves to that module's Settings) and left out when it is the module's
+ * first.
  */
-export function venueQueryRedirect(
+export function canonicalScreenAddress(
+  screen: VenueScreen,
   query: VenueQuery,
-  rights: WorkspaceRights,
-  settings: SettingsOffer,
+  offer: SettingsOffer,
+): VenueAddress {
+  const module = settingsModuleOfScreen(screen)
+  if (module === null) return { screen, query: keptOf(screen, query) }
+  const section = settingsSectionAt(module, oneOf(query, 'section'), offer)
+  return {
+    screen: SETTINGS_SCREEN_OF[SETTINGS_MODULE_OF[section]],
+    query: settingsQueryOf(section, oneOf(query, 'connection')),
+  }
+}
+
+/**
+ * Where a request for `screen` with `query` should be sent instead, or null when it already is the
+ * one address it means. The parameters are compared as a set, whatever their order.
+ */
+export function screenAddressRedirect(
+  venueId: string,
+  screen: VenueScreen,
+  query: VenueQuery,
+  offer: SettingsOffer,
 ): string | null {
-  if (query.tab === undefined) return null
-  const target = canonicalVenueQuery(query, rights, settings)
-  const wanted = new URLSearchParams(target)
+  const target = canonicalScreenAddress(screen, query, offer)
+  const wanted = Object.entries(target.query).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string',
+  )
   const keys = Object.keys(query).filter((key) => query[key] !== undefined)
   const same =
-    keys.length === [...wanted.keys()].length && keys.every((key) => query[key] === wanted.get(key))
-  return same ? null : target
+    target.screen === screen &&
+    keys.length === wanted.length &&
+    wanted.every(([key, value]) => query[key] === value)
+  return same ? null : venuePath(venueId, target.screen, target.query)
+}
+
+/**
+ * Where an old link of the venue's page (`/venues/<id>?tab=…&section=…`, before #460) leads now:
+ * the screen it meant, with what that screen keeps. The composer is the Studio, the Design tab and
+ * subtab the Design page (D129), the Integration tab Settings › General, the Publishing tab Settings
+ * › Publish (D97), a Settings section its module's Settings (D156), an unknown tab and no tab at
+ * all the Studio. What the person may open there is that screen's guard's to decide, after this.
+ */
+export function legacyVenueAddress(query: VenueQuery): VenueAddress {
+  const requested = oneOf(query, 'tab')
+  const sub = oneOf(query, 'sub')
+  const studioTab = requested === undefined || requested === 'composer' || requested === 'studio'
+  if (requested === 'design' || (studioTab && sub === 'design')) {
+    return { screen: 'design', query: keptOf('design', query) }
+  }
+  const tab = workspaceTabOf(requested, { reservations: true })
+  if (tab !== 'settings')
+    return { screen: SCREEN_OF_TAB[tab], query: keptOf(SCREEN_OF_TAB[tab], query) }
+  const asked =
+    requested === 'integration'
+      ? 'general'
+      : requested === 'publishing'
+        ? 'publish'
+        : oneOf(query, 'section')
+  const section = isSettingsSection(asked) ? asked : FIRST_SECTION_OF.venue
+  return {
+    screen: SETTINGS_SCREEN_OF[SETTINGS_MODULE_OF[section]],
+    query: settingsQueryOf(section, oneOf(query, 'connection')),
+  }
 }

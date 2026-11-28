@@ -16,7 +16,7 @@
 //
 // The booking page draws the plans where guests pick their own spot (#580), so every plan write
 // queues the venue's booking file in its own transaction, as the other booking settings do.
-import { idSchema, SPOT_SYMBOLS, SpotPlaceSchema } from '@restro/core'
+import { idSchema, SPOT_SYMBOLS, SpotPlaceSchema, venuePath } from '@restro/core'
 import { postgresCode } from '@restro/core/service'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -76,7 +76,7 @@ const RemoveKind = z.strictObject({ venueId, key: kindKey })
 async function runAt(venue: string, command: Record<string, unknown>): Promise<SettingsResult> {
   return inSettingsScope(venue, async (scope) => {
     const result = await runSettingsCommand(scope, command, { service: queueBookingFile(scope) })
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }
@@ -106,7 +106,7 @@ export async function startPlanAction(input: unknown): Promise<SettingsResult> {
       { type: 'plan.save', name, makeCurrent: true },
       { service: queueBookingFile(scope) },
     )
-    revalidatePath(`/venues/${scope.venueId}`)
+    revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }
@@ -136,7 +136,7 @@ export async function saveSpotAction(input: unknown): Promise<SettingsResult> {
         { type: 'spot.save', ...spot, ...place.data, tableId },
         { service: queueBookingFile(scope) },
       )
-      if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+      if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
       return result
     } catch (error) {
       const code = postgresCode(error)

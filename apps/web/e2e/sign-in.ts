@@ -47,8 +47,11 @@ export async function leaveRoomForSignIn(page: Page) {
   if (signIns.count >= SIGN_IN_LIMIT && waitMs > 0) await page.waitForTimeout(waitMs)
 }
 
-/** Where a sign-in may land: the venue list, or a venue (a staff-only account goes straight in). */
-export const LANDS_ANYWHERE = /\/venues(\/vn_[^/?]+(\?.*)?)?$/
+/**
+ * Where a sign-in may land: the venue list, or a screen of a venue (a staff-only account goes
+ * straight in, to its Studio, Tonight or the night's reservations).
+ */
+export const LANDS_ANYWHERE = /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations)(\?.*)?)?$/
 
 export type SignInOptions = {
   /** The address the person lands on once signed in; what the spec used to expect. */

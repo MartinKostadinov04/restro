@@ -47,7 +47,7 @@ function book(): { day: string; before: string } {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -82,7 +82,7 @@ let owner: { context: BrowserContext; page: Page }
 let nights: { day: string; before: string }
 
 async function openPlan(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
   await expect(spots(page).first()).toBeVisible()
 }
@@ -100,7 +100,7 @@ async function openSpot(page: Page, name: string): Promise<Locator> {
 
 /** Tonight's tile of a table, read afresh. */
 async function readTile(page: Page, name: string): Promise<string | null> {
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(tile(page, name)).toBeVisible()
   return tile(page, name).getAttribute('data-state')
 }
@@ -109,7 +109,7 @@ async function readTile(page: Page, name: string): Promise<string | null> {
 const rowOf = (page: Page, name: string) => rows(page).filter({ hasText: name }).first()
 
 async function openList(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 
@@ -350,7 +350,7 @@ test('a walk-in off a free spot is two taps, with the hour the door offered', as
 test('the door reads whole at 390 px, with every tap a thumb can hit', async ({ browser }) => {
   const phone = await person(browser, TONIGHT_OWNER_EMAIL, PHONE)
   try {
-    await phone.page.goto(`/venues/${venueId}?tab=reservations&view=plan&day=${nights.day}`)
+    await phone.page.goto(`/venues/${venueId}/reservations?view=plan&day=${nights.day}`)
     await expect(plan(phone.page)).toBeVisible()
     await spotNamed(phone.page, 'Бар 13').first().click()
     const drawer = sheet(phone.page)

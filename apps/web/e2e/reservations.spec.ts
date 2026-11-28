@@ -40,7 +40,7 @@ function book(scene: 'book' | 'book-past-open' = 'book'): { day: string; before:
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -65,7 +65,7 @@ let nights: { day: string; before: string }
 
 /** Enters the tab afresh, as a person coming back to the screen does. */
 async function openReservations(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(screen(page)).toBeVisible()
 }
 
@@ -153,7 +153,7 @@ test('the date moves to the night before, and the screen opens on today again', 
   await expect(page.getByTestId('rv-new')).toHaveCount(0)
 
   // Entering the tab again opens on today, whatever was chosen before (#326).
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await openReservations(page)
   await expect(rows(page)).toHaveCount(4)
   await expect(banner(page)).toHaveCount(0)
@@ -223,7 +223,7 @@ test('the sidebar holds every screen at the narrowest desktop, in Bulgarian, and
   const page = await context.newPage()
   try {
     await signIn(page, TONIGHT_OWNER_EMAIL)
-    await page.goto(`/venues/${venueId}?tab=reservations`)
+    await page.goto(`/venues/${venueId}/reservations`)
     await expect(screen(page)).toBeVisible()
     await expect(page.getByTestId('venue-nav').locator('[data-nav]')).toHaveText([
       'Студио',
@@ -252,7 +252,7 @@ test('a staff role that works tonight’s reservations lands on the night’s li
     // D141's order: the first screen this role may open is the night's list, not Tonight. (A role
     // without the key is covered in the unit tests: every default role of this club holds it.)
     await waiter.page.goto('/venues')
-    await expect(waiter.page).toHaveURL(/\/venues\/vn_[^/?]+\?tab=reservations/)
+    await expect(waiter.page).toHaveURL(/\/venues\/vn_[^/?]+\/reservations$/)
     await expect(screen(waiter.page)).toBeVisible()
     await expect(rows(waiter.page)).toHaveCount(4)
   } finally {

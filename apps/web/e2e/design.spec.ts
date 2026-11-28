@@ -143,7 +143,7 @@ test.afterAll(async () => {
 })
 
 test('the Studio’s Design subtab opens a page of its own; Settings holds no Appearance card', async () => {
-  await page.goto(`/venues/${venueId}`)
+  await page.goto(`/venues/${venueId}/studio`)
   // The venue's screens are the sidebar's entries, grouped by module (D161).
   await expect(page.getByTestId('venue-nav').locator('[data-nav]')).toHaveText([
     'Studio',
@@ -158,7 +158,7 @@ test('the Studio’s Design subtab opens a page of its own; Settings holds no Ap
   await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/design`))
   await expect(page.getByTestId('design-panel')).toBeVisible()
   await page.getByTestId('design-back').click()
-  await expect(page).toHaveURL(/[?&]tab=studio/)
+  await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/studio(\\?|$)`))
 
   await page.getByRole('link', { name: 'Venue settings' }).click()
   await expect(page.getByText('Europe/Sofia')).toBeVisible()
@@ -655,7 +655,7 @@ test('Photo corners are off while the Frame is edge to edge, with the hint', asy
 
 test('after Publish the guest page carries the design', async ({ browser }) => {
   // The Publish button heads every tab (D96); it asks first.
-  await page.goto(`/venues/${venueId}?tab=studio`)
+  await page.goto(`/venues/${venueId}/studio`)
   await expect(page.locator('[hidden][id*="S:"]')).toHaveCount(0)
   await page.getByTestId('publish-button').click()
   await page.getByTestId('publish-confirm').click()
@@ -710,7 +710,7 @@ test('a member whose role forbids it sees the page read-only, with no Done and n
     await expect(previewRoot(member)).toHaveCSS('--rm-l-accent', BRAND)
     // Leaving asks nothing: nothing can have changed.
     await member.getByTestId('design-back').click()
-    await expect(member).toHaveURL(/[?&]tab=studio/)
+    await expect(member).toHaveURL(new RegExp(`/venues/${venueId}/studio(\\?|$)`))
   } finally {
     await memberContext.close()
   }

@@ -91,7 +91,7 @@ describe('the banner of an unfinished Paying setup (RR-O1)', () => {
       "Card payments in the app aren't on yet: the card payment type isn't chosen in Mistral yet.",
     )
     expect(screen.getByRole('link', { name: 'Finish setup' }).getAttribute('href')).toBe(
-      `/venues/${VENUE}?tab=settings&section=paying`,
+      `/venues/${VENUE}/ordering/settings?section=paying`,
     )
   })
 })

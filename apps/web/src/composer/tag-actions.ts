@@ -7,7 +7,7 @@
 // table), the assignment of tags to items through `setItemTags`, which builds one atomic change
 // set for `apply()` (rule 1). Then it revalidates the venue page so the client gets the fresh
 // view in the same round trip.
-import { idSchema, TagColorSchema, TagLabelSchema } from '@restro/core'
+import { idSchema, TagColorSchema, TagLabelSchema, venuePath } from '@restro/core'
 import {
   ApplyError,
   archiveTag,
@@ -85,7 +85,7 @@ async function perform(
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
     const result = await run({ tenantId: organization.id, userId: user.id, venueId: found.id })
-    if (result.ok) revalidatePath(`/venues/${found.id}`)
+    if (result.ok) revalidatePath(venuePath(found.id), 'layout')
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

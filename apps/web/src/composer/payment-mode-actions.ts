@@ -5,7 +5,7 @@
 // that their role may edit the menu (owners and admins, `canEditMenu`; RR-70), that the venue is
 // theirs, parses its input with Zod and hands it to core's `setItemPaymentMode`,
 // one atomic change set for `apply()` (rule 1). Then it revalidates the venue page.
-import { idSchema, PAYMENT_MODES } from '@restro/core'
+import { idSchema, PAYMENT_MODES, venuePath } from '@restro/core'
 import { ApplyError, itemsOfVenue, PaymentModeError, setItemPaymentMode } from '@restro/core/apply'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -66,7 +66,7 @@ export async function setItemPaymentModeAction(input: unknown): Promise<ActionRe
       if (error instanceof ApplyError) return { ok: false, error: 'invalid' }
       throw error
     }
-    revalidatePath(`/venues/${venue.id}`)
+    revalidatePath(venuePath(venue.id), 'layout')
     return { ok: true }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

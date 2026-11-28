@@ -22,6 +22,7 @@ import {
   menuPath,
   type TenantId,
   type VenueId,
+  venuePath,
 } from '@restro/core'
 import {
   addVenueFromTillVenue,
@@ -269,7 +270,7 @@ export async function renameVenueSlugAction(input: unknown): Promise<RenameVenue
     }
 
     revalidatePath('/venues')
-    revalidatePath(`/venues/${venueId}`)
+    revalidatePath(venuePath(venueId), 'layout')
     return {
       ok: true,
       slug: renamed.slug,

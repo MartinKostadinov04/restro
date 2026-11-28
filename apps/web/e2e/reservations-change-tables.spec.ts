@@ -35,7 +35,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 async function person(
@@ -65,7 +65,7 @@ let venueId = ''
 let owner: { context: BrowserContext; page: Page }
 
 async function openList(page: Page) {
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
 }
 
@@ -89,7 +89,7 @@ async function tap(sheet: Locator, name: string) {
 
 /** Who holds a spot tonight, as its sheet on the plan says. */
 async function holdsOn(page: Page, name: string): Promise<Locator> {
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
   await planSpot(page, name).click()
   const sheet = page.getByTestId('rv-spot-sheet')
@@ -100,7 +100,7 @@ async function holdsOn(page: Page, name: string): Promise<Locator> {
 
 /** Tonight's tile of a table, read afresh. */
 async function readTile(page: Page, name: string): Promise<string | null> {
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(tile(page, name)).toBeVisible()
   return tile(page, name).getAttribute('data-state')
 }
@@ -249,7 +249,7 @@ test('the sheet reads whole at 390 px, with the plan’s own zoom and nothing pu
   try {
     const page = phone.page
     // From the spot's own sheet this time: the other way in.
-    await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+    await page.goto(`/venues/${venueId}/reservations?view=plan`)
     await expect(plan(page)).toBeVisible()
     await planSpot(page, 'Сепаре 1').click()
     const spotSheet = page.getByTestId('rv-spot-sheet')

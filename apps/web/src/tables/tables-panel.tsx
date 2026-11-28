@@ -10,6 +10,7 @@
 // refreshes it. The codes themselves come from the worker once the page is up (use-revealed-codes).
 // Where a connector takes payments, a banner at the top names the bars that still have no payment
 // table; it stays while that holds (#215).
+import { venuePath } from '@restro/core'
 import { LandmarkIcon, PrinterIcon, QrCodeIcon, TableIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -155,7 +156,7 @@ function Panel({ view: given }: { view: TablesView }) {
         </EmptyHeader>
         <EmptyContent>
           <Button asChild variant="outline">
-            <Link href={`/venues/${view.venueId}?tab=settings&section=general#menu-source`}>
+            <Link href={venuePath(view.venueId, 'settings', {}, 'menu-source')}>
               {t('empty.action')}
             </Link>
           </Button>
@@ -235,7 +236,7 @@ function Panel({ view: given }: { view: TablesView }) {
             {view.coded > 0 ? (
               <Button asChild variant={printPrimary ? 'default' : 'outline'}>
                 <a
-                  href={`/venues/${view.venueId}/tables/print`}
+                  href={venuePath(view.venueId, 'tables-print')}
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="print-sheet-link"

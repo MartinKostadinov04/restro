@@ -1,13 +1,14 @@
 'use server'
 
-// The Paying section's account actions (#109; the screens are #116, at `?tab=settings&section=paying`).
+// The Paying section's account actions (#109; the screens are #116, at
+// `/venues/<id>/ordering/settings?section=paying`).
 // Each is a person's settings change: `settings.connect_payments` and a sign-in of the last 15 minutes
 // (D125 2.2), refused `sign_in_again` otherwise and worded by the screen. The provider is the
 // worker's alone: connecting, refreshing the link and reading the account back on return ask it over
 // the private network, and only the provider's hosted onboarding address comes back to the browser
 // (no key, no account id). Disconnecting and the owner's ticks of the checks Restro cannot read
 // (D125 2.3) are service commands, run here as the signed-in person.
-import { CURRENCIES, type Currency, idSchema, OWNER_TICKS } from '@restro/core'
+import { CURRENCIES, type Currency, idSchema, OWNER_TICKS, venuePath } from '@restro/core'
 import { PayFirstChangeSchema, readPayingConnection } from '@restro/core/service'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -53,7 +54,7 @@ async function ask(
       build(where, scope.venueId),
     )
     if (!reply.ok) return { ok: false, error: reply.error } as const
-    revalidatePath(`/venues/${scope.venueId}`)
+    revalidatePath(venuePath(scope.venueId), 'layout')
     return {
       ok: true,
       details: {},
@@ -127,7 +128,7 @@ export async function disconnectPayingAction(input: unknown): Promise<SettingsRe
   if (!parsed.success) return INVALID
   return inSettingsScope(parsed.data.venueId, async (scope) => {
     const result = await runSettingsCommand(scope, { type: 'payment_account.disconnect' })
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }
@@ -142,7 +143,7 @@ export async function tickPayingCheckAction(input: unknown): Promise<SettingsRes
       check: parsed.data.check,
       done: parsed.data.done,
     })
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }
@@ -183,7 +184,7 @@ export async function savePayingAction(input: unknown): Promise<SettingsResult> 
       changes: parsed.data.changes,
       providerMinMinor,
     })
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }
@@ -207,7 +208,7 @@ export async function savePayFirstAction(input: unknown): Promise<SettingsResult
       type: 'pay_first.set',
       change: parsed.data.change,
     })
-    if (result.ok) revalidatePath(`/venues/${scope.venueId}`)
+    if (result.ok) revalidatePath(venuePath(scope.venueId), 'layout')
     return result
   })
 }

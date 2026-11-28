@@ -34,7 +34,7 @@ function seed(...args: string[]): string {
 }
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\?tab=\w+)?$/ })
+  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?$/ })
 }
 
 /** A story's taps: every press of a control goes through here, so the count is the story's own. */
@@ -86,7 +86,7 @@ test.afterAll(async () => {
 test('story 2: a party’s tables share one outline on the plan, and the table apart gets the same one, in 0 taps', async () => {
   const { page } = owner
   const story = counted()
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
 
   // Иванова: two tables that touch (one outline round both) and one apart (the same outline on its
@@ -110,7 +110,7 @@ test('story 2: a party’s tables share one outline on the plan, and the table a
 
 test('story 2: a spot of the party says whose it is to a screen reader', async () => {
   const { page } = owner
-  await page.goto(`/venues/${venueId}?tab=reservations&view=plan`)
+  await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
   await expect(
     plan(page).getByRole('button', { name: /^Spot Бар 13, .*, party Иванова$/ }),
@@ -123,7 +123,7 @@ test('story 2: a spot of the party says whose it is to a screen reader', async (
 test('story 3: a member table’s sheet names the party, its tables and the total, in 1 tap', async () => {
   const { page } = owner
   const story = counted()
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(tile(page, 'Table 1')).toBeVisible()
   await story.tap(tile(page, 'Table 1'))
 
@@ -141,7 +141,7 @@ test('story 3: a member table’s sheet names the party, its tables and the tota
 test('story 3: a party whose tables all read has a final total and no updating line', async () => {
   const { page } = owner
   const story = counted()
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(tile(page, 'Table 2')).toBeVisible()
   await story.tap(tile(page, 'Table 2'))
 
@@ -156,7 +156,7 @@ test('story 3: a party whose tables all read has a final total and no updating l
 
 test('a table nobody is seated at shows no party line', async () => {
   const { page } = owner
-  await page.goto(`/venues/${venueId}?tab=tonight`)
+  await page.goto(`/venues/${venueId}/tonight`)
   await expect(tile(page, 'Table 6')).toBeVisible()
   await tile(page, 'Table 6').click()
   await expect(page.getByTestId('table-sheet')).toBeVisible()
@@ -166,7 +166,7 @@ test('a table nobody is seated at shows no party line', async () => {
 test('story 1: seating a party on one more table is still 4 taps, today’s count', async () => {
   const { page } = owner
   const story = counted()
-  await page.goto(`/venues/${venueId}?tab=reservations`)
+  await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
   await story.tap(page.getByTestId('rv-row').filter({ hasText: 'Иванова' }).first())
   const detail = page.getByTestId('rv-sheet')

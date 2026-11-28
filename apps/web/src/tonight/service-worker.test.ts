@@ -63,7 +63,7 @@ describe('the service worker', () => {
         title: 'Ordering is paused at Club Nova',
         body: 'Check the bill',
         tag: 'vn_1:venue_paused',
-        url: '/venues/vn_1?tab=tonight&view=log',
+        url: '/venues/vn_1/tonight?view=log',
       }))
       expect(worker.showNotification).toHaveBeenCalledOnce()
       const [title, options] = worker.showNotification.mock.calls[0] as unknown as [
@@ -76,7 +76,7 @@ describe('the service worker', () => {
         tag: 'vn_1:venue_paused',
         renotify: true,
       })
-      expect(options.data).toEqual({ url: '/venues/vn_1?tab=tonight&view=log' })
+      expect(options.data).toEqual({ url: '/venues/vn_1/tonight?view=log' })
     })
 
     it('still shows something for a push it cannot read, with a tag `renotify` needs', async () => {
@@ -117,8 +117,8 @@ describe('the service worker', () => {
   describe('on a tap', () => {
     it('opens a path of this origin', async () => {
       const worker = loadWorker()
-      await tap(worker, '/venues/vn_1?tab=tonight&view=log')
-      expect(worker.openWindow).toHaveBeenCalledWith('/venues/vn_1?tab=tonight&view=log')
+      await tap(worker, '/venues/vn_1/tonight?view=log')
+      expect(worker.openWindow).toHaveBeenCalledWith('/venues/vn_1/tonight?view=log')
     })
 
     it('opens the panel, never a foreign address', async () => {
@@ -139,8 +139,8 @@ describe('the service worker', () => {
 
     it('focuses a staff window already there, and looks at no guest tab', async () => {
       const focus = vi.fn(async () => ({}))
-      const worker = loadWorker([{ url: `${ORIGIN}/venues/vn_1?tab=tonight&view=log`, focus }])
-      await tap(worker, '/venues/vn_1?tab=tonight&view=log')
+      const worker = loadWorker([{ url: `${ORIGIN}/venues/vn_1/tonight?view=log`, focus }])
+      await tap(worker, '/venues/vn_1/tonight?view=log')
       expect(focus).toHaveBeenCalledOnce()
       expect(worker.openWindow).not.toHaveBeenCalled()
       // Without `includeUncontrolled`, only windows in the worker's scope, /venues/.
@@ -150,13 +150,13 @@ describe('the service worker', () => {
     it('moves another staff window to the path, or opens one if it cannot move', async () => {
       const navigate = vi.fn(async () => ({}))
       const client = {
-        url: `${ORIGIN}/venues/vn_1?tab=studio`,
+        url: `${ORIGIN}/venues/vn_1/studio`,
         navigate,
         focus: async () => client,
       }
       const moved = loadWorker([client])
-      await tap(moved, '/venues/vn_1?tab=tonight')
-      expect(navigate).toHaveBeenCalledWith('/venues/vn_1?tab=tonight')
+      await tap(moved, '/venues/vn_1/tonight')
+      expect(navigate).toHaveBeenCalledWith('/venues/vn_1/tonight')
       expect(moved.openWindow).not.toHaveBeenCalled()
 
       const stuck = {

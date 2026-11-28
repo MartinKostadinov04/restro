@@ -11,7 +11,7 @@
 // to the service to be sealed, and goes no further. It is never logged (errors are logged through
 // `logError`, which prints an error's class and message, and nothing here puts input in a
 // message), never returned, and never stored in the clear.
-import { idSchema } from '@restro/core'
+import { idSchema, venuePath } from '@restro/core'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 
@@ -127,7 +127,7 @@ async function performVenue(
     }
     const result = await run(scope, services())
     if (result.ok) {
-      revalidatePath(`/venues/${found.id}`)
+      revalidatePath(venuePath(found.id), 'layout')
       revalidatePath('/settings/integrations')
     }
     return result

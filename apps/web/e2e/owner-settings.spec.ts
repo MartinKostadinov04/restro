@@ -38,7 +38,24 @@ async function open(
   return { context, page }
 }
 
-const section = (name: string) => `/venues/${venueId}?tab=settings&section=${name}`
+/**
+ * The address of a Settings section: on its module's Settings (D156), the venue's own
+ * (`/settings`), Ordering's (`/ordering/settings`) or Reservations' (`/reservations/settings`), with
+ * `?section=` for all but each one's first. An unknown section is asked of the venue's own.
+ */
+function section(name: string): string {
+  const base = `/venues/${venueId}`
+  if (name === 'general') return `${base}/settings`
+  if (name === 'hours') return `${base}/ordering/settings`
+  if (name === 'reservations') return `${base}/reservations/settings`
+  if (['ordering', 'paying', 'alerts'].includes(name)) {
+    return `${base}/ordering/settings?section=${name}`
+  }
+  return `${base}/settings?section=${name}`
+}
+
+/** `section(name)` as the whole end of the address, its `?` escaped. */
+const sectionAddress = (name: string) => new RegExp(`${section(name).replace('?', '\\?')}$`)
 
 async function snapshot(page: Page, name: string) {
   const dir = process.env.SCREENSHOT_DIR
@@ -140,7 +157,7 @@ test('Tonight › Log › Export: two CSV files in the end-of-night CSV’s form
   browser,
 }) => {
   const { context, page } = await open(browser, { width: 1280, height: 900, colorScheme: 'light' })
-  await page.goto(`/venues/${venueId}?tab=tonight&view=log`)
+  await page.goto(`/venues/${venueId}/tonight?view=log`)
   await page.getByTestId('log-export').click()
   for (const kind of ['sent', 'log'] as const) {
     const href = await page
@@ -193,7 +210,7 @@ test('every section fits a 1024 px screen with the sidebar open (S3)', async ({ 
     colorScheme: 'light',
   })
   // The sections every owner has. Publish (a till) and Paying (a card-taking POS) depend on the
-  // venue, and a missing one would land on General (S26), so they are left out.
+  // venue, and a missing one would land on its module's first section (S26), so they are left out.
   // Each with what it draws once its data is in (General and Versioning have no h2 of their own:
   // their cards' titles are h3).
   for (const [name, drawn] of [
@@ -206,8 +223,8 @@ test('every section fits a 1024 px screen with the sidebar open (S3)', async ({ 
     ['versioning', 'settings-versioning'],
   ] as const) {
     await page.goto(section(name))
-    // The section asked for, not General after a redirect.
-    await expect(page).toHaveURL(new RegExp(`[?&]section=${name}(?:&|$)`))
+    // The section asked for, not its module's first after a redirect.
+    await expect(page).toHaveURL(sectionAddress(name))
     await expect(page.getByTestId(drawn)).toBeVisible()
     const fits = await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -281,7 +298,8 @@ test('from 1280 px the section row starts at its first tab and reaches its last 
   }
   await expect(tabs.first()).toHaveText('Общи')
   await tabs.first().click()
-  await expect(page).toHaveURL(/[?&]section=general(?:&|$)/)
+  // The first section is written as no `section` at all: the venue's Settings' own address.
+  await expect(page).toHaveURL(sectionAddress('general'))
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   expect(fits, 'the page at 1280 px').toBe(true)
   await context.close()
@@ -290,6 +308,6 @@ test('from 1280 px the section row starts at its first tab and reaches its last 
 test('a section this venue does not have opens General instead (S26)', async ({ browser }) => {
   const { context, page } = await open(browser, { width: 1280, height: 900, colorScheme: 'light' })
   await page.goto(section('no-such-section'))
-  await expect(page).toHaveURL(/[?&]section=general(?:&|$)/)
+  await expect(page).toHaveURL(sectionAddress('general'))
   await context.close()
 })

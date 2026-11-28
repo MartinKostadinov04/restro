@@ -5,7 +5,7 @@
 // that their role may change the venue (owners and admins, `canManageIntegration`), checks its
 // input with Zod, and writes through core/apply (rule 1): the switches go through
 // `setGuestFeatures`. The change reaches guests with the next publish.
-import { GuestFeaturesSchema, idSchema } from '@restro/core'
+import { GuestFeaturesSchema, idSchema, venuePath } from '@restro/core'
 import { GuestFeaturesError, setGuestFeatures } from '@restro/core/apply'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -40,7 +40,7 @@ export async function saveGuestFeaturesAction(input: unknown) {
       venueId: parsed.data.venueId,
       features: parsed.data.features,
     })
-    revalidatePath(`/venues/${parsed.data.venueId}`)
+    revalidatePath(venuePath(parsed.data.venueId), 'layout')
     return { ok: true } as const
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

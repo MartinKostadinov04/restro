@@ -28,7 +28,9 @@ const PAYING_VENUE = 'Paying Club Sofia'
 let venueId = ''
 
 async function signIn(page: Page, email: string) {
-  await signInAs(page, email, { lands: /\/venues(\/vn_[^/?]+)?(\?.*)?$/ })
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations))?(\?.*)?$/,
+  })
 }
 
 async function open(browser: Browser, width = 1280, height = 900) {
@@ -38,7 +40,7 @@ async function open(browser: Browser, width = 1280, height = 900) {
   return { context, page }
 }
 
-const composer = () => `/venues/${venueId}?tab=studio`
+const composer = () => `/venues/${venueId}/studio`
 const itemRow = (page: Page, name: string) =>
   page.getByTestId('item-row').filter({ has: page.getByRole('button', { name, exact: true }) })
 

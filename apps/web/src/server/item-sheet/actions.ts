@@ -4,7 +4,14 @@
 // in, take the tenant from their organisation (never from the request), check every argument
 // with Zod, and call the service. Every write is a change set through `apply()` (U4); after one,
 // the venue page is revalidated so the composer behind the sheet shows the new values.
-import { FIELD_KEY_PATTERN, isId, LOCALES, LocalizedTextSchema, type VenueId } from '@restro/core'
+import {
+  FIELD_KEY_PATTERN,
+  isId,
+  LOCALES,
+  LocalizedTextSchema,
+  type VenueId,
+  venuePath,
+} from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -119,7 +126,7 @@ async function save(
     const opened = await session(ids, 'write')
     if (typeof opened === 'string') return { ok: false, error: opened }
     const result = await run(opened)
-    if (result.ok) revalidatePath(`/venues/${ids.venueId}`)
+    if (result.ok) revalidatePath(venuePath(ids.venueId), 'layout')
     return result
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.

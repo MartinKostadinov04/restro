@@ -1,7 +1,7 @@
 // /guides/qr-links: the written guide to the two kinds of address on a table's QR code (brief
 // S3-07), "How do I use my own link?" in the Tables & QR tab. It is the file docs/guides/qr-links.md
 // of the project, in the admin's language (the file holds Bulgarian first, then English).
-import { isId } from '@restro/core'
+import { isId, venuePath } from '@restro/core'
 import { ArrowLeftIcon } from 'lucide-react'
 import Link from 'next/link'
 import { getLocale, getTranslations } from 'next-intl/server'
@@ -26,7 +26,7 @@ export default async function QrLinksGuidePage({ searchParams }: PageProps<'/gui
   // The tab links here with its venue, so "back" returns to that venue's tab.
   const venue = (await searchParams).venue
   const back =
-    typeof venue === 'string' && isId('vn', venue) ? `/venues/${venue}?tab=tables` : '/venues'
+    typeof venue === 'string' && isId('vn', venue) ? venuePath(venue, 'tables') : '/venues'
 
   return (
     <>

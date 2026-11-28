@@ -7,7 +7,7 @@
 // service, which writes through apply() (rule 1) and queues the job that remakes `live.json`.
 // Then it revalidates the venue page so the client gets the fresh view in the same round trip.
 // There is no input that means "on sale": `soldOut: false` only removes OUR mark (rule 5).
-import { idSchema } from '@restro/core'
+import { idSchema, venuePath } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -56,7 +56,7 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
       { itemIds, soldOut },
     )
     if (!result.ok) return result
-    revalidatePath(`/venues/${venue.id}`)
+    revalidatePath(venuePath(venue.id), 'layout')
     return result.liveQueued ? { ok: true } : { ok: true, warning: 'live_not_queued' }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

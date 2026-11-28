@@ -1,7 +1,7 @@
 'use client'
 
 // The tabs of Tonight (#86): Actions and tables, Sent orders, Log, End of night, mirrored in the
-// URL as `?view=` beside `?tab=tonight`. From 1024 px a tab bar; below it the section switch is a
+// URL as `?view=` on `/venues/<id>/tonight`. From 1024 px a tab bar; below it the section switch is a
 // dropdown drawn in the open section's own heading row ("Tonight [Actions and tables ▾]", S2), so
 // a phone spends no row on a chooser of its own. A section drawn without that heading (a failed
 // read, no access, the loading skeleton) still gets the switch, on a row above it, so a phone is

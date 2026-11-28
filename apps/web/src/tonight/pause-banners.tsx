@@ -5,6 +5,7 @@
 // Restro's admin team only (nobody at the venue can lift it, D120, D122 §6); a staff pause has
 // "Resume ordering": a manager's PIN on the shared tablet, one tap for a manager on their own
 // session, no button for anyone else.
+import { venuePath } from '@restro/core'
 import { CirclePauseIcon, CreditCardIcon, OctagonAlertIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -148,7 +149,7 @@ function PayingBanner({ view }: { view: TonightView }) {
       </div>
       {paying.state !== 'paused' && paying.canReconnect ? (
         <Button asChild variant="outline" className={WRAPS}>
-          <Link href={`/venues/${view.venueId}?tab=settings&section=paying`}>
+          <Link href={venuePath(view.venueId, 'ordering-settings', { section: 'paying' })}>
             {t(paying.state === 'setup' ? 'pb_finish' : 'pb_reconnect')}
           </Link>
         </Button>

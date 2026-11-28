@@ -6,6 +6,7 @@
 // `night-slots-part2.tsx` hands the page, drawn inside its run provider so the answers on the rows
 // are the same as on Tonight (money-rows.tsx). Staff see section 3 without tips; sections 4–6 and
 // the totals are for managers and owners only.
+import { venuePath } from '@restro/core'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -127,7 +128,7 @@ export function NightPayFixRows({
           <span className="min-w-0 [overflow-wrap:anywhere]">{t('nt_fix_paused')}</span>
           {payments.paying !== 'paused' && frame.canConnect ? (
             <Button asChild variant="outline" className={WRAPS}>
-              <Link href={`/venues/${frame.venueId}?tab=settings&section=paying`}>
+              <Link href={venuePath(frame.venueId, 'ordering-settings', { section: 'paying' })}>
                 {t('pb_reconnect')}
               </Link>
             </Button>

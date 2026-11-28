@@ -26,6 +26,7 @@ import {
   newId,
   SECTION_LAYOUTS,
   SortKeySchema,
+  venuePath,
 } from '@restro/core'
 import {
   ApplyError,
@@ -187,7 +188,7 @@ async function perform(
       }
       throw error
     }
-    revalidatePath(`/venues/${venue.id}`)
+    revalidatePath(venuePath(venue.id), 'layout')
     return { ok: true }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

@@ -167,7 +167,7 @@ describe('Settings › Paying', () => {
   it('links the payment-table item to Tables & QR', () => {
     renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
     const link = screen.getByRole('link', { name: 'Go to Tables & QR' })
-    expect(link.getAttribute('href')).toBe(`/venues/${VENUE}?tab=tables`)
+    expect(link.getAttribute('href')).toBe(`/venues/${VENUE}/tables`)
   })
 
   it('lists the details as one missing check until they are saved, then not', () => {
@@ -450,7 +450,7 @@ describe('Settings › Paying', () => {
       expect(overrides.textContent).toContain('3 areas and tables have their own choice.')
       expect(
         within(overrides).getByRole('link', { name: 'Go to Tables & QR' }).getAttribute('href'),
-      ).toBe(`/venues/${VENUE}?tab=tables`)
+      ).toBe(`/venues/${VENUE}/tables`)
     })
 
     it('is text only without the right: no radios, no switch', () => {
