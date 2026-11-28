@@ -762,11 +762,16 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   function recent(): PayingView['recent'] {
     const kept = durable?.get(payRecentKey(deps.code))
     if (kept == null) return null
-    const [, amount, at] = kept.split(':')
+    const [, amount, at, billPaid] = kept.split(':')
     const amountMinor = Number(amount)
     const startedAt = Number(at)
     if (!Number.isSafeInteger(amountMinor) || !Number.isFinite(startedAt)) return null
-    return { amountMinor, agoSeconds: Math.max(0, Math.round((deps.now() - startedAt) / 1000)) }
+    const billPaidAt = Number(billPaid)
+    return {
+      amountMinor,
+      agoSeconds: Math.max(0, Math.round((deps.now() - startedAt) / 1000)),
+      ...(Number.isFinite(billPaidAt) && billPaidAt > 0 ? { billPaidAt } : {}),
+    }
   }
 
   function payingView(from: GuestTableState): PayingView {
@@ -801,7 +806,14 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     if (answer.amountMinor === null || answer.state !== 'captured') return
     if (recentNoted === answer.id) return
     recentNoted = answer.id
-    durable?.set(payRecentKey(deps.code), `${answer.id}:${answer.amountMinor}:${deps.now()}`)
+    // A whole-bill payment also keeps when it was confirmed, so the header keeps "settling" after
+    // the receipt is dismissed (#586).
+    const confirmed = answer.mode === 'bill' ? Date.parse(answer.paidAt ?? '') : Number.NaN
+    const billPaid = Number.isFinite(confirmed) ? confirmed : 0
+    durable?.set(
+      payRecentKey(deps.code),
+      `${answer.id}:${answer.amountMinor}:${deps.now()}:${billPaid}`,
+    )
   }
 
   /** The payment is the unconfirmed one the guest sent away, and it has not moved since. */
@@ -951,9 +963,30 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     scheduleShare(wait ?? SHARE_IDLE_MS)
   }
 
+  /**
+   * A final payment made in a sitting that is no longer the table's open one (#569): its receipt is
+   * somebody else's, so the phone lets it go. Nothing is said of an ended sitting without the
+   * server's own sitting to compare, and a payment still moving is never dropped.
+   */
+  function ofEndedSitting(answer: GuestPaymentAnswer): boolean {
+    const open = server?.sitting
+    return (
+      open != null &&
+      answer.sitting !== undefined &&
+      answer.sitting !== open &&
+      paymentIsFinal(paymentViewOf(answer, receiptEmail))
+    )
+  }
+
   function recompute(): void {
     const now = deps.now()
     releaseLost()
+    if (payment !== null && ofEndedSitting(payment)) {
+      payment = null
+      keepHandle(null)
+      cancelPayTimer?.()
+      cancelPayTimer = null
+    }
     state = {
       ...EMPTY_SERVICE_STATE,
       revision: server?.version ?? 0,

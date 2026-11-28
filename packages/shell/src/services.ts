@@ -629,7 +629,12 @@ export interface PayingView {
    * The last payment this phone made, for "Same amount as 4 minutes ago. Pay again?" (D127): its
    * amount and how long ago it was made, or null. Kept by the host in the tab, never stored.
    */
-  readonly recent: { readonly amountMinor: number; readonly agoSeconds: number } | null
+  readonly recent: {
+    readonly amountMinor: number
+    readonly agoSeconds: number
+    /** When a whole-bill payment was confirmed (ms by the phone's clock); absent for a pay-first one (#586). */
+    readonly billPaidAt?: number
+  } | null
 }
 
 /** One line of this phone's payment. */

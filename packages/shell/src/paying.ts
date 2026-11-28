@@ -72,6 +72,17 @@ function seenOf(line: TableBillLineView): PaySeenLine {
   return { lineId: line.id, quantity: line.quantity, amountMinor: line.amountMinor }
 }
 
+/**
+ * Whether the bill has lines and every one of them is in a payment that is not final (another
+ * phone's, or a group's): the guest has nothing to tick because the bill is being paid right now.
+ */
+export function onlyBeingPaid(bill: TableBillView): boolean {
+  return (
+    freeLines(bill).length === 0 &&
+    bill.parts.some((part) => part.beingPaid || part.lines.some((line) => line.beingPaid))
+  )
+}
+
 /** Ticks `lineId`, or clears it when it is ticked. A line being paid is never ticked. */
 export function togglePick(picks: Picks, bill: TableBillView, lineId: string): Picks {
   const next = new Map(picks)
@@ -262,6 +273,8 @@ export type PayBlock =
   | 'cards_paused'
   | 'not_up_to_date'
   | 'nothing_picked'
+  /** Every line is in another phone's payment that is not final: nothing is left to tick (#562). */
+  | 'being_paid'
   /**
    * What was ticked comes to nothing or less: the POS's discount is as big as the lines (#293,
    * DA-8). A card payment of zero or a negative amount does not exist, so the guest is told to ask
@@ -293,7 +306,7 @@ export function payBlock(
   if (orderingPaused) return 'ordering_paused'
   if (paying.state === 'paused') return 'cards_paused'
   if (!bill.complete) return 'not_up_to_date'
-  if (picks.size === 0) return 'nothing_picked'
+  if (picks.size === 0) return onlyBeingPaid(bill) ? 'being_paid' : 'nothing_picked'
   const totals = choosePay(picks, tip, tipsOffered)
   // A ticked set the POS's own discount brings to zero or below: there is nothing to charge a card.
   if (totals.itemsMinor <= 0) return 'nothing_owed'
@@ -346,6 +359,52 @@ export function paidReceiptText(payment: PaymentView, words: PayingStrings): str
   return payment.receiptEmailed === 'sent'
     ? words.paidReceiptEmailed(email)
     : words.paidReceiptRequested(email)
+}
+
+/** What the venue bar and the bill sheet say the table owes (#586). */
+export type BillTotal =
+  /** The host's number, as text for the guest's language. */
+  | { readonly kind: 'text'; readonly text: string }
+  /** This phone's payment was confirmed and no complete reading since says what is left. */
+  | { readonly kind: 'settling' }
+  /** Nothing is owed, or there is no bill. */
+  | { readonly kind: 'none' }
+
+/**
+ * The table's total as the header and the bill sheet both say it, so they agree by construction.
+ * It is the host's own number (its record of the orders, else what the POS says is left to pay),
+ * except right after this phone's payment was captured: the sitting ends only when a later
+ * complete reading comes back empty (rule 6), so until a complete reading newer than the payment
+ * is in, the old total would contradict the Paid screen. Then it is `settling`, never a total and
+ * never "the table is closed": only the reading knows that (D72). It writes nothing.
+ */
+export function billTotal(
+  state: Pick<ServiceState, 'bill' | 'tableBill' | 'payment' | 'paying'>,
+  locale: Locale,
+): BillTotal {
+  const table = state.tableBill ?? null
+  const payment = state.payment ?? null
+  // The confirmed whole-bill payment: this phone's screen, or, once the receipt is dismissed, the
+  // time the phone kept of it (`paying.recent`), so the header does not go back to the old total.
+  const paidAt =
+    payment !== null
+      ? payment.mode === 'bill' && payment.state === 'captured' && payment.paidAt !== null
+        ? Date.parse(payment.paidAt)
+        : Number.NaN
+      : (state.paying?.recent?.billPaidAt ?? Number.NaN)
+  const showsPayment = payment !== null && payment.mode === 'bill' && payment.state === 'captured'
+  if (table !== null && (showsPayment || (payment === null && !Number.isNaN(paidAt)))) {
+    const readAt = table.complete ? table.readAt : undefined
+    // Without a time to compare, no reading can be called newer: it keeps settling (the cautious way).
+    if (!(readAt !== undefined && readAt > paidAt)) return { kind: 'settling' }
+  }
+  if (state.bill !== null && state.bill.rounds.length > 0) {
+    return { kind: 'text', text: state.bill.total.text }
+  }
+  if (table !== null && table.owedMinor > 0) {
+    return { kind: 'text', text: payMoney(table.owedMinor, table.currency, locale) }
+  }
+  return { kind: 'none' }
 }
 
 /** Whether the bill screen offers Pay: a bill, paying on or paused, and no payment of this phone's. */

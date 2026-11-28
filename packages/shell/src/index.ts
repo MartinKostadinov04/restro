@@ -244,6 +244,8 @@ export {
   planPayFirst,
 } from './pay-first'
 export {
+  type BillTotal,
+  billTotal,
   choosePay,
   endText,
   freeLines,

@@ -154,6 +154,12 @@ export const GuestTableStateSchema = z.strictObject({
   /** Milliseconds to the next poll. */
   next: z.int().positive(),
   table: z.strictObject({ label: z.string().max(64) }),
+  /**
+   * The table's open sitting (our own `st_` id), or null while it is closed or the location check
+   * is `needed`. A phone holding a payment of another sitting lets it go (#569). Absent from an
+   * older server.
+   */
+  sitting: idSchema('st').nullable().optional(),
   /** `notesAndOptions`: notes and options reach the POS's ticket (#78). */
   ordering: z.strictObject({
     state: z.enum(['on', 'paused', 'closed']),
@@ -519,6 +525,8 @@ export const GuestPaymentAnswerSchema = z.strictObject({
   mode: z.enum(['bill', 'pay_first']),
   /** The short number the guest shows the waiter (five letters), the same for the same payment. */
   number: z.string().regex(/^[A-Z0-9]{5}$/),
+  /** The sitting the payment was made in (our own `st_` id): see `GuestTableState.sitting` (#569). */
+  sitting: idSchema('st').optional(),
   state: z.enum(GUEST_PAYMENT_STATES),
   /** Why the payment ended or is ending (`bill_changed`, `cancelled`, `expired`...), or null. */
   reason: z.string().max(64).nullable(),

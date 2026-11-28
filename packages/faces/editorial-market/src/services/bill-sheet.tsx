@@ -13,6 +13,7 @@
 // ticket.
 
 import {
+  billTotal,
   type GroupTableView,
   lineNameText,
   type PayingStrings,
@@ -162,8 +163,12 @@ export function BillSheet() {
   // Where one payment covers the linked group (#542), Pay opens with every member's lines ticked,
   // so it reads the group's total.
   const payOwed = payableBill(state)?.owedMinor ?? 0
-  const owed =
-    table !== null && payOwed > 0
+  // After this phone's confirmed payment the old amounts would contradict the Paid screen until a
+  // newer reading is in: no owed line and no Pay then, the same word as the header (#586).
+  const settling = billTotal(state, locale).kind === 'settling'
+  const owed = settling
+    ? null
+    : table !== null && payOwed > 0
       ? money(payOwed)
       : bill !== null && bill.total.minor > 0
         ? bill.total.text
@@ -242,10 +247,16 @@ export function BillSheet() {
       {group !== undefined || tableLines.length === 0 ? null : (
         <>
           <TableLines parts={table?.parts ?? []} money={money} />
-          <p className="ro-sum" data-slot="bill.owed">
-            <span>{w.leftToPay}</span>
-            <b>{money(table?.owedMinor ?? 0)}</b>
-          </p>
+          {settling ? (
+            <p className="ro-notice" data-slot="bill.settling" role="status">
+              {w.settlingNote}
+            </p>
+          ) : (
+            <p className="ro-sum" data-slot="bill.owed">
+              <span>{w.leftToPay}</span>
+              <b>{money(table?.owedMinor ?? 0)}</b>
+            </p>
+          )}
         </>
       )}
       {rounds.length === 0 || bill === null ? null : (

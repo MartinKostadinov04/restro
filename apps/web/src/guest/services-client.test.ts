@@ -1464,6 +1464,36 @@ describe('paying (#110, #114, D127)', () => {
     expect(mem.store.has(payHandleKey(CODE))).toBe(false)
   })
 
+  it('lets go of a paid receipt from a sitting that is not the table’s open one (#569)', async () => {
+    const SITTING_A = newId('st')
+    const SITTING_B = newId('st')
+    const paid = payment({ state: 'captured', form: null, sitting: SITTING_A })
+    const open = (sitting: string) => (url: string, init: RequestInit) =>
+      url.endsWith('/payment')
+        ? json(200, paid)
+        : url.endsWith('/actions')
+          ? server()(url, init)
+          : json(200, { ...payingTable(1), sitting })
+
+    // The same sitting: the receipt stays.
+    const same = local(HANDLE)
+    const h = harness(open(SITTING_A), { durable: same })
+    h.client.start()
+    await h.tick()
+    await h.tick()
+    expect(h.client.getState().payment).toMatchObject({ state: 'captured' })
+    expect(same.store.has(payHandleKey(CODE))).toBe(true)
+
+    // The sitting ended and another began: the previous one's receipt is gone, handle and all.
+    const mem = local(HANDLE)
+    const next = harness(open(SITTING_B), { durable: mem })
+    next.client.start()
+    await next.tick()
+    await next.tick()
+    expect(next.client.getState().payment).toBeNull()
+    expect(mem.store.has(payHandleKey(CODE))).toBe(false)
+  })
+
   it('sends pay.returned once after a redirect brought the guest back, then forgets the marker', async () => {
     const mem = memory({ [PAY_RETURNED_KEY]: '1' })
     const h = harness(server(), { memory: mem, durable: local(HANDLE) })

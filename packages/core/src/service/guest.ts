@@ -173,6 +173,8 @@ export interface GuestTableState {
   /** Milliseconds to the next poll. */
   readonly next: number
   readonly table: { readonly label: string }
+  /** The open sitting's id while the phone is let see it, else null (#569). */
+  readonly sitting?: string | null
   /**
    * `notesAndOptions`: notes and options reach the POS's ticket (#78); else the template draws no
    * note field, and items that must have options are ordered from the waiter.
@@ -650,6 +652,7 @@ export function projectGuestState(
     version: read.version,
     next: cadence(view, inFlight),
     table: { label: read.table.label },
+    sitting: sees ? (read.sitting?.id ?? null) : null,
     groupKey: read.group?.key ?? 0,
     ordering: {
       state: read.sitting === null ? 'closed' : read.pauses.length > 0 ? 'paused' : 'on',
@@ -1920,6 +1923,8 @@ export interface GuestPaymentView {
   readonly mode: 'bill' | 'pay_first'
   /** The short number the guest shows the waiter on the Paid screen (`paymentNumberOf`). */
   readonly number: string
+  /** The sitting it was made in (#569): a phone drops a payment of an ended sitting. */
+  readonly sitting?: string
   readonly state: string
   readonly reason: string | null
   readonly currency: string
@@ -2094,6 +2099,7 @@ export async function guestPayment(
     id: payment.id,
     mode: payment.kind === 'pay_first' ? 'pay_first' : 'bill',
     number: paymentNumberOf(payment.id),
+    sitting: payment.sittingId,
     state: payment.state,
     reason: payment.reason,
     currency: payment.currency,

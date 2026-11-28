@@ -381,6 +381,11 @@ export interface PayingStrings {
   readonly notUpToDate: string
   readonly cardsPaused: string
   readonly nothingPicked: string
+  /** Pay is greyed because every free line is in another phone's payment right now (#562). */
+  readonly billBeingPaid: string
+  /** The venue bar's total and the bill's line after a confirmed payment, until a new reading (#586). */
+  readonly settling: string
+  readonly settlingNote: string
   /**
    * The greyed Pay's reason when the ticked lines come to nothing or less, the POS's own discount
    * being as big as them (#293, DA-8): a card payment of zero does not exist, so the waiter does it.
@@ -893,6 +898,9 @@ const EN: Strings = {
       notUpToDate: 'We can’t read the bill right now. We keep trying.',
       cardsPaused: 'Card payments are paused right now. Ask your waiter.',
       nothingPicked: 'Choose at least one line.',
+      billBeingPaid: 'Your table’s bill is being paid right now. Try again in a moment.',
+      settling: 'Updating',
+      settlingNote: 'Your payment went through. The bill is updating.',
       nothingOwed: 'There is nothing to pay on these lines. Ask your waiter.',
       payFirstBelowMinimum: 'Your bill is under the minimum for card payment',
       payCash: 'Pay cash',
@@ -1386,6 +1394,9 @@ const BG: Strings = {
       notUpToDate: 'В момента не можем да прочетем сметката. Опитваме отново.',
       cardsPaused: 'Плащането с карта е спряно в момента. Попитайте сервитьора.',
       nothingPicked: 'Изберете поне един ред.',
+      billBeingPaid: 'Сметката на масата се плаща в момента. Опитайте пак след малко.',
+      settling: 'Обновява се',
+      settlingNote: 'Плащането мина. Сметката се обновява.',
       nothingOwed: 'По тези редове няма нищо за плащане. Попитайте сервитьора.',
       payFirstBelowMinimum: 'Сметката ви е под минимума за плащане с карта',
       payCash: 'Плати в брой',
