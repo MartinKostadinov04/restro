@@ -26,7 +26,7 @@ import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { venuePhoneKey } from './guests'
-import { answerMoney, type MoneyAnswer, moneyQuestion } from './money'
+import { answerMoney, type MoneyAnswer, moneyQuestion, readMoney } from './money'
 import {
   heldStretch,
   isSpotConflict,
@@ -835,9 +835,11 @@ export async function cancelReservation(
   if (reservation.kind === 'block' && options.block !== true) return refuse('kind_not_allowed')
   const move = moveStatus(reservation.status as ReservationStatus, 'cancelled')
   if (!move.ok) return refuse(move.code)
-  // Money on it is asked about, in this same command (#584, story 22).
-  const money = options.moneyStays === true ? undefined : command.money
-  const unanswered = options.moneyStays === true ? null : moneyQuestion(reservation, money)
+  // Money on it is asked about, in this same command (#584, story 22): money taken or recorded,
+  // and a held prepayment Confirm made due, whose capture lands whatever the booking becomes.
+  const answer = options.moneyStays === true ? undefined : command.money
+  const money = await readMoney(stx.tx, reservation)
+  const unanswered = options.moneyStays === true ? null : moneyQuestion(reservation, money, answer)
   if (unanswered !== null) return unanswered
   const freed = await releaseHeldSpots(stx, reservation.id)
   await stx.tx
@@ -852,7 +854,7 @@ export async function cancelReservation(
     })
     .where(eq(reservations.id, reservation.id))
   stx.touchNight(reservation.serviceDate)
-  const answered = await answerMoney(stx, reservation, money, 'cancel')
+  const answered = await answerMoney(stx, reservation, money, answer, 'cancel')
   await stx.log({
     kind: 'reservation.status',
     reservationId: reservation.id,
@@ -897,7 +899,8 @@ export async function deleteReservation(
     const me = await staffMemberOf(stx)
     if (me === null || reservation.madeBy !== me) return refuse('permission_denied')
   }
-  const unanswered = moneyQuestion(reservation, command.money)
+  const money = await readMoney(stx.tx, reservation)
+  const unanswered = moneyQuestion(reservation, money, command.money)
   if (unanswered !== null) return unanswered
   const freed = await releaseHeldSpots(stx, reservation.id)
   await stx.tx
@@ -911,7 +914,7 @@ export async function deleteReservation(
     })
     .where(eq(reservations.id, reservation.id))
   stx.touchNight(reservation.serviceDate)
-  const answered = await answerMoney(stx, reservation, command.money, 'delete')
+  const answered = await answerMoney(stx, reservation, money, command.money, 'delete')
   await stx.log({
     kind: 'reservation.changed',
     reservationId: reservation.id,

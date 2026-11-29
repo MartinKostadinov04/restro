@@ -152,6 +152,8 @@ export const MONEY_SENTENCES: Readonly<Record<string, string>> = {
   to_give_back: 'lg_rv_money_to_give_back',
   given_back: 'lg_rv_money_given_back',
   refunded: 'lg_rv_money_refunded',
+  refunded_all: 'lg_rv_money_refunded_all',
+  refund_undone: 'lg_rv_money_refund_undone',
   none: 'lg_rv_money_none',
 }
 

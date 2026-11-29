@@ -338,6 +338,8 @@ describe('the sheet, on a booking with money (#584)', () => {
     currency: 'EUR',
     method: 'cash',
     returned: 'none',
+    refundedMinor: 0,
+    taking: false,
   } as const satisfies NonNullable<RvDetailView['money']>
 
   type OnCancel = ComponentProps<typeof ReservationSheet>['onCancel']
@@ -407,7 +409,13 @@ describe('the sheet, on a booking with money (#584)', () => {
     expect(await screen.findByText('Choose what happens to the money.')).toBeTruthy()
     await user.click(screen.getByTestId('rv-money-answer-to_give_back'))
     await user.click(screen.getByTestId('rv-cancel-dialog-do'))
-    expect(onCancel).toHaveBeenCalledWith('rv_one', 'Ivanova', expect.any(Function), 'to_give_back')
+    expect(onCancel).toHaveBeenCalledWith(
+      'rv_one',
+      'Ivanova',
+      expect.any(Function),
+      'to_give_back',
+      expect.any(Function),
+    )
   })
 
   it('does not ask once the money is answered for', async () => {
@@ -418,6 +426,51 @@ describe('the sheet, on a booking with money (#584)', () => {
     await screen.findByTestId('rv-cancel-dialog')
     expect(screen.queryByTestId('rv-money-question')).toBeNull()
     await user.click(screen.getByTestId('rv-cancel-dialog-do'))
-    expect(onCancel).toHaveBeenCalledWith('rv_one', 'Ivanova', expect.any(Function), undefined)
+    expect(onCancel).toHaveBeenCalledWith(
+      'rv_one',
+      'Ivanova',
+      expect.any(Function),
+      undefined,
+      expect.any(Function),
+    )
+  })
+
+  it('shows a part refund on the line, and asks about what is still held', async () => {
+    const online = { ...PAID, amountMinor: 5000, method: 'online', refundedMinor: 2000 } as const
+    await openPaid(online)
+    expect(screen.getByTestId('rv-money-line').textContent).toMatch(
+      /50\.00.*Online.*20\.00 of .*50\.00 given back/,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('rv-cancel'))
+    expect((await screen.findByTestId('rv-money-question')).textContent).toMatch(/30\.00/)
+  })
+
+  it('asks about a prepayment being taken, and shows it with no Record button', async () => {
+    await openPaid({ ...PAID, method: 'online', taking: true })
+    expect(screen.getByTestId('rv-money-line').textContent).toMatch(/30.*Online.*Being taken/)
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('rv-cancel'))
+    expect(await screen.findByTestId('rv-money-question')).toBeTruthy()
+  })
+
+  it('reads the sheet again when a cancel is refused for money that came on meanwhile', async () => {
+    // The sheet was read before Confirm made the prepayment due: no question at first.
+    const onCancel = vi.fn<OnCancel>((_id, _party, _done, _money, onAsked) => onAsked?.())
+    await openPaid(null, { onCancel })
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('rv-cancel'))
+    await screen.findByTestId('rv-cancel-dialog')
+    expect(screen.queryByTestId('rv-money-question')).toBeNull()
+    // The read after the refusal finds the money: the question shows, unanswered.
+    vi.mocked(reservationDetailAction).mockResolvedValue({
+      ok: true,
+      frame: { ...frame, can: { ...frame.can, payRule: true } },
+      detail: { ...detail([]), money: { ...PAID, method: 'online', taking: true } },
+    })
+    await user.click(screen.getByTestId('rv-cancel-dialog-do'))
+    expect(await screen.findByTestId('rv-money-question')).toBeTruthy()
+    expect(screen.getByText('Choose what happens to the money.')).toBeTruthy()
+    expect(screen.getByTestId('rv-cancel-dialog')).toBeTruthy()
   })
 })

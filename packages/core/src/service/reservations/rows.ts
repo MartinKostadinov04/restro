@@ -156,8 +156,18 @@ export const RESERVATION_REFUSALS = [
   'money_online',
   /** Nobody recorded money on this booking, so there is nothing to say was given back (#584). */
   'money_missing',
-  /** The booking's online prepayment is still asked or held: what it comes to is not known (#584). */
+  /** The guest's card holds the online prepayment: what it comes to is not known yet (#584). */
   'prepayment_open',
+  /**
+   * The booking's prepayment is pending (asked, or its hold lapsed): cash for it is recorded only
+   * through "Paid in cash" (#583), never "Record money…" (#584).
+   */
+  'prepayment_pending',
+  /**
+   * The provider gave this online money back whole: the record reads given back, and no hand says
+   * otherwise (#584).
+   */
+  'money_refunded',
 ] as const
 
 /** One reservation refusal code. */

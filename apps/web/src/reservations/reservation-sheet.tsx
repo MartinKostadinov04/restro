@@ -378,7 +378,14 @@ export function ReservationSheet({
   /** Puts back one party the night's end closed (#332); the sheet reads it again when it worked. */
   onPutBack: (reservationId: string, party: PartyName, done: () => void) => void
   /** Calls the booking off; the sheet reads it again when it worked. */
-  onCancel: (reservationId: string, party: PartyName, done: () => void, money?: MoneyAnswer) => void
+  onCancel: (
+    reservationId: string,
+    party: PartyName,
+    done: () => void,
+    money?: MoneyAnswer,
+    /** Refused `money_unanswered`: money came on meanwhile, and the sheet must ask (#584). */
+    onAsked?: () => void,
+  ) => void
   /** Confirms an online request with the spots chosen (#578); the sheet reads it again. */
   onConfirm: (
     reservationId: string,
@@ -390,7 +397,13 @@ export function ReservationSheet({
   /** Declines an online request (#578); the sheet reads it again. */
   onDecline: (reservationId: string, party: PartyName, done: () => void) => void
   /** Takes the booking out of the book; the sheet closes when it worked. */
-  onDelete: (reservationId: string, party: PartyName, done: () => void, money?: MoneyAnswer) => void
+  onDelete: (
+    reservationId: string,
+    party: PartyName,
+    done: () => void,
+    money?: MoneyAnswer,
+    onAsked?: () => void,
+  ) => void
   /** The guests are here (#329); absent where this night or this role cannot seat them. */
   onArrive: ((detail: RvDetailView) => void) | null
   /** Asks the count of a party already sitting. */
@@ -768,6 +781,12 @@ export function ReservationSheet({
     }
     write(asksMoney && moneyAnswer !== null ? moneyAnswer : undefined)
   }
+  /** Refused for money that came on after the read: read again, and the question shows, unanswered. */
+  const moneyAsked = () => {
+    setMoneyAnswer(null)
+    setMoneyUnanswered(true)
+    load()
+  }
   const question =
     asksMoney && detail ? (
       <MoneyQuestion
@@ -835,6 +854,7 @@ export function ReservationSheet({
               load()
             },
             answer,
+            moneyAsked,
           ),
         )}
       >
@@ -858,6 +878,7 @@ export function ReservationSheet({
               onClose()
             },
             answer,
+            moneyAsked,
           ),
         )}
       >

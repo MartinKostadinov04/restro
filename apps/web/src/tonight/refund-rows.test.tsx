@@ -2,7 +2,9 @@
 // The storno, dispute and refund-failed rows of "Needs you" (#222; decision log 5.3, 5.4, 5.11,
 // screen 1 Q7): what each says with the strings of the ticket, who gets a button (a manager's own
 // session one tap, the shared tablet a manager's PIN, a staff member none), "Storno done" with its
-// Undo that sends the same PIN back, and a dispute's evidence opening on the payment's sheet.
+// Undo that sends the same PIN back, and a dispute's evidence opening on the payment's sheet. Also
+// the money of a cancelled or deleted booking nobody answered for (#584): "Record money…", answer
+// only.
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +22,7 @@ const refundFailedSeenAction = vi.hoisted(() => vi.fn())
 const refundFailedUnseenAction = vi.hoisted(() => vi.fn())
 const paymentDetailAction = vi.hoisted(() => vi.fn())
 const paymentEvidenceAction = vi.hoisted(() => vi.fn())
+const recordReservationMoneyAction = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -39,6 +42,7 @@ vi.mock('@/server/tonight/actions', () => ({
   doneAlertAction: vi.fn(),
 }))
 vi.mock('@/server/tonight/payment-actions', () => ({ paymentDetailAction, paymentEvidenceAction }))
+vi.mock('@/server/reservations/actions', () => ({ recordReservationMoneyAction }))
 
 const base = (over: Partial<ActionRowView>): ActionRowView => ({
   venueId: 'vn_0123456789ABCDEFGHIJKL',
@@ -148,6 +152,7 @@ beforeEach(() => {
   refundFailedSeenAction.mockReset()
   refundFailedUnseenAction.mockReset()
   paymentDetailAction.mockReset()
+  recordReservationMoneyAction.mockReset()
 })
 
 describe('the storno row', () => {
@@ -400,5 +405,78 @@ describe('the refund that did not go through', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
     expect(toast.mock.calls[0]?.[1]).not.toHaveProperty('action')
+  })
+})
+
+const owed: ActionRow = {
+  id: 'money_answer:rv_1',
+  kind: 'money_answer',
+  tableId: '',
+  table: '',
+  numbered: false,
+  at: '2026-10-29T21:40:00.000Z',
+  moneyAnswer: {
+    reservationId: 'rv_1',
+    party: 'Ivanova',
+    amountMinor: 3000,
+    currency: 'EUR',
+    method: 'cash',
+    deleted: false,
+    serviceDate: '2026-10-28',
+  },
+}
+
+describe('the money of a cancelled booking nobody answered for (#584)', () => {
+  it('names the booking, the amount still held and the night', () => {
+    draw(owed, manager)
+    expect(screen.getByText('Money on a cancelled booking: answer it')).toBeTruthy()
+    expect(
+      screen.getByText(/30\.00.* on Ivanova’s reservation, night of 28 October\./),
+    ).toBeTruthy()
+  })
+
+  it('says when the booking was deleted', () => {
+    draw(
+      { ...owed, moneyAnswer: { ...(owed.moneyAnswer as object), deleted: true } as never },
+      manager,
+    )
+    expect(screen.getByText('Money on a deleted booking: answer it')).toBeTruthy()
+  })
+
+  it('opens "Record money…" with the answer only, and records it', async () => {
+    recordReservationMoneyAction.mockResolvedValue({ ok: true, details: { changed: true } })
+    draw(owed, manager)
+    await userEvent.click(screen.getByTestId('money-answer-open'))
+    expect(screen.getByTestId('rv-money-dialog')).toBeTruthy()
+    expect(screen.queryByTestId('rv-money-amount')).toBeNull()
+    await userEvent.click(screen.getByTestId('rv-money-returned-given_back'))
+    await userEvent.click(screen.getByTestId('rv-money-dialog-do'))
+    await waitFor(() =>
+      expect(recordReservationMoneyAction).toHaveBeenCalledWith({
+        venueId: manager.venueId,
+        reservationId: 'rv_1',
+        returned: 'given_back',
+      }),
+    )
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    expect(toast.mock.calls[0]?.[0]).toBe('Money recorded')
+  })
+
+  it('asks a manager’s PIN on the tablet and sends it with the answer', async () => {
+    recordReservationMoneyAction.mockResolvedValue({ ok: true, details: { changed: true } })
+    draw(owed, tablet)
+    await userEvent.click(screen.getByTestId('money-answer-open'))
+    await userEvent.click(screen.getByTestId('rv-money-returned-kept'))
+    await userEvent.click(screen.getByTestId('rv-money-dialog-do'))
+    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    await userEvent.keyboard('4321')
+    await waitFor(() =>
+      expect(recordReservationMoneyAction).toHaveBeenCalledWith({
+        venueId: tablet.venueId,
+        reservationId: 'rv_1',
+        returned: 'kept',
+        pin: '4321',
+      }),
+    )
   })
 })

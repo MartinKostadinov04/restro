@@ -37,7 +37,7 @@ import { readPayFirstSettings } from '../../pay-first-settings'
 import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
-import { moneyOfRow, type ReservationMoneyRead } from './money'
+import { type ReservationMoneyRead, readMoney } from './money'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
 import { prepaymentNotTaken } from './prepayment'
@@ -761,7 +761,7 @@ export async function readReservationDetail(
         mine: row.madeBy !== null && row.madeBy === me,
         payRule: { rule: storedPayRule(row.payRule), beaten },
         prepayment,
-        money: moneyOfRow(row),
+        money: await readMoney(tx, row),
         endedByNightEnd: endedByNightEnd(
           entries
             .filter((entry) => entry.kind === 'reservation.status')

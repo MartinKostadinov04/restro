@@ -107,9 +107,19 @@ describe('the guest email job (#576)', () => {
     const released: GuestEmailJob = { ...job, kind: 'prepayment_released' }
     const news: GuestEmailNews = { ...NEWS, deleted: true, prepayState: 'released' }
     expect(guestEmailDecision(released, news)).toMatchObject({ send: true, to: ADDRESS })
-    // Only that kind: a deleted booking's cancel news is not sent, nor a release that is not true.
+    // Only the money's news: a deleted booking's cancel news is not sent, nor a release not true.
     expect(guestEmailDecision(job, news)).toEqual({ send: false, reason: 'news_changed' })
     expect(guestEmailDecision(released, { ...news, prepayState: 'held' })).toEqual({
+      send: false,
+      reason: 'news_changed',
+    })
+  })
+
+  it('still says the prepayment was taken when its capture lands after a delete (#584)', () => {
+    const taken: GuestEmailJob = { ...job, kind: 'prepayment_taken' }
+    const news: GuestEmailNews = { ...NEWS, deleted: true, prepayState: 'taken' }
+    expect(guestEmailDecision(taken, news)).toMatchObject({ send: true, to: ADDRESS })
+    expect(guestEmailDecision(taken, { ...news, prepayState: 'released' })).toEqual({
       send: false,
       reason: 'news_changed',
     })

@@ -30,7 +30,7 @@ import {
   writeHeldSpots,
 } from './book'
 import { guestEmailOwed } from './guest-email'
-import { moneyQuestion } from './money'
+import { moneyQuestion, readMoney } from './money'
 import { lockReservation, nextQueueKey, type Reservation, refuse, spotsOfReservation } from './rows'
 import {
   endedByNightEnd,
@@ -91,7 +91,7 @@ export async function setReservationStatus(
   // Money on it is asked about at a cancel (#584), which this door has no answer for: the Cancel
   // button's own command asks it.
   if (to === 'cancelled') {
-    const unanswered = moneyQuestion(reservation, undefined)
+    const unanswered = moneyQuestion(reservation, await readMoney(stx.tx, reservation), undefined)
     if (unanswered !== null) return unanswered
   }
   // Calling a booking off is the Cancel button's act whichever door it comes through: whoever works

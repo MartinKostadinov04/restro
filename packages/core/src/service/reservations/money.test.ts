@@ -16,6 +16,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
+import { readTonight } from '../read'
 import { readReservationDetail } from './read'
 
 // Friday nights: open 22:00, closes 05:30 (Sofia, service day 07:00), as the night's end test.
@@ -191,6 +192,8 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       currency: 'EUR',
       method: 'bank_transfer',
       returned: 'none',
+      refundedMinor: 0,
+      taking: false,
     })
     expect(read.detail.history.some((line) => line.kind === 'reservation.money')).toBe(true)
   })
@@ -296,5 +299,81 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       returned: 'given_back',
     } as ServiceCommand)
     expect(await money(swept)).toMatchObject({ status: 'no_show', prepay_return: 'given_back' })
+  })
+
+  /** What Tonight's "Needs you" lists as money to answer for, as `userId` reads it. */
+  const toAnswer = async (userId: string = ownerId) => {
+    const result = await readTonight(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: staff(userId).actor,
+      now: NOW,
+    })
+    if (!result.ok) throw new Error(result.code)
+    return result.tonight.moneyToAnswer
+  }
+
+  it('lists a cancelled booking’s money nobody answered for on Tonight, until someone answers', async () => {
+    // Cancelled with nothing on it, and the money recorded afterwards: nobody was asked.
+    const id = await book()
+    await accept({ type: 'reservation.cancel', reservationId: id })
+    await accept({
+      type: 'reservation.record_money',
+      reservationId: id,
+      amountMinor: 3000,
+      method: 'cash',
+    } as ServiceCommand)
+    expect((await toAnswer())?.find((one) => one.reservationId === id)).toMatchObject({
+      serviceDate: NIGHT,
+      amountMinor: 3000,
+      currency: 'EUR',
+      method: 'cash',
+      deleted: false,
+    })
+    // Whoever may not record a booking's money is not asked to.
+    expect(await toAnswer(hostessId)).toBeNull()
+    // A booking still on, or one answered for, is not listed.
+    const open = await paid()
+    expect((await toAnswer())?.some((one) => one.reservationId === open)).toBe(false)
+
+    await accept({
+      type: 'reservation.record_money',
+      reservationId: id,
+      returned: 'kept',
+    } as ServiceCommand)
+    expect((await toAnswer())?.some((one) => one.reservationId === id)).toBe(false)
+  })
+
+  it('changes only the answer on a deleted booking, from Tonight', async () => {
+    // A deleted booking with money nobody answered for, as a capture landing after the delete
+    // leaves it (the worker's test makes it so for real).
+    const id = await paid()
+    await world.owner.query(`update restro.reservations set deleted_at = now() where id = $1`, [id])
+    expect((await toAnswer())?.find((one) => one.reservationId === id)).toMatchObject({
+      amountMinor: 3000,
+      deleted: true,
+    })
+    // The amount and how it came stay as they were.
+    expect(
+      await run({
+        type: 'reservation.record_money',
+        reservationId: id,
+        amountMinor: 5000,
+        method: 'card',
+      } as ServiceCommand),
+    ).toMatchObject({ status: 'refused', code: 'reservation_missing' })
+    await accept({
+      type: 'reservation.record_money',
+      reservationId: id,
+      returned: 'given_back',
+    } as ServiceCommand)
+    expect(await money(id)).toMatchObject({
+      deleted: true,
+      prepay_minor: '3000',
+      prepay_method: 'cash',
+      prepay_return: 'given_back',
+    })
+    expect((await lines(id, 'reservation.money')).at(-1)).toMatchObject({ to_state: 'given_back' })
+    expect((await toAnswer())?.some((one) => one.reservationId === id)).toBe(false)
   })
 })

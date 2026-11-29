@@ -15,21 +15,29 @@
 // - **Cancel and delete ask** (`moneyQuestion`, `answerMoney`): a booking with money on it and no
 //   answer yet is refused `money_unanswered` until the caller says whether the money is kept by the
 //   club, to be given back, or given back. The answer is written by the same command, in its own Log
-//   entry and in the cancel's or delete's. A guest calling off from his own link is not asked: the
-//   money stays as it stands, and staff answer it later with "Record money…".
+//   entry and in the cancel's or delete's. Money counts from the moment Confirm made a held
+//   prepayment due to be taken (`taking`), before its capture lands: the capture is taken whatever
+//   the booking becomes, so a cancel in between is asked too. A guest calling off from his own link
+//   is not asked: the money stays as it stands, and staff answer it later with "Record money…".
+// - **Unanswered money surfaces** (`moneyToAnswer`): a cancelled or deleted booking with money and no
+//   answer is a row of Tonight's "Needs you", read from the booking itself (no table of its own): a
+//   guest's own cancel, and a capture that landed after a cancel, end there.
+// - **What the provider gave back stands:** online money whose refunds reach what was taken reads
+//   given back, and no hand changes that (`money_refunded`); a part refund shows on the line.
 // - **A no-show and the night's end never touch it** (story 23): neither writes a `prepay_` column.
 //
 // The record is never deleted (CLAUDE.md's never-list): an answer replaces the one before, and the
 // Log keeps every one.
 
-import { reservations } from '@restro/db'
-import { eq, sql } from 'drizzle-orm'
+import { guests, payments, type ReadTx, reservations } from '@restro/db'
+import { and, asc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
 import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
+import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
 import { lockReservation, type Reservation, refuse } from './rows'
 
 /** How money recorded by hand came: the closed list less `online`, which only the provider marks. */
@@ -65,30 +73,103 @@ export type RecordMoneyCommand = z.output<typeof RecordMoneySchema>
 /** The record's fields as a reservation row holds them. */
 type MoneyFields = Pick<
   Reservation,
-  'id' | 'guestId' | 'prepayMinor' | 'prepayCurrency' | 'prepayMethod' | 'prepayReturn'
+  | 'id'
+  | 'guestId'
+  | 'prepayMinor'
+  | 'prepayCurrency'
+  | 'prepayMethod'
+  | 'prepayReturn'
+  | 'prepayState'
+  | 'prepayPaymentId'
 >
 
-/**
- * True where the reservation has money on it whose fate nobody has said yet: a cancel or a delete
- * then asks. An amount with no method is a prepayment only asked or held, not money the club has.
- */
-export function moneyOwedAnswer(reservation: Pick<MoneyFields, 'prepayMethod' | 'prepayReturn'>) {
-  return reservation.prepayMethod !== null && reservation.prepayReturn === 'none'
+/** The sheet's Money line (#584), and what a cancel or a delete asks about. */
+export interface ReservationMoneyRead {
+  /** What was taken or paid, minor units (rule 8). */
+  readonly amountMinor: number
+  readonly currency: string
+  readonly method: 'cash' | 'card' | 'bank_transfer' | 'online'
+  readonly returned: 'none' | MoneyAnswer
+  /** What the provider gave back of online money so far (a part refund shows); 0 otherwise. */
+  readonly refundedMinor: number
+  /**
+   * Confirm made the held prepayment due to be taken and its capture has not landed yet: it is the
+   * club's money already (D136: once due, it is taken whatever the booking becomes).
+   */
+  readonly taking: boolean
 }
 
 /**
- * The refusal a cancel or a delete gives when the booking has money and the caller sent no answer
- * (`money_unanswered`, naming the amount so the dialog can ask about it), or null to go on.
+ * The money on a reservation, or null where there is none: money recorded by hand or taken online,
+ * and a held prepayment Confirm made due to be taken. A prepayment only asked, held and not due, or
+ * whose capture the provider refused, is no money the club has. Plain reads: the caller holds the
+ * reservation's lock where it writes after, and the payment row is only read.
+ */
+export async function readMoney(
+  tx: Pick<ReadTx, 'select'>,
+  row: Omit<MoneyFields, 'guestId'>,
+): Promise<ReservationMoneyRead | null> {
+  if (row.prepayMinor === null || row.prepayCurrency === null) return null
+  const payment =
+    row.prepayPaymentId === null
+      ? undefined
+      : (
+          await tx
+            .select({
+              state: payments.state,
+              reason: payments.reason,
+              refundedMinor: payments.refundedMinor,
+            })
+            .from(payments)
+            .where(and(eq(payments.id, row.prepayPaymentId), eq(payments.kind, 'prepayment')))
+        )[0]
+  const base = {
+    amountMinor: row.prepayMinor,
+    currency: row.prepayCurrency,
+    returned: row.prepayReturn as ReservationMoneyRead['returned'],
+  }
+  if (row.prepayMethod !== null) {
+    return {
+      ...base,
+      method: row.prepayMethod as ReservationMoneyRead['method'],
+      refundedMinor: row.prepayMethod === 'online' ? (payment?.refundedMinor ?? 0) : 0,
+      taking: false,
+    }
+  }
+  if (
+    row.prepayState !== 'held' ||
+    row.prepayPaymentId === null ||
+    payment === undefined ||
+    prepaymentNotTaken(payment) ||
+    !(await prepaymentCaptureDue(tx, row.id, row.prepayPaymentId))
+  ) {
+    return null
+  }
+  return { ...base, method: 'online', refundedMinor: 0, taking: true }
+}
+
+/** What of the money is still with the club: the amount less what the provider gave back. */
+export function moneyHeldMinor(
+  money: Pick<ReservationMoneyRead, 'amountMinor' | 'refundedMinor'>,
+): number {
+  return Math.max(0, money.amountMinor - money.refundedMinor)
+}
+
+/**
+ * The refusal a cancel or a delete gives when the booking has money nobody answered for and the
+ * caller sent no answer (`money_unanswered`, naming the amount still held so the dialog can ask
+ * about it), or null to go on. `money` is the booking's, from {@link readMoney}.
  */
 export function moneyQuestion(
-  reservation: MoneyFields,
+  reservation: Pick<MoneyFields, 'id'>,
+  money: ReservationMoneyRead | null,
   answer: MoneyAnswer | undefined,
 ): ServiceResult | null {
-  if (answer !== undefined || !moneyOwedAnswer(reservation)) return null
+  if (answer !== undefined || money === null || money.returned !== 'none') return null
   return refused(null, 'money_unanswered', {
     reservationId: reservation.id,
-    amountMinor: reservation.prepayMinor,
-    currency: reservation.prepayCurrency,
+    amountMinor: moneyHeldMinor(money),
+    currency: money.currency,
   })
 }
 
@@ -118,10 +199,11 @@ async function logMoney(
 export async function answerMoney(
   stx: ServiceTx,
   reservation: MoneyFields,
+  money: ReservationMoneyRead | null,
   answer: MoneyAnswer | undefined,
   at: 'cancel' | 'delete',
 ): Promise<MoneyAnswer | null> {
-  if (answer === undefined || reservation.prepayMethod === null) return null
+  if (answer === undefined || money === null) return null
   if (reservation.prepayReturn === answer) return answer
   // counts-unaffected: only the money record's own columns move, which no night counts (D144).
   await stx.tx
@@ -135,7 +217,7 @@ export async function answerMoney(
     {
       amountMinor: reservation.prepayMinor,
       currency: reservation.prepayCurrency,
-      method: reservation.prepayMethod,
+      method: money.method,
       fromReturned: reservation.prepayReturn,
     },
     at,
@@ -143,12 +225,46 @@ export async function answerMoney(
   return answer
 }
 
+/** The payment reason a hold that ran out at its deadline is let go with (`prepayment.check`). */
+const HOLD_LAPSED_REASON = 'expired'
+
+/**
+ * Where an online prepayment still open stands, as #583's prepayment life reads it: `pending`
+ * (asked, no card held yet), `lapsed` (the hold ran out at its deadline, let go `expired` or the
+ * deadline past before the check ran), `held` (the card holds it), or null for anything else.
+ */
+async function prepaymentPendingNow(
+  stx: ServiceTx,
+  reservation: { readonly prepayState: string; readonly prepayPaymentId: string | null },
+): Promise<'pending' | 'lapsed' | 'held' | null> {
+  if (reservation.prepayState === 'asked') return 'pending'
+  if (reservation.prepayState !== 'held' && reservation.prepayState !== 'released') return null
+  const [payment] =
+    reservation.prepayPaymentId === null
+      ? []
+      : await stx.tx
+          .select({ reason: payments.reason, captureBefore: payments.captureBefore })
+          .from(payments)
+          .where(and(eq(payments.id, reservation.prepayPaymentId), eq(payments.kind, 'prepayment')))
+  if (reservation.prepayState === 'released') {
+    return payment?.reason === HOLD_LAPSED_REASON ? 'lapsed' : null
+  }
+  const before = payment?.captureBefore ?? null
+  if (before === null) return 'held'
+  const now = await stx.dbNow()
+  return now.getTime() >= before.getTime() ? 'lapsed' : 'held'
+}
+
 /**
  * "Record money…" (`reservation.record_money`): fills the record in by hand, or says what became of
  * the money. An amount comes with how it came. Refused `kind_not_allowed` on a block,
- * `prepayment_open` while an online prepayment is asked or held (its amount is the provider's to
- * settle), `money_online` for an amount or method typed over money that came online, and
- * `money_missing` for an answer about money nobody recorded.
+ * `prepayment_pending` while the prepayment is pending (asked, or its hold lapsed: cash is then
+ * recorded only through "Paid in cash", #583), `prepayment_open` while the guest's card holds it
+ * (its amount is the provider's to settle), `money_online` for an amount or method typed over money
+ * that came online, `money_missing` for an answer about money nobody recorded, and `money_refunded`
+ * for an answer other than given back on online money the provider gave back whole. On a booking
+ * taken out of the book only the answer may change (a sum to be given back is still given back
+ * later): an amount typed there is refused `reservation_missing`.
  *
  * The night is not opened: the money outlives its night (a sum given back a week later is written
  * then), and no column a night counts moves.
@@ -158,14 +274,27 @@ export async function recordMoney(
   command: RecordMoneyCommand,
 ): Promise<ServiceResult> {
   const reservation = await lockReservation(stx, command.reservationId)
-  if (reservation === null || reservation.deletedAt !== null) return refuse('reservation_missing')
-  if (reservation.kind === 'block') return refuse('kind_not_allowed')
-  if (reservation.prepayState === 'asked' || reservation.prepayState === 'held') {
-    return refuse('prepayment_open')
-  }
   const typed = command.amountMinor !== undefined && command.method !== undefined
+  if (reservation === null) return refuse('reservation_missing')
+  if (reservation.deletedAt !== null && typed) return refuse('reservation_missing')
+  if (reservation.kind === 'block') return refuse('kind_not_allowed')
+  const pending = await prepaymentPendingNow(stx, reservation)
+  if (pending === 'pending' || pending === 'lapsed') return refuse('prepayment_pending')
+  if (pending === 'held') return refuse('prepayment_open')
   if (typed && reservation.prepayMethod === 'online') return refuse('money_online')
   if (!typed && reservation.prepayMethod === null) return refuse('money_missing')
+  // What the provider gave back whole is its to state (story 25): no hand reads it otherwise.
+  if (reservation.prepayMethod === 'online') {
+    const money = await readMoney(stx.tx, reservation)
+    if (
+      money !== null &&
+      money.refundedMinor > 0 &&
+      moneyHeldMinor(money) === 0 &&
+      (command.returned ?? reservation.prepayReturn) !== 'given_back'
+    ) {
+      return refuse('money_refunded')
+    }
+  }
 
   const amountMinor = typed ? (command.amountMinor ?? null) : reservation.prepayMinor
   const currency = typed ? stx.venue.currency : reservation.prepayCurrency
@@ -236,17 +365,26 @@ export async function recordPrepaymentRefund(
   if (reservation === null) return
   const whole = refundedMinor > 0 && refundedMinor >= payment.capturedMinor
   const ours = reservation.prepayPaymentId === payment.id && reservation.prepayMethod === 'online'
-  if (whole && ours && reservation.prepayReturn !== 'given_back') {
+  const marks = whole && ours && reservation.prepayReturn !== 'given_back'
+  if (marks) {
     // counts-unaffected: only the money record's own columns move, which no night counts (D144).
     await stx.tx
       .update(reservations)
       .set({ prepayReturn: 'given_back', ...stx.provenance, updatedAt: sql`now()` })
       .where(eq(reservations.id, reservation.id))
   }
+  // The Log says what happened: the record marked given back, part of it given back, or a refund
+  // the provider took back (the total went down), never "part of it given back" for a failed one.
   await logMoney(
     stx,
     reservation,
-    whole ? 'given_back' : 'refunded',
+    marks
+      ? 'given_back'
+      : refundedMinor < beforeMinor
+        ? 'refund_undone'
+        : whole
+          ? 'refunded_all'
+          : 'refunded',
     {
       paymentId: payment.id,
       amountMinor: payment.capturedMinor,
@@ -259,25 +397,84 @@ export async function recordPrepaymentRefund(
   )
 }
 
-/** The sheet's Money line (#584), from the reservation's money record. */
-export interface ReservationMoneyRead {
+/** A cancelled or deleted booking with money nobody answered for: a row of "Needs you" (#584). */
+export interface MoneyToAnswer {
+  readonly reservationId: string
+  /** The party as the night lists it: its label, else the guest's name; null for none. */
+  readonly partyLabel: string | null
+  readonly serviceDate: string
+  /** Still with the club: what was taken or paid, less what the provider gave back. */
   readonly amountMinor: number
   readonly currency: string
-  readonly method: 'cash' | 'card' | 'bank_transfer' | 'online'
-  readonly returned: 'none' | MoneyAnswer
+  readonly method: ReservationMoneyRead['method']
+  /** Taken out of the book rather than cancelled. */
+  readonly deleted: boolean
+  /** When the booking was last written (its cancel, its delete, or a capture after): the row's age. */
+  readonly at: Date
 }
 
-/** The money record of a row, or null where no money is on it (a prepayment only asked or held). */
-export function moneyOfRow(
-  row: Pick<MoneyFields, 'prepayMinor' | 'prepayCurrency' | 'prepayMethod' | 'prepayReturn'>,
-): ReservationMoneyRead | null {
-  if (row.prepayMethod === null || row.prepayMinor === null || row.prepayCurrency === null) {
-    return null
-  }
-  return {
-    amountMinor: row.prepayMinor,
-    currency: row.prepayCurrency,
-    method: row.prepayMethod as ReservationMoneyRead['method'],
-    returned: row.prepayReturn as ReservationMoneyRead['returned'],
-  }
+/** The most rows one read returns: a venue's unanswered money is far below it. */
+const MAX_TO_ANSWER = 500
+
+/**
+ * The cancelled or deleted bookings of a venue with money on them and no answer yet, oldest first,
+ * whatever their night: the money outlives it until a person says what became of it. Read from the
+ * bookings themselves, no table of its own; checks no right (the caller decides who reads it).
+ */
+export async function moneyToAnswer(
+  tx: Pick<ReadTx, 'select'>,
+  venueId: string,
+): Promise<readonly MoneyToAnswer[]> {
+  const rows = await tx
+    .select({
+      reservationId: reservations.id,
+      partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
+      serviceDate: reservations.serviceDate,
+      amountMinor: reservations.prepayMinor,
+      currency: reservations.prepayCurrency,
+      method: reservations.prepayMethod,
+      refundedMinor: payments.refundedMinor,
+      deletedAt: reservations.deletedAt,
+      at: reservations.updatedAt,
+    })
+    .from(reservations)
+    .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .leftJoin(
+      payments,
+      and(
+        eq(payments.id, reservations.prepayPaymentId),
+        eq(payments.kind, 'prepayment'),
+        eq(reservations.prepayMethod, 'online'),
+      ),
+    )
+    .where(
+      and(
+        eq(reservations.venueId, venueId),
+        ne(reservations.kind, 'block'),
+        isNotNull(reservations.prepayMethod),
+        eq(reservations.prepayReturn, 'none'),
+        or(isNotNull(reservations.deletedAt), eq(reservations.status, 'cancelled')),
+      ),
+    )
+    .orderBy(asc(reservations.updatedAt), asc(reservations.id))
+    .limit(MAX_TO_ANSWER)
+  return rows.flatMap((row) =>
+    row.amountMinor === null || row.currency === null || row.method === null
+      ? []
+      : [
+          {
+            reservationId: row.reservationId,
+            partyLabel: row.partyLabel,
+            serviceDate: row.serviceDate,
+            amountMinor: moneyHeldMinor({
+              amountMinor: row.amountMinor,
+              refundedMinor: row.refundedMinor ?? 0,
+            }),
+            currency: row.currency,
+            method: row.method as ReservationMoneyRead['method'],
+            deleted: row.deletedAt !== null,
+            at: row.at,
+          },
+        ],
+  )
 }

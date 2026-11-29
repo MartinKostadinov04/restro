@@ -8,8 +8,11 @@
 //
 // Cancel and Delete ask "what happens to the money?" inside their own dialog when the booking has
 // money nobody answered for (`MoneyQuestion`, a radio group in the ConfirmDialog: never a disabled
-// control instead). A role without `reservations.pay_rule` reads the line and one line saying who
-// may; on a shared device the button is there and the PIN sheet names the person (D141).
+// control instead), naming what is still held. A prepayment Confirm made due counts before its
+// capture lands ("being taken"), and a part refund shows on the line. A role without
+// `reservations.pay_rule` reads the line and one line saying who may; on a shared device the button
+// is there and the PIN sheet names the person (D141). Tonight's "Needs you" opens the same dialog,
+// answer only, for a cancelled or deleted booking whose money nobody answered for.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useState } from 'react'
@@ -112,11 +115,30 @@ export function useRecordMoney({
   )
 }
 
-/** The line itself: "€30.00 · Cash · Given back", and a sentence while it is to be given back. */
+/** What of the money is still with the club: the amount less what the provider gave back. */
+function heldMinor(money: Pick<MoneyRead, 'amountMinor' | 'refundedMinor'>): number {
+  return Math.max(0, money.amountMinor - money.refundedMinor)
+}
+
+/**
+ * The line itself: "€30.00 · Cash · Given back", "€50.00 · Online · €20.00 of €50.00 given back"
+ * for a part refund, "Being taken" before a due capture lands, and a sentence while it is to be
+ * given back.
+ */
 function MoneyLine({ money }: { money: MoneyRead }) {
   const t = useTranslations('reservations')
   const format = useMoney()
   const parts = [format(money.amountMinor, money.currency), t(METHOD_WORDS[money.method])]
+  if (money.taking) parts.push(t('mn_taking'))
+  const part = money.refundedMinor > 0 && heldMinor(money) > 0
+  if (part) {
+    parts.push(
+      t('mn_part', {
+        given: format(money.refundedMinor, money.currency),
+        amount: format(money.amountMinor, money.currency),
+      }),
+    )
+  }
   if (money.returned === 'kept') parts.push(t('mn_kept'))
   if (money.returned === 'given_back') parts.push(t('mn_given_back'))
   return (
@@ -194,7 +216,8 @@ export function MoneyQuestion({
 }) {
   const t = useTranslations('reservations')
   const format = useMoney()
-  const question = t('mn_q', { amount: format(money.amountMinor, money.currency) })
+  // The amount still held: what the provider already gave back is not asked about again.
+  const question = t('mn_q', { amount: format(heldMinor(money), money.currency) })
   return (
     <div className="grid gap-2 text-sm" data-testid="rv-money-question">
       <p className="font-medium [overflow-wrap:anywhere]" id={`rv-money-q-${reservationId}`}>
@@ -227,22 +250,31 @@ export function MoneyQuestion({
   )
 }
 
-/** "Record money…": the amount and how it came (by hand only), and what became of it. */
-function RecordMoneyDialog({
-  detail,
+/**
+ * "Record money…": the amount and how it came (by hand only), and what became of it. `answerOnly`
+ * asks only what became of it: money that came online, and a booking taken out of the book (only
+ * its answer may still change, from Tonight's "Needs you").
+ */
+export function RecordMoneyDialog({
+  reservationId: id,
+  party,
+  money,
+  answerOnly = false,
   busy,
   onRecord,
   onClose,
 }: {
-  detail: RvDetailView
+  reservationId: string
+  party: PartyName
+  money: MoneyRead | null
+  answerOnly?: boolean
   busy: boolean
   onRecord: (change: MoneyRecordChange) => void
   onClose: () => void
 }) {
   const t = useTranslations('reservations')
-  const money = detail.money
   const online = money?.method === 'online'
-  const id = detail.row.id
+  const onlyAnswer = (online || answerOnly) && money !== null
   const [text, setText] = useState(money === null ? '' : minorToDecimal(money.amountMinor))
   const [method, setMethod] = useState<(typeof METHODS_BY_HAND)[number] | null>(
     money === null || money.method === 'online' ? null : money.method,
@@ -250,11 +282,10 @@ function RecordMoneyDialog({
   const [returned, setReturned] = useState<MoneyRead['returned']>(money?.returned ?? 'none')
   const [amountProblem, setAmountProblem] = useState<string | null>(null)
   const [methodProblem, setMethodProblem] = useState<string | null>(null)
-  const party: PartyName = detail.row.name ?? t('no_name')
 
   function record() {
     let typed: MoneyRecordChange['typed']
-    if (!online) {
+    if (!onlyAnswer) {
       let minor: number | null = null
       try {
         minor = decimalToMinor(text.trim().replace(',', '.'))
@@ -283,11 +314,11 @@ function RecordMoneyDialog({
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">{t('mn_record')}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {online ? t('mn_online_d') : t('mn_dialog_d')}
+            {online ? t('mn_online_d') : onlyAnswer ? t('mn_answer_d') : t('mn_dialog_d')}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 text-sm">
-          {online ? null : (
+          {onlyAnswer ? null : (
             <>
               <div className="grid gap-1">
                 <label htmlFor={`rv-money-amount-${id}`} className="text-muted-foreground">
@@ -448,7 +479,9 @@ export function MoneySection({
       ) : null}
       {open && onRecord !== undefined ? (
         <RecordMoneyDialog
-          detail={detail}
+          reservationId={detail.row.id}
+          party={detail.row.name ?? t('no_name')}
+          money={money}
           busy={busy}
           onRecord={onRecord}
           onClose={() => setOpen(false)}

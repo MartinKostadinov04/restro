@@ -48,6 +48,18 @@ export type PartyName = string
 /** What became of a reservation's money: kept by the club, to be given back, or given back. */
 export type MoneyAnswer = Exclude<NonNullable<RvDetailView['money']>['returned'], 'none'>
 
+/**
+ * A cancel's or a delete's refusal `money_unanswered` (#584): money came onto the booking after the
+ * sheet was read (Confirm made its prepayment due, or its capture landed), so the sheet reads again
+ * and its dialog asks. The toast keeps the general wording.
+ */
+function moneyAsked(onAsked: (() => void) | undefined): RvRunSpec['refusal'] {
+  return (error) => {
+    if (error === 'money_unanswered') onAsked?.()
+    return null
+  }
+}
+
 /** What setting a party's pay rule needs of the sheet (#334). */
 export interface PayRuleChange {
   readonly reservationId: string
@@ -95,7 +107,13 @@ export function useBookingActions({
   )
 
   const cancel = useCallback(
-    (reservationId: string, party: PartyName, onDone: () => void, money?: MoneyAnswer) =>
+    (
+      reservationId: string,
+      party: PartyName,
+      onDone: () => void,
+      money?: MoneyAnswer,
+      onAsked?: () => void,
+    ) =>
       run({
         id: `rv-cancel:${reservationId}`,
         done: t('bk_cancelled'),
@@ -107,6 +125,7 @@ export function useBookingActions({
             ...(money === undefined ? {} : { money }),
             ...(pin === undefined ? {} : { pin }),
           }),
+        refusal: moneyAsked(onAsked),
         after: onChanged,
         onDone,
       }),
@@ -175,7 +194,13 @@ export function useBookingActions({
   )
 
   const remove = useCallback(
-    (reservationId: string, party: PartyName, onDone: () => void, money?: MoneyAnswer) =>
+    (
+      reservationId: string,
+      party: PartyName,
+      onDone: () => void,
+      money?: MoneyAnswer,
+      onAsked?: () => void,
+    ) =>
       run({
         id: `rv-delete:${reservationId}`,
         done: t('bk_deleted'),
@@ -187,6 +212,7 @@ export function useBookingActions({
             ...(money === undefined ? {} : { money }),
             ...(pin === undefined ? {} : { pin }),
           }),
+        refusal: moneyAsked(onAsked),
         // A manager can bring it back at once from the toast; anyone else finds it in the bin.
         ...(frame.can.manage || frame.device
           ? {

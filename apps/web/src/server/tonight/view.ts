@@ -10,8 +10,9 @@ import { holdsStaffRightsOnly, type Tonight } from '@restro/core/service'
  * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
- * receipt to bring (#200), the storno of a refund and an open card dispute (#222), and the bills
- * the night's end found still open (#332).
+ * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills
+ * the night's end found still open (#332), and the money of a cancelled or deleted booking nobody
+ * answered for (#584).
  */
 export const ROW_RANK = {
   pay: 0,
@@ -26,6 +27,7 @@ export const ROW_RANK = {
   dispute: 5,
   refund_failed: 5,
   night_end: 5,
+  money_answer: 5,
   stopped: 6,
 } as const
 
@@ -118,6 +120,22 @@ export interface ActionRow {
   readonly callKinds?: readonly CallWaiterKind[]
   /** The bills still open when the night ended, and when (`HH:mm`, #332): staff close them at the POS. */
   readonly nightEnd?: { readonly openBills: number; readonly at: string }
+  /**
+   * A cancelled or deleted booking with money nobody answered for (#584): the row opens "Record
+   * money…", answer only. It has no table: it names the booking.
+   */
+  readonly moneyAnswer?: {
+    readonly reservationId: string
+    /** The party as the night lists it; null where it has no name. */
+    readonly party: string | null
+    /** What is still with the club, minor units. */
+    readonly amountMinor: number
+    readonly currency: string
+    readonly method: 'cash' | 'card' | 'bank_transfer' | 'online'
+    readonly deleted: boolean
+    /** The booking's service day, `YYYY-MM-DD`. */
+    readonly serviceDate: string
+  }
   /** A table paused by the cap: the refused sent order's total and the cap, minor units (S10). */
   readonly cap?: { readonly totalMinor: number; readonly capMinor: number }
 }
@@ -730,6 +748,27 @@ export function buildTonightView(input: {
         amountMinor: dispute.amountMinor,
         serviceDate: dispute.serviceDate,
         due: holdOf(dispute.dueAt, timezone),
+      },
+    })
+  }
+  // Money on a cancelled or deleted booking nobody answered for (#584): one row each, read from the
+  // booking itself, present only for those who may record a booking's money.
+  for (const one of tonight.moneyToAnswer ?? []) {
+    rows.push({
+      id: `money_answer:${one.reservationId}`,
+      kind: 'money_answer',
+      tableId: '',
+      table: '',
+      numbered: false,
+      at: one.at.toISOString(),
+      moneyAnswer: {
+        reservationId: one.reservationId,
+        party: one.partyLabel,
+        amountMinor: one.amountMinor,
+        currency: one.currency,
+        method: one.method,
+        deleted: one.deleted,
+        serviceDate: one.serviceDate,
       },
     })
   }
