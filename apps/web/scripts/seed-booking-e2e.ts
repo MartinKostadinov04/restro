@@ -40,8 +40,8 @@
 // be booked (two from today) and the closed one.
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { addDaysToDay, guestBookingPath, serviceDate, type TenantId, WEEKDAYS } from '@restro/core'
-import { authMember, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authMember, integrations, venues, withTenant } from '@restro/db'
+import { and, eq, isNull } from 'drizzle-orm'
 import pg from 'pg'
 
 import { guestLinkOf } from '../../worker/src/guest-email/link'
@@ -49,6 +49,8 @@ import { writeBookingFile } from '../../worker/src/publish/booking'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
+import { runWorkerCommand } from '../src/server/seed/service'
+import { runSettingsCommand } from '../src/server/settings/command'
 import { drawBookingPlan } from './e2e/booking-plan'
 import { seedBookingSettings } from './e2e/booking-settings'
 import { DEMO_BAR_VENUE } from './lib/demo-bar'
@@ -210,6 +212,118 @@ async function booked(night: string, name: string): Promise<void> {
 const PREPAY_WORDING = 'The prepayment is part of your bill on the night.'
 const REFUND_WORDING = 'If the club declines, nothing is taken.'
 
+/** The prepayment's amount, and a smallest amount below it (the screen reads the provider's). */
+const PREPAY_MINOR = 2000
+const PROVIDER_MINIMUM_MINOR = 50
+
+/**
+ * The venue's connected test account and its prepayment settings, written as the app writes them:
+ * the owner's commands and the worker's two readings of the account (as the demo seed does).
+ */
+async function connectAndAskPrepayment(
+  venueId: string,
+  providerKind: string,
+  accountRef: string,
+): Promise<void> {
+  const pool = getPool()
+  const [instance] = await withTenant(pool, TENANT_ID, (tx) =>
+    tx
+      .select({ id: integrations.id })
+      .from(integrations)
+      .where(and(eq(integrations.kind, 'sim'), isNull(integrations.removedAt))),
+  )
+  if (instance === undefined) throw new Error('Demo Bar has no simulated till: run `seed` first')
+  // The owner who sets it up, and whose Confirm the spec's worker harness sends.
+  const context = await createAuth({ scripts: true }).$context
+  const email = 'booking-prepay-owner@example.test'
+  const userId =
+    (await context.internalAdapter.findUserByEmail(email))?.user.id ??
+    (
+      await context.internalAdapter.createUser(
+        { email, name: 'Booking Owner', emailVerified: true },
+        { method: 'admin' },
+      )
+    ).id
+  await ownerMembership(userId)
+
+  const scope = {
+    pool,
+    tenantId: TENANT_ID,
+    venueId,
+    userId,
+    sessionId: 'seed-booking-prepay',
+    signedInAt: new Date(),
+    operator: false,
+  }
+  const by = { integrationId: instance.id }
+  const accepted = (step: string, result: { ok: boolean; error?: string }): void => {
+    if (!result.ok) throw new Error(`${step} was refused: ${result.error}`)
+  }
+  const connected = await runSettingsCommand(
+    scope,
+    { type: 'payment_account.connect', providerKind },
+    { own: true },
+  )
+  // A second run against the same database finds the account already connected.
+  if (!connected.ok && connected.error !== 'already_connected') accepted('connecting', connected)
+  accepted(
+    'the account',
+    await runWorkerCommand(
+      scope,
+      { type: 'payment_account.started', accountRef, guestHost: null },
+      by,
+    ),
+  )
+  accepted(
+    'the account’s reading',
+    await runWorkerCommand(
+      scope,
+      {
+        type: 'payment_account.observed',
+        accountRef,
+        canTakePayments: true,
+        missing: [],
+        afterReturn: true,
+        guestHost: null,
+        displayName: 'Booking Club',
+      },
+      by,
+    ),
+  )
+  accepted(
+    'the prepayment',
+    await runSettingsCommand(
+      scope,
+      {
+        type: 'reservation_online_prepayment.set',
+        prepayment: true,
+        prepaymentMinor: PREPAY_MINOR,
+        prepaymentWording: { language: 'en', text: PREPAY_WORDING },
+        refundWording: { language: 'en', text: REFUND_WORDING },
+        providerMinimumMinor: PROVIDER_MINIMUM_MINOR,
+      },
+      { own: true },
+    ),
+  )
+}
+
+/** That account as an owner of Booking Club. */
+async function ownerMembership(userId: string): Promise<void> {
+  const db = getAuthDb()
+  const [membership] = await db
+    .select({ id: authMember.id })
+    .from(authMember)
+    .where(and(eq(authMember.organizationId, TENANT_ID), eq(authMember.userId, userId)))
+    .limit(1)
+  if (membership === undefined) {
+    await db
+      .insert(authMember)
+      .values({ id: authModelId('member'), organizationId: TENANT_ID, userId, role: 'owner' })
+  } else {
+    await db.update(authMember).set({ role: 'owner' }).where(eq(authMember.id, membership.id))
+  }
+}
+
 /** Booking Club asks for a prepayment through that provider's test account (#582). */
 async function prepay(providerKind: string, accountRef: string): Promise<void> {
   if (!/^[0-9A-Za-z_-]{3,64}$/.test(accountRef)) {
@@ -220,47 +334,7 @@ async function prepay(providerKind: string, accountRef: string): Promise<void> {
     tx.select().from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)),
   )
   if (venue === undefined) throw new Error('Demo Bar went missing: run `seed` first')
-  const owner = new pg.Pool({ connectionString: process.env.DATABASE_URL_OWNER, max: 1 })
-  try {
-    await owner.query(
-      `insert into restro.payment_accounts
-         (tenant_id, venue_id, provider_kind, account_ref, state, checks, connected_at, source, actor, job_id)
-       values ($1, $2, $3, $4, 'connected', '{"cardPayments":true}'::jsonb, now(), 'restro', 'system', 'e2e-booking-prepay')
-       on conflict (tenant_id, venue_id) do update
-         set provider_kind = excluded.provider_kind, account_ref = excluded.account_ref,
-             state = 'connected', paying_paused_at = null, updated_at = now()`,
-      [TENANT_ID, venue.id, providerKind, accountRef],
-    )
-    await owner.query(
-      `update restro.reservation_settings
-          set online = online || $3::jsonb, updated_at = now()
-        where tenant_id = $1 and venue_id = $2`,
-      [
-        TENANT_ID,
-        venue.id,
-        JSON.stringify({
-          prepayment: true,
-          prepaymentMinor: 2000,
-          prepaymentWording: { en: PREPAY_WORDING },
-          refundWording: { en: REFUND_WORDING },
-        }),
-      ],
-    )
-    // An owner for the hostess's Confirm, which the provider's harness sends.
-    const userId = 'e2e-booking-prepay-owner'
-    await owner.query(
-      `insert into restro.auth_user (id, name, email) values ($1, 'Booking Owner', $2)
-       on conflict (id) do nothing`,
-      [userId, `${userId}@example.test`],
-    )
-    await owner.query(
-      `insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, 'owner')
-       on conflict (id) do nothing`,
-      [`mb-${userId}`, TENANT_ID, userId],
-    )
-  } finally {
-    await owner.end()
-  }
+  await connectAndAskPrepayment(venue.id, providerKind, accountRef)
   const store = await createPublishStore(publishStoreConfig(process.env))
   const written = await writeBookingFile(
     { pool, store, now: () => new Date(), prepaymentsAllowed: true },
@@ -304,19 +378,7 @@ async function makeOwner(email: string): Promise<void> {
     })
     userId = user.id
   }
-  const db = getAuthDb()
-  const [membership] = await db
-    .select({ id: authMember.id })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, TENANT_ID), eq(authMember.userId, userId)))
-    .limit(1)
-  if (membership === undefined) {
-    await db
-      .insert(authMember)
-      .values({ id: authModelId('member'), organizationId: TENANT_ID, userId, role: 'owner' })
-  } else {
-    await db.update(authMember).set({ role: 'owner' }).where(eq(authMember.id, membership.id))
-  }
+  await ownerMembership(userId)
   console.log(JSON.stringify({ level: 'info', event: 'seed_booking_e2e_owner' }))
 }
 

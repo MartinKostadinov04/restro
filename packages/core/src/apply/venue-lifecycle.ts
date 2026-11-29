@@ -24,7 +24,7 @@
 // delete wait for the save. Like the other writers of a venue's own settings, none of the three
 // writes an `events` row: that changelog is about nodes and their values.
 
-import { type DbPool, payments, venues, venueTables } from '@restro/db'
+import { type DbPool, venues, venueTables } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 
@@ -139,6 +139,15 @@ export interface ArchivedVenue {
   readonly tableTokens: readonly string[]
 }
 
+/** What a deletion asks of the service side, which apply reads no table of. */
+export interface ArchiveChecks {
+  /**
+   * True while a booking's prepayment at the venue is still open (#582): core/service's
+   * `hasOpenPrepayment`, which the deleting action hands in. Run under the venue's row lock.
+   */
+  readonly openPrepayments?: (tx: WriteTx, venueId: string) => Promise<boolean>
+}
+
 /**
  * Deletes a venue by archiving it (see the header): sets `archived_at`, releases the till link and
  * reports the table tokens, all in one transaction, so a failure rolls all of it back. Archiving an
@@ -150,6 +159,7 @@ export async function archiveVenue(
   pool: DbPool,
   tenantId: string,
   venueId: string,
+  checks: ArchiveChecks = {},
 ): Promise<ArchivedVenue> {
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -166,19 +176,7 @@ export async function archiveVenue(
         tableTokens: [],
       }
     }
-    // The venue's row is locked, so no request asks for a new one meanwhile.
-    const [open] = await tx
-      .select({ id: payments.id })
-      .from(payments)
-      .where(
-        and(
-          eq(payments.venueId, venueId),
-          eq(payments.kind, 'prepayment'),
-          isNull(payments.settledAt),
-        ),
-      )
-      .limit(1)
-    if (open !== undefined) {
+    if (await checks.openPrepayments?.(tx, venueId)) {
       throw new ProvisionError('prepayments_open', `the venue ${venueId} has open prepayments`)
     }
     const tableTokens = await tableTokensOf(tx, venueId)

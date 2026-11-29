@@ -21,6 +21,7 @@ import {
   applyService,
   cancelGuestBooking,
   guestLinkToken,
+  hasOpenPrepayment,
   requestBooking,
   type ServiceCommand,
   type ServiceContext,
@@ -575,7 +576,9 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
   // Last: without the refusal it deletes the venue every other case uses.
   it('refuses to delete a venue while a prepayment is held', async () => {
     await heldBooking()
-    await expect(archiveVenue(pool, tenantId, venueId)).rejects.toMatchObject({
+    await expect(
+      archiveVenue(pool, tenantId, venueId, { openPrepayments: hasOpenPrepayment }),
+    ).rejects.toMatchObject({
       code: 'prepayments_open',
     })
   })

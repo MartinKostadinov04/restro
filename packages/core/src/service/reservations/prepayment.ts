@@ -35,7 +35,7 @@ import {
   reservationSettings,
   reservations,
 } from '@restro/db'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId } from '../../ids'
 import type { GuestEmailKind } from '../../jobs'
@@ -98,6 +98,30 @@ export function prepaymentNotTaken(payment: {
 }): boolean {
   if (payment.state === 'capture_failed') return true
   return payment.state === 'cancelling' && (payment.reason ?? '').startsWith(NOT_TAKEN)
+}
+
+/**
+ * True while a booking's prepayment at this venue is still open, held or unsettled: the venue may
+ * not be deleted then, as every service write is refused for a deleted venue, so a hold on a
+ * guest's card could be neither taken nor let go. `archiveVenue` is handed this read and runs it
+ * under the venue's row lock, so no request asks for a new one meanwhile.
+ */
+export async function hasOpenPrepayment(
+  tx: Pick<ReadTx, 'select'>,
+  venueId: string,
+): Promise<boolean> {
+  const [open] = await tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.venueId, venueId),
+        eq(payments.kind, 'prepayment'),
+        isNull(payments.settledAt),
+      ),
+    )
+    .limit(1)
+  return open !== undefined
 }
 
 /** True where a command recorded that this prepayment is to be taken (`markCaptureDue`). */
@@ -226,6 +250,7 @@ export async function askPrepayment(
     providerKind: account.providerKind,
     ...stx.provenance,
   })
+  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({
@@ -501,6 +526,7 @@ export async function setPrepaymentAmount(
   if (reservation.prepayMinor === command.amountMinor) {
     return accepted(null, { details: { ...details, changed: false } })
   }
+  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({ prepayMinor: command.amountMinor, ...stx.provenance, updatedAt: sql`now()` })
@@ -606,6 +632,7 @@ async function markReservation(
   if (reservation.prepayPaymentId !== payment.id || reservation.prepayState === prepayState) {
     return false
   }
+  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({ prepayState, ...stx.provenance, updatedAt: sql`now()` })
@@ -673,6 +700,7 @@ async function recordCaptured(
   }
   await settle(stx, payment, 'captured', { capturedMinor: captured, reason: null })
   await markReservation(stx, reservation, payment, 'taken')
+  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({ prepayMinor: captured, ...stx.provenance, updatedAt: sql`now()` })

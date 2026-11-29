@@ -153,10 +153,11 @@ export async function saveOnlineGuestsAction(input: unknown): Promise<SettingsRe
 export async function saveOnlinePrepaymentAction(input: unknown): Promise<SettingsResult> {
   const parsed = OnlinePrepayment.safeParse(input)
   if (!parsed.success) return INVALID
-  if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
   const { venueId: venue, ...change } = parsed.data
   if (Object.keys(change).length === 0) return INVALID
   return inSettingsScope(venue, async (scope) => {
+    // After the venue is checked: who may not reach it learns nothing of the platform's gate.
+    if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
     const row = await getVenue(scope.tenantId, scope.venueId)
     if (!row) return { ok: false, error: 'venue_missing' }
     const terms = await prepaymentTermsOf(scope.tenantId, row)

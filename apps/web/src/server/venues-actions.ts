@@ -35,6 +35,7 @@ import {
   restoreVenue,
   unpublishVenue,
 } from '@restro/core/apply'
+import { hasOpenPrepayment } from '@restro/core/service'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
@@ -367,7 +368,9 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
     if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
     if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
 
-    const archived = await archiveVenue(pool, organization.id, venueId)
+    const archived = await archiveVenue(pool, organization.id, venueId, {
+      openPrepayments: hasOpenPrepayment,
+    })
 
     let filesQueued = true
     try {

@@ -613,6 +613,7 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
+  hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
   type PrepaymentStep,

@@ -307,6 +307,38 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       expect(queue.jobs[1]?.data.retired).toEqual([])
     })
 
+    it('refuses a venue whose booking still holds a prepayment, and deletes nothing (#582)', async () => {
+      const { venue } = await makeVenue(tenant, 'Holds Money')
+      const booking = `rv_${randomUUID().replaceAll('-', '')}`
+      await owner.query(
+        `insert into restro.reservations
+           (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+            source, actor, job_id)
+         values ($1, $2, $3, '2030-01-05', '2030-01-05T20:00:00Z', 'booking', 'requested', 4,
+                 'Maria', 'restro', 'system', 'test-seed')`,
+        [booking, tenant, venue.id],
+      )
+      await owner.query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+            amount_minor, tip_minor, currency, provider_kind, source, actor, job_id)
+         values ($1, $2, $3, $4, '2030-01-05', 'prepayment', 'held', $5, 3000, 0, 'EUR', 'sim',
+                 'guest', 'guest', 'test-seed')`,
+        [`py_${randomUUID().replaceAll('-', '')}`, tenant, venue.id, booking, 'a'.repeat(64)],
+      )
+      try {
+        expect(await deleteVenueAction({ venueId: venue.id, confirmName: 'Holds Money' })).toEqual({
+          ok: false,
+          error: 'prepayments_open',
+        })
+        expect((await rowOf(venue.id))?.archived_at).toBeNull()
+        expect(queue.jobs).toEqual([])
+      } finally {
+        await owner.query('delete from restro.payments where venue_id = $1', [venue.id])
+        await owner.query('delete from restro.reservations where venue_id = $1', [venue.id])
+      }
+    })
+
     it('refuses a wrong name (also a different case or part of it), and deletes nothing', async () => {
       const { venue } = await makeVenue(tenant, 'Exact Name')
       for (const confirmName of [
