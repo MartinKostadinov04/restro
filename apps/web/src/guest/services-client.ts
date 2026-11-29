@@ -40,12 +40,14 @@
 //   form values stay here (`formValues`) for the page to fill the form slot. `pay.returned` and
 //   `pay.cancel` carry the handle in `X-Restro-Payment`. After a redirect back from the card form
 //   the page has set a marker, and the client sends `pay.returned` once.
-// - A group payment of the table (#544, D160 §3): every phone on the bill screen reads
-//   `GET /api/guest/share`, so a guest who opens the table's link sees the share the others
-//   started. A phone that has taken a part holds that hold's own handle (kept like the payment's,
-//   its own key) and sends it in `X-Restro-Payment` for `share.withdraw` and `share.returned`; the
-//   card form's values for its part come with its own answer. Nothing here is a local success
-//   (D72): every figure, and the end of the share, is the engine's.
+// - A group payment of the table (#544, D160 §3): the state answer carries the table's share to
+//   every phone (#596), so a guest who opens the table's link sees the share the others started
+//   and a phone polls one address. A phone that has taken a part holds that hold's own handle
+//   (kept like the payment's, its own key) and sends it in `X-Restro-Payment` with its polls and
+//   with `share.withdraw` and `share.returned`; the card form's values for its part come with its
+//   own answer. Nothing here is a local success (D72): every figure, and the end of the share, is
+//   the engine's.
+// - The fast polls carry a little jitter, so a table's phones do not poll in step (#596).
 // - Send (#77, D122 §5): the table's sent orders come with the state, and the client marks the ones
 //   this phone's Sends made (`mine`, from the accepted answer's subject), so only this phone shows
 //   "Sending…". The mark lives in this page's memory: a reload shows them as any phone's.
@@ -81,9 +83,8 @@ import {
   type GuestPaymentAnswer,
   GuestPaymentAnswerSchema,
   type GuestScreen,
-  type GuestShareAnswer,
-  GuestShareAnswerSchema,
   GuestStateAnswerSchema,
+  type GuestTableShare,
   type GuestTableState,
   HOST_ANSWER_TIMEOUT_MS,
   LOST_SEND_HOLD_MS,
@@ -122,13 +123,6 @@ export const OFFLINE_AFTER_MS = 10_000
  * after the server took it.
  */
 export const BILL_AGE_REFRESH_MS = 15_000
-
-/**
- * How often a phone with no share of its own reads the table's share (#544). A share that is on
- * sets its own cadence from the server; this is the gap while there is none, so a share another
- * phone starts shows to everyone sitting on the bill, and #545's shown-after reaches them.
- */
-export const SHARE_IDLE_MS = 10_000
 
 /**
  * A request that has not answered after this long is aborted (D121: "about 10 seconds"), and the
@@ -385,7 +379,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
  * The table's share of the bill as the face draws it (#544, D160 §3). The provider and its form
  * values stay here, as a payment's do: a face sees only that a form is to be filled.
  */
-function shareViewOf(answer: GuestShareAnswer): ShareView {
+function shareViewOf(answer: GuestTableShare): ShareView {
   const mine = answer.mine
   return {
     id: answer.id,
@@ -632,13 +626,12 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   let cancelPayTimer: (() => void) | null = null
   let payPolling = false
   let recentNoted: string | null = null
-  /** This phone's handle on its part of the table's share, and the last answer about the share. */
+  /** This phone's handle on its part of the table's share. */
   let shareHandle: string | null = readShareHandle()
-  let share: GuestShareAnswer | null = null
-  let cancelShareTimer: (() => void) | null = null
-  /** A share read is waiting to run: without it the state answer would arm a second one. */
-  let shareArmed = false
-  let sharePolling = false
+  /** The table's share as the last state answer carried it (#596), or null. */
+  let share: GuestTableShare | null = null
+  /** Counts the share commands answered: a poll that went out before one knows nothing of it. */
+  let shareCommands = 0
   /** The share the guest sent away with "Back to the bill", while it has not moved since. */
   let shareHidden: { readonly id: string; readonly state: string } | null = null
   let prompt: LocationView['prompt'] = 'none'
@@ -856,7 +849,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
         noteRecent(answer)
         if (paymentIsFinal(paymentViewOf(answer, receiptEmail))) schedule(0)
         // Unconfirmed is read on: a manager's answer moves it to captured or released.
-        else wait = answer.next
+        else wait = jitter(answer.next)
       }
     } catch {
       wait = backoff(null)
@@ -892,76 +885,19 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   }
 
   /** The share is the one the guest sent away, and it has not moved since. */
-  function isShareHidden(answer: GuestShareAnswer): boolean {
+  function isShareHidden(answer: GuestTableShare): boolean {
     return (
       shareHidden !== null && shareHidden.id === answer.id && shareHidden.state === answer.state
     )
   }
 
-  /**
-   * Whether the share is read now: this phone holds a part, the guest has the bill open where the
-   * venue offers sharing at all, or a share it is watching is on. A share sent away is read on only
-   * while the bill is open, so a new one another phone starts still shows. Where the POS cannot
-   * close one bill with several payments there is never a share to read, so no phone asks for one.
-   */
-  function shareDue(): boolean {
-    if (!running || retired) return false
-    if (shareHandle !== null) return true
-    if (screen === 'bill' && server?.ordering?.sharing === true) return true
-    return share !== null && !isShareHidden(share)
-  }
-
-  function scheduleShare(ms: number): void {
-    cancelShareTimer?.()
-    shareArmed = shareDue()
-    cancelShareTimer = shareArmed ? deps.setTimer(pollShare, ms) : null
-  }
-
-  /** Reads the table's share for every phone of the table (#544): ours alone carries our part. */
-  async function pollShare(): Promise<void> {
-    shareArmed = false
-    if (!shareDue() || sharePolling) return
-    sharePolling = true
-    let wait: number | null = null
-    try {
-      const response = await request(`${base}/api/guest/share`, {
-        method: 'GET',
-        headers: {
-          ...headers(),
-          ...(shareHandle === null ? {} : { [GUEST_PAYMENT_HEADER]: shareHandle }),
-        },
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-      })
-      if (response.status < 500) answered()
-      if (response.status === 401) {
-        retired = true
-      } else if (response.status === 404) {
-        // The part this phone held is not known any more (its day ended, or another table's).
-        keepShareHandle(null)
-      } else if (!response.ok) {
-        wait = backoff(retryAfterOf(response))
-      } else {
-        const answer = GuestShareAnswerSchema.nullable().parse(await readJson(response))
-        failures = 0
-        share = answer
-        if (answer === null) {
-          // No share of this table any more: the part this phone held went with it.
-          keepShareHandle(null)
-          shareHidden = null
-        } else {
-          wait = answer.next
-        }
-      }
-    } catch {
-      wait = backoff(null)
-    } finally {
-      sharePolling = false
-    }
-    recompute()
-    // Read on at the idle gap where this answer set no cadence of its own: no share of this table
-    // yet, or the part this phone held is gone. `scheduleShare` arms nothing where none is due.
-    scheduleShare(wait ?? SHARE_IDLE_MS)
+  /** The table's share as a state answer carries it (#596): absent means the table has none. */
+  function takeShare(next: GuestTableShare | undefined): void {
+    share = next ?? null
+    if (share === null) shareHidden = null
+    // No share, or none of ours in it: the part this phone held is not known any more (its day
+    // ended, or another table's).
+    if (share?.mine == null && shareHandle !== null) keepShareHandle(null)
   }
 
   /**
@@ -1066,10 +1002,21 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     if (next.location.state === 'needed' && pass !== null) keepPass(null)
   }
 
-  /** A round of this table is on its way to the POS, or this phone's edit or payment is out. */
+  /**
+   * A round of this table is on its way to the POS, a share of its bill is on (its parts move under
+   * an unchanged version), or this phone's edit or payment is out.
+   */
   function busy(): boolean {
     if (pending.length > 0) return true
     if (payment !== null && !paymentIsFinal(paymentViewOf(payment, receiptEmail))) return true
+    // A share's states are a payment's, and final where a payment's is.
+    if (
+      share !== null &&
+      !isShareHidden(share) &&
+      !paymentIsFinal({ state: share.state } as PaymentView)
+    ) {
+      return true
+    }
     return (
       server?.sentOrders.some((o) => o.state === 'sending' || o.state === 'awaiting_approval') ===
       true
@@ -1079,6 +1026,11 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   function schedule(ms: number): void {
     cancelTimer?.()
     cancelTimer = running ? deps.setTimer(poll, ms) : null
+  }
+
+  /** ±10% on a fast poll's wait (#596): a table's phones would else ask in step. */
+  function jitter(ms: number): number {
+    return ms > 0 && ms <= FAST_POLL_MS ? ms * (0.9 + random() * 0.2) : ms
   }
 
   function backoff(retryAfterSeconds: number | null): number {
@@ -1113,9 +1065,13 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       const forAge = server !== null && !whole && ageDue(asked)
       const since = server === null || whole || forAge ? '' : `&since=${server.version}`
       whole = false
+      const sharesBefore = shareCommands
       const response = await request(`${base}/api/guest/state?view=${asked}${since}`, {
         method: 'GET',
-        headers: headers(),
+        headers: {
+          ...headers(),
+          ...(shareHandle === null ? {} : { [GUEST_PAYMENT_HEADER]: shareHandle }),
+        },
         cache: 'no-store',
         referrerPolicy: 'no-referrer',
       })
@@ -1143,6 +1099,10 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
           // An edit on its way brings its own fresh state; a poll from before it would draw it twice.
           if (!answer.unchanged && pending.length === 0) accept(answer)
           if (!answer.unchanged) idleMs = 0
+          // A share command answered while this poll was out: its share is of before, and would
+          // drop the part just taken. The next one, at once, knows of it.
+          const stale = sharesBefore !== shareCommands
+          if (!stale) takeShare(answer.share)
           if (
             answer.unchanged &&
             server !== null &&
@@ -1154,7 +1114,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
             wait = 0
           } else {
             // The face opened another screen while this one was out: ask again for that one at once.
-            wait = view() === asked ? answer.next : 0
+            wait = view() === asked && !stale ? answer.next : 0
             // Nothing changed and nothing is in flight: each quiet answer doubles the gap, up to 15 s.
             if (answer.unchanged && wait > 0 && !busy()) {
               idleMs = idleGap(idleMs, wait)
@@ -1171,10 +1131,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       polling = false
     }
     recompute()
-    schedule(wait)
-    // The state answer is what says whether this venue shares at all, so a phone that opened the
-    // bill before it landed (the invite link does) starts reading the share as soon as it does.
-    if (!sharePolling && !shareArmed) scheduleShare(0)
+    schedule(jitter(wait))
   }
 
   async function post(command: GuestCommand, ageMs: number, check: GuestCheck): Promise<Response> {
@@ -1320,15 +1277,14 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     } else if (command.kind === 'pay.returned' || command.kind === 'pay.cancel') {
       schedulePay(0)
     }
-    // The part this phone took of the share (#544): its own handle comes with the accepted answer,
-    // and the share is read from now on. Every other share command is read for at once.
-    if (command.kind === 'share.hold' && body.handle !== null) {
-      keepShareHandle(body.handle)
+    // The part this phone took of the share (#544): its own handle comes with the accepted answer.
+    // A command's answer carries no share, so every share command is followed by a poll at once
+    // (a poll still out asks again when it comes back).
+    if (command.kind.startsWith('share.')) {
+      if (command.kind === 'share.hold' && body.handle !== null) keepShareHandle(body.handle)
+      shareCommands += 1
       shareHidden = null
-      scheduleShare(0)
-    } else if (command.kind.startsWith('share.')) {
-      shareHidden = null
-      scheduleShare(0)
+      if (running && !polling) schedule(0)
     }
     return settle(
       answer(body.result.status, body.result.code, {
@@ -1472,9 +1428,6 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       // A screen that asks differently is asked for now (opening the bill reads it fresh, D111).
       idleMs = 0
       if (running && view() !== before && !polling) schedule(0)
-      // The bill (and paying from it) reads the table's share too, so a guest opening the link
-      // sees what the others started.
-      if (!sharePolling) scheduleShare(0)
       recompute()
     },
     refresh() {
@@ -1505,11 +1458,10 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     },
     dismissShare() {
       // The share is the table's, not this phone's: only its screen goes. It comes back by itself
-      // when it moves (D72), and the bill screen keeps reading for the one another phone starts.
+      // when it moves (D72), and the polls go on, so the one another phone starts still shows.
       if (share === null) return
       shareHidden = { id: share.id, state: share.state }
       recompute()
-      scheduleShare(0)
     },
     start() {
       if (running || retired) return
@@ -1518,7 +1470,6 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       answered()
       schedule(0)
       if (handle !== null) schedulePay(0)
-      scheduleShare(0)
       // Back from a redirect of the card form: the phone's word is a nudge (D127). It says which
       // form it was, so a part of the share is nudged with its own command.
       const returned = deps.memory?.get(PAY_RETURNED_KEY)
@@ -1546,8 +1497,6 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       cancelTimer = null
       cancelPayTimer?.()
       cancelPayTimer = null
-      cancelShareTimer?.()
-      cancelShareTimer = null
       recompute()
     },
   }

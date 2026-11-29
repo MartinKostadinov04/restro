@@ -146,6 +146,71 @@ const PaidLinesSchema = z
   )
   .max(PAID_LINES_MAX)
 
+/**
+ * The table's share of the bill by amount (D160 §3, #544) as any of its phones sees it: the shared
+ * amount, what is claimed and held of it, the shared lines, and — for a phone that sent the handle
+ * of its own part in `X-Restro-Payment` — that part under `mine`, with the provider's form values
+ * while its card is being collected. Nothing names a payer: `holds` is how many parts there are
+ * (rule 3).
+ */
+const ShareFields = {
+  id: idSchema('py'),
+  /** The short number the guest shows the waiter (five letters). */
+  number: z.string().regex(/^[A-Z0-9]{5}$/),
+  /** `awaiting_guest` while the parts are being taken, then the states of the closing payment. */
+  state: z.enum(PAYMENT_STATES),
+  /** Why the share ended (`expired`, `cancelled`, `withdrawn`, `bill_changed`), or null. */
+  reason: z.string().max(64).nullable(),
+  currency: z.string().length(3),
+  /** The amount the table is settling together. */
+  sharedMinor: minor,
+  /** The parts whose cards are held: covered for sure. */
+  heldMinor: minor,
+  /** The parts claimed, held or on their way to a card form. */
+  claimedMinor: minor,
+  /** What is still to be claimed. */
+  leftMinor: minor,
+  /** The smallest card payment here: a part below it is refused. */
+  minimumMinor: minor,
+  /** When the share runs out (an ISO instant), or null once it has ended. */
+  endsAt: z.iso.datetime().nullable(),
+  /** How many parts there are, never whose. */
+  holds: z.int().nonnegative(),
+  lines: z
+    .array(
+      z.strictObject({
+        name: LocalizedTextSchema.nullable(),
+        quantity: z.string().max(32),
+        amountMinor: minor,
+      }),
+    )
+    .max(SERVICE_LIMITS.payLines),
+  /** This phone's own part, or null while it has taken none. */
+  mine: z
+    .strictObject({
+      state: z.enum(SHARE_HOLD_STATES),
+      reason: z.string().max(64).nullable(),
+      amountMinor: minor,
+      tipMinor: minor,
+      form: z
+        .strictObject({
+          provider: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+          values: z.record(z.string().max(64), z.string().max(2_000)),
+          confirmSeconds: seconds,
+        })
+        .nullable(),
+    })
+    .nullable(),
+  /** The venue's time zone (IANA). */
+  timeZone: z.string().min(1).max(64),
+}
+
+/** The share inside the state answer: the state's own `next` paces it (#596). */
+export const GuestTableShareSchema = z.strictObject(ShareFields)
+
+/** The share inside the state answer. */
+export type GuestTableShare = z.output<typeof GuestTableShareSchema>
+
 /** The table's state as a phone may see it. */
 export const GuestTableStateSchema = z.strictObject({
   unchanged: z.literal(false),
@@ -160,6 +225,11 @@ export const GuestTableStateSchema = z.strictObject({
    * older server.
    */
   sitting: idSchema('st').nullable().optional(),
+  /**
+   * The table's share of the bill (#596), where there is one: still open, or ended in the last ten
+   * minutes. Absent otherwise, never null, so a phone without a share gets the same answer as before.
+   */
+  share: GuestTableShareSchema.optional(),
   /** `notesAndOptions`: notes and options reach the POS's ticket (#78). */
   ordering: z.strictObject({
     state: z.enum(['on', 'paused', 'closed']),
@@ -369,6 +439,8 @@ export const GuestUnchangedSchema = z.strictObject({
   night: z.enum(NIGHT_STATES),
   /** Likewise for the linked group (#319): another member table's change leaves this version. */
   groupKey: z.int().nonnegative(),
+  /** The table's share as it stands now (#596): its parts move under an unchanged version. */
+  share: GuestTableShareSchema.optional(),
 })
 
 /** What `GET /api/guest/state` answers with 200. */
@@ -573,61 +645,11 @@ export type GuestPaymentAnswer = z.output<typeof GuestPaymentAnswerSchema>
 
 /**
  * What `GET /api/guest/share` answers a phone of the table with 200 (D160 §3, #544), or null where
- * the table has no group payment: the shared amount, what is claimed and held of it, the shared
- * lines, and — for a phone that sent the handle of its own part in `X-Restro-Payment` — that part
- * under `mine`, with the provider's form values while its card is being collected. Nothing names a
- * payer: `holds` is how many parts there are (rule 3).
+ * the table has no group payment. The state answer carries the same share (#596); this route stays
+ * for one release, for the pages loaded before it.
  */
 export const GuestShareAnswerSchema = z.strictObject({
-  id: idSchema('py'),
-  /** The short number the guest shows the waiter (five letters). */
-  number: z.string().regex(/^[A-Z0-9]{5}$/),
-  /** `awaiting_guest` while the parts are being taken, then the states of the closing payment. */
-  state: z.enum(GUEST_PAYMENT_STATES),
-  /** Why the share ended (`expired`, `cancelled`, `withdrawn`, `bill_changed`), or null. */
-  reason: z.string().max(64).nullable(),
-  currency: z.string().length(3),
-  /** The amount the table is settling together. */
-  sharedMinor: minor,
-  /** The parts whose cards are held: covered for sure. */
-  heldMinor: minor,
-  /** The parts claimed, held or on their way to a card form. */
-  claimedMinor: minor,
-  /** What is still to be claimed. */
-  leftMinor: minor,
-  /** The smallest card payment here: a part below it is refused. */
-  minimumMinor: minor,
-  /** When the share runs out (an ISO instant), or null once it has ended. */
-  endsAt: z.iso.datetime().nullable(),
-  /** How many parts there are, never whose. */
-  holds: z.int().nonnegative(),
-  lines: z
-    .array(
-      z.strictObject({
-        name: LocalizedTextSchema.nullable(),
-        quantity: z.string().max(32),
-        amountMinor: minor,
-      }),
-    )
-    .max(SERVICE_LIMITS.payLines),
-  /** This phone's own part, or null while it has taken none. */
-  mine: z
-    .strictObject({
-      state: z.enum(SHARE_HOLD_STATES),
-      reason: z.string().max(64).nullable(),
-      amountMinor: minor,
-      tipMinor: minor,
-      form: z
-        .strictObject({
-          provider: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
-          values: z.record(z.string().max(64), z.string().max(2_000)),
-          confirmSeconds: seconds,
-        })
-        .nullable(),
-    })
-    .nullable(),
-  /** The venue's time zone (IANA). */
-  timeZone: z.string().min(1).max(64),
+  ...ShareFields,
   /** Milliseconds to the next poll. */
   next: z.int().positive(),
 })

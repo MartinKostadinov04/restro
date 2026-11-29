@@ -243,6 +243,9 @@ export async function handleGuestState(request: Request, deps: GuestApiDeps): Pr
       ...(query.data.since === undefined ? {} : { since: query.data.since }),
       ...pass(request),
       passKey: deps.passKey ?? null,
+      // The table's share travels in the state (#596): this phone's part by its handle.
+      handle: paymentHandleOf(request),
+      ...paymentQueue(deps),
       queueReading: async (target) => {
         // A reading that can't be queued leaves the last one on the screen: never a failed read.
         await Promise.resolve(deps.queueReading(target)).catch((error: unknown) =>
@@ -374,7 +377,8 @@ export async function handleGuestPayment(request: Request, deps: GuestApiDeps): 
 }
 
 /**
- * `GET /api/guest/share` (D160 §3): the table's group payment, as any phone of the table sees it,
+ * `GET /api/guest/share` (D160 §3), kept for one release for the pages loaded before the state
+ * carried the share (#596): the table's group payment, as any phone of the table sees it,
  * and — for a phone that sends the handle of its own part in `X-Restro-Payment` — that part with
  * it. The handle is optional here, unlike a payment's: a phone that has taken no part still sees
  * the share. A phone whose handle belongs to no part of this table's share is answered 404, exactly

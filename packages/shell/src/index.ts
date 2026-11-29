@@ -181,6 +181,8 @@ export {
   type GuestStateAnswer,
   GuestStateAnswerSchema,
   GuestStateQuerySchema,
+  type GuestTableShare,
+  GuestTableShareSchema,
   type GuestTableState,
   GuestTableStateSchema,
   GuestUnchangedSchema,

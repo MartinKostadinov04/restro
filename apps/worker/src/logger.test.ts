@@ -73,4 +73,16 @@ describe('createLogger', () => {
     )
     expect(out.text()).not.toContain(code)
   })
+
+  it("redacts a payment handle in a request's headers (#596)", async () => {
+    const out = capture()
+    const log = await createLogger({ level: 'info', pretty: false, destination: out.destination })
+    const handle = 'Zy9xWvUtSrQpOnMlKjIhGf'
+    const headers = { 'x-restro-payment': handle }
+    log.info({ req: { headers } }, 'one')
+    log.info({ headers }, 'two')
+    log.info({ request: { headers } }, 'three')
+    expect(out.records()).toHaveLength(3)
+    expect(out.text()).not.toContain(handle)
+  })
 })
