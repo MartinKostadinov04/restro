@@ -96,6 +96,42 @@ describe('the guest API wire shapes (#75)', () => {
     ).toBe(false)
   })
 
+  it('carries the table’s share in both answers only where there is one (#596)', () => {
+    const share = {
+      id: `py_${'1'.padStart(22, '0')}`,
+      number: 'R3T8W',
+      state: 'awaiting_guest',
+      reason: null,
+      currency: 'EUR',
+      sharedMinor: 3_250,
+      heldMinor: 1_625,
+      claimedMinor: 1_625,
+      leftMinor: 1_625,
+      minimumMinor: 50,
+      endsAt: '2026-11-26T00:30:00.000Z',
+      holds: 1,
+      lines: [{ name: { en_US: 'Negroni' }, quantity: '1', amountMinor: 1_050 }],
+      mine: null,
+      timeZone: 'Europe/Sofia',
+    }
+    const unchanged = {
+      unchanged: true,
+      version: 3,
+      next: 2_000,
+      location: 'off',
+      night: 'open',
+      groupKey: 0,
+    }
+    for (const answer of [STATE, unchanged]) {
+      // Without a share the answer is what it was: no key is added.
+      expect(GuestStateAnswerSchema.parse(answer)).not.toHaveProperty('share')
+      expect(GuestStateAnswerSchema.parse({ ...answer, share })).toEqual({ ...answer, share })
+      for (const wrong of [null, { ...share, next: 2_000 }, { ...share, posId: '1' }]) {
+        expect(GuestStateAnswerSchema.safeParse({ ...answer, share: wrong }).success).toBe(false)
+      }
+    }
+  })
+
   it('takes a command with its tap’s age, the order view by default, and nothing more', () => {
     const command = { kind: 'order.remove', actionId: uuid, lineId: ol(1) }
     expect(GuestActionRequestSchema.parse({ command, ageMs: 40 })).toEqual({

@@ -199,6 +199,7 @@ export {
   type GuestShareView,
   type GuestStateInput,
   type GuestStateless,
+  type GuestTableShare,
   type GuestTableState,
   type GuestUnchanged,
   type GuestView,

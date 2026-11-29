@@ -37,7 +37,7 @@ import {
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
 import { menuInUse } from '@/server/composer/menu'
-import { deleteSectionPlan, renamePlan } from '@/server/composer/structure'
+import { deleteSectionPlan, isTillLinked, renamePlan } from '@/server/composer/structure'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
@@ -53,6 +53,8 @@ import {
   createSectionOps,
   moveSectionOps,
   placeItemOps,
+  restoreItemOps,
+  restoreSectionOps,
   setItemHiddenOps,
   setSectionHiddenOps,
 } from './ops'
@@ -97,7 +99,14 @@ const CreateItemInput = z.strictObject({
 })
 const SetItemHiddenInput = z.strictObject({ ...Scope, itemId: nodeId, hidden: z.boolean() })
 const SetSectionHiddenInput = z.strictObject({ ...Scope, sectionId: nodeId, hidden: z.boolean() })
-const RenameSectionInput = z.strictObject({ ...Scope, sectionId: nodeId, title: Text })
+/** Languages whose own text goes (the Undo of a rename that added one), none of them also in the text. */
+const ClearLocales = z.array(LocaleSchema).max(8).optional()
+const RenameSectionInput = z.strictObject({
+  ...Scope,
+  sectionId: nodeId,
+  title: Text,
+  clear: ClearLocales,
+})
 const SectionInput = z.strictObject({ ...Scope, sectionId: nodeId })
 const SetSectionLayoutInput = z.strictObject({
   ...Scope,
@@ -105,7 +114,26 @@ const SetSectionLayoutInput = z.strictObject({
   layout: z.enum(SECTION_LAYOUTS),
 })
 const ItemInput = z.strictObject({ ...Scope, itemId: nodeId })
-const RenameItemInput = z.strictObject({ ...Scope, itemId: nodeId, name: Text })
+const RestoreItemInput = z.strictObject({ ...Scope, itemId: nodeId, hidden: z.boolean() })
+const RestoreSectionInput = z.strictObject({
+  ...Scope,
+  /** The section the delete was asked for, and the sections that went with it. */
+  sections: z
+    .array(z.strictObject({ id: nodeId, hidden: z.boolean() }))
+    .min(1)
+    .max(200),
+  /** The section the first one sat under (`null` = the menu). */
+  parentId: nodeId.nullable(),
+  placements: z
+    .array(z.strictObject({ itemId: nodeId, sectionId: nodeId, sortKey: SortKeySchema }))
+    .max(5000),
+})
+const RenameItemInput = z.strictObject({
+  ...Scope,
+  itemId: nodeId,
+  name: Text,
+  clear: ClearLocales,
+})
 
 /** What a build step gets: who and where. */
 interface Context {
@@ -381,7 +409,7 @@ export async function setSectionLayoutAction(input: unknown): Promise<ActionResu
 export async function renameSectionAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameSectionInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, title } = parsed.data
+  const { venueId, menuId, sectionId, title, clear } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     if (!(await liveSection(context, sectionId))) return null
     const plan = renamePlan({
@@ -390,6 +418,7 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
       nodeType: 'section',
       venueId: context.venueId,
       text: title as LocalizedText,
+      ...(clear === undefined ? {} : { clear }),
       defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })
@@ -439,7 +468,7 @@ async function handMadeItem(context: Context, itemId: NodeId) {
 export async function renameItemAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameItemInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, name } = parsed.data
+  const { venueId, menuId, itemId, name, clear } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     const doc = await handMadeItem(context, itemId)
     if (doc === null || !('nodes' in doc)) return doc
@@ -449,6 +478,7 @@ export async function renameItemAction(input: unknown): Promise<ActionResult> {
       nodeType: 'item',
       venueId: context.venueId,
       text: name as LocalizedText,
+      ...(clear === undefined ? {} : { clear }),
       defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })
@@ -469,5 +499,76 @@ export async function deleteItemAction(input: unknown): Promise<ActionResult> {
     const doc = await handMadeItem(context, itemId)
     if (doc === null || !('nodes' in doc)) return doc
     return [{ op: 'setNodeStatus', node: { id: itemId }, status: 'archived' }]
+  })
+}
+
+/** A refusal for an Undo that finds the thing no longer as the delete left it. */
+const STALE: ActionResult = { ok: false, error: 'stale' }
+
+/**
+ * Takes a deleted item back (the Undo of "Delete item"): only an item that is still deleted, in a
+ * venue without a till (the only place a delete is allowed, D89). An item that is not deleted any
+ * more is left as it is: `stale`, never written over.
+ */
+export async function restoreItemAction(input: unknown): Promise<ActionResult> {
+  const parsed = RestoreItemInput.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId, menuId, itemId, hidden } = parsed.data
+  return perform({ venueId, menuId }, async (context) => {
+    if (await venueHasTill(context.tenantId, context.venueId)) return TILL_VENUE
+    const node = await getNodeBasics(context.tenantId, itemId)
+    if (node?.type !== 'item') return null
+    if (!(await ofVenue(context, itemId))) return NOT_FOUND
+    if (node.status !== 'archived') return STALE
+    return restoreItemOps({ itemId, hidden })
+  })
+}
+
+/**
+ * Takes a deleted section, and the sections that went with it, back (the Undo of "Delete
+ * section"), with the placements the delete removed. Every section named must still be deleted,
+ * and the section it sat under must still be there; every item named must be a live item of the
+ * menu. Anything else is `stale`: nothing is written.
+ */
+export async function restoreSectionAction(input: unknown): Promise<ActionResult> {
+  const parsed = RestoreSectionInput.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId, menuId, sections, parentId, placements } = parsed.data
+  return perform({ venueId, menuId }, async (context) => {
+    const ids = sections.map((section) => section.id)
+    if (new Set(ids).size !== ids.length) return null
+    // Everything below is read from the menu's own document, never from what the client says.
+    const doc = await composerDocument(context)
+    const byId = new Map(doc.nodes.map((node) => [node.id, node]))
+    for (const id of ids) {
+      const node = byId.get(id)
+      if (node?.type !== 'section') return null
+      if (node.status !== 'archived') return STALE
+    }
+    // The first section is the one that was deleted; the others went with it, each under one of
+    // the list (so no other deleted section is brought back by the way).
+    const [top, ...rest] = ids
+    if (top === undefined) return null
+    for (const id of rest) {
+      const parent = byId.get(id)?.parentId ?? null
+      if (parent === null || !ids.includes(parent)) return null
+    }
+    if (byId.get(top)?.parentId !== (parentId ?? context.menuId)) return null
+    if (parentId !== null) {
+      const parent = byId.get(parentId)
+      if (parent?.type !== 'section' || parent.status === 'archived') return STALE
+    }
+    // A section that mirrors a category of the till is not ours to bring back (D92, rule 6).
+    if (ids.some((id) => isTillLinked(doc, id))) return TILL_SECTION
+    if (placements.some((placement) => !ids.includes(placement.sectionId))) return null
+    const itemIds = [...new Set(placements.map((placement) => placement.itemId))]
+    if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+    // A live item of this menu: one deleted meanwhile is not placed back into a section.
+    const live = (id: NodeId) => {
+      const node = byId.get(id)
+      return node?.type === 'item' && node.status !== 'archived'
+    }
+    if (!itemIds.every(live)) return STALE
+    return restoreSectionOps({ sections, placements })
   })
 }

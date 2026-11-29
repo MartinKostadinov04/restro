@@ -175,3 +175,58 @@ export function setSectionHiddenOps(input: { sectionId: NodeId; hidden: boolean 
     },
   ]
 }
+
+/**
+ * Takes a deleted item back (the Undo of a delete): its status goes from `archived` to what it was
+ * (`hidden` when the item had been hidden by status, else `active`). Its placements were never
+ * removed, so it reappears where it was.
+ */
+export function restoreItemOps(input: { itemId: NodeId; hidden: boolean }): ChangeSetOp[] {
+  return [
+    {
+      op: 'setNodeStatus',
+      node: { id: input.itemId },
+      status: input.hidden ? 'hidden' : 'active',
+    },
+  ]
+}
+
+/** One section a delete took out, and whether it had been hidden before. */
+export interface RestoredSection {
+  readonly id: NodeId
+  readonly hidden: boolean
+}
+
+/** One place an item had in a deleted section. */
+export interface RestoredPlacement {
+  readonly itemId: NodeId
+  readonly sectionId: NodeId
+  readonly sortKey: string
+}
+
+/**
+ * Takes a deleted section and the sections under it back: every status first, then the placements
+ * the delete removed, with the sort keys they had.
+ */
+export function restoreSectionOps(input: {
+  sections: readonly RestoredSection[]
+  placements: readonly RestoredPlacement[]
+}): ChangeSetOp[] {
+  return [
+    ...input.sections.map(
+      ({ id, hidden }): ChangeSetOp => ({
+        op: 'setNodeStatus',
+        node: { id },
+        status: hidden ? 'hidden' : 'active',
+      }),
+    ),
+    ...input.placements.map(
+      ({ itemId, sectionId, sortKey }): ChangeSetOp => ({
+        op: 'setPlacement',
+        item: { id: itemId },
+        section: { id: sectionId },
+        sortKey,
+      }),
+    ),
+  ]
+}

@@ -35,7 +35,7 @@ import { UNSORTED_KEY } from './dnd'
 import { ItemRow } from './item-row'
 import { ItemToolbar } from './item-toolbar'
 import { sectionTitle } from './labels'
-import { RenameField } from './rename-field'
+import { RenameField, useFocusAfterRename } from './rename-field'
 import { SectionMenu } from './row-menus'
 import { SoldOutChip } from './sold-out-chip'
 import { filterByTags } from './tag-filter'
@@ -156,11 +156,12 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
     startRename,
     renameSection,
   } = useComposer()
+  const editing = canEdit && renaming?.kind === 'section' && renaming.id === sectionId
+  const pencil = useFocusAfterRename(editing)
   const section = view.sections[sectionId]
   if (!section) return null
   const title = sectionTitle(view, sectionId, t('untitledSection'))
   const count = view.placements[sectionId]?.length ?? 0
-  const editing = canEdit && renaming?.kind === 'section' && renaming.id === sectionId
   const horizontal = section.layout === 'horizontal'
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -183,6 +184,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
                 type="button"
                 variant="ghost"
                 size="icon"
+                ref={pencil}
                 className="size-8 shrink-0 text-muted-foreground"
                 aria-label={t('rename.section', { name: title })}
                 onClick={() => startRename({ kind: 'section', id: sectionId })}

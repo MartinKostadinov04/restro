@@ -57,12 +57,14 @@ import type { LegalDetails } from '../legal-details'
 import { PAID_LINES_MAX } from '../paid-lines'
 import {
   type PayFirstLevel,
+  type PayFirstSettings,
   payFirstLineAt,
   payFirstRuleApplies,
   readPayFirstSettings,
 } from '../pay-first-settings'
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
 import type { PayingMissing } from '../payment-connection'
+import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { serviceDate, serviceDayStartsAt } from '../service-day'
 import { nextOrderChangeAt, orderFromRow } from '../table-order'
 import type { CallWaiterKind } from '../theme'
@@ -316,6 +318,14 @@ export interface GroupRead {
   readonly paysAcross: boolean
   /** Every member, this table included, in the order of their names. */
   readonly tables: readonly GroupTableRead[]
+}
+
+/** Whether the bill can be shared by amount at a table (`TableStateRead.sharing`). */
+export function sharingOffered(
+  capabilities: Pick<RecordedServiceCapabilities, 'closeWithSeveralPayments'>,
+  itemMode: PayFirstSettings['itemMode'],
+): boolean {
+  return capabilities.closeWithSeveralPayments && itemMode !== 'pay_first'
 }
 
 /** "Nothing changed since `since`": what most polls get. */
@@ -1102,7 +1112,7 @@ export async function readTableState(
       pauses: active,
       notesAndOptions: capabilities.notesReachTicket,
       tips: capabilities.recordTipOnClose,
-      sharing: capabilities.closeWithSeveralPayments && payFirstSettings.itemMode !== 'pay_first',
+      sharing: sharingOffered(capabilities, payFirstSettings.itemMode),
       receiptEmail: capabilities.electronicReceipt,
       payFirst,
       paying,

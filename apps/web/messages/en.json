@@ -745,8 +745,10 @@
       "dragSection": "Drag {name}",
       "removeFromSection": "Move to Unsorted",
       "rename": "Rename",
-      "deleteSection": "Delete section…",
-      "deleteItem": "Delete item…"
+      "deleteSection": "Delete section",
+      "deleteItem": "Delete item",
+      "moveUp": "Move up",
+      "moveDown": "Move down"
     },
     "dnd": {
       "instructions": "Press space to pick up, the arrow keys to move, space to drop, escape to cancel.",
@@ -795,7 +797,8 @@
       "till_venue": "This venue gets its items from the till: items cannot be created, renamed in the list or deleted here.",
       "rejected": "The change cannot be made. For example, sections can be nested three levels deep at most, and a tag that was archived meanwhile cannot be added.",
       "failed": "Something went wrong. The change was not saved, try again.",
-      "till_section": "This section comes from {source}: it can be hidden, not deleted."
+      "till_section": "This section comes from {source}: it can be hidden, not deleted.",
+      "stale": "This has changed since, so “Undo” did nothing. Change it by hand if you still want it back."
     },
     "issues": {
       "fallback": "Needs attention.",
@@ -922,19 +925,18 @@
       "item": "Rename {name}",
       "itemLabel": "Name of {name}"
     },
-    "delete": {
-      "section": {
-        "title": "Delete {name}?",
-        "description": "The section and the sections inside it leave the menu. Their items move to Unsorted unless they are in another section too. The history keeps a record.",
-        "confirm": "Delete section",
-        "keep": "Keep the section"
-      },
-      "item": {
-        "title": "Delete {name}?",
-        "description": "The item leaves every menu of the venue and Structure. The history keeps a record.",
-        "confirm": "Delete item",
-        "keep": "Keep the item"
-      }
+    "undo": {
+      "hidden": "Hidden from guests",
+      "shown": "Shown to guests",
+      "renamed": "Renamed to “{name}”",
+      "reordered": "Order changed",
+      "movedTo": "Moved to “{section}”",
+      "movedTop": "Moved to the top level",
+      "movedUnsorted": "Moved to Unsorted",
+      "deletedSection": "Section deleted",
+      "deletedItem": "Item deleted",
+      "soldOut": "{count, plural, one {Item marked sold out tonight} other {# items marked sold out tonight}}",
+      "backOnSale": "{count, plural, one {Item back on sale} other {# items back on sale}}"
     }
   },
   "workspace": {

@@ -28,6 +28,8 @@ import {
   deleteSectionAction,
   renameItemAction,
   renameSectionAction,
+  restoreItemAction,
+  restoreSectionAction,
   setSectionLayoutAction,
 } from './actions'
 
@@ -373,6 +375,52 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       expect(rows.find((row) => row.layer === 'till')?.value).toEqual({ bg_BG: 'Бира' })
     })
 
+    it('the Undo of a rename on a section of the till leaves no override of ours (D75, D87)', async () => {
+      // The test above put our name over the till's. Saying the till's own text again is what the
+      // Undo does: the override goes, and the till's later renames show again.
+      expect(
+        await renameSectionAction({
+          venueId: till,
+          menuId: tillMenu,
+          sectionId: ids.tillSection,
+          title: { bg_BG: 'Бира' },
+        }),
+      ).toEqual({ ok: true })
+      const rows = await values(ids.tillSection, 'title')
+      expect(rows.map((row) => row.layer)).toEqual(['till'])
+    })
+
+    it('the Undo of a rename that added a language clears it, and writes no fallback text', async () => {
+      expect(
+        await renameSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sectionId: ids.food,
+          title: {},
+          clear: ['en_US'],
+        }),
+      ).toEqual({ ok: true })
+      expect(await values(ids.food, 'title')).toEqual([
+        { layer: 'manual', value: { bg_BG: 'Храна' }, basis: null },
+      ])
+      // The main language cannot be cleared, nor a language and its text at once.
+      for (const call of [
+        { title: {}, clear: ['bg_BG'] },
+        { title: { en_US: 'Food' }, clear: ['en_US'] },
+        { title: {}, clear: ['de_DE'] },
+      ]) {
+        expect(
+          await renameSectionAction({
+            venueId: hand,
+            menuId: menu,
+            sectionId: ids.food,
+            ...call,
+          }),
+          JSON.stringify(call),
+        ).toEqual({ ok: false, error: 'invalid' })
+      }
+    })
+
     it('saving the same title changes nothing; a language the venue lacks or a blank is refused', async () => {
       expect(
         await renameSectionAction({
@@ -453,6 +501,21 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       ])
     })
 
+    it('the Undo of a rename that added a language clears it', async () => {
+      expect(
+        await renameItemAction({
+          venueId: hand,
+          menuId: menu,
+          itemId: ids.mojito,
+          name: {},
+          clear: ['en_US'],
+        }),
+      ).toEqual({ ok: true })
+      expect(await values(ids.mojito, 'name')).toEqual([
+        { layer: 'manual', value: { bg_BG: 'Мохито' }, basis: null },
+      ])
+    })
+
     it('a venue with a till renames and deletes no item here (`till_venue`)', async () => {
       expect(
         await renameItemAction({
@@ -491,6 +554,190 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         { ok: false, error: 'invalid' },
       )
       expect(await status(ids.tillItem)).toBe('active')
+    })
+  })
+
+  // The Undo of a delete. By now the tests above have deleted Drinks (with Classics, whose items
+  // went to Unsorted) and the soup.
+  describe('restoreItemAction and restoreSectionAction (the Undo of a delete)', () => {
+    it('refuses a plain member, and a venue with a till', async () => {
+      asked.role = 'member'
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
+      ).toEqual({ ok: false, error: 'not_allowed' })
+      asked.role = 'owner'
+      expect(
+        await restoreItemAction({
+          venueId: till,
+          menuId: tillMenu,
+          itemId: ids.tillItem,
+          hidden: false,
+        }),
+      ).toEqual({ ok: false, error: 'till_venue' })
+      expect(await status(ids.soup)).toBe('archived')
+    })
+
+    it('leaves an item that is not deleted as it is, and one of another venue', async () => {
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.mojito, hidden: true }),
+      ).toEqual({ ok: false, error: 'stale' })
+      // Not hidden by a restore that finds nothing to restore.
+      expect(await status(ids.mojito)).toBe('active')
+      expect(
+        await restoreItemAction({
+          venueId: hand,
+          menuId: menu,
+          itemId: ids.tillItem,
+          hidden: false,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' })
+    })
+
+    it('brings a deleted item back where it was, as it was (shown or hidden)', async () => {
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
+      ).toEqual({ ok: true })
+      expect(await status(ids.soup)).toBe('active')
+      // Its place in Food was never taken away.
+      expect(await placementsOf(ids.soup)).toEqual([ids.food])
+      // Again: it is not deleted any more, so the Undo does nothing the second time.
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
+      ).toEqual({ ok: false, error: 'stale' })
+      // An item that was hidden by its status comes back hidden.
+      expect(await deleteItemAction({ venueId: hand, menuId: menu, itemId: ids.soup })).toEqual({
+        ok: true,
+      })
+      expect(
+        await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: true }),
+      ).toEqual({ ok: true })
+      expect(await status(ids.soup)).toBe('hidden')
+    })
+
+    const drinks = {
+      sections: [
+        { id: ids.drinks, hidden: false },
+        { id: ids.classics, hidden: true },
+      ],
+      parentId: null,
+      placements: [
+        { itemId: ids.mojito, sectionId: ids.drinks, sortKey: 'a0' },
+        { itemId: ids.daiquiri, sectionId: ids.classics, sortKey: 'a0' },
+      ],
+    }
+
+    it('refuses a member, an item that is not the venue’s and a parent that is gone', async () => {
+      asked.role = 'member'
+      expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
+        ok: false,
+        error: 'not_allowed',
+      })
+      asked.role = 'owner'
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          placements: [{ itemId: ids.tillItem, sectionId: ids.drinks, sortKey: 'a0' }],
+        }),
+      ).toEqual({ ok: false, error: 'not_found' })
+      // The section it sat under was deleted meanwhile: nothing is written under a deleted parent.
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          sections: [{ id: ids.classics, hidden: false }],
+          parentId: ids.drinks,
+          placements: [],
+        }),
+      ).toEqual({ ok: false, error: 'stale' })
+      expect(await status(ids.drinks)).toBe('archived')
+      expect(await status(ids.classics)).toBe('archived')
+      expect(await placementsOf(ids.mojito)).toEqual([])
+    })
+
+    it('refuses a placement into a section that is not in the list, and a live section', async () => {
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          placements: [{ itemId: ids.mojito, sectionId: ids.food, sortKey: 'a0' }],
+        }),
+      ).toEqual({ ok: false, error: 'invalid' })
+      // Food was never deleted: it is not restored, and nothing else in the call is written.
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          ...drinks,
+          sections: [...drinks.sections, { id: ids.food, hidden: false }],
+        }),
+      ).toEqual({ ok: false, error: 'stale' })
+      expect(await status(ids.drinks)).toBe('archived')
+    })
+
+    it('puts a section from the middle of the list back exactly where it was (same parent, same key)', async () => {
+      const [one, two, three] = [newId('nd'), newId('nd'), newId('nd')]
+      await change('manual', [
+        ...section(one, menu, 'Едно'),
+        ...section(two, menu, 'Две'),
+        ...section(three, menu, 'Три'),
+      ])
+      const position = async () =>
+        (
+          await owner.query<{ id: string; parent_id: string; sort_key: string; status: string }>(
+            `select id, parent_id, sort_key, status from restro.nodes
+               where id = any($1) order by sort_key collate "C", id`,
+            [[one, two, three]],
+          )
+        ).rows
+      const before = await position()
+      expect(before.map((row) => row.id)).toEqual([one, two, three])
+
+      expect(await deleteSectionAction({ venueId: hand, menuId: menu, sectionId: two })).toEqual({
+        ok: true,
+      })
+      expect((await position()).find((row) => row.id === two)?.status).toBe('archived')
+      expect(
+        await restoreSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sections: [{ id: two, hidden: false }],
+          parentId: null,
+          placements: [],
+        }),
+      ).toEqual({ ok: true })
+
+      // The same order, the same parent, the same sort key: a restore changes the status only.
+      const after = await position()
+      expect(after.map((row) => row.id)).toEqual([one, two, three])
+      expect(after.map((row) => [row.parent_id, row.sort_key])).toEqual(
+        before.map((row) => [row.parent_id, row.sort_key]),
+      )
+      expect(after.find((row) => row.id === two)?.status).toBe('active')
+    })
+
+    it('brings a deleted section back with its sub-section, its statuses and its placements', async () => {
+      expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
+        ok: true,
+      })
+      expect(await status(ids.drinks)).toBe('active')
+      expect(await status(ids.classics)).toBe('hidden')
+      expect(await placementsOf(ids.mojito)).toEqual([ids.drinks])
+      expect(await placementsOf(ids.daiquiri)).toEqual([ids.classics])
+      // The history keeps both steps (rule 2).
+      const events = await owner.query(
+        `select 1 from restro.events where node_id = $1 and op = 'setNodeStatus'`,
+        [ids.drinks],
+      )
+      expect(events.rowCount).toBeGreaterThanOrEqual(2)
+      // Taken back once: the second Undo finds a section that is there and does nothing.
+      expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
+        ok: false,
+        error: 'stale',
+      })
     })
   })
 })

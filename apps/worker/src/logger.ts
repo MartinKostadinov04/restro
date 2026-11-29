@@ -19,6 +19,7 @@ export interface LoggerOptions {
 }
 
 // A table's code (#70, D122 §9) is never logged: by name, in a request's headers or its path.
+// Nor is a paying phone's handle (D127 2.2, #596), in a request's headers.
 const REDACT_PATHS = [
   'password',
   'authorization',
@@ -39,6 +40,9 @@ const REDACT_PATHS = [
   'req.headers.authorization',
   'headers["x-table-code"]',
   '*.headers["x-table-code"]',
+  'req.headers["x-restro-payment"]',
+  'headers["x-restro-payment"]',
+  '*.headers["x-restro-payment"]',
 ]
 
 export async function createLogger(options: LoggerOptions): Promise<Logger> {

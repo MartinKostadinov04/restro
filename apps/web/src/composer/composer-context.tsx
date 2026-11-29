@@ -48,10 +48,16 @@ export interface ComposerActions {
   readonly renameSection: (sectionId: NodeId, title: string) => void
   /** Saves an item's new name the same way (items made by hand only). */
   readonly renameItem: (itemId: NodeId, name: string) => void
-  /** Asks to delete a section (a confirmation first); its items go to Unsorted. */
+  /** Deletes a section at once; its items go to Unsorted, and the toast's Undo brings it back. */
   readonly deleteSection: (sectionId: NodeId) => void
-  /** Asks to delete an item made by hand (a confirmation first). */
+  /** Deletes an item made by hand at once; the toast's Undo brings it back. */
   readonly deleteItem: (itemId: NodeId) => void
+  /** One place up or down in the section's list (the "…" menu; WCAG 2.5.7). */
+  readonly moveItemUp: (itemId: NodeId, sectionId: NodeId) => void
+  readonly moveItemDown: (itemId: NodeId, sectionId: NodeId) => void
+  /** One place up or down among the sections of the same parent. */
+  readonly moveSectionUp: (sectionId: NodeId) => void
+  readonly moveSectionDown: (sectionId: NodeId) => void
 
   // --- tags (D60) ---------------------------------------------------------------------------
   /** Adds a tag to the venue's list under the id the caller made; true when it was saved. */

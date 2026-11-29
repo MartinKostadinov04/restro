@@ -12,6 +12,8 @@
  * - `till_section`: the section mirrors a category of the till: it can be hidden, never deleted
  *   (D92; the venue's own sections can be);
  * - `rejected`: apply() refused an op (for example a move that would nest sections too deep);
+ * - `stale`: an Undo found the thing changed since (a deleted item or section that is no longer
+ *   deleted): it is left as it is, never written over;
  * - `failed`: something broke on the server (logged there).
  */
 export type ActionErrorCode =
@@ -21,6 +23,7 @@ export type ActionErrorCode =
   | 'till_venue'
   | 'till_section'
   | 'rejected'
+  | 'stale'
   | 'failed'
 
 /**

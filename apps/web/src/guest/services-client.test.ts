@@ -23,7 +23,6 @@ import {
   payEmailKey,
   payHandleKey,
   payRecentKey,
-  SHARE_IDLE_MS,
   shareHandleKey,
   type TableServicesDeps,
 } from './services-client'
@@ -2145,7 +2144,7 @@ describe('splitting the amount (#544)', () => {
     return { ...base, ordering: { ...base.ordering, paying: 'on' as const, sharing: true } }
   }
 
-  /** What `GET /api/guest/share` answers while two phones are settling together. */
+  /** The share a state answer carries while two phones are settling together (#596). */
   const shareAnswer = (changes: Record<string, unknown> = {}) => ({
     id: PY,
     number: 'R3T8W',
@@ -2162,9 +2161,35 @@ describe('splitting the amount (#544)', () => {
     lines: [{ name: { en_US: 'Negroni' }, quantity: '1', amountMinor: 1_050 }],
     mine: null,
     timeZone: 'Europe/Sofia',
-    next: 2_000,
     ...changes,
   })
+
+  const mine = (state = 'held') => ({
+    state,
+    reason: null,
+    amountMinor: 1_625,
+    tipMinor: 0,
+    form: null,
+  })
+
+  /** The whole state and the unchanged answer, each with the share or without one. */
+  const whole = (share?: object, version = 1) => ({
+    ...sharingTable(version),
+    ...(share === undefined ? {} : { next: 2_000, share }),
+  })
+  const quiet = (share?: object) => ({
+    unchanged: true,
+    version: 1,
+    next: 2_000,
+    location: 'off',
+    night: 'open',
+    groupKey: 0,
+    ...(share === undefined ? {} : { share }),
+  })
+
+  /** The table's state with the share `share` decides at each poll. */
+  const server = (share: () => object | undefined) => (url: string) =>
+    json(200, url.includes('since=') ? quiet(share()) : whole(share()))
 
   /** A store of the browser's, holding this phone's own part until the day ends. */
   function store(initial: Record<string, string> = {}) {
@@ -2177,108 +2202,177 @@ describe('splitting the amount (#544)', () => {
     }
   }
 
-  /** The table's state, and the share once asked for; `share` decides that answer. */
-  const server =
-    (share: () => Response, state: (version: number) => GuestTableState = sharingTable) =>
-    (url: string) =>
-      url.endsWith('/api/guest/share') ? share() : json(200, state(1))
-
-  const urls = (h: { calls: { url: string }[] }) => h.calls.map((call) => call.url)
-
-  it('never asks where the venue cannot close one bill with several payments', async () => {
-    const h = harness(server(() => json(200, null), tableState))
-    h.client.setScreen('bill')
-    h.client.start()
-    await h.tick()
-    await h.tick()
-    expect(urls(h)).toEqual(['/api/guest/state?view=bill', '/api/guest/state?view=bill&since=1'])
+  const held = () => store({ [shareHandleKey(CODE)]: `${HANDLE}|4600000` })
+  const handleOf = (call: { init: RequestInit } | undefined) =>
+    (call?.init.headers as Record<string, string> | undefined)?.['X-Restro-Payment']
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const accepted = (handle: string | null = null) => ({
+    result: {
+      actionId: crypto.randomUUID(),
+      status: 'accepted',
+      code: null,
+      subjectId: null,
+      ref: null,
+    },
+    state: sharingTable(1),
+    pass: null,
+    handle,
+  })
+  const hold = () => ({
+    kind: 'share.hold' as const,
+    actionId: crypto.randomUUID(),
+    paymentId: PY,
+    part: { kind: 'rest' as const },
+    tipMinor: null,
+    tipPercent: null,
   })
 
-  it('asks as soon as the state says the venue shares, though the bill opened first', async () => {
-    const h = harness(server(() => json(200, null)))
-    // The invite link is `…#pay`: the face has the bill open before any answer has come, so the
-    // screen alone cannot say whether there is a share to read.
+  it('polls one address, and draws the share the state carries (#596)', async () => {
+    let share: object | undefined
+    const h = harness(server(() => share))
     h.client.setScreen('bill')
     h.client.start()
-    await h.tick()
-    expect(urls(h)).toEqual(['/api/guest/state?view=bill'])
-    await h.tick()
-    expect(h.calls[1]?.url).toBe('/api/guest/share')
-  })
-
-  it('reads on at the idle gap while the table has no share yet', async () => {
-    const h = harness(server(() => json(200, null)))
-    h.client.setScreen('bill')
-    h.client.start()
-    await h.tick()
     await h.tick()
     expect(h.client.getState().share).toBeNull()
-    expect(h.nextWait()).toBe(SHARE_IDLE_MS)
+    // Started by another phone: the parts move under an unchanged version.
+    share = shareAnswer()
     await h.tick()
-    expect(h.calls[2]?.url).toBe('/api/guest/share')
+    expect(h.client.getState().share).toMatchObject({ id: PY, leftMinor: 1_625, mine: null })
+    share = shareAnswer({ leftMinor: 0, holds: 2 })
+    await h.tick()
+    expect(h.client.getState().share?.leftMinor).toBe(0)
+    share = undefined
+    await h.tick()
+    expect(h.client.getState().share).toBeNull()
+    expect(h.calls.map((call) => call.url)).toEqual([
+      '/api/guest/state?view=bill',
+      '/api/guest/state?view=bill&since=1',
+      '/api/guest/state?view=bill&since=1',
+      '/api/guest/state?view=bill&since=1',
+    ])
+    expect(handleOf(h.calls[0])).toBeUndefined()
   })
 
-  it('follows the server’s own cadence once a share is on, and draws it', async () => {
-    const h = harness(server(() => json(200, shareAnswer())))
-    h.client.setScreen('bill')
+  it.each(['requested', 'awaiting_guest', 'held', 'unconfirmed'])(
+    'keeps the fast poll while the share is %s, on any screen',
+    async (state) => {
+      const h = harness(server(() => shareAnswer({ state })))
+      h.client.start()
+      for (let i = 0; i < 6; i++) {
+        await h.tick()
+        expect(h.nextWait()).toBe(2_000)
+      }
+    },
+  )
+
+  it.each(['captured', 'released'])(
+    'backs off as at any quiet table once the share is %s',
+    async (state) => {
+      const h = harness(server(() => shareAnswer({ state })))
+      h.client.start()
+      await h.tick()
+      const gaps: (number | undefined)[] = []
+      for (let i = 0; i < 4; i++) {
+        await h.tick()
+        gaps.push(h.nextWait())
+      }
+      expect(gaps).toEqual([2_000, 4_000, 8_000, 15_000])
+    },
+  )
+
+  it('backs off while the share is one the guest sent away', async () => {
+    const h = harness(server(() => shareAnswer()))
     h.client.start()
     await h.tick()
+    h.client.dismissShare()
+    expect(h.client.getState().share).toBeNull()
     await h.tick()
-    expect(h.nextWait()).toBe(2_000)
-    const share = h.client.getState().share
-    expect(share?.id).toBe(PY)
-    expect(share?.leftMinor).toBe(1_625)
-    expect(share?.mine).toBeNull()
+    await h.tick()
+    expect(h.nextWait()).toBe(4_000)
+    expect(h.client.getState().share).toBeNull()
   })
 
-  it('reads its own part wherever the phone is, with its handle', async () => {
+  it('sends its handle with the poll, and draws its own part', async () => {
+    const kept = held()
     const h = harness(
-      server(() =>
-        json(
-          200,
-          shareAnswer({
-            mine: { state: 'held', reason: null, amountMinor: 1_625, tipMinor: 0, form: null },
-          }),
-        ),
-      ),
-      { durable: store({ [shareHandleKey(CODE)]: `${HANDLE}|4600000` }) },
+      server(() => shareAnswer({ mine: mine() })),
+      { durable: kept },
     )
     h.client.start()
     await h.tick()
-    expect(h.calls[0]?.url).toBe('/api/guest/share')
-    const sent = h.calls[0]?.init.headers as Record<string, string> | undefined
-    expect(sent?.['X-Restro-Payment']).toBe(HANDLE)
+    await h.tick()
+    expect(h.calls.map(handleOf)).toEqual([HANDLE, HANDLE])
+    expect(h.client.getState().share?.mine?.state).toBe('held')
+    expect(kept.kept.has(shareHandleKey(CODE))).toBe(true)
+  })
+
+  it.each([
+    ['no share', undefined],
+    ['a share with no part of its own', shareAnswer()],
+  ])('forgets its handle when the state carries %s', async (_, share) => {
+    const kept = held()
+    const h = harness(
+      server(() => share),
+      { durable: kept },
+    )
+    h.client.start()
+    await h.tick()
+    expect(kept.kept.has(shareHandleKey(CODE))).toBe(false)
+    await h.tick()
+    expect(handleOf(h.calls[1])).toBeUndefined()
+  })
+
+  it('polls at once after a share command', async () => {
+    const h = harness((url) =>
+      url.endsWith('/actions') ? json(200, accepted()) : json(200, sharingTable()),
+    )
+    h.client.start()
+    await h.tick()
+    expect(h.nextWait()).toBe(10_000)
+    await h.client.dispatch(hold())
+    expect(h.nextWait()).toBe(0)
+  })
+
+  it('keeps the part a hold brought while a poll without its handle was out', async () => {
+    let release: ((response: Response) => void) | null = null
+    let polls = 0
+    const kept = store()
+    const h = harness(
+      (url) => {
+        if (url.endsWith('/actions')) return json(200, accepted(HANDLE))
+        polls += 1
+        if (polls !== 2) return json(200, whole(shareAnswer({ mine: polls > 2 ? mine() : null })))
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
+      },
+      { durable: kept },
+    )
+    h.client.start()
+    await h.tick()
+    await h.tick()
+    await h.client.dispatch(hold())
+    // The poll that was out answers for a phone with no part: it must not drop the new handle.
+    ;(release as unknown as (response: Response) => void)(json(200, whole(shareAnswer())))
+    await settled()
+    expect(kept.kept.has(shareHandleKey(CODE))).toBe(true)
+    expect(h.nextWait()).toBe(0)
+    await h.tick()
+    expect(handleOf(h.calls.at(-1))).toBe(HANDLE)
     expect(h.client.getState().share?.mine?.state).toBe('held')
   })
 
   it('nudges its own part after the card form’s redirect, and leaves a word it cannot use', async () => {
-    const mine = {
-      state: 'awaiting_guest',
-      reason: null,
-      amountMinor: 1_625,
-      tipMinor: 0,
-      form: null,
-    }
     const word = store({ [PAY_RETURNED_KEY]: 'share' })
     const h = harness(
-      (url: string) => {
-        if (url.endsWith('/actions')) {
-          const body = {
-            result: { status: 'accepted', code: null, subjectId: null, ref: null },
-            state: sharingTable(2),
-            pass: null,
-            handle: null,
-          }
-          return json(200, body)
-        }
-        return url.endsWith('/api/guest/share')
-          ? json(200, shareAnswer({ mine }))
-          : json(200, sharingTable(1))
-      },
-      { memory: word, durable: store({ [shareHandleKey(CODE)]: `${HANDLE}|4600000` }) },
+      (url) =>
+        url.endsWith('/actions')
+          ? json(200, accepted())
+          : json(200, whole(shareAnswer({ mine: mine('awaiting_guest') }))),
+      { memory: word, durable: held() },
     )
     h.client.start()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await settled()
     const sent = h.calls
       .filter((call) => call.url.endsWith('/actions'))
       .map((call) => JSON.parse(String(call.init.body)).command.kind)
@@ -2289,31 +2383,114 @@ describe('splitting the amount (#544)', () => {
     // the address wrote it, and the tab that holds the part reads it.
     const alone = store({ [PAY_RETURNED_KEY]: 'share' })
     const other = harness(
-      server(() => json(200, shareAnswer())),
+      server(() => shareAnswer()),
       { memory: alone },
     )
     other.client.start()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await settled()
     expect(other.calls.some((call) => call.url.endsWith('/actions'))).toBe(false)
     expect(alone.kept.get(PAY_RETURNED_KEY)).toBe('share')
   })
 
-  it('forgets the part the server does not know, and keeps reading the table’s share', async () => {
-    let gone = false
-    const kept = store({ [shareHandleKey(CODE)]: `${HANDLE}|4600000` })
+  it.each([
+    [0, 1_800],
+    [0.5, 2_000],
+    [0.999999, 2_200],
+  ])('jitters the fast poll by up to ±10% (random %d)', async (random, wait) => {
     const h = harness(
-      server(() => (gone ? json(404, { code: 'unknown_payment' }) : json(200, shareAnswer()))),
-      { durable: kept },
+      server(() => shareAnswer()),
+      { random: () => random },
     )
-    gone = true
-    h.client.setScreen('bill')
     h.client.start()
     await h.tick()
-    expect(kept.kept.has(shareHandleKey(CODE))).toBe(false)
-    // The part is gone, not the share: a phone on the bill of a sharing venue reads on.
+    expect(h.nextWait()).toBeCloseTo(wait, 0)
+  })
+
+  it('leaves a slower pace as the server says it', async () => {
+    const h = harness(() => json(200, sharingTable()), { random: () => 0 })
+    h.client.start()
     await h.tick()
-    gone = false
-    await h.tick()
-    expect(urls(h).filter((url) => url.endsWith('/api/guest/share')).length).toBeGreaterThan(1)
+    expect(h.nextWait()).toBe(10_000)
+  })
+
+  // Twelve phones of one table mid-split, against the code's 20 requests a second (#596).
+  describe('a table of twelve phones mid-split', () => {
+    const RUN_MS = 120_000
+
+    /** A small seeded generator (mulberry32), so a run is the same every time. */
+    function seeded(seed: number) {
+      let a = seed
+      return () => {
+        a = (a + 0x6d2b79f5) | 0
+        let t = Math.imul(a ^ (a >>> 15), 1 | a)
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+      }
+    }
+
+    /** Runs the twelve on one fake clock; each request is logged at its virtual time. */
+    async function run(startAt: (random: () => number) => number) {
+      let clock = 0
+      const queue: { at: number; run: () => void; cancelled: boolean }[] = []
+      const requests: { at: number; url: string }[] = []
+      const random = seeded(596)
+      const later = (run: () => void, ms: number) => {
+        const timer = { at: clock + ms, run, cancelled: false }
+        queue.push(timer)
+        return () => {
+          timer.cancelled = true
+        }
+      }
+      const answer = server(() => shareAnswer())
+      const phones = Array.from({ length: 12 }, () =>
+        createTableServices({
+          code: CODE,
+          phone: PHONE,
+          now: () => clock,
+          random,
+          fetch: async (url) => {
+            requests.push({ at: clock, url })
+            return answer(url)
+          },
+          setTimer: later,
+        }),
+      )
+      for (const phone of phones) later(() => phone.start(), startAt(random))
+      for (;;) {
+        let next: (typeof queue)[number] | undefined
+        for (const timer of queue) {
+          if (!timer.cancelled && (next === undefined || timer.at < next.at)) next = timer
+        }
+        if (next === undefined || next.at >= RUN_MS) break
+        clock = next.at
+        next.cancelled = true
+        next.run()
+        await settled()
+      }
+      for (const phone of phones) phone.stop()
+      return requests
+    }
+
+    /** The most requests in any one second starting at or after `from`. */
+    function busiestSecond(requests: { at: number }[], from = 0) {
+      const times = requests.map((request) => request.at).filter((at) => at >= from)
+      return Math.max(
+        ...times.map((start) => times.filter((at) => at >= start && at < start + 1_000).length),
+      )
+    }
+
+    it('asks about six times a second, at one address', async () => {
+      const requests = await run((random) => random() * 2_000)
+      const perSecond = requests.length / (RUN_MS / 1_000)
+      expect(perSecond).toBeGreaterThanOrEqual(5.5)
+      expect(perSecond).toBeLessThanOrEqual(6.5)
+      expect(requests.filter((request) => request.url.includes('/api/guest/share'))).toEqual([])
+      expect(busiestSecond(requests)).toBeLessThanOrEqual(15)
+    })
+
+    it('drifts apart when all twelve start in step', async () => {
+      const requests = await run(() => 0)
+      expect(busiestSecond(requests, 30_000)).toBeLessThan(12)
+    })
   })
 })

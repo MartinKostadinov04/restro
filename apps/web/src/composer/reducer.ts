@@ -99,6 +99,21 @@ export type ComposerOp =
   | { readonly type: 'deleteSection'; readonly sectionId: NodeId }
   /** An item leaves the menu: every list it was in. */
   | { readonly type: 'deleteItem'; readonly itemId: NodeId }
+  /** The Undo of a delete: the item is back, in the lists (with the keys) it was in. */
+  | {
+      readonly type: 'restoreItem'
+      readonly item: ComposerItem
+      readonly placements: readonly { readonly sectionId: NodeId; readonly sortKey: string }[]
+    }
+  /**
+   * The Undo of a section's delete: the section and the sections that went with it are back
+   * (`sections[0]` is the one deleted, as the view had it), and so are the placements.
+   */
+  | {
+      readonly type: 'restoreSection'
+      readonly sections: readonly ComposerSection[]
+      readonly placements: readonly (ComposerPlacement & { readonly sectionId: NodeId })[]
+    }
 
 const byKeyThenId = (a: { sortKey: string; id: string }, b: { sortKey: string; id: string }) =>
   a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
@@ -406,6 +421,62 @@ function deleteItem(view: ComposerView, op: Extract<ComposerOp, { type: 'deleteI
   }
 }
 
+function restoreItem(view: ComposerView, op: Extract<ComposerOp, { type: 'restoreItem' }>) {
+  const { item } = op
+  if (view.items[item.id]) return view
+  const placements: Record<NodeId, readonly ComposerPlacement[]> = { ...view.placements }
+  let placed = false
+  for (const { sectionId, sortKey } of op.placements) {
+    if (!view.sections[sectionId]) continue
+    placed = true
+    placements[sectionId] = [...(placements[sectionId] ?? []), { itemId: item.id, sortKey }].sort(
+      (a, b) =>
+        byKeyThenId({ sortKey: a.sortKey, id: a.itemId }, { sortKey: b.sortKey, id: b.itemId }),
+    )
+  }
+  return {
+    ...view,
+    items: { ...view.items, [item.id]: item },
+    placements,
+    unsortedIds:
+      placed || view.unsortedIds.includes(item.id)
+        ? view.unsortedIds
+        : [...view.unsortedIds, item.id],
+  }
+}
+
+function restoreSection(view: ComposerView, op: Extract<ComposerOp, { type: 'restoreSection' }>) {
+  const [top] = op.sections
+  if (!top || view.sections[top.id]) return view
+  const sections: Record<NodeId, ComposerSection> = { ...view.sections }
+  for (const section of op.sections) sections[section.id] = section
+  let rootIds = view.rootIds
+  if (top.parentId === null) rootIds = orderSiblings(sections, [...rootIds, top.id])
+  else {
+    const parent = sections[top.parentId]
+    if (!parent) return view
+    sections[top.parentId] = {
+      ...parent,
+      childIds: orderSiblings(sections, [...parent.childIds, top.id]),
+    }
+  }
+  const placements: Record<NodeId, readonly ComposerPlacement[]> = { ...view.placements }
+  for (const section of op.sections) placements[section.id] = []
+  for (const { itemId, sectionId, sortKey } of op.placements) {
+    placements[sectionId] = [...(placements[sectionId] ?? []), { itemId, sortKey }].sort((a, b) =>
+      byKeyThenId({ sortKey: a.sortKey, id: a.itemId }, { sortKey: b.sortKey, id: b.itemId }),
+    )
+  }
+  const placedNow = new Set(op.placements.map((placement) => placement.itemId))
+  return {
+    ...view,
+    sections,
+    rootIds,
+    placements,
+    unsortedIds: view.unsortedIds.filter((id) => !placedNow.has(id)),
+  }
+}
+
 /** The view after one change. */
 export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
   switch (op.type) {
@@ -419,6 +490,10 @@ export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
       return deleteSection(view, op)
     case 'deleteItem':
       return deleteItem(view, op)
+    case 'restoreItem':
+      return restoreItem(view, op)
+    case 'restoreSection':
+      return restoreSection(view, op)
     case 'setSoldOut':
       return setSoldOut(view, op)
     case 'setItemTags':

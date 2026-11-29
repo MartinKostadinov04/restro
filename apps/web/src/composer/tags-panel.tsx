@@ -10,7 +10,10 @@ import { type Locale, newId, type TagId } from '@restro/core'
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   GripVerticalIcon,
+  MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
 } from 'lucide-react'
@@ -18,6 +21,12 @@ import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import {
   Sheet,
@@ -51,6 +60,7 @@ export function TagsPanel({
   enabledLocales: readonly Locale[]
 }) {
   const t = useTranslations('composer.tags')
+  const actions = useTranslations('composer.actions')
   const { view, createTag, updateTag, moveTag, setTagArchived } = useComposer()
   /** The tag being edited, or `'new'` for the create form. */
   const [editing, setEditing] = useState<TagId | 'new' | null>(null)
@@ -74,6 +84,20 @@ export function TagsPanel({
         active.map((tag) => tag.id),
         moved.id,
         destination.index,
+      ),
+    )
+  }
+
+  /** One place up or down in the list: the "…" menu's way to reorder without dragging (2.5.7). */
+  function step(tagId: TagId, by: -1 | 1) {
+    const at = active.findIndex((tag) => tag.id === tagId)
+    if (at < 0 || at + by < 0 || at + by >= active.length) return
+    moveTag(
+      tagId,
+      beforeIdForDrop(
+        active.map((tag) => tag.id),
+        tagId,
+        at + by,
       ),
     )
   }
@@ -215,6 +239,42 @@ export function TagsPanel({
                                   >
                                     <ArchiveIcon aria-hidden />
                                   </Button>
+                                  {active.length > 1 ? (
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon"
+                                          className="size-8"
+                                          aria-label={actions('more', { name: tag.name })}
+                                          data-testid="tag-menu"
+                                        >
+                                          <MoreHorizontalIcon aria-hidden />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="end">
+                                        {index > 0 ? (
+                                          <DropdownMenuItem
+                                            data-testid="tag-move-up"
+                                            onSelect={() => step(tag.id, -1)}
+                                          >
+                                            <ArrowUpIcon aria-hidden />
+                                            {actions('moveUp')}
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                        {index < active.length - 1 ? (
+                                          <DropdownMenuItem
+                                            data-testid="tag-move-down"
+                                            onSelect={() => step(tag.id, 1)}
+                                          >
+                                            <ArrowDownIcon aria-hidden />
+                                            {actions('moveDown')}
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  ) : null}
                                 </div>
                               )}
                             </li>

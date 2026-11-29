@@ -160,6 +160,40 @@ describe('GET /api/guest/state', () => {
     expect(core.guestState.mock.lastCall?.[1]).not.toHaveProperty('pass')
   })
 
+  it('hands core the payment handle, answers the share it returns and logs neither (#596)', async () => {
+    const share = {
+      id: newId('py'),
+      number: 'K7Q2M',
+      state: 'awaiting_guest',
+      reason: null,
+      currency: 'EUR',
+      sharedMinor: 10_000,
+      heldMinor: 4_000,
+      claimedMinor: 4_000,
+      leftMinor: 6_000,
+      minimumMinor: 50,
+      endsAt: null,
+      holds: 1,
+      lines: [],
+      mine: { state: 'held', reason: null, amountMinor: 4_000, tipMinor: 0, form: null },
+      timeZone: 'Europe/Sofia',
+    }
+    core.guestState.mockResolvedValue({ ok: true, answer: { ...state(5), share } })
+    const response = await handleGuestState(
+      get('', `Table ${CODE}`, { 'X-Restro-Payment': HANDLE }),
+      deps,
+    )
+    expect(await response.json()).toEqual({ ...state(5), share })
+    expect(core.guestState).toHaveBeenLastCalledWith(
+      pool,
+      expect.objectContaining({ handle: HANDLE }),
+    )
+    // A misshapen one is no handle: the state is still answered.
+    await handleGuestState(get('', `Table ${CODE}`, { 'X-Restro-Payment': 'short' }), deps)
+    expect(core.guestState.mock.lastCall?.[1].handle).toBeUndefined()
+    expect(JSON.stringify([log.logError.mock.calls, log.logInfo.mock.calls])).not.toContain(HANDLE)
+  })
+
   it('answers a table code past its request rate 429 with Retry-After', async () => {
     core.guestState.mockResolvedValue({ ok: false, code: 'rate_limited', retryAfter: 1 })
     const response = await handleGuestState(get(), deps)
