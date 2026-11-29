@@ -5,8 +5,9 @@
 //
 //   - the bar tablet reads whose prepayment it is, how much and from when, and closes the to-do in
 //     two taps and the number (the field, then Save), with no PIN: the row leaves and stays gone;
-//   - a waiter's own phone, in Bulgarian at 390 px, reads the same row without the guest's name
-//     (his role does not work reservations) and with no sideways scroll;
+//   - a waiter's own phone, in Bulgarian at 390 px, reads the same row (his Staff role works
+//     tonight's reservations, so it names the guest) with no sideways scroll; a role that may not
+//     answer Needs you sees no field (prepay-receipt-row.test.tsx);
 //   - the owner's Log words the number typed back.
 //
 // The issue itself at capture (the POS's four outcomes) is the worker's integration test
@@ -120,13 +121,14 @@ test('the to-do says whose prepayment, how much and from when, with the field to
   await expect(todo(page).getByRole('button', { name: 'Save' })).toBeDisabled()
 })
 
-test('a waiter’s phone reads the row in Bulgarian at 390 px, without the name and with no sideways scroll', async () => {
+test('a waiter’s phone reads the row in Bulgarian at 390 px, with no sideways scroll', async () => {
   const { page } = waiter
   await open(page)
   const row = todo(page)
   await expect(row).toHaveCount(1)
-  await expect(row).toContainText(/Издайте касова бележка за предплащане от .*50,00/)
-  await expect(row).not.toContainText('Колева')
+  await expect(row).toContainText(
+    /Издайте касова бележка за предплащането на Колева от 50,00\s€, дължима от \d{2}:\d{2}/,
+  )
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
     false,
   )

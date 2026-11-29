@@ -926,7 +926,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
 
       const asHostess = await tonightAs(floorOnlyId)
       expect(asHostess(tableOf('D1'))?.parties).toEqual([
-        { reservationId: id, name: 'Елена Димитрова', partySize: 6 },
+        { reservationId: id, name: 'Елена Димитрова', partySize: 6, prepaid: null },
       ])
       // A table nobody is seated at has no party, even though it is open for phones.
       await accept({ type: 'table.open', tableId: tableOf('D2') })
@@ -953,7 +953,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
         } as ServiceCommand)
       ).reservationId as Id<'rv'>
       expect((await tonightAs(floorOnlyId))(tableOf('D3'))?.parties).toEqual([
-        { reservationId: walkIn, name: null, partySize: 3 },
+        { reservationId: walkIn, name: null, partySize: 3, prepaid: null },
       ])
       await accept({ type: 'reservation.release_spots', reservationId: walkIn })
     })
