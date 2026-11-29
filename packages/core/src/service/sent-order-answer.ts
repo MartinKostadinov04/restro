@@ -15,6 +15,7 @@ import { z } from 'zod'
 
 import { idSchema } from '../ids'
 import { defineCommand, type ServiceTx } from './definition'
+import { rerollNightOrders } from './night-orders-reroll'
 import { LIFT_REASONS, liftTablePauses } from './pauses'
 import { accepted, refused, type ServiceResult } from './results'
 import { moveSentOrder, ORDER_UNCONFIRMED_ALERT, ORDER_UNCONFIRMED_CAUSE } from './sent-order'
@@ -115,6 +116,8 @@ async function answer(
       details: { alertId: alert.id },
     })
   }
+  // A night already closed is written again whole (#659, D144), after every row lock above.
+  await rerollNightOrders(stx, { day: sent.serviceDate, retainUntil: sent.retainUntil })
   return accepted(null, { details: { changed: true, state: to, lifted } })
 }
 

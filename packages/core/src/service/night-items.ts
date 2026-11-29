@@ -12,19 +12,15 @@
 //     same item on two lines of one order is one order.
 //   - The item's name is not stored (rule 3, D75): a reader joins our node id to the menu.
 //
-// The app role holds SELECT and INSERT on the table and no UPDATE, on purpose, so the write is
-// `on conflict do nothing`, not an upsert. Nothing rewrites a night's orders today: a repeat
-// close returns early on the day's `service_days` row, and the re-roll of a closed night only
-// redoes the door's counts (`reservation-counts.ts`). A night's rows are therefore written once,
-// with the totals, and only when that insert actually wrote the day's row.
-//
-// Known edge, not handled here: staff can still answer an Unconfirmed sent order "found" after the
-// night closed (`sent_order.answer` checks no day). That only ever adds an `added` order, never
-// removes one, so no row here could have to go; the totals ignore that order too, and so does
-// this table.
+// The write is an upsert on the item's key, from all the night's `added` sent orders, never a
+// delta: the close writes the rows with the day's totals, and a late answer to an order of a
+// closed night (`night-orders-reroll.ts`, #659) writes them again whole. So the app role holds
+// UPDATE on the table, and still no DELETE. An item no order holds any more (a pay-first round
+// taken off the bill by `payment.answer`) keeps its stored row: the table's checks allow no zero
+// row and nothing may delete one.
 
 import { nightItems, sentOrders } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { addMinor, multiplyMinor } from '../money'
 import type { ServiceTx } from './definition'
@@ -66,8 +62,8 @@ export function soldItems(
 }
 
 /**
- * Writes the closed day's `night_items`. The caller has locked the day's sent orders and calls
- * this only when it wrote the day's `service_days` row. Returns how many rows it wrote.
+ * Writes the day's `night_items` from its `added` sent orders, setting an existing row's numbers
+ * to the recomputed ones. The caller holds the night's counts lock. Returns how many rows it wrote.
  */
 export async function writeNightItems(stx: ServiceTx, day: string): Promise<number> {
   const added = await stx.tx
@@ -94,7 +90,15 @@ export async function writeNightItems(stx: ServiceTx, day: string): Promise<numb
   const written = await stx.tx
     .insert(nightItems)
     .values(rows)
-    .onConflictDoNothing()
+    .onConflictDoUpdate({
+      target: [nightItems.tenantId, nightItems.venueId, nightItems.serviceDate, nightItems.itemId],
+      set: {
+        quantity: sql`excluded.quantity`,
+        amountMinor: sql`excluded.amount_minor`,
+        sentOrders: sql`excluded.sent_orders`,
+        ...stx.provenance,
+      },
+    })
     .returning({ itemId: nightItems.itemId })
   return written.length
 }
