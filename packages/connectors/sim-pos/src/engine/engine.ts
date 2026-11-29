@@ -571,13 +571,19 @@ export class SimEngine {
   }
 
   /** Validates one row and prices it from the catalogue; changes nothing. */
-  #planRow(row: RowIn, index: number, outside: boolean): PlannedRow {
+  #planRow(row: RowIn, index: number, outside: boolean | 'part_payment'): PlannedRow {
     const s = this.switches
     const article = this.state.articles.find((a) => a.id === row.article)
     if (article === undefined) throw new PosRefusal('article_unknown', 'no such article', index)
     if (article.tip && !s.tipAsLine) throw new UndefinedBehaviour('a tip as a row', 'Q41')
-    if (article.tip !== (row.amountMinor !== null)) {
-      // Only a tip row names its amount; every other price comes from the POS (rule 5).
+    const partPayment = article.partPayment === true
+    if (partPayment !== (outside === 'part_payment')) {
+      // The part-payment department is sold only in a sale of its own (M1), and only it there.
+      throw new UndefinedBehaviour('a part payment outside a sale with no table', 'M1')
+    }
+    if ((article.tip || partPayment) !== (row.amountMinor !== null)) {
+      // Only a tip row or a part payment names its amount; every other price comes from the POS
+      // (rule 5).
       throw new UndefinedBehaviour('a row with an amount of its own that is not a tip')
     }
     if (article.soldOut) throw new PosRefusal('sold_out', 'the article is sold out', index)
@@ -772,8 +778,12 @@ export class SimEngine {
     noReceipt: boolean,
   ): Record<string, unknown> {
     const s = this.switches
+    if (call.table === null) return this.#counterSale(login, call, noReceipt)
     if (!s.oneCallSale)
       throw new UndefinedBehaviour('opening, paying and closing in one call', 'Q4')
+    if (call.receiptEmail !== null) {
+      throw new UndefinedBehaviour('an electronic receipt on a one-call sale', 'Q38')
+    }
     const table = this.#table(login, call.table)
     this.#writable()
     if (this.#openBills(table.id).length > 0) {
@@ -790,6 +800,57 @@ export class SimEngine {
     if (s.ticketOnOneCallSale) this.#print(bill, 'sale', login, rows)
     const receipt = this.#takePayments(bill, call.payments, login, noReceipt, null)
     return { bill: bill.id, ...(receipt !== null && s.receiptNumberOnClose ? { receipt } : {}) }
+  }
+
+  /**
+   * A sale with no table (`prepaymentSale`, M1, M3): the venue's part-payment department, one
+   * row of the amount, paid and closed at once with its receipt, as a cashier rings up an advance.
+   * Its bill is on no table, so no table's reading ever shows it, and no ticket prints.
+   */
+  #counterSale(
+    login: SimLogin,
+    call: Extract<SimCall, { method: 'sale' }>,
+    noReceipt: boolean,
+  ): Record<string, unknown> {
+    const s = this.switches
+    if (!s.prepaymentSale) throw new UndefinedBehaviour('a sale with no table', 'M1')
+    this.#writable()
+    if (call.receiptEmail !== null && !s.electronicReceipt) {
+      throw new UndefinedBehaviour('an electronic receipt', 'Q38')
+    }
+    if (call.rows.length === 0) throw new PosRefusal('bad_request', 'a sale needs rows')
+    const planned = call.rows.map((row, index) => this.#planRow(row, index, 'part_payment'))
+    const at = this.clock.now().toISOString()
+    const bill: SimBill = {
+      id: this.#id('bill'),
+      table: '',
+      state: 'open',
+      openedAt: at,
+      openedBy: login.id,
+      rows: planned.map(
+        (row): SimRow => ({ ...row, id: this.#id('row'), by: login.id, at, pending: false }),
+      ),
+      chargeMinor: 0,
+      lockedBy: null,
+      payments: [],
+      receipt: null,
+      closedAt: null,
+      day: this.state.day,
+    }
+    this.state.bills.push(bill)
+    const receipt = this.#takePayments(bill, call.payments, login, noReceipt, call.receiptEmail)
+    return {
+      bill: bill.id,
+      ...(receipt !== null && s.receiptNumberOnClose ? { receipt } : {}),
+      ...(call.receiptEmail === null
+        ? {}
+        : {
+            electronicReceipt: receipt === null ? 'not_issued' : 'issued',
+            ...(receipt !== null && s.electronicReceiptFile
+              ? { receiptFile: receiptFileOf(receipt) }
+              : {}),
+          }),
+    }
   }
 
   /** Checks and takes the payments, closes the bill, and answers its receipt number or null. */
@@ -971,7 +1032,7 @@ export class SimEngine {
   }
 
   #firstArticle(): string {
-    const article = this.state.articles.find((a) => !a.tip && !a.soldOut)
+    const article = this.state.articles.find((a) => !a.tip && !a.partPayment && !a.soldOut)
     if (article === undefined) throw new SimSetupError('no article is on sale')
     return article.id
   }

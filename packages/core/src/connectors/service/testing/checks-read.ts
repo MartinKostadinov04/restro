@@ -4,7 +4,7 @@
 
 import { isDeepStrictEqual } from 'node:util'
 import { ServiceCapabilitiesSchema } from '../capabilities'
-import type { ServiceContext } from '../connector'
+import type { ServiceConnector, ServiceContext } from '../connector'
 import {
   AvailabilitySchema,
   FloorSchema,
@@ -65,6 +65,16 @@ export const capabilitiesCheck: Check<ReadHarness> = async ({ connector }) => {
       readsClosed
         ? 'readClosedBill is offered but readClosedBills is not declared'
         : 'readClosedBills is declared but readClosedBill is missing',
+    )
+  }
+  // A reader's harness may hand the whole connector: the write that rests on a declaration too.
+  const issues =
+    typeof (connector as Partial<ServiceConnector>).issuePrepaymentReceipt === 'function'
+  if (issues !== connector.capabilities.prepaymentReceipt) {
+    problems.push(
+      issues
+        ? 'issuePrepaymentReceipt is offered but prepaymentReceipt is not declared'
+        : 'prepaymentReceipt is declared but issuePrepaymentReceipt is missing',
     )
   }
   return problems

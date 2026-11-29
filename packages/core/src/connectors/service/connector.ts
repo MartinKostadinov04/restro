@@ -19,6 +19,8 @@ import type {
   IsolatedHandle,
   IsolateLinesRequest,
   IsolateLinesResult,
+  IssuePrepaymentReceiptRequest,
+  IssuePrepaymentReceiptResult,
   PayAndCloseRequest,
   PayAndCloseResult,
   ProbeResult,
@@ -76,7 +78,7 @@ export interface ServiceReader {
   readClosedBill?(ctx: ServiceContext, bill: IsolatedHandle): Promise<Reading<ClosedBill | null>>
 }
 
-/** The whole interface: the reads and the four waiter-action writes. */
+/** The whole interface: the reads and the waiter-action writes. */
 export interface ServiceConnector extends ServiceReader {
   /**
    * Add a round to the table's bill: the bill `chooseTargetBill` picks, or a new one where
@@ -111,4 +113,16 @@ export interface ServiceConnector extends ServiceReader {
   ): Promise<WriteOutcome<PayAndCloseResult>>
   /** Part 2: put the isolated lines back on the real table. */
   undoIsolate(ctx: ServiceContext, request: UndoIsolateRequest): Promise<WriteOutcome<EmptyResult>>
+  /**
+   * A prepayment's receipt (D175), present only where `prepaymentReceipt` is declared: a sale of
+   * its own, as a cashier rings up an advance at the counter (open a bill, add the one line, take
+   * the payment, ask for the receipt; never a table's bill, never an item, price or setting). It
+   * is made once: a timeout is `unknown` and is never tried again, since a second sale is a
+   * second receipt. With a `receiptEmail` (where `electronicReceipt` is declared) the receipt is
+   * electronic, as a close's (`electronicReceipt`: `sent`, `file` or `not_issued`).
+   */
+  issuePrepaymentReceipt?(
+    ctx: ServiceContext,
+    request: IssuePrepaymentReceiptRequest,
+  ): Promise<WriteOutcome<IssuePrepaymentReceiptResult>>
 }

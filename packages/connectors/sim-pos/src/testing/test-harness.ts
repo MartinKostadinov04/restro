@@ -56,6 +56,7 @@ export function simPosHarness(options: SimHarnessOptions): WriteHarness {
     login: { user: login.id, password: login.password },
     switches: engine.switches,
     tipItem: engine.state.articles.find((article) => article.tip)?.id,
+    partPaymentItem: engine.state.articles.find((article) => article.partPayment === true)?.id,
   })
 
   const reset = () => {

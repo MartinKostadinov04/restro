@@ -608,6 +608,33 @@ export const PayAndCloseResultSchema = z
   )
 export type PayAndCloseResult = z.output<typeof PayAndCloseResultSchema>
 
+/**
+ * A prepayment's receipt (D175, #585), where `prepaymentReceipt` is declared: the amount taken
+ * online, sold as a sale of its own in the venue's part-payment department, paid with the POS's
+ * payment type and closed with its receipt. Never on a table's bill.
+ */
+export const IssuePrepaymentReceiptRequestSchema = z.strictObject({
+  /** What was taken from the guest's card: the one line's amount and the payment's. */
+  amountMinor: MinorSchema.positive(),
+  /** The POS's payment type, where `closeWithPaymentType` is declared; else null. */
+  paymentType: PosRefSchema.nullable(),
+  /**
+   * The guest's email, where he asked for an emailed receipt and `electronicReceipt` is declared
+   * (#186). Absent for paper. Personal data: carried to this one call and never recorded.
+   */
+  receiptEmail: ReceiptEmailSchema.optional(),
+  /** Restro's own reference for the sale: the prepayment's. */
+  ref: WriteRefSchema,
+})
+export type IssuePrepaymentReceiptRequest = z.output<typeof IssuePrepaymentReceiptRequestSchema>
+
+/**
+ * What the sale answered: its receipt number (null where the POS printed none, which is no
+ * receipt), and, where it was given an email, what became of the electronic receipt, as a close's.
+ */
+export const IssuePrepaymentReceiptResultSchema = PayAndCloseResultSchema
+export type IssuePrepaymentReceiptResult = PayAndCloseResult
+
 /** Put isolated lines back on the real table (D122 §8: a declined card, a failed last check). */
 export const UndoIsolateRequestSchema = z.strictObject({
   isolated: IsolatedHandleSchema,

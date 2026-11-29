@@ -27,6 +27,7 @@ import {
   type FloorTable,
   type IsolatedHandle,
   minorToDecimal,
+  type PayAndCloseResult,
   type PosBill,
   type PosRef,
   posRef,
@@ -62,6 +63,12 @@ export interface SimPosConnectorOptions {
    * group А). Without it `recordTipOnClose` is not declared, whatever the switches allow.
    */
   readonly tipItem?: string
+  /**
+   * The venue's part-payment article (ЧАСТИЧНИ ПЛАЩАНИЯ, D175), set up by the venue in its POS:
+   * a prepayment's receipt is one row of it (`prepaymentSale`, M1). Without it
+   * `prepaymentReceipt` is not declared, whatever the switches allow.
+   */
+  readonly partPaymentItem?: string
 }
 
 /** A POS answer the connector cannot take: an undefined behaviour, a malformed request, or a shape it doesn't know. */
@@ -238,10 +245,12 @@ function thousandths(text: string): number | null {
 
 export function createSimPosConnector(options: SimPosConnectorOptions): ServiceConnector {
   const tipItem = options.tipItem ?? null
+  const partPaymentItem = options.partPaymentItem ?? null
   const declared = capabilitiesOf(options.switches)
   const capabilities = Object.freeze({
     ...declared,
     recordTipOnClose: declared.recordTipOnClose && tipItem !== null,
+    prepaymentReceipt: declared.prepaymentReceipt && partPaymentItem !== null,
   })
   const client: SimClient = simClient(options.transport, options.login)
   const currency: Currency = options.currency ?? 'EUR'
@@ -370,11 +379,68 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
       }
     })
 
+  /** A close's or a sale's answer as its result: the number, and what became of the email. */
+  function receiptResult(
+    answer: z.output<typeof CloseAnswer>,
+    receiptEmail: string | undefined,
+  ): PayAndCloseResult {
+    const receiptNumber = capabilities.receiptNumberOnClose ? (answer.receipt ?? null) : null
+    if (receiptEmail === undefined) return { receiptNumber }
+    // The close is done whatever became of the receipt. A receipt not issued, or a file Restro
+    // cannot pass on, is "not issued": the waiter brings paper (D127, #186).
+    if (answer.electronicReceipt !== 'issued') {
+      return { receiptNumber, electronicReceipt: 'not_issued' }
+    }
+    if (!capabilities.electronicReceiptFile) return { receiptNumber, electronicReceipt: 'sent' }
+    const receiptFile = safeReceiptFile(answer.receiptFile)
+    return receiptFile === null
+      ? { receiptNumber, electronicReceipt: 'not_issued' }
+      : { receiptNumber, electronicReceipt: 'file', receiptFile }
+  }
+
+  /**
+   * A prepayment's receipt (D175): one sale with no table, posted once and never retried; an
+   * email only where the POS issues an electronic receipt.
+   */
+  const issuePrepaymentReceipt: ServiceConnector['issuePrepaymentReceipt'] = async (
+    ctx,
+    request,
+  ) => {
+    if (!capabilities.prepaymentReceipt || partPaymentItem === null) {
+      return refusal('not_supported', 'bill', "the POS takes no prepayment's sale from Restro")
+    }
+    if (request.receiptEmail !== undefined && !capabilities.electronicReceipt) {
+      return refusal('not_supported', 'bill', 'the POS issues no electronic receipt')
+    }
+    const amount = minorToDecimal(request.amountMinor)
+    const body = {
+      rows: [
+        {
+          article: partPaymentItem,
+          quantity: '1',
+          amount,
+          ...(capabilities.ownLineReference ? { ref: request.ref } : {}),
+        },
+      ],
+      payments: [
+        { ...(request.paymentType === null ? {} : { type: request.paymentType.pos }), amount },
+      ],
+      ...(request.receiptEmail === undefined ? {} : { receiptEmail: request.receiptEmail }),
+    }
+    const sent = await within(ctx.timings.writeTimeoutMs, (signal) =>
+      write.postSale(paced(ctx), body, signal),
+    )
+    if (!ok(sent)) return failureOf(sent)
+    const answer = parse(CloseAnswer, sent.body, "the prepayment's sale")
+    return { kind: 'done', result: receiptResult(answer, request.receiptEmail) }
+  }
+
   return {
     kind: SIM_KIND,
     capabilities,
     callsPerSecond: options.switches.rateLimit.perSecond,
     ...(capabilities.readClosedBills ? { readClosedBill } : {}),
+    ...(capabilities.prepaymentReceipt ? { issuePrepaymentReceipt } : {}),
 
     async probe(ctx) {
       const sent = await within(ctx.timings.probeBudgetMs, (signal) =>
@@ -668,24 +734,7 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
       if (!ok(sent)) return failureOf(sent)
       const answer = parse(CloseAnswer, sent.body, 'the close')
       inFlight.delete(request.isolated.ref.pos)
-      const receiptNumber = capabilities.receiptNumberOnClose ? (answer.receipt ?? null) : null
-      if (request.receiptEmail === undefined) return { kind: 'done', result: { receiptNumber } }
-      // The close is done whatever became of the receipt. A receipt not issued, or a file Restro
-      // cannot pass on, is "not issued": the waiter brings paper (D127, #186).
-      if (answer.electronicReceipt !== 'issued') {
-        return { kind: 'done', result: { receiptNumber, electronicReceipt: 'not_issued' } }
-      }
-      if (!capabilities.electronicReceiptFile) {
-        return { kind: 'done', result: { receiptNumber, electronicReceipt: 'sent' } }
-      }
-      const receiptFile = safeReceiptFile(answer.receiptFile)
-      return {
-        kind: 'done',
-        result:
-          receiptFile === null
-            ? { receiptNumber, electronicReceipt: 'not_issued' }
-            : { receiptNumber, electronicReceipt: 'file', receiptFile },
-      }
+      return { kind: 'done', result: receiptResult(answer, request.receiptEmail) }
     },
 
     async undoIsolate(ctx, request) {

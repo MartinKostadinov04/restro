@@ -14,7 +14,7 @@
 //   POST /api/bills/{bill}/move                      moveRows
 //   POST /api/bills/{bill}/void                      voidRow
 //   POST /api/bills/{bill}/close                     closeBill
-//   POST /api/sales                                  sale
+//   POST /api/sales                                  sale (no `table`: a prepayment's, M1)
 
 import { decimalToMinor } from '@restro/core'
 import { z } from 'zod'
@@ -62,9 +62,10 @@ const CloseBody = z.strictObject({
   receiptEmail: z.email().nullish(),
 })
 const SaleBody = z.strictObject({
-  table: Id,
+  table: Id.nullish(),
   rows: z.array(RowBody).max(100),
   payments: z.array(PaymentBody).max(10),
+  receiptEmail: z.email().nullish(),
 })
 
 function rowIn(row: z.output<typeof RowBody>): RowIn {
@@ -165,9 +166,10 @@ export function route(method: string, url: URL, body: unknown): Route {
     if (first === 'sales' && id === undefined) {
       return parsed(SaleBody, body, (b) => ({
         method: 'sale',
-        table: b.table,
+        table: b.table ?? null,
         rows: b.rows.map(rowIn),
         payments: b.payments.map(paymentIn),
+        receiptEmail: b.receiptEmail ?? null,
       }))
     }
     return notFound

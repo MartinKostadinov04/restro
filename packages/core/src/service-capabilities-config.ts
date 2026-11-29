@@ -56,6 +56,11 @@ export interface RecordedServiceCapabilities {
    * sharing a bill by amount is not offered at the table.
    */
   readonly closeWithSeveralPayments: boolean
+  /**
+   * The POS issues a prepayment's receipt as a sale of its own when the money is taken (D175,
+   * #585): else the till to-do is the only path, and the booking page offers no emailed receipt.
+   */
+  readonly prepaymentReceipt: boolean
 }
 
 /** Nothing declared: the cautious answer. */
@@ -69,6 +74,7 @@ export const NO_RECORDED_SERVICE_CAPABILITIES: RecordedServiceCapabilities = Obj
   electronicReceipt: false,
   electronicReceiptFile: false,
   closeWithSeveralPayments: false,
+  prepaymentReceipt: false,
 })
 
 function snakeCase(name: string): string {
@@ -99,5 +105,6 @@ export function readServiceCapabilities(config: unknown): RecordedServiceCapabil
     electronicReceipt: stored.electronic_receipt === true,
     electronicReceiptFile: stored.electronic_receipt_file === true,
     closeWithSeveralPayments: stored.close_with_several_payments === true,
+    prepaymentReceipt: stored.prepayment_receipt === true,
   }
 }

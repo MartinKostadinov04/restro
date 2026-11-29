@@ -11,7 +11,10 @@ export interface RowOut {
   readonly note?: string | null
   readonly options?: readonly string[]
   readonly ref?: string
-  /** Only on a row of the tip article, as part of a close (D127): never a price (rule 5). */
+  /**
+   * Only on a row of the tip article, as part of a close (D127), or of the part-payment article,
+   * as a prepayment's sale (D175): never a price (rule 5).
+   */
   readonly amount?: string
 }
 
@@ -52,4 +55,21 @@ export function closeBill(
   signal: AbortSignal,
 ): Promise<Sent> {
   return client.post(`/api/bills/${segment(bill)}/close`, body, signal)
+}
+
+/**
+ * A sale with no table, a booking's prepayment (D175): one row of the part-payment article with
+ * the amount, the card payment, and the bill closed with its receipt, as a cashier rings up an
+ * advance at the till: open a bill, add a round, take a payment, a receipt.
+ */
+export function postSale(
+  client: SimClient,
+  body: {
+    readonly rows: readonly RowOut[]
+    readonly payments: readonly { readonly type?: string; readonly amount: string }[]
+    readonly receiptEmail?: string
+  },
+  signal: AbortSignal,
+): Promise<Sent> {
+  return client.post('/api/sales', body, signal)
 }
