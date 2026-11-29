@@ -3937,6 +3937,23 @@ export const RESERVATION_PREPAY_STATES = ['none', 'asked', 'held', 'taken', 'rel
 const RESERVATION_PREPAY_STATE_VALUES = sql.raw(`('none', 'asked', 'held', 'taken', 'released')`)
 
 /**
+ * How the money on a reservation came (D136's money record, #584): a closed list. `online` is the
+ * booking's own prepayment through the provider (#582); the others are recorded by hand.
+ */
+export const RESERVATION_PREPAY_METHODS = ['cash', 'card', 'bank_transfer', 'online'] as const
+
+const RESERVATION_PREPAY_METHOD_VALUES = sql.raw(`('cash', 'card', 'bank_transfer', 'online')`)
+
+/**
+ * Whether the money on a reservation was given back (D136, #584): `none` until a cancel or delete
+ * answers the money question or a refund is recorded; then kept by the club, to be given back, or
+ * given back.
+ */
+export const RESERVATION_PREPAY_RETURNS = ['none', 'kept', 'to_give_back', 'given_back'] as const
+
+const RESERVATION_PREPAY_RETURN_VALUES = sql.raw(`('none', 'kept', 'to_give_back', 'given_back')`)
+
+/**
  * A reservation (`rv_`; D135, D137): a booking, a walk-in, a waiting party or a block, in one
  * table with one `kind`. It belongs to a **service day**, not a calendar date (D45): a booking
  * taken for 01:00 belongs to the night that began the evening before.
@@ -3949,8 +3966,10 @@ const RESERVATION_PREPAY_STATE_VALUES = sql.raw(`('none', 'asked', 'held', 'take
  * writes a Log entry naming the reservation (D141), so ticket #329 reads where the party was from
  * the Log rather than from a second copy that could disagree with it.
  *
- * The four `prepay_` columns are D136's money record, written by the booking's prepayment (#582,
- * `core/service/reservations/prepayment.ts`): integer minor units only (rule 8), never a float.
+ * The `prepay_` columns are D136's money record: the amount (integer minor units only, rule 8,
+ * never a float), how it came (`prepay_method`) and whether it was given back (`prepay_return`),
+ * filled in by hand or by the booking's prepayment (#582, `core/service/reservations/prepayment.ts`;
+ * #584). `prepay_state` is the online prepayment's own life.
  */
 export const reservations = restro.table(
   'reservations',
@@ -3999,6 +4018,10 @@ export const reservations = restro.table(
     prepayCurrency: text('prepay_currency'),
     prepayState: text('prepay_state').notNull().default('none'),
     prepayPaymentId: text('prepay_payment_id'),
+    /** How the money came (#584): null until money is recorded. */
+    prepayMethod: text('prepay_method'),
+    /** Whether the money was given back (#584). */
+    prepayReturn: text('prepay_return').notNull().default('none'),
     /**
      * SHA-256 of the guest's booking token, lower-case hex (#579): what the guest's own link is
      * looked up by, never the token itself. Set on an online booking when it is made. No slow
@@ -4112,6 +4135,15 @@ export const reservations = restro.table(
     check(
       'reservations_prepay_payment_id',
       sql`${t.prepayPaymentId} is null or ${t.prepayPaymentId} ~ '^py_[0-9A-Za-z]+$'`,
+    ),
+    // How the money came and whether it went back are said only of an amount (#584).
+    check(
+      'reservations_prepay_method',
+      sql`${t.prepayMethod} is null or (${t.prepayMethod} in ${RESERVATION_PREPAY_METHOD_VALUES} and ${t.prepayMinor} is not null)`,
+    ),
+    check(
+      'reservations_prepay_return',
+      sql`${t.prepayReturn} in ${RESERVATION_PREPAY_RETURN_VALUES} and (${t.prepayReturn} = 'none' or ${t.prepayMinor} is not null)`,
     ),
     check(
       'reservations_pay_rule',
