@@ -236,7 +236,10 @@ export function OnlinePrepaymentRows({
         )}
       </SettingRow>
       {/* The filing line (#585, D175): a reminder only, with none of Restro's company details. */}
-      <p className="break-words px-3 pb-3 text-sm text-muted-foreground" data-testid="rs-prepay-filing">
+      <p
+        className="break-words px-3 pb-3 text-sm text-muted-foreground"
+        data-testid="rs-prepay-filing"
+      >
         {t('rs_prepay_filing')}
       </p>
       {terms.payingOn ? null : (

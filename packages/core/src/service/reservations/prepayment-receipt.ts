@@ -82,11 +82,7 @@ async function lockPrepayment(stx: ServiceTx, id: string) {
     })
     .from(payments)
     .where(
-      and(
-        eq(payments.id, id),
-        eq(payments.venueId, stx.venueId),
-        eq(payments.kind, 'prepayment'),
-      ),
+      and(eq(payments.id, id), eq(payments.venueId, stx.venueId), eq(payments.kind, 'prepayment')),
     )
     .for('update')
   if (row === undefined || row.reservationId === null) return null
@@ -366,7 +362,9 @@ export async function prepaymentReceiptTodos(
  */
 export async function venueEmailsPrepaymentReceipt(tx: ReadTx, venueId: string): Promise<boolean> {
   const pos = await readVenueCapabilities(tx, venueId)
-  return pos.some((capabilities) => capabilities.prepaymentReceipt && capabilities.electronicReceipt)
+  return pos.some(
+    (capabilities) => capabilities.prepaymentReceipt && capabilities.electronicReceipt,
+  )
 }
 
 /**

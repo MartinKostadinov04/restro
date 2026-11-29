@@ -210,12 +210,12 @@ function Content({
                       : row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined
                         ? prepayReceiptTitle(row.prepayReceipt)
                         : row.kind === 'night_end'
-                        ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
-                        : row.kind === 'paused'
-                          ? t('g_t', { table: tableName(row.table, row.numbered) })
-                          : row.kind === 'approval'
-                            ? t('a_t')
-                            : t('s_t'),
+                          ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
+                          : row.kind === 'paused'
+                            ? t('g_t', { table: tableName(row.table, row.numbered) })
+                            : row.kind === 'approval'
+                              ? t('a_t')
+                              : t('s_t'),
         )
         .join('. '),
     )

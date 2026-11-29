@@ -110,8 +110,7 @@ async function bookingVenue(
     // Whether the venue's account can take a prepayment now (#582): read only for the file.
     const account = withOffer ? await prepaymentAccountOf(tx, venueId) : null
     // Whether its POS can email the prepayment's receipt (#585): read only for the file.
-    const receiptEmail =
-      account !== null && (await venueEmailsPrepaymentReceipt(tx, venueId))
+    const receiptEmail = account !== null && (await venueEmailsPrepaymentReceipt(tx, venueId))
     return { venue, settings: settings ?? null, guestMay, offer, account, receiptEmail }
   })
 }

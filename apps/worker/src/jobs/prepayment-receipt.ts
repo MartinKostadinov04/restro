@@ -45,15 +45,16 @@ type Method = (typeof PREPAYMENT_RECEIPT_METHODS)[number]
 export interface ReceiptPos {
   readonly capabilities: Pick<ServiceCapabilities, 'electronicReceipt' | 'electronicReceiptFile'>
   /** The sale, recorded `issueReceipt` before and after (the payment jobs' `writePos`). */
-  issue(
-    request: IssuePrepaymentReceiptRequest,
-  ): Promise<WriteOutcome<IssuePrepaymentReceiptResult>>
+  issue(request: IssuePrepaymentReceiptRequest): Promise<WriteOutcome<IssuePrepaymentReceiptResult>>
 }
 
 /** What the payment jobs lend the receipt step (`./payments.ts`). */
 export interface PrepaymentReceiptKit {
   /** The guest's wish for the receipt by email and his address now (`prepaymentReceiptAsk`). */
-  ask(payment: { readonly id: string; readonly reservationId: string }): Promise<PrepaymentReceiptAsk>
+  ask(payment: {
+    readonly id: string
+    readonly reservationId: string
+  }): Promise<PrepaymentReceiptAsk>
   /**
    * Runs `use` with the first of the venue's POS instances whose connector declares
    * `prepaymentReceipt` and whose connection is not paused, its turn held; with null where none.
@@ -158,7 +159,10 @@ export async function prepaymentReceiptStep(
     const number = ReceiptNumberSchema.safeParse(outcome.result.receiptNumber)
     if (!number.success) {
       // A number Restro cannot store: the receipt exists, and staff type it as the till shows it.
-      kit.log.warn({ paymentId: payment.id }, "the POS's prepayment receipt number is not one Restro keeps")
+      kit.log.warn(
+        { paymentId: payment.id },
+        "the POS's prepayment receipt number is not one Restro keeps",
+      )
       await due('unknown')
       return
     }

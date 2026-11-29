@@ -5,6 +5,8 @@
 //
 // It owns its own rows: every run clears the club's reservations and starts the night again, so no
 // story inherits another's. Nothing here is a Restro write path — a fixture is not app code.
+import { createHash } from 'node:crypto'
+
 import { newId } from '@restro/core'
 import type pg from 'pg'
 
@@ -37,7 +39,8 @@ export interface SeededNights {
  * night two linked groups are seen on (#540): Иванова on three tables (two next to each other,
  * one apart) and Петров on two, each table with a bill read, one of Иванова's not read at all;
  * and the requests night (#578): two online requests nobody has answered yet, one to confirm and
- * one to decline.
+ * one to decline; and the prepayment night (#585): a booking whose prepayment was taken and whose
+ * receipt the till owes.
  */
 export const RESERVATION_SCENES = [
   'book',
@@ -46,12 +49,15 @@ export const RESERVATION_SCENES = [
   'book-change-tables',
   'book-requests',
   'book-linked-groups',
+  'book-prepay-receipt',
 ] as const
 export type ReservationScene = (typeof RESERVATION_SCENES)[number]
 
 /** The tables this fixture writes, cleared newest-dependency-first before each run. */
 const OWNED = [
   'log_entries',
+  // Only the bookings' prepayments (#585): a table's payments are the night's (`night <name>`).
+  'payments',
   'reservation_spots',
   'reservations',
   'reservation_nights',
@@ -97,6 +103,8 @@ export const BOOK = {
   requestedToo: 'Николова',
   /** A spot nobody holds tonight, for the request's Confirm. */
   free: 'Маса 9',
+  /** The prepayment night (#585): the guest whose prepayment's receipt the till owes. */
+  prepaid: 'Колева',
 } as const
 
 /** The club's one regular on the venue's list (#333): three letters of the name suggest him. */
@@ -132,6 +140,11 @@ export async function seedReservationsNight(
       await owner.query(
         `delete from restro.log_entries
          where tenant_id = $1 and (reservation_id is not null or guest_id is not null)`,
+        [tenantId],
+      )
+    } else if (table === 'payments') {
+      await owner.query(
+        `delete from restro.payments where tenant_id = $1 and kind = 'prepayment'`,
         [tenantId],
       )
     } else {
@@ -631,6 +644,62 @@ export async function seedReservationsNight(
         label,
       })
     }
+  }
+
+  // A booking's prepayment taken at Confirm whose receipt the POS did not issue (#585): the till
+  // owes it, so the to-do waits in "Needs you" from the moment the money was taken, as
+  // `prepayment.receipt` leaves it with outcome `due`. No spot: the to-do is the venue's, not a
+  // table's.
+  if (scene === 'book-prepay-receipt') {
+    const guest = newId('gu')
+    await owner.query(
+      `insert into restro.guests
+         (id, tenant_id, venue_id, phone_key, name, phone, source, actor, job_id)
+       values ($1, $2, $3, '359888555222', $4, '+359888555222', $5, $6, $7)`,
+      [guest, tenantId, venueId, BOOK.prepaid, ...SEED],
+    )
+    const paymentId = newId('py')
+    const booked = await reservation({
+      serviceDate: day,
+      starts: `now() + interval '90 minutes'`,
+      kind: 'booking',
+      status: 'reserved',
+      partySize: 4,
+      // Swapped for the guest record below: `reservation` gives a booking one or the other.
+      label: BOOK.prepaid,
+    })
+    await owner.query(
+      `update restro.reservations
+         set guest_id = $2, party_label = null, prepay_minor = 5000, prepay_currency = 'EUR',
+             prepay_state = 'taken', prepay_payment_id = $3
+       where id = $1`,
+      [booked, guest, paymentId],
+    )
+    await owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+          amount_minor, captured_minor, currency, provider_kind, settled_at, receipt_to_bring_at,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 5000, 5000, 'EUR', 'sim-pay',
+               now() - interval '40 minutes', now() - interval '40 minutes', 'worker', 'system',
+               'e2e-seed')`,
+      [
+        paymentId,
+        tenantId,
+        venueId,
+        booked,
+        day,
+        createHash('sha256').update(paymentId).digest('hex'),
+      ],
+    )
+    await owner.query(
+      `insert into restro.log_entries
+         (tenant_id, venue_id, at, service_date, kind, reservation_id, payment_id, guest_id,
+          to_state, details, retention, source, actor, job_id)
+       values ($1, $2, now() - interval '40 minutes', $3, 'prepayment.receipt', $4, $5, $6, 'due',
+               '{"reason":"refused"}'::jsonb, 'record', 'worker', 'system', 'e2e-seed')`,
+      [tenantId, venueId, day, booked, paymentId, guest],
+    )
   }
 
   // One spot kept out of use (#327, D137): a block of the club's own, with its reason and no end

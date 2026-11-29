@@ -59,6 +59,7 @@
     "tonight-more.spec.ts": 97,
     "tonight-offline.spec.ts": 63,
     "tonight-pay.spec.ts": 24,
+    "tonight-prepay-receipt.spec.ts": 12,
     "tonight-receipt.spec.ts": 11,
     "tonight-refunds.spec.ts": 28,
     "tonight.spec.ts": 55,

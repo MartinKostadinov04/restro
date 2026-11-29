@@ -114,7 +114,10 @@ import {
 } from './reservations/linked-group'
 import { payRuleAtTable, payRulesAtTables } from './reservations/pay-rule'
 import { compareSpotNames } from './reservations/plan-state'
-import { type PrepaymentReceiptTodo, prepaymentReceiptTodos } from './reservations/prepayment-receipt'
+import {
+  type PrepaymentReceiptTodo,
+  prepaymentReceiptTodos,
+} from './reservations/prepayment-receipt'
 import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-parties'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'

@@ -159,7 +159,36 @@ describe('the booking page of the Editorial Market (#577)', () => {
       note: null,
       areaId: null,
       spotIds: [],
+      receiptByEmail: false,
     })
+  })
+
+  it("offers the prepayment receipt's tick only where the venue can email it, and sends it (#585)", () => {
+    const prepayment = { amount: '20,00 €', wording: null, refundWording: null }
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={{ ...BOOKING, prepayment: { ...prepayment, receiptEmail: false } }}
+        binding={bindingOf()}
+      />,
+    )
+    expect(screen.queryByLabelText('Email me the receipt')).toBeNull()
+    cleanup()
+
+    const binding = bindingOf()
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={{ ...BOOKING, prepayment: { ...prepayment, receiptEmail: true } }}
+        binding={binding}
+      />,
+    )
+    fill()
+    const tick = screen.getByLabelText('Email me the receipt') as HTMLInputElement
+    expect(tick.checked).toBe(false)
+    fireEvent.click(tick)
+    fireEvent.submit(screen.getByRole('button', { name: 'Send the request' }))
+    expect(binding.send).toHaveBeenCalledWith(expect.objectContaining({ receiptByEmail: true }))
   })
 
   it('shows the answer screen only once the host says the club took it (D72)', () => {

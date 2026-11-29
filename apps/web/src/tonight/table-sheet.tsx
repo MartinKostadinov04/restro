@@ -148,7 +148,10 @@ export function TableSheet({
           {/* What the party prepaid online (#585): the till deducts it; Restro never changes the bill. */}
           {party.prepaid == null ? null : (
             <dd className="text-muted-foreground [overflow-wrap:anywhere]" data-testid="sh-prepaid">
-              {t('sh_prepaid', { amt: money(party.prepaid.amountMinor, party.prepaid.currency) })}
+              {t('sh_prepaid', {
+                amt: money(party.prepaid.amountMinor, party.prepaid.currency),
+                source: view.source,
+              })}
             </dd>
           )}
         </div>

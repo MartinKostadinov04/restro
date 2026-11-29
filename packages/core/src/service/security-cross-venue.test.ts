@@ -121,7 +121,12 @@ const WORKER: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ['payment.stuck', (r) => ({ type: 'payment.stuck', paymentId: r.payment })],
   [
     'prepayment.receipt',
-    (r) => ({ type: 'prepayment.receipt', paymentId: r.payment, outcome: 'due', reason: 'unknown' }),
+    (r) => ({
+      type: 'prepayment.receipt',
+      paymentId: r.payment,
+      outcome: 'due',
+      reason: 'unknown',
+    }),
   ],
   [
     'payment.erase_receipt_email',
