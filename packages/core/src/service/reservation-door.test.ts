@@ -18,6 +18,7 @@ import { noShowRatePercent, storedReservationCounts } from './reservation-counts
 
 const NIGHT = '2026-02-10'
 const EMPTY_NIGHT = '2026-02-11'
+const PAID_ANOTHER_WAY_NIGHT = '2026-02-12'
 const DAY_MS = 86_400_000
 
 interface Row {
@@ -33,7 +34,7 @@ interface Row {
   readonly seated?: string
   readonly ended?: string
   readonly endedByNight?: boolean
-  readonly prepay?: { readonly state: string; readonly minor?: number }
+  readonly prepay?: { readonly state: string; readonly minor?: number; readonly method?: string }
   readonly deleted?: boolean
 }
 
@@ -53,8 +54,8 @@ async function seed(world: ServiceWorld, night: string, row: Row): Promise<strin
     `insert into restro.reservations
        (id, tenant_id, venue_id, service_date, starts_at, created_at, kind, status, party_size,
         party_label, seated_at, ended_at, ended_by_night, prepay_state, prepay_minor,
-        prepay_currency, deleted_at, queue_key, source, actor, job_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+        prepay_currency, prepay_method, deleted_at, queue_key, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18,
              case when $17 then now() end, case when $8 = 'waiting' then 'a0' end,
              'staff', 'system', 'test-seed')`,
     [
@@ -75,6 +76,7 @@ async function seed(world: ServiceWorld, night: string, row: Row): Promise<strin
       row.prepay?.minor ?? null,
       row.prepay?.minor === undefined ? null : 'EUR',
       row.deleted ?? false,
+      row.prepay?.method ?? null,
     ],
   )
   return id
@@ -304,6 +306,29 @@ describe.skipIf(!hasDatabase)('the door in the night’s totals (as the restro_a
       resWaitedSeconds: null,
       resBookedAheadSeconds: null,
       resCancelLeadSeconds: null,
+    })
+  })
+
+  it('counts money put on the record another way (#583) as asked and taken', async () => {
+    const booking = { kind: 'booking', status: 'no_show', size: 2, starts: '21:00' } as const
+    // Cash and card at the door set the state back to `none`; a link only asked still counts asked.
+    await seed(world, PAID_ANOTHER_WAY_NIGHT, {
+      ...booking,
+      prepay: { state: 'none', minor: 3000, method: 'cash' },
+    })
+    await seed(world, PAID_ANOTHER_WAY_NIGHT, {
+      ...booking,
+      prepay: { state: 'none', minor: 2000, method: 'card' },
+    })
+    await seed(world, PAID_ANOTHER_WAY_NIGHT, {
+      ...booking,
+      prepay: { state: 'asked', minor: 1000 },
+    })
+    await close(PAID_ANOTHER_WAY_NIGHT)
+    expect(await totalsOf(PAID_ANOTHER_WAY_NIGHT)).toMatchObject({
+      resPrepayAsked: 3,
+      resPrepayTaken: 2,
+      resPrepayMinor: 5000,
     })
   })
 

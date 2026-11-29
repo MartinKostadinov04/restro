@@ -206,8 +206,6 @@ export async function sendPaymentLink(
   }
   const amountMinor = reservation.prepayMinor ?? online.prepaymentMinor
   const currency = reservation.prepayCurrency ?? stx.venue.currency
-  // counts-unaffected: only the prepayment's own columns and the link's hash move, which no
-  // night counts (D144).
   await stx.tx
     .update(reservations)
     .set({
@@ -219,6 +217,8 @@ export async function sendPaymentLink(
       updatedAt: sql`now()`,
     })
     .where(eq(reservations.id, reservation.id))
+  // The prepayment is counted by its night (#360, D144).
+  stx.touchNight(reservation.serviceDate)
   await logPending(stx, reservation, payment?.id ?? null, 'link_sent', {
     amountMinor,
     currency,
@@ -416,7 +416,6 @@ export async function paidInCash(
       .where(and(eq(payments.id, payment.id), inArray(payments.state, [...AT_FORM])))
     stx.owePaymentStep(payment.id)
   }
-  // counts-unaffected: only the money record's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({
@@ -427,6 +426,8 @@ export async function paidInCash(
       updatedAt: sql`now()`,
     })
     .where(eq(reservations.id, reservation.id))
+  // The money on the record is counted by its night (#360, D144).
+  stx.touchNight(reservation.serviceDate)
   await logPending(stx, reservation, payment?.id ?? null, 'cash', {
     amountMinor: command.amountMinor,
     currency: reservation.prepayCurrency,

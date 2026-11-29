@@ -54,9 +54,16 @@ export interface ReservationCounts {
  */
 export interface ReservationDoor {
   readonly resBlocks: number
-  /** Bookings the guest was asked to prepay (`prepay_state` left `none`: asked, held, taken or let go). */
+  /**
+   * Bookings the guest was asked to prepay (`prepay_state` left `none`: asked, held, taken or let
+   * go), or whose money staff put on the record another way (`prepay_method`, #583: cash, card,
+   * bank transfer, which sets the state back to `none`).
+   */
   readonly resPrepayAsked: number
-  /** Of them, the ones whose money was taken (`prepay_state = 'taken'`). */
+  /**
+   * Of them, the ones whose money was taken: our hold captured (`prepay_state = 'taken'`) or the
+   * money on the record another way. Money given back later (`prepay_return`) is not counted off.
+   */
   readonly resPrepayTaken: number
   /** What was taken, minor units of the venue's currency. */
   readonly resPrepayMinor: number
@@ -99,6 +106,11 @@ export const RESERVATION_COUNT_KEYS = [
   'resCoversSeated',
 ] as const satisfies readonly (keyof ReservationCounts)[]
 
+/** A booking whose money the venue has: our hold captured, or paid another way (#583). */
+const PREPAY_TAKEN = sql.raw(
+  `(prepay_state = 'taken' or (prepay_method is not null and prepay_method <> 'online'))`,
+)
+
 /** The door's counts of `day`, from the reservation rows. */
 export async function reservationCounts(
   tx: Pick<ReadTx, 'execute'>,
@@ -119,9 +131,10 @@ export async function reservationCounts(
       coalesce(sum(party_size) filter (where kind <> 'block' and status in ('seated', 'finished')), 0)
         as "resCoversSeated",
       count(*) filter (where kind = 'block') as "resBlocks",
-      count(*) filter (where kind = 'booking' and prepay_state <> 'none') as "resPrepayAsked",
-      count(*) filter (where kind = 'booking' and prepay_state = 'taken') as "resPrepayTaken",
-      coalesce(sum(prepay_minor) filter (where kind = 'booking' and prepay_state = 'taken'), 0)
+      count(*) filter (where kind = 'booking' and (prepay_state <> 'none' or prepay_method is not null))
+        as "resPrepayAsked",
+      count(*) filter (where kind = 'booking' and ${PREPAY_TAKEN}) as "resPrepayTaken",
+      coalesce(sum(prepay_minor) filter (where kind = 'booking' and ${PREPAY_TAKEN}), 0)
         as "resPrepayMinor",
       round(percentile_cont(0.5) within group (order by extract(epoch from ended_at - seated_at))
         filter (where kind <> 'block' and status = 'finished' and not ended_by_night
