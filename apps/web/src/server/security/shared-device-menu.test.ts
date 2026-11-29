@@ -46,6 +46,8 @@ const MENU_ACTIONS: ReadonlySet<string> = new Set([
   'deleteSectionAction',
   'renameItemAction',
   'deleteItemAction',
+  'restoreItemAction',
+  'restoreSectionAction',
   'setItemsSoldOutAction',
   'setItemPaymentModeAction',
   'createTagAction',

@@ -106,6 +106,11 @@ export interface RenameInput {
   readonly venueId: string
   /** The new text of each language changed; the other languages stay as they are. */
   readonly text: LocalizedText
+  /**
+   * Languages to take our own text out of (the Undo of a rename that added one): the stored value
+   * goes, so what shows is what the till says, or nothing of ours. Never together with `text`.
+   */
+  readonly clear?: readonly Locale[]
   /** The venue's main language: a name keeps a text in it (check V3). */
   readonly defaultLocale: string
   /** The venue's languages: a name is only written in them. */
@@ -125,8 +130,12 @@ export function renamePlan(input: RenameInput): RenamePlan {
   const definition = definitionOf(nodeType, fieldKey)
   if (definition === undefined) return { ok: false }
   const languages = Object.keys(text) as Locale[]
-  if (languages.length === 0) return { ok: false }
+  const clear = input.clear ?? []
+  if (languages.length === 0 && clear.length === 0) return { ok: false }
   if (languages.some((locale) => !input.languages.includes(locale))) return { ok: false }
+  if (clear.some((locale) => !input.languages.includes(locale) || languages.includes(locale))) {
+    return { ok: false }
+  }
   if (languages.some((locale) => !filled(text[locale]))) return { ok: false }
 
   const layers = layerView(doc, nodeId, fieldKey, `venue:${input.venueId}`)
@@ -136,6 +145,7 @@ export function renamePlan(input: RenameInput): RenamePlan {
   const manual = textOf(layers.manual?.value)
   const edited: LocalizedText = {}
   for (const locale of LOCALES) {
+    if (clear.includes(locale)) continue
     const shown = [override[locale], till[locale], manual[locale]].find(filled)
     const wanted = Object.hasOwn(text, locale) ? text[locale]?.trim() : shown
     if (filled(wanted)) edited[locale] = wanted

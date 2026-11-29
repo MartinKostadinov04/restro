@@ -23,7 +23,7 @@ import {
 import { useComposer } from './composer-context'
 import { ItemChips } from './item-chips'
 import { itemName } from './labels'
-import { RenameField } from './rename-field'
+import { RenameField, useFocusAfterRename } from './rename-field'
 import { ItemMenu } from './row-menus'
 import type { ComposerItem } from './view-model'
 
@@ -59,6 +59,7 @@ export function ItemRow({
     startRename,
     renameItem,
   } = useComposer()
+  const pencil = useFocusAfterRename(renaming?.kind === 'item' && renaming.id === itemId)
   const item = view.items[itemId]
   if (!item) return null
   const name = itemName(view, itemId, t('unnamedItem'))
@@ -154,6 +155,7 @@ export function ItemRow({
                     type="button"
                     variant="ghost"
                     size="icon"
+                    ref={pencil}
                     className="size-7 shrink-0 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                     aria-label={t('rename.item', { name })}
                     onClick={() => startRename({ kind: 'item', id: itemId })}

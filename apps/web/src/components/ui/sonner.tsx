@@ -21,7 +21,17 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme}
       className="toaster group"
-      toastOptions={{ duration: 8000 }}
+      // One duration for every toast (operational-screens.md, Undo). The Undo (and any other action)
+      // button meets the 44 px touch floor on a phone (D123) and has the shared focus ring (ring-ring,
+      // as button.tsx); Sonner's own button is 24 px with its own focus shadow, so these are made
+      // important to win over its stylesheet.
+      toastOptions={{
+        duration: 8000,
+        classNames: {
+          actionButton:
+            'phone:h-11! phone:min-w-11! phone:px-4! focus-visible:ring-[3px]! focus-visible:ring-ring!',
+        },
+      }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

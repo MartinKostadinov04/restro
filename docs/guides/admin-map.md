@@ -69,7 +69,8 @@ The baseline rows are D107's, copied from the acceptance walk (`docs/deliverable
 | Take an item back on sale | 2 (chip, then Back on sale) | 2 | Structure | `composer/sold-out-chip.tsx` |
 | Add a section | 2 plus typing | 2 plus typing | Structure | `composer/new-section-dialog.tsx` |
 | Add an item (venue by hand) | 2 plus typing | 2 plus typing | Structure | `composer/new-item-dialog.tsx` |
-| Delete an item or a section (made by hand) | 3 | 3 | Structure | `composer/row-menus.tsx`, `composer/delete-dialog.tsx` |
+| Delete an item or a section (made by hand); no question, the toast's Undo takes it back (#481) | 2 ("…", Delete; Undo on the toast is 1 more) | 2 | Structure | `composer/row-menus.tsx`, `composer/undo.ts` |
+| Move an item, a section or a tag up or down without dragging (#481) | 2 ("…", Move up / Move down) | 2 | Structure, Tags panel | `composer/row-menus.tsx`, `composer/tags-panel.tsx` |
 | Rename an item (made by hand) | 2 plus typing ("…", Rename; the pencil on the row is 1) | same | Structure | `composer/row-menus.tsx`, `composer/rename-field.tsx` |
 | Rename an item that comes from the POS | 3 plus typing? | 3 plus typing? | Structure | `composer/item-sheet-details-tab.tsx` (tap item, pencil on the row, Save) |
 | Add a tag to several items | 3 (tick, Add tag…, the tag) | 3 | Structure | `composer/selection-bar.tsx` |

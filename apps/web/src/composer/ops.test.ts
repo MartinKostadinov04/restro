@@ -6,6 +6,8 @@ import {
   createSectionOps,
   moveSectionOps,
   placeItemOps,
+  restoreItemOps,
+  restoreSectionOps,
   setItemHiddenOps,
   setSectionHiddenOps,
 } from './ops'
@@ -285,6 +287,34 @@ describe('hiding and showing', () => {
     ])
     expect(asManualSet(setSectionHiddenOps({ sectionId: a, hidden: false }))).toEqual([
       { op: 'setNodeStatus', node: { id: a }, status: 'active' },
+    ])
+  })
+})
+
+describe('the Undo of a delete', () => {
+  it('takes an item back by making it active again, or hidden if it was hidden', () => {
+    expect(asManualSet(restoreItemOps({ itemId: item, hidden: false }))).toEqual([
+      { op: 'setNodeStatus', node: { id: item }, status: 'active' },
+    ])
+    expect(asManualSet(restoreItemOps({ itemId: item, hidden: true }))).toEqual([
+      { op: 'setNodeStatus', node: { id: item }, status: 'hidden' },
+    ])
+  })
+
+  it('takes sections back first (each as it was), then the placements the delete removed', () => {
+    const ops = asManualSet(
+      restoreSectionOps({
+        sections: [
+          { id: a, hidden: false },
+          { id: b, hidden: true },
+        ],
+        placements: [{ itemId: item, sectionId: a, sortKey: 'a3' }],
+      }),
+    )
+    expect(ops).toEqual([
+      { op: 'setNodeStatus', node: { id: a }, status: 'active' },
+      { op: 'setNodeStatus', node: { id: b }, status: 'hidden' },
+      { op: 'setPlacement', item: { id: item }, section: { id: a }, sortKey: 'a3' },
     ])
   })
 })

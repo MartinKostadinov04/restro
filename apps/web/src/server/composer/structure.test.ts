@@ -188,3 +188,131 @@ describe('which menu the composer opens', () => {
     expect(pickMenu([], 'nd_a')).toBeNull()
   })
 })
+
+describe('taking a rename back (the Undo puts back what was stored, not what was shown)', () => {
+  const planFor = (
+    doc: MenuDocument,
+    nodeId: NodeId,
+    nodeType: 'section' | 'item',
+    text: Record<string, string>,
+    clear?: readonly ('bg_BG' | 'en_US')[],
+  ) =>
+    renamePlan({
+      doc,
+      nodeId,
+      nodeType,
+      venueId: VENUE,
+      text,
+      ...(clear === undefined ? {} : { clear }),
+      defaultLocale: 'bg_BG',
+      languages: ['bg_BG', 'en_US'],
+    })
+
+  /** The document with Mojito's English name typed in, as the rename just wrote it. */
+  const withEnglishMojito = () => {
+    const doc = document()
+    return {
+      ...doc,
+      values: doc.values.map((entry) =>
+        entry.nodeId === MOJITO && entry.fieldKey === 'name'
+          ? { ...entry, value: { bg_BG: 'Мохито', en_US: 'Mojito' } }
+          : entry,
+      ),
+    }
+  }
+
+  it('a language that had no name of ours is cleared, not filled with the fallback text shown', () => {
+    // Before the rename the item showed its Bulgarian name in English too (a fallback). Writing
+    // that text back would store an English name nobody typed.
+    expect(planFor(withEnglishMojito(), MOJITO, 'item', {}, ['en_US'])).toEqual({
+      ok: true,
+      ops: [
+        {
+          op: 'setField',
+          node: { id: MOJITO },
+          fieldKey: 'name',
+          layer: 'manual',
+          scope: 'master',
+          value: { bg_BG: 'Мохито' },
+        },
+      ],
+    })
+  })
+
+  it('a section of our own is cleared the same way', () => {
+    const doc = document()
+    const titled = {
+      ...doc,
+      values: doc.values.map((entry) =>
+        entry.nodeId === DRINKS ? { ...entry, value: { bg_BG: 'Напитки', en_US: 'Bar' } } : entry,
+      ),
+    }
+    expect(planFor(titled, DRINKS, 'section', {}, ['en_US'])).toMatchObject({
+      ok: true,
+      ops: [{ fieldKey: 'title', layer: 'manual', value: { bg_BG: 'Напитки' } }],
+    })
+  })
+
+  describe('a section of the till (D75, D87)', () => {
+    const renamed = () => {
+      const doc = document()
+      return {
+        ...doc,
+        values: [
+          ...doc.values,
+          { ...value(BEER, 'title', 'override', { bg_BG: 'Наливна' }), basis: { bg_BG: 'Бира' } },
+        ],
+      }
+    }
+
+    it('with no override before, saying the till’s own text again leaves no override', () => {
+      expect(planFor(document(), BEER, 'section', { bg_BG: 'Бира' })).toEqual({
+        ok: true,
+        ops: [],
+      })
+    })
+
+    it('after a rename, saying the till’s text again removes the override the rename made', () => {
+      expect(planFor(renamed(), BEER, 'section', { bg_BG: 'Бира' })).toEqual({
+        ok: true,
+        ops: [
+          {
+            op: 'clearField',
+            node: { id: BEER },
+            fieldKey: 'title',
+            layer: 'override',
+            scope: 'master',
+          },
+        ],
+      })
+    })
+
+    it('a language the till lacks is cleared like one of a hand-made venue (a translation of ours)', () => {
+      const doc = renamed()
+      const translated = {
+        ...doc,
+        values: [...doc.values, value(BEER, 'title', 'manual', { en_US: 'Beer' })],
+      }
+      expect(planFor(translated, BEER, 'section', {}, ['en_US'])).toEqual({
+        ok: true,
+        ops: [
+          {
+            op: 'clearField',
+            node: { id: BEER },
+            fieldKey: 'title',
+            layer: 'manual',
+            scope: 'master',
+          },
+        ],
+      })
+    })
+  })
+
+  it('refuses a clear that leaves the venue’s main language without a name, or names a language twice', () => {
+    expect(planFor(document(), MOJITO, 'item', {}, ['bg_BG'])).toEqual({ ok: false })
+    expect(planFor(withEnglishMojito(), MOJITO, 'item', { en_US: 'X' }, ['en_US'])).toEqual({
+      ok: false,
+    })
+    expect(planFor(document(), MOJITO, 'item', {}, [])).toEqual({ ok: false })
+  })
+})

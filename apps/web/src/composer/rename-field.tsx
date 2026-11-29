@@ -14,6 +14,21 @@ import { cn } from '@/lib/utils'
 /** Most characters in a section title or an item name (the actions' limit). */
 const MAX_NAME_LENGTH = 120
 
+/**
+ * Where the focus goes when a name field closes, saved or cancelled: back to the pencil that opens
+ * it, in the same row, not to the page's body (WCAG 2.4.3). `editing` is whether the field is
+ * open; put the returned ref on the pencil.
+ */
+export function useFocusAfterRename(editing: boolean) {
+  const pencil = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
+  useEffect(() => {
+    if (wasEditing.current && !editing) pencil.current?.focus()
+    wasEditing.current = editing
+  }, [editing])
+  return pencil
+}
+
 export function RenameField({
   initial,
   label,

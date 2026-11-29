@@ -64,6 +64,11 @@ export interface ComposerSection {
   /** The languages whose title is still the till's own (D75); a rename takes its language out. */
   readonly nameFromTillIn?: readonly Locale[]
   /**
+   * The title shown is another language's: none is stored in the interface language. Set only
+   * when true. A rename's Undo then clears the language instead of writing the shown text.
+   */
+  readonly titleFromOtherLanguage?: boolean
+  /**
    * How guests see its items (D92): a vertical list, or a horizontal row (the guest page's strip).
    * Ours on every venue, set in the composer.
    */
@@ -95,6 +100,8 @@ export interface ComposerItem {
   readonly id: NodeId
   /** Name in the interface language ('' when it has none). */
   readonly name: string
+  /** The name shown is another language's (as for sections): set only when true. */
+  readonly nameFromOtherLanguage?: boolean
   readonly price: Money | null
   readonly origin: ComposerOrigin
   readonly hiddenBy: ItemHiddenBy | null
@@ -168,6 +175,16 @@ function textOf(field: ResolvedField | undefined, locale: Locale): string {
     return ''
   }
   return pickLocalized(value as LocalizedText, locale) ?? ''
+}
+
+/** True when the text shown for `locale` is another language's: this one holds none. */
+function shownFromOtherLanguage(field: ResolvedField | undefined, locale: Locale): boolean {
+  const value = field?.value
+  if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) {
+    return false
+  }
+  const exact = (value as LocalizedText)[locale]
+  return textOf(field, locale) !== '' && (exact === undefined || exact.trim() === '')
 }
 
 function moneyOf(field: ResolvedField | undefined): Money | null {
@@ -305,6 +322,9 @@ export function buildComposerView({
       id: section.id,
       parentId,
       title: textOf(section.fields.title, displayLocale),
+      ...(shownFromOtherLanguage(section.fields.title, displayLocale)
+        ? { titleFromOtherLanguage: true }
+        : {}),
       origin: originOf(section.id),
       hidden: node?.status === 'hidden',
       shown: section.visible,
@@ -348,6 +368,9 @@ export function buildComposerView({
     items[id] = {
       id,
       name: textOf(item.fields.name, displayLocale),
+      ...(shownFromOtherLanguage(item.fields.name, displayLocale)
+        ? { nameFromOtherLanguage: true }
+        : {}),
       price: moneyOf(item.fields.price),
       origin: originOf(id),
       hiddenBy: hiddenByOf(
