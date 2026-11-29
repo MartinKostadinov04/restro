@@ -151,6 +151,7 @@ function usePendingRefusal() {
         if (error === 'prepayment_off') return t('pp_off')
         if (error === 'paying_not_set_up') return t('pp_paying_off')
         if (error === 'prepayment_held') return t('pp_already_held')
+        if (error === 'prepayment_busy') return t('pp_busy')
         if (error === 'prepayment_settled') return t('pp_settled')
         if (error === 'prepayment_not_asked') return t('pp_not_asked')
         if (error === 'prepayment_amount_changed' && typeof details?.amountMinor === 'number') {
@@ -260,12 +261,18 @@ export function PaymentLinkDialog({
       currency: offers.currency,
       done: onClose,
     })
-  const saved = detail.email ?? ''
-  const [email, setEmail] = useState(saved)
+  // The address on record is the one the link goes to: never changed from here. The field is
+  // there only where the record holds none.
+  const saved = detail.email?.trim() ?? ''
+  const [email, setEmail] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const fieldId = `rv-prepay-link-email-${detail.row.id}`
 
   function send() {
+    if (saved !== '') {
+      onSend(null)
+      return
+    }
     const typed = email.trim()
     if (typed === '') {
       setProblem(t('pp_link_no_email'))
@@ -276,7 +283,7 @@ export function PaymentLinkDialog({
       return
     }
     setProblem(null)
-    onSend(typed === saved ? null : typed)
+    onSend(typed)
   }
 
   return (
@@ -298,25 +305,33 @@ export function PaymentLinkDialog({
             send()
           }}
         >
-          <label htmlFor={fieldId} className="text-sm text-muted-foreground">
-            {t('pp_link_email')}
-          </label>
-          <Input
-            id={fieldId}
-            type="email"
-            inputMode="email"
-            autoComplete="off"
-            value={email}
-            disabled={busy}
-            aria-invalid={problem === null ? undefined : true}
-            aria-describedby={problem === null ? undefined : `${fieldId}-problem`}
-            data-testid="rv-prepay-link-email"
-            onChange={(event) => {
-              setEmail(event.target.value)
-              setProblem(null)
-            }}
-          />
-          <FieldError id={`${fieldId}-problem`}>{problem}</FieldError>
+          {saved !== '' ? (
+            <p className="text-sm [overflow-wrap:anywhere]" data-testid="rv-prepay-link-to">
+              {t('pp_link_to', { email: saved })}
+            </p>
+          ) : (
+            <>
+              <label htmlFor={fieldId} className="text-sm text-muted-foreground">
+                {t('pp_link_email')}
+              </label>
+              <Input
+                id={fieldId}
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                value={email}
+                disabled={busy}
+                aria-invalid={problem === null ? undefined : true}
+                aria-describedby={problem === null ? undefined : `${fieldId}-problem`}
+                data-testid="rv-prepay-link-email"
+                onChange={(event) => {
+                  setEmail(event.target.value)
+                  setProblem(null)
+                }}
+              />
+              <FieldError id={`${fieldId}-problem`}>{problem}</FieldError>
+            </>
+          )}
           <DialogFooter>
             <Button
               type="submit"

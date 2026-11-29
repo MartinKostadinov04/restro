@@ -629,6 +629,7 @@ export {
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
   type PrepaymentStep,
+  paidAnotherWay,
   prepaymentAccountOf,
   prepaymentCaptureDue,
   prepaymentCaptureMinor,

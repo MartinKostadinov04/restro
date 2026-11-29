@@ -673,8 +673,8 @@ describe('the night’s end (#332)', () => {
   })
 })
 
-describe('a card hold that ends in 48 hours (#583)', () => {
-  it('is one tableless to-do per booking, raised when its last 48 hours began', () => {
+describe('a card hold that ends within 48 hours (#583)', () => {
+  it('is one tableless to-do per booking, raised when its last 48 hours began, naming its end', () => {
     const captureBefore = new Date('2026-10-29T20:00:00Z')
     const v = view(
       tonight({
@@ -688,7 +688,13 @@ describe('a card hold that ends in 48 hours (#583)', () => {
       kind: 'prepay_warn',
       tableId: '',
       at: '2026-10-27T20:00:00.000Z',
-      prepayWarn: { reservationId: 'rv_1', name: 'Maria', serviceDate: '2026-10-29' },
+      prepayWarn: {
+        reservationId: 'rv_1',
+        name: 'Maria',
+        serviceDate: '2026-10-29',
+        // The provider's deadline, in the venue's zone (Sofia, summer time over by 10-29).
+        endsAt: { date: '2026-10-29', time: '22:00' },
+      },
     })
   })
 

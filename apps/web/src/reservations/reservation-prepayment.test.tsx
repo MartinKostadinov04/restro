@@ -281,7 +281,7 @@ describe("the sheet's money still wanted (#583)", () => {
     )
   })
 
-  it('sends to the address on record without retyping it', async () => {
+  it('sends to the address on record, naming it, with no field to change it', async () => {
     const user = userEvent.setup()
     const onSendLink = vi.fn()
     renderWithIntl(
@@ -295,6 +295,8 @@ describe("the sheet's money still wanted (#583)", () => {
       />,
     )
     await user.click(screen.getByTestId('rv-prepay-link'))
+    expect(screen.getByTestId('rv-prepay-link-to').textContent).toContain('maria@example.com')
+    expect(screen.queryByTestId('rv-prepay-link-email')).toBeNull()
     await user.click(screen.getByTestId('rv-prepay-link-send'))
     expect(onSendLink).toHaveBeenCalledWith(expect.objectContaining({ email: null }))
   })

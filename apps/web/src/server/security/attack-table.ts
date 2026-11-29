@@ -48,6 +48,13 @@ export interface Attack {
    * of ok is right and the check is only that the victim did not move.
    */
   readonly ownOrganisation?: boolean
+  /**
+   * The platform's prepayment gate is open and the venue's Paying reads set up for this call (the
+   * test opens them), so a check behind the gate is reached at all.
+   */
+  readonly opensPrepayment?: true
+  /** The one refusal the action must answer with (`{ ok: false, error }`), where it is known. */
+  readonly refusal?: string
 }
 
 const KEYS = (id: string) => [{ id, key: 'a1' }]
@@ -2762,6 +2769,10 @@ export const MIXED: readonly Attack[] = [
   },
   {
     action: 'sendPaymentLinkAction',
+    // The gate open and the link key set, so the refusal is the victim's booking not being found,
+    // never the venue's prepayment being off.
+    opensPrepayment: true,
+    refusal: 'reservation_missing',
     call: (v, a) =>
       nightBook.sendPaymentLinkAction({
         venueId: a.venues[0].id,
@@ -2771,6 +2782,7 @@ export const MIXED: readonly Attack[] = [
   },
   {
     action: 'paidInCashAction',
+    refusal: 'reservation_missing',
     call: (v, a) =>
       nightBook.paidInCashAction({
         venueId: a.venues[0].id,

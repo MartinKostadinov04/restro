@@ -4,9 +4,13 @@
 // a booking stands is `prepayment-life.ts`'s one reading.
 //
 // - `reservation.send_payment_link` (staff, `reservations.pay_rule`): the booking reads
-//   "Prepayment pending" (a phone booking only from now on), the guest's address is kept on his
-//   record where staff typed one, and the guest is emailed his own link (`prepayment_link`), queued
-//   in the same transaction. Sent again, it is another email: each send is its own Log entry.
+//   "Prepayment pending" (a phone booking only from now on), the address staff typed is kept on his
+//   record where it had none (never over one), and the guest is emailed his own link
+//   (`prepayment_link`), queued in the same transaction. Sent again, it is another email: each
+//   send is its own Log entry.
+// - Every move waits (`prepayment_busy`) while the booking's prepayment is with the provider and not
+//   at its card form (a hold past its deadline the check has not let go yet, a release under way),
+//   and when another command gave the booking a new prepayment while this one waited for its lock.
 // - `reservation.guest_pay` (guest, by the link's token hash): the pay step of the guest's own link,
 //   behind Turnstile in its caller. A booking still pending gets a prepayment the worker makes a
 //   hold for, exactly as the booking page's (`askPrepayment`); a card form still open is handed to
@@ -50,11 +54,19 @@ const reservationId = idSchema('rv')
 /** The payment states a prepayment's card form is still open in: handed on, never made twice. */
 const AT_FORM: readonly string[] = ['priced', 'awaiting_guest']
 
-/** The reservation's prepayment and the reservation, locked in the lock order (payment first). */
+/**
+ * The reservation's prepayment and the reservation, locked in the lock order (payment first).
+ * `busy` when another command gave the booking another prepayment between the unlocked read of its
+ * id and the reservation's lock (a guest's pay step on a second tab, or against "Paid in cash"):
+ * deciding on the payment locked would leave the new one an orphan, or record cash beside a card
+ * about to be charged. The caller refuses `prepayment_busy`; the next tap reads the new one.
+ */
 async function lockPending(
   stx: ServiceTx,
   id: string,
-): Promise<{ readonly reservation: Reservation; readonly payment: PrepaymentRow | null } | null> {
+): Promise<
+  { readonly reservation: Reservation; readonly payment: PrepaymentRow | null } | 'busy' | null
+> {
   const [found] = await stx.tx
     .select({ paymentId: reservations.prepayPaymentId })
     .from(reservations)
@@ -63,11 +75,18 @@ async function lockPending(
   const payment = found.paymentId === null ? null : await lockPrepayment(stx, found.paymentId)
   const reservation = await lockReservation(stx, id)
   if (reservation === null) return null
-  // A payment made since the read above is the next command's: this one decides on what it locked.
-  return {
-    reservation,
-    payment: payment !== null && reservation.prepayPaymentId === payment.id ? payment : null,
-  }
+  if (reservation.prepayPaymentId !== found.paymentId) return 'busy'
+  return { reservation, payment }
+}
+
+/**
+ * True while the booking's prepayment is in the provider's hands and not at its card form: a hold
+ * (its deadline passed or not, until the check finds it gone) or a release under way. Staff moves
+ * wait for it to settle, so cash is never recorded beside a card the worker may still charge, and a
+ * lapsed hold is let go (and the guest told) before the booking is asked for again.
+ */
+function paymentBusy(payment: PrepaymentRow | null): boolean {
+  return payment !== null && payment.settledAt === null && !AT_FORM.includes(payment.state)
 }
 
 /** Where the locked booking's prepayment stands now (the database's clock). */
@@ -127,7 +146,10 @@ export const SendPaymentLinkSchema = z.strictObject({
    * token itself never enters a command). Kept on the booking, so a phone booking gets its link.
    */
   tokenHash: TokenHashSchema,
-  /** The guest's address, where staff typed one: kept on his record. Needed where it has none. */
+  /**
+   * The guest's address, where staff typed one: needed, and kept on his record, only where it has
+   * none. An address already on the record is the one the link goes to; a typed one is ignored.
+   */
   email: z.email().max(200).nullable().optional(),
 })
 export type SendPaymentLinkCommand = z.output<typeof SendPaymentLinkSchema>
@@ -145,12 +167,16 @@ export async function sendPaymentLink(
 ): Promise<ServiceResult> {
   const locked = await lockPending(stx, command.reservationId)
   if (locked === null) return refuse('reservation_missing')
+  if (locked === 'busy') return refuse('prepayment_busy')
   const { reservation, payment } = locked
   if (reservation.kind !== 'booking' || reservation.deletedAt !== null) {
     return refuse('reservation_missing')
   }
   const life = await lifeOf(stx, reservation, payment)
   if (!paymentLinkOffered(life, reservation.status)) return refusalOf(life, reservation.status)
+  // A hold past its deadline the check has not let go yet: asked again now, the booking would
+  // never read "no longer held" and its guest never be told.
+  if (paymentBusy(payment)) return refuse('prepayment_busy')
   if (reservation.guestId === null) return refuse('guest_missing')
   const online = readOnlineSettings((await readSettings(stx))?.online)
   if (!online.prepayment || online.prepaymentMinor === null) return refuse('prepayment_off')
@@ -159,10 +185,12 @@ export async function sendPaymentLink(
   }
   const guest = await lockGuest(stx, reservation.guestId)
   if (guest === null) return refuse('guest_missing')
-  const typed = command.email?.trim() ?? ''
-  const email = typed === '' ? (guest.email?.trim() ?? '') : typed
-  if (email === '') return refuse('email_missing')
-  if (typed !== '' && typed !== guest.email) {
+  // The address on the guest's record wins: a typed one only fills a record that has none, so a
+  // payment link never rewrites how the guest is reached.
+  const onRecord = guest.email?.trim() ?? ''
+  const typed = onRecord === '' ? (command.email?.trim() ?? '') : ''
+  if (onRecord === '' && typed === '') return refuse('email_missing')
+  if (typed !== '') {
     await stx.tx
       .update(guests)
       .set({ email: typed, ...stx.provenance, updatedAt: sql`now()` })
@@ -261,6 +289,7 @@ export async function payReservationByGuest(
   }
   const locked = await lockPending(stx, found.id)
   if (locked === null) return refused(command.actionId, 'link_unknown')
+  if (locked === 'busy') return refused(command.actionId, 'prepayment_busy')
   const { reservation, payment } = locked
   const life = await lifeOf(stx, reservation, payment)
   if (life === 'held' || life === 'taken') return refused(command.actionId, 'prepayment_settled')
@@ -352,6 +381,7 @@ export async function paidInCash(
 ): Promise<ServiceResult> {
   const locked = await lockPending(stx, command.reservationId)
   if (locked === null) return refuse('reservation_missing')
+  if (locked === 'busy') return refuse('prepayment_busy')
   const { reservation, payment } = locked
   if (reservation.kind !== 'booking' || reservation.deletedAt !== null) {
     return refuse('reservation_missing')
@@ -370,6 +400,9 @@ export async function paidInCash(
   if (reservation.prepayMinor !== command.amountMinor) {
     return refused(null, 'prepayment_amount_changed', { amountMinor: reservation.prepayMinor })
   }
+  // A hold past its deadline the check has not let go yet, or a release under way: cash now would
+  // stand beside a card the worker may still charge.
+  if (paymentBusy(payment)) return refuse('prepayment_busy')
   if (payment !== null && AT_FORM.includes(payment.state)) {
     await stx.tx
       .update(payments)

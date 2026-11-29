@@ -462,11 +462,17 @@ export function ActionRowItem({
       </p>
     )
   } else if (row.kind === 'prepay_warn') {
-    // A booking whose card hold ends in 48 hours with no answer yet (#583): the club confirms it
-    // (Confirm takes the money) or lets it go. The answer is on the reservation, so the row opens
-    // its night's reservations and writes nothing itself.
+    // A booking whose card hold ends within 48 hours with no answer yet (#583): the club confirms
+    // it (Confirm takes the money) or lets it go. The answer is on the reservation, so the row
+    // opens its night's reservations and writes nothing itself. The title says when the hold
+    // ends: the provider's own deadline in the venue's zone, never a fixed "48 hours".
     const warning = row.prepayWarn
-    title = t('a_prepay_warn', { name: warning?.name ?? t('pw_no_name') })
+    const name = warning?.name ?? t('pw_no_name')
+    const ends = warning?.endsAt ?? null
+    title =
+      ends === null
+        ? t('a_prepay_warn_soon', { name })
+        : t('a_prepay_warn', { name, date: dateText(ends.date), time: ends.time })
     body =
       warning === undefined ? null : (
         <p className="text-sm text-muted-foreground">{dateText(warning.serviceDate)}</p>

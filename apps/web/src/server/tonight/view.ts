@@ -116,13 +116,15 @@ export interface ActionRow {
   /** The bills still open when the night ended, and when (`HH:mm`, #332): staff close them at the POS. */
   readonly nightEnd?: { readonly openBills: number; readonly at: string }
   /**
-   * A booking whose card hold ends in 48 hours with no answer yet (#583): who, and the night it is
-   * for (YYYY-MM-DD), so the row opens that night's reservations. It names no table.
+   * A booking whose card hold ends within 48 hours with no answer yet (#583): who, the night it is
+   * for (YYYY-MM-DD), so the row opens that night's reservations, and when the hold ends, as a day
+   * and a time in the venue's zone (the provider's own deadline). It names no table.
    */
   readonly prepayWarn?: {
     readonly reservationId: string
     readonly name: string | null
     readonly serviceDate: string
+    readonly endsAt: { readonly date: string; readonly time: string } | null
   }
   /** A table paused by the cap: the refused sent order's total and the cap, minor units (S10). */
   readonly cap?: { readonly totalMinor: number; readonly capMinor: number }
@@ -750,7 +752,7 @@ export function buildTonightView(input: {
       nightEnd: { openBills: ended.openBills ?? 0, at: clock(ended.at) ?? '' },
     })
   }
-  // The card holds that end in 48 hours (#583): one row per booking, the to-do pattern, until the
+  // The card holds that end within 48 hours (#583): one row per booking, the to-do pattern, until the
   // club answers it (the warning is raised once; the row goes with the answer or the hold).
   for (const warning of tonight.prepaymentWarnings ?? []) {
     rows.push({
@@ -765,6 +767,7 @@ export function buildTonightView(input: {
         reservationId: warning.reservationId,
         name: warning.name,
         serviceDate: warning.serviceDate,
+        endsAt: holdOf(warning.captureBefore, timezone),
       },
     })
   }

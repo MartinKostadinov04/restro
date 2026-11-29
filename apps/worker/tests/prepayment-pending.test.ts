@@ -1,10 +1,12 @@
 // A booking's money still wanted (#583; spec #322, half B) through the real code on Postgres as the
 // restro_app role, against the simulated payment provider (`@restro/sim-pay`): the 48-hour warning
 // before a hold's own deadline, raised once however often the recovery pass runs; a hold that runs
-// out, its guest emailed once; the payment link sent (to the address on record, or one typed where
-// the record has none); and the prepayment paid in cash, recorded with the Log naming who. Nothing
-// real is reached: the provider is the simulator.
-import { randomUUID } from 'node:crypto'
+// out, its guest emailed once, and nothing recorded while its deadline has passed unchecked; the
+// payment link sent (to the address on record, or one typed where the record has none); the
+// prepayment paid in cash, recorded with the Log naming who; and the races of a guest's pay step
+// with a second one or with cash, each made to wait on the booking's lock. Nothing real is reached:
+// the provider is the simulator.
+import { randomBytes, randomUUID } from 'node:crypto'
 
 import {
   DEFAULT_ORDERING_SETTINGS,
@@ -189,6 +191,106 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
       } as ServiceCommand,
       staff(),
     )
+  const paidInCash = (reservationId: string) =>
+    applyService(
+      pool,
+      {
+        type: 'reservation.paid_in_cash',
+        reservationId,
+        amountMinor: AMOUNT_MINOR,
+      } as ServiceCommand,
+      staff(),
+    )
+  /** The pay step of the guest's own link, as the booking's page sends it. */
+  const guestPay = (reservationId: string) =>
+    applyService(
+      pool,
+      {
+        type: 'reservation.guest_pay',
+        actionId: randomUUID(),
+        tokenHash: guestLinkTokenHash(guestLinkToken(LINK_KEY, reservationId)),
+        handleHash: randomBytes(32).toString('hex'),
+      } as ServiceCommand,
+      {
+        tenantId,
+        venueId,
+        origin: 'guest',
+        actor: { kind: 'guest' },
+        jobId: `guest-booking-${randomUUID()}`,
+        via: 'guest_page',
+      },
+    )
+  /** A booking staff took by phone, its payment link sent: asked for, with no prepayment yet. */
+  async function linkSent() {
+    const { result } = await applyService(
+      pool,
+      {
+        type: 'reservation.create',
+        serviceDate: night,
+        startsAt: new Date(`${night}T22:00:00Z`).toISOString(),
+        kind: 'booking',
+        status: 'reserved',
+        partySize: 3,
+        guestName: 'Иван Колев',
+        phone: somePhone(),
+        spotIds: [],
+      } as ServiceCommand,
+      staff(),
+    )
+    if (result.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(result)}`)
+    const reservationId = result.details.reservationId as string
+    const guestId = (await reservation(reservationId))?.guest_id
+    const saved = await applyService(
+      pool,
+      { type: 'guest.save', guestId, email: 'ivan-583@example.test' } as ServiceCommand,
+      staff(),
+    )
+    expect(saved.result).toMatchObject({ status: 'accepted' })
+    expect((await sendLink(reservationId, null)).result).toMatchObject({ status: 'accepted' })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'asked' })
+    return reservationId
+  }
+  const prepaymentsOf = (reservationId: string) =>
+    query<{ id: string; state: string; reason: string | null }>(
+      `select id, state, reason from restro.payments
+        where reservation_id = $1 and kind = 'prepayment' order by created_at`,
+      [reservationId],
+    )
+  /** Waits until `n` commands wait on a row lock (each command's lock timeout is 2 s). */
+  async function lockWaiters(n: number) {
+    for (let tries = 0; tries < 150; tries += 1) {
+      const [row] = await query<{ n: number }>(
+        `select count(*)::int as n from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`,
+      )
+      if ((row?.n ?? 0) >= n) return
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    throw new Error(`${n} commands never waited on the booking's lock`)
+  }
+  /**
+   * Starts each move while the booking's row is locked, the next one only once the one before waits
+   * on that lock (so they take it in this order), then lets them all go: every move read the
+   * booking's prepayment before any of them could change it.
+   */
+  async function raced(reservationId: string, moves: readonly (() => Promise<unknown>)[]) {
+    return withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('select id from restro.reservations where id = $1 for update', [
+        reservationId,
+      ])
+      const running: Promise<unknown>[] = []
+      try {
+        for (const move of moves) {
+          running.push(move())
+          await lockWaiters(running.length)
+        }
+      } finally {
+        await client.query('commit')
+      }
+      return Promise.all(running)
+    })
+  }
 
   beforeAll(async () => {
     db = await createTestDatabase()
@@ -298,6 +400,58 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
       guest_token_hash: guestLinkTokenHash(guestLinkToken(LINK_KEY, reservationId)),
     })
     expect(await entries(reservationId, 'link_sent')).toHaveLength(1)
+
+    // An address typed while the record has one never replaces it: the link goes to the record's.
+    const again = await sendLink(reservationId, 'someone-else@example.test')
+    expect(again.result).toMatchObject({ status: 'accepted', details: { emailed: true } })
+    const [guest] = await query<{ email: string | null }>(
+      'select g.email from restro.guests g join restro.reservations r on r.guest_id = g.id where r.id = $1',
+      [reservationId],
+    )
+    expect(guest?.email).toBe('maria-583@example.test')
+  })
+
+  it("lets one of a guest's two pay steps make the prepayment, never an orphan beside it", async () => {
+    const reservationId = await linkSent()
+    const [first, second] = (await raced(reservationId, [
+      () => guestPay(reservationId),
+      () => guestPay(reservationId),
+    ])) as Awaited<ReturnType<typeof guestPay>>[]
+    expect(first?.result).toMatchObject({ status: 'accepted', details: { replaced: false } })
+    expect(second?.result).toMatchObject({ status: 'refused', code: 'prepayment_busy' })
+
+    const made = await prepaymentsOf(reservationId)
+    expect(made).toHaveLength(1)
+    const [row] = await query<{ prepay_payment_id: string | null }>(
+      'select prepay_payment_id from restro.reservations where id = $1',
+      [reservationId],
+    )
+    expect(row?.prepay_payment_id).toBe(made[0]?.id)
+
+    // The next tap reads the card form already open and takes it over.
+    expect((await guestPay(reservationId)).result).toMatchObject({
+      status: 'accepted',
+      details: { prepaymentId: made[0]?.id, replaced: true },
+    })
+  })
+
+  it('never records cash beside a pay step that won the lock first', async () => {
+    const reservationId = await linkSent()
+    const [paid, cash] = (await raced(reservationId, [
+      () => guestPay(reservationId),
+      () => paidInCash(reservationId),
+    ])) as Awaited<ReturnType<typeof guestPay>>[]
+    expect(paid?.result).toMatchObject({ status: 'accepted' })
+    expect(cash?.result).toMatchObject({ status: 'refused', code: 'prepayment_busy' })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_method: null })
+    expect(await entries(reservationId, 'cash')).toHaveLength(0)
+
+    // Tapped again, cash is recorded and the card form the guest opened is let go.
+    expect((await paidInCash(reservationId)).result).toMatchObject({ status: 'accepted' })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_method: 'cash' })
+    const [made] = await prepaymentsOf(reservationId)
+    expect(made).toMatchObject({ reason: 'paid_cash' })
+    expect(['cancelling', 'released']).toContain(made?.state)
   })
 
   it('asks for an email where the record holds none, and keeps the one typed', async () => {
@@ -384,6 +538,25 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
   // Last: the provider's clock moves past every hold made so far.
   it('emails the guest once when the hold runs out, and offers the link again', async () => {
     const { reservationId, paymentId } = await held()
+    // Its deadline passed, and the check has not found it gone yet: the booking reads lapsed, but
+    // the card may still be charged, so cash and a new link both wait for the check.
+    await query(
+      `update restro.payments set capture_before = now() - interval '1 minute' where id = $1`,
+      [paymentId],
+    )
+    expect((await paidInCash(reservationId)).result).toMatchObject({
+      status: 'refused',
+      code: 'prepayment_busy',
+    })
+    expect((await sendLink(reservationId, null)).result).toMatchObject({
+      status: 'refused',
+      code: 'prepayment_busy',
+    })
+    expect(await reservation(reservationId)).toMatchObject({
+      prepay_state: 'held',
+      prepay_method: null,
+    })
+
     // Past its seven days at the provider, which drops it uncaptured.
     payClock.advance(8 * DAY_MS)
     const before = emailsOf('prepayment_released').length
