@@ -700,10 +700,12 @@ async function recordCaptured(
   }
   await settle(stx, payment, 'captured', { capturedMinor: captured, reason: null })
   await markReservation(stx, reservation, payment, 'taken')
+  // The money on the booking is what was taken, and it came online (#584): the record the sheet's
+  // Money line reads, and what a cancel or delete asks about.
   // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
-    .set({ prepayMinor: captured, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ prepayMinor: captured, prepayMethod: 'online', ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(reservations.id, reservation.id))
   await logPrepayment(stx, reservation, payment.id, 'taken', {
     amountMinor: captured,
