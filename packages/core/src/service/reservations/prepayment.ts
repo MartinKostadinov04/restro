@@ -68,16 +68,32 @@ const CONFIRMED_STATUSES: readonly string[] = [
  * (or confirmed itself), let go once it is declined, cancelled or taken out of the book, and kept
  * while the request waits for an answer. A reservation gone or of an unknown status lets it go:
  * money is never taken for a booking Restro cannot show. Once a command recorded that it is to be
- * taken (`captureDue`, `markCaptureDue`), what happens to the booking after changes nothing.
+ * taken (`captureDue`, `markCaptureDue`), what happens to the booking after changes nothing, with
+ * one exception: money already on the reservation's record by another way (`prepay_method` other
+ * than `online`: cash, a card at the venue, a transfer, #583/#584) lets the hold go, so the guest
+ * is never charged twice.
  */
 export function prepaymentNextStep(
-  reservation: { readonly status: string; readonly deletedAt: Date | null } | null,
+  reservation: {
+    readonly status: string
+    readonly deletedAt: Date | null
+    readonly prepayMethod?: string | null
+  } | null,
   captureDue = false,
 ): PrepaymentStep {
+  if (paidAnotherWay(reservation?.prepayMethod ?? null)) return 'release'
   if (captureDue) return 'capture'
   if (reservation === null || reservation.deletedAt !== null) return 'release'
   if (reservation.status === 'requested') return 'wait'
   return CONFIRMED_STATUSES.includes(reservation.status) ? 'capture' : 'release'
+}
+
+/**
+ * True when the reservation's money is on its record by a way other than our own card hold
+ * (`prepay_method`, 0066: `cash`, `card`, `bank_transfer`; `online` is the hold's own capture).
+ */
+export function paidAnotherWay(prepayMethod: string | null): boolean {
+  return prepayMethod !== null && prepayMethod !== 'online'
 }
 
 /** The payment states a prepayment is in before it is final. */
@@ -167,7 +183,7 @@ export async function prepaymentAccountOf(
 }
 
 /** Logs one move of a booking's prepayment, on the reservation and the payment. */
-async function logPrepayment(
+export async function logPrepayment(
   stx: ServiceTx,
   reservation: Pick<Reservation, 'id' | 'guestId'>,
   paymentId: string,
@@ -549,10 +565,13 @@ export async function setPrepaymentAmount(
 // The worker's steps
 
 /** A prepayment row, locked. */
-type PrepaymentRow = typeof payments.$inferSelect & { readonly reservationId: string }
+export type PrepaymentRow = typeof payments.$inferSelect & { readonly reservationId: string }
 
 /** Locks a prepayment of this venue (`payment` rank), or null when there is none by that id. */
-async function lockPrepayment(stx: ServiceTx, paymentId: string): Promise<PrepaymentRow | null> {
+export async function lockPrepayment(
+  stx: ServiceTx,
+  paymentId: string,
+): Promise<PrepaymentRow | null> {
   stx.rows.claim('payment', [paymentId])
   const [row] = await stx.tx
     .select()
@@ -594,7 +613,7 @@ function at(
   payment: { readonly id: string },
   state: string,
   changed: boolean,
-  reservation?: Pick<Reservation, 'status' | 'deletedAt'>,
+  reservation?: Pick<Reservation, 'status' | 'deletedAt' | 'prepayMethod'>,
   captureDue = false,
 ): ServiceResult {
   return accepted(null, {

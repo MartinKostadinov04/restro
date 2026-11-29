@@ -31,6 +31,7 @@ import {
 } from '@restro/core'
 import {
   type PAYMENT_STEP_NAMES,
+  paidAnotherWay,
   prepaymentCaptureDue,
   prepaymentCaptureMinor,
   prepaymentNextStep,
@@ -114,6 +115,7 @@ async function read(kit: PrepaymentKit) {
         status: reservations.status,
         deletedAt: reservations.deletedAt,
         prepayMinor: reservations.prepayMinor,
+        prepayMethod: reservations.prepayMethod,
       })
       .from(reservations)
       .where(eq(reservations.id, payment.reservationId))
@@ -421,8 +423,11 @@ async function decide(kit: PrepaymentKit, found: Read): Promise<void> {
     return
   }
   if (next === 'release') {
-    const reason =
-      found.reservation === null || found.reservation.deletedAt !== null
+    const method = found.reservation?.prepayMethod ?? null
+    // Money on the record another way (cash at the club, #583) lets the hold go under that name.
+    const reason = paidAnotherWay(method)
+      ? `paid_${method}`
+      : found.reservation === null || found.reservation.deletedAt !== null
         ? 'deleted'
         : found.reservation.status
     await kit.apply({

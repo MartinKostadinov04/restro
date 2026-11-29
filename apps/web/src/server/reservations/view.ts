@@ -15,6 +15,7 @@ import type {
   GuestListRead,
   PayRuleBeaten,
   PlanExtent,
+  PrepaymentLife,
   ReservationAccess,
   ReservationDetail,
   ReservationKind,
@@ -153,12 +154,16 @@ export interface RvRowView {
   readonly byVenue: boolean
   readonly seatedAt: string | null
   readonly endedAt: string | null
+  /** Where its prepayment stands (#583): the row says "Prepayment pending" or "No longer paid". */
+  readonly prepayment: PrepaymentLife
 }
 
 /** Counts for the filter chips: a status with no row gets no chip. */
 export interface RvCountsView {
   readonly all: number
   readonly late: number
+  /** The bookings whose prepayment still wants the money (#583): the Pending chip's number. */
+  readonly prepayment: number
   readonly byStatus: Readonly<Record<ReservationStatus, number>>
 }
 
@@ -241,6 +246,27 @@ export interface RvDetailView {
   readonly endedByNightEnd: boolean
   /** The booking's prepayment (#582): how it stands and its amounts; null where it asked none. */
   readonly prepayment: ReservationPrepaymentRead | null
+  /** The prepayment's buttons (#583), as the booking and the venue's payment account allow. */
+  readonly prepaymentOffers: RvPrepaymentOffersView
+}
+
+/** What the sheet may offer while the money is not in (#583). */
+export interface RvPrepaymentOffersView {
+  /** "Send payment link": the booking allows it and the venue can take a card. */
+  readonly link: boolean
+  /** "Paid in cash". */
+  readonly cash: boolean
+  /** Confirm says the hold lapsed and offers the link again. */
+  readonly confirmLink: boolean
+  /** What the link asks, minor units of `currency`; null where the venue asks no prepayment. */
+  readonly amountMinor: number | null
+  readonly currency: string
+}
+
+/** Whether the venue can take a card for a booking now: the platform's gate and its account. */
+export interface RvPaying {
+  readonly on: boolean
+  readonly currency: string
 }
 
 /**
@@ -271,6 +297,7 @@ export function rvRowView(row: ReservationRow, timezone: string): RvRowView {
     byVenue: row.cancelledByVenue,
     seatedAt: clock(row.seatedAt),
     endedAt: clock(row.endedAt),
+    prepayment: row.prepayment,
   }
 }
 
@@ -303,8 +330,14 @@ export function rvNightView(night: ReservationNightRead, timezone: string): RvNi
   }
 }
 
-export function rvDetailView(detail: ReservationDetail, timezone: string): RvDetailView {
+export function rvDetailView(
+  detail: ReservationDetail,
+  timezone: string,
+  /** The venue's card payments for a booking (#583); without them no link is offered. */
+  paying: RvPaying,
+): RvDetailView {
   const clock = clockIn(timezone)
+  const offers = detail.prepaymentOffers
   return {
     row: rvRowView(detail.row, timezone),
     day: detail.serviceDate,
@@ -318,6 +351,13 @@ export function rvDetailView(detail: ReservationDetail, timezone: string): RvDet
     payRule: { rule: detail.payRule.rule, beaten: detail.payRule.beaten },
     endedByNightEnd: detail.endedByNightEnd,
     prepayment: detail.prepayment,
+    prepaymentOffers: {
+      link: paying.on && offers.link,
+      cash: offers.cash,
+      confirmLink: paying.on && offers.confirmLink,
+      amountMinor: offers.amountMinor,
+      currency: detail.prepayment?.currency ?? paying.currency,
+    },
     history: detail.history.map((line) => ({
       seq: line.seq,
       time: clock(line.at) ?? '',

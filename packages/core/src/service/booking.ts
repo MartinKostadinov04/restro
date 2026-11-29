@@ -64,6 +64,7 @@ import { guestCanCancel } from './reservations/guest-link'
 import { bookingCalendarOf, bookingPageOn } from './reservations/online'
 import { readOnlineSettings } from './reservations/online-settings'
 import { prepaymentAccountOf, prepaymentNotTaken } from './reservations/prepayment'
+import { paymentLinkOffered, prepaymentLife } from './reservations/prepayment-life'
 import { venueEmailsPrepaymentReceipt } from './reservations/prepayment-receipt'
 import { refused, type ServiceResult } from './results'
 
@@ -397,6 +398,16 @@ export interface GuestLinkBooking {
   readonly canCancel: boolean
   /** True once its night has started: a change is a call to the club. */
   readonly nightStarted: boolean
+  /**
+   * The prepayment the club asks of this booking (#583), while it reads "Prepayment pending":
+   * the amount, and whether the guest may pay it here now (the platform's gate open, the booking
+   * still ahead). Null where none is asked, or the card already holds it.
+   */
+  readonly prepayment: {
+    readonly amountMinor: number
+    readonly currency: string
+    readonly canPay: boolean
+  } | null
 }
 
 /**
@@ -415,6 +426,8 @@ export async function readGuestBooking(
     /** GUEST_LINK_KEY; without it no link opens. */
     readonly guestLinkKey: string | undefined
     readonly now: Date
+    /** Whether the platform lets prepayments run here (`prepaymentsAllowed`, #583). */
+    readonly prepaymentsAllowed?: boolean
   },
 ): Promise<GuestLinkBooking | null> {
   const hash = guestLinkTokenHash(input.token)
@@ -435,6 +448,10 @@ export async function readGuestBooking(
         startsAt: reservations.startsAt,
         partySize: reservations.partySize,
         guestTokenHash: reservations.guestTokenHash,
+        prepayState: reservations.prepayState,
+        prepayMethod: reservations.prepayMethod,
+        prepayMinor: reservations.prepayMinor,
+        prepayCurrency: reservations.prepayCurrency,
       })
       .from(reservations)
       .where(
@@ -471,8 +488,34 @@ export async function readGuestBooking(
       state: guestBookingStateOf(found.status),
       canCancel: guestCanCancel(found, today),
       nightStarted: found.serviceDate <= today,
+      prepayment: guestLinkPrepaymentOf(found, input.prepaymentsAllowed === true, input.now),
     }
   })
+}
+
+/**
+ * The prepayment a guest's link shows (#583): only one that reads "Prepayment pending" (asked, the
+ * card not held, no money on the record). The guest may pay it while the booking is still ahead.
+ */
+function guestLinkPrepaymentOf(
+  found: {
+    readonly status: string
+    readonly prepayState: string
+    readonly prepayMethod: string | null
+    readonly prepayMinor: number | null
+    readonly prepayCurrency: string | null
+  },
+  allowed: boolean,
+  now: Date,
+): GuestLinkBooking['prepayment'] {
+  if (found.prepayMinor === null || found.prepayCurrency === null) return null
+  const life = prepaymentLife({ ...found, payment: null }, now)
+  if (life !== 'pending') return null
+  return {
+    amountMinor: found.prepayMinor,
+    currency: found.prepayCurrency,
+    canPay: allowed && paymentLinkOffered(life, found.status),
+  }
 }
 
 /** What the Cancel of a guest's link carries, as the API parsed it. */
@@ -544,6 +587,66 @@ export async function cancelGuestBooking(
     input.queueJobs === undefined ? {} : { queueJobs: input.queueJobs },
   )
   return result
+}
+
+/** What the pay step of a guest's link carries (#583), as the Cancel's. */
+export type GuestPayInput = GuestCancelInput & {
+  /** Whether the platform lets prepayments run here (`prepaymentsAllowed`); off refuses the step. */
+  readonly prepaymentsAllowed?: boolean
+}
+
+/**
+ * The guest pays the prepayment from his own link (#583): Turnstile first (the booking page's own
+ * check: paying is part of the booking), then the link must open, then `reservation.guest_pay` as
+ * a guest command with the token's hash and a new payment handle. The handle is the page's secret
+ * for its card form, given once and never stored (only its hash, D127 2.2); from then on the page
+ * follows the prepayment as the booking page does (`readBookingPrepayment`).
+ */
+export async function payGuestBooking(
+  pool: DbPool,
+  input: GuestPayInput,
+): Promise<BookingRequestResult> {
+  const token = input.humanToken
+  const verdict =
+    token === undefined || input.humanCheck === undefined
+      ? 'failed'
+      : await input.humanCheck(token, input.actionId, 'booking')
+  if (verdict === 'failed') {
+    input.onGuard?.('human_check_failed')
+    return refused(input.actionId, 'human_check')
+  }
+  if (verdict === 'unavailable') input.onGuard?.('human_check_open')
+  const opens = await readGuestBooking(pool, {
+    tenantId: input.tenantId,
+    venueId: input.venueId,
+    token: input.token,
+    guestLinkKey: input.guestLinkKey,
+    now: input.now ?? new Date(),
+  })
+  if (opens === null) return refused(input.actionId, 'link_unknown')
+  if (input.prepaymentsAllowed !== true) return refused(input.actionId, 'prepayment_off')
+  const handle = randomBytes(16).toString('base64url')
+  const { result } = await applyService(
+    pool,
+    {
+      type: 'reservation.guest_pay',
+      actionId: input.actionId,
+      tokenHash: guestLinkTokenHash(input.token),
+      handleHash: hashPaymentHandle(handle),
+    },
+    {
+      tenantId: input.tenantId,
+      venueId: input.venueId,
+      origin: 'guest',
+      actor: { kind: 'guest' },
+      jobId: input.jobId ?? `guest-booking-${randomUUID()}`,
+      via: 'guest_page',
+      ...(input.now === undefined ? {} : { now: input.now }),
+    },
+    input.queueJobs === undefined ? {} : { queueJobs: input.queueJobs },
+  )
+  const asked = result.status === 'accepted' && typeof result.details.prepaymentId === 'string'
+  return asked ? { ...result, prepaymentHandle: handle } : result
 }
 
 /** A payment handle's shape: 16 random bytes, base64url (as the table's, `guest.ts`). */

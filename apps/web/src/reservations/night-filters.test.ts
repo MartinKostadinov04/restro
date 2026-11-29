@@ -30,12 +30,14 @@ const row = (over: Partial<RvRowView> = {}): RvRowView => ({
   byVenue: false,
   seatedAt: null,
   endedAt: null,
+  prepayment: 'none',
   ...over,
 })
 
 const counts = (over: Partial<RvCountsView> = {}): RvCountsView => ({
   all: 0,
   late: 0,
+  prepayment: 0,
   byStatus: Object.fromEntries(RV_STATUSES.map((state) => [state, 0])) as RvCountsView['byStatus'],
   ...over,
 })
@@ -43,7 +45,11 @@ const counts = (over: Partial<RvCountsView> = {}): RvCountsView => ({
 describe('the filters', () => {
   it('are "all", "late" and one for every state (D138’s eight, not the seven the ticket names)', () => {
     expect(RESERVATION_FILTERS.slice(0, 2)).toEqual(['all', 'late'])
-    expect(RESERVATION_FILTERS.slice(2)).toEqual([...RV_STATUSES])
+    // "Prepayment pending" (#583) sits after "Requested", among the things to chase.
+    expect(RESERVATION_FILTERS.filter((one) => one !== 'prepayment').slice(2)).toEqual([
+      ...RV_STATUSES,
+    ])
+    expect(RESERVATION_FILTERS[3]).toBe('prepayment')
     expect(new Set(RESERVATION_FILTERS).size).toBe(RESERVATION_FILTERS.length)
   })
 })
@@ -142,5 +148,23 @@ describe('the queue under the "Waiting" filter (#330)', () => {
 
   it('is empty where nobody is waiting, which is the empty-state block’s case', () => {
     expect(waitingQueue(rows, [])).toEqual([])
+  })
+})
+
+describe('the Prepayment pending chip (#583)', () => {
+  it('leaves the bookings whose money is still wanted, a lapsed hold among them', () => {
+    const rows = [
+      row({ id: 'rv_pending', prepayment: 'pending' }),
+      row({ id: 'rv_lapsed', prepayment: 'lapsed' }),
+      row({ id: 'rv_held', prepayment: 'held' }),
+      row({ id: 'rv_none' }),
+    ]
+    expect(filterRows(rows, 'prepayment').map((one) => one.id)).toEqual(['rv_pending', 'rv_lapsed'])
+  })
+
+  it("carries the night's own count, and is drawn only with a booking behind it", () => {
+    expect(chipShown(counts(), 'prepayment')).toBe(false)
+    expect(filterCount(counts({ prepayment: 3 }), 'prepayment')).toBe(3)
+    expect(chipShown(counts({ prepayment: 3 }), 'prepayment')).toBe(true)
   })
 })

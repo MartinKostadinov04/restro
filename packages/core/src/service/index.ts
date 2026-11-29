@@ -104,6 +104,8 @@ export {
   cancelGuestBooking,
   type GuestCancelInput,
   type GuestLinkBooking,
+  type GuestPayInput,
+  payGuestBooking,
   readBookingFile,
   readBookingNight,
   readBookingPrepayment,
@@ -627,12 +629,27 @@ export {
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
   type PrepaymentStep,
+  paidAnotherWay,
   prepaymentAccountOf,
   prepaymentCaptureDue,
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentNotTaken,
 } from './reservations/prepayment'
+export {
+  confirmOffersLink,
+  HOLD_LAPSED_REASON,
+  PREPAYMENT_LIVES,
+  PREPAYMENT_WARN_BEFORE_MS,
+  type PrepaymentFacts,
+  type PrepaymentLife,
+  paidInCashOffered,
+  paymentLinkOffered,
+  prepaymentLife,
+  prepaymentWanted,
+  prepaymentWarnAt,
+  prepaymentWarnDue,
+} from './reservations/prepayment-life'
 export {
   PREPAYMENT_RECEIPT_DUE_REASONS,
   PREPAYMENT_RECEIPT_METHODS,
@@ -646,6 +663,7 @@ export {
   RECEIPT_EMAIL_DETAIL,
   ReceiptNumberSchema,
 } from './reservations/prepayment-receipt'
+export type { PrepaymentWarning } from './reservations/prepayment-warnings'
 export {
   isLate,
   LISTED_NIGHTS,
@@ -656,6 +674,7 @@ export {
   type ReservationHistoryLine,
   type ReservationNightRead,
   type ReservationPayRuleRead,
+  type ReservationPrepaymentOffers,
   type ReservationPrepaymentRead,
   type ReservationReadRefusal,
   type ReservationRow,

@@ -454,6 +454,17 @@ export const GuestLinkBookingSchema = z.strictObject({
   canCancel: z.boolean(),
   /** True once its night has started (the venue's service day): a change is a call to the club. */
   nightStarted: z.boolean(),
+  /**
+   * The prepayment the club asks while it reads "Prepayment pending" (#583): its amount, and
+   * whether the guest may pay it here now; null where none is asked or the card holds it.
+   */
+  prepayment: z
+    .strictObject({
+      amountMinor: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+      currency: z.enum(CURRENCIES),
+      canPay: z.boolean(),
+    })
+    .nullable(),
 })
 
 export type GuestLinkBooking = z.output<typeof GuestLinkBookingSchema>
@@ -488,6 +499,28 @@ export const GuestCancelReplySchema = z.discriminatedUnion('ok', [
 
 export type GuestCancelReply = z.output<typeof GuestCancelReplySchema>
 
+/**
+ * The pay step's answer (#583): the payment handle of the prepayment the page now follows, as a
+ * booking request's answer gives it (the page's own secret for its card form), or why not.
+ */
+export const GuestPayReplySchema = z.discriminatedUnion('ok', [
+  z.strictObject({
+    ok: z.literal(true),
+    prepayment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }),
+  }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_LINK_REFUSALS) }),
+])
+
+export type GuestPayReply = z.output<typeof GuestPayReplySchema>
+
+/** The amount a guest's link asks (#583), as the page writes money in the guest's language. */
+export function guestLinkPrepaymentAmount(
+  prepayment: NonNullable<GuestLinkBooking['prepayment']>,
+  locale: Locale,
+): string {
+  return formatMoney(prepayment.amountMinor, prepayment.currency, locale)
+}
+
 /** A refusal code from the command, as the link's words know it; anything else is `unavailable`. */
 export function guestLinkRefusalOf(code: string): GuestLinkRefusal {
   return (GUEST_LINK_REFUSALS as readonly string[]).includes(code)
@@ -514,6 +547,15 @@ export interface GuestLinkBinding {
   readonly cancel: () => void
   /** Reads the booking again after a failed read. */
   readonly retry: () => void
+  /**
+   * Starts paying the prepayment the club asks (#583): the host opens the booking page's own card
+   * form once the server has made the payment. Absent where the host offers no pay step.
+   */
+  readonly pay?: () => void
+  /** True while the pay step is on its way. */
+  readonly paying?: boolean
+  /** The last pay step did not start. */
+  readonly payFailed?: boolean
 }
 
 /** What a face's booking screen receives from its host. */

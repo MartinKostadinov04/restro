@@ -61,13 +61,16 @@ describe('serviceConnectorFor', () => {
   })
 
   it("declares a prepayment's receipt only where the scenario's till has a part-payment article (#585)", () => {
-    // No shipped scenario has one: the sale with no table stays undeclared, never guessed.
-    for (const name of ['quiet-night', 'demo-bar', 'pay-first', 'receipt-sent']) {
-      const connector = serviceConnectorFor(sim('demo.test', { sim_scenario: name }), {
+    const declares = (name: string) =>
+      serviceConnectorFor(sim('demo.test', { sim_scenario: name }), {
         env: 'test',
         allowHosts: [],
-      })
-      expect(connector.capabilities.prepaymentReceipt).toBe(false)
+      }).capabilities.prepaymentReceipt
+    // The walk's scenario: the sale with no table on, and the article it is sold as.
+    expect(declares('prepayment-night')).toBe(true)
+    // The others have neither: the sale stays undeclared, never guessed.
+    for (const name of ['quiet-night', 'demo-bar', 'pay-first', 'receipt-sent']) {
+      expect(declares(name)).toBe(false)
     }
   })
 

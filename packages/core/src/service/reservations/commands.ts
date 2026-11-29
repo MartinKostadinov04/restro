@@ -101,6 +101,16 @@ import {
   setOnlinePrepayment,
   setPrepaymentAmount,
 } from './prepayment'
+import {
+  GuestPaySchema,
+  PaidInCashSchema,
+  PrepaymentWarnSchema,
+  paidInCash,
+  payReservationByGuest,
+  SendPaymentLinkSchema,
+  sendPaymentLink,
+  warnPrepayment,
+} from './prepayment-pending'
 import { setReservationSettings } from './settings'
 import {
   addToWaitingList,
@@ -654,6 +664,40 @@ export const RESERVATION_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: prepaymentCaptured,
+  }),
+  // --- A prepayment still waiting for the guest's money (#583; D136) -------------------------
+  // Sending the payment link and recording cash are money on a reservation: the pay rule's own key
+  // (Manager-class, which a venue may give a hostess), four digits on a shared device.
+  'reservation.send_payment_link': defineCommand({
+    schema: SendPaymentLinkSchema,
+    origins: ['staff'],
+    permission: 'reservations.pay_rule',
+    idempotency: 'by_nature',
+    handle: sendPaymentLink,
+  }),
+  'reservation.paid_in_cash': defineCommand({
+    schema: PaidInCashSchema,
+    origins: ['staff'],
+    permission: 'reservations.pay_rule',
+    idempotency: 'by_nature',
+    handle: paidInCash,
+  }),
+  // The pay step of the guest's own link: a guest command like the link's Cancel, let in by the
+  // link's token hash alone; Turnstile is checked by its caller first (`payGuestBooking`).
+  'reservation.guest_pay': defineCommand({
+    schema: GuestPaySchema,
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: payReservationByGuest,
+  }),
+  // The worker's warning 48 hours before a hold's own deadline, once per hold.
+  'prepayment.warn': defineCommand({
+    schema: PrepaymentWarnSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: warnPrepayment,
   }),
   // --- Tonight's floor -------------------------------------------------------------------------
   'reservation.set_status': defineCommand({

@@ -78,6 +78,9 @@ export {
   GuestLinkQuerySchema,
   type GuestLinkRefusal,
   type GuestLinkStage,
+  type GuestPayReply,
+  GuestPayReplySchema,
+  guestLinkPrepaymentAmount,
   guestLinkRefusalOf,
 } from './booking'
 export { buildViewModel } from './build'

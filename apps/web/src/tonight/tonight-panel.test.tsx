@@ -382,3 +382,35 @@ describe('the end of the night (S13)', () => {
     expect(screen.getByTestId('night-ended').textContent).toBe('This night is closed.')
   })
 })
+
+describe('a card hold that ends within 48 hours (#583)', () => {
+  const warned = (endsAt: { date: string; time: string } | null) =>
+    draw({
+      rows: [
+        {
+          id: 'prepay_warn:rv_1',
+          kind: 'prepay_warn',
+          tableId: '',
+          table: '',
+          numbered: false,
+          at: '2026-11-05T20:00:00.000Z',
+          prepayWarn: { reservationId: 'rv_1', name: 'Maria', serviceDate: '2026-11-07', endsAt },
+        },
+      ],
+    })
+
+  it("names the hold's own deadline, never a fixed 48 hours", () => {
+    warned({ date: '2026-11-07', time: '22:00' })
+    const row = screen.getByTestId('action-row').textContent ?? ''
+    expect(row).toContain('The card hold for Maria ends')
+    expect(row).toContain('at 22:00')
+    expect(row).not.toContain('48 hours')
+  })
+
+  it('says only that it ends soon where the deadline is unknown', () => {
+    warned(null)
+    expect(screen.getByTestId('action-row').textContent).toContain(
+      'The card hold for Maria ends soon',
+    )
+  })
+})

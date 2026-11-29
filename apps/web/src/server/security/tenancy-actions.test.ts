@@ -33,6 +33,24 @@ vi.mock('next-intl/server', async () => (await import('./attack-session')).intlM
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
+/** Open for an attack marked `opensPrepayment`: the gate, and the attacker's venue's Paying. */
+const prepaymentGate = vi.hoisted(() => ({ open: false }))
+vi.mock('@/server/prepayment-terms', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/server/prepayment-terms')>()
+  return {
+    ...real,
+    prepaymentTermsOf: async (...args: Parameters<typeof real.prepaymentTermsOf>) => {
+      if (!prepaymentGate.open) return real.prepaymentTermsOf(...args)
+      const [tenantId, venue] = args
+      const terms = await real.prepaymentTermsOf(tenantId, venue, {
+        PAYMENTS_ENV: 'test',
+        PREPAYMENTS_ALLOWED: 'true',
+      })
+      return { ...terms, allowed: true, payingOn: true }
+    },
+  }
+})
+
 /** What a failed statement logs: the database stopped it, so the action's checks did not. */
 const DATABASE_REFUSAL = /Failed query|violates|permission denied|row-level security/
 
@@ -64,10 +82,13 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
     const before = await fingerprint(owner, victim.tenantId)
     let answer: unknown
     let thrown: string | null = null
+    prepaymentGate.open = entry.opensPrepayment === true
     try {
       answer = await entry.call(victim, attacker)
     } catch (error) {
       thrown = error instanceof Error ? error.message : String(error)
+    } finally {
+      prepaymentGate.open = false
     }
     const after = await fingerprint(owner, victim.tenantId)
     const text = JSON.stringify(answer ?? null)
@@ -92,6 +113,8 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
 
   beforeAll(async () => {
     useTestServerEnvironment()
+    // The booking link's key, so the payment link's attack reaches the booking's own check.
+    process.env.GUEST_LINK_KEY ??= `attack-test-guest-link-key-${'k'.repeat(32)}`
     process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
     process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
     vi.stubGlobal('fetch', refusingFetch)
@@ -140,6 +163,12 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
         expect(result.changed, "the victim's rows moved").toEqual([])
         expect(result.leaked, "the victim's names came back").toBe(false)
         expect(result.jobs, 'a job named the victim').toEqual([])
+        if (entry.refusal !== undefined) {
+          expect(result.answer, 'refused for another reason').toEqual({
+            ok: false,
+            error: entry.refusal,
+          })
+        }
         // Two actions ask the worker before any id check; the worker's own attack test covers them.
         if (entry.action !== 'linkPersonAction' && entry.action !== 'revealPinAction') {
           expect(result.fetches, 'it went outside').toEqual([])
