@@ -201,6 +201,7 @@ export async function handleBookingRequest(
       note: form.note,
       areaId: form.areaId,
       spotIds: form.spotIds,
+      receiptByEmail: form.receiptByEmail,
       ...(form.humanToken === undefined ? {} : { humanToken: form.humanToken }),
       humanCheck: deps.humanCheck,
       onGuard: (kind) => logInfo('booking_guard', { guard: kind, venueId: form.venue }),

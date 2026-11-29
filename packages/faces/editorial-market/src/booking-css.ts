@@ -74,6 +74,20 @@ export const BOOKING_CSS = `
   outline: 3px solid var(--rm-accent-text);
   outline-offset: 2px;
 }
+.bk-tick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.bk-tick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--rm-accent);
+}
 .bk-note {
   min-height: 96px;
   resize: vertical;

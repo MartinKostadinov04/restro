@@ -1271,10 +1271,12 @@ export const PAYMENT_STEP_NAMES = [
   // The venue's electronic receipt (#186): the POS issued it, or Restro sent the POS's file.
   // Its answer is a code (`pos_sent`, `file_sent`, `not_issued`, `send_failed`), never an address.
   'receiptEmail',
+  // A prepayment's receipt (#585; D175): its sale on the POS, made once.
+  'issueReceipt',
 ] as const
 
 /** The POS writes a payment makes once: a second `attempting` is refused (#113). */
-const ONCE_STEPS: readonly string[] = ['payAndClose', 'addLines']
+const ONCE_STEPS: readonly string[] = ['payAndClose', 'addLines', 'issueReceipt']
 
 /**
  * True once a pay-first payment's round may be on the POS (#113): its `addLines` landed, or its

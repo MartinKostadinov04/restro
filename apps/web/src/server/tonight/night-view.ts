@@ -551,6 +551,7 @@ const RESERVATION_KINDS = new Set<string>([
   'reservation.spots',
   'reservation.restored',
   'reservation.pay_rule',
+  'prepayment.receipt',
   'night.closed',
   'plan.changed',
   'spot.changed',

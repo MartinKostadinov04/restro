@@ -64,6 +64,10 @@ const STAFF: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ['waiter_call.done', (r) => ({ type: 'waiter_call.done', waiterCallId: r.waiterCall })],
   ['receipt.brought', (r) => ({ type: 'receipt.brought', paymentId: r.payment })],
   ['receipt.unbrought', (r) => ({ type: 'receipt.unbrought', paymentId: r.payment })],
+  [
+    'prepayment.receipt_number',
+    (r) => ({ type: 'prepayment.receipt_number', paymentId: r.payment, receiptNumber: '0000042' }),
+  ],
   ['table.open', (r) => ({ type: 'table.open', tableId: r.table })],
   ['table.close', (r) => ({ type: 'table.close', tableId: r.table })],
   ['table.new_guests', (r) => ({ type: 'table.new_guests', tableId: r.table })],
@@ -115,6 +119,10 @@ const WORKER: readonly [string, (row: Row) => Record<string, unknown>][] = [
     (r) => ({ type: 'payment.isolated', paymentId: r.payment, outcome: 'moved', code: null }),
   ],
   ['payment.stuck', (r) => ({ type: 'payment.stuck', paymentId: r.payment })],
+  [
+    'prepayment.receipt',
+    (r) => ({ type: 'prepayment.receipt', paymentId: r.payment, outcome: 'due', reason: 'unknown' }),
+  ],
   [
     'payment.erase_receipt_email',
     (r) => ({ type: 'payment.erase_receipt_email', paymentId: r.payment }),

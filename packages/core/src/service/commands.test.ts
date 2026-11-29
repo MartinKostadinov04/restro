@@ -61,6 +61,9 @@ describe('the service commands', () => {
       // D120, RR-86: the bar's tablet gets push, so its account subscribes it. `push.revoke` stays
       // out: one tap with no PIN and no name would silence the tablet's money alerts (D122 §7).
       'push.subscribe',
+      // #585: the prepayment's receipt number typed at the till closes its to-do, as "Brought"
+      // closes a table's receipt (D122 §7): it moves no money and names no person.
+      'prepayment.receipt_number',
       // D122 §7: "Handled" and "Brought" are the two quick answers that name no person (#200).
       'receipt.brought',
       'receipt.unbrought',

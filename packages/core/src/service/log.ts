@@ -97,6 +97,10 @@ export const LOG_KINDS = {
   'reservation.pay_rule': 'record',
   // A booking's prepayment asked, held, taken, released or changed (#582; D136).
   'reservation.prepayment': 'record',
+  // A prepayment's receipt (#585; D175): issued by the POS, due at the till, its number typed.
+  // A kind of its own: the "Prepayment taken" email checks that its entry is still the latest
+  // `reservation.prepayment` one. A money record, kept with the payment.
+  'prepayment.receipt': 'record',
   'night.closed': 'night',
   'night.swept': 'night',
   'plan.changed': 'record',

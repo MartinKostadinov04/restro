@@ -44,6 +44,7 @@ import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { type OnlineSettings, PREPAYMENT_MAX_MINOR, readOnlineSettings } from './online-settings'
+import { RECEIPT_EMAIL_DETAIL } from './prepayment-receipt'
 import { lockReservation, lockSettings, type Reservation, refuse } from './rows'
 
 /** How long the guest has at the card form after the booking (the table's session, D127). */
@@ -215,6 +216,8 @@ export async function askPrepayment(
     readonly handleHash: string | null
     /** The page's id for the request: only it gets a new handle (`repeatPrepayment`). */
     readonly actionId: string
+    /** Where the guest asked for the receipt by email (`prepaymentReceiptEmail`, #585). */
+    readonly receiptEmail?: string | null
   },
   online: OnlineSettings,
 ): Promise<string | null> {
@@ -248,6 +251,7 @@ export async function askPrepayment(
     amountMinor,
     currency,
     providerKind: account.providerKind,
+    receiptEmail: booking.receiptEmail ?? null,
     ...stx.provenance,
   })
   // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
@@ -705,11 +709,15 @@ async function recordCaptured(
     .update(reservations)
     .set({ prepayMinor: captured, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(reservations.id, reservation.id))
+  // The guest's tick for the receipt by email (#585): the address on the row is erased as it
+  // leaves `held`, so the entry keeps the wish (a boolean), and the receipt step is owed.
   await logPrepayment(stx, reservation, payment.id, 'taken', {
     amountMinor: captured,
     currency: payment.currency,
+    [RECEIPT_EMAIL_DETAIL]: payment.receiptEmail !== null,
   })
   await owePrepaymentEmail(stx, reservation, 'prepayment_taken')
+  stx.owePaymentStep(payment.id)
   return at(payment, 'captured', true, reservation)
 }
 

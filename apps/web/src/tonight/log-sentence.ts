@@ -146,6 +146,13 @@ const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
 }
 
 /** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
+/** Each move of a prepayment's receipt (#585, D175): never its number or the guest's address. */
+const PREPAYMENT_RECEIPT_SENTENCES: Readonly<Record<string, string>> = {
+  issued: 'lg_rv_prepay_rcpt_issued',
+  due: 'lg_rv_prepay_rcpt_due',
+  entered: 'lg_rv_prepay_rcpt_entered',
+}
+
 const PAY_RULE_SENTENCES: Readonly<Record<string, string>> = {
   venue: 'lg_rv_pr_venue',
   on_bill: 'lg_rv_pr_on_bill',
@@ -313,6 +320,14 @@ export const SENTENCES = {
     c.say(
       (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
         'lg_rv_prepay_other',
+    ),
+  // A prepayment's receipt (#585): the POS issued it, the till owes it, or staff typed its number.
+  'prepayment.receipt': (l, c) =>
+    c.say(
+      (l.reservationStatus === null
+        ? undefined
+        : PREPAYMENT_RECEIPT_SENTENCES[l.reservationStatus]) ?? 'lg_rv_prepay_other',
+      { who: c.who(l.by), source: c.source },
     ),
   // The night's end (#332; D138): at the closing hour, or an admin's early end, with the bills it
   // found still open — the closing hour's warning, counted and named here.

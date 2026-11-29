@@ -63,6 +63,12 @@ export type TableCommand =
   | { readonly type: 'share.cancel'; readonly tableId: string; readonly paymentId: string }
   | { readonly type: 'receipt.brought'; readonly paymentId: string }
   | { readonly type: 'receipt.unbrought'; readonly paymentId: string; readonly undo?: UndoToken }
+  /** A prepayment's receipt issued at the till (#585): staff type its number, the to-do closes. */
+  | {
+      readonly type: 'prepayment.receipt_number'
+      readonly paymentId: string
+      readonly receiptNumber: string
+    }
   | {
       readonly type: 'payment.refund_line'
       readonly paymentId: string

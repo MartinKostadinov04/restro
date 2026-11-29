@@ -53,6 +53,7 @@ import { venuePhoneKey } from './guests'
 import { confirmOwnPick, confirmsItself, guestPickOf } from './online-choice'
 import { readOnlineSettings } from './online-settings'
 import { askPrepayment, repeatPrepayment } from './prepayment'
+import { prepaymentReceiptEmail } from './prepayment-receipt'
 import {
   lockGuestByPhone,
   lockSettings,
@@ -147,6 +148,8 @@ export interface ReservationRequestCommand {
   readonly spotIds?: readonly string[]
   /** The hash of the page's payment handle, while prepayments may run (#582). */
   readonly prepaymentHandleHash?: string
+  /** The guest ticked "Email me the receipt" for his prepayment (#585). */
+  readonly receiptByEmail?: boolean
 }
 
 /** The statuses that mean the guest already has this night: asking again changes nothing. */
@@ -290,6 +293,7 @@ export async function requestReservation(
       guestId,
       handleHash: command.prepaymentHandleHash ?? null,
       actionId: command.actionId,
+      receiptEmail: await prepaymentReceiptEmail(stx, guestId, command.receiptByEmail === true),
     },
     online,
   )

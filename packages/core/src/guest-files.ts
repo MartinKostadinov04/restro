@@ -284,6 +284,11 @@ export const BookingFileSchema = z.strictObject({
       currency: z.string().regex(/^[A-Z]{3}$/),
       wording: z.record(z.string().regex(/^[a-z]{2}$/), z.string().max(2000)),
       refund_wording: z.record(z.string().regex(/^[a-z]{2}$/), z.string().max(2000)),
+      /**
+       * The venue can send the prepayment's receipt by email (#585): the page offers "Email me
+       * the receipt". A file published before #585 has none, and offers no tick.
+       */
+      receipt_email: z.boolean().default(false),
     })
     .nullable()
     .default(null),

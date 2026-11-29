@@ -105,6 +105,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
+  const [receiptByEmail, setReceiptByEmail] = useState(false)
   const [note, setNote] = useState('')
   const [areaId, setAreaId] = useState('')
   const [picked, setPicked] = useState<readonly string[]>([])
@@ -143,6 +144,9 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
   // What the guest may choose beyond the night (#580): an Area, or his own spots.
   const offersAreas = booking.guestMay === 'area' && booking.areas.length > 0
   const offersSpots = booking.guestMay === 'spot' && booking.plans.length > 0
+  // The prepayment's receipt by email (#585, D175): one tick under the email field, only where
+  // the venue can send one.
+  const offersReceiptEmail = booking.prepayment?.receiptEmail === true
   const spotStates: Readonly<Record<string, BookingSpotState>> | undefined =
     binding?.night?.night === night ? binding.night.spots : undefined
   // A spot the night's answer now says is taken is no longer picked.
@@ -171,6 +175,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
       note: note.trim() === '' ? null : note,
       areaId: offersAreas && areaId !== '' ? areaId : null,
       spotIds: offersSpots ? pickedNow : [],
+      receiptByEmail: offersReceiptEmail && receiptByEmail,
     } satisfies Record<keyof BookingForm, unknown>)
     setInvalid(!parsed.success)
     if (parsed.success) binding.send(parsed.data)
@@ -350,6 +355,16 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
               onChange={(event) => setEmail(event.target.value)}
               required
             />
+            {offersReceiptEmail ? (
+              <label className="bk-tick" data-part="booking.receipt-email">
+                <input
+                  type="checkbox"
+                  checked={receiptByEmail}
+                  onChange={(event) => setReceiptByEmail(event.target.checked)}
+                />
+                <span>{words.prepayment.receiptEmail}</span>
+              </label>
+            ) : null}
           </div>
           <div className="bk-field">
             <label className="bk-label" htmlFor={`${id}-note`}>

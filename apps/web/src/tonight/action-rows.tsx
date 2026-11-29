@@ -60,6 +60,7 @@ import { useMoney } from './money'
 import { MONEY_ICONS, type MoneyFrame, useMoneyRowParts } from './money-rows'
 import { PaymentSheet } from './payment-sheet'
 import { PinSheet } from './pin-sheet'
+import { PrepayReceiptAnswer, usePrepayReceiptTitle } from './prepay-receipt-row'
 import { useTonightRun, wroteSomething } from './run'
 import { SentOrderAnswers } from './sent-order-answers'
 import { CLOSE_44 } from './tab-parts'
@@ -75,6 +76,7 @@ const ICONS = {
   dispute: ShieldAlertIcon,
   refund_failed: TriangleAlertIcon,
   night_end: MoonIcon,
+  prepay_receipt: ReceiptTextIcon,
   pay: MONEY_ICONS.pay.Icon,
   failed: MONEY_ICONS.failed.Icon,
   stuck: MONEY_ICONS.stuck.Icon,
@@ -120,6 +122,7 @@ export function ActionRowItem({
   const provider = view.provider ?? t('pb_provider_none')
   const Icon = ICONS[row.kind]
   const moneyParts = useMoneyRowParts(row, view, name)
+  const prepayReceiptTitle = usePrepayReceiptTitle()
   const variant = primary ? 'default' : 'outline'
   const button = WRAPS_WIDE
 
@@ -457,6 +460,15 @@ export function ActionRowItem({
         {t('nb_d', { time: row.nightEnd?.at ?? '', source: view.source })}
       </p>
     )
+  } else if (row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined) {
+    // A prepayment's receipt the POS did not issue (#585): the till issues it, staff type its
+    // number. Whoever may answer Needs you types it; nobody else gets a field.
+    title = prepayReceiptTitle(row.prepayReceipt)
+    if (view.can.answer) {
+      answer = (
+        <PrepayReceiptAnswer venueId={view.venueId} todo={row.prepayReceipt} primary={primary} />
+      )
+    }
   } else if (row.kind === 'approval') {
     // Approval lives in the POS (D116): the row is read-only, no Approve or Decline (plan §10 Q4).
     title = t('a_t')

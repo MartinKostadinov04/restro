@@ -40,6 +40,7 @@ import { type DbPool, payments, reservations, venues, withTenant } from '@restro
 import { and, eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
+import { type PrepaymentReceiptKit, prepaymentReceiptStep } from './prepayment-receipt'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
 const PREPARE_STEPS = 6
@@ -90,6 +91,8 @@ export interface PrepaymentKit {
   queueCheck(afterMs: number): Promise<void>
   /** Thrown when a step concluded nothing: the job is tried again. */
   retry(message: string): Error
+  /** The receipt's POS, the guest's address and the sender (#585). */
+  readonly receipt: PrepaymentReceiptKit
 }
 
 /** Where the prepayment stands after a run, or that it is gone. */
@@ -446,7 +449,11 @@ export async function preparePrepayment(kit: PrepaymentKit): Promise<PrepaymentR
     if (payment.state === 'priced') await hold(kit, found)
     else if (payment.state === 'cancelling') await release(kit, found)
     else if (payment.state === 'held') await decide(kit, found)
-    else return { kind: 'at', state: payment.state }
+    else if (payment.state === 'captured') {
+      // Taken: the receipt is due now (#585), issued by the POS or owed at the till.
+      await prepaymentReceiptStep(kit, payment)
+      return { kind: 'at', state: payment.state }
+    } else return { kind: 'at', state: payment.state }
   }
   const found = await read(kit)
   return found === null ? { kind: 'missing' } : { kind: 'at', state: found.payment.state }

@@ -507,11 +507,14 @@ export interface BookingStrings {
   readonly confirmedText: string
   /**
    * The booking's prepayment (#582; D136): its heading and amount on the form, the card form's
-   * button, and how the prepayment stands after the request. Never "receipt" (D175).
+   * button, and how the prepayment stands after the request. The prepayment is never called a
+   * receipt (D175); the one tick under the email field asks for the venue's receipt by email
+   * (#585), where the venue can send one.
    */
   readonly prepayment: {
     readonly title: string
     readonly amount: (amount: string) => string
+    readonly receiptEmail: string
     readonly hold: (amount: string) => string
     readonly preparing: string
     readonly formText: string
@@ -1047,6 +1050,7 @@ const EN: Strings = {
     prepayment: {
       title: 'Prepayment',
       amount: (amount) => `The club asks for a prepayment of ${amount}.`,
+      receiptEmail: 'Email me the receipt',
       hold: (amount) => `Hold ${amount} on my card`,
       preparing: 'Getting the card form ready…',
       formText: 'Your card is only held now. The amount is taken when the club confirms.',
@@ -1558,6 +1562,7 @@ const BG: Strings = {
     prepayment: {
       title: 'Предплащане',
       amount: (amount) => `Клубът иска предплащане от ${amount}.`,
+      receiptEmail: 'Изпратете ми бележката по имейл',
       hold: (amount) => `Задръж ${amount} по картата ми`,
       preparing: 'Подготвяме формата за карта…',
       formText: 'Сега сумата само се задържа по картата ви. Взима се, когато клубът потвърди.',

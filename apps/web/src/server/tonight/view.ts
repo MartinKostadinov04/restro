@@ -11,7 +11,7 @@ import { holdsStaffRightsOnly, type Tonight } from '@restro/core/service'
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
  * receipt to bring (#200), the storno of a refund and an open card dispute (#222), and the bills
- * the night's end found still open (#332).
+ * the night's end found still open (#332), and a prepayment's receipt the till owes (#585).
  */
 export const ROW_RANK = {
   pay: 0,
@@ -26,6 +26,7 @@ export const ROW_RANK = {
   dispute: 5,
   refund_failed: 5,
   night_end: 5,
+  prepay_receipt: 5,
   stopped: 6,
 } as const
 
@@ -114,6 +115,19 @@ export interface ActionRow {
   readonly callKinds?: readonly CallWaiterKind[]
   /** The bills still open when the night ended, and when (`HH:mm`, #332): staff close them at the POS. */
   readonly nightEnd?: { readonly openBills: number; readonly at: string }
+  /**
+   * A booking's prepayment whose receipt the POS did not issue (#585, D175): the till issues it and
+   * staff type its number back. `name` is the guest's, null for a role that does not work tonight's
+   * reservations or a guest nobody named; `due` is when the money was taken, `HH:mm`, with its day
+   * (`YYYY-MM-DD HH:mm`) where that was not today.
+   */
+  readonly prepayReceipt?: {
+    readonly paymentId: string
+    readonly name: string | null
+    readonly amountMinor: number
+    readonly currency: string
+    readonly due: string
+  }
   /** A table paused by the cap: the refused sent order's total and the cap, minor units (S10). */
   readonly cap?: { readonly totalMinor: number; readonly capMinor: number }
 }
@@ -207,6 +221,8 @@ export interface TableTile {
     readonly id: string
     readonly name: string | null
     readonly size: number | null
+    /** What the party prepaid online (#585): the till deducts it from the bill. Null for none. */
+    readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
   }[]
 }
 
@@ -740,6 +756,27 @@ export function buildTonightView(input: {
       nightEnd: { openBills: ended.openBills ?? 0, at: clock(ended.at) ?? '' },
     })
   }
+  // A prepayment's receipt the POS did not issue (#585): one to-do each, raised at capture, the
+  // same on every venue. It names no table: the guest may not be seated yet.
+  const today = holdOf(input.now, timezone)?.date
+  for (const todo of tonight.prepaymentReceipts ?? []) {
+    const due = holdOf(todo.dueAt, timezone)
+    rows.push({
+      id: `prepay_receipt:${todo.paymentId}`,
+      kind: 'prepay_receipt',
+      tableId: '',
+      table: '',
+      numbered: false,
+      at: todo.raisedAt.toISOString(),
+      prepayReceipt: {
+        paymentId: todo.paymentId,
+        name: todo.guestName ?? todo.partyLabel,
+        amountMinor: todo.amountMinor,
+        currency: todo.currency,
+        due: due === null ? '' : due.date === today ? due.time : `${due.date} ${due.time}`,
+      },
+    })
+  }
   rows.sort(
     (a, b) =>
       ROW_RANK[a.kind] - ROW_RANK[b.kind] ||
@@ -773,6 +810,7 @@ export function buildTonightView(input: {
             id: party.reservationId,
             name: party.name,
             size: party.partySize,
+            prepaid: party.prepaid ?? null,
           }))
         : [],
       ...(sharing === undefined ? {} : { share: sharing }),

@@ -1056,6 +1056,18 @@ export const ATTACKS: readonly Attack[] = [
       return tonight.receiptBroughtAction({ venueId: x.id, paymentId: x.payment })
     },
   },
+  // A prepayment's receipt number (#585): B may not close A's till to-do or write its number.
+  {
+    action: 'prepaymentReceiptNumberAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.prepaymentReceiptNumberAction({
+        venueId: x.id,
+        paymentId: x.payment,
+        receiptNumber: '0000042',
+      })
+    },
+  },
   {
     action: 'cancelShareAction',
     call: (v) => {
@@ -2448,6 +2460,15 @@ export const MIXED: readonly Attack[] = [
     action: 'receiptBroughtAction',
     call: (v, a) =>
       tonight.receiptBroughtAction({ venueId: a.venues[0].id, paymentId: v.venues[0].payment }),
+  },
+  {
+    action: 'prepaymentReceiptNumberAction',
+    call: (v, a) =>
+      tonight.prepaymentReceiptNumberAction({
+        venueId: a.venues[0].id,
+        paymentId: v.venues[0].payment,
+        receiptNumber: '0000042',
+      }),
   },
   {
     action: 'cancelShareAction',
