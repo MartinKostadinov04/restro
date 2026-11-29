@@ -1,5 +1,6 @@
 'use client'
 
+import { venuePath } from '@restro/core'
 // "Needs you" (plan §3, §4, §12 A): a list row per thing that needs a person, ordered by what costs
 // most to leave, each with its icon, title, meta line and its answer under it. Only the top row's
 // answer is filled; every other button is outline. A role that may not act is sent to the higher
@@ -7,6 +8,7 @@
 // Part 2's money rows slot in by `ROW_RANK` (#115) and share this row.
 import {
   BellRingIcon,
+  CalendarClockIcon,
   CirclePauseIcon,
   HourglassIcon,
   MoonIcon,
@@ -17,6 +19,7 @@ import {
   ShieldAlertIcon,
   TriangleAlertIcon,
 } from 'lucide-react'
+import Link from 'next/link'
 import { unstable_rethrow } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useState } from 'react'
@@ -75,6 +78,7 @@ const ICONS = {
   dispute: ShieldAlertIcon,
   refund_failed: TriangleAlertIcon,
   night_end: MoonIcon,
+  prepay_warn: CalendarClockIcon,
   pay: MONEY_ICONS.pay.Icon,
   failed: MONEY_ICONS.failed.Icon,
   stuck: MONEY_ICONS.stuck.Icon,
@@ -457,6 +461,25 @@ export function ActionRowItem({
         {t('nb_d', { time: row.nightEnd?.at ?? '', source: view.source })}
       </p>
     )
+  } else if (row.kind === 'prepay_warn') {
+    // A booking whose card hold ends in 48 hours with no answer yet (#583): the club confirms it
+    // (Confirm takes the money) or lets it go. The answer is on the reservation, so the row opens
+    // its night's reservations and writes nothing itself.
+    const warning = row.prepayWarn
+    title = t('a_prepay_warn', { name: warning?.name ?? t('pw_no_name') })
+    body =
+      warning === undefined ? null : (
+        <p className="text-sm text-muted-foreground">{dateText(warning.serviceDate)}</p>
+      )
+    if (warning !== undefined) {
+      answer = (
+        <Button asChild variant={variant} className={button}>
+          <Link href={venuePath(view.venueId, 'reservations', { day: warning.serviceDate })}>
+            {t('pw_open')}
+          </Link>
+        </Button>
+      )
+    }
   } else if (row.kind === 'approval') {
     // Approval lives in the POS (D116): the row is read-only, no Approve or Decline (plan §10 Q4).
     title = t('a_t')

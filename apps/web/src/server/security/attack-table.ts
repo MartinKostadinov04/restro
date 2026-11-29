@@ -1513,6 +1513,30 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'sendPaymentLinkAction',
+    how: "a payment link to the victim's guest",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.sendPaymentLinkAction({
+        venueId: x.id,
+        reservationId: x.reservation,
+        email: 'attacker@example.test',
+      })
+    },
+  },
+  {
+    action: 'paidInCashAction',
+    how: "the victim's prepayment marked paid",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.paidInCashAction({
+        venueId: x.id,
+        reservationId: x.reservation,
+        amountMinor: 100,
+      })
+    },
+  },
+  {
     action: 'undoArrivalAction',
     call: (v) => {
       const x = v.venues[0]
@@ -2731,6 +2755,24 @@ export const MIXED: readonly Attack[] = [
     action: 'setPrepaymentAmountAction',
     call: (v, a) =>
       nightBook.setPrepaymentAmountAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
+        amountMinor: 100,
+      }),
+  },
+  {
+    action: 'sendPaymentLinkAction',
+    call: (v, a) =>
+      nightBook.sendPaymentLinkAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
+        email: 'attacker@example.test',
+      }),
+  },
+  {
+    action: 'paidInCashAction',
+    call: (v, a) =>
+      nightBook.paidInCashAction({
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         amountMinor: 100,

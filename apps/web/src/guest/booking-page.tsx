@@ -21,6 +21,10 @@
 // how the prepayment stands, and mounts the provider's card form from the values it answers, only
 // through `apps/web/src/connectors/` (D127). Back from the form (`POST` to the same path) the
 // prepayment is checked at once. The answer screen shows the card held only once the server says so.
+//
+// A guest's own link pays the same way (#583): where the club asks a prepayment still to pay, its
+// Pay (`POST /api/booking/link/<token>/pay`, behind Turnstile) answers a payment handle, which the
+// page keeps and follows exactly as a request's; the link shows again once the form is done.
 
 import {
   guestBookingLinkPath,
@@ -50,6 +54,8 @@ import {
   GuestLinkBookingSchema,
   type GuestLinkRefusal,
   type GuestLinkStage,
+  GuestPayReplySchema,
+  guestLinkPrepaymentAmount,
   type PayFormSlot,
   stringsFor,
   TURNSTILE_BOOKING_ACTION,
@@ -168,6 +174,8 @@ function useBookingBinding(
   loaded: LoadedBooking | null,
   /** The venue's look for the card form (D130), from the snapshot's view. */
   cardLook: CardFormLook | null,
+  /** Bumped when a guest's link kept a new prepayment to follow (#583). */
+  resume = 0,
 ): BookingBinding | undefined {
   const [stage, setStage] = useState<BookingStage>('form')
   const [refusal, setRefusal] = useState<BookingRefusal | null>(null)
@@ -186,8 +194,10 @@ function useBookingBinding(
   const organizationId = loaded?.organizationId ?? null
   const venueId = loaded?.venueId ?? null
 
-  // A prepayment this tab is following (a reload, or back from the bank's check): the page picks
-  // it up where it stands. The provider's values come out of the address first.
+  // A prepayment this tab is following (a reload, back from the bank's check, or one a guest's
+  // link just started, #583): the page picks it up where it stands. The provider's values come out
+  // of the address first.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `resume` only re-runs the pick-up
   useEffect(() => {
     if (venueId === null) return
     const storage = tabStorage()
@@ -204,7 +214,7 @@ function useBookingBinding(
     setPrepayment('preparing')
     setStage('paying')
     returned.current = back
-  }, [venueId])
+  }, [venueId, resume])
 
   // Asks how the prepayment stands until it settles; `returned` tells the server the guest is back.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `nudge` only re-runs the ask
@@ -372,11 +382,17 @@ function useBookingBinding(
 function useGuestLinkBinding(
   loaded: LoadedBooking | null,
   token: string | undefined,
+  /** The pay step kept a payment handle in the tab: the booking binding follows it now (#583). */
+  onPaying: () => void,
+  /** Bumped to read the booking again (after the card form, #583). */
+  reread = 0,
 ): GuestLinkBinding | undefined {
   const [stage, setStage] = useState<GuestLinkStage>('loading')
   const [booking, setBooking] = useState<GuestLinkBooking | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [refusal, setRefusal] = useState<GuestLinkRefusal | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [payFailed, setPayFailed] = useState(false)
   const [reads, setReads] = useState(0)
   // One action id per page: a Cancel sent again is the same Cancel.
   const actionId = useRef<string | null>(null)
@@ -409,7 +425,7 @@ function useGuestLinkBinding(
     return () => {
       cancelled = true
     }
-  }, [endpoint, organizationId, venueId, reads])
+  }, [endpoint, organizationId, venueId, reads, reread])
 
   const retry = useCallback(() => {
     setStage('loading')
@@ -461,8 +477,57 @@ function useGuestLinkBinding(
     })()
   }, [endpoint, organizationId, venueId])
 
+  // The pay step (#583): a new action id per tap, as each tap makes a new handle. The handle is
+  // kept in the tab, and the booking page's own card form follows it from there.
+  const confirmed = booking?.state === 'confirmed'
+  const pay = useCallback(() => {
+    if (endpoint === null || organizationId === null || venueId === null) return
+    setPaying(true)
+    setPayFailed(false)
+    setRefusal(null)
+    void (async () => {
+      const tokens = turnstileTokens(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
+      const humanToken = tokens === undefined ? null : await tokens(TURNSTILE_BOOKING_ACTION)
+      const body: GuestCancelRequest = {
+        organization: organizationId as GuestCancelRequest['organization'],
+        venue: venueId as GuestCancelRequest['venue'],
+        actionId: crypto.randomUUID(),
+        ...(humanToken === null ? {} : { humanToken }),
+      }
+      try {
+        const response = await fetch(`${endpoint}/pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          cache: 'no-store',
+        })
+        const parsed = GuestPayReplySchema.safeParse(await response.json())
+        if (!parsed.success) throw new Error('unreadable answer')
+        if (parsed.data.ok) {
+          keepPrepayment(tabStorage(), venueId, {
+            handle: parsed.data.prepayment.handle,
+            confirmed,
+          })
+          onPaying()
+        } else if (parsed.data.refusal === 'link_unknown') {
+          setStage('gone')
+          setBooking(null)
+        } else if (response.status === 409) {
+          // The booking or its prepayment changed since the page read it (the card is held, the
+          // money recorded, the night started): read it again, so it shows as it stands.
+          setReads((n) => n + 1)
+        } else {
+          setPayFailed(true)
+        }
+      } catch {
+        setPayFailed(true)
+      }
+      setPaying(false)
+    })()
+  }, [endpoint, organizationId, venueId, confirmed, onPaying])
+
   if (token === undefined) return undefined
-  return { stage, booking, cancelling, refusal, cancel, retry }
+  return { stage, booking, cancelling, refusal, cancel, retry, pay, paying, payFailed }
 }
 
 /** The address of the page: the booking page's, or the guest's own link's when it has a token. */
@@ -604,8 +669,38 @@ export function BookingPage({
     )
     return fontFiles.length === 0 ? look : { ...look, fontFiles }
   }, [view])
-  const binding = useBookingBinding(loaded, cardLook)
-  const guestLink = useGuestLinkBinding(loaded, token)
+  // A guest's link that started paying (#583) hands over to the booking binding's card form, and
+  // is read again once the form is done.
+  const [resume, setResume] = useState(0)
+  const [reread, setReread] = useState(0)
+  const onPaying = useCallback(() => setResume((n) => n + 1), [])
+  const binding = useBookingBinding(loaded, cardLook, resume)
+  const guestLink = useGuestLinkBinding(loaded, token, onPaying, reread)
+  const linkPaying = token !== undefined && binding?.stage === 'paying'
+  const wasPaying = useRef(false)
+  useEffect(() => {
+    if (wasPaying.current && !linkPaying) setReread((n) => n + 1)
+    wasPaying.current = linkPaying
+  }, [linkPaying])
+  // The paying screen of a link names the booking's own amount, which the club may have set apart
+  // from the page's (a phone booking, a changed amount).
+  const linkPrepayment = guestLink?.booking?.prepayment ?? null
+  const payingBooking = useMemo(() => {
+    if (booking === null || !linkPaying) return booking
+    const amount =
+      linkPrepayment === null
+        ? (booking.prepayment?.amount ?? '')
+        : guestLinkPrepaymentAmount(linkPrepayment, booking.locale)
+    return {
+      ...booking,
+      on: true,
+      prepayment: {
+        amount,
+        wording: booking.prepayment?.wording ?? null,
+        refundWording: booking.prepayment?.refundWording ?? null,
+      },
+    }
+  }, [booking, linkPaying, linkPrepayment])
 
   // The page around the template is ours, as on the menu page (globals.css).
   useEffect(() => {
@@ -646,14 +741,18 @@ export function BookingPage({
   if (Booking === null) {
     return <MenuNotice title={words.unavailableTitle} text={words.unavailableText} lang={lang} />
   }
-  if (view === null || booking === null || Booking === undefined) {
+  if (view === null || payingBooking === null || Booking === undefined) {
     return <MenuSkeleton label={guest.loading} lang={lang} />
   }
   return (
     <Booking
       view={view}
-      booking={booking}
-      {...(guestLink !== undefined ? { guestLink } : binding === undefined ? {} : { binding })}
+      booking={payingBooking}
+      {...(guestLink !== undefined && !linkPaying
+        ? { guestLink }
+        : binding === undefined
+          ? {}
+          : { binding })}
       assetBase={CDN_BASE}
       fontStacks={FONT_STACKS}
       scheme={view.theme.scheme}

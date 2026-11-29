@@ -673,6 +673,31 @@ describe('the night’s end (#332)', () => {
   })
 })
 
+describe('a card hold that ends in 48 hours (#583)', () => {
+  it('is one tableless to-do per booking, raised when its last 48 hours began', () => {
+    const captureBefore = new Date('2026-10-29T20:00:00Z')
+    const v = view(
+      tonight({
+        prepaymentWarnings: [
+          { reservationId: 'rv_1', name: 'Maria', serviceDate: '2026-10-29', captureBefore },
+        ],
+      }),
+    )
+    expect(v.rows).toHaveLength(1)
+    expect(v.rows[0]).toMatchObject({
+      kind: 'prepay_warn',
+      tableId: '',
+      at: '2026-10-27T20:00:00.000Z',
+      prepayWarn: { reservationId: 'rv_1', name: 'Maria', serviceDate: '2026-10-29' },
+    })
+  })
+
+  it('has no row without a warning', () => {
+    expect(view(tonight({ prepaymentWarnings: [] })).rows).toEqual([])
+    expect(view(tonight({})).rows).toEqual([])
+  })
+})
+
 describe('Pause ordering while Restro has paused', () => {
   it('offers no pause at all', () => {
     const v = view(

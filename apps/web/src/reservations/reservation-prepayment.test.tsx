@@ -12,7 +12,21 @@ import { PrepaymentSection } from './reservation-prepayment'
 
 type ReservationPrepaymentRead = NonNullable<RvDetailView['prepayment']>
 
-vi.mock('@/server/reservations/actions', () => ({ setPrepaymentAmountAction: vi.fn() }))
+vi.mock('@/server/reservations/actions', () => ({
+  setPrepaymentAmountAction: vi.fn(),
+  sendPaymentLinkAction: vi.fn(),
+  paidInCashAction: vi.fn(),
+}))
+
+type Offers = RvDetailView['prepaymentOffers']
+
+const NO_OFFERS: Offers = {
+  link: false,
+  cash: false,
+  confirmLink: false,
+  amountMinor: null,
+  currency: 'EUR',
+}
 
 const frame = (payRule: boolean, device = false): RvFrame => ({
   venueId: 'vn_demo',
@@ -36,10 +50,16 @@ const frame = (payRule: boolean, device = false): RvFrame => ({
 
 /** The parts of a sheet's read the line uses: the row's id and name, and the prepayment. */
 const detail = (prepayment: ReservationPrepaymentRead | null, status = 'requested') =>
-  ({ row: { id: 'rv_one', name: 'Maria', status }, prepayment }) as unknown as RvDetailView
+  ({
+    row: { id: 'rv_one', name: 'Maria', status },
+    prepayment,
+    prepaymentOffers: NO_OFFERS,
+  }) as unknown as RvDetailView
 
 const HELD: ReservationPrepaymentRead = {
   state: 'held',
+  life: 'held',
+  withPayment: true,
   amountMinor: 2000,
   heldMinor: 2000,
   currency: 'EUR',
@@ -158,5 +178,163 @@ describe("the sheet's Prepayment line (#582)", () => {
     )
     expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
     expect(screen.queryByTestId('rv-prepay-cant')).toBeNull()
+  })
+})
+
+/** A booking whose money is still wanted (#583): the link sent, no card held yet. */
+const PENDING: ReservationPrepaymentRead = {
+  state: 'asked',
+  life: 'pending',
+  withPayment: false,
+  amountMinor: 2000,
+  heldMinor: 2000,
+  currency: 'EUR',
+}
+
+const pendingDetail = (
+  prepayment: ReservationPrepaymentRead | null,
+  offers: Partial<Offers>,
+  email: string | null = null,
+) =>
+  ({
+    row: { id: 'rv_one', name: 'Maria', status: 'reserved' },
+    prepayment,
+    email,
+    prepaymentOffers: { ...NO_OFFERS, amountMinor: 2000, ...offers },
+  }) as unknown as RvDetailView
+
+describe("the sheet's money still wanted (#583)", () => {
+  it('reads Prepayment pending, with Send payment link first and Paid in cash beside it', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true, cash: true })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toMatch(/^Prepayment pending · /)
+    const buttons = screen.getAllByRole('button').map((one) => one.textContent)
+    expect(buttons).toEqual(['Send payment link', 'Paid in cash'])
+    // A link not paid yet has no card payment behind it: no amount to change.
+    expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
+  })
+
+  it('offers the link for a phone booking that asked nothing yet', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(null, { link: true })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('rv-prepay-state')).toBeNull()
+    expect(screen.getByTestId('rv-prepay-link')).toBeTruthy()
+    expect(screen.queryByTestId('rv-prepay-cash')).toBeNull()
+  })
+
+  it('says the card is no longer held once the hold ran out', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(
+          { ...PENDING, state: 'lapsed', life: 'lapsed', withPayment: true },
+          { link: true, cash: true },
+        )}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
+      'The card is no longer held — send the payment link again',
+    )
+  })
+
+  it('asks for the email where the record holds none, then sends the one typed', async () => {
+    const user = userEvent.setup()
+    const onSendLink = vi.fn()
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={onSendLink}
+        onCash={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByTestId('rv-prepay-link'))
+    await user.click(screen.getByTestId('rv-prepay-link-send'))
+    expect(onSendLink).not.toHaveBeenCalled()
+    expect(screen.getByText("Type the guest's email.")).toBeTruthy()
+    await user.type(screen.getByTestId('rv-prepay-link-email'), 'maria@example.com')
+    await user.click(screen.getByTestId('rv-prepay-link-send'))
+    expect(onSendLink).toHaveBeenCalledWith(
+      expect.objectContaining({ reservationId: 'rv_one', email: 'maria@example.com' }),
+    )
+  })
+
+  it('sends to the address on record without retyping it', async () => {
+    const user = userEvent.setup()
+    const onSendLink = vi.fn()
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true }, 'maria@example.com')}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={onSendLink}
+        onCash={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByTestId('rv-prepay-link'))
+    await user.click(screen.getByTestId('rv-prepay-link-send'))
+    expect(onSendLink).toHaveBeenCalledWith(expect.objectContaining({ email: null }))
+  })
+
+  it('names the amount before recording it paid in cash', async () => {
+    const user = userEvent.setup()
+    const onCash = vi.fn()
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true, cash: true })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={onCash}
+      />,
+    )
+    await user.click(screen.getByTestId('rv-prepay-cash'))
+    const dialog = screen.getByTestId('rv-prepay-cash-dialog')
+    expect(dialog.textContent).toMatch(/Maria paid .*20[.,]00.* in cash\?/)
+    await user.click(screen.getByTestId('rv-prepay-cash-dialog-do'))
+    expect(onCash).toHaveBeenCalledWith(
+      expect.objectContaining({ reservationId: 'rv_one', amountMinor: 2000, currency: 'EUR' }),
+    )
+  })
+
+  it('shows a role without the pay rule no buttons and one line', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true, cash: true })}
+        frame={frame(false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.queryAllByRole('button')).toEqual([])
+    expect(screen.getByTestId('rv-prepay-pending-cant').textContent).toBe(
+      'Only someone who sets the pay rule sends a payment link or records cash.',
+    )
   })
 })

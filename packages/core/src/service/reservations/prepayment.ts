@@ -166,7 +166,7 @@ export async function prepaymentAccountOf(
 }
 
 /** Logs one move of a booking's prepayment, on the reservation and the payment. */
-async function logPrepayment(
+export async function logPrepayment(
   stx: ServiceTx,
   reservation: Pick<Reservation, 'id' | 'guestId'>,
   paymentId: string,
@@ -543,10 +543,13 @@ export async function setPrepaymentAmount(
 // The worker's steps
 
 /** A prepayment row, locked. */
-type PrepaymentRow = typeof payments.$inferSelect & { readonly reservationId: string }
+export type PrepaymentRow = typeof payments.$inferSelect & { readonly reservationId: string }
 
 /** Locks a prepayment of this venue (`payment` rank), or null when there is none by that id. */
-async function lockPrepayment(stx: ServiceTx, paymentId: string): Promise<PrepaymentRow | null> {
+export async function lockPrepayment(
+  stx: ServiceTx,
+  paymentId: string,
+): Promise<PrepaymentRow | null> {
   stx.rows.claim('payment', [paymentId])
   const [row] = await stx.tx
     .select()

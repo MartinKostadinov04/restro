@@ -63,7 +63,7 @@ import {
   type ReservationFilter,
   waitingQueue,
 } from './night-filters'
-import { usePrepaymentAmount } from './reservation-prepayment'
+import { usePrepaymentAmount, usePrepaymentPending } from './reservation-prepayment'
 import { ReservationRow } from './reservation-row'
 import { ReservationSheet } from './reservation-sheet'
 import { useFilterWord, useGuestsText } from './reservation-words'
@@ -241,6 +241,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
   const actions = useBookingActions({ frame, run, onChanged: reload })
   const door = useDoorActions({ frame, run, onChanged: reload })
   const prepaymentAmount = usePrepaymentAmount({ frame, run, onChanged: reload })
+  const prepaymentPending = usePrepaymentPending({ frame, run, onChanged: reload })
   /** This night may be written, and by this role: the booking controls are drawn. */
   const writable = night.refusal === null
   const mayTake = frame.can.tonight && writable
@@ -456,7 +457,13 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
               data-testid={`rv-filter-${value}`}
               onClick={() => setFilter(value)}
             >
-              {value === 'all' ? t('f_all') : value === 'late' ? t('f_late') : word(value)}
+              {value === 'all'
+                ? t('f_all')
+                : value === 'late'
+                  ? t('f_late')
+                  : value === 'prepayment'
+                    ? t('f_prepayment')
+                    : word(value)}
               <span className="tabular-nums">{filterCount(night.counts, value)}</span>
             </Button>
           ))}
@@ -526,6 +533,8 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
           onGuests={mayTake ? (detail) => setCounting(detail) : null}
           onPayRule={actions.payRule}
           onPrepaymentAmount={prepaymentAmount}
+          onSendPaymentLink={prepaymentPending.sendLink}
+          onPaidInCash={prepaymentPending.paidInCash}
           onChangeTables={
             mayTake
               ? (detail) => setMoving({ reservationId: detail.row.id, name: detail.row.name, day })

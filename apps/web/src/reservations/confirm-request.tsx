@@ -10,6 +10,9 @@
 // booking rule, and a spot somebody took while the request waited is refused `spot_taken` with a
 // sentence naming who holds it (the booking form's own words), the dialog staying open on her
 // choice so she picks another.
+//
+// Where the guest's card hold ran out while the request waited (#583), one line says the card is no
+// longer held and offers "Send payment link" again; Confirm itself still confirms.
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 
@@ -34,6 +37,7 @@ export function ConfirmRequestDialog({
   detail,
   busy,
   onConfirm,
+  onSendLink,
   onClose,
 }: {
   frame: RvFrame
@@ -41,6 +45,11 @@ export function ConfirmRequestDialog({
   busy: boolean
   /** Confirms with the spots chosen; `refusal` words a spot somebody took meanwhile. */
   onConfirm: (spotIds: readonly string[], refusal: NonNullable<RvRunSpec['refusal']>) => void
+  /**
+   * The guest's card hold ran out before the answer (#583): one line says so, and this opens
+   * "Send payment link" again. Absent where this person may not send it.
+   */
+  onSendLink?: (() => void) | undefined
   onClose: () => void
 }) {
   const t = useTranslations('reservations')
@@ -76,6 +85,26 @@ export function ConfirmRequestDialog({
           </DialogTitle>
           <DialogDescription>{t('rq_confirm_b')}</DialogDescription>
         </DialogHeader>
+        {detail.prepaymentOffers.confirmLink ? (
+          <div className="space-y-2 rounded-md border bg-warning/10 p-3 text-sm">
+            <p className="[overflow-wrap:anywhere]" data-testid="rv-confirm-lapsed">
+              {t('pp_lapsed')}
+            </p>
+            {onSendLink === undefined ? null : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={WRAPS}
+                disabled={busy}
+                data-testid="rv-confirm-send-link"
+                onClick={onSendLink}
+              >
+                {t('pp_link')}
+              </Button>
+            )}
+          </div>
+        ) : null}
         <div className="flex min-w-0 flex-wrap gap-2">
           <Button
             type="button"

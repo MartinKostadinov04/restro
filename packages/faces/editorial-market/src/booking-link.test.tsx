@@ -35,6 +35,7 @@ const CONFIRMED: GuestLinkBooking = {
   state: 'confirmed',
   canCancel: true,
   nightStarted: false,
+  prepayment: null,
 }
 
 function linkOf(overrides: Partial<GuestLinkBinding> = {}): GuestLinkBinding {
@@ -157,6 +158,51 @@ describe("a guest's own link to his booking (#579)", () => {
     draw(link)
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(link.retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the prepayment the club asks and offers to pay it (#583)', () => {
+    const pay = vi.fn()
+    const asked = {
+      ...CONFIRMED,
+      state: 'requested' as const,
+      prepayment: { amountMinor: 2000, currency: 'EUR' as const, canPay: true },
+    }
+    const { rerender } = draw(linkOf({ booking: asked, pay }))
+    expect(screen.getByRole('heading', { name: 'Prepayment' })).toBeTruthy()
+    expect(screen.getByText(/The club asks a prepayment of .*20.* for this booking\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Pay the prepayment' }))
+    expect(pay).toHaveBeenCalledTimes(1)
+    rerender(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        guestLink={linkOf({ booking: asked, pay, paying: true })}
+      />,
+    )
+    expect(
+      (screen.getByRole('button', { name: 'Opening the card form…' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    rerender(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        guestLink={linkOf({ booking: asked, pay, payFailed: true })}
+      />,
+    )
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The payment did not start. Try again in a moment.',
+    )
+  })
+
+  it('says the amount without a Pay button where the guest may not pay here', () => {
+    const asked = {
+      ...CONFIRMED,
+      prepayment: { amountMinor: 2000, currency: 'EUR' as const, canPay: false },
+    }
+    draw(linkOf({ booking: asked, pay: vi.fn() }))
+    expect(screen.getByRole('heading', { name: 'Prepayment' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Pay the prepayment' })).toBeNull()
   })
 
   it('speaks Bulgarian on a Bulgarian page', () => {
