@@ -203,6 +203,19 @@ export type RvCommand =
       readonly providerMinimumMinor: number
     }
   | {
+      /** Emails the guest the link to pay the prepayment (#583); an email typed is saved first. */
+      readonly type: 'reservation.send_payment_link'
+      readonly reservationId: string
+      readonly tokenHash: string
+      readonly email: string | null
+    }
+  | {
+      /** Records the prepayment as paid in cash at the venue (#583). */
+      readonly type: 'reservation.paid_in_cash'
+      readonly reservationId: string
+      readonly amountMinor: number
+    }
+  | {
       readonly type: 'guest.save'
       readonly guestId?: string
       readonly name?: string

@@ -49,6 +49,7 @@
     "reservations-pay-rule.spec.ts": 10,
     "reservations-plan-editor.spec.ts": 8,
     "reservations-plan.spec.ts": 17,
+    "reservations-prepayment.spec.ts": 20,
     "reservations-requests.spec.ts": 20,
     "reservations-waiting.spec.ts": 22,
     "reservations.spec.ts": 35,

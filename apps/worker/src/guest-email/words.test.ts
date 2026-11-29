@@ -158,7 +158,7 @@ describe('the answer to a request (#578)', () => {
   })
 })
 
-describe('the prepayment emails (#582; D175)', () => {
+describe('the prepayment emails (#582, #583; D175)', () => {
   const prepaid = { ...FACTS, prepayment: { amountMinor: 2000, currency: 'EUR' } }
 
   it('say taken and no longer held in both languages, naming the amount', () => {
@@ -166,15 +166,26 @@ describe('the prepayment emails (#582; D175)', () => {
     expect(guestEmailWords('prepayment_released', 'en', prepaid).subject).toBe(
       'Your card is no longer held',
     )
-    for (const kind of ['prepayment_taken', 'prepayment_released'] as const) {
+    for (const kind of ['prepayment_taken', 'prepayment_released', 'prepayment_link'] as const) {
       for (const language of GUEST_EMAIL_LANGUAGES) {
         expect(guestEmailWords(kind, language, prepaid).text, `${kind} ${language}`).toMatch(/20/)
       }
     }
   })
 
+  it('ask the guest to pay through his own link (#583)', () => {
+    const link = 'https://restro.example/book/club/nosht/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_ABCD'
+    const en = guestEmailWords('prepayment_link', 'en', { ...prepaid, link })
+    expect(en.subject).toBe('Pay the prepayment for your reservation')
+    expect(en.text).toContain('Pay it through the link below.')
+    expect(en.text).toContain(link)
+    const bg = guestEmailWords('prepayment_link', 'bg', { ...prepaid, link })
+    expect(bg.subject).toBe('Платете предплащането за резервацията си')
+    expect(bg.text).toContain(link)
+  })
+
   it('are never a receipt: no receipt word, no „бон“, no „фискален“ in any form', () => {
-    for (const kind of ['prepayment_taken', 'prepayment_released'] as const) {
+    for (const kind of ['prepayment_taken', 'prepayment_released', 'prepayment_link'] as const) {
       for (const language of GUEST_EMAIL_LANGUAGES) {
         const { subject, text } = guestEmailWords(kind, language, prepaid)
         expect(`${subject}\n${text}`, `${kind} ${language}`).not.toMatch(

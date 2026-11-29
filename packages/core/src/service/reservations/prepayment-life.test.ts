@@ -1,0 +1,160 @@
+// The prepayment's life as staff read it (#583): pure, the clock handed in, the warning's point read
+// from the provider's own deadline and never from a constant expiry.
+import { describe, expect, it } from 'vitest'
+
+import {
+  confirmOffersLink,
+  PREPAYMENT_WARN_BEFORE_MS,
+  type PrepaymentFacts,
+  paidInCashOffered,
+  paymentLinkOffered,
+  prepaymentLife,
+  prepaymentWanted,
+  prepaymentWarnAt,
+  prepaymentWarnDue,
+} from './prepayment-life'
+
+const HOUR = 60 * 60_000
+const NOW = new Date('2026-12-04T20:00:00.000Z')
+const at = (hoursFromNow: number) => new Date(NOW.getTime() + hoursFromNow * HOUR)
+
+const facts = (over: Partial<PrepaymentFacts> = {}): PrepaymentFacts => ({
+  prepayState: 'none',
+  prepayMethod: null,
+  payment: null,
+  ...over,
+})
+const held = (captureBefore: Date | null, over: Partial<PrepaymentFacts> = {}) =>
+  facts({
+    prepayState: 'held',
+    payment: { state: 'held', reason: null, captureBefore },
+    ...over,
+  })
+
+describe('prepaymentLife', () => {
+  it('reads each stored state', () => {
+    expect(prepaymentLife(facts(), NOW)).toBe('none')
+    expect(prepaymentLife(facts({ prepayState: 'asked' }), NOW)).toBe('pending')
+    expect(prepaymentLife(held(at(100)), NOW)).toBe('held')
+    expect(prepaymentLife(facts({ prepayState: 'taken' }), NOW)).toBe('taken')
+    expect(
+      prepaymentLife(
+        facts({
+          prepayState: 'released',
+          payment: { state: 'released', reason: 'declined', captureBefore: null },
+        }),
+        NOW,
+      ),
+    ).toBe('released')
+  })
+
+  it('reads a hold the provider let go at its deadline as lapsed', () => {
+    expect(
+      prepaymentLife(
+        facts({
+          prepayState: 'released',
+          payment: { state: 'released', reason: 'expired', captureBefore: at(-1) },
+        }),
+        NOW,
+      ),
+    ).toBe('lapsed')
+  })
+
+  it('reads a hold past its deadline as lapsed before the check has recorded it', () => {
+    expect(prepaymentLife(held(at(-0.01)), NOW)).toBe('lapsed')
+    expect(prepaymentLife(held(at(0)), NOW)).toBe('lapsed')
+    expect(prepaymentLife(held(at(0.01)), NOW)).toBe('held')
+    // No deadline known: it is held until the provider says otherwise.
+    expect(prepaymentLife(held(null), NOW)).toBe('held')
+  })
+
+  it('reads money on the record as taken, whatever the online prepayment did', () => {
+    expect(prepaymentLife(facts({ prepayState: 'asked', prepayMethod: 'cash' }), NOW)).toBe('taken')
+    expect(prepaymentLife(facts({ prepayMethod: 'cash' }), NOW)).toBe('taken')
+  })
+})
+
+describe('the 48-hour warning', () => {
+  it('stands 48 hours before the provider’s own deadline', () => {
+    expect(PREPAYMENT_WARN_BEFORE_MS).toBe(48 * HOUR)
+    expect(prepaymentWarnAt(at(100))?.toISOString()).toBe(at(52).toISOString())
+    // Another provider's deadline moves the warning with it: nothing assumes seven days.
+    expect(prepaymentWarnAt(at(30))?.toISOString()).toBe(at(-18).toISOString())
+    expect(prepaymentWarnAt(null)).toBeNull()
+  })
+
+  const due = (captureBefore: Date | null, over: { status?: string; warned?: boolean } = {}) =>
+    prepaymentWarnDue(
+      { ...held(captureBefore), status: over.status ?? 'requested', warned: over.warned ?? false },
+      NOW,
+    )
+
+  it('is due from the 48-hour mark until the deadline', () => {
+    expect(due(at(48.01))).toBe(false)
+    expect(due(at(48))).toBe(true)
+    expect(due(at(1))).toBe(true)
+    expect(due(at(0))).toBe(false)
+    expect(due(null)).toBe(false)
+  })
+
+  it('is raised once per hold', () => {
+    expect(due(at(10), { warned: true })).toBe(false)
+  })
+
+  it('is only for a request that waits for its answer', () => {
+    expect(due(at(10), { status: 'reserved' })).toBe(false)
+    expect(due(at(10), { status: 'declined' })).toBe(false)
+  })
+
+  it('needs the card held', () => {
+    expect(
+      prepaymentWarnDue(
+        {
+          ...facts({
+            prepayState: 'asked',
+            payment: { state: 'awaiting_guest', reason: null, captureBefore: at(10) },
+          }),
+          status: 'requested',
+          warned: false,
+        },
+        NOW,
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('what staff are offered', () => {
+  it('counts pending and lapsed as wanting the money', () => {
+    expect(prepaymentWanted('pending')).toBe(true)
+    expect(prepaymentWanted('lapsed')).toBe(true)
+    for (const life of ['none', 'held', 'taken', 'released'] as const) {
+      expect(prepaymentWanted(life)).toBe(false)
+    }
+  })
+
+  it('offers the payment link to a booking ahead whose card is not held', () => {
+    expect(paymentLinkOffered('none', 'reserved')).toBe(true)
+    expect(paymentLinkOffered('pending', 'requested')).toBe(true)
+    expect(paymentLinkOffered('lapsed', 'reserved')).toBe(true)
+    expect(paymentLinkOffered('held', 'requested')).toBe(false)
+    expect(paymentLinkOffered('taken', 'reserved')).toBe(false)
+    expect(paymentLinkOffered('pending', 'seated')).toBe(false)
+    expect(paymentLinkOffered('pending', 'cancelled')).toBe(false)
+  })
+
+  it('offers Paid in cash where money was asked and is not in', () => {
+    expect(paidInCashOffered('pending', 'requested')).toBe(true)
+    expect(paidInCashOffered('lapsed', 'seated')).toBe(true)
+    expect(paidInCashOffered('none', 'reserved')).toBe(false)
+    expect(paidInCashOffered('held', 'requested')).toBe(false)
+    expect(paidInCashOffered('taken', 'reserved')).toBe(false)
+    expect(paidInCashOffered('pending', 'declined')).toBe(false)
+  })
+
+  it('has Confirm offer the link again once the hold lapsed', () => {
+    const lapsed = prepaymentLife(held(at(-2)), NOW)
+    expect(confirmOffersLink(lapsed)).toBe(true)
+    expect(confirmOffersLink(prepaymentLife(held(at(2)), NOW))).toBe(false)
+    expect(confirmOffersLink('pending')).toBe(false)
+  })
+})

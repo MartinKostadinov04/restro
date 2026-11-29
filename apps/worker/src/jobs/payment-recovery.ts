@@ -22,7 +22,9 @@
 // - takes a booking's prepayment on (#582, `./prepayments.ts`): it has no table, so none of the
 //   table's rules above is its; a held one is prepared once its booking is answered (the answer's
 //   own step was lost), and checked at its hold's deadline. It is never reported stuck: that alert
-//   is the table payment's (`payment.stuck`).
+//   is the table payment's (`payment.stuck`). Within 48 hours of that deadline, with its request
+//   still unanswered, it gets its warning (#583, `prepayment.warn`): once per hold, the command
+//   finds a warning already raised and writes nothing.
 // The queues hold one waiting job per payment, so a payment already queued is not queued twice.
 // One worker runs for the pilot: "a close is sent once" holds within one process (the close's
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
@@ -33,6 +35,7 @@ import {
   applyService,
   isFinalPaymentState,
   PAYMENT_UNCONFIRMED_REASONS,
+  PREPAYMENT_WARN_BEFORE_MS,
   RECEIPT_EMAIL_KEPT_MS,
 } from '@restro/core/service'
 import {
@@ -155,6 +158,8 @@ export interface RecoverySummary {
   readonly stuck: number
   readonly orphanTables: number
   readonly probed: number
+  /** Holds whose 48-hour warning this pass raised (#583). */
+  readonly warned: number
 }
 
 /**
@@ -186,6 +191,7 @@ export async function recoverPayments(
   let stuck = 0
   let orphanTables = 0
   let probed = 0
+  let warned = 0
   for (const { id: tenantId } of organisations) {
     try {
       const rows = await withTenant(env.pool, tenantId, (tx) =>
@@ -219,6 +225,18 @@ export async function recoverPayments(
             from restro.reservations r
             where r.id = ${payments.reservationId}
               and (r.status <> 'requested' or r.deleted_at is not null))`,
+            // A held prepayment within 48 hours of its own deadline, its request unanswered and no
+            // warning raised yet (#583): `prepayment.warn` decides again under its locks.
+            warnDue: sql<boolean>`${payments.kind} = 'prepayment' and ${payments.state} = 'held'
+            and ${payments.captureBefore} is not null
+            and ${payments.captureBefore} > now()
+            and ${payments.captureBefore} - make_interval(secs => ${PREPAYMENT_WARN_BEFORE_MS / 1000}) <= now()
+            and exists (select 1 from restro.reservations r
+              where r.id = ${payments.reservationId} and r.status = 'requested'
+                and r.deleted_at is null)
+            and not exists (select 1 from restro.log_entries l
+              where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
+                and l.kind = 'reservation.prepayment' and l.to_state = 'warned')`,
           })
           .from(payments)
           .where(
@@ -251,6 +269,28 @@ export async function recoverPayments(
               env.log.warn(
                 { paymentId: row.id, error: error instanceof Error ? error.name : 'error' },
                 'the guest’s receipt email could not be erased',
+              )
+            }
+          }
+          if (row.warnDue === true) {
+            // Its own try, like the erase: a warning that fails never blocks the hold's recovery.
+            try {
+              const { result } = await applyService(
+                env.pool,
+                { type: 'prepayment.warn', paymentId: row.id },
+                {
+                  tenantId,
+                  venueId: row.venueId,
+                  origin: 'worker',
+                  actor: { kind: 'system' },
+                  jobId: `payment-recovery-${row.id}`,
+                },
+              )
+              if (result.status === 'accepted' && result.details.changed === true) warned += 1
+            } catch (error) {
+              env.log.warn(
+                { paymentId: row.id, error: error instanceof Error ? error.name : 'error' },
+                'a prepayment’s 48-hour warning could not be raised',
               )
             }
           }
@@ -359,7 +399,7 @@ export async function recoverPayments(
       )
     }
   }
-  return { prepared, checked, stuck, orphanTables, probed }
+  return { prepared, checked, stuck, orphanTables, probed, warned }
 }
 
 async function send(

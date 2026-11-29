@@ -10,17 +10,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BAD_CODE_LIMITS, BadCodeLimiter, type BadCodeLimits } from './guard/bad-codes'
 
-const core = vi.hoisted(() => ({ readGuestBooking: vi.fn(), cancelGuestBooking: vi.fn() }))
+const core = vi.hoisted(() => ({
+  readGuestBooking: vi.fn(),
+  cancelGuestBooking: vi.fn(),
+  payGuestBooking: vi.fn(),
+}))
 const log = vi.hoisted(() => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }))
 
 vi.mock('@restro/core/service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@restro/core/service')>()),
   readGuestBooking: core.readGuestBooking,
   cancelGuestBooking: core.cancelGuestBooking,
+  payGuestBooking: core.payGuestBooking,
 }))
 vi.mock('./log', () => log)
 
-const { handleGuestLinkCancel, handleGuestLinkRead } = await import('./booking-link-api')
+const { handleGuestLinkCancel, handleGuestLinkPay, handleGuestLinkRead } = await import(
+  './booking-link-api'
+)
 
 const ORG = newId('tn')
 const VENUE = newId('vn')
@@ -42,6 +49,7 @@ const CORE_BOOKING = {
   state: 'confirmed',
   canCancel: true,
   nightStarted: false,
+  prepayment: null,
 }
 
 const WIRE_BOOKING = {
@@ -52,6 +60,7 @@ const WIRE_BOOKING = {
   state: 'confirmed',
   canCancel: true,
   nightStarted: false,
+  prepayment: null,
 }
 
 function deps(limits: Partial<BadCodeLimits> = {}) {
@@ -85,6 +94,7 @@ function logged(): string {
 beforeEach(() => {
   core.readGuestBooking.mockReset()
   core.cancelGuestBooking.mockReset()
+  core.payGuestBooking.mockReset()
   log.logError.mockReset()
   log.logInfo.mockReset()
   log.logWarn.mockReset()
@@ -105,6 +115,7 @@ describe('GET /api/booking/link/<token>', () => {
       token: TOKEN,
       guestLinkKey: LINK_KEY,
       now: expect.any(Date),
+      prepaymentsAllowed: false,
     })
   })
 
@@ -241,5 +252,61 @@ describe('POST /api/booking/link/<token>', () => {
     const text = logged()
     for (const value of [TOKEN, '203.0.113.7']) expect(text).not.toContain(value)
     expect(text).toContain(VENUE)
+  })
+})
+
+describe('POST /api/booking/link/<token>/pay (#583)', () => {
+  const HANDLE = 'Ab0_Ab0_Ab0_Ab0_Ab0_Ab'
+
+  it('starts the prepayment with Turnstile and answers the handle the card form follows', async () => {
+    core.payGuestBooking.mockResolvedValue({
+      status: 'accepted',
+      actionId: ACTION,
+      ref: null,
+      details: { prepaymentId: newId('py') },
+      prepaymentHandle: HANDLE,
+    })
+    const response = await handleGuestLinkPay(post(FORM), TOKEN, {
+      ...deps(),
+      prepaymentsAllowed: true,
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toEqual({ ok: true, prepayment: { handle: HANDLE } })
+    expect(core.payGuestBooking).toHaveBeenCalledWith(
+      pool,
+      expect.objectContaining({
+        tenantId: ORG,
+        venueId: VENUE,
+        token: TOKEN,
+        guestLinkKey: LINK_KEY,
+        actionId: ACTION,
+        humanToken: 'turnstile-token',
+        humanCheck,
+        prepaymentsAllowed: true,
+      }),
+    )
+  })
+
+  it('answers a gone link with the 404, a failed check with 403, a settled one with 409', async () => {
+    const refusal = (code: string) => ({ status: 'refused', actionId: ACTION, code, details: {} })
+    core.payGuestBooking.mockResolvedValueOnce(refusal('link_unknown'))
+    expect((await handleGuestLinkPay(post(FORM), TOKEN, deps())).status).toBe(404)
+    core.payGuestBooking.mockResolvedValueOnce(refusal('human_check'))
+    expect((await handleGuestLinkPay(post(FORM), TOKEN, deps())).status).toBe(403)
+    core.payGuestBooking.mockResolvedValueOnce(refusal('prepayment_settled'))
+    const settled = await handleGuestLinkPay(post(FORM), TOKEN, deps())
+    expect(settled.status).toBe(409)
+    expect((await settled.json()).ok).toBe(false)
+  })
+
+  it('refuses a body of the wrong shape before asking the database, and logs no token', async () => {
+    for (const body of [{ ...FORM, actionId: 'one' }, '{not json']) {
+      expect((await handleGuestLinkPay(post(body), TOKEN, deps())).status).toBe(400)
+    }
+    expect(core.payGuestBooking).not.toHaveBeenCalled()
+    core.payGuestBooking.mockRejectedValueOnce(new Error('database down'))
+    expect((await handleGuestLinkPay(post(FORM), TOKEN, deps())).status).toBe(500)
+    for (const value of [TOKEN, '203.0.113.7']) expect(logged()).not.toContain(value)
   })
 })

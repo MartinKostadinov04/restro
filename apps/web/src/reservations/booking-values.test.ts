@@ -29,6 +29,7 @@ const detail = (over: Partial<RvDetailView> = {}): RvDetailView => ({
     byVenue: false,
     seatedAt: null,
     endedAt: null,
+    prepayment: 'none',
   },
   day: '2026-11-10',
   made: null,
@@ -42,6 +43,13 @@ const detail = (over: Partial<RvDetailView> = {}): RvDetailView => ({
   history: [],
   endedByNightEnd: false,
   prepayment: null,
+  prepaymentOffers: {
+    link: false,
+    cash: false,
+    confirmLink: false,
+    amountMinor: null,
+    currency: 'EUR',
+  },
   ...over,
 })
 

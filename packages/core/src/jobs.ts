@@ -364,6 +364,8 @@ export const GUEST_EMAIL_KINDS = [
   // A booking's prepayment was taken, or its card is no longer held (#582). Neither is a receipt.
   'prepayment_taken',
   'prepayment_released',
+  // Staff sent the guest the link to pay a booking's prepayment (#583): it carries his own link.
+  'prepayment_link',
 ] as const
 
 /** One kind of guest email. */

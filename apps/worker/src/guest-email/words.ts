@@ -129,10 +129,27 @@ const NEWS: Readonly<
         `${venue} has let go of the amount held on your card for your reservation. Nothing was taken.`,
     },
   },
+  // #583: staff sent the link to pay the prepayment; the guest pays it through his own link below.
+  prepayment_link: {
+    bg: {
+      subject: 'Платете предплащането за резервацията си',
+      headline: (venue) =>
+        `${venue} иска предплащане за резервацията Ви. Платете го през връзката по-долу.`,
+    },
+    en: {
+      subject: 'Pay the prepayment for your reservation',
+      headline: (venue) =>
+        `${venue} asks a prepayment for your reservation. Pay it through the link below.`,
+    },
+  },
 }
 
-/** The prepayment emails (#582): they name the amount. */
-const PREPAYMENT_NEWS: readonly GuestEmailKind[] = ['prepayment_taken', 'prepayment_released']
+/** The prepayment emails (#582, #583): they name the amount. */
+const PREPAYMENT_NEWS: readonly GuestEmailKind[] = [
+  'prepayment_taken',
+  'prepayment_released',
+  'prepayment_link',
+]
 
 /** The money module's locale for each language (rule 8: amounts only through `money`). */
 const MONEY_LOCALE = { bg: 'bg_BG', en: 'en_US' } as const

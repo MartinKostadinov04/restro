@@ -37,7 +37,8 @@ export interface SeededNights {
  * night two linked groups are seen on (#540): Иванова on three tables (two next to each other,
  * one apart) and Петров on two, each table with a bill read, one of Иванова's not read at all;
  * and the requests night (#578): two online requests nobody has answered yet, one to confirm and
- * one to decline.
+ * one to decline; and the prepayment night (#583): two bookings whose prepayment is still wanted,
+ * one guest with an email and one without, on a venue whose card payments are on.
  */
 export const RESERVATION_SCENES = [
   'book',
@@ -46,6 +47,7 @@ export const RESERVATION_SCENES = [
   'book-change-tables',
   'book-requests',
   'book-linked-groups',
+  'book-prepayment',
 ] as const
 export type ReservationScene = (typeof RESERVATION_SCENES)[number]
 
@@ -97,7 +99,18 @@ export const BOOK = {
   requestedToo: 'Николова',
   /** A spot nobody holds tonight, for the request's Confirm. */
   free: 'Маса 9',
+  /** The prepayment night (#583): the guest with an email on record, and the one without. */
+  pendingEmail: 'Христова',
+  pendingNoEmail: 'Ангелова',
+  pendingAddress: 'hristova@example.test',
+  /** What the venue's prepayment asks, minor units. */
+  prepaymentMinor: 2000,
 } as const
+
+/** The job id the prepayment night's paying set-up carries, so every run can take it away again. */
+const PREPAY_SEED_JOB = 'e2e-seed-prepayment'
+/** The numbers of the hidden payment tables that night adds, one per bar (D122 §8). */
+const PREPAY_TABLE_PREFIX = 'E2E-PAY-'
 
 /** The club's one regular on the venue's list (#333): three letters of the name suggest him. */
 export const REGULAR = {
@@ -138,6 +151,23 @@ export async function seedReservationsNight(
       await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenantId])
     }
   }
+
+  // The prepayment night's paying set-up (#583), taken away on every run: the account it connected,
+  // the venue's legal details it filled in, and the payment tables it added.
+  const ours = await owner.query(
+    'delete from restro.payment_accounts where venue_id = $1 and job_id = $2',
+    [venueId, PREPAY_SEED_JOB],
+  )
+  if ((ours.rowCount ?? 0) > 0) {
+    await owner.query(
+      `update restro.venues set settings = settings - 'legalDetails' where id = $1`,
+      [venueId],
+    )
+  }
+  await owner.query('delete from restro.tables where venue_id = $1 and number like $2', [
+    venueId,
+    `${PREPAY_TABLE_PREFIX}%`,
+  ])
 
   // The venue's one turn time (D135), and the owner's switch for correcting a night that passed.
   await owner.query(
@@ -633,6 +663,8 @@ export async function seedReservationsNight(
     }
   }
 
+  if (scene === 'book-prepayment') await seedPrepaymentNight(world, staffId)
+
   // One spot kept out of use (#327, D137): a block of the club's own, with its reason and no end
   // — it stays on until somebody lifts it, which is what the plan's Unblock does.
   const blockId = newId('rv')
@@ -707,4 +739,115 @@ export async function seedReservationsNight(
   await line(blockId, 'reservation.spots', null, 'held', 180, { spots: table8 })
 
   return { day, before }
+}
+
+/**
+ * The prepayment night (#583): the venue takes card payments (a connected account of the simulated
+ * provider, both ticks, its legal details and a hidden payment table for each bar, which is what
+ * paying needs, D125 2.3), its online prepayment asks 20.00, and two confirmed bookings tonight
+ * still owe it — Христова with an email on her record, Ангелова with none.
+ */
+async function seedPrepaymentNight(world: ReservationsWorld, staffId: string): Promise<void> {
+  const { owner, tenantId, venueId, day } = world
+  const tick = { at: '2026-11-01T00:00:00Z', by: 'system' }
+  await owner.query(
+    `insert into restro.payment_accounts
+       (tenant_id, venue_id, provider_kind, account_ref, state, checks, connected_at, source, actor,
+        job_id)
+     values ($1, $2, 'sim-pay', $3, 'connected', $4::jsonb, now(), 'restro', 'system', $5)`,
+    [
+      tenantId,
+      venueId,
+      `acct_e2e_${venueId.slice(3, 15)}`,
+      JSON.stringify({
+        cardPayments: true,
+        ticks: { cardTypeInTill: tick, receiptEmailsOff: tick },
+      }),
+      PREPAY_SEED_JOB,
+    ],
+  )
+  await owner.query(`update restro.venues set settings = settings || $2::jsonb where id = $1`, [
+    venueId,
+    JSON.stringify({
+      legalDetails: {
+        name: 'Tonight Club EOOD',
+        eik: '123456789',
+        address: 'Sofia, 1 Vitosha Blvd',
+        privacyUrl: 'https://tonight-club.example/privacy',
+      },
+    }),
+  ])
+  // A payment table for each bar that serves guest tables: hidden, with no code.
+  const queues = (
+    await owner.query<{ area_id: string; bar_id: string | null }>(
+      `select distinct on (bar_id) area_id, bar_id from restro.tables
+        where venue_id = $1 and archived_at is null and not hidden and not is_payment_table
+        order by bar_id, id`,
+      [venueId],
+    )
+  ).rows
+  for (const [index, queue] of queues.entries()) {
+    await owner.query(
+      `insert into restro.tables
+         (id, tenant_id, venue_id, area_id, number, sort_key, hidden, bar_id, is_payment_table)
+       values ($1, $2, $3, $4, $5, $6, true, $7, true)`,
+      [
+        newId('tb'),
+        tenantId,
+        venueId,
+        queue.area_id,
+        `${PREPAY_TABLE_PREFIX}${index + 1}`,
+        `zz${index}`,
+        queue.bar_id,
+      ],
+    )
+  }
+  await owner.query(
+    `update restro.reservation_settings set online = $2::jsonb where venue_id = $1`,
+    [
+      venueId,
+      JSON.stringify({
+        bookingPage: true,
+        prepayment: true,
+        prepaymentMinor: BOOK.prepaymentMinor,
+      }),
+    ],
+  )
+  const [venue] = (
+    await owner.query<{ currency: string }>('select currency from restro.venues where id = $1', [
+      venueId,
+    ])
+  ).rows
+  for (const [name, phoneKey, email, minutes] of [
+    [BOOK.pendingEmail, '359888555001', BOOK.pendingAddress, 180],
+    [BOOK.pendingNoEmail, '359888555002', null, 210],
+  ] as const) {
+    const guestId = newId('gu')
+    await owner.query(
+      `insert into restro.guests
+         (id, tenant_id, venue_id, phone_key, name, phone, email, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, $7, 'restro', 'system', 'e2e-seed')`,
+      [guestId, tenantId, venueId, phoneKey, name, `+${phoneKey}`, email],
+    )
+    await owner.query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, ends_at, kind, status, party_size,
+          guest_id, made_by, prepay_state, prepay_minor, prepay_currency, source, actor, job_id)
+       values ($1, $2, $3, $4, now() + make_interval(mins => $5),
+               now() + make_interval(mins => $5 + 120), 'booking', 'reserved', 4, $6, $7, 'asked',
+               $8, $9, 'staff', $10, 'e2e-seed')`,
+      [
+        newId('rv'),
+        tenantId,
+        venueId,
+        day,
+        minutes,
+        guestId,
+        staffId,
+        BOOK.prepaymentMinor,
+        venue?.currency ?? 'EUR',
+        `staff:${staffId}`,
+      ],
+    )
+  }
 }
