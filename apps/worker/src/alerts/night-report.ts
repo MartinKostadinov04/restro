@@ -76,6 +76,7 @@ export async function sendNightReport(
             ...(problem.paymentNumber === undefined
               ? {}
               : { paymentNumber: problem.paymentNumber }),
+            ...(problem.booking === true ? { booking: true } : {}),
           })),
         },
       }),

@@ -112,6 +112,7 @@ import {
   linkedGroupReadings,
   type MemberReading,
 } from './reservations/linked-group'
+import { type MoneyToAnswer, moneyToAnswer } from './reservations/money'
 import { payRuleAtTable, payRulesAtTables } from './reservations/pay-rule'
 import { compareSpotNames } from './reservations/plan-state'
 import {
@@ -1263,6 +1264,12 @@ export interface Tonight {
     readonly failed: readonly RefundFailedAfterStorno[]
     readonly disputes: readonly DisputeToDo[]
   } | null
+  /**
+   * Cancelled or deleted bookings with money nobody answered for (#584): for whoever may record a
+   * booking's money (`reservations.pay_rule`) and a shared device (a PIN answers there); null
+   * otherwise.
+   */
+  readonly moneyToAnswer?: readonly MoneyToAnswer[] | null
   /** Open waiter calls, for those who answer them (`alerts.answer`); null otherwise. */
   readonly waiterCalls:
     | readonly {
@@ -1772,6 +1779,10 @@ export async function readTonight(
       prepaymentReceipts,
       shares,
       refunds: refundTodos,
+      moneyToAnswer:
+        held.has('reservations.pay_rule') || grants.device === true
+          ? await moneyToAnswer(tx, venue.id)
+          : null,
       waiterCalls:
         calls === null ? null : calls.map((call) => ({ ...call, kinds: orderedKinds(call.kinds) })),
       paying,

@@ -101,6 +101,9 @@ export const LOG_KINDS = {
   // A kind of its own: the "Prepayment taken" email checks that its entry is still the latest
   // `reservation.prepayment` one. A money record, kept with the payment.
   'prepayment.receipt': 'record',
+  // The money on a booking (#584; D136): recorded by hand, how it came, and whether it was kept or
+  // given back, at cancel or delete, or by a refund the venue made in its provider's dashboard.
+  'reservation.money': 'record',
   'night.closed': 'night',
   'night.swept': 'night',
   'plan.changed': 'record',

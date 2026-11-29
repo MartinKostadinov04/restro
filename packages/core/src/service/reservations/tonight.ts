@@ -30,6 +30,7 @@ import {
   writeHeldSpots,
 } from './book'
 import { guestEmailOwed } from './guest-email'
+import { moneyQuestion, readMoney } from './money'
 import { lockReservation, nextQueueKey, type Reservation, refuse, spotsOfReservation } from './rows'
 import {
   endedByNightEnd,
@@ -87,6 +88,12 @@ export async function setReservationStatus(
   const move = moveStatus(from, command.status)
   if (!move.ok) return refuse(move.code)
   const to = move.status
+  // Money on it is asked about at a cancel (#584), which this door has no answer for: the Cancel
+  // button's own command asks it.
+  if (to === 'cancelled') {
+    const unanswered = moneyQuestion(reservation, await readMoney(stx.tx, reservation), undefined)
+    if (unanswered !== null) return unanswered
+  }
   // Calling a booking off is the Cancel button's act whichever door it comes through: whoever works
   // tonight's reservations may (D135 13.18, S20 of the 11-18 screen round), and on a shared device
   // it takes the PIN, because a move to Cancelled is the venue's `cancel` line, not a tap

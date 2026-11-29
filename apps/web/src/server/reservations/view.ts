@@ -19,6 +19,7 @@ import type {
   ReservationAccess,
   ReservationDetail,
   ReservationKind,
+  ReservationMoneyRead,
   ReservationNightRead,
   ReservationPrepaymentRead,
   ReservationRefusal,
@@ -246,6 +247,8 @@ export interface RvDetailView {
   readonly endedByNightEnd: boolean
   /** The booking's prepayment (#582): how it stands and its amounts; null where it asked none. */
   readonly prepayment: ReservationPrepaymentRead | null
+  /** The money on it (#584), the sheet's Money line; null where there is none. */
+  readonly money: ReservationMoneyRead | null
   /** The prepayment's buttons (#583), as the booking and the venue's payment account allow. */
   readonly prepaymentOffers: RvPrepaymentOffersView
 }
@@ -351,6 +354,7 @@ export function rvDetailView(
     payRule: { rule: detail.payRule.rule, beaten: detail.payRule.beaten },
     endedByNightEnd: detail.endedByNightEnd,
     prepayment: detail.prepayment,
+    money: detail.money,
     prepaymentOffers: {
       link: paying.on && offers.link,
       cash: offers.cash,

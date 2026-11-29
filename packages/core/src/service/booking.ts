@@ -596,8 +596,9 @@ export type GuestPayInput = GuestCancelInput & {
 }
 
 /**
- * The guest pays the prepayment from his own link (#583): Turnstile first (the booking page's own
- * check: paying is part of the booking), then the link must open, then `reservation.guest_pay` as
+ * The guest pays the prepayment from the guest's own link (#583): Turnstile first (the booking
+ * page's own check: paying is part of the booking), then the link must open, then
+ * `reservation.guest_pay` as
  * a guest command with the token's hash and a new payment handle. The handle is the page's secret
  * for its card form, given once and never stored (only its hash, D127 2.2); from then on the page
  * follows the prepayment as the booking page does (`readBookingPrepayment`).

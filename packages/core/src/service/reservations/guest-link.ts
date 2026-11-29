@@ -80,5 +80,6 @@ export async function cancelReservationByGuest(
   }
   // The staff's own cancellation, re-reading the line under its lock (a hostess may have just
   // answered it): the move is refused there when the booking is no longer one to call off.
-  return cancelReservation(stx, { reservationId: found.id })
+  // His money stays as it stands: staff answer it later with "Record money…" (#584).
+  return cancelReservation(stx, { reservationId: found.id }, { moneyStays: true })
 }

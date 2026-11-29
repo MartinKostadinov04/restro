@@ -115,7 +115,11 @@ export function NightPayFixRows({
           data-testid="night-fix-storno"
         >
           {t('nt_fix_pay', {
-            table: tableName(entry.table, entry.numbered),
+            // A booking's prepayment has no table (#584): the line names the booking.
+            table:
+              entry.booking === null
+                ? tableName(entry.table, entry.numbered)
+                : t('st_bk', { party: entry.booking }),
             what: `${t('nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
           })}
         </li>

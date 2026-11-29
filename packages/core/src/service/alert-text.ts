@@ -120,6 +120,8 @@ interface Strings {
   readonly refundRouteOffBody: (provider: string, refund: RefundWords | null) => string
   /** A refund the provider shows (#222): the group is told, with no amount. */
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
+  /** The same about a booking's prepayment (#584), which has no table: no word assumes one. */
+  readonly prepaymentRefunded: (provider: string, source: string) => string
   /** A refund outside Restro, to the owners (#503): its amount and when Restro saw it. */
   readonly refundOutsideTitle: (venue: string, provider: string, refund: RefundWords) => string
   readonly refundOutsideBody: (refund: RefundWords) => string
@@ -214,6 +216,8 @@ const EN: Strings = {
       : 'The payment account can’t take card payments now. Open Settings, Paying, to see what is missing and choose Reconnect.',
   paymentRefunded: (table, provider, source) =>
     `${table}: a refund was made in ${provider}. Make the storno in ${source}.`,
+  prepaymentRefunded: (provider, source) =>
+    `A booking’s prepayment was refunded in ${provider}. Make the storno in ${source}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: a ${refund.amount} refund was made in ${provider}’s dashboard or outside Restro${
       refund.time === null || refund.nightly ? '' : ` at ${refund.time}`
@@ -311,6 +315,8 @@ const BG: Strings = {
       : 'Платежната сметка не може да приема плащания с карта. Отворете Настройки, Плащане, за да видите какво липсва, и изберете Свържи отново.',
   paymentRefunded: (table, provider, source) =>
     `${table}: направено е връщане в ${provider}. Направете сторно в ${source}.`,
+  prepaymentRefunded: (provider, source) =>
+    `Предплащане по резервация е върнато в ${provider}. Направете сторно в ${source}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: направено е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
       refund.time === null || refund.nightly ? '' : ` в ${refund.time}`
@@ -525,6 +531,10 @@ export function alertMessage(
           title: words.refundOutsideTitle(venueName, provider, refund),
           body: words.refundOutsideBody(refund),
         }
+      }
+      // A booking's prepayment has no table (#584): its words name the booking, never a table.
+      if (typeof alert.details.reservationId === 'string' && context.tableLabel === null) {
+        return { title: words.prepaymentRefunded(provider, source), body: '' }
       }
       return { title: words.paymentRefunded(table, provider, source), body: '' }
     }

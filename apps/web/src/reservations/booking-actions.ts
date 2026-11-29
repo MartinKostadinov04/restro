@@ -14,6 +14,8 @@ import type { PayRule } from '@restro/core'
 //   • Confirm and Decline — the answer to an online request (#578): Confirm with the spots chosen
 //     in its dialog, Decline after one question naming the guest; neither has an Undo, because the
 //     guest is emailed the answer.
+// Cancel and Delete carry the answer to "what happens to the money?" when the booking has money on
+// it (#584): it is written inside the same command, so the status and the money are one Log entry.
 // Each is a command through `applyService` (rule 1); the PIN sheet is the run hook's, for a shared
 // device. Nothing here decides whether a person may: the service path does, inside its own
 // transaction, and a refusal comes back as the toast that stays.
@@ -32,7 +34,7 @@ import {
   setPayRuleAction,
   undoPutBackAction,
 } from '@/server/reservations/actions'
-import type { RvFrame } from '@/server/reservations/view'
+import type { RvDetailView, RvFrame } from '@/server/reservations/view'
 
 import { usePayRuleWord } from './reservation-words'
 import { type RvRunSpec, useSpotsLostLine } from './use-reservation-run'
@@ -42,6 +44,21 @@ const RESTORED_WITHOUT_SPOTS = { taken: 'bk_restored_lost', other: 'bk_restored_
 
 /** The party named in a sentence: its name, or "No name" for a walk-in nobody named. */
 export type PartyName = string
+
+/** What became of a reservation's money: kept by the club, to be given back, or given back. */
+export type MoneyAnswer = Exclude<NonNullable<RvDetailView['money']>['returned'], 'none'>
+
+/**
+ * A cancel's or a delete's refusal `money_unanswered` (#584): money came onto the booking after the
+ * sheet was read (Confirm made its prepayment due, or its capture landed), so the sheet reads again
+ * and its dialog asks. The toast keeps the general wording.
+ */
+function moneyAsked(onAsked: (() => void) | undefined): RvRunSpec['refusal'] {
+  return (error) => {
+    if (error === 'money_unanswered') onAsked?.()
+    return null
+  }
+}
 
 /** What setting a party's pay rule needs of the sheet (#334). */
 export interface PayRuleChange {
@@ -90,13 +107,25 @@ export function useBookingActions({
   )
 
   const cancel = useCallback(
-    (reservationId: string, party: PartyName, onDone: () => void) =>
+    (
+      reservationId: string,
+      party: PartyName,
+      onDone: () => void,
+      money?: MoneyAnswer,
+      onAsked?: () => void,
+    ) =>
       run({
         id: `rv-cancel:${reservationId}`,
         done: t('bk_cancelled'),
         pin: { title: t('bk_pin_cancel', { party }), body: t('bk_pin_b') },
         act: (pin) =>
-          cancelBookingAction({ venueId, reservationId, ...(pin === undefined ? {} : { pin }) }),
+          cancelBookingAction({
+            venueId,
+            reservationId,
+            ...(money === undefined ? {} : { money }),
+            ...(pin === undefined ? {} : { pin }),
+          }),
+        refusal: moneyAsked(onAsked),
         after: onChanged,
         onDone,
       }),
@@ -165,13 +194,25 @@ export function useBookingActions({
   )
 
   const remove = useCallback(
-    (reservationId: string, party: PartyName, onDone: () => void) =>
+    (
+      reservationId: string,
+      party: PartyName,
+      onDone: () => void,
+      money?: MoneyAnswer,
+      onAsked?: () => void,
+    ) =>
       run({
         id: `rv-delete:${reservationId}`,
         done: t('bk_deleted'),
         pin: { title: t('bk_pin_delete', { party }), body: t('bk_pin_b') },
         act: (pin) =>
-          deleteBookingAction({ venueId, reservationId, ...(pin === undefined ? {} : { pin }) }),
+          deleteBookingAction({
+            venueId,
+            reservationId,
+            ...(money === undefined ? {} : { money }),
+            ...(pin === undefined ? {} : { pin }),
+          }),
+        refusal: moneyAsked(onAsked),
         // A manager can bring it back at once from the toast; anyone else finds it in the bin.
         ...(frame.can.manage || frame.device
           ? {

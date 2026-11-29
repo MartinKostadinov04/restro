@@ -61,6 +61,7 @@ export const LOG_KIND_GROUP = {
   'reservation.pay_rule': 'orders',
   'reservation.prepayment': 'money',
   'prepayment.receipt': 'money',
+  'reservation.money': 'money',
   'night.closed': 'orders',
   'plan.changed': 'settings',
   'spot.changed': 'settings',

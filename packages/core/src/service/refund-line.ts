@@ -65,6 +65,7 @@ import {
   cardOf,
   closeAlertRows,
   insertRefundAlert,
+  type RefundPayment,
   type RefundRow,
 } from './payment-refunds'
 import { refundAlarm } from './refund-tripwire'
@@ -273,7 +274,7 @@ async function checkNight(stx: ServiceTx, subjectId: string): Promise<void> {
  */
 export async function tripStrayRefund(
   stx: ServiceTx,
-  payment: Locked['payment'],
+  payment: Pick<RefundPayment, 'id' | 'providerKind' | 'currency'>,
   strays: readonly { readonly refundId: string; readonly amountMinor: number }[],
 ): Promise<void> {
   if (!(await switchOff(stx, 'stray'))) return

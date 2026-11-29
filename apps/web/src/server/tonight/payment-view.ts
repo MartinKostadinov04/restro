@@ -145,6 +145,8 @@ export interface PaymentsView {
     readonly paymentNumber: string
     readonly table: string
     readonly numbered: boolean
+    /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
+    readonly booking: string | null
   }[]
   readonly rows: readonly PaymentRowView[]
   readonly hasMore: boolean
@@ -225,6 +227,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       paymentNumber: fix.paymentNumber,
       table: fix.table,
       numbered: fix.numbered,
+      booking: fix.booking,
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
     hasMore: read.hasMore,

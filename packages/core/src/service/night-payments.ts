@@ -245,6 +245,8 @@ export interface NightPayments {
     readonly paymentNumber: string
     readonly table: string
     readonly numbered: boolean
+    /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
+    readonly booking: string | null
     /** The service day the refund was seen on. */
     readonly serviceDate: string
   }[]
@@ -562,6 +564,7 @@ export async function readNightPayments(
             paymentNumber: refund.paymentNumber,
             table: refund.name ?? refund.number ?? '',
             numbered: refund.name === null && refund.number !== null,
+            booking: refund.booking?.partyLabel ?? null,
             serviceDate: refund.serviceDate,
           }))
         : []
@@ -1221,8 +1224,10 @@ export async function readNightPaymentsReport(
     readonly name: string | null
     readonly number: string | null
     readonly what: NightPayWhat
-    /** The payment number, for the receipts not brought. */
+    /** The payment number, for the receipts not brought and a booking's prepayment. */
     readonly paymentNumber?: string
+    /** A booking's prepayment (#584): no table, the line names the booking's prepayment. */
+    readonly booking?: boolean
   }[]
 }> {
   return withTenant(pool, input.tenantId, async (tx) => {
@@ -1267,10 +1272,14 @@ export async function readNightPaymentsReport(
           paymentNumber: row.paymentNumber,
         })),
         // A refund with no storno, from any day, without its amount (decision log 5.8, 5.17).
+        // A booking's prepayment has no table (#584): its payment number finds it instead.
         ...stornoNotDone.map((refund) => ({
           name: refund.name,
           number: refund.number,
           what: 'storno_not_done' as const,
+          ...(refund.booking === null
+            ? {}
+            : { booking: true, paymentNumber: refund.paymentNumber }),
         })),
       ],
     }
