@@ -96,6 +96,7 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   alerts: 'core',
   pauses: 'core',
   service_days: 'core',
+  night_items: 'core',
   staff_members: 'core',
   venue_roles: 'core',
   staff_assignments: 'core',

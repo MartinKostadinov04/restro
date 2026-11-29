@@ -100,6 +100,7 @@ const TABLES_CHILDREN_FIRST = [
   'alerts',
   'pauses',
   'service_days',
+  'night_items',
   'sent_orders',
   'table_orders',
   'sittings',

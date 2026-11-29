@@ -311,6 +311,7 @@ const NIGHT_TABLES = [
   'alerts',
   'pauses',
   'service_days',
+  'night_items',
   'payment_refunds',
   'payment_steps',
   'payment_holds',

@@ -185,6 +185,7 @@ export const ORDERING_TABLES_CHILDREN_FIRST = [
   'alerts',
   'pauses',
   'service_days',
+  'night_items',
   'staff_assignments',
   'venue_roles',
   'shared_devices',

@@ -47,6 +47,7 @@ import { guestEventCountsOfDay } from '../events'
 import { ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { appendLogEntry, recordRetainUntil, tableOfAlert } from './log'
+import { writeNightItems } from './night-items'
 import { PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
 import { lockNightCounts, reservationCounts } from './reservation-counts'
@@ -535,6 +536,7 @@ export async function closeServiceDay(
     .onConflictDoNothing()
     .returning({ serviceDate: serviceDays.serviceDate })
   if (closed.length > 0) {
+    await writeNightItems(stx, day)
     await stx.log({
       kind: 'service_day.closed',
       details: { closedDate: day, sittings: totals.sittings, sentOrders: totals.sentOrders },
