@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
-import { checkStripeKey, StripeConfigError, stripeKeyMode, withoutSecrets } from './config'
+import {
+  checkStripeKey,
+  checkStripePlatformKey,
+  StripeConfigError,
+  stripeKeyMode,
+  withoutSecrets,
+} from './config'
 
 // Made-up keys of the right shape: no real key is ever in a test.
 const TEST_KEY = `sk_test_${'A1b2C3d4'.repeat(4)}`
 const LIVE_KEY = `sk_live_${'Z9y8X7w6'.repeat(4)}`
 const RESTRICTED_LIVE = `rk_live_${'Q5r4S3t2'.repeat(4)}`
 const PUBLISHABLE = `pk_test_${'M1n2O3p4'.repeat(4)}`
+const RESTRICTED_TEST = `rk_test_${'H7g6F5e4'.repeat(4)}`
 
 function refusal(env: string, key: string): StripeConfigError {
   try {
@@ -57,6 +64,45 @@ describe('the key check', () => {
       ['nowhere', RESTRICTED_LIVE],
     ] as const) {
       const message = refusal(env, key).message
+      expect(message).not.toContain(key.slice(8, 16))
+      expect(message).not.toContain(key.slice(-8))
+    }
+  })
+})
+
+describe("the platform's key (#503)", () => {
+  function platformRefusal(env: string, key: string): StripeConfigError {
+    try {
+      checkStripePlatformKey(env, key)
+    } catch (error) {
+      if (error instanceof StripeConfigError) return error
+      throw error
+    }
+    throw new Error(`the platform key was accepted in ${env}`)
+  }
+
+  it('must be a restricted key in staging and production', () => {
+    expect(platformRefusal('staging', TEST_KEY).message).toContain('restricted key (rk_)')
+    expect(platformRefusal('production', LIVE_KEY).message).toContain('restricted key (rk_)')
+    expect(checkStripePlatformKey('staging', RESTRICTED_TEST).env).toBe('staging')
+    expect(checkStripePlatformKey('production', RESTRICTED_LIVE).env).toBe('production')
+  })
+
+  it('may be a sandbox secret key in development and tests', () => {
+    for (const env of ['development', 'test']) {
+      expect(checkStripePlatformKey(env, TEST_KEY).key).toBe(TEST_KEY)
+      expect(checkStripePlatformKey(env, RESTRICTED_TEST).key).toBe(RESTRICTED_TEST)
+    }
+  })
+
+  it('keeps every refusal of the key check, and never names the key', () => {
+    expect(platformRefusal('staging', RESTRICTED_LIVE).message).toContain('live key')
+    expect(platformRefusal('production', RESTRICTED_TEST).message).toContain('test key')
+    for (const [env, key] of [
+      ['staging', TEST_KEY],
+      ['production', LIVE_KEY],
+    ] as const) {
+      const message = platformRefusal(env, key).message
       expect(message).not.toContain(key.slice(8, 16))
       expect(message).not.toContain(key.slice(-8))
     }

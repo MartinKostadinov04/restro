@@ -189,7 +189,12 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   }
   async function seedAlert(
     kind: string,
-    options: { secondsAgo?: number; audience?: string; permission?: string } = {},
+    options: {
+      secondsAgo?: number
+      audience?: string
+      permission?: string
+      details?: Record<string, unknown>
+    } = {},
   ): Promise<string> {
     const id = newId('al')
     await query(
@@ -211,6 +216,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
           reference: 'K7Q',
           tableId,
           items: [{ name: 'Gin tonic', options: [], qty: 2 }],
+          ...options.details,
         }),
         String(offsetMs),
         String(options.secondsAgo ?? 60),
@@ -573,9 +579,42 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
 
     it('a non-money alert after closing is still not delivered', async () => {
       await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
-      const id = await seedAlert('payment_refunded')
+      const id = await seedAlert('payment_disputed')
       expect(await pass()).toBe(0)
       expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
+    })
+
+    it('a refund outside Restro reaches the owners after closing, with its amount (#503)', async () => {
+      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await seedAlert('payment_refunded', {
+        permission: 'money.follow_up',
+        details: {
+          refundId: 'rf_1',
+          providerKind: 'sim-pay',
+          outsideRestro: true,
+          amountMinor: 4000,
+          currency: 'EUR',
+          seenAt: new Date().toISOString(),
+        },
+      })
+      await pass()
+      // The owner's device alone, with the amount; the group keeps its words with none.
+      expect(pushed.map((p) => p.device.endpoint.split('/').at(-1)?.slice(0, 1))).toEqual(['1'])
+      expect(pushed[0]?.payload.title).toContain('€40.00')
+      expect(pushed[0]?.payload.body).toBe('If nobody at the venue made it, tell Restro.')
+      const group = sent.filter((m) => m.chatId === VENUE_CHAT)
+      expect(group).toHaveLength(1)
+      expect(group[0]?.text).not.toMatch(/40|€/)
+    })
+
+    it('Restro’s own refund pushes nobody: the group alone is told (#503)', async () => {
+      await seedAlert('payment_refunded', {
+        permission: 'money.follow_up',
+        details: { refundId: 'rf_2', providerKind: 'sim-pay' },
+      })
+      await pass()
+      expect(pushed).toHaveLength(0)
+      expect(sent.filter((m) => m.chatId === VENUE_CHAT)).toHaveLength(1)
     })
   })
 

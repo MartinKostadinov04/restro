@@ -213,6 +213,12 @@ export const JOB_NAMES = {
    */
   paymentRefundTick: 'payment-refund-tick',
   /**
+   * Scheduled, every hour (#503): two hours after each venue's service day ended, reads back every
+   * payment that night captured, with its refunds, so a lost provider notice can't hide a refund.
+   * Reads only; it moves no money. Not sent by anyone else.
+   */
+  paymentRefundNightly: 'payment-refund-nightly',
+  /**
    * Email one guest about his reservation (#576; D136, D101): what happened, from the venue's name,
    * in his language. Queued by the caller of the service command that made the news, from the
    * accepted answer (`guestEmailJobOf` in core/service), never by anyone else; sent only by the

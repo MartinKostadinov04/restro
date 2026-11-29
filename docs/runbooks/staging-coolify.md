@@ -170,7 +170,53 @@ repository.
   test mode through the API; then you open the guest page on your phone and tap the wallet, with
   a real card already in it: with test keys Stripe does not charge it (`staging-deploy.md` §8).
 
-## 9. Not in this runbook
+## 9. The refund key's address lock, and an unknown refund (#503)
+
+The refund key (`STRIPE_REFUND_KEY`, a restricted `rk_` key with "Charges and Refunds" Write in
+its Connect column) can refund any payment of a connected venue: Stripe has no refunds-only
+permission. Stripe lets you lock a key to the addresses it may be used from, with an **access
+policy** (https://docs.stripe.com/keys#access-policies). Set it, but know its limit: Stripe's docs
+do not say a policy applies to requests made on a venue's account, which is how Restro refunds.
+So Restro never relies on it (#503, Martin 11-28).
+
+**Setting the lock (Martin, in Stripe's Dashboard, in test mode for staging).**
+
+1. The worker needs a **fixed IPv4 outbound address**: the address Stripe sees when the worker
+   calls it. On Coolify that is the server's own public IPv4 address. On Railway it needs the
+   **Pro** plan's static outbound IPs. A host without a fixed address cannot use the lock: leave
+   it unset there and tell the lead.
+2. Dashboard → **Access policies** (https://dashboard.stripe.com/api-access-policies) →
+   **+ Create policy**. Name it (for example "Restro worker, staging"), choose **IP addresses**,
+   and enter the worker's IPv4 address, or a CIDR range (for one address, `/32`). **Next**, then
+   **Create policy**.
+3. Dashboard → **API keys** → the refund key's overflow menu (⋯) → **Manage access policy** →
+   pick the policy → **Save**. Only the refund key gets it.
+4. Mark a paid line "Not served" on staging and check the refund is sent. If it fails, check the
+   address in the policy against the worker's outbound address.
+
+**Production.** The same steps on the live refund key with production's worker address, once
+production's host is chosen (D172); give production its own policy. Production's platform key
+(`STRIPE_SECRET_KEY`) must be a restricted `rk_live_` key too: the worker refuses a secret key
+(`sk_`) as the platform key in staging and in production.
+
+**When an owner reports a refund nobody at the venue made.** The owners' push reads "A €40
+refund was made in Stripe's dashboard or outside Restro at 02:00. If nobody at the venue made it,
+tell Restro." Restro's software cannot tell who made a refund: Stripe gives no field that names
+the key or the person. Restro's team checks by hand, in Workbench → **Logs**
+(https://docs.stripe.com/workbench/overview#request-logs):
+
+1. Filter to method `POST`, endpoint `/v1/refunds`, the venue's connected account, around the
+   time in the push. A key's overflow menu (⋯) → **View request logs** shows one key's requests.
+2. Read each request's **Source** (a direct API request, or the Dashboard) and its **IP address**.
+3. An API request from an address that is not the worker's means a key leaked: rotate it (API
+   keys → ⋯ → **Rotate key**), put the new key in the environment and redeploy. Restro's own
+   refunds stay off until Restro's team switches them back on.
+4. A Dashboard request is a person with access to the venue's account: tell the owner what the log
+   shows. The docs do not say the log names the person.
+
+Only Restro's team switches refunds from Restro back on after a stop, never an owner.
+
+## 10. Not in this runbook
 
 Production (its host is open, D172), Sentry, Resend, the Telegram bot, the public R2 bucket, the
 CDN domain and the database backups (`DATABASE_URL_BACKUP` stays unset on staging).

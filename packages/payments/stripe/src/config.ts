@@ -41,6 +41,25 @@ export function checkStripeKey(env: string, key: string): { env: StripeEnv; key:
   return { env: env as StripeEnv, key }
 }
 
+/** Where the platform's key must be a restricted key (#503): the deployed environments. */
+const RESTRICTED_ONLY: readonly StripeEnv[] = ['staging', 'production']
+
+/**
+ * The platform's key, checked like any key and more (#503, Martin 11-28): in staging and production
+ * it must be a restricted key (`rk_`), never a secret key (`sk_`), which can do everything in the
+ * account (https://docs.stripe.com/keys.md). Development and tests may still use a sandbox's secret
+ * key. Throws `StripeConfigError`; the message never carries the key.
+ */
+export function checkStripePlatformKey(env: string, key: string): { env: StripeEnv; key: string } {
+  const checked = checkStripeKey(env, key)
+  if (RESTRICTED_ONLY.includes(checked.env) && !key.startsWith('rk_')) {
+    throw new StripeConfigError(
+      `the platform key must be a restricted key (rk_) in ${checked.env}, not a secret key`,
+    )
+  }
+  return checked
+}
+
 /**
  * The refund-only key (the 11-18 refund decision, 148), checked like the platform's and more: it
  * must be a restricted key (`rk_`, never a secret key that can do anything) and a different key from

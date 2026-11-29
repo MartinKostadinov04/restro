@@ -138,6 +138,8 @@ export async function reconcileRefunds(
    * held as refunded before. Left out, the payment's own rows and total, as ever.
    */
   card?: { readonly holdId: string; readonly refundedMinor: number },
+  /** `nightly`: the worker's backup read of the night's refunds found them (#503), not a notice. */
+  found?: 'nightly',
 ): Promise<{
   readonly added: number
   readonly failed: number
@@ -147,6 +149,8 @@ export async function reconcileRefunds(
   readonly confirmed: number
   /** Refunds that carry our stamp and have no row of ours: made with Restro's key, not by Restro. */
   readonly stray: number
+  /** The new rows of those refunds, oldest first: the stop that follows names the first (#503). */
+  readonly strayRows: readonly { readonly refundId: string; readonly amountMinor: number }[]
 }> {
   const { payment } = locked
   const rows = await stx.tx
@@ -217,6 +221,7 @@ export async function reconcileRefunds(
   let unmatched = 0
   let confirmed = 0
   let stray = 0
+  const strayRows: { refundId: string; amountMinor: number }[] = []
   for (const refund of refunds) {
     const row = byRef.get(refund.ref)
     if (row === undefined) {
@@ -226,7 +231,10 @@ export async function reconcileRefunds(
         recorded = subtractMinor(recorded, refund.amountMinor)
         continue
       }
-      await addRefundRow(stx, locked, refund, card?.holdId ?? null)
+      const addedId = await addRefundRow(stx, locked, refund, card?.holdId ?? null, found)
+      if (refund.restroRefundId !== undefined) {
+        strayRows.push({ refundId: addedId, amountMinor: refund.amountMinor })
+      }
       rowsMinor = addMinor(rowsMinor, refund.amountMinor)
       added += 1
     } else if (refund.failed && row.failedAt === null) {
@@ -250,7 +258,7 @@ export async function reconcileRefunds(
     }
   }
   if (rowsMinor > totalMinor) unmatched += 1
-  return { added, failed, named, unmatched, confirmed, stray }
+  return { added, failed, named, unmatched, confirmed, stray, strayRows }
 }
 
 /** A refund Restro sent, read back in the provider's list and not failed: its row is confirmed. */
@@ -385,15 +393,21 @@ export async function afterRefundFailed(
   }
 }
 
-/** A new refund: its row, its Log entry and one alert for the venue's group. */
+/**
+ * A new refund, one with no row of ours: made in the provider's dashboard or anywhere outside Restro
+ * (Restro's software knows only its own refunds, by its mark; the three limits of #503). Its row, its
+ * Log entry and one alert, which tells the venue's group and pushes its amount to the owners.
+ */
 async function addRefundRow(
   stx: ServiceTx,
   locked: Locked,
   refund: ObservedRefund,
   holdId: string | null,
-): Promise<void> {
+  found: 'nightly' | undefined,
+): Promise<string> {
   const { payment } = locked
   const id = newId('rf')
+  const seenAt = await stx.dbNow()
   await stx.tx.insert(paymentRefunds).values({
     id,
     tenantId: stx.tenantId,
@@ -402,7 +416,7 @@ async function addRefundRow(
     holdId,
     providerRefundRef: refund.ref,
     amountMinor: refund.amountMinor,
-    seenAt: await stx.dbNow(),
+    seenAt,
     serviceDate: stx.serviceDate,
     ...stx.provenance,
   })
@@ -419,17 +433,35 @@ async function addRefundRow(
       ...(holdId === null ? {} : { holdId }),
     },
   })
-  await insertRefundAlert(stx, payment, id)
+  await insertRefundAlert(stx, payment, id, {
+    amountMinor: refund.amountMinor,
+    seenAt,
+    ...(found === undefined ? {} : { found }),
+  })
+  return id
+}
+
+/** What the owners' push about a refund outside Restro says (#503). */
+export interface OutsideRefund {
+  readonly amountMinor: number
+  /** When Restro saw it: the time the push names. */
+  readonly seenAt: Date
+  /** Found by the nightly backup read rather than by a notice. */
+  readonly found?: 'nightly'
 }
 
 /**
  * The venue's group is told once, with the table and the payment's day and no amount (decision log
- * 5.8): the storno itself is the to-do read from the refund row.
+ * 5.8): the storno itself is the to-do read from the refund row. A refund outside Restro (`outside`)
+ * also carries its amount, currency and time for the owners' push (#503), which only a push reads;
+ * Restro's own refunds (`refundLine`'s rows, written first) carry none and push nothing. The
+ * payment's table may be none (a prepayment): the details then hold null, and no word assumes one.
  */
 export async function insertRefundAlert(
   stx: ServiceTx,
   payment: Locked['payment'],
   refundId: string,
+  outside?: OutsideRefund,
 ): Promise<void> {
   await stx.tx.insert(alerts).values({
     id: newId('al'),
@@ -446,6 +478,15 @@ export async function insertRefundAlert(
       tableId: payment.tableId,
       paymentDate: payment.serviceDate,
       providerKind: payment.providerKind,
+      ...(outside === undefined
+        ? {}
+        : {
+            outsideRestro: true,
+            amountMinor: outside.amountMinor,
+            currency: payment.currency,
+            seenAt: outside.seenAt.toISOString(),
+            ...(outside.found === undefined ? {} : { found: outside.found }),
+          }),
     },
     ...stx.provenance,
     updatedAt: sql`now()`,

@@ -11,6 +11,7 @@ import { renderWithIntl } from '@/test-utils'
 
 import { RunProvider } from './run'
 import { SentOrderSheet } from './sent-sheet'
+import { soldOutLineState } from './sold-out-line'
 
 const sentOrderDetailAction = vi.hoisted(() => vi.fn())
 const markSoldOutAction = vi.hoisted(() => vi.fn())
@@ -91,12 +92,16 @@ describe('a sheet whose read never got an answer (RR-O32)', () => {
 const ITEM = 'nd_0123456789ABCDEFGHIJKL'
 
 /** The same sheet with one line on it, for a frame that may or may not mark. */
-async function openWithLine(soldOut: boolean, can = { soldOut: true }) {
+async function openWithLine(
+  soldOut: boolean,
+  can = { soldOut: true },
+  offSale: 'till' | 'other' | null = null,
+) {
   sentOrderDetailAction.mockResolvedValue({
     ok: true,
     detail: {
       ...detail('1042'),
-      lines: [{ itemId: ITEM, qty: 2, name: 'Mojito', options: [], note: null, soldOut }],
+      lines: [{ itemId: ITEM, qty: 2, name: 'Mojito', options: [], note: null, soldOut, offSale }],
     },
   })
   renderWithIntl(
@@ -184,5 +189,36 @@ describe('the sold-out tap on a line of the sheet', () => {
         pin: '1234',
       }),
     )
+  })
+})
+
+describe('a line whose item the menu has off sale (rule 5)', () => {
+  it('says so in words and offers no tap', async () => {
+    await openWithLine(false, { soldOut: true }, 'till')
+    expect(screen.getByTestId('sold-out-off').textContent).toBe('Not on sale in Mistral')
+    expect(screen.queryByTestId('sold-out-mark')).toBeNull()
+    expect(screen.queryByTestId('sold-out-back')).toBeNull()
+  })
+
+  it('shows the off-sale words and no "Back on sale" for an item both marked and off sale', async () => {
+    await openWithLine(true, { soldOut: true }, 'till')
+    expect(screen.getByTestId('sold-out-off').textContent).toBe('Not on sale in Mistral')
+    expect(screen.queryByTestId('sold-out-back')).toBeNull()
+    expect(screen.queryByTestId('sold-out-state')).toBeNull()
+  })
+
+  it('names no POS for another layer', async () => {
+    await openWithLine(false, { soldOut: true }, 'other')
+    expect(screen.getByTestId('sold-out-off').textContent).toBe('Not on sale')
+  })
+})
+
+describe('soldOutLineState', () => {
+  it('picks the state, the POS first', () => {
+    expect(soldOutLineState(false, null)).toBe('on')
+    expect(soldOutLineState(true, null)).toBe('sold')
+    expect(soldOutLineState(false, 'till')).toBe('off_till')
+    expect(soldOutLineState(true, 'till')).toBe('off_till')
+    expect(soldOutLineState(true, 'other')).toBe('off_other')
   })
 })

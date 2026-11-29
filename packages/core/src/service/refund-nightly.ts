@@ -1,0 +1,156 @@
+// The nightly backup read of refunds (#503): a provider's notice can be lost, so once per service day
+// the worker reads back every payment the night captured, with its refunds, through the same seam
+// reads and the same command as a notice (`readPayment`, `readRefunds`, `payment.observe`). A refund
+// no notice told Restro of then gets its row, its storno to-do and the owners' push like any other;
+// one Restro made is confirmed; one that carries Restro's stamp with no row of ours stops the route.
+//
+// When: two hours after a venue's service day ended (`NIGHTLY_READ_AFTER_MS`), on the hourly tick
+// whose hour holds that moment, so each venue's night is read once, in its own time zone and
+// against its own day end. A tick the worker missed (it was down for that hour) is not made up: the
+// read is a backup, and the notices remain the way refunds arrive. On a day the clocks change, the
+// hour may come twice or not at all; reading twice records the same values.
+//
+// What: the night's captured payments of one card, and every captured card of a group payment
+// (#546: each card is its own provider payment and its own reading). A prepayment (no table) is
+// read like any other. Provider ids stay here and in the worker (rule 3).
+
+import {
+  authOrganization,
+  type DbPool,
+  paymentAccounts,
+  paymentHolds,
+  payments,
+  venues,
+  withSystem,
+  withTenant,
+} from '@restro/db'
+import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
+
+import { addDaysToDay, serviceDate, serviceDayStartsAt } from '../service-day'
+
+/** The read comes this long after the venue's service day ended. */
+export const NIGHTLY_READ_AFTER_MS = 2 * 3_600_000
+
+/** The tick runs hourly: a venue is due on the one tick inside this window after the moment. */
+export const NIGHTLY_READ_WINDOW_MS = 3_600_000
+
+/** The most provider payments of one venue's night one read takes (a club night holds far fewer). */
+export const NIGHTLY_READ_CAP = 2_000
+
+/**
+ * The service day a venue's nightly read is due for at `now`, or null when none is: the day that
+ * ended at the start of today's service day, once that is between two and three hours ago.
+ */
+export function nightlyReadDay(now: Date, timeZone: string, dayEndsAt: string): string | null {
+  const since = now.getTime() - serviceDayStartsAt(now, timeZone, dayEndsAt).getTime()
+  if (since < NIGHTLY_READ_AFTER_MS || since >= NIGHTLY_READ_AFTER_MS + NIGHTLY_READ_WINDOW_MS) {
+    return null
+  }
+  return addDaysToDay(serviceDate(now, timeZone, dayEndsAt), -1)
+}
+
+/** One provider payment to read back: a payment of one card, or one card of a group payment. */
+export interface NightlyRefundRead {
+  readonly tenantId: string
+  readonly venueId: string
+  readonly serviceDate: string
+  readonly paymentId: string
+  /** The card of a group payment; null on a payment of one card. */
+  readonly holdId: string | null
+  readonly providerKind: string
+  /** *Backend*: the provider's ids; only the worker reads them. */
+  readonly accountRef: string
+  readonly providerPaymentRef: string
+}
+
+/** The provider payments of every venue whose nightly read is due at `now`. */
+export async function nightlyRefundReads(
+  pool: DbPool,
+  now: Date,
+): Promise<readonly NightlyRefundRead[]> {
+  const organisations = await withSystem(pool, (tx) =>
+    tx.select({ id: authOrganization.id }).from(authOrganization),
+  )
+  const found: NightlyRefundRead[] = []
+  for (const organisation of organisations) {
+    await withTenant(pool, organisation.id, async (tx) => {
+      const venueRows = await tx
+        .select({ id: venues.id, timezone: venues.timezone, dayEndsAt: venues.serviceDayEndsAt })
+        .from(venues)
+      for (const venue of venueRows) {
+        const day = nightlyReadDay(now, venue.timezone, venue.dayEndsAt)
+        if (day === null) continue
+        const account = and(
+          eq(paymentAccounts.venueId, payments.venueId),
+          eq(paymentAccounts.providerKind, payments.providerKind),
+        )
+        const single = await tx
+          .select({
+            paymentId: payments.id,
+            providerKind: payments.providerKind,
+            accountRef: paymentAccounts.accountRef,
+            providerPaymentRef: payments.providerPaymentRef,
+          })
+          .from(payments)
+          .innerJoin(paymentAccounts, account)
+          .where(
+            and(
+              eq(payments.venueId, venue.id),
+              eq(payments.serviceDate, day),
+              eq(payments.state, 'captured'),
+              isNull(payments.sharedMinor),
+              isNotNull(payments.providerPaymentRef),
+            ),
+          )
+          .orderBy(asc(payments.id))
+          .limit(NIGHTLY_READ_CAP)
+        const cards = await tx
+          .select({
+            paymentId: payments.id,
+            holdId: paymentHolds.id,
+            providerKind: paymentHolds.providerKind,
+            accountRef: paymentAccounts.accountRef,
+            providerPaymentRef: paymentHolds.providerPaymentRef,
+          })
+          .from(paymentHolds)
+          .innerJoin(payments, eq(payments.id, paymentHolds.paymentId))
+          .innerJoin(paymentAccounts, account)
+          .where(
+            and(
+              eq(payments.venueId, venue.id),
+              eq(payments.serviceDate, day),
+              isNotNull(payments.sharedMinor),
+              eq(paymentHolds.state, 'captured'),
+              isNotNull(paymentHolds.providerPaymentRef),
+            ),
+          )
+          .orderBy(asc(payments.id), asc(paymentHolds.id))
+          .limit(NIGHTLY_READ_CAP)
+        const base = { tenantId: organisation.id, venueId: venue.id, serviceDate: day }
+        for (const row of single) {
+          if (row.accountRef === null || row.providerPaymentRef === null) continue
+          found.push({
+            ...base,
+            paymentId: row.paymentId,
+            holdId: null,
+            providerKind: row.providerKind,
+            accountRef: row.accountRef,
+            providerPaymentRef: row.providerPaymentRef,
+          })
+        }
+        for (const row of cards) {
+          if (row.accountRef === null || row.providerPaymentRef === null) continue
+          found.push({
+            ...base,
+            paymentId: row.paymentId,
+            holdId: row.holdId,
+            providerKind: row.providerKind,
+            accountRef: row.accountRef,
+            providerPaymentRef: row.providerPaymentRef,
+          })
+        }
+      }
+    })
+  }
+  return found
+}

@@ -28,6 +28,7 @@ import {
   PAUSED_KIND,
   type PlannedAlert,
   planDelivery,
+  quietReceivers,
   readDelivery,
   reminderMessage,
   roleGrants,
@@ -302,6 +303,7 @@ async function deliverForVenue(
       doneAt: row.doneAt,
       delivery: readDelivery(row.details),
       telegramRef: row.telegramMessageRef,
+      quietFor: quietReceivers(row.kind, row.details),
     },
     permission: row.permission,
     details: row.details,
@@ -455,11 +457,13 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
     provider: providerDisplayName(
       typeof alert.details.providerKind === 'string' ? alert.details.providerKind : null,
     ),
+    timeZone: venue.timezone,
   }
   const base = alertMessage(
     { kind: alert.planned.kind, details: alert.details },
     context,
     input.step.step,
+    input.step.receiver,
   )
   // A reminder says so, except a pause, whose own words already say "still".
   return input.step.step === 'reminder' && alert.planned.kind !== PAUSED_KIND

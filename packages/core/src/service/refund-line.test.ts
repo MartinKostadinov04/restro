@@ -73,6 +73,7 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
   let waiterId: string
   let readerId: string
   let ownerId: string
+  let operatorId: string
 
   beforeAll(async () => {
     world = await openServiceWorld('refund-line')
@@ -81,6 +82,8 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
     readerId = await world.addUser('member')
     await world.addStaff(['log.view'], readerId)
     ownerId = await world.addUser('owner')
+    operatorId = await world.addUser()
+    await world.addOperator(operatorId)
   })
   afterAll(async () => {
     await world?.close()
@@ -241,10 +244,15 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
     ).rows
   const alertsOf = async (kind: string, subject?: string) =>
     (
-      await world.owner.query<{ id: string; done_at: Date | null; subject_id: string }>(
+      await world.owner.query<{
+        id: string
+        done_at: Date | null
+        subject_id: string
+        details: Record<string, unknown>
+      }>(
         subject === undefined
-          ? 'select id, done_at, subject_id from restro.alerts where venue_id = $1 and kind = $2'
-          : 'select id, done_at, subject_id from restro.alerts where venue_id = $1 and kind = $2 and subject_id = $3',
+          ? 'select id, done_at, subject_id, details from restro.alerts where venue_id = $1 and kind = $2'
+          : 'select id, done_at, subject_id, details from restro.alerts where venue_id = $1 and kind = $2 and subject_id = $3',
         subject === undefined ? [world.venueId, kind] : [world.venueId, kind, subject],
       )
     ).rows
@@ -493,16 +501,22 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
     expect((await alertsOf('payment_refund_alarm')).length).toBeGreaterThan(0)
   })
 
-  it('an owner switches the route back on, and nobody else can', async () => {
+  it('only Restro’s team switches the route back on: an owner is refused (#503)', async () => {
     await account('off')
     const target = await paid()
     expect(await tap(target.id)).toMatchObject({ status: 'refused', code: 'refund_route_off' })
     expect(
       await run({ type: 'payment_account.refund_route_on' }, context(user(waiterId))),
-    ).toMatchObject({ status: 'refused', code: 'permission_denied' })
+    ).toMatchObject({ status: 'refused' })
     expect(
       await run({ type: 'payment_account.refund_route_on' }, context(user(ownerId))),
-    ).toMatchObject({ status: 'accepted', details: { changed: true } })
+    ).toMatchObject({ status: 'refused', code: 'restro_only' })
+    expect((await routeOff())?.off).toBe(true)
+    const operator = context({ kind: 'operator', userId: operatorId })
+    expect(await run({ type: 'payment_account.refund_route_on' }, operator)).toMatchObject({
+      status: 'accepted',
+      details: { changed: true },
+    })
     expect((await routeOff())?.off).toBe(false)
     await bigNight()
     expect(await tap(target.id)).toMatchObject({ status: 'accepted' })
@@ -533,10 +547,70 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
     )
     expect(read).toMatchObject({ status: 'accepted', details: { refundsStray: 1 } })
     expect(await routeOff()).toMatchObject({ off: true, reason: 'stray' })
-    expect(await alertsOf('payment_refund_route_off', target.id)).toHaveLength(1)
-    expect(await alertsOf('payment_refund_alarm', target.id)).toHaveLength(1)
+    // One alert reaches the owners (#503): the stop, naming the refund's amount and time.
+    const [stop, ...more] = await alertsOf('payment_refund_route_off', target.id)
+    expect(more).toHaveLength(0)
+    const rows = await rowsOf(target.id)
     // The refund was real money: it has its row and its storno to-do like the venue's own.
-    expect(await rowsOf(target.id)).toHaveLength(1)
+    expect(rows).toHaveLength(1)
+    expect(stop?.details).toMatchObject({
+      reason: 'stray',
+      refundId: rows[0]?.id,
+      amountMinor: 700,
+      currency: 'EUR',
+    })
+    expect(typeof stop?.details.seenAt).toBe('string')
+    // The refund's own alert keeps the group's storno message and leaves the push to the stop.
+    const [refunded] = await alertsOf('payment_refunded', target.id)
+    expect(refunded?.details).toMatchObject({
+      refundId: rows[0]?.id,
+      outsideRestro: true,
+      ownersToldBy: stop?.id,
+    })
+    // The night's alarm counts Restro's own refunds; the stray one raises none.
+    expect(await alertsOf('payment_refund_alarm', target.id)).toHaveLength(0)
+  })
+
+  it('a stray refund found while the route is already off pushes as any refund outside Restro', async () => {
+    await account('off')
+    await world.owner.query(
+      "delete from restro.alerts where venue_id = $1 and kind like 'payment_refund%'",
+      [world.venueId],
+    )
+    const target = await paid()
+    await run(
+      {
+        type: 'payment.observe',
+        paymentId: target.id,
+        providerKind: 'sim-pay',
+        providerPaymentRef: target.ref,
+        capturedMinor: 2_200,
+        refunds: [
+          { ref: 're_stray2', amountMinor: 300, failed: false, restroRefundId: newId('rf') },
+        ],
+        dispute: null,
+        disputeDueAt: null,
+      },
+      worker(),
+    )
+    expect(await alertsOf('payment_refund_route_off', target.id)).toHaveLength(0)
+    const [refunded] = await alertsOf('payment_refunded', target.id)
+    expect(refunded?.details).toMatchObject({ outsideRestro: true, amountMinor: 300 })
+    expect(refunded?.details.ownersToldBy).toBeUndefined()
+  })
+
+  it('Restro’s own refund is no refund outside Restro: its alert carries no amount', async () => {
+    await account()
+    await bigNight()
+    const target = await paid()
+    await world.owner.query(
+      "delete from restro.alerts where venue_id = $1 and kind = 'payment_refunded' and subject_id = $2",
+      [world.venueId, target.id],
+    )
+    expect(await tap(target.id)).toMatchObject({ status: 'accepted' })
+    const [own] = await alertsOf('payment_refunded', target.id)
+    expect(own?.details.outsideRestro).toBeUndefined()
+    expect(own?.details.amountMinor).toBeUndefined()
   })
 
   it('raises the alarm once a night at three refunds past 1 %, and the route stays on', async () => {
