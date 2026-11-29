@@ -8,6 +8,11 @@
 // Cancel and Delete are told apart here, in one line each, because the two look alike and are not
 // (D135, log 13.12): Cancel is the guest's doing and keeps the booking on the night; Delete removes
 // a booking that should never have existed.
+//
+// A question the action needs answered first (#584: what happens to a booking's money) sits in
+// `children`, between the consequence and the two buttons, as part of the same dialog.
+import type { ReactNode } from 'react'
+
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,6 +33,7 @@ export function ConfirmDialog({
   busy,
   onDo,
   onKeep,
+  children,
 }: {
   title: string
   body: string
@@ -39,6 +45,7 @@ export function ConfirmDialog({
   busy: boolean
   onDo: () => void
   onKeep: () => void
+  children?: ReactNode
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onKeep()}>
@@ -47,6 +54,7 @@ export function ConfirmDialog({
           <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">{body}</DialogDescription>
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Button
             type="button"

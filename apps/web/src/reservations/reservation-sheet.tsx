@@ -85,6 +85,12 @@ import type { PartyName, PayRuleChange } from './booking-actions'
 import { ConfirmDialog } from './confirm-dialog'
 import { ConfirmRequestDialog } from './confirm-request'
 import {
+  type MoneyAnswer,
+  MoneyQuestion,
+  type MoneyRecordChange,
+  MoneySection,
+} from './reservation-money'
+import {
   type CashPayment,
   PaymentLinkDialog,
   type PaymentLinkSend,
@@ -233,6 +239,7 @@ function Body({
   busy,
   onPayRule,
   onPrepaymentAmount,
+  onRecordMoney,
   onSendLink,
   onCash,
   onSettled,
@@ -246,6 +253,8 @@ function Body({
   onPayRule: (change: PayRuleChange) => void
   /** The prepayment's amount (#582); absent where the screen offers no change of it. */
   onPrepaymentAmount: ((change: PrepaymentAmountChange) => void) | undefined
+  /** The money record's write (#584); absent where the screen offers no change of it. */
+  onRecordMoney: ((change: MoneyRecordChange) => void) | undefined
   /** Send payment link and Paid in cash (#583); absent where the screen offers them not. */
   onSendLink: ((send: PaymentLinkSend) => void) | undefined
   onCash: ((payment: CashPayment) => void) | undefined
@@ -324,6 +333,9 @@ function Body({
           onCash={onCash}
         />
       )}
+      {row.kind === 'block' ? null : (
+        <MoneySection detail={detail} frame={frame} busy={busy} onRecord={onRecordMoney} />
+      )}
       {history.length === 0 ? null : (
         <section className="space-y-1">
           <h3 className="font-medium">{t('sh_history')}</h3>
@@ -366,6 +378,7 @@ export function ReservationSheet({
   onChangeTables,
   onPayRule,
   onPrepaymentAmount,
+  onRecordMoney,
   onSendPaymentLink,
   onPaidInCash,
   onClose,
@@ -382,7 +395,14 @@ export function ReservationSheet({
   /** Puts back one party the night's end closed (#332); the sheet reads it again when it worked. */
   onPutBack: (reservationId: string, party: PartyName, done: () => void) => void
   /** Calls the booking off; the sheet reads it again when it worked. */
-  onCancel: (reservationId: string, party: PartyName, done: () => void) => void
+  onCancel: (
+    reservationId: string,
+    party: PartyName,
+    done: () => void,
+    money?: MoneyAnswer,
+    /** Refused `money_unanswered`: money came on meanwhile, and the sheet must ask (#584). */
+    onAsked?: () => void,
+  ) => void
   /** Confirms an online request with the spots chosen (#578); the sheet reads it again. */
   onConfirm: (
     reservationId: string,
@@ -394,7 +414,13 @@ export function ReservationSheet({
   /** Declines an online request (#578); the sheet reads it again. */
   onDecline: (reservationId: string, party: PartyName, done: () => void) => void
   /** Takes the booking out of the book; the sheet closes when it worked. */
-  onDelete: (reservationId: string, party: PartyName, done: () => void) => void
+  onDelete: (
+    reservationId: string,
+    party: PartyName,
+    done: () => void,
+    money?: MoneyAnswer,
+    onAsked?: () => void,
+  ) => void
   /** The guests are here (#329); absent where this night or this role cannot seat them. */
   onArrive: ((detail: RvDetailView) => void) | null
   /** Asks the count of a party already sitting. */
@@ -407,6 +433,8 @@ export function ReservationSheet({
   onPayRule: (change: PayRuleChange) => void
   /** The amount a booking's prepayment takes at Confirm (#582); absent: the line is read-only. */
   onPrepaymentAmount?: (change: PrepaymentAmountChange) => void
+  /** "Record money…" (#584); absent: the Money line is read-only. */
+  onRecordMoney?: (change: MoneyRecordChange) => void
   /** Emails the guest his link to pay the prepayment on (#583); the sheet reads it again. */
   onSendPaymentLink?: (send: PaymentLinkSend) => void
   /** Records the prepayment paid in cash (#583); the sheet reads it again. */
@@ -426,6 +454,14 @@ export function ReservationSheet({
   const [asking, setAsking] = useState<'cancel' | 'delete' | 'confirm' | 'decline' | 'link' | null>(
     null,
   )
+  // Cancel's and Delete's answer to the money question (#584), and whether Do came without one.
+  const [moneyAnswer, setMoneyAnswer] = useState<MoneyAnswer | null>(null)
+  const [moneyUnanswered, setMoneyUnanswered] = useState(false)
+  const ask = (next: 'cancel' | 'delete') => {
+    setMoneyAnswer(null)
+    setMoneyUnanswered(false)
+    setAsking(next)
+  }
   // The newest history line the sheet has shown, which is how a change is noticed.
   const seen = useRef<number | null>(null)
 
@@ -571,6 +607,18 @@ export function ReservationSheet({
                 },
               })
       }
+      onRecordMoney={
+        onRecordMoney === undefined
+          ? undefined
+          : (change) =>
+              onRecordMoney({
+                ...change,
+                settled: () => {
+                  change.settled()
+                  load()
+                },
+              })
+      }
       onSendLink={sendLink}
       onCash={paidInCash}
       onSettled={load}
@@ -693,7 +741,7 @@ export function ReservationSheet({
           className={WRAPS}
           disabled={busy}
           data-testid="rv-cancel"
-          onClick={() => setAsking('cancel')}
+          onClick={() => ask('cancel')}
         >
           {t('bk_cancel')}
         </Button>
@@ -756,7 +804,7 @@ export function ReservationSheet({
               <DropdownMenuItem
                 className="min-h-11"
                 data-testid="rv-delete"
-                onSelect={() => setAsking('delete')}
+                onSelect={() => ask('delete')}
               >
                 {t('bk_delete')}
               </DropdownMenuItem>
@@ -775,6 +823,38 @@ export function ReservationSheet({
       </Button>
     </>
   )
+
+  // A booking with money nobody answered for asks what happens to it, inside the same dialog (#584).
+  const money = detail?.money ?? null
+  const asksMoney = money !== null && money.returned === 'none'
+  /** Do on Cancel or Delete: without an answer the question says so, and nothing is written. */
+  const withMoney = (write: (answer: MoneyAnswer | undefined) => void) => () => {
+    if (asksMoney && moneyAnswer === null) {
+      setMoneyUnanswered(true)
+      return
+    }
+    write(asksMoney && moneyAnswer !== null ? moneyAnswer : undefined)
+  }
+  /** Refused for money that came on after the read: read again, and the question shows, unanswered. */
+  const moneyAsked = () => {
+    setMoneyAnswer(null)
+    setMoneyUnanswered(true)
+    load()
+  }
+  const question =
+    asksMoney && detail ? (
+      <MoneyQuestion
+        money={money}
+        reservationId={detail.row.id}
+        answer={moneyAnswer}
+        problem={moneyUnanswered}
+        busy={busy}
+        onAnswer={(answer) => {
+          setMoneyAnswer(answer)
+          setMoneyUnanswered(false)
+        }}
+      />
+    ) : null
 
   const confirmation =
     asking === null || detail === null || detail === undefined ? null : asking === 'confirm' ? (
@@ -829,13 +909,21 @@ export function ReservationSheet({
         keepLabel={t('bk_keep')}
         busy={busy}
         onKeep={() => setAsking(null)}
-        onDo={() =>
-          onCancel(detail.row.id, party, () => {
-            setAsking(null)
-            load()
-          })
-        }
-      />
+        onDo={withMoney((answer) =>
+          onCancel(
+            detail.row.id,
+            party,
+            () => {
+              setAsking(null)
+              load()
+            },
+            answer,
+            moneyAsked,
+          ),
+        )}
+      >
+        {question}
+      </ConfirmDialog>
     ) : (
       <ConfirmDialog
         testId="rv-delete-dialog"
@@ -845,13 +933,21 @@ export function ReservationSheet({
         keepLabel={t('bk_keep')}
         busy={busy}
         onKeep={() => setAsking(null)}
-        onDo={() =>
-          onDelete(detail.row.id, party, () => {
-            setAsking(null)
-            onClose()
-          })
-        }
-      />
+        onDo={withMoney((answer) =>
+          onDelete(
+            detail.row.id,
+            party,
+            () => {
+              setAsking(null)
+              onClose()
+            },
+            answer,
+            moneyAsked,
+          ),
+        )}
+      >
+        {question}
+      </ConfirmDialog>
     )
 
   return (

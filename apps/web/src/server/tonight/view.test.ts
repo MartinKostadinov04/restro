@@ -292,6 +292,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             tableId: 'tb_000000000000000000001',
             name: null,
             number: '1',
+            booking: null,
             amountMinor: 500,
             chargeMinor: 500,
             capturedMinor: 3800,
@@ -311,6 +312,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             tableId: 'tb_000000000000000000001',
             name: null,
             number: '1',
+            booking: null,
             amountMinor: 700,
             chargeMinor: 700,
             capturedMinor: 3800,
@@ -347,6 +349,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       refundId: 'rf_B',
       paymentId: 'py_1',
       paymentNumber: 'AB3CD',
+      booking: null,
       amountMinor: 500,
       chargeMinor: 500,
       serviceDate: '2026-10-26',
@@ -366,6 +369,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       refundId: 'rf_C',
       paymentId: 'py_1',
       amountMinor: 700,
+      booking: null,
     })
     // None of them turns a tile red, and a waiter's own phone is given none.
     expect(
@@ -670,6 +674,60 @@ describe('the night’s end (#332)', () => {
     )
     expect(v.nightEnd).toEqual({ at: '01:00', early: false })
     expect(v.rows).toEqual([])
+  })
+})
+
+describe('money on a cancelled or deleted booking nobody answered for (#584)', () => {
+  it('is one row per booking, with no table, after a waiter’s call', () => {
+    const v = view(
+      tonight({
+        moneyToAnswer: [
+          {
+            reservationId: 'rv_1',
+            partyLabel: 'Ivanova',
+            serviceDate: '2026-10-27',
+            amountMinor: 3000,
+            currency: 'EUR',
+            method: 'online',
+            deleted: true,
+            at: new Date('2026-10-27T22:00:00Z'),
+          },
+        ],
+        waiterCalls: [
+          {
+            id: 'wc_1',
+            tableId: 'tb_1',
+            calledAt: new Date('2026-10-27T21:00:00Z'),
+            kinds: ['waiter'],
+          },
+        ],
+      }),
+    )
+    const rows = v.rows.filter((row) => row.kind === 'money_answer')
+    expect(rows).toEqual([
+      {
+        id: 'money_answer:rv_1',
+        kind: 'money_answer',
+        tableId: '',
+        table: '',
+        numbered: false,
+        at: '2026-10-27T22:00:00.000Z',
+        moneyAnswer: {
+          reservationId: 'rv_1',
+          party: 'Ivanova',
+          amountMinor: 3000,
+          currency: 'EUR',
+          method: 'online',
+          deleted: true,
+          serviceDate: '2026-10-27',
+        },
+      },
+    ])
+    expect(v.rows.map((row) => row.kind)).toEqual(['call', 'money_answer'])
+  })
+
+  it('has none where the read brought none', () => {
+    expect(view(tonight({ moneyToAnswer: null })).rows).toEqual([])
   })
 })
 

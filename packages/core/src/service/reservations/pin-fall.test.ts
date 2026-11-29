@@ -69,6 +69,7 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   // #582: the amount Confirm takes is money too; the switch is settings-class, and the worker's
   // steps no person taps.
   'reservation.prepayment_amount': 'pay_rule',
+  'reservation.record_money': 'pay_rule',
   'reservation_online_prepayment.set': null,
   'prepayment.hold_created': null,
   'prepayment.check': null,

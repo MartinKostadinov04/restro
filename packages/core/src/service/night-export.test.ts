@@ -42,6 +42,7 @@ describe("the Log screen's kinds", () => {
       'payment.refund_failed_seen',
       'payment.dispute',
       'reservation.prepayment',
+      'reservation.money',
     ])
   })
 })
@@ -204,6 +205,26 @@ describe('the message at the close of the service day', () => {
       '· Плащане, Table 7: бележката не е занесена · плащане KQ7MD',
     )
     expect(nightMessage('en', { ...base, fix: [], payments })).not.toMatch(/[€$]|EUR|\d+[.,]\d\d/)
+  })
+
+  it('names a booking’s prepayment with no storno by its payment number, no guest (#584)', () => {
+    const payments = {
+      taken: 0,
+      fix: [
+        {
+          table: null,
+          what: 'storno_not_done' as const,
+          paymentNumber: 'KQ7MD',
+          booking: true,
+        },
+      ],
+    }
+    expect(nightMessage('en', { ...base, fix: [], payments })).toContain(
+      '· Prepayment of a reservation: storno not done · payment KQ7MD',
+    )
+    expect(nightMessage('bg', { ...base, fix: [], payments })).toContain(
+      '· Предплащане по резервация: сторното не е направено · плащане KQ7MD',
+    )
   })
 
   it('lists a refund with no storno by its table, with no amount (#222)', () => {

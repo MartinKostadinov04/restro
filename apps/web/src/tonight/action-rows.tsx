@@ -7,6 +7,7 @@ import { venuePath } from '@restro/core'
 // PIN on a shared device, and on a personal session sees no button at all, never a disabled one.
 // Part 2's money rows slot in by `ROW_RANK` (#115) and share this row.
 import {
+  BanknoteIcon,
   BellRingIcon,
   CalendarClockIcon,
   CirclePauseIcon,
@@ -41,6 +42,8 @@ import {
 } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { WRAPS_WIDE } from '@/lib/wrapping'
+import { RecordMoneyDialog } from '@/reservations/reservation-money'
+import { recordReservationMoneyAction } from '@/server/reservations/actions'
 import {
   handleWaiterCallAction,
   receiptBroughtAction,
@@ -78,6 +81,7 @@ const ICONS = {
   dispute: ShieldAlertIcon,
   refund_failed: TriangleAlertIcon,
   night_end: MoonIcon,
+  money_answer: BanknoteIcon,
   prepay_warn: CalendarClockIcon,
   pay: MONEY_ICONS.pay.Icon,
   failed: MONEY_ICONS.failed.Icon,
@@ -113,11 +117,13 @@ export function ActionRowItem({
   ago: string
 }) {
   const t = useTranslations('tonight')
+  const tr = useTranslations('reservations')
   const money = useMoney()
   const dateText = useDateText()
   const { run, busy } = useTonightRun()
   const tableName = useTableName()
   const [evidence, setEvidence] = useState(false)
+  const [answering, setAnswering] = useState(false)
   const [askingPin, setAskingPin] = useState(false)
   const [loadedEvidence, setLoadedEvidence] = useState<PaymentDetailView | null>(null)
   const name = tableName(row.table, row.numbered)
@@ -231,17 +237,26 @@ export function ActionRowItem({
     const { storno } = row
     // What the storno at the till asks for (decision log 5.6). A number the POS gave none of is a dash.
     const dash = '–'
+    // A booking's prepayment has no table and no receipt of a bill (#584): its words name the booking.
+    const stornoText = (amountMinor: number) =>
+      storno.booking === null
+        ? t('st_d', {
+            amt: money(amountMinor, view.currency),
+            table: name,
+            date: dateText(storno.serviceDate),
+            rcpt: storno.receiptNumber ?? dash,
+            rcptTime: storno.receiptTime ?? dash,
+            fm: storno.fiscalMemoryNumber ?? dash,
+          })
+        : t('st_d_bk', {
+            amt: money(amountMinor, view.currency),
+            party: storno.booking,
+            date: dateText(storno.serviceDate),
+          })
     title = t('st_t', { source: view.source })
     body = (
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-        {t('st_d', {
-          amt: money(storno.amountMinor, view.currency),
-          table: name,
-          date: dateText(storno.serviceDate),
-          rcpt: storno.receiptNumber ?? dash,
-          rcptTime: storno.receiptTime ?? dash,
-          fm: storno.fiscalMemoryNumber ?? dash,
-        })}
+        {stornoText(storno.amountMinor)}
       </p>
     )
     // "Storno done": a manager's PIN on the shared tablet (its sheet says what is recorded), one
@@ -264,14 +279,7 @@ export function ActionRowItem({
                       title: t('st_ok'),
                       // The manager confirming is told the true amount, tip included, which the
                       // row itself leaves out for a reader who sees no tips (Martin 10-29).
-                      body: `${t('st_d', {
-                        amt: money(storno.chargeMinor, view.currency),
-                        table: name,
-                        date: dateText(storno.serviceDate),
-                        rcpt: storno.receiptNumber ?? dash,
-                        rcptTime: storno.receiptTime ?? dash,
-                        fm: storno.fiscalMemoryNumber ?? dash,
-                      })} ${t('st_b', { source: view.source })}`,
+                      body: `${stornoText(storno.chargeMinor)} ${t('st_b', { source: view.source })}`,
                       // The money the storno names is confirmed on the sheet, remembered or not.
                       confirm: true,
                     },
@@ -291,6 +299,77 @@ export function ActionRowItem({
         </Button>
       )
     }
+  } else if (row.kind === 'money_answer' && row.moneyAnswer !== undefined) {
+    const owed = row.moneyAnswer
+    const party = owed.party ?? tr('no_name')
+    title = owed.deleted ? t('ma_t_deleted') : t('ma_t')
+    body = (
+      <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+        {t('ma_d', {
+          amt: money(owed.amountMinor, owed.currency),
+          party,
+          date: dateText(owed.serviceDate),
+        })}
+      </p>
+    )
+    // The row is read only by whoever may record a booking's money, and by a shared device, where
+    // the manager's PIN names the person (D141). The dialog asks only what became of the money.
+    answer = (
+      <>
+        <Button
+          type="button"
+          variant={variant}
+          className={button}
+          disabled={busy}
+          data-testid="money-answer-open"
+          onClick={() => setAnswering(true)}
+        >
+          {tr('mn_record')}
+        </Button>
+        {answering ? (
+          <RecordMoneyDialog
+            reservationId={owed.reservationId}
+            party={party}
+            money={{
+              amountMinor: owed.amountMinor,
+              currency: owed.currency,
+              method: owed.method,
+              returned: 'none',
+              refundedMinor: 0,
+              taking: false,
+            }}
+            answerOnly
+            busy={busy}
+            onRecord={(change) => {
+              // The dialog closes on Record: the runner's PIN sheet and toast take it from there,
+              // and the row leaves once the answer is written.
+              setAnswering(false)
+              run({
+                id: `money_answer:${owed.reservationId}`,
+                ...(view.device
+                  ? {
+                      pin: {
+                        level: 'manager' as const,
+                        title: tr('mn_pin', { party }),
+                        body: tr('bk_pin_b'),
+                      },
+                    }
+                  : {}),
+                act: (pin) =>
+                  recordReservationMoneyAction({
+                    venueId: view.venueId,
+                    reservationId: owed.reservationId,
+                    returned: change.returned,
+                    ...(pin === undefined ? {} : { pin }),
+                  }),
+                done: tr('mn_done'),
+              })
+            }}
+            onClose={() => setAnswering(false)}
+          />
+        ) : null}
+      </>
+    )
   } else if (row.kind === 'dispute' && row.dispute !== undefined) {
     const { dispute } = row
     title = t('d_t')

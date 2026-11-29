@@ -45,6 +45,7 @@
     "reservations-door.spec.ts": 55,
     "reservations-guests.spec.ts": 16,
     "reservations-linked-groups.spec.ts": 13,
+    "reservations-money.spec.ts": 15,
     "reservations-night-end.spec.ts": 19,
     "reservations-pay-rule.spec.ts": 10,
     "reservations-plan-editor.spec.ts": 8,

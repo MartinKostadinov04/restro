@@ -4,8 +4,19 @@
 // read, the end of the night's, the payment's sheet); they check no right. They read the payment
 // records by their state, never the alerts (a cleared alert hides no money work, #162). Our ids
 // and public fields only (rule 3).
+//
+// A refund of a booking's prepayment (#584) is listed too: it has no table, so its row names the
+// booking (its reservation and party name) instead, and no word of it assumes a table.
 
-import { logEntries, paymentRefunds, payments, type ReadTx, venueTables } from '@restro/db'
+import {
+  guests,
+  logEntries,
+  paymentRefunds,
+  payments,
+  type ReadTx,
+  reservations,
+  venueTables,
+} from '@restro/db'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { foundByTable } from './payment-kind'
@@ -33,9 +44,12 @@ export interface RefundToDo {
   readonly refundId: string
   readonly paymentId: string
   readonly paymentNumber: string
-  readonly tableId: string
+  /** The payment's table; null for a booking's prepayment, which has none (#584). */
+  readonly tableId: string | null
   readonly name: string | null
   readonly number: string | null
+  /** The booking a prepayment's refund is of (#584); null for a table's payment. */
+  readonly booking: RefundBooking | null
   /**
    * The refund's amount as the reader may see it: for one who sees no tips, at most the payment
    * less its tip (#220). The true amount is `chargeMinor`.
@@ -56,13 +70,21 @@ export interface RefundToDo {
   readonly seenAt: Date
 }
 
+/** The booking a prepayment's refund is of: its id and the party's name, as the night lists it. */
+export interface RefundBooking {
+  readonly reservationId: string
+  readonly partyLabel: string
+}
+
 /** A refund that did not go through after its storno was made: check with the accountant. */
 export interface RefundFailedAfterStorno {
   readonly refundId: string
   readonly paymentId: string
-  readonly tableId: string
+  /** As {@link RefundToDo.tableId}: null for a booking's prepayment. */
+  readonly tableId: string | null
   readonly name: string | null
   readonly number: string | null
+  readonly booking: RefundBooking | null
   /** As the reader may see it, like {@link RefundToDo.amountMinor}. */
   readonly amountMinor: number
   readonly chargeMinor: number
@@ -136,10 +158,14 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
       fiscalMemoryNumber: payments.fiscalMemoryNumber,
       settledAt: payments.settledAt,
       seenAt: paymentRefunds.seenAt,
+      reservationId: payments.reservationId,
+      partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
-    .innerJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .leftJoin(reservations, eq(reservations.id, payments.reservationId))
+    .leftJoin(guests, eq(guests.id, reservations.guestId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
@@ -150,10 +176,9 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
   const times = await receiptTimes(tx, venueId, [...new Set(rows.map((row) => row.paymentId))])
-  // Joined on their table: a prepayment's refund (#582) is made at the venue's provider, outside
-  // Restro (D136). Nothing records it yet (#584 does), so there is none to list here.
-  return rows.map(foundByTable).map(({ settledAt, capturedMinor, ...row }) => ({
+  return rows.map(({ settledAt, capturedMinor, reservationId, partyLabel, ...row }) => ({
     ...row,
+    booking: bookingOf(reservationId, partyLabel),
     chargeMinor: row.amountMinor,
     capturedMinor: capturedMinor ?? 0,
     paymentNumber: paymentNumberOf(row.paymentId),
@@ -193,10 +218,14 @@ export async function refundsFailedAfterStorno(
       currency: payments.currency,
       failedAt: paymentRefunds.failedAt,
       serviceDate: paymentRefunds.serviceDate,
+      reservationId: payments.reservationId,
+      partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
-    .innerJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .leftJoin(reservations, eq(reservations.id, payments.reservationId))
+    .leftJoin(guests, eq(guests.id, reservations.guestId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
@@ -208,13 +237,13 @@ export async function refundsFailedAfterStorno(
     .orderBy(asc(paymentRefunds.failedAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
     .then((rows) =>
-      // Joined on their table, as `refundsToDo`: never a prepayment (#582).
-      rows.map(foundByTable).flatMap((row) =>
+      rows.flatMap(({ reservationId, partyLabel, ...row }) =>
         row.failedAt === null
           ? []
           : [
               {
                 ...row,
+                booking: bookingOf(reservationId, partyLabel),
                 failedAt: row.failedAt,
                 chargeMinor: row.amountMinor,
                 capturedMinor: row.capturedMinor ?? 0,
@@ -222,6 +251,11 @@ export async function refundsFailedAfterStorno(
             ],
       ),
     )
+}
+
+/** A prepayment's booking, from its left-joined columns; null for a table's payment. */
+function bookingOf(reservationId: string | null, partyLabel: string | null): RefundBooking | null {
+  return reservationId === null ? null : { reservationId, partyLabel: partyLabel ?? '' }
 }
 
 /** The disputes still open at the venue, the earliest answer-by date first. */

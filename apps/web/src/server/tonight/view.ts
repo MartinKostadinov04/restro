@@ -10,8 +10,9 @@ import { holdsStaffRightsOnly, PREPAYMENT_WARN_BEFORE_MS, type Tonight } from '@
  * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
- * receipt to bring (#200), the storno of a refund and an open card dispute (#222), and the bills
- * the night's end found still open (#332), and a booking whose card hold ends in 48 hours (#583).
+ * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills the
+ * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), and the
+ * money of a cancelled or deleted booking nobody answered for (#584).
  */
 export const ROW_RANK = {
   pay: 0,
@@ -26,6 +27,7 @@ export const ROW_RANK = {
   dispute: 5,
   refund_failed: 5,
   night_end: 5,
+  money_answer: 5,
   prepay_warn: 5,
   stopped: 6,
 } as const
@@ -84,6 +86,8 @@ export interface ActionRow {
     readonly refundId: string
     readonly paymentId: string
     readonly paymentNumber: string
+    /** The party whose booking's prepayment was refunded (#584); null for a table's payment. */
+    readonly booking: string | null
     /** The refund's amount, without the tip for a reader who sees none. */
     readonly amountMinor: number
     /** The refund's true amount: the manager's PIN sheet alone shows it. */
@@ -110,11 +114,29 @@ export interface ActionRow {
     readonly refundId: string
     readonly paymentId: string
     readonly amountMinor: number
+    /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
+    readonly booking: string | null
   }
   /** A waiter call's requests (#180), in the venue's list order. */
   readonly callKinds?: readonly CallWaiterKind[]
   /** The bills still open when the night ended, and when (`HH:mm`, #332): staff close them at the POS. */
   readonly nightEnd?: { readonly openBills: number; readonly at: string }
+  /**
+   * A cancelled or deleted booking with money nobody answered for (#584): the row opens "Record
+   * money…", answer only. It has no table: it names the booking.
+   */
+  readonly moneyAnswer?: {
+    readonly reservationId: string
+    /** The party as the night lists it; null where it has no name. */
+    readonly party: string | null
+    /** What is still with the club, minor units. */
+    readonly amountMinor: number
+    readonly currency: string
+    readonly method: 'cash' | 'card' | 'bank_transfer' | 'online'
+    readonly deleted: boolean
+    /** The booking's service day, `YYYY-MM-DD`. */
+    readonly serviceDate: string
+  }
   /**
    * A booking whose card hold ends within 48 hours with no answer yet (#583): who, the night it is
    * for (YYYY-MM-DD), so the row opens that night's reservations, and when the hold ends, as a day
@@ -689,7 +711,8 @@ export function buildTonightView(input: {
     rows.push({
       id: `storno:${refund.refundId}`,
       kind: 'storno',
-      tableId: refund.tableId,
+      // A booking's prepayment has no table (#584): the row names the booking instead.
+      tableId: refund.tableId ?? '',
       table: refund.name ?? refund.number ?? '',
       numbered: refund.name === null && refund.number !== null,
       at: refund.seenAt.toISOString(),
@@ -697,6 +720,7 @@ export function buildTonightView(input: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
         paymentNumber: refund.paymentNumber,
+        booking: refund.booking?.partyLabel ?? null,
         amountMinor: refund.amountMinor,
         chargeMinor: refund.chargeMinor,
         serviceDate: refund.serviceDate,
@@ -710,7 +734,7 @@ export function buildTonightView(input: {
     rows.push({
       id: `refund_failed:${refund.refundId}`,
       kind: 'refund_failed',
-      tableId: refund.tableId,
+      tableId: refund.tableId ?? '',
       table: refund.name ?? refund.number ?? '',
       numbered: refund.name === null && refund.number !== null,
       at: refund.failedAt.toISOString(),
@@ -718,6 +742,7 @@ export function buildTonightView(input: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
         amountMinor: refund.amountMinor,
+        booking: refund.booking?.partyLabel ?? null,
       },
     })
   }
@@ -735,6 +760,27 @@ export function buildTonightView(input: {
         amountMinor: dispute.amountMinor,
         serviceDate: dispute.serviceDate,
         due: holdOf(dispute.dueAt, timezone),
+      },
+    })
+  }
+  // Money on a cancelled or deleted booking nobody answered for (#584): one row each, read from the
+  // booking itself, present only for those who may record a booking's money.
+  for (const one of tonight.moneyToAnswer ?? []) {
+    rows.push({
+      id: `money_answer:${one.reservationId}`,
+      kind: 'money_answer',
+      tableId: '',
+      table: '',
+      numbered: false,
+      at: one.at.toISOString(),
+      moneyAnswer: {
+        reservationId: one.reservationId,
+        party: one.partyLabel,
+        amountMinor: one.amountMinor,
+        currency: one.currency,
+        method: one.method,
+        deleted: one.deleted,
+        serviceDate: one.serviceDate,
       },
     })
   }

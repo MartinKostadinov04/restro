@@ -147,6 +147,27 @@ export const RESERVATION_REFUSALS = [
   'link_unknown',
   /** The booking's night has started (the venue's service day): the guest calls the club (#579). */
   'night_started',
+  /**
+   * The booking has money on it, and the cancel or delete did not say what happens to it (#584):
+   * kept by the club, to be given back, or given back. The details name the amount to ask about.
+   */
+  'money_unanswered',
+  /** The money came online: its amount and how it came are the provider's, never typed over (#584). */
+  'money_online',
+  /** Nobody recorded money on this booking, so there is nothing to say was given back (#584). */
+  'money_missing',
+  /** The guest's card holds the online prepayment: what it comes to is not known yet (#584). */
+  'prepayment_open',
+  /**
+   * The booking's prepayment is pending (asked, or its hold lapsed): cash for it is recorded only
+   * through "Paid in cash" (#583), never "Record money…" (#584).
+   */
+  'prepayment_pending',
+  /**
+   * The provider gave this online money back whole: the record reads given back, and no hand says
+   * otherwise (#584).
+   */
+  'money_refunded',
 ] as const
 
 /** One reservation refusal code. */

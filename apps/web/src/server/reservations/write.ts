@@ -76,7 +76,12 @@ export type RvCommand =
       readonly phone?: string | null
       readonly spotIds?: readonly string[]
     }
-  | { readonly type: 'reservation.cancel'; readonly reservationId: string }
+  /** The money answer (#584): what happens to the money on it, where there is any. */
+  | {
+      readonly type: 'reservation.cancel'
+      readonly reservationId: string
+      readonly money?: 'kept' | 'to_give_back' | 'given_back'
+    }
   /** Answering an online request (#578): Confirm with its spots, or Decline. */
   | {
       readonly type: 'reservation.confirm'
@@ -84,7 +89,11 @@ export type RvCommand =
       readonly spotIds?: readonly string[]
     }
   | { readonly type: 'reservation.decline'; readonly reservationId: string }
-  | { readonly type: 'reservation.delete'; readonly reservationId: string }
+  | {
+      readonly type: 'reservation.delete'
+      readonly reservationId: string
+      readonly money?: 'kept' | 'to_give_back' | 'given_back'
+    }
   | { readonly type: 'reservation.restore'; readonly reservationId: string }
   | {
       readonly type: 'reservation.copy'
@@ -201,6 +210,14 @@ export type RvCommand =
       readonly reservationId: string
       readonly amountMinor: number
       readonly providerMinimumMinor: number
+    }
+  /** "Record money…" on the sheet (#584): an amount and how it came, or what became of it. */
+  | {
+      readonly type: 'reservation.record_money'
+      readonly reservationId: string
+      readonly amountMinor?: number
+      readonly method?: 'cash' | 'card' | 'bank_transfer'
+      readonly returned?: 'none' | 'kept' | 'to_give_back' | 'given_back'
     }
   | {
       /** Emails the guest the link to pay the prepayment (#583); an email typed is saved first. */

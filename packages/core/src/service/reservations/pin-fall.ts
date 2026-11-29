@@ -220,6 +220,7 @@ export function pinFallActionOf(type: string, payload: unknown): PinFallAction |
     // Sending the payment link and recording cash (#583) are money on a reservation too.
     case 'reservation.set_pay_rule':
     case 'reservation.prepayment_amount':
+    case 'reservation.record_money':
     case 'reservation.send_payment_link':
     case 'reservation.paid_in_cash':
       return 'pay_rule'

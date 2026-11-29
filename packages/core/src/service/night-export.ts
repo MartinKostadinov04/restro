@@ -114,6 +114,11 @@ export interface NightMessageInput {
       readonly what: NightPayWhat
       /** The payment number a receipt not brought is found by (#200). */
       readonly paymentNumber?: string
+      /**
+       * A booking's prepayment (#584), which has no table: the line names the booking's prepayment
+       * instead of a payment. No guest name leaves for the group: the payment number finds it.
+       */
+      readonly booking?: boolean
     }[]
   }
 }
@@ -136,7 +141,12 @@ interface Words {
   readonly none: string
   readonly line: (ref: string, table: string | null) => string
   readonly pay: (n: number, k: number) => string
-  readonly payLine: (table: string | null, what: NightPayWhat, paymentNumber?: string) => string
+  readonly payLine: (
+    table: string | null,
+    what: NightPayWhat,
+    paymentNumber?: string,
+    booking?: boolean,
+  ) => string
 }
 
 const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, string>>>> = {
@@ -170,8 +180,8 @@ const WORDS: Readonly<Record<AlertLocale, Words>> = {
     none: 'Няма нищо за оправяне.',
     line: (ref, table) => `· Поръчка ${ref}${table === null ? '' : `, ${table}`}: още непотвърдена`,
     pay: (n, k) => `Плащания: ${n} взети, ${k} за оправяне`,
-    payLine: (table, what, paymentNumber) =>
-      `· Плащане${table === null ? '' : `, ${table}`}: ${PAY_WHAT.bg[what]}${paymentNumber === undefined ? '' : ` · плащане ${paymentNumber}`}`,
+    payLine: (table, what, paymentNumber, booking) =>
+      `· ${booking === true ? 'Предплащане по резервация' : `Плащане${table === null ? '' : `, ${table}`}`}: ${PAY_WHAT.bg[what]}${paymentNumber === undefined ? '' : ` · плащане ${paymentNumber}`}`,
   },
   en: {
     head: (venue, date) => `${venue} · night of ${date}`,
@@ -181,8 +191,8 @@ const WORDS: Readonly<Record<AlertLocale, Words>> = {
     line: (ref, table) =>
       `· Sent order ${ref}${table === null ? '' : `, ${table}`}: still unconfirmed`,
     pay: (n, k) => `Payments: ${n} taken, ${k} to fix`,
-    payLine: (table, what, paymentNumber) =>
-      `· Payment${table === null ? '' : `, ${table}`}: ${PAY_WHAT.en[what]}${paymentNumber === undefined ? '' : ` · payment ${paymentNumber}`}`,
+    payLine: (table, what, paymentNumber, booking) =>
+      `· ${booking === true ? 'Prepayment of a reservation' : `Payment${table === null ? '' : `, ${table}`}`}: ${PAY_WHAT.en[what]}${paymentNumber === undefined ? '' : ` · payment ${paymentNumber}`}`,
   },
 }
 
@@ -216,7 +226,7 @@ export function nightMessage(locale: AlertLocale, input: NightMessageInput): str
     lines.push(words.fix(count))
     for (const problem of input.fix) lines.push(words.line(problem.reference, problem.table))
     for (const problem of pay?.fix ?? []) {
-      lines.push(words.payLine(problem.table, problem.what, problem.paymentNumber))
+      lines.push(words.payLine(problem.table, problem.what, problem.paymentNumber, problem.booking))
     }
   }
   return lines.join('\n')

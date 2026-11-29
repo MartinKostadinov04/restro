@@ -63,6 +63,7 @@ import {
   type ReservationFilter,
   waitingQueue,
 } from './night-filters'
+import { useRecordMoney } from './reservation-money'
 import { usePrepaymentAmount, usePrepaymentPending } from './reservation-prepayment'
 import { ReservationRow } from './reservation-row'
 import { ReservationSheet } from './reservation-sheet'
@@ -241,6 +242,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
   const actions = useBookingActions({ frame, run, onChanged: reload })
   const door = useDoorActions({ frame, run, onChanged: reload })
   const prepaymentAmount = usePrepaymentAmount({ frame, run, onChanged: reload })
+  const recordMoney = useRecordMoney({ frame, run, onChanged: reload })
   const prepaymentPending = usePrepaymentPending({ frame, run, onChanged: reload })
   /** This night may be written, and by this role: the booking controls are drawn. */
   const writable = night.refusal === null
@@ -533,6 +535,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
           onGuests={mayTake ? (detail) => setCounting(detail) : null}
           onPayRule={actions.payRule}
           onPrepaymentAmount={prepaymentAmount}
+          onRecordMoney={recordMoney}
           onSendPaymentLink={prepaymentPending.sendLink}
           onPaidInCash={prepaymentPending.paidInCash}
           onChangeTables={

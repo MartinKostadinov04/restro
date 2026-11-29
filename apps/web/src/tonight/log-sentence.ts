@@ -151,6 +151,18 @@ export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
   amount: 'lg_rv_prepay_amount',
 }
 
+/** Each change of the money on a reservation (#584): what became of it, never an amount. */
+export const MONEY_SENTENCES: Readonly<Record<string, string>> = {
+  recorded: 'lg_rv_money_recorded',
+  kept: 'lg_rv_money_kept',
+  to_give_back: 'lg_rv_money_to_give_back',
+  given_back: 'lg_rv_money_given_back',
+  refunded: 'lg_rv_money_refunded',
+  refunded_all: 'lg_rv_money_refunded_all',
+  refund_undone: 'lg_rv_money_refund_undone',
+  none: 'lg_rv_money_none',
+}
+
 /** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
 const PAY_RULE_SENTENCES: Readonly<Record<string, string>> = {
   venue: 'lg_rv_pr_venue',
@@ -319,6 +331,12 @@ export const SENTENCES = {
     c.say(
       (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
         'lg_rv_prepay_other',
+    ),
+  // The money on a reservation (#584): recorded by hand, kept, to be given back or given back.
+  'reservation.money': (l, c) =>
+    c.say(
+      (l.reservationStatus === null ? undefined : MONEY_SENTENCES[l.reservationStatus]) ??
+        'lg_rv_money_other',
     ),
   // The night's end (#332; D138): at the closing hour, or an admin's early end, with the bills it
   // found still open — the closing hour's warning, counted and named here.

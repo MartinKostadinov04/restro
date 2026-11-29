@@ -11,8 +11,9 @@
 // hour may come twice or not at all; reading twice records the same values.
 //
 // What: the night's captured payments of one card, and every captured card of a group payment
-// (#546: each card is its own provider payment and its own reading). A booking's prepayment is not
-// read: `payment.observe` takes a table's payment only and refuses it (#582; #584 adds it).
+// (#546: each card is its own provider payment and its own reading). A booking's prepayment taken
+// is read too, on its booking's night (the payment's `service_date`, #584): `payment.observe` keeps
+// its refunds like a table's and marks the reservation's money given back.
 // Provider ids stay here and in the worker (rule 3).
 
 import {
@@ -28,7 +29,6 @@ import {
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { addDaysToDay, serviceDate, serviceDayStartsAt } from '../service-day'
-import { isTablePaymentKind } from './payment-kind'
 
 /** The read comes this long after the venue's service day ended. */
 export const NIGHTLY_READ_AFTER_MS = 2 * 3_600_000
@@ -100,7 +100,6 @@ export async function nightlyRefundReads(
               eq(payments.venueId, venue.id),
               eq(payments.serviceDate, day),
               eq(payments.state, 'captured'),
-              isTablePaymentKind(),
               isNull(payments.sharedMinor),
               isNotNull(payments.providerPaymentRef),
             ),
