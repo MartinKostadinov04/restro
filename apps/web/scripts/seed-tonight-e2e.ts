@@ -11,8 +11,9 @@
 //                     `book-past-open` with the owner's switch on for correcting a night that
 //                     has passed, `book-pay-rule`, `book-change-tables` (#331) or `book-linked-groups` (#540), whose spots have
 //                     Tables and whose open tables are written too, `book-requests` (#578), with
-//                     two online requests to answer, or `book-prepayment` (#583), with two bookings
-//                     whose prepayment is still wanted (scripts/e2e/reservations-night.ts).
+//                     two online requests to answer, `book-prepayment` (#583), with two bookings
+//                     whose prepayment is still wanted, or `book-prepay-receipt` (#585), with a
+//                     prepayment taken whose receipt the till owes (scripts/e2e/reservations-night.ts).
 //   call <table>      a guest at the open table (its number) calls a waiter, as the phone's tap does.
 //   round <table>     the phones at the open table (its number) have sent a round, as Send leaves it:
 //                     the one thing that makes the door ask "is it the same party?" (#419).

@@ -141,10 +141,19 @@ export function TableSheet({
   const details = (
     <dl className="space-y-1 px-4 text-base">
       {tile.parties.map((party) => (
-        <div key={party.id} className="flex justify-between gap-3">
+        <div key={party.id} className="space-y-0.5">
           <dt className="[overflow-wrap:anywhere]" data-testid="sh-party">
             {partyLine(party)}
           </dt>
+          {/* What the party prepaid online (#585): the till deducts it; Restro never changes the bill. */}
+          {party.prepaid == null ? null : (
+            <dd className="text-muted-foreground [overflow-wrap:anywhere]" data-testid="sh-prepaid">
+              {t('sh_prepaid', {
+                amt: money(party.prepaid.amountMinor, party.prepaid.currency),
+                source: view.source,
+              })}
+            </dd>
+          )}
         </div>
       ))}
       <div className="flex justify-between gap-3">

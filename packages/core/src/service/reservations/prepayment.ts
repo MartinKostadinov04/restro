@@ -44,6 +44,7 @@ import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { type OnlineSettings, PREPAYMENT_MAX_MINOR, readOnlineSettings } from './online-settings'
+import { RECEIPT_EMAIL_DETAIL } from './prepayment-receipt'
 import { lockReservation, lockSettings, type Reservation, refuse } from './rows'
 
 /** How long the guest has at the card form after the booking (the table's session, D127). */
@@ -231,6 +232,11 @@ export async function askPrepayment(
     readonly handleHash: string | null
     /** The page's id for the request: only it gets a new handle (`repeatPrepayment`). */
     readonly actionId: string
+    /**
+     * The guest ticked "Email me the receipt" where the venue can send one (`prepaymentReceiptWanted`,
+     * #585). Kept as a boolean in the `asked` entry only: the address is never on the payment row.
+     */
+    readonly receiptWanted?: boolean
   },
   online: OnlineSettings,
 ): Promise<string | null> {
@@ -283,7 +289,7 @@ export async function askPrepayment(
     { id: booking.reservationId, guestId: booking.guestId },
     paymentId,
     'asked',
-    { amountMinor, currency },
+    { amountMinor, currency, [RECEIPT_EMAIL_DETAIL]: booking.receiptWanted === true },
   )
   stx.owePaymentStep(paymentId)
   return paymentId
@@ -732,11 +738,13 @@ async function recordCaptured(
     })
     .where(eq(reservations.id, reservation.id))
   stx.touchNight(reservation.serviceDate)
+  // The receipt step is owed (#585); the guest's tick for it by email is in the `asked` entry.
   await logPrepayment(stx, reservation, payment.id, 'taken', {
     amountMinor: captured,
     currency: payment.currency,
   })
   await owePrepaymentEmail(stx, reservation, 'prepayment_taken')
+  stx.owePaymentStep(payment.id)
   return at(payment, 'captured', true, reservation)
 }
 

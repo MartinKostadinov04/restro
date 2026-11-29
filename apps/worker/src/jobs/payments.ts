@@ -108,6 +108,7 @@ import {
   type PaymentStepLines,
   PaymentStepLinesSchema,
   payFirstTableNote,
+  prepaymentReceiptAsk,
   quantityKey,
   READ_BACK_EVERY_MS,
   type RoundLine,
@@ -145,13 +146,19 @@ import { ROUTE_RUNS_AT_ONCE } from '../connection'
 import type { PaymentProviders } from '../connectors'
 import { EmailSendError, type EmailSender, RECEIPT_CALL_TIMEOUT_MS } from '../email/sender'
 import type { Logger } from '../logger'
-import { assertSimAllowed, serviceConnectorFor, serviceContext } from '../service-connectors'
+import {
+  assertSimAllowed,
+  ServiceConnectorRefused,
+  serviceConnectorFor,
+  serviceContext,
+} from '../service-connectors'
 import type { Limiter } from '../sync/limiter'
 import { type Bounded, bounded } from './connection'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { queueOwedJobs } from './guest-email'
 import { toOrderLine } from './order-send'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
+import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
 import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
 
@@ -309,7 +316,102 @@ function prepaymentKit(
     queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
     queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
     retry: (message) => new PaymentStepRetry(message),
+    receipt: prepaymentReceiptKit(env, target, deps),
   }
+}
+
+/**
+ * The prepayment's receipt (#585): the guest's address read now, the venue's POS that issues the
+ * receipt as a sale of its own, and the sender of the POS's file (#186).
+ */
+function prepaymentReceiptKit(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  deps: PaymentJobDeps,
+): PrepaymentReceiptKit {
+  return {
+    ask: (payment) =>
+      withTenant(env.pool, target.tenantId, (tx) => prepaymentReceiptAsk(tx, payment)),
+    withPos: async (use) => {
+      const found = await receiptPosOf(env, target, deps)
+      if (found === null) return use(null)
+      const { integration, connector } = found
+      const issue = connector.issuePrepaymentReceipt
+      if (issue === undefined) return use(null)
+      const turn = new PosTurn(deps.budgets ?? SHARED_BUDGETS)
+      if (!(await turn.take(integration.id))) {
+        throw new PaymentStepRetry("the POS gave the prepayment's receipt no turn")
+      }
+      try {
+        const timings = deps.timings ?? SERVICE_TIMINGS
+        const budgets = deps.budgets ?? SHARED_BUDGETS
+        const context = serviceContext(env.now, budgets.paceOf(integration.id, connector), timings)
+        const pos = {
+          budget: budgets.forInstance(integration.id),
+          timings,
+          pause: () => (deps.sleep ?? sleepFor)(PAYMENT_WRITE_PAUSE_MS),
+        }
+        return await use({
+          capabilities: connector.capabilities,
+          issue: (request) =>
+            writePos(env, target, pos, 'issueReceipt', request.ref, () =>
+              issue.call(connector, context, request),
+            ),
+        })
+      } finally {
+        turn.release()
+      }
+    },
+    canSendFile: (deps.receiptSender ?? null) !== null,
+    sendFile: async (email, file) => {
+      const [venue] = await withTenant(env.pool, target.tenantId, (tx) =>
+        tx.select({ name: venues.name }).from(venues).where(eq(venues.id, target.venueId)),
+      )
+      return sendReceipt(env, target.paymentId, deps, {
+        to: email,
+        venueName: venue?.name ?? '',
+        file,
+        idempotencyKey: `${target.paymentId}-receipt`,
+      })
+    },
+  }
+}
+
+/**
+ * The first of the venue's POS instances, by id, whose connector declares `prepaymentReceipt` and
+ * whose connection is not paused; null where none. An instance with no service connector is
+ * passed over.
+ */
+async function receiptPosOf(env: PaymentEnvironment, target: PaymentJob, deps: PaymentJobDeps) {
+  const found = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .selectDistinct({ integration: integrations })
+      .from(places)
+      .innerJoin(integrations, eq(integrations.id, places.integrationId))
+      .innerJoin(venueTables, eq(venueTables.id, places.tableId))
+      .where(
+        and(
+          eq(venueTables.venueId, target.venueId),
+          ne(places.state, 'deleted'),
+          isNull(integrations.removedAt),
+        ),
+      ),
+  )
+  const instances = found.map((row) => row.integration).sort((a, b) => a.id.localeCompare(b.id))
+  for (const integration of instances) {
+    if (integration.kind === 'sim') assertSimAllowed(deps.sim)
+    let connector: ServiceConnector
+    try {
+      connector = (deps.connectorFor ?? serviceConnectorFor)(integration, deps.sim)
+    } catch (error) {
+      if (error instanceof ServiceConnectorRefused) continue
+      throw error
+    }
+    if (!connector.capabilities.prepaymentReceipt) continue
+    if (await connectionPaused(env.pool, target.tenantId, integration.id)) continue
+    return { integration, connector }
+  }
+  return null
 }
 
 /** The venue's account with its provider, when it can take a payment now. */
@@ -971,8 +1073,8 @@ function linesOf(bills: TableBills) {
   )
 }
 
-/** The route's POS writes, as `payment.step` records them. */
-type RouteWrite = 'isolateLines' | 'undoIsolate' | 'payAndClose' | 'addLines'
+/** The route's POS writes, as `payment.step` records them; and a prepayment's receipt sale (#585). */
+type RouteWrite = 'isolateLines' | 'undoIsolate' | 'payAndClose' | 'addLines' | 'issueReceipt'
 
 /**
  * One POS write of the route. It is recorded `attempting` inside the instance's turn, right before
@@ -982,7 +1084,7 @@ type RouteWrite = 'isolateLines' | 'undoIsolate' | 'payAndClose' | 'addLines'
 async function writePos<R>(
   env: PaymentEnvironment,
   target: PaymentJob,
-  pos: PaymentPos,
+  pos: Pick<PaymentPos, 'budget' | 'timings' | 'pause'>,
   step: RouteWrite,
   ref: string,
   call: () => Promise<WriteOutcome<R>>,
@@ -998,11 +1100,12 @@ async function writePos<R>(
   let answer: Bounded<WriteOutcome<R>>
   try {
     answer = await bounded(pos.budget, pos.timings.writeTimeoutMs, async () => {
-      // A close is sent once, and an entry once unless the POS refused it (nothing written):
-      // another run of this payment that got its turn first has sent it.
-      if (step === 'payAndClose' || step === 'addLines') {
+      // A close is sent once, a prepayment's receipt sale once (#585), and an entry once unless
+      // the POS refused it (nothing written): another run of this payment that got its turn
+      // first has sent it.
+      if (step === 'payAndClose' || step === 'addLines' || step === 'issueReceipt') {
         const earlier = await callsOf(env, target, step)
-        if (earlier !== null && (step === 'payAndClose' || earlier.outcome !== 'refused')) {
+        if (earlier !== null && (step !== 'addLines' || earlier.outcome !== 'refused')) {
           throw new PaymentStepRetry(`the ${step} was attempted already`)
         }
       }

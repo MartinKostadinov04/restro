@@ -27,6 +27,8 @@ export const SERVICE_WRITE_STEPS = {
   isolateLines: ['split_or_move_bill'],
   payAndClose: ['take_payment'],
   undoIsolate: ['split_or_move_bill'],
+  // A prepayment's receipt (D175): a sale of its own, as a cashier rings up an advance.
+  issuePrepaymentReceipt: ['open_bill', 'add_round', 'take_payment', 'ask_for_bill_or_receipt'],
 } as const satisfies Record<string, readonly WaiterAction[]>
 
 /** The interface's read steps: none of them may write (the probe least of all). */

@@ -29,6 +29,8 @@ type Row = {
   sitting: string
   sentOrder: string
   payment: string
+  /** A captured prepayment whose receipt the till owes (#585): the receipt commands' own row. */
+  prepayment: string
   refund: string
   alert: string
   waiterCall: string
@@ -64,6 +66,14 @@ const STAFF: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ['waiter_call.done', (r) => ({ type: 'waiter_call.done', waiterCallId: r.waiterCall })],
   ['receipt.brought', (r) => ({ type: 'receipt.brought', paymentId: r.payment })],
   ['receipt.unbrought', (r) => ({ type: 'receipt.unbrought', paymentId: r.payment })],
+  [
+    'prepayment.receipt_number',
+    (r) => ({
+      type: 'prepayment.receipt_number',
+      paymentId: r.prepayment,
+      receiptNumber: '0000042',
+    }),
+  ],
   ['table.open', (r) => ({ type: 'table.open', tableId: r.table })],
   ['table.close', (r) => ({ type: 'table.close', tableId: r.table })],
   ['table.new_guests', (r) => ({ type: 'table.new_guests', tableId: r.table })],
@@ -115,6 +125,15 @@ const WORKER: readonly [string, (row: Row) => Record<string, unknown>][] = [
     (r) => ({ type: 'payment.isolated', paymentId: r.payment, outcome: 'moved', code: null }),
   ],
   ['payment.stuck', (r) => ({ type: 'payment.stuck', paymentId: r.payment })],
+  [
+    'prepayment.receipt',
+    (r) => ({
+      type: 'prepayment.receipt',
+      paymentId: r.prepayment,
+      outcome: 'due',
+      reason: 'unknown',
+    }),
+  ],
   [
     'payment.erase_receipt_email',
     (r) => ({ type: 'payment.erase_receipt_email', paymentId: r.payment }),
@@ -190,6 +209,35 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
        values ($1, $2, $3, $4, $5, $6, 'on_bill', 'entered', $7, 'EUR', 'sim', 'guest', 'guest', 'attack-seed')`,
       [payment, tenantId, venue, table, sitting, day, hash],
     )
+    // A booking's captured prepayment whose receipt the till owes (#585): without the venue check
+    // the staff command would close its to-do, and the worker's would answer it as already due.
+    const reservation = newId('rv')
+    await owner.query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, ends_at, kind, status, party_size,
+          party_label, prepay_minor, prepay_currency, prepay_state, source, actor, job_id)
+       values ($1, $2, $3, $4, now() + interval '2 hours', now() + interval '4 hours', 'booking',
+               'reserved', 2, 'Other venue party', 2000, 'EUR', 'taken', $5, $6, $7)`,
+      [reservation, tenantId, venue, day, ...SEED],
+    )
+    const prepayment = newId('py')
+    await owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+          amount_minor, captured_minor, currency, provider_kind, settled_at, receipt_to_bring_at,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 2000, 2000, 'EUR', 'sim', now(),
+               now(), $7, $8, $9)`,
+      [
+        prepayment,
+        tenantId,
+        venue,
+        reservation,
+        day,
+        hashPaymentHandle(randomBytes(16).toString('base64url')),
+        ...SEED,
+      ],
+    )
     const refund = newId('rf')
     await owner.query(
       `insert into restro.payment_refunds
@@ -249,6 +297,7 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
       sitting,
       sentOrder,
       payment,
+      prepayment,
       refund,
       alert,
       waiterCall,

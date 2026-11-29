@@ -7,4 +7,5 @@ export const SIM_WAITER_ACTIONS = Object.freeze({
   postRows: ['add_round', 'open_bill'],
   moveRows: ['split_or_move_bill'],
   closeBill: ['take_payment'],
+  postSale: ['open_bill', 'add_round', 'take_payment', 'ask_for_bill_or_receipt'],
 } as const) satisfies WaiterActionDeclaration

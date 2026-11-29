@@ -1,6 +1,7 @@
 import { GUEST_EMAIL_KINDS, serviceDate } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
+import { receiptWords } from '../email/sender'
 import { GUEST_EMAIL_LANGUAGES, guestEmailWords, hourWords, nightWords } from './words'
 
 // 22:30 in Sofia on Saturday 28 November 2026 (winter time, UTC+2).
@@ -194,5 +195,44 @@ describe('the prepayment emails (#582, #583; D175)', () => {
         )
       }
     }
+  })
+})
+
+describe('every email Restro writes (#585; D175)', () => {
+  // „бон“ and „фискален“ promise the fiscal receipt, which only the POS issues: Restro's own words
+  // never say either, in any form, whatever the facts. The receipt's email carries the POS's file
+  // and says „касова бележка“, the guest's word for it, and nothing fiscal.
+  const NOT_FISCAL = /(^|[^а-яё])бон|фискал/i
+  const full = {
+    ...FACTS,
+    spotNames: ['Bar 2'],
+    link: 'https://restro.example/r/abc',
+    prepayment: { amountMinor: 2000, currency: 'EUR' },
+  }
+
+  it('never says „бон“ or „фискал…“ in any template, language or kind', () => {
+    for (const kind of GUEST_EMAIL_KINDS) {
+      for (const language of GUEST_EMAIL_LANGUAGES) {
+        for (const facts of [FACTS, full]) {
+          const { subject, text } = guestEmailWords(kind, language, facts)
+          expect(
+            `${subject}
+${text}`,
+            `${kind} ${language}`,
+          ).not.toMatch(NOT_FISCAL)
+        }
+      }
+    }
+    const receipt = receiptWords('Club "Нощ"')
+    expect(`${receipt.subject}
+${receipt.text}`).not.toMatch(NOT_FISCAL)
+  })
+
+  it('the check itself catches both words', () => {
+    for (const word of ['Вашият бон', 'бон', 'Фискален бон', 'фискална бележка']) {
+      expect(word).toMatch(NOT_FISCAL)
+    }
+    // „бон“ is matched as a word start by hand: `` knows no Cyrillic.
+    for (const word of ['Касова бележка', 'забон']) expect(word).not.toMatch(NOT_FISCAL)
   })
 })

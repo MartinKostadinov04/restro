@@ -76,6 +76,16 @@ export const SERVICE_CAPABILITIES = [
    * with a tip above 0 is refused `not_supported` before any write, and no tip is offered.
    */
   'recordTipOnClose',
+  /**
+   * Issue a prepayment's receipt (D175, #585): when a booking's prepayment is taken, a sale of its
+   * own, as a cashier rings up an advance: a separate bill (never a table's), one line of the
+   * amount in the venue's part-payment department (Н-18 чл. 26а), the card payment, and the bill
+   * closed with its receipt (`issuePrepaymentReceipt`). The venue sets the department up in its
+   * POS; Restro never creates it. With `electronicReceipt` the guest's email goes with it.
+   * Undeclared, the till to-do is the only path. No real POS declares it until its provider has
+   * confirmed, in writing, a sale with no table (M1) and a device reachable at that hour (M3).
+   */
+  'prepaymentReceipt',
 ] as const
 
 /** One service capability. */

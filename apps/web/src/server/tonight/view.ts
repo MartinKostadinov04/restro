@@ -11,8 +11,9 @@ import { holdsStaffRightsOnly, PREPAYMENT_WARN_BEFORE_MS, type Tonight } from '@
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
  * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills the
- * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), and the
- * money of a cancelled or deleted booking nobody answered for (#584).
+ * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), the
+ * money of a cancelled or deleted booking nobody answered for (#584), and a prepayment's receipt
+ * the till owes (#585).
  */
 export const ROW_RANK = {
   pay: 0,
@@ -27,6 +28,7 @@ export const ROW_RANK = {
   dispute: 5,
   refund_failed: 5,
   night_end: 5,
+  prepay_receipt: 5,
   money_answer: 5,
   prepay_warn: 5,
   stopped: 6,
@@ -121,6 +123,24 @@ export interface ActionRow {
   readonly callKinds?: readonly CallWaiterKind[]
   /** The bills still open when the night ended, and when (`HH:mm`, #332): staff close them at the POS. */
   readonly nightEnd?: { readonly openBills: number; readonly at: string }
+  /**
+   * A booking's prepayment whose receipt the POS did not issue (#585, D175): the till issues it and
+   * staff type its number back. `name` is the guest's, null for a role that does not work tonight's
+   * reservations or a guest nobody named; `due` is when the money was taken, `HH:mm`, with its day
+   * (`YYYY-MM-DD HH:mm`) where that was not today.
+   */
+  readonly prepayReceipt?: {
+    readonly paymentId: string
+    readonly name: string | null
+    readonly amountMinor: number
+    readonly currency: string
+    readonly due: string
+    /**
+     * The POS may already hold the sale (it was asked, and its answer was lost or carried no
+     * number): staff find it there and type its number, and never ring it up again.
+     */
+    readonly saleMaybeMade: boolean
+  }
   /**
    * A cancelled or deleted booking with money nobody answered for (#584): the row opens "Record
    * money…", answer only. It has no table: it names the booking.
@@ -241,6 +261,8 @@ export interface TableTile {
     readonly id: string
     readonly name: string | null
     readonly size: number | null
+    /** What the party prepaid online (#585): the till deducts it from the bill. Null for none. */
+    readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
   }[]
 }
 
@@ -798,6 +820,28 @@ export function buildTonightView(input: {
       nightEnd: { openBills: ended.openBills ?? 0, at: clock(ended.at) ?? '' },
     })
   }
+  // A prepayment's receipt the POS did not issue (#585): one to-do each, raised at capture, the
+  // same on every venue. It names no table: the guest may not be seated yet.
+  const today = holdOf(input.now, timezone)?.date
+  for (const todo of tonight.prepaymentReceipts ?? []) {
+    const due = holdOf(todo.dueAt, timezone)
+    rows.push({
+      id: `prepay_receipt:${todo.paymentId}`,
+      kind: 'prepay_receipt',
+      tableId: '',
+      table: '',
+      numbered: false,
+      at: todo.raisedAt.toISOString(),
+      prepayReceipt: {
+        paymentId: todo.paymentId,
+        name: todo.guestName ?? todo.partyLabel,
+        amountMinor: todo.amountMinor,
+        currency: todo.currency,
+        due: due === null ? '' : due.date === today ? due.time : `${due.date} ${due.time}`,
+        saleMaybeMade: todo.saleMaybeMade,
+      },
+    })
+  }
   // The card holds that end within 48 hours (#583): one row per booking, the to-do pattern, until the
   // club answers it (the warning is raised once; the row goes with the answer or the hold).
   for (const warning of tonight.prepaymentWarnings ?? []) {
@@ -850,6 +894,7 @@ export function buildTonightView(input: {
             id: party.reservationId,
             name: party.name,
             size: party.partySize,
+            prepaid: party.prepaid ?? null,
           }))
         : [],
       ...(sharing === undefined ? {} : { share: sharing }),

@@ -11,6 +11,7 @@ import {
   endpointHashOf,
   PushSubscribeSchema,
   paymentWorkerJob,
+  ReceiptNumberSchema,
   readNightEndPreview,
   readTablesTonight,
   readVenueAccess,
@@ -335,6 +336,27 @@ export async function receiptBroughtAction(input: unknown): Promise<TonightResul
   if (!parsed.success) return INVALID
   return perform(parsed.data, (scope) =>
     command(scope, { type: 'receipt.brought', paymentId: parsed.data.paymentId }),
+  )
+}
+
+const OnPrepaymentReceipt = z.strictObject({
+  venueId,
+  paymentId: idSchema('py'),
+  receiptNumber: ReceiptNumberSchema,
+})
+
+/**
+ * The number of a prepayment's receipt issued at the till (#585, D175): the to-do in Needs you
+ * closes and the number goes on the prepayment. Whoever may answer Needs you types it; as with
+ * "Brought", no PIN even on a shared device, and the Log names the device's account. The same
+ * number again changes nothing; another one after it is refused (`receipt_entered`).
+ */
+export async function prepaymentReceiptNumberAction(input: unknown): Promise<TonightResult> {
+  const parsed = OnPrepaymentReceipt.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { paymentId, receiptNumber } = parsed.data
+  return perform(parsed.data, (scope) =>
+    command(scope, { type: 'prepayment.receipt_number', paymentId, receiptNumber }),
   )
 }
 

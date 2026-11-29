@@ -34,6 +34,11 @@ export interface SimArticle {
   soldOut: boolean
   /** The tip article, usable only with `tipAsLine` (Q41). */
   readonly tip: boolean
+  /**
+   * The venue's part-payment department (ЧАСТИЧНИ ПЛАЩАНИЯ, Н-18 чл. 26а), set up by the venue in
+   * its own POS: sold only in a sale with no table, with an amount of its own (`prepaymentSale`).
+   */
+  readonly partPayment?: boolean
 }
 
 export interface SimPaymentType {
@@ -71,6 +76,7 @@ export interface SimPayment {
 
 export interface SimBill {
   readonly id: string
+  /** The bill's table, or '' for a sale with no table (a prepayment's, `prepaymentSale`). */
   readonly table: string
   state: 'open' | 'closed'
   readonly openedAt: string

@@ -115,6 +115,10 @@ import {
 import { type MoneyToAnswer, moneyToAnswer } from './reservations/money'
 import { payRuleAtTable, payRulesAtTables } from './reservations/pay-rule'
 import { compareSpotNames } from './reservations/plan-state'
+import {
+  type PrepaymentReceiptTodo,
+  prepaymentReceiptTodos,
+} from './reservations/prepayment-receipt'
 import { type PrepaymentWarning, readPrepaymentWarnings } from './reservations/prepayment-warnings'
 import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-parties'
 import { sentOrderLinesOf } from './send'
@@ -1238,6 +1242,13 @@ export interface Tonight {
    */
   readonly receipts: readonly ReceiptToBring[] | null
   /**
+   * The prepayments' receipts the till still owes (#585, D175), every night's, oldest first: for
+   * whoever works tonight's reservations or types a receipt's number (`alerts.answer`), and the
+   * shared device; null otherwise. The guest's name only for `reservations.tonight` and the shared
+   * device (as the seated parties).
+   */
+  readonly prepaymentReceipts?: readonly PrepaymentReceiptTodo[] | null
+  /**
    * The shares of a bill still gathering their holds (D160 §3, 2.16; #545), every one of them whatever
    * the role: what is held of how much and the time left, never who. Each names every table it
    * covers, so each of those tiles and sheets reads it.
@@ -1502,6 +1513,15 @@ export async function readTonight(
         )
       : null
 
+    // The prepayments' receipts the till owes (#585): raised at capture, any night's.
+    const namesParties = held.has('reservations.tonight') || grants.device === true
+    const prepaymentReceipts =
+      namesParties || held.has('alerts.answer')
+        ? (await prepaymentReceiptTodos(tx, venue.id)).map((todo) =>
+            namesParties ? todo : { ...todo, guestName: null, partyLabel: null },
+          )
+        : null
+
     // The storno and dispute to-dos: managers and owners, and the shared tablet (a manager's PIN
     // answers there); never a staff member's own phone (screen 1, Q7). Amounts of a payment come
     // without the tip for those who read no tips (#220).
@@ -1756,6 +1776,7 @@ export async function readTonight(
         row.sentOrderId === null ? [] : [{ sentOrderId: row.sentOrderId, at: row.at }],
       ),
       receipts,
+      prepaymentReceipts,
       shares,
       refunds: refundTodos,
       moneyToAnswer:

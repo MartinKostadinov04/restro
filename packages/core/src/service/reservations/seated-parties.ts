@@ -25,6 +25,11 @@ export interface SeatedParty {
   /** The name on the book, or the guest's; null for a walk-in nobody named. */
   readonly name: string | null
   readonly partySize: number | null
+  /**
+   * The prepayment taken for the booking (#585, D175), for the waiter to deduct at the till on
+   * the table's final receipt; null where none was taken.
+   */
+  readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
 }
 
 /**
@@ -43,6 +48,9 @@ export async function seatedPartiesAtTables(
       partyLabel: reservations.partyLabel,
       guestName: guests.name,
       partySize: reservations.partySize,
+      prepayState: reservations.prepayState,
+      prepayMinor: reservations.prepayMinor,
+      prepayCurrency: reservations.prepayCurrency,
     })
     .from(sittings)
     .innerJoin(spots, and(eq(spots.venueId, input.venueId), eq(spots.tableId, sittings.tableId)))
@@ -78,6 +86,10 @@ export async function seatedPartiesAtTables(
       reservationId: row.reservationId,
       name: row.partyLabel ?? row.guestName,
       partySize: row.partySize,
+      prepaid:
+        row.prepayState === 'taken' && row.prepayMinor !== null && row.prepayCurrency !== null
+          ? { amountMinor: row.prepayMinor, currency: row.prepayCurrency }
+          : null,
     })
     byTable.set(row.tableId, list)
   }

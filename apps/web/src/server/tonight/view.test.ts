@@ -1,6 +1,6 @@
 // The Tonight view builder (#85): the order of "Needs you" (plan §4), a table's tile (plan §5), the
 // pause banners (plan §3, §12 B) and the out-of-stock notice (plan §12 A), from a reading of Tonight.
-import type { Tonight } from '@restro/core/service'
+import type { PrepaymentReceiptTodo, Tonight } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
 import { buildTonightView, ROW_RANK } from './view'
@@ -637,6 +637,81 @@ describe('what the actor may do', () => {
   })
 })
 
+describe('the till to-do of a prepayment’s receipt (#585)', () => {
+  const todo = (over: Partial<PrepaymentReceiptTodo> = {}): PrepaymentReceiptTodo => ({
+    paymentId: 'py_1',
+    reservationId: 'rv_1',
+    guestName: 'Елена Димитрова',
+    partyLabel: null,
+    amountMinor: 5000,
+    currency: 'EUR',
+    dueAt: new Date('2026-10-27T19:00:00Z'),
+    raisedAt: new Date('2026-10-27T19:00:00Z'),
+    reason: 'refused',
+    saleMaybeMade: false,
+    ...over,
+  })
+
+  it('is one row with no table: whose, how much and from when, on the venue’s clock', () => {
+    const v = view(tonight({ prepaymentReceipts: [todo()] }))
+    const rows = v.rows.filter((row) => row.kind === 'prepay_receipt')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: 'prepay_receipt:py_1',
+      tableId: '',
+      prepayReceipt: {
+        paymentId: 'py_1',
+        name: 'Елена Димитрова',
+        amountMinor: 5000,
+        currency: 'EUR',
+        // 21:00 in Sofia, today: the time alone.
+        due: '21:00',
+        saleMaybeMade: false,
+      },
+    })
+  })
+
+  it('says where the POS may already hold the sale, so it is looked up and not rung up again', () => {
+    const v = view(
+      tonight({ prepaymentReceipts: [todo({ reason: 'unknown', saleMaybeMade: true })] }),
+    )
+    expect(v.rows[0]?.prepayReceipt?.saleMaybeMade).toBe(true)
+  })
+
+  it('names the party when the guest has no record, and dates a due time from another day', () => {
+    const v = view(
+      tonight({
+        prepaymentReceipts: [
+          todo({
+            guestName: null,
+            partyLabel: 'Маса за 6',
+            dueAt: new Date('2026-10-25T10:00:00Z'),
+          }),
+        ],
+      }),
+    )
+    // Sofia is back on winter time from 25 October: 10:00 UTC is noon there.
+    expect(v.rows[0]?.prepayReceipt).toMatchObject({ name: 'Маса за 6', due: '2026-10-25 12:00' })
+  })
+
+  it('comes after a waiter’s call, as the night’s other to-dos do', () => {
+    const v = view(
+      tonight({
+        prepaymentReceipts: [todo()],
+        waiterCalls: [
+          {
+            id: 'wc_1',
+            tableId: 'tb_1',
+            calledAt: new Date('2026-10-27T21:00:00Z'),
+            kinds: ['waiter'],
+          },
+        ],
+      }),
+    )
+    expect(v.rows.map((row) => row.kind)).toEqual(['call', 'prepay_receipt'])
+  })
+})
+
 describe('the night’s end (#332)', () => {
   it('says nothing while the night is going on', () => {
     const v = view(tonight({ permissions: ['reservations.end_night'] }))
@@ -783,7 +858,13 @@ describe('Pause ordering while Restro has paused', () => {
 })
 
 describe('who is seated at a table (walk P20, #419)', () => {
-  const seated = (parties: { name: string | null; partySize: number | null }[]) =>
+  const seated = (
+    parties: {
+      name: string | null
+      partySize: number | null
+      prepaid?: { amountMinor: number; currency: string } | null
+    }[],
+  ) =>
     tonight({
       tables: [
         {
@@ -802,11 +883,18 @@ describe('who is seated at a table (walk P20, #419)', () => {
       ]),
     ).groups[0]?.tables[0]
     expect(tile?.parties).toEqual([
-      { id: 'rv_0', name: 'Елена Димитрова', size: 6 },
-      { id: 'rv_1', name: null, size: 2 },
+      { id: 'rv_0', name: 'Елена Димитрова', prepaid: null, size: 6 },
+      { id: 'rv_1', name: null, prepaid: null, size: 2 },
     ])
-    // Rule 3: nothing but our own id and the two public facts leaves for the browser.
-    expect(Object.keys(tile?.parties[0] ?? {}).sort()).toEqual(['id', 'name', 'size'])
+    // Rule 3: nothing but our own id, the two public facts and a prepaid amount leaves for the browser.
+    expect(Object.keys(tile?.parties[0] ?? {}).sort()).toEqual(['id', 'name', 'prepaid', 'size'])
+  })
+
+  it("carries a seated party's prepayment, to deduct at the POS (#585)", () => {
+    const tile = view(
+      seated([{ name: 'Елена', partySize: 4, prepaid: { amountMinor: 5000, currency: 'EUR' } }]),
+    ).groups[0]?.tables[0]
+    expect(tile?.parties[0]?.prepaid).toEqual({ amountMinor: 5000, currency: 'EUR' })
   })
 
   it('has no party at a table nobody is seated at, and none at a closed one', () => {

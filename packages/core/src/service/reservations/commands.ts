@@ -522,6 +522,11 @@ export const RESERVATION_COMMANDS = {
         .string()
         .regex(/^[0-9a-f]{64}$/)
         .optional(),
+      /**
+       * The guest ticked "Email me the receipt" (#585): kept only where the venue can send a
+       * prepayment's receipt (`prepaymentReceiptWanted`), as a boolean in the `asked` entry.
+       */
+      receiptByEmail: z.boolean().optional(),
     }),
     origins: ['guest'],
     permission: null,

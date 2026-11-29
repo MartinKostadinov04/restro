@@ -48,6 +48,7 @@ import { moneyTitleKey } from './money-rows'
 import { NightEndDialog, NightEndedBanner } from './night-end'
 import { OfflineLine } from './offline-line'
 import { PauseBanners } from './pause-banners'
+import { usePrepayReceiptTitle } from './prepay-receipt-row'
 import { PushControl } from './push-control'
 import { RunProvider, useTonightRun, wroteSomething } from './run'
 import { CLOSE_44, TabHeading } from './tab-parts'
@@ -173,6 +174,7 @@ function Content({
   const [endNight, setEndNight] = useState(false)
   const closeEndNight = useCallback(() => setEndNight(false), [])
   const seen = useRef<Set<string> | null>(null)
+  const prepayReceiptTitle = usePrepayReceiptTitle()
 
   useEffect(() => setMuted(readMuted()), [])
 
@@ -205,18 +207,29 @@ function Content({
                           amt: money(row.refundFailed?.amountMinor ?? 0, view.currency),
                           provider: view.provider ?? t('pb_provider_none'),
                         })
-                      : row.kind === 'night_end'
-                        ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
-                        : row.kind === 'paused'
-                          ? t('g_t', { table: tableName(row.table, row.numbered) })
-                          : row.kind === 'approval'
-                            ? t('a_t')
-                            : t('s_t'),
+                      : row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined
+                        ? prepayReceiptTitle(row.prepayReceipt, view.source)
+                        : row.kind === 'night_end'
+                          ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
+                          : row.kind === 'paused'
+                            ? t('g_t', { table: tableName(row.table, row.numbered) })
+                            : row.kind === 'approval'
+                              ? t('a_t')
+                              : t('s_t'),
         )
         .join('. '),
     )
     if (!readMuted()) beep()
-  }, [view.rows, view.source, view.provider, view.currency, money, t, tableName])
+  }, [
+    view.rows,
+    view.source,
+    view.provider,
+    view.currency,
+    money,
+    t,
+    tableName,
+    prepayReceiptTitle,
+  ])
 
   const toggleMute = useCallback(() => {
     const next = !muted

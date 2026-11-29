@@ -385,6 +385,28 @@ describe("a booking's prepayment (#582)", () => {
     )
   })
 
+  it('says beside the switch that online prepayments may need declaring, with no company details (#585)', () => {
+    renderWithIntl(
+      <ReservationsPanel view={view({}, { prepayment: ALLOWED, bookingAddress: null })} />,
+    )
+    const line = screen.getByTestId('rs-prepay-filing')
+    expect(line.textContent).toBe(
+      'Taking prepayments online may need to be declared to the tax agency.',
+    )
+    expect(line.textContent).not.toMatch(/Restro|EIK|ЕИК|VAT|ДДС/)
+  })
+
+  it('names the venue’s booking page link in the filing line where the page has an address (#585)', () => {
+    renderWithIntl(
+      <ReservationsPanel view={view({}, { prepayment: ALLOWED, bookingAddress: ADDRESS })} />,
+    )
+    const line = screen.getByTestId('rs-prepay-filing')
+    expect(line.textContent).toBe(
+      `Taking prepayments online may need to be declared to the tax agency. Your booking page: ${ADDRESS}`,
+    )
+    expect(screen.getByTestId('rs-prepay-filing-page').getAttribute('href')).toBe(ADDRESS)
+  })
+
   it('asks for the amount first, and refuses one below the smallest the account takes, naming it', async () => {
     const user = userEvent.setup()
     renderWithIntl(<ReservationsPanel view={view({}, { prepayment: ALLOWED })} />)

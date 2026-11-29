@@ -107,6 +107,11 @@ export const BookingFormSchema = z.strictObject({
   areaId: idSchema('ar').nullable(),
   /** The spots the guest picked, where the page offers spots (#580); empty for none. */
   spotIds: z.array(idSchema('sp')).max(BOOKING_SPOTS_PICKED_MAX),
+  /**
+   * The guest ticked "Email me the receipt" for his prepayment (#585, D175), where the page
+   * offers it; false for none. A page published before #585 sends none.
+   */
+  receiptByEmail: z.boolean().default(false),
 })
 
 export type BookingForm = z.output<typeof BookingFormSchema>
@@ -209,6 +214,8 @@ export interface BookingPrepaymentView {
   readonly wording: string | null
   /** The club's refund wording, likewise. */
   readonly refundWording: string | null
+  /** The venue can email the prepayment's receipt (#585): the form offers the tick. */
+  readonly receiptEmail: boolean
 }
 
 /** The club's words in the guest's language: his own, else Bulgarian, else the first there is. */
@@ -231,6 +238,7 @@ export function bookingPrepaymentViewOf(
     amount: formatMoney(prepayment.amount_minor, currency, locale),
     wording: wordingIn(prepayment.wording, locale),
     refundWording: wordingIn(prepayment.refund_wording, locale),
+    receiptEmail: prepayment.receipt_email,
   }
 }
 

@@ -65,9 +65,12 @@ export type SimCall =
     }
   | {
       readonly method: 'sale'
-      readonly table: string
+      /** The table, or null for a sale with no table: a prepayment's (`prepaymentSale`, M1). */
+      readonly table: string | null
       readonly rows: readonly RowIn[]
       readonly payments: readonly PaymentIn[]
+      /** The guest's email for an electronic receipt (`electronicReceipt`, Q38). */
+      readonly receiptEmail: string | null
     }
 
 export type SimMethod = SimCall['method']

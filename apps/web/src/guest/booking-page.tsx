@@ -698,6 +698,8 @@ export function BookingPage({
         amount,
         wording: booking.prepayment?.wording ?? null,
         refundWording: booking.prepayment?.refundWording ?? null,
+        // The link's pay step carries no receipt-by-email wish yet (#585): no tick it would drop.
+        receiptEmail: false,
       },
     }
   }, [booking, linkPaying, linkPrepayment])

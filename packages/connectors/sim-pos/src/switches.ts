@@ -76,6 +76,12 @@ export interface SimSwitches {
   readonly severalPaymentsPerClose: boolean
   /** Q41. On: a tip may be added as a row of the tip article, with its amount. */
   readonly tipAsLine: boolean
+  /**
+   * Q84, as M1 and M3 of the 11-25 prepayment receipt research sharpen it (D175). On: a sale with
+   * no table, a booking's prepayment in the venue's part-payment department, paid by card and
+   * closed with its receipt, at any hour. No POS has confirmed it.
+   */
+  readonly prepaymentSale: boolean
   /** Q28. On: one call reads every open bill of the login's tables. */
   readonly readAllOpenBillsInOneCall: boolean
   /** Q28. Per login: calls in flight at once, and calls in any second. Beyond either: busy. */
@@ -122,6 +128,7 @@ export const CAUTIOUS: SimSwitches = Object.freeze({
   closeCarriesNote: false,
   severalPaymentsPerClose: false,
   tipAsLine: false,
+  prepaymentSale: false,
   readAllOpenBillsInOneCall: false,
   rateLimit: Object.freeze({ concurrent: 1, perSecond: 5 }),
   trainingMode: false,
@@ -202,6 +209,9 @@ export function capabilitiesOf(switches: SimSwitches): ServiceCapabilities {
     // A tip row would wait at the bar with approval on, and closing over a waiting row is
     // undefined (Q14): not claimed then. The connector also needs the tip article to claim it.
     recordTipOnClose: switches.tipAsLine && !switches.approvalAtBar,
+    // The sale answers its receipt number only with `receiptNumberOnClose`: a prepayment's
+    // receipt needs the number. The connector also needs the part-payment article to claim it.
+    prepaymentReceipt: switches.prepaymentSale && switches.receiptNumberOnClose,
     // No switch and no question for these two: not claimed (D124 §2 can't be checked here).
     itemAvailability: false,
     billOpeningTime: false,

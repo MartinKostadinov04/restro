@@ -159,6 +159,7 @@ const SimScenarioPartsSchema = {
       name: z.string().min(1),
       priceMinor: z.int().nonnegative(),
       tip: z.boolean(),
+      partPayment: z.boolean().optional(),
     }),
   ),
   paymentTypes: z.array(

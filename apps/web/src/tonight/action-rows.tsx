@@ -66,6 +66,7 @@ import { useMoney } from './money'
 import { MONEY_ICONS, type MoneyFrame, useMoneyRowParts } from './money-rows'
 import { PaymentSheet } from './payment-sheet'
 import { PinSheet } from './pin-sheet'
+import { PrepayReceiptAnswer, usePrepayReceiptTitle } from './prepay-receipt-row'
 import { useTonightRun, wroteSomething } from './run'
 import { SentOrderAnswers } from './sent-order-answers'
 import { CLOSE_44 } from './tab-parts'
@@ -81,6 +82,7 @@ const ICONS = {
   dispute: ShieldAlertIcon,
   refund_failed: TriangleAlertIcon,
   night_end: MoonIcon,
+  prepay_receipt: ReceiptTextIcon,
   money_answer: BanknoteIcon,
   prepay_warn: CalendarClockIcon,
   pay: MONEY_ICONS.pay.Icon,
@@ -130,6 +132,7 @@ export function ActionRowItem({
   const provider = view.provider ?? t('pb_provider_none')
   const Icon = ICONS[row.kind]
   const moneyParts = useMoneyRowParts(row, view, name)
+  const prepayReceiptTitle = usePrepayReceiptTitle()
   const variant = primary ? 'default' : 'outline'
   const button = WRAPS_WIDE
 
@@ -540,6 +543,15 @@ export function ActionRowItem({
         {t('nb_d', { time: row.nightEnd?.at ?? '', source: view.source })}
       </p>
     )
+  } else if (row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined) {
+    // A prepayment's receipt the POS did not issue (#585): the till issues it, staff type its
+    // number. Whoever may answer Needs you types it; nobody else gets a field.
+    title = prepayReceiptTitle(row.prepayReceipt, view.source)
+    if (view.can.answer) {
+      answer = (
+        <PrepayReceiptAnswer venueId={view.venueId} todo={row.prepayReceipt} primary={primary} />
+      )
+    }
   } else if (row.kind === 'prepay_warn') {
     // A booking whose card hold ends within 48 hours with no answer yet (#583): the club confirms
     // it (Confirm takes the money) or lets it go. The answer is on the reservation, so the row

@@ -65,6 +65,7 @@ import { bookingCalendarOf, bookingPageOn } from './reservations/online'
 import { readOnlineSettings } from './reservations/online-settings'
 import { prepaymentAccountOf, prepaymentNotTaken } from './reservations/prepayment'
 import { paymentLinkOffered, prepaymentLife } from './reservations/prepayment-life'
+import { venueEmailsPrepaymentReceipt } from './reservations/prepayment-receipt'
 import { refused, type ServiceResult } from './results'
 
 /**
@@ -109,7 +110,9 @@ async function bookingVenue(
         : await bookingPlanOf(tx, venueId)
     // Whether the venue's account can take a prepayment now (#582): read only for the file.
     const account = withOffer ? await prepaymentAccountOf(tx, venueId) : null
-    return { venue, settings: settings ?? null, guestMay, offer, account }
+    // Whether its POS can email the prepayment's receipt (#585): read only for the file.
+    const receiptEmail = account !== null && (await venueEmailsPrepaymentReceipt(tx, venueId))
+    return { venue, settings: settings ?? null, guestMay, offer, account, receiptEmail }
   })
 }
 
@@ -178,6 +181,7 @@ function prepaymentOfFile(
     currency: found.venue.currency,
     wording: { ...online.prepaymentWording },
     refund_wording: { ...online.refundWording },
+    receipt_email: found.receiptEmail,
   }
 }
 
@@ -290,6 +294,8 @@ export interface BookingRequestInput {
   readonly areaId?: string | null
   /** The spots the guest picked himself, where the venue offers spots (#580). */
   readonly spotIds?: readonly string[]
+  /** The guest ticked "Email me the receipt" for his prepayment (#585). */
+  readonly receiptByEmail?: boolean
   /** Turnstile's token; without it the request is refused `human_check`. */
   readonly humanToken?: string
   /** Turnstile's siteverify; without it every request fails the check (fail closed). */
@@ -357,6 +363,7 @@ export async function requestBooking(
         ? {}
         : { spotIds: [...input.spotIds] }),
       ...(handle === null ? {} : { prepaymentHandleHash: hashPaymentHandle(handle) }),
+      ...(input.receiptByEmail === true ? { receiptByEmail: true } : {}),
     },
     {
       tenantId: input.tenantId,

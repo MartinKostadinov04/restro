@@ -151,6 +151,13 @@ export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
   amount: 'lg_rv_prepay_amount',
 }
 
+/** Each move of a prepayment's receipt (#585, D175): never its number or the guest's address. */
+const PREPAYMENT_RECEIPT_SENTENCES: Readonly<Record<string, string>> = {
+  issued: 'lg_rv_prepay_rcpt_issued',
+  due: 'lg_rv_prepay_rcpt_due',
+  entered: 'lg_rv_prepay_rcpt_entered',
+}
+
 /** Each change of the money on a reservation (#584): what became of it, never an amount. */
 export const MONEY_SENTENCES: Readonly<Record<string, string>> = {
   recorded: 'lg_rv_money_recorded',
@@ -331,6 +338,14 @@ export const SENTENCES = {
     c.say(
       (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
         'lg_rv_prepay_other',
+    ),
+  // A prepayment's receipt (#585): the POS issued it, the till owes it, or staff typed its number.
+  'prepayment.receipt': (l, c) =>
+    c.say(
+      (l.reservationStatus === null
+        ? undefined
+        : PREPAYMENT_RECEIPT_SENTENCES[l.reservationStatus]) ?? 'lg_rv_prepay_other',
+      { who: c.who(l.by), source: c.source },
     ),
   // The money on a reservation (#584): recorded by hand, kept, to be given back or given back.
   'reservation.money': (l, c) =>

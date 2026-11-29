@@ -115,6 +115,7 @@ import { recordReading } from './readings'
 import { receiptBrought, receiptUnbrought } from './receipt-brought'
 import { paymentRefundLine, paymentRefundRouteOn, paymentRefundSent } from './refund-line'
 import { RESERVATION_COMMANDS } from './reservations/commands'
+import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
 import { sendOrder } from './send'
 import { SENT_ORDER_COMMANDS } from './sent-order'
 import { sentOrderAnswer } from './sent-order-answer'
@@ -520,6 +521,9 @@ export const SERVICE_COMMANDS = {
   // Undo it.
   'receipt.brought': receiptBrought(),
   'receipt.unbrought': receiptUnbrought(),
+  // #585: a prepayment's receipt, as the POS issued it or as the till owes it, and its number
+  // typed by staff to close the to-do.
+  ...PREPAYMENT_RECEIPT_COMMANDS,
   // #70: the one writer of `tables.code_generation`. A repeat issues yet another code, which is
   // what a manager pressing "new code" twice asks for.
   'table_code.reissue': defineCommand({

@@ -42,6 +42,7 @@ describe("the Log screen's kinds", () => {
       'payment.refund_failed_seen',
       'payment.dispute',
       'reservation.prepayment',
+      'prepayment.receipt',
       'reservation.money',
     ])
   })

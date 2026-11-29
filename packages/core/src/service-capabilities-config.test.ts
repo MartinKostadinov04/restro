@@ -38,6 +38,7 @@ describe('the recorded service capabilities (#78)', () => {
       electronicReceiptFile: false,
       severalBillsPerTable: false,
       closeWithSeveralPayments: false,
+      prepaymentReceipt: false,
     })
     expect(
       readServiceCapabilities({
@@ -56,6 +57,7 @@ describe('the recorded service capabilities (#78)', () => {
       electronicReceiptFile: false,
       severalBillsPerTable: false,
       closeWithSeveralPayments: false,
+      prepaymentReceipt: false,
     })
     expect(
       readServiceCapabilities({
