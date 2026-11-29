@@ -83,6 +83,24 @@ import {
   saveSpotKind,
   setSpotSeats,
 } from './plan'
+import {
+  OnlinePrepaymentSchema,
+  PrepaymentAmountSchema,
+  PrepaymentCancelSchema,
+  PrepaymentCapturedSchema,
+  PrepaymentCheckSchema,
+  PrepaymentHoldCreatedSchema,
+  PrepaymentHoldUnknownSchema,
+  PrepaymentSettleSchema,
+  prepaymentCancel,
+  prepaymentCaptured,
+  prepaymentCheck,
+  prepaymentHoldCreated,
+  prepaymentHoldUnknown,
+  prepaymentSettle,
+  setOnlinePrepayment,
+  setPrepaymentAmount,
+} from './prepayment'
 import { setReservationSettings } from './settings'
 import {
   addToWaitingList,
@@ -483,6 +501,14 @@ export const RESERVATION_COMMANDS = {
       areaId: idSchema('ar').nullable().optional(),
       /** The spots the guest picked himself, where the venue offers spots (#580). */
       spotIds: z.array(spotId).max(BOOKING_SPOTS_PICKED_MAX).optional(),
+      /**
+       * The hash of the booking page's payment handle (#582), sent only while the platform lets
+       * prepayments run (`prepaymentsAllowed`): without it no prepayment is asked.
+       */
+      prepaymentHandleHash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
     }),
     origins: ['guest'],
     permission: null,
@@ -560,6 +586,69 @@ export const RESERVATION_COMMANDS = {
     permission: 'reservations.pay_rule',
     idempotency: 'by_nature',
     handle: setReservationPayRule,
+  }),
+  // --- A booking's prepayment (#582; D136) -------------------------------------------------------
+  // The settings: settings-class like the booking page's switch, and locked the same way.
+  'reservation_online_prepayment.set': defineCommand({
+    schema: OnlinePrepaymentSchema,
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: setOnlinePrepayment,
+  }),
+  // The amount Confirm takes, on the reservation's sheet: money on a reservation, the pay rule's
+  // own key (Manager-class, which a venue may give a hostess).
+  'reservation.prepayment_amount': defineCommand({
+    schema: PrepaymentAmountSchema,
+    origins: ['staff'],
+    permission: 'reservations.pay_rule',
+    idempotency: 'by_nature',
+    handle: setPrepaymentAmount,
+  }),
+  // The worker's steps: the provider's hold, its reading, the capture and the release.
+  'prepayment.hold_created': defineCommand({
+    schema: PrepaymentHoldCreatedSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentHoldCreated,
+  }),
+  'prepayment.check': defineCommand({
+    schema: PrepaymentCheckSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentCheck,
+  }),
+  'prepayment.cancel': defineCommand({
+    schema: PrepaymentCancelSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentCancel,
+  }),
+  'prepayment.hold_unknown': defineCommand({
+    schema: PrepaymentHoldUnknownSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentHoldUnknown,
+  }),
+  'prepayment.settle': defineCommand({
+    schema: PrepaymentSettleSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentSettle,
+  }),
+  'prepayment.captured': defineCommand({
+    schema: PrepaymentCapturedSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentCaptured,
   }),
   // --- Tonight's floor -------------------------------------------------------------------------
   'reservation.set_status': defineCommand({

@@ -44,6 +44,17 @@ function seededPath(): string {
   return (JSON.parse(line) as { path: string }).path
 }
 
+/**
+ * The framing rule of a booking page's one policy, which also carries the card form's directives
+ * (#582): every `frame-ancestors` directive of the header, of which there must be one.
+ */
+function framingRules(header: string | undefined): string[] {
+  return (header ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith('frame-ancestors'))
+}
+
 /** The club's own page: one frame, the booking page in it. */
 function framingPage(src: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Club site</title></head>
@@ -82,14 +93,14 @@ test.describe('the booking page in another site’s frame', () => {
     const policy = `frame-ancestors 'self' ${ALLOWED}`
     const page = await request.get(path)
     expect(page.status()).toBe(200)
-    expect(page.headers()['content-security-policy']).toBe(policy)
+    expect(framingRules(page.headers()['content-security-policy'])).toEqual([policy])
     expect(page.headers()['referrer-policy']).toBe('no-referrer')
     // X-Frame-Options cannot name another site, so the booking page sends none.
     expect(page.headers()['x-frame-options']).toBeUndefined()
 
     // A guest's own link (#579): the same policy, no referrer, and never kept in a cache.
     const link = await request.get(`${path}/${'Ab0_'.repeat(10)}Ab0`)
-    expect(link.headers()['content-security-policy']).toBe(policy)
+    expect(framingRules(link.headers()['content-security-policy'])).toEqual([policy])
     expect(link.headers()['referrer-policy']).toBe('no-referrer')
     expect(link.headers()['cache-control']).toContain('no-store')
 
@@ -122,9 +133,9 @@ test.describe('the booking page in another site’s frame', () => {
     await page.goto(`${OTHER}/`)
     await expect(page.getByRole('heading', { name: 'Club site' })).toBeVisible()
     // The booking page answered, and the browser would not show it there.
-    expect((await framed).headers()['content-security-policy']).toBe(
+    expect(framingRules((await framed).headers()['content-security-policy'])).toEqual([
       `frame-ancestors 'self' ${ALLOWED}`,
-    )
+    ])
     await refused
     await expect(page.frameLocator('iframe').locator('[data-page="booking"]')).toHaveCount(0)
   })

@@ -81,6 +81,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
   payRule: { rule: null, beaten: [] },
   history,
   endedByNightEnd: false,
+  prepayment: null,
 })
 
 /** Opens the sheet on the first version, then answers every later read with the second. */

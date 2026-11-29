@@ -271,6 +271,22 @@ export const BookingFileSchema = z.strictObject({
   areas: z.array(BookingAreaSchema).max(BOOKING_FILE_AREAS_MAX).default([]),
   /** The floor plans a guest picks his spot on, the current one first; empty unless offered. */
   plans: z.array(BookingPlanSchema).max(BOOKING_FILE_PLANS_MAX).default([]),
+  /**
+   * The prepayment a booking asks for (#582; D136): its amount in minor units of the venue's
+   * currency, and the club's own prepayment and refund wording per language, which the page shows
+   * before the guest pays. Null where none is asked: the switch is off, the platform's gate is
+   * closed (`prepaymentsAllowed`), or the venue's account cannot take a payment now. A file
+   * published before #582 has none.
+   */
+  prepayment: z
+    .strictObject({
+      amount_minor: z.int().min(1).max(1_000_000),
+      currency: z.string().regex(/^[A-Z]{3}$/),
+      wording: z.record(z.string().regex(/^[a-z]{2}$/), z.string().max(2000)),
+      refund_wording: z.record(z.string().regex(/^[a-z]{2}$/), z.string().max(2000)),
+    })
+    .nullable()
+    .default(null),
 })
 /** The content of `b/<venue id>.json`. */
 export type BookingFile = z.output<typeof BookingFileSchema>

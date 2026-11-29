@@ -12,13 +12,21 @@
 // on the plan (`booking-plan.tsx`), free or taken for the chosen night. A spot somebody took
 // meanwhile is refused at the write; the host reads the night again, and the plan shows it taken.
 // A booking that confirmed itself (his own spot, the venue's switch on) gets its own answer screen.
+//
+// Where the venue asks for a prepayment (#582; D136), the form shows the amount and the club's own
+// prepayment and refund wording before the guest sends; once the club has the request, the page's
+// card form (the host's slot: the face loads no provider library) holds the amount on his card,
+// and the answer screen says how the prepayment stands, as the host last heard it (D72).
 
 import {
   BOOKING_LIMITS,
   type BookingForm,
   BookingFormSchema,
   type BookingHostProps,
+  type BookingPrepaymentState,
+  type BookingPrepaymentView,
   type BookingSpotState,
+  type BookingStrings,
   bookingNightText,
   stringsFor,
 } from '@restro/shell'
@@ -38,12 +46,53 @@ import { BOOKING_LINK_CSS } from './booking-link-css'
 import { BookingPlanPicker } from './booking-plan'
 import { EDITORIAL_CSS } from './css'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
+import { FormSlot } from './services/pay-sheet'
 
 /** What the host gives the booking screen: the same props for every face that has one. */
 export type EditorialMarketBookingProps = BookingHostProps
 
 /** The party size the form starts at. */
 const FIRST_PARTY_SIZE = 2
+
+/** The prepayment the form asks for (#582): the amount, and the club's own words. */
+function PrepaymentTerms({
+  prepayment,
+  words,
+}: {
+  readonly prepayment: BookingPrepaymentView
+  readonly words: BookingStrings
+}) {
+  return (
+    <section className="bk-prepayment" data-part="booking.prepayment">
+      <h2 className="bk-label">{words.prepayment.title}</h2>
+      <p>{words.prepayment.amount(prepayment.amount)}</p>
+      {prepayment.wording === null ? null : <p>{prepayment.wording}</p>}
+      {prepayment.refundWording === null ? null : <p>{prepayment.refundWording}</p>}
+    </section>
+  )
+}
+
+/** How the prepayment stands after the request, in one line; null where there is none. */
+function prepaymentLine(
+  state: BookingPrepaymentState | null | undefined,
+  prepayment: BookingPrepaymentView | null,
+  words: BookingStrings,
+): string | null {
+  if (prepayment === null || state == null) return null
+  switch (state) {
+    case 'held':
+      return words.prepayment.held(prepayment.amount)
+    case 'taken':
+      return words.prepayment.taken(prepayment.amount)
+    case 'released':
+      return words.prepayment.released
+    case 'not_taken':
+      return words.prepayment.notTaken
+    case 'preparing':
+    case 'form':
+      return null
+  }
+}
 
 /** The Editorial Market booking page. */
 export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
@@ -73,7 +122,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
 
   // The form gives way to the answer: the focus moves to its heading, so it is read and not lost.
   useEffect(() => {
-    if (stage === 'sent' || stage === 'confirmed') answer.current?.focus()
+    if (stage === 'sent' || stage === 'confirmed' || stage === 'paying') answer.current?.focus()
   }, [stage])
 
   const chosen = booking.nights.find((entry) => entry.date === night) ?? null
@@ -138,22 +187,46 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
         <p>{words.offText}</p>
       </section>
     )
+  } else if (binding?.stage === 'paying' && booking.prepayment !== null) {
+    // The club has the request; the card form holds the prepayment (#582).
+    const atForm = binding.prepayment === 'form'
+    body = (
+      <section className="bk-answer" role="status" aria-labelledby={`${id}-paying`}>
+        <h2 id={`${id}-paying`} ref={answer} tabIndex={-1}>
+          {words.prepayment.title}
+        </h2>
+        <p>{words.prepayment.amount(booking.prepayment.amount)}</p>
+        <p>{atForm ? words.prepayment.formText : words.prepayment.preparing}</p>
+        {atForm && binding.payForm !== undefined ? (
+          <FormSlot
+            slot={binding.payForm}
+            label={words.prepayment.hold(booking.prepayment.amount)}
+            locale={booking.locale}
+            failedText={words.prepayment.formFailed}
+          />
+        ) : null}
+      </section>
+    )
   } else if (binding?.stage === 'confirmed') {
+    const line = prepaymentLine(binding.prepayment, booking.prepayment, words)
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-confirmed`}>
         <h2 id={`${id}-confirmed`} ref={answer} tabIndex={-1}>
           {words.confirmedTitle}
         </h2>
         <p>{words.confirmedText}</p>
+        {line === null ? null : <p data-part="booking.prepayment">{line}</p>}
       </section>
     )
   } else if (binding?.stage === 'sent') {
+    const line = prepaymentLine(binding.prepayment, booking.prepayment, words)
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-sent`}>
         <h2 id={`${id}-sent`} ref={answer} tabIndex={-1}>
           {words.sentTitle}
         </h2>
         <p>{words.sentText}</p>
+        {line === null ? null : <p data-part="booking.prepayment">{line}</p>}
       </section>
     )
   } else if (booking.nights.length === 0) {
@@ -290,6 +363,9 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
               onChange={(event) => setNote(event.target.value)}
             />
           </div>
+          {booking.prepayment === null ? null : (
+            <PrepaymentTerms prepayment={booking.prepayment} words={words} />
+          )}
           {refusal === null ? null : (
             <p className="bk-refusal" role="alert">
               {refusal}

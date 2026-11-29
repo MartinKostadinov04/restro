@@ -157,3 +157,31 @@ describe('the answer to a request (#578)', () => {
     }
   })
 })
+
+describe('the prepayment emails (#582; D175)', () => {
+  const prepaid = { ...FACTS, prepayment: { amountMinor: 2000, currency: 'EUR' } }
+
+  it('say taken and no longer held in both languages, naming the amount', () => {
+    expect(guestEmailWords('prepayment_taken', 'en', prepaid).subject).toBe('Prepayment taken')
+    expect(guestEmailWords('prepayment_released', 'en', prepaid).subject).toBe(
+      'Your card is no longer held',
+    )
+    for (const kind of ['prepayment_taken', 'prepayment_released'] as const) {
+      for (const language of GUEST_EMAIL_LANGUAGES) {
+        expect(guestEmailWords(kind, language, prepaid).text, `${kind} ${language}`).toMatch(/20/)
+      }
+    }
+  })
+
+  it('are never a receipt: no receipt word, no „бон“, no „фискален“ in any form', () => {
+    for (const kind of ['prepayment_taken', 'prepayment_released'] as const) {
+      for (const language of GUEST_EMAIL_LANGUAGES) {
+        const { subject, text } = guestEmailWords(kind, language, prepaid)
+        expect(`${subject}\n${text}`, `${kind} ${language}`).not.toMatch(
+          // `\b` knows no Cyrillic: „бон“ is matched as a word start by hand.
+          /receipt|бележк|(^|[^а-яё])бон|фискал|кръг|\bround/i,
+        )
+      }
+    }
+  })
+})

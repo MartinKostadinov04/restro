@@ -37,6 +37,8 @@ export const GUEST_EMAIL_LOG_KINDS: Readonly<Record<GuestEmailKind, LogKind>> = 
   reservation_confirmed: 'reservation.status',
   reservation_declined: 'reservation.status',
   reservation_requested: 'reservation.created',
+  prepayment_taken: 'reservation.prepayment',
+  prepayment_released: 'reservation.prepayment',
 }
 
 /**

@@ -23,6 +23,7 @@ import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import { releaseHeldSpots } from './book'
 import { oweNightEndEmail } from './guest-email'
+import { owePrepaymentStep } from './prepayment'
 import { lockNight, lockNightReservations, type Reservation } from './rows'
 import {
   isEndStatus,
@@ -133,6 +134,8 @@ export async function sweepNightLines(
       details: { freed: freed.join(',') },
     })
     if (to === 'declined') await oweNightEndEmail(stx, line)
+    // The night's end decides a prepayment as an answer would (D136, #582).
+    owePrepaymentStep(stx, line)
   }
   return countSweep(moves)
 }

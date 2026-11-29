@@ -7,17 +7,24 @@
 // one header added: which sites may show it in a frame (#581, D178), its own origin and those
 // `BOOKING_FRAME_ANCESTORS` names. It is sent here, per request, because the config's `headers()`
 // are fixed when the image is built, and this setting belongs to the environment the image runs in.
+// The page holds a card form too (a booking's prepayment, #582), so that one header also carries
+// the card form's policy, which next.config.ts made when the image was built (`env`).
 import { getSessionCookie } from 'better-auth/cookies'
 import { type NextRequest, NextResponse } from 'next/server'
 
-import { bookingFramePolicy } from '@/frame-headers'
+import { bookingPagePolicy } from '@/frame-headers'
 import { AUTH_COOKIE_PREFIX } from '@/server/cookie-prefix'
 import { bookingFrameAncestors } from '@/server/env'
 
 export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith('/book/')) {
     const response = NextResponse.next()
-    response.headers.set('Content-Security-Policy', bookingFramePolicy(bookingFrameAncestors()))
+    // Read literally, so the build puts next.config.ts's value in (`CARD_FORM_POLICY_KEY`).
+    const cardFormPolicy = process.env.RESTRO_CARD_FORM_POLICY ?? ''
+    response.headers.set(
+      'Content-Security-Policy',
+      bookingPagePolicy(cardFormPolicy, bookingFrameAncestors()),
+    )
     return response
   }
   if (getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) return NextResponse.next()

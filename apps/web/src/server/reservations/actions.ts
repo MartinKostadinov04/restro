@@ -19,6 +19,7 @@ import { BLOCK_REASONS } from '@/reservations/block-reasons'
 import { BOOKING_REASONS } from '@/reservations/booking-reasons'
 
 import { logError } from '../log'
+import { prepaymentTermsOf } from '../prepayment-terms'
 import { requireTenant } from '../session'
 import { personAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
@@ -842,6 +843,37 @@ export async function setPayRuleAction(input: unknown): Promise<RvWriteResult> {
       reservationId,
       rule,
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    },
+  )
+}
+
+const PrepaymentAmount = z.strictObject({
+  venueId,
+  reservationId: idSchema('rv'),
+  /** What Confirm takes, minor units of the venue's currency (rule 8). */
+  amountMinor: z.number().int().min(1).max(1_000_000),
+  pin,
+})
+
+/**
+ * Changes what a booking's prepayment takes at Confirm (#582): at most what the card holds, and at
+ * least the smallest amount the venue's payment account takes, which is read here from the
+ * provider's declared minimum and handed to the command (core reaches no provider).
+ */
+export async function setPrepaymentAmountAction(input: unknown): Promise<RvWriteResult> {
+  const parsed = PrepaymentAmount.safeParse(input)
+  if (!parsed.success) return invalidWrite()
+  const { venueId: id, reservationId, amountMinor, pin: typed } = parsed.data
+  const scope = await scopeOf(id)
+  if (scope === null) return { ok: false, error: 'venue_missing' }
+  const terms = await prepaymentTermsOf(scope.tenantId, scope.venue)
+  return performReservationWrite(
+    { venueId: id, ...withPin(typed) },
+    {
+      type: 'reservation.prepayment_amount',
+      reservationId,
+      amountMinor,
+      providerMinimumMinor: terms.minimumMinor,
     },
   )
 }

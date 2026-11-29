@@ -24,6 +24,7 @@ const BOOKING: BookingView = {
   guestMay: 'night',
   areas: [],
   plans: [],
+  prepayment: null,
 }
 
 const CONFIRMED: GuestLinkBooking = {

@@ -12,7 +12,13 @@
 // `supervise: false` and `schedule: false`: the worker owns the queue tables, the maintenance and
 // the schedules. One small pool (max 1) of its own, created on first use and kept across Next.js
 // hot reloads.
-import { type JobPayload, type ProducedJobName, prepareJob } from '@restro/core'
+import {
+  JOB_NAMES,
+  type JobPayload,
+  type PaymentJob,
+  type ProducedJobName,
+  prepareJob,
+} from '@restro/core'
 import { type Db, PgBoss } from 'pg-boss'
 
 import { serverEnv } from './env'
@@ -96,6 +102,18 @@ export async function enqueueJobIn<N extends ProducedJobName>(
   sender?: JobSender,
 ): Promise<string | null> {
   return sendJob(name, data, sender, db)
+}
+
+/**
+ * The prepayment steps a service command owed beyond its answer (#582: a booking's answer, cancel or
+ * request), each a `payment-prepare` queued in the command's own transaction.
+ */
+export async function enqueuePaymentStepsIn(
+  db: Db,
+  owed: { readonly paymentSteps: readonly PaymentJob[] },
+  enqueueIn: typeof enqueueJobIn = enqueueJobIn,
+): Promise<void> {
+  for (const step of owed.paymentSteps) await enqueueIn(db, JOB_NAMES.paymentPrepare, step)
 }
 
 async function sendJob<N extends ProducedJobName>(

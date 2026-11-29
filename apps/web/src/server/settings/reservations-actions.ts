@@ -6,10 +6,12 @@
 // the screen words. Nothing here is saved as a whole form. A change the booking page shows (the
 // online booking switch, a closed date, what guests may choose) queues the venue's booking file
 // with it (#577, #580).
-import { idSchema } from '@restro/core'
+import { idSchema, prepaymentsAllowed } from '@restro/core'
 import { GUEST_MAY_VALUES } from '@restro/core/service'
 import { z } from 'zod'
+import { prepaymentTermsOf } from '@/server/prepayment-terms'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
+import { getVenue } from '@/server/venues'
 
 import { queueBookingFile } from './booking-file'
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
@@ -37,6 +39,24 @@ const OnlineGuests = z.strictObject({
   venueId,
   guestMay: z.enum(GUEST_MAY_VALUES).optional(),
   autoConfirm: z.boolean().optional(),
+})
+
+/** One language's wording, saved when its field is left (an empty text removes it). */
+const Wording = z.strictObject({
+  language: z.enum(['bg', 'en']),
+  text: z.string().max(2000),
+})
+
+/**
+ * A booking's prepayment (#582): the switch and the amount (one reversible write), or one
+ * language's prepayment or refund wording.
+ */
+const OnlinePrepayment = z.strictObject({
+  venueId,
+  prepayment: z.boolean().optional(),
+  prepaymentMinor: z.number().int().min(1).max(1_000_000).optional(),
+  prepaymentWording: Wording.optional(),
+  refundWording: Wording.optional(),
 })
 
 /**
@@ -121,4 +141,36 @@ export async function saveOnlineGuestsAction(input: unknown): Promise<SettingsRe
   const { venueId: venue, ...change } = parsed.data
   if (change.guestMay === undefined && change.autoConfirm === undefined) return INVALID
   return runAt(venue, { type: 'reservation_online_guests.set', ...change }, true)
+}
+
+/**
+ * Sets a booking's prepayment (#582, D136): the switch and the amount together, or one language's
+ * wording. Only where the platform's gate is open (`prepaymentsAllowed`: never in production); the
+ * smallest amount the venue's payment account takes is read here from the provider's declared
+ * minimum and checked by the command, which names it when it refuses (`below_minimum`). The booking
+ * file is queued with it: the page asks for the prepayment once it is published.
+ */
+export async function saveOnlinePrepaymentAction(input: unknown): Promise<SettingsResult> {
+  const parsed = OnlinePrepayment.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId: venue, ...change } = parsed.data
+  if (Object.keys(change).length === 0) return INVALID
+  return inSettingsScope(venue, async (scope) => {
+    // After the venue is checked: who may not reach it learns nothing of the platform's gate.
+    if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
+    const row = await getVenue(scope.tenantId, scope.venueId)
+    if (!row) return { ok: false, error: 'venue_missing' }
+    const terms = await prepaymentTermsOf(scope.tenantId, row)
+    const result = await runSettingsCommand(
+      scope,
+      {
+        type: 'reservation_online_prepayment.set',
+        ...change,
+        providerMinimumMinor: terms.minimumMinor,
+      },
+      { service: queueBookingFile(scope) },
+    )
+    if (result.ok) revalidateVenueScreens(scope.venueId)
+    return result
+  })
 }

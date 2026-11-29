@@ -139,15 +139,27 @@ export interface ArchivedVenue {
   readonly tableTokens: readonly string[]
 }
 
+/** What a deletion asks of the service side, which apply reads no table of. */
+export interface ArchiveChecks {
+  /**
+   * True while a booking's prepayment at the venue is still open (#582): core/service's
+   * `hasOpenPrepayment`, which the deleting action hands in. Run under the venue's row lock.
+   */
+  readonly openPrepayments: (tx: WriteTx, venueId: string) => Promise<boolean>
+}
+
 /**
  * Deletes a venue by archiving it (see the header): sets `archived_at`, releases the till link and
  * reports the table tokens, all in one transaction, so a failure rolls all of it back. Archiving an
- * archived venue changes nothing. Refuses a venue the tenant does not have (`venue_missing`).
+ * archived venue changes nothing. Refuses a venue the tenant does not have (`venue_missing`), and
+ * one with a booking's prepayment still open (`prepayments_open`, #582): every service write is
+ * refused for a deleted venue, so a hold on a guest's card could be neither taken nor let go.
  */
 export async function archiveVenue(
   pool: DbPool,
   tenantId: string,
   venueId: string,
+  checks: ArchiveChecks,
 ): Promise<ArchivedVenue> {
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -163,6 +175,9 @@ export async function archiveVenue(
         releasedTill: false,
         tableTokens: [],
       }
+    }
+    if (await checks.openPrepayments(tx, venueId)) {
+      throw new ProvisionError('prepayments_open', `the venue ${venueId} has open prepayments`)
     }
     const tableTokens = await tableTokensOf(tx, venueId)
 

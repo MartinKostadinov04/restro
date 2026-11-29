@@ -14,6 +14,7 @@ import {
   provisionVenue,
   recordOrganizationSlug,
 } from '@restro/core/apply'
+import { hasOpenPrepayment } from '@restro/core/service'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +23,9 @@ import { getPool } from './db'
 import { authModelId } from './ids'
 import { updateOrganizationAction } from './organization-actions'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
+
+/** The deletion asks the real question about prepayments, as the action does (#582). */
+const archiveChecks = { openPrepayments: hasOpenPrepayment }
 
 const asked = vi.hoisted(() => ({
   tenantId: '',
@@ -157,7 +161,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     const bare = await provisionVenue(getPool(), orgA, { name: 'Bare bar', slug: testSlug('s3') })
     bareVenueId = bare.id
     const gone = await provisionVenue(getPool(), orgA, { name: 'Gone bar', slug: testSlug('s3') })
-    await archiveVenue(getPool(), orgA, gone.id)
+    await archiveVenue(getPool(), orgA, gone.id, archiveChecks)
   })
 
   beforeEach(() => {

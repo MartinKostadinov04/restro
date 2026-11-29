@@ -15,6 +15,12 @@
 // With a token (`/book/<organisation>/<venue>/<token>`, #579) it is a guest's own link to his
 // booking: the same screen draws that one booking, read from `GET /api/booking/link/<token>`, and
 // its Cancel is `POST` to the same path, behind Turnstile.
+//
+// Where the venue asks for a prepayment (#582, D136), the request's answer carries a payment handle:
+// the page keeps it in the tab, asks `GET /api/booking/payment` (the handle in `X-Restro-Payment`)
+// how the prepayment stands, and mounts the provider's card form from the values it answers, only
+// through `apps/web/src/connectors/` (D127). Back from the form (`POST` to the same path) the
+// prepayment is checked at once. The answer screen shows the card held only once the server says so.
 
 import {
   guestBookingLinkPath,
@@ -29,6 +35,8 @@ import {
   type BookingHostProps,
   type BookingNightReply,
   BookingNightReplySchema,
+  BookingPaymentReplySchema,
+  type BookingPrepaymentState,
   type BookingRefusal,
   BookingReplySchema,
   type BookingRequest,
@@ -42,6 +50,7 @@ import {
   GuestLinkBookingSchema,
   type GuestLinkRefusal,
   type GuestLinkStage,
+  type PayFormSlot,
   stringsFor,
   TURNSTILE_BOOKING_ACTION,
   TURNSTILE_BOOKING_CANCEL_ACTION,
@@ -50,9 +59,12 @@ import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState }
 
 import { MenuNotice, MenuSkeleton } from '@/faces/notices'
 import { bookingLoader, faceEntry } from '@/faces/registry'
-import { FONT_STACKS } from '@/fonts'
+import { FONT_STACKS, fontVariableOfFamily, plainFontStack } from '@/fonts'
+import type { CardFormLook } from '../connectors/card-form-types'
+import { cardFormFor, cardReturnUrl, cleanAddressBar } from '../connectors/card-forms'
+import { cardFormLookOf, fontFilesOf } from './card-form-look'
 import { CDN_BASE } from './cdn'
-import { buildContext, chooseLocale } from './context'
+import { buildContext, chooseLocale, type TabStorage, tabStorage } from './context'
 import {
   type GuestAddress,
   GuestLoadError,
@@ -101,15 +113,180 @@ async function loadBooking(deps: LoadDeps, address: GuestAddress): Promise<Loade
   }
 }
 
+/** How often the page asks how a prepayment stands while it waits for a step (as the table's pay). */
+const PREPAYMENT_POLL_MS = 2_000
+
+/** A request's prepayment as the tab keeps it (#582): its handle, and whether the booking confirmed. */
+interface KeptPrepayment {
+  readonly handle: string
+  readonly confirmed: boolean
+}
+
+const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
+const prepaymentKey = (venueId: string) => `restro.booking.prepayment.${venueId}`
+/** Set while the card form may send the guest away to the bank and back (a redirect). */
+const prepaymentReturnedKey = (venueId: string) => `restro.booking.prepayment.returned.${venueId}`
+
+/** The tab's prepayment for this venue, or null. Kept per tab, never in an address. */
+function keptPrepayment(storage: TabStorage | null, venueId: string): KeptPrepayment | null {
+  try {
+    const raw = storage?.getItem(prepaymentKey(venueId)) ?? null
+    if (raw === null) return null
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const { handle, confirmed } = parsed as Partial<Record<keyof KeptPrepayment, unknown>>
+    if (typeof handle !== 'string' || !HANDLE_PATTERN.test(handle)) return null
+    return { handle, confirmed: confirmed === true }
+  } catch {
+    return null
+  }
+}
+
+function keepPrepayment(
+  storage: TabStorage | null,
+  venueId: string,
+  kept: KeptPrepayment | null,
+): void {
+  try {
+    if (kept === null) storage?.removeItem(prepaymentKey(venueId))
+    else storage?.setItem(prepaymentKey(venueId), JSON.stringify(kept))
+  } catch {
+    // Nothing kept: this page still follows the prepayment until it is reloaded.
+  }
+}
+
+/** A prepayment state after which the page asks no more (the card was never held, or it is done). */
+function settled(state: BookingPrepaymentState, confirmed: boolean): boolean {
+  if (state === 'taken' || state === 'released' || state === 'not_taken') return true
+  // A held prepayment waits for the club's answer: a request asks no more, a confirmed booking
+  // asks until it is taken.
+  return state === 'held' && !confirmed
+}
+
 /** The host's side of the form: the night it asked about, the request and its answer. */
-function useBookingBinding(loaded: LoadedBooking | null): BookingBinding | undefined {
+function useBookingBinding(
+  loaded: LoadedBooking | null,
+  /** The venue's look for the card form (D130), from the snapshot's view. */
+  cardLook: CardFormLook | null,
+): BookingBinding | undefined {
   const [stage, setStage] = useState<BookingStage>('form')
   const [refusal, setRefusal] = useState<BookingRefusal | null>(null)
   const [night, setNight] = useState<BookingNightReply | null>(null)
+  // The request's prepayment (#582): the handle the answer gave, and how it stands.
+  const [kept, setKept] = useState<KeptPrepayment | null>(null)
+  const [prepayment, setPrepayment] = useState<BookingPrepaymentState | null>(null)
+  // The guest is back from the card form: the next ask is a POST, so the check runs at once.
+  const returned = useRef(false)
+  const [nudge, setNudge] = useState(0)
+  const form = useRef<{ provider: string; values: Record<string, string> } | null>(null)
+  const look = useRef(cardLook)
+  look.current = cardLook
   // One action id per page: sending the same request again is the same request.
   const actionId = useRef<string | null>(null)
   const organizationId = loaded?.organizationId ?? null
   const venueId = loaded?.venueId ?? null
+
+  // A prepayment this tab is following (a reload, or back from the bank's check): the page picks
+  // it up where it stands. The provider's values come out of the address first.
+  useEffect(() => {
+    if (venueId === null) return
+    const storage = tabStorage()
+    let back = cleanAddressBar(window.location, window.history)
+    try {
+      if (storage?.getItem(prepaymentReturnedKey(venueId)) !== null) back = true
+      storage?.removeItem(prepaymentReturnedKey(venueId))
+    } catch {
+      // Nothing kept: the poll still finds where it stands.
+    }
+    const found = keptPrepayment(storage, venueId)
+    if (found === null) return
+    setKept(found)
+    setPrepayment('preparing')
+    setStage('paying')
+    returned.current = back
+  }, [venueId])
+
+  // Asks how the prepayment stands until it settles; `returned` tells the server the guest is back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `nudge` only re-runs the ask
+  useEffect(() => {
+    if (kept === null || organizationId === null || venueId === null) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const query = new URLSearchParams({ organization: organizationId, venue: venueId })
+    const ask = async () => {
+      try {
+        const response = await fetch(`/api/booking/payment?${query}`, {
+          method: returned.current ? 'POST' : 'GET',
+          headers: { 'X-Restro-Payment': kept.handle },
+          cache: 'no-store',
+        })
+        returned.current = false
+        if (!alive) return
+        if (response.status === 404) {
+          // The server knows no prepayment by this handle: the page forgets it.
+          keepPrepayment(tabStorage(), venueId, null)
+          setKept(null)
+          setPrepayment(null)
+          setStage((now) => (now === 'paying' ? 'sent' : now))
+          return
+        }
+        const parsed = BookingPaymentReplySchema.safeParse(await response.json())
+        if (!alive) return
+        if (response.ok && parsed.success) {
+          const { state } = parsed.data
+          form.current = parsed.data.form
+          setPrepayment(state)
+          if (state !== 'preparing' && state !== 'form') {
+            setStage(kept.confirmed ? 'confirmed' : 'sent')
+          }
+          if (settled(state, kept.confirmed)) {
+            keepPrepayment(tabStorage(), venueId, null)
+            return
+          }
+        }
+      } catch {
+        // The next ask tries again.
+      }
+      if (alive) timer = setTimeout(() => void ask(), PREPAYMENT_POLL_MS)
+    }
+    void ask()
+    return () => {
+      alive = false
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [kept, organizationId, venueId, nudge])
+
+  // The slot the face places on the paying screen: the provider's card form from the values the
+  // server gave, only through the connectors' registry (D127).
+  const payForm = useMemo<PayFormSlot>(
+    () => ({
+      mount(target, props) {
+        const values = form.current
+        const card = values === null ? null : cardFormFor(values.provider)
+        if (values === null || card === null || venueId === null) {
+          return { update: () => {}, unmount: () => {} }
+        }
+        return card.mount(target as HTMLElement, props, {
+          look: look.current,
+          values: values.values,
+          returnUrl: cardReturnUrl(window.location.href),
+          onReturned: () => {
+            returned.current = true
+            setNudge((n) => n + 1)
+          },
+          markRedirect: (on) => {
+            try {
+              if (on) tabStorage()?.setItem(prepaymentReturnedKey(venueId), '1')
+              else tabStorage()?.removeItem(prepaymentReturnedKey(venueId))
+            } catch {
+              // Nothing kept: the poll still finds where it stands.
+            }
+          },
+        })
+      },
+    }),
+    [venueId],
+  )
 
   const checkNight = useCallback(
     (date: string) => {
@@ -156,8 +333,19 @@ function useBookingBinding(loaded: LoadedBooking | null): BookingBinding | undef
           const parsed = BookingReplySchema.safeParse(await response.json())
           if (!parsed.success) throw new Error('unreadable answer')
           if (parsed.data.ok) {
+            const confirmed = parsed.data.confirmed === true
+            const handle = parsed.data.prepayment?.handle
+            if (handle !== undefined) {
+              // The club has the request; the card form holds its prepayment (#582).
+              const next = { handle, confirmed }
+              keepPrepayment(tabStorage(), venueId, next)
+              setKept(next)
+              setPrepayment('preparing')
+              setStage('paying')
+              return
+            }
             // A booking that confirmed itself (#580) has its own answer screen.
-            setStage(parsed.data.confirmed === true ? 'confirmed' : 'sent')
+            setStage(confirmed ? 'confirmed' : 'sent')
             return
           }
           setRefusal(parsed.data.refusal)
@@ -173,7 +361,7 @@ function useBookingBinding(loaded: LoadedBooking | null): BookingBinding | undef
   )
 
   if (loaded === null) return undefined
-  return { stage, refusal, night, checkNight, send }
+  return { stage, refusal, night, checkNight, send, prepayment, payForm }
 }
 
 /**
@@ -400,11 +588,23 @@ export function BookingPage({
         guestMay: 'night' as const,
         areas: [],
         plans: [],
+        prepayment: null,
       }
     }
     return bookingViewOf(loaded.file, view.locale, now)
   }, [loaded, view, now])
-  const binding = useBookingBinding(loaded)
+  // The card form looks as the venue's General does (#258, D130), from the snapshot's view.
+  const cardLook = useMemo(() => {
+    if (view === null) return null
+    const look = cardFormLookOf(view, plainFontStack)
+    const fontFiles = fontFilesOf(
+      typeof document === 'undefined' ? undefined : document,
+      view.theme.font,
+      fontVariableOfFamily(view.theme.font),
+    )
+    return fontFiles.length === 0 ? look : { ...look, fontFiles }
+  }, [view])
+  const binding = useBookingBinding(loaded, cardLook)
   const guestLink = useGuestLinkBinding(loaded, token)
 
   // The page around the template is ours, as on the menu page (globals.css).

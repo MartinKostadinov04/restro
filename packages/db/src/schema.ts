@@ -2790,9 +2790,25 @@ const PAYMENT_STEP_LINE_INVALID = sql.raw(
 )
 
 /**
+ * The kinds of payment (D136 12.1, #582): lines of a table's bill paid by card (`on_bill`), a
+ * pay-first order paid before it reaches the POS (`pay_first`), and a reservation's prepayment
+ * (`prepayment`), which has no table, no sitting and no POS step and carries its reservation.
+ */
+export const PAYMENT_KINDS = ['on_bill', 'pay_first', 'prepayment'] as const
+
+/** The kinds of payment that pay a table's bill: each has a table and a sitting. */
+export const TABLE_PAYMENT_KINDS = ['on_bill', 'pay_first'] as const
+
+/**
  * A payment (`py_`) from a phone: lines of a table's bill paid by card (`on_bill`), or a pay-first
- * round paid before it reaches the POS (`pay_first`). The worker drives it through the route as
- * compare-and-sets on `state`; every POS and provider write is a `payment_steps` row first.
+ * order paid before it reaches the POS (`pay_first`); or a reservation's prepayment (`prepayment`,
+ * #582) from the booking page, held at booking and taken at Confirm or let go. The worker drives it
+ * through the route as compare-and-sets on `state`; every POS and provider write is a
+ * `payment_steps` row first.
+ *
+ * A table's payment has its table and sitting and no reservation; a prepayment has its reservation
+ * and neither table nor sitting (`payments_table_or_reservation`). Code reads a row's table through
+ * core's `tablePaymentOf`, never by assuming the column is set.
  */
 export const payments = restro.table(
   'payments',
@@ -2802,9 +2818,15 @@ export const payments = restro.table(
       .notNull()
       .references(() => tenants.id, { onDelete: 'restrict' }),
     venueId: text('venue_id').notNull(),
-    /** The real table whose bill is paid. */
-    tableId: text('table_id').notNull(),
-    sittingId: text('sitting_id').notNull(),
+    /** The real table whose bill is paid; null for a prepayment, which has none (#582). */
+    tableId: text('table_id'),
+    /** The table's sitting; null for a prepayment. */
+    sittingId: text('sitting_id'),
+    /**
+     * The reservation a prepayment is for (D136, #582); null for every other kind. Same tenant (the
+     * key below).
+     */
+    reservationId: text('reservation_id'),
     /** The table's bar at the start, whose queue it joins; null = the venue's queue (D124 §1). */
     barId: text('bar_id'),
     /** A pay-first payment's sent order. */
@@ -2912,6 +2934,11 @@ export const payments = restro.table(
       foreignColumns: [sittings.tenantId, sittings.id],
     }),
     foreignKey({
+      name: 'payments_reservation_fk',
+      columns: [t.tenantId, t.reservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
+    }),
+    foreignKey({
       name: 'payments_bar_fk',
       columns: [t.tenantId, t.barId],
       foreignColumns: [bars.tenantId, bars.id],
@@ -2933,13 +2960,27 @@ export const payments = restro.table(
     // The recovery job, and "Being paid" on the table's state: payments that are not final.
     index('payments_open_idx').on(t.venueId, t.state).where(sql`${t.settledAt} is null`),
     index('payments_table_id_created_at_idx').on(t.tableId, t.createdAt.desc()),
+    // A reservation's prepayments (#582): the booking's sheet and its Confirm and Decline.
+    index('payments_reservation_id_idx')
+      .on(t.reservationId)
+      .where(sql`${t.reservationId} is not null`),
     index('payments_retain_until_idx').on(t.retainUntil),
     // "Bring the receipt" on Tonight and the end of night: the receipts not marked Brought (#200).
     index('payments_receipt_open_idx')
       .on(t.venueId, t.serviceDate)
       .where(sql`${t.receiptToBringAt} is not null and ${t.receiptBroughtAt} is null`),
     check('payments_id_format', sql`${t.id} ~ '^py_[0-9A-Za-z]+$'`),
-    check('payments_kind', sql`${t.kind} in ('on_bill', 'pay_first')`),
+    check('payments_kind', sql`${t.kind} in ${sqlWords(PAYMENT_KINDS)}`),
+    // A table's payment has its table and sitting and no reservation; a prepayment has its
+    // reservation and no table or sitting (#582, D136 12.1).
+    check(
+      'payments_table_or_reservation',
+      sql`case when ${t.kind} = 'prepayment' then ${t.reservationId} is not null and ${t.tableId} is null and ${t.sittingId} is null else ${t.reservationId} is null and ${t.tableId} is not null and ${t.sittingId} is not null end`,
+    ),
+    check(
+      'payments_reservation_id_format',
+      sql`${t.reservationId} is null or ${t.reservationId} ~ '^rv_[0-9A-Za-z]+$'`,
+    ),
     check('payments_state', sql`${t.state} in ${sqlWords(PAYMENT_STATES)}`),
     check(
       'payments_pay_first_sent_order',
@@ -3854,7 +3895,7 @@ const RESERVATION_STATUS_VALUES = sql.raw(
   `('requested', 'reserved', 'waiting', 'seated', 'finished', 'no_show', 'cancelled', 'not_seated', 'declined')`,
 )
 
-/** What a reservation's prepayment is doing (D136). Declared here; part 1 writes none of it. */
+/** What a reservation's prepayment is doing (D136): written by the prepayment's commands (#582). */
 export const RESERVATION_PREPAY_STATES = ['none', 'asked', 'held', 'taken', 'released'] as const
 
 const RESERVATION_PREPAY_STATE_VALUES = sql.raw(`('none', 'asked', 'held', 'taken', 'released')`)
@@ -3872,8 +3913,8 @@ const RESERVATION_PREPAY_STATE_VALUES = sql.raw(`('none', 'asked', 'held', 'take
  * writes a Log entry naming the reservation (D141), so ticket #329 reads where the party was from
  * the Log rather than from a second copy that could disagree with it.
  *
- * The four `prepay_` columns are D136's money record, declared here and written by nothing in
- * part 1: integer minor units only (rule 8), never a float.
+ * The four `prepay_` columns are D136's money record, written by the booking's prepayment (#582,
+ * `core/service/reservations/prepayment.ts`): integer minor units only (rule 8), never a float.
  */
 export const reservations = restro.table(
   'reservations',

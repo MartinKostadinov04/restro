@@ -1,8 +1,8 @@
 // What Settings › Reservations draws (ticket #325): the venue's reservation rules and its spots with
 // their seats, read as plain data. Read-only, on `withTenant`; every write is a command through
 // `applyService`. Of part 2's values (`online`) the booking page switch (#577), what guests may do
-// and whether a booking confirms itself (#580) are here, the ones a screen shows; the rest stay
-// unread (spec #321, Implementation Decisions 9).
+// and whether a booking confirms itself (#580) are here, the ones a screen shows, and the
+// prepayment's switch, amount and wording (#582).
 
 import { type DbPool, reservationSettings, spots, venueSpotKinds, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -43,6 +43,16 @@ export interface ReservationSettingsView {
    * Area holds one of them. The screen keeps a choice off, with its reason, until it can be offered.
    */
   readonly bookingOffer: { readonly spots: boolean; readonly areas: boolean }
+  /**
+   * The booking's prepayment (#582, D136): whether a booking asks for one, its amount in minor units
+   * of the venue's currency (null until chosen), and the club's own wording per language.
+   */
+  readonly prepayment: {
+    readonly on: boolean
+    readonly amountMinor: number | null
+    readonly wording: Readonly<Record<string, string>>
+    readonly refundWording: Readonly<Record<string, string>>
+  }
   /** One-off closed service days, newest first. */
   readonly closedDates: readonly string[]
   /** The venue's spots still on a plan, by name. */
@@ -59,6 +69,7 @@ const NOT_SAVED = {
   bookingPage: false,
   guestMay: 'night',
   autoConfirm: false,
+  prepayment: { on: false, amountMinor: null, wording: {}, refundWording: {} },
   closedDates: [],
 } as const
 
@@ -122,6 +133,12 @@ export async function readReservationSettings(
       bookingPage: bookingPageOn(row),
       guestMay: online.guestMay,
       autoConfirm: online.autoConfirm,
+      prepayment: {
+        on: online.prepayment,
+        amountMinor: online.prepaymentMinor,
+        wording: online.prepaymentWording,
+        refundWording: online.refundWording,
+      },
       bookingOffer,
       closedDates: closedDatesOf(row.closedDates).reverse(),
       spots: list,

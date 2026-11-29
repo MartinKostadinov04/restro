@@ -5,7 +5,8 @@
 // like the rules above it. A role without `settings.reservations` sees the value as text; the
 // switch waits for the hold time like the other rules (the command needs the settings row).
 // Under it, what guests may do and whether bookings confirm themselves (#580, `OnlineGuestsRows`),
-// then the page's address and embed code (#581, `EmbedBlock`).
+// the booking's prepayment where the platform allows one (#582, `OnlinePrepaymentRows`), then the
+// page's address and embed code (#581, `EmbedBlock`).
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
 
@@ -15,6 +16,7 @@ import type { ReservationsView } from '@/server/settings/reservations-view'
 
 import { EmbedBlock } from './reservations-embed'
 import { OnlineGuestsRows } from './reservations-online-guests'
+import { OnlinePrepaymentRows } from './reservations-online-prepayment'
 import { SettingRow, SettingValue } from './settings-row'
 import type { useSettingsRun } from './use-settings-run'
 
@@ -64,6 +66,8 @@ export function OnlineBookingCard({
           )}
         </SettingRow>
         <OnlineGuestsRows view={view} runner={runner} enabled={enabled} />
+        {/* A booking's prepayment (#582): shown only where the platform allows it. */}
+        <OnlinePrepaymentRows view={view} runner={runner} enabled={enabled} />
         {view.bookingAddress === null ? null : (
           <EmbedBlock address={view.bookingAddress} on={shown} />
         )}

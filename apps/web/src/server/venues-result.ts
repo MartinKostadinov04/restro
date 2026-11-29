@@ -126,6 +126,8 @@ export type RenameVenueResult =
  * - `name_mismatch`: the name typed to confirm is not the venue's name (checked here as well as
  *   in the dialog);
  * - `venue_archived`: the venue was deleted already (in another tab, say);
+ * - `prepayments_open`: a booking's prepayment is still held or not settled (#582): the venue
+ *   answers or cancels those bookings first;
  * - `failed`: something broke on the server (logged there).
  */
 export type DeleteVenueError =
@@ -133,6 +135,7 @@ export type DeleteVenueError =
   | 'invalid'
   | 'name_mismatch'
   | 'venue_archived'
+  | 'prepayments_open'
   | 'failed'
   | 'sign_in_again'
 

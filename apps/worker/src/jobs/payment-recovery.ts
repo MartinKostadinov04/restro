@@ -18,7 +18,11 @@
 //   releasing it again, and likewise one whose hold the last check could not read (RR-18);
 // - names a payment table held by a payment that no longer owns it (it has no deadline): logged
 //   for Restro's team, never freed by guess;
-// - probes a paused payment provider when its breaker says one is due (./payment-breaker.ts).
+// - probes a paused payment provider when its breaker says one is due (./payment-breaker.ts);
+// - takes a booking's prepayment on (#582, `./prepayments.ts`): it has no table, so none of the
+//   table's rules above is its; a held one is prepared once its booking is answered (the answer's
+//   own step was lost), and checked at its hold's deadline. It is never reported stuck: that alert
+//   is the table payment's (`payment.stuck`).
 // The queues hold one waiting job per payment, so a payment already queued is not queued twice.
 // One worker runs for the pilot: "a close is sent once" holds within one process (the close's
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
@@ -75,17 +79,40 @@ export interface RecoveryRow {
   readonly changedMs: number
   /** Its hold's capture deadline has passed. */
   readonly captureDue: boolean
-  /** Its latest release was refused (not `not_found`): it is read back, never released again. */
+  /**
+   * Its latest release was refused (not `not_found`): it is read back. A table's payment is never
+   * released again; a prepayment's hold that still stands is (#582).
+   */
   readonly releaseRefused: boolean
   /** The last check could not read its hold: released only once a read shows it (`cancel`). */
   readonly holdUnread: boolean
+  /**
+   * A prepayment's booking was answered, cancelled or taken out of the book (#582): its held
+   * prepayment has a step to take. Left out for a table's payment.
+   */
+  readonly prepaymentAnswered?: boolean
 }
 
 /** What a pass does about a payment. */
 export type RecoveryAction = 'prepare' | 'read_back_later' | 'free_later' | 'check' | 'stuck'
 
+/** What a pass does about a booking's prepayment (#582). Pure. */
+function prepaymentActions(row: RecoveryRow): readonly RecoveryAction[] {
+  const stale = row.idleMs >= PAYMENT_STALE_MS
+  if (row.state === 'awaiting_guest') return stale ? ['check'] : []
+  if (row.state === 'cancelling' && (row.releaseRefused || row.holdUnread)) {
+    return ['read_back_later']
+  }
+  if (row.state === 'held') {
+    if (row.captureDue) return ['check']
+    return row.prepaymentAnswered === true && stale ? ['prepare'] : []
+  }
+  return (row.state === 'priced' || row.state === 'cancelling') && stale ? ['prepare'] : []
+}
+
 /** What a pass does about one payment (pure: the clock tests drive it). */
 export function recoveryActions(row: RecoveryRow): readonly RecoveryAction[] {
+  if (row.kind === 'prepayment') return prepaymentActions(row)
   if (row.state === 'awaiting_guest') return row.idleMs >= PAYMENT_STALE_MS ? ['check'] : []
   if (row.state === 'cancelling' && row.releaseRefused) return ['read_back_later']
   if (row.state === 'cancelling' && row.holdUnread) {
@@ -187,6 +214,11 @@ export async function recoverPayments(
             from restro.log_entries l
             where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
               and l.kind = 'payment.hold_unread')`,
+            // A prepayment whose booking has its answer (#582): no longer waiting for the club.
+            prepaymentAnswered: sql<boolean>`${payments.kind} = 'prepayment' and exists (select 1
+            from restro.reservations r
+            where r.id = ${payments.reservationId}
+              and (r.status <> 'requested' or r.deleted_at is not null))`,
           })
           .from(payments)
           .where(
@@ -232,6 +264,7 @@ export async function recoverPayments(
             captureDue: row.captureDue === true,
             releaseRefused: row.releaseRefused === true,
             holdUnread: row.holdUnread === true,
+            prepaymentAnswered: row.prepaymentAnswered === true,
           })
           for (const action of actions) {
             if (action === 'check') {

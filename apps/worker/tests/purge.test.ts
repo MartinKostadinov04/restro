@@ -38,6 +38,7 @@ import {
   publishMenu,
   upsertPlaces,
 } from '@restro/core/apply'
+import { hasOpenPrepayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -63,6 +64,9 @@ import {
 } from './database'
 import { createFakeBarsy } from './fake-barsy'
 import { createWorld, DEMO_BID, type World } from './world'
+
+/** The deletion asks the real question about prepayments, as the action does (#582). */
+const archiveChecks = { openPrepayments: hasOpenPrepayment }
 
 allowSlowSetup()
 
@@ -256,7 +260,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       status: 'missing',
     })
 
-    await archiveVenue(world.pool, world.tenantId, world.venueId)
+    await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
     const result = await purgeVenue(scoped(), { tenantId: world.tenantId, venueId: world.venueId })
     expect(result).toMatchObject({ status: 'purged', publicId: world.venuePublicId })
     if (result.status !== 'purged') throw new Error('not purged')

@@ -63,6 +63,7 @@ import {
 import { PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { payingPausedAt } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
+import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
@@ -332,7 +333,13 @@ function paymentQuery(tx: ReadTx) {
     .leftJoin(sentOrders, eq(sentOrders.id, payments.sentOrderId))
 }
 
-function rowOf(row: PaymentSelect, full: boolean): NightPaymentRow {
+function rowOf(
+  selected: Omit<PaymentSelect, 'tableId'> & { tableId: string | null },
+  full: boolean,
+): NightPaymentRow {
+  // Every query here joins the payment's table (`paymentQuery`), so a reservation's prepayment
+  // (#582), which has none, is never one of the night's payments: it is the booking's own money.
+  const row = foundByTable(selected)
   const label = (name: string | null, number: string | null) => name ?? number
   return {
     id: row.id,
@@ -480,7 +487,8 @@ export async function readNightPayments(
         unconfirmed: sql<string>`count(*) filter (where ${payments.state} = 'unconfirmed')`,
       })
       .from(payments)
-      .where(inDay)
+      // A reservation's prepayment (#582) is the booking's money, not one of the night's payments.
+      .where(and(inDay, isTablePaymentKind()))
 
     const fixRows = await paymentQuery(tx)
       .where(toFix)
@@ -798,7 +806,7 @@ async function moneySections(
   const [open] = await tx
     .select({ n: sql<string>`count(*)` })
     .from(payments)
-    .where(and(eq(payments.venueId, venue.id), eq(payments.dispute, 'open')))
+    .where(and(eq(payments.venueId, venue.id), eq(payments.dispute, 'open'), isTablePaymentKind()))
   const [alarm] = await tx
     .select({ id: alerts.id })
     .from(alerts)
@@ -1222,7 +1230,7 @@ export async function readNightPaymentsReport(
     const [taken] = await tx
       .select({ n: sql<string>`count(*)` })
       .from(payments)
-      .where(and(inDay, eq(payments.state, 'captured')))
+      .where(and(inDay, eq(payments.state, 'captured'), isTablePaymentKind()))
     const rows = await paymentQuery(tx)
       .where(and(inDay, FIX_CONDITION))
       .orderBy(asc(payments.createdAt), asc(payments.id))

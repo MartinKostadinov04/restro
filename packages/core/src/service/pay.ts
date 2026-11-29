@@ -57,6 +57,7 @@ import { orderingPaused } from './pause-scope'
 import { movePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
+import { foundByTable, type TablePayment, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
   groupHasUnreadTable,
   linkedGroupOfTable,
@@ -234,7 +235,13 @@ function displayNameOf(line: StoredBillLine): string {
 // ---------------------------------------------------------------------------------------------
 // Reads under the transaction
 
-export type PaymentRow = typeof payments.$inferSelect
+/**
+ * A table's payment row (`on_bill`, `pay_first`): its table and sitting are set. The bill's route
+ * (this file, `pay-route.ts`, `pay-first.ts`, `group-payment.ts`) only ever holds one: a
+ * reservation's prepayment (#582) has its own commands (`reservations/prepayment.ts`), and the
+ * locks here refuse it as missing rather than read its empty table.
+ */
+export type PaymentRow = TablePayment<typeof payments.$inferSelect>
 
 /** The payment, locked; the table's order row first (lock order), so a change can touch the table. */
 async function lockPayment(
@@ -246,11 +253,19 @@ async function lockPayment(
       ? eq(payments.id, where.id)
       : and(eq(payments.handleHash, where.handleHash), eq(payments.tableId, where.tableId))
   // The table never changes on a payment, so it is read before the locks it decides.
-  const [found] = await stx.tx
-    .select({ id: payments.id, tableId: payments.tableId, sentOrderId: payments.sentOrderId })
+  const [row] = await stx.tx
+    .select({
+      id: payments.id,
+      kind: payments.kind,
+      tableId: payments.tableId,
+      sittingId: payments.sittingId,
+      sentOrderId: payments.sentOrderId,
+    })
     .from(payments)
     .where(and(condition, eq(payments.venueId, stx.venueId)))
-  if (found === undefined) return null
+  // A prepayment is no table's payment: none of the bill's commands moves it (#582).
+  const found = row === undefined ? null : tablePaymentOf(row)
+  if (found === null) return null
   // Every table the payment covers (#542: a linked group's), in table-id order.
   await lockPaymentTables(stx, found)
   // A pay-first payment's sent order, in its place in the lock order (#113): `release` ends it.
@@ -262,7 +277,7 @@ async function lockPayment(
     .where(eq(payments.id, found.id))
     .for('update')
   if (payment === undefined) return null
-  return { payment }
+  return { payment: tablePaymentOnly(payment) }
 }
 
 /** Locks a pay-first payment's sent order (`sent_order` rank: after the order, before the payment). */
@@ -480,10 +495,13 @@ export async function openPaymentsOn(
   stx: ServiceTx,
   tableIds: readonly string[],
 ): Promise<Map<string, number>> {
-  const own = await stx.tx
-    .select({ id: payments.id, tableId: payments.tableId })
-    .from(payments)
-    .where(and(inArray(payments.tableId, [...tableIds]), isNull(payments.settledAt)))
+  // Found through their table: a prepayment has none, so none is counted (#582).
+  const own = (
+    await stx.tx
+      .select({ id: payments.id, tableId: payments.tableId })
+      .from(payments)
+      .where(and(inArray(payments.tableId, [...tableIds]), isNull(payments.settledAt)))
+  ).map(foundByTable)
   const covering = await stx.tx
     .selectDistinct({ id: paymentLines.paymentId, tableId: paymentLines.tableId })
     .from(paymentLines)
@@ -603,6 +621,7 @@ async function startPayment(
     .from(payments)
     .where(eq(payments.actionId, command.actionId))
   if (repeat !== undefined) {
+    // A prepayment (#582) carries no action id; were one to, its null table refuses it here.
     if (repeat.tableId !== command.tableId) return refuse('unknown_payment')
     // A repeat names the same kind of start: a Pay's action id never answers a share's.
     if ((repeat.sharedMinor !== null) !== share) {

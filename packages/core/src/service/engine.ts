@@ -39,7 +39,7 @@ import { and, eq, isNull, ne, sql } from 'drizzle-orm'
 import { type QueueExecutor, queueExecutorOf } from '../apply/queue-executor'
 import { lockLiveVenue } from '../apply/venue-lock'
 import { recordEvents as recordGuestEvents } from '../events'
-import { type GuestEmailJob, GuestEmailJobSchema } from '../jobs'
+import { type GuestEmailJob, GuestEmailJobSchema, type PaymentJob, PaymentJobSchema } from '../jobs'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
@@ -130,9 +130,13 @@ export interface ServiceOptions {
   ) => Promise<void>
 }
 
-/** The jobs a handler owed beyond its answer's details (#578): the night's end's guest emails. */
+/**
+ * The jobs a handler owed beyond its answer's details: the night's end's guest emails (#578), and
+ * the payments whose next worker step a reservation's answer decided (#582, `payment-prepare`).
+ */
 export interface OwedJobs {
   readonly guestEmails: readonly GuestEmailJob[]
+  readonly paymentSteps: readonly PaymentJob[]
 }
 
 // The transaction as a job queue's `db` is core/apply's (`queue-executor.ts`): the Tables & QR
@@ -306,6 +310,7 @@ export async function executeCommand(
       }
       const touchedNights = new Set<string>()
       const guestEmails: GuestEmailJob[] = []
+      const paymentSteps: PaymentJob[] = []
       const kept: (() => Promise<void>)[] = []
       const logged: { readonly seq: number; readonly at: Date; readonly kind: string }[] = []
       const stx: ServiceTx = {
@@ -357,6 +362,12 @@ export async function executeCommand(
         oweGuestEmail: (email) => {
           guestEmails.push(
             GuestEmailJobSchema.parse({ tenantId: context.tenantId, venueId: venue.id, ...email }),
+          )
+        },
+        owePaymentStep: (paymentId) => {
+          if (paymentSteps.some((job) => job.paymentId === paymentId)) return
+          paymentSteps.push(
+            PaymentJobSchema.parse({ tenantId: context.tenantId, venueId: venue.id, paymentId }),
           )
         },
         keepOnRefusal: (write) => {
@@ -470,7 +481,7 @@ export async function executeCommand(
       }
       // The jobs the answer owes ride in this transaction (#592): committed with it or not at all.
       if (result.status === 'accepted' && options.queueJobs !== undefined) {
-        await options.queueJobs(result, queueExecutorOf(tx), { guestEmails })
+        await options.queueJobs(result, queueExecutorOf(tx), { guestEmails, paymentSteps })
       }
       return result
     })

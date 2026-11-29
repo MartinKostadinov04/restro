@@ -96,8 +96,10 @@ function view(plan: Plan, canChange = true): ReservationsView {
       bookingOffer: { spots: false, areas: false },
       closedDates: [],
       spots: [],
+      prepayment: { on: false, amountMinor: null, wording: {}, refundWording: {} },
     },
     bookingAddress: null,
+    prepayment: { allowed: false, payingOn: false, currency: 'EUR', minimumMinor: 50 },
     plan,
   }
 }

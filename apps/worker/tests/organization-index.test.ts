@@ -22,6 +22,7 @@ import {
   renameVenueSlug,
   unpublishVenue,
 } from '@restro/core/apply'
+import { hasOpenPrepayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -38,6 +39,9 @@ import {
 } from './database'
 import { createFakeBarsy } from './fake-barsy'
 import { createWorld, type World } from './world'
+
+/** The deletion asks the real question about prepayments, as the action does (#582). */
+const archiveChecks = { openPrepayments: hasOpenPrepayment }
 
 allowSlowSetup()
 
@@ -233,7 +237,7 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
   })
 
   it('a deleted venue leaves the list', async () => {
-    await archiveVenue(world.pool, world.tenantId, world.venueId)
+    await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
     await files()
     const file = await index()
     expect(file && 'venues' in file ? file.venues : null).toEqual({})

@@ -15,6 +15,7 @@ import {
   restoreVenue,
   setCatalogueRoot,
 } from '@restro/core/apply'
+import { hasOpenPrepayment } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into barsy's mapping test data: the category tree of catalogue 72 (the same
@@ -30,6 +31,9 @@ import {
 } from './database'
 import { createFakeBarsy, fixtureJson } from './fake-barsy'
 import { createWorld, DEMO_BID, type World } from './world'
+
+/** The deletion asks the real question about prepayments, as the action does (#582). */
+const archiveChecks = { openPrepayments: hasOpenPrepayment }
 
 type Json = Record<string, unknown>
 
@@ -84,7 +88,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
       ['a change check', JOB_NAMES.barsyIncremental],
       ['a places read', JOB_NAMES.placesRead],
     ])('%s ends skipped: no run, no call to the till, nothing written', async (_label, name) => {
-      await archiveVenue(world.pool, world.tenantId, world.venueId)
+      await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       const before = { nodes: await count('nodes'), links: await count('source_links') }
       world.logLines.length = 0
 
@@ -107,7 +111,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
     })
 
     it('after a restore the till venue is linked again (adjustments V1), so the same sync runs', async () => {
-      await archiveVenue(world.pool, world.tenantId, world.venueId)
+      await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       expect(await restoreVenue(world.pool, world.tenantId, world.venueId)).toMatchObject({
         relinked: true,
       })
@@ -141,7 +145,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
         world.venueId,
       ])
       // And the real deletion, which releases the link.
-      await archiveVenue(world.pool, world.tenantId, world.venueId)
+      await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       expect(await tick()).toEqual([])
     })
 
@@ -223,7 +227,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
       expect(frozen.placements.length).toBeGreaterThan(0)
 
       // Delete A: the till venue is free. Venue B takes it over and pulls the same menu.
-      const archived = await archiveVenue(world.pool, world.tenantId, world.venueId)
+      const archived = await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       expect(archived.releasedTill).toBe(true)
       const venueB = (
         await provisionVenue(world.pool, world.tenantId, {

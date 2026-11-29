@@ -59,6 +59,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
+import { isTablePaymentKind } from './payment-kind'
 import {
   afterRefundFailed,
   cardOf,
@@ -208,6 +209,8 @@ async function nightTotals(stx: ServiceTx) {
         eq(payments.venueId, stx.venueId),
         eq(payments.serviceDate, stx.serviceDate),
         eq(payments.state, 'captured'),
+        // The night's table payments: a prepayment taken (#582) is the booking's, not the night's.
+        isTablePaymentKind(),
       ),
     )
   const [refunded] = await stx.tx

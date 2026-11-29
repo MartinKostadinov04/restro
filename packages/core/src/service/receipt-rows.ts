@@ -6,6 +6,7 @@
 import { paymentLines, payments, type ReadTx, venueTables } from '@restro/db'
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 
+import { foundByTable } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { withoutTipMinor } from './staff-amount'
 
@@ -88,8 +89,10 @@ export async function receiptsNotBrought(
     .limit(MAX_RECEIPTS + 1)
   return {
     day,
+    // Joined on their table: a prepayment (#582) never has a receipt to bring.
     rows: rows
       .slice(0, MAX_RECEIPTS)
+      .map(foundByTable)
       .map((row) => ({ ...row, paymentNumber: paymentNumberOf(row.paymentId) })),
     hasMore: rows.length > MAX_RECEIPTS,
   }
@@ -153,7 +156,8 @@ export async function receiptsToBring(
               rows.map((row) => row.paymentId),
             ),
           )
-  return rows.flatMap(({ tipMinor, ...row }) => {
+  // Joined on their table: a prepayment (#582) never has a receipt to bring.
+  return rows.map(foundByTable).flatMap(({ tipMinor, ...row }) => {
     // A receipt is raised at the capture, which sets both.
     if (row.amountMinor === null || row.raisedAt === null) return []
     const raisedAt = row.raisedAt

@@ -43,6 +43,7 @@ import type { ServiceTx } from './definition'
 import { TABLE_VANISHED_CAUSE } from './floor-pause'
 import { lockLeases } from './leases'
 import { LIFT_REASONS, liftTablePauses } from './pauses'
+import { foundBySitting } from './payment-kind'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import type { Sitting } from './rows'
 import { changedSince, tokenEntry, type UndoToken } from './undo'
@@ -640,7 +641,8 @@ export async function openPaymentSittings(
     )
     .innerJoin(payments, eq(payments.id, paymentLines.paymentId))
     .where(and(inArray(sittings.id, ids), isNull(payments.settledAt)))
-  return new Set([...own, ...covered].map((row) => row.sittingId))
+  // Found through their sittings: a prepayment has none and holds no sitting open (#582).
+  return new Set([...own.map(foundBySitting), ...covered].map((row) => row.sittingId))
 }
 
 /**

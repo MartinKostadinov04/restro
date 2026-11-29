@@ -20,6 +20,7 @@ import {
   type DbPool,
   guests,
   logEntries,
+  payments,
   type ReadTx,
   reservationNights,
   reservationSettings,
@@ -38,6 +39,7 @@ import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
+import { prepaymentNotTaken } from './prepayment'
 import { nightWritable, type ReservationRefusal } from './rows'
 import {
   endedByNightEnd,
@@ -193,6 +195,19 @@ export interface ReservationDetail {
    * back" is offered, an admin's action. A hostess's own No-show is not this.
    */
   readonly endedByNightEnd: boolean
+  /** The booking's prepayment (#582, D136); null where it asked for none. */
+  readonly prepayment: ReservationPrepaymentRead | null
+}
+
+/** How a booking's prepayment stands, for the sheet's Prepayment line (#582). */
+export interface ReservationPrepaymentRead {
+  /** Asked (the card not held yet), held, taken, let go, or not taken (the capture failed). */
+  readonly state: 'asked' | 'held' | 'taken' | 'released' | 'not_taken'
+  /** What Confirm takes (or took), minor units of `currency`. */
+  readonly amountMinor: number
+  /** What the guest's card holds: the most the amount can be (a hold is never raised). */
+  readonly heldMinor: number
+  readonly currency: string
 }
 
 /** What the sheet's Pay rule section reads (#334; D135, D122 §5). */
@@ -208,6 +223,54 @@ export interface ReservationPayRuleRead {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * The sheet's prepayment, from the reservation's `prepay_` columns and its payment: the payment says
+ * what is held, and a capture the provider refused reads as not taken (`prepaymentNotTaken`).
+ */
+async function prepaymentOfRow(
+  tx: ReadTx,
+  venueId: string,
+  row: {
+    readonly prepayState: string
+    readonly prepayMinor: number | null
+    readonly prepayCurrency: string | null
+    readonly prepayPaymentId: string | null
+  },
+): Promise<ReservationPrepaymentRead | null> {
+  if (row.prepayState === 'none' || row.prepayMinor === null || row.prepayCurrency === null) {
+    return null
+  }
+  const [payment] =
+    row.prepayPaymentId === null
+      ? []
+      : await tx
+          .select({
+            state: payments.state,
+            reason: payments.reason,
+            amountMinor: payments.amountMinor,
+          })
+          .from(payments)
+          .where(
+            and(
+              eq(payments.id, row.prepayPaymentId),
+              eq(payments.venueId, venueId),
+              eq(payments.kind, 'prepayment'),
+            ),
+          )
+  const state =
+    payment !== undefined && prepaymentNotTaken(payment)
+      ? 'not_taken'
+      : row.prepayState === 'held' || row.prepayState === 'taken' || row.prepayState === 'released'
+        ? row.prepayState
+        : 'asked'
+  return {
+    state,
+    amountMinor: row.prepayMinor,
+    heldMinor: payment?.amountMinor ?? row.prepayMinor,
+    currency: row.prepayCurrency,
+  }
+}
 
 /**
  * The night asked for, or today. Unlike the Log's own `dayOf`, a night **ahead** is kept: a
@@ -580,6 +643,10 @@ export async function readReservationDetail(
         updatedAt: reservations.updatedAt,
         payRule: reservations.payRule,
         askedFor: areas.name,
+        prepayState: reservations.prepayState,
+        prepayMinor: reservations.prepayMinor,
+        prepayCurrency: reservations.prepayCurrency,
+        prepayPaymentId: reservations.prepayPaymentId,
       })
       .from(reservations)
       .leftJoin(guests, eq(guests.id, reservations.guestId))
@@ -667,6 +734,7 @@ export async function readReservationDetail(
       reservationId: row.id,
       settings: readPayFirstSettings(venue?.settings ?? {}),
     })
+    const prepayment = await prepaymentOfRow(tx, reader.venue.id, row)
 
     return {
       ok: true,
@@ -686,6 +754,7 @@ export async function readReservationDetail(
         ),
         mine: row.madeBy !== null && row.madeBy === me,
         payRule: { rule: storedPayRule(row.payRule), beaten },
+        prepayment,
         endedByNightEnd: endedByNightEnd(
           entries
             .filter((entry) => entry.kind === 'reservation.status')

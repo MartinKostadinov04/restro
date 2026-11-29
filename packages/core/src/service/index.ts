@@ -96,13 +96,17 @@ export {
 } from './bill'
 export {
   type BookingNightAnswer,
+  type BookingPrepaymentRead,
+  type BookingPrepaymentStanding,
   type BookingRequestInput,
+  type BookingRequestResult,
   bookingBackendValues,
   cancelGuestBooking,
   type GuestCancelInput,
   type GuestLinkBooking,
   readBookingFile,
   readBookingNight,
+  readBookingPrepayment,
   readBookingSpots,
   readGuestBooking,
   requestBooking,
@@ -386,6 +390,17 @@ export {
   readPayingOffer,
   readPaymentTableBoard,
 } from './payment-connection'
+export {
+  foundByTable,
+  isPrepayment,
+  isTablePaymentKind,
+  type Prepayment,
+  prepaymentOf,
+  type TablePayment,
+  type TablePaymentKind,
+  tablePaymentOf,
+  tablePaymentOnly,
+} from './payment-kind'
 export { PAYMENT_NUMBER_LENGTH, paymentNumberOf } from './payment-number'
 export type {
   DisputeToDo,
@@ -608,6 +623,17 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
+  hasOpenPrepayment,
+  PREPAYMENT_FORM_MS,
+  PREPAYMENT_OPEN_STATES,
+  type PrepaymentStep,
+  prepaymentAccountOf,
+  prepaymentCaptureDue,
+  prepaymentCaptureMinor,
+  prepaymentNextStep,
+  prepaymentNotTaken,
+} from './reservations/prepayment'
+export {
   isLate,
   LISTED_NIGHTS,
   MAX_NIGHT_ROWS,
@@ -617,6 +643,7 @@ export {
   type ReservationHistoryLine,
   type ReservationNightRead,
   type ReservationPayRuleRead,
+  type ReservationPrepaymentRead,
   type ReservationReadRefusal,
   type ReservationRow,
   readReservationAccess,

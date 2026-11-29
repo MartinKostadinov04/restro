@@ -645,6 +645,16 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       reservations.saveOnlineGuestsAction({ venueId: v.venues[0].id, guestMay: 'night' }),
   },
+  // A booking's prepayment (#582): B may not ask A's guests for money, or set how much.
+  {
+    action: 'saveOnlinePrepaymentAction',
+    call: (v) =>
+      reservations.saveOnlinePrepaymentAction({
+        venueId: v.venues[0].id,
+        prepayment: true,
+        prepaymentMinor: 2000,
+      }),
+  },
   {
     action: 'startPlanAction',
     call: (v) =>
@@ -1487,6 +1497,18 @@ export const ATTACKS: readonly Attack[] = [
         venueId: x.id,
         reservationId: x.reservation,
         rule: 'pay_first',
+      })
+    },
+  },
+  {
+    action: 'setPrepaymentAmountAction',
+    how: "what the victim's booking pays in advance",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.setPrepaymentAmountAction({
+        venueId: x.id,
+        reservationId: x.reservation,
+        amountMinor: 100,
       })
     },
   },
@@ -2703,6 +2725,15 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         rule: 'pay_first',
+      }),
+  },
+  {
+    action: 'setPrepaymentAmountAction',
+    call: (v, a) =>
+      nightBook.setPrepaymentAmountAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
+        amountMinor: 100,
       }),
   },
   {

@@ -36,6 +36,9 @@ import { venuePath } from '@restro/core'
 // carries a pay-first setting of its own, one line says so, because that setting wins over the
 // party's (D122 §5). A role without `reservations.pay_rule` reads the rule as text and one line
 // saying who may; on a shared device the cards are there and the PIN sheet names the person (D141).
+//
+// A booking that asked for a prepayment has its Prepayment line under it (#582,
+// `reservation-prepayment.tsx`): how it stands, and the amount Confirm takes while it is held.
 import { EllipsisIcon, PhoneIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -79,6 +82,7 @@ import { useWho } from '@/tonight/who'
 import type { PartyName, PayRuleChange } from './booking-actions'
 import { ConfirmDialog } from './confirm-dialog'
 import { ConfirmRequestDialog } from './confirm-request'
+import { type PrepaymentAmountChange, PrepaymentSection } from './reservation-prepayment'
 import {
   useByClubWord,
   useGuestsText,
@@ -220,6 +224,7 @@ function Body({
   sayWhoManages,
   busy,
   onPayRule,
+  onPrepaymentAmount,
   onSettled,
 }: {
   detail: RvDetailView
@@ -229,6 +234,8 @@ function Body({
   sayWhoManages: boolean
   busy: boolean
   onPayRule: (change: PayRuleChange) => void
+  /** The prepayment's amount (#582); absent where the screen offers no change of it. */
+  onPrepaymentAmount: ((change: PrepaymentAmountChange) => void) | undefined
   /** The pay rule's write settled: the sheet reads again. */
   onSettled: () => void
 }) {
@@ -294,6 +301,14 @@ function Body({
           onSettled={onSettled}
         />
       )}
+      {row.kind === 'block' ? null : (
+        <PrepaymentSection
+          detail={detail}
+          frame={frame}
+          busy={busy}
+          onAmount={onPrepaymentAmount}
+        />
+      )}
       {history.length === 0 ? null : (
         <section className="space-y-1">
           <h3 className="font-medium">{t('sh_history')}</h3>
@@ -335,6 +350,7 @@ export function ReservationSheet({
   onFree,
   onChangeTables,
   onPayRule,
+  onPrepaymentAmount,
   onClose,
 }: {
   frame: RvFrame
@@ -372,6 +388,8 @@ export function ReservationSheet({
   onChangeTables: ((detail: RvDetailView) => void) | null
   /** The pay rule this party carries (#334); the write's own permission decides, not the screen. */
   onPayRule: (change: PayRuleChange) => void
+  /** The amount a booking's prepayment takes at Confirm (#582); absent: the line is read-only. */
+  onPrepaymentAmount?: (change: PrepaymentAmountChange) => void
   onClose: () => void
 }) {
   const t = useTranslations('reservations')
@@ -489,6 +507,18 @@ export function ReservationSheet({
       sayWhoManages={writable && !mayManage && !ended && !isBlock && detail.mine !== true}
       busy={busy}
       onPayRule={onPayRule}
+      onPrepaymentAmount={
+        onPrepaymentAmount === undefined
+          ? undefined
+          : (change) =>
+              onPrepaymentAmount({
+                ...change,
+                settled: () => {
+                  change.settled()
+                  load()
+                },
+              })
+      }
       onSettled={load}
     />
   ) : failed ? (

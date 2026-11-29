@@ -149,6 +149,37 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
     return { id: hold, ref }
   }
 
+  /** A booking of the night whose prepayment was taken: a captured payment with no table. */
+  async function capturedPrepayment(): Promise<void> {
+    const booking = newId('rv')
+    await world.owner.query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          source, actor, job_id)
+       values ($1, $2, $3, $4::date, $4::date + time '20:00', 'booking', 'reserved', 4, 'Maria',
+               'restro', 'system', 'test-seed')`,
+      [booking, world.tenantId, world.venueId, NIGHT],
+    )
+    const id = newId('py')
+    await world.owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+          amount_minor, tip_minor, captured_minor, refunded_minor, currency, provider_kind,
+          provider_payment_ref, settled_at, source, actor, job_id)
+       values ($1, $2, $3, $4, $5::date, 'prepayment', 'captured', $6, 3000, 0, 3000, 0, 'EUR',
+               'sim-pay', $7, now(), 'guest', 'guest', 'test-seed')`,
+      [
+        id,
+        world.tenantId,
+        world.venueId,
+        booking,
+        NIGHT,
+        createHash('sha256').update(id).digest('hex'),
+        `simpay_${randomUUID().replaceAll('-', '')}`,
+      ],
+    )
+  }
+
   const refundedAlerts = async (paymentId: string) =>
     (
       await world.owner.query<{ details: Record<string, unknown> }>(
@@ -164,7 +195,8 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
     const first = await card(group.id, 'captured', 0)
     const second = await card(group.id, 'captured', 1)
     await card(group.id, 'held', 2)
-    // Not read: a payment not captured, and one of another night.
+    // Not read: a payment not captured, one of another night, and a booking's prepayment.
+    await capturedPrepayment()
     await payment({ table: 2, state: 'released' })
     await payment({ table: 3, day: '2026-11-19' })
 

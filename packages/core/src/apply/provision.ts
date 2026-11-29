@@ -41,6 +41,7 @@ export type ProvisionErrorCode =
   | 'slug_taken'
   /** A restore is refused: another venue serves the till venue this one had (adjustments V1). */
   | 'till_taken'
+  | 'prepayments_open'
 
 /** Thrown by the provisioning and venue-lifecycle writers for input or state they refuse. */
 export class ProvisionError extends Error {

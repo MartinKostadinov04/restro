@@ -12,7 +12,14 @@ import { venueIsServed, venueStateOf } from '../venue-state'
 import { apply } from './apply'
 import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { publishMenu } from './publish'
-import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
+import {
+  appDatabaseUrl,
+  cleanUp,
+  hasDatabase,
+  NO_OPEN_PREPAYMENTS,
+  openOwnerPool,
+  testSlug,
+} from './test-database'
 import { archiveVenue, unpublishVenue } from './venue-lifecycle'
 
 describe('venueStateOf (D86)', () => {
@@ -134,7 +141,7 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
 
   it('refuses a deleted venue and one the tenant does not have', async () => {
     const { venueId } = await publishedVenue('Gone')
-    await archiveVenue(app, tenant, venueId)
+    await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
     await expect(unpublishVenue(app, tenant, venueId)).rejects.toMatchObject({
       code: 'venue_archived',
     })

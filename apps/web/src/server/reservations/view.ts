@@ -19,6 +19,7 @@ import type {
   ReservationDetail,
   ReservationKind,
   ReservationNightRead,
+  ReservationPrepaymentRead,
   ReservationRefusal,
   ReservationRow,
   ReservationStatus,
@@ -238,6 +239,8 @@ export interface RvDetailView {
   readonly history: readonly RvHistoryView[]
   /** The night's end marked it and nobody moved it since (#332): "Put back" is an admin's. */
   readonly endedByNightEnd: boolean
+  /** The booking's prepayment (#582): how it stands and its amounts; null where it asked none. */
+  readonly prepayment: ReservationPrepaymentRead | null
 }
 
 /**
@@ -314,6 +317,7 @@ export function rvDetailView(detail: ReservationDetail, timezone: string): RvDet
     mine: detail.mine,
     payRule: { rule: detail.payRule.rule, beaten: detail.payRule.beaten },
     endedByNightEnd: detail.endedByNightEnd,
+    prepayment: detail.prepayment,
     history: detail.history.map((line) => ({
       seq: line.seq,
       time: clock(line.at) ?? '',

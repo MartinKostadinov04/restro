@@ -8,7 +8,13 @@
 //
 // Pure: no I/O.
 
-import { type GuestEmailKind, wallClock } from '@restro/core'
+import {
+  CURRENCIES,
+  type Currency,
+  formatMoney,
+  type GuestEmailKind,
+  wallClock,
+} from '@restro/core'
 
 import { type EmailWords, senderName } from '../email/sender'
 
@@ -39,6 +45,12 @@ export interface ReservationFacts {
    * booking carries it. Left out: a booking staff took, or a worker without `GUEST_LINK_KEY`.
    */
   readonly link?: string
+  /**
+   * The booking's prepayment (#582): the amount taken, or the amount his card no longer holds. Only
+   * the prepayment emails name it. Neither is a receipt (D175): the venue's own receipt, where one
+   * is due, is the venue's.
+   */
+  readonly prepayment?: { readonly amountMinor: number; readonly currency: string } | null
 }
 
 /** The words of each piece of news, per language: the subject, and the line that says it. */
@@ -93,13 +105,53 @@ const NEWS: Readonly<
         `${venue} has your reservation request. We will write again once we answer.`,
     },
   },
+  // #582 (D136, D175): the prepayment's news. Plain statements, never a receipt: no receipt word,
+  // no fiscal word, in either language.
+  prepayment_taken: {
+    bg: {
+      subject: 'Предплащането е взето',
+      headline: (venue) => `${venue} взе предплащането за резервацията Ви.`,
+    },
+    en: {
+      subject: 'Prepayment taken',
+      headline: (venue) => `${venue} has taken the prepayment for your reservation.`,
+    },
+  },
+  prepayment_released: {
+    bg: {
+      subject: 'Сумата вече не е задържана по картата Ви',
+      headline: (venue) =>
+        `${venue} освободи сумата, задържана по картата Ви за резервацията. Нищо не е взето.`,
+    },
+    en: {
+      subject: 'Your card is no longer held',
+      headline: (venue) =>
+        `${venue} has let go of the amount held on your card for your reservation. Nothing was taken.`,
+    },
+  },
+}
+
+/** The prepayment emails (#582): they name the amount. */
+const PREPAYMENT_NEWS: readonly GuestEmailKind[] = ['prepayment_taken', 'prepayment_released']
+
+/** The money module's locale for each language (rule 8: amounts only through `money`). */
+const MONEY_LOCALE = { bg: 'bg_BG', en: 'en_US' } as const
+
+/** The amount as the guest reads it, or null for a currency Restro does not know. */
+function amountWords(
+  prepayment: { readonly amountMinor: number; readonly currency: string },
+  language: GuestEmailLanguage,
+): string | null {
+  const currency = prepayment.currency as Currency
+  if (!CURRENCIES.includes(currency)) return null
+  return formatMoney(prepayment.amountMinor, currency, MONEY_LOCALE[language])
 }
 
 /** The labels of the reservation's lines. */
 const LABELS: Readonly<
   Record<
     GuestEmailLanguage,
-    { date: string; hour: string; party: string; spots: string; link: string }
+    { date: string; hour: string; party: string; spots: string; link: string; amount: string }
   >
 > = {
   bg: {
@@ -108,6 +160,7 @@ const LABELS: Readonly<
     party: 'Гости',
     spots: 'Места',
     link: 'Вижте резервацията си тук',
+    amount: 'Сума',
   },
   en: {
     date: 'Date',
@@ -115,6 +168,7 @@ const LABELS: Readonly<
     party: 'Guests',
     spots: 'Spots',
     link: 'See your reservation here',
+    amount: 'Amount',
   },
 }
 
@@ -190,6 +244,10 @@ export function guestEmailWords(
   const news = NEWS[kind][language]
   const labels = LABELS[language]
   const venue = senderName(facts.venueName)
+  const amount =
+    PREPAYMENT_NEWS.includes(kind) && facts.prepayment !== undefined && facts.prepayment !== null
+      ? amountWords(facts.prepayment, language)
+      : null
   const lines = [
     news.headline(venue),
     '',
@@ -201,6 +259,7 @@ export function guestEmailWords(
     facts.spotNames.length > 0
       ? [`${labels.spots}: ${facts.spotNames.join(', ')}`]
       : []),
+    ...(amount === null ? [] : [`${labels.amount}: ${amount}`]),
     ...(facts.link === undefined ? [] : ['', `${labels.link}: ${facts.link}`]),
   ]
   return { subject: news.subject, text: lines.join('\n') }

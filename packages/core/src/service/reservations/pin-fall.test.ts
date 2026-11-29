@@ -66,6 +66,16 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'reservation.undo_arrival': 'status',
   // #334: the pay rule a party carries is four digits of its own, D141's own line for money.
   'reservation.set_pay_rule': 'pay_rule',
+  // #582: the amount Confirm takes is money too; the switch is settings-class, and the worker's
+  // steps no person taps.
+  'reservation.prepayment_amount': 'pay_rule',
+  'reservation_online_prepayment.set': null,
+  'prepayment.hold_created': null,
+  'prepayment.check': null,
+  'prepayment.cancel': null,
+  'prepayment.hold_unknown': null,
+  'prepayment.settle': null,
+  'prepayment.captured': null,
   'reservation.hold_spots': 'spots',
   'reservation.release_spots': 'spots',
   // #331: changing a party's tables is the same tap as holding or freeing its spots.

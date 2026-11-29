@@ -26,7 +26,7 @@ import {
 import type { Venue } from '@restro/db'
 
 import { getPool } from '../db'
-import { enqueueJobIn } from '../jobs'
+import { enqueueJobIn, enqueuePaymentStepsIn } from '../jobs'
 import { logError } from '../log'
 import { requireTenant } from '../session'
 import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
@@ -196,6 +196,13 @@ export type RvCommand =
       readonly expectedVersion?: string
     }
   | {
+      /** The amount a booking's prepayment takes at Confirm (#582): at most what the card holds. */
+      readonly type: 'reservation.prepayment_amount'
+      readonly reservationId: string
+      readonly amountMinor: number
+      readonly providerMinimumMinor: number
+    }
+  | {
       readonly type: 'guest.save'
       readonly guestId?: string
       readonly name?: string
@@ -335,7 +342,14 @@ export async function performReservationWrite(
         jobId: newId('jb'),
         ...(signedInAt === undefined ? {} : { signedInAt }),
       },
-      { queueJobs: (accepted, queue) => queueGuestEmail(accepted, scope, queue) },
+      {
+        // The answer's guest email, and its prepayment's next step (#582: Confirm takes it, Decline,
+        // a cancel or a delete lets it go).
+        queueJobs: async (accepted, queue, owed) => {
+          await queueGuestEmail(accepted, scope, queue)
+          await enqueuePaymentStepsIn(queue, owed)
+        },
+      },
     )
     // The person the device remembers may not block: the screen asks for a PIN, so whoever may can
     // type theirs, instead of the tablet saying no to somebody who never asked (D141, #324). A PIN

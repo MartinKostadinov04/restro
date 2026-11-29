@@ -464,6 +464,7 @@ export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> 
     .where(
       and(
         eq(payments.venueId, stx.venueId),
+        // A reservation's prepayment still held (#582) is money in flight too, on purpose.
         or(isNull(payments.settledAt), eq(payments.state, 'unconfirmed')),
       ),
     )

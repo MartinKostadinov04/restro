@@ -95,6 +95,8 @@ export const LOG_KINDS = {
   // change, because it is a guard over the money and the club must still be able to read who set
   // it months later.
   'reservation.pay_rule': 'record',
+  // A booking's prepayment asked, held, taken, released or changed (#582; D136).
+  'reservation.prepayment': 'record',
   'night.closed': 'night',
   'night.swept': 'night',
   'plan.changed': 'record',

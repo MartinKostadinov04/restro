@@ -6,7 +6,7 @@ import type { NextConfig } from 'next'
 
 import { fontHeaders } from './src/font-headers'
 import { frameHeaders } from './src/frame-headers'
-import { guestHeaders } from './src/guest/headers'
+import { CARD_FORM_POLICY_KEY, guestContentSecurityPolicy, guestHeaders } from './src/guest/headers'
 
 // Next.js reads .env files from this folder only, but the repo keeps one `.env.local` at its root
 // (README, "Running it locally"). Load it too. Values already in the environment win, and so
@@ -24,6 +24,9 @@ const requestConfig = './src/i18n/request.ts'
 /** The paths that carry a guest link's token (#579): the page and its endpoint. */
 export const GUEST_LINK_PATHS = [/^\/book\/[^/?]+\/[^/?]+\/[^/?]/, /^\/api\/booking\/link\//]
 
+/** The card form's policy (src/guest/headers.ts), made once when the image is built. */
+const cardFormPolicy = guestContentSecurityPolicy()
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -33,7 +36,10 @@ const nextConfig: NextConfig = {
   // token in the path (#579), so those paths are never printed. (`next start` logs no requests.)
   logging: { incomingRequests: { ignore: GUEST_LINK_PATHS } },
   // Font files get a CORS header (#281): the card form's frame fetches the venue's font from here.
-  headers: async () => [...guestHeaders(), ...frameHeaders(), ...fontHeaders()],
+  // The booking page's one policy merges the card form's with its framing rule (#582): the proxy
+  // reads the card form's from here, as it cannot read the connectors' folders where it runs.
+  headers: async () => [...guestHeaders(), ...frameHeaders(cardFormPolicy), ...fontHeaders()],
+  env: { [CARD_FORM_POLICY_KEY]: cardFormPolicy },
   // Workspace packages export TypeScript source (see README, "Workspace packages"),
   // so Next has to compile them. @restro/barsy is deliberately absent: the web app
   // never imports it (CLAUDE.md, import boundaries).

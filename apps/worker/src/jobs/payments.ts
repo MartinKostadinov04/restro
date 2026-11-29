@@ -80,6 +80,7 @@ import {
   type ProviderPayment,
   posRef,
   prepareJob,
+  prepaymentsAllowed,
   providerRef,
   readingSchema,
   SERVICE_TIMINGS,
@@ -110,9 +111,12 @@ import {
   quantityKey,
   READ_BACK_EVERY_MS,
   type RoundLine,
+  type ServiceOptions,
   SHARE_CAPTURE_TRIES,
   sentOrderLinesOf,
+  type TablePayment,
   tableLabel,
+  tablePaymentOf,
 } from '@restro/core/service'
 import {
   type DbPool,
@@ -145,8 +149,10 @@ import { assertSimAllowed, serviceConnectorFor, serviceContext } from '../servic
 import type { Limiter } from '../sync/limiter'
 import { type Bounded, bounded } from './connection'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
+import { queueOwedJobs } from './guest-email'
 import { toOrderLine } from './order-send'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
+import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
 import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
 
 export type { PaymentProviders }
@@ -228,6 +234,8 @@ export interface PaymentJobDeps {
   readonly receiptSender?: Pick<EmailSender, 'sendReceipt'> | null
   /** The waits between a receipt send's tries (default 1 s, then 4 s); tests pass zeros. */
   readonly receiptRetryDelaysMs?: readonly number[]
+  /** The platform's prepayment gate (#582); read from the environment when not given. */
+  readonly prepaymentsAllowed?: boolean
 }
 
 export interface PaymentEnvironment {
@@ -251,9 +259,15 @@ export type PaymentRunOutcome =
 /** What one route step did: moved on (run the next), or wait (the job was queued again). */
 type StepDone = 'next' | 'wait'
 
-type PaymentRow = typeof payments.$inferSelect
+/** A payment as stored: a table's payment or a booking's prepayment (#582). */
+type StoredPayment = typeof payments.$inferSelect
+/** A table's payment, the only kind this route moves: its table and sitting are set. */
+type PaymentRow = TablePayment<StoredPayment>
 
-async function paymentOf(env: PaymentEnvironment, target: PaymentJob): Promise<PaymentRow | null> {
+async function storedPayment(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+): Promise<StoredPayment | null> {
   const [row] = await withTenant(env.pool, target.tenantId, (tx) =>
     tx
       .select()
@@ -261,6 +275,41 @@ async function paymentOf(env: PaymentEnvironment, target: PaymentJob): Promise<P
       .where(and(eq(payments.id, target.paymentId), eq(payments.venueId, target.venueId))),
   )
   return row ?? null
+}
+
+/**
+ * The table's payment, or null where there is none. A prepayment is never one (#582): the jobs
+ * hand it to `./prepayments.ts` before they read it here.
+ */
+async function paymentOf(env: PaymentEnvironment, target: PaymentJob): Promise<PaymentRow | null> {
+  const row = await storedPayment(env, target)
+  return row === null ? null : tablePaymentOf(row)
+}
+
+/** The prepayment route's kit (#582): this module's helpers, bound to the job's payment. */
+function prepaymentKit(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  deps: PaymentJobDeps,
+): PrepaymentKit {
+  return {
+    pool: env.pool,
+    log: env.log,
+    now: env.now,
+    target,
+    allowed: deps.prepaymentsAllowed ?? prepaymentsAllowed(process.env),
+    // The prepayment's commands owe the guest's email (taken, no longer held): queued with them.
+    apply: (command) => apply(env, target, command, queueOwedJobs(env.queue)),
+    recordStep: (step, key) => recordStep(env, target, step, key),
+    latestStep: (step) => latestStep(env, target, step),
+    providerKey: (step) => providerKey(env, target, step),
+    provider: (kind) => providerFor(env, target, deps, kind),
+    account: () => accountOf(env, target),
+    currency: (code) => currencyOf({ currency: code }),
+    queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
+    queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
+    retry: (message) => new PaymentStepRetry(message),
+  }
 }
 
 /** The venue's account with its provider, when it can take a payment now. */
@@ -292,18 +341,25 @@ async function apply(
   env: PaymentEnvironment,
   target: PaymentJob,
   command: Record<string, unknown> & { readonly type: string },
+  /** The jobs the command owes, queued in its transaction (a prepayment's guest email, #582). */
+  queueJobs?: ServiceOptions['queueJobs'],
 ): Promise<{
   readonly state: string | null
   readonly code: string | null
   readonly details: Readonly<Record<string, unknown>>
 }> {
-  const { result } = await applyService(env.pool, command, {
-    tenantId: target.tenantId,
-    venueId: target.venueId,
-    origin: 'worker',
-    actor: { kind: 'system' },
-    jobId: env.jobId,
-  })
+  const { result } = await applyService(
+    env.pool,
+    command,
+    {
+      tenantId: target.tenantId,
+      venueId: target.venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: env.jobId,
+    },
+    queueJobs === undefined ? {} : { queueJobs },
+  )
   if (result.status === 'refused') {
     env.log.warn(
       { paymentId: target.paymentId, command: command.type, code: result.code },
@@ -419,7 +475,7 @@ function landedAnswer(
   return isOver(reading.value) ? 'gone' : 'unknown'
 }
 
-function currencyOf(payment: PaymentRow): Currency {
+function currencyOf(payment: Pick<StoredPayment, 'currency'>): Currency {
   const currency = payment.currency as Currency
   if (!CURRENCIES.includes(currency)) {
     throw new PaymentStepRetry(`the payment's currency ${payment.currency} is not one Restro knows`)
@@ -3165,7 +3221,7 @@ const stepOf =
   }
 
 /** Where a payment stands, as the route reads it. */
-type RouteState = Pick<PaymentRow, 'state' | 'reason' | 'paymentTableId' | 'kind'> & {
+type RouteState = Pick<StoredPayment, 'state' | 'reason' | 'paymentTableId' | 'kind'> & {
   /** Set on a group payment (#543); the recovery's rows leave it out (their steps are the same). */
   readonly sharedMinor?: number | null
 }
@@ -3178,6 +3234,8 @@ export function hasNextStep(payment: RouteState): boolean {
 /** The step a payment takes next, or null where it waits for the guest, staff or nothing. */
 function routeStep(payment: RouteState): RouteStep | null {
   const { state, reason } = payment
+  // A prepayment never takes the bill's route: its own is `./prepayments.ts` (#582).
+  if (payment.kind === 'prepayment') return null
   if (state === 'requested') return stepOf(price)
   if (state === 'priced') return stepOf(hold)
   const shared = payment.sharedMinor !== undefined && payment.sharedMinor !== null
@@ -3267,10 +3325,13 @@ export async function preparePayment(
   target: PaymentJob,
   deps: PaymentJobDeps,
 ): Promise<PaymentRunOutcome> {
+  const stored = await storedPayment(env, target)
+  // A booking's prepayment has no table and no POS step: its own route (#582).
+  if (stored?.kind === 'prepayment') return preparePrepayment(prepaymentKit(env, target, deps))
   let last: string | null = null
   const started = env.now().getTime()
   // A covered share's holds let go before the cover are released whatever step comes next (#543).
-  const first = await paymentOf(env, target)
+  const first = stored === null ? null : tablePaymentOf(stored)
   if (
     first !== null &&
     first.sharedMinor !== null &&
@@ -3320,7 +3381,10 @@ export async function checkPayment(
   target: PaymentJob,
   deps: PaymentJobDeps,
 ): Promise<PaymentRunOutcome> {
-  const payment = await paymentOf(env, target)
+  const stored = await storedPayment(env, target)
+  // A booking's prepayment: its own check (#582).
+  if (stored?.kind === 'prepayment') return checkPrepayment(prepaymentKit(env, target, deps))
+  const payment = stored === null ? null : tablePaymentOf(stored)
   if (payment === null) return { kind: 'missing' }
   if (payment.state === 'cancelling') {
     await queuePrepare(env, target)
