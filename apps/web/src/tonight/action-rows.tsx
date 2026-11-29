@@ -227,17 +227,26 @@ export function ActionRowItem({
     const { storno } = row
     // What the storno at the till asks for (decision log 5.6). A number the POS gave none of is a dash.
     const dash = '–'
+    // A booking's prepayment has no table and no receipt of a bill (#584): its words name the booking.
+    const stornoText = (amountMinor: number) =>
+      storno.booking === null
+        ? t('st_d', {
+            amt: money(amountMinor, view.currency),
+            table: name,
+            date: dateText(storno.serviceDate),
+            rcpt: storno.receiptNumber ?? dash,
+            rcptTime: storno.receiptTime ?? dash,
+            fm: storno.fiscalMemoryNumber ?? dash,
+          })
+        : t('st_d_bk', {
+            amt: money(amountMinor, view.currency),
+            party: storno.booking,
+            date: dateText(storno.serviceDate),
+          })
     title = t('st_t', { source: view.source })
     body = (
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-        {t('st_d', {
-          amt: money(storno.amountMinor, view.currency),
-          table: name,
-          date: dateText(storno.serviceDate),
-          rcpt: storno.receiptNumber ?? dash,
-          rcptTime: storno.receiptTime ?? dash,
-          fm: storno.fiscalMemoryNumber ?? dash,
-        })}
+        {stornoText(storno.amountMinor)}
       </p>
     )
     // "Storno done": a manager's PIN on the shared tablet (its sheet says what is recorded), one
@@ -260,14 +269,7 @@ export function ActionRowItem({
                       title: t('st_ok'),
                       // The manager confirming is told the true amount, tip included, which the
                       // row itself leaves out for a reader who sees no tips (Martin 10-29).
-                      body: `${t('st_d', {
-                        amt: money(storno.chargeMinor, view.currency),
-                        table: name,
-                        date: dateText(storno.serviceDate),
-                        rcpt: storno.receiptNumber ?? dash,
-                        rcptTime: storno.receiptTime ?? dash,
-                        fm: storno.fiscalMemoryNumber ?? dash,
-                      })} ${t('st_b', { source: view.source })}`,
+                      body: `${stornoText(storno.chargeMinor)} ${t('st_b', { source: view.source })}`,
                       // The money the storno names is confirmed on the sheet, remembered or not.
                       confirm: true,
                     },

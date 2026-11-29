@@ -219,6 +219,7 @@ export function pinFallActionOf(type: string, payload: unknown): PinFallAction |
     // A booking's prepayment amount (#582) is money on a reservation: the pay rule's line and key.
     case 'reservation.set_pay_rule':
     case 'reservation.prepayment_amount':
+    case 'reservation.record_money':
       return 'pay_rule'
     case 'night.end':
       return 'end_night'

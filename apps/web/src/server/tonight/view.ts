@@ -83,6 +83,8 @@ export interface ActionRow {
     readonly refundId: string
     readonly paymentId: string
     readonly paymentNumber: string
+    /** The party whose booking's prepayment was refunded (#584); null for a table's payment. */
+    readonly booking: string | null
     /** The refund's amount, without the tip for a reader who sees none. */
     readonly amountMinor: number
     /** The refund's true amount: the manager's PIN sheet alone shows it. */
@@ -109,6 +111,8 @@ export interface ActionRow {
     readonly refundId: string
     readonly paymentId: string
     readonly amountMinor: number
+    /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
+    readonly booking: string | null
   }
   /** A waiter call's requests (#180), in the venue's list order. */
   readonly callKinds?: readonly CallWaiterKind[]
@@ -677,7 +681,8 @@ export function buildTonightView(input: {
     rows.push({
       id: `storno:${refund.refundId}`,
       kind: 'storno',
-      tableId: refund.tableId,
+      // A booking's prepayment has no table (#584): the row names the booking instead.
+      tableId: refund.tableId ?? '',
       table: refund.name ?? refund.number ?? '',
       numbered: refund.name === null && refund.number !== null,
       at: refund.seenAt.toISOString(),
@@ -685,6 +690,7 @@ export function buildTonightView(input: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
         paymentNumber: refund.paymentNumber,
+        booking: refund.booking?.partyLabel ?? null,
         amountMinor: refund.amountMinor,
         chargeMinor: refund.chargeMinor,
         serviceDate: refund.serviceDate,
@@ -698,7 +704,7 @@ export function buildTonightView(input: {
     rows.push({
       id: `refund_failed:${refund.refundId}`,
       kind: 'refund_failed',
-      tableId: refund.tableId,
+      tableId: refund.tableId ?? '',
       table: refund.name ?? refund.number ?? '',
       numbered: refund.name === null && refund.number !== null,
       at: refund.failedAt.toISOString(),
@@ -706,6 +712,7 @@ export function buildTonightView(input: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
         amountMinor: refund.amountMinor,
+        booking: refund.booking?.partyLabel ?? null,
       },
     })
   }

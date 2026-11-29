@@ -14,9 +14,11 @@
 // the reads leave out a refund whose newest such entry says `seen`, and the Undo writes `open`.
 //
 // Locks: the payment's route locks (`lockRoute`: the table's order, the refund alert, the payment),
-// then the refund rows of the payment.
+// then the refund rows of the payment. A booking's prepayment has no table and no route (#584):
+// `lockRefundRoute` locks its refund alerts, the payment, and nothing of a table; its reservation,
+// where a reading touches it, comes after (`recordPrepaymentRefund`).
 
-import { alerts, logEntries, paymentRefunds } from '@restro/db'
+import { alerts, logEntries, paymentRefunds, payments } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -25,6 +27,7 @@ import { addMinor, subtractMinor } from '../money'
 import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
+import { prepaymentOf, tablePaymentOf } from './payment-kind'
 import { accepted, refused, type ServiceResult } from './results'
 import { changedSince, tokenEntry, UndoTokenSchema } from './undo'
 
@@ -35,6 +38,69 @@ export const FOLLOW_UP_ALERT_PERMISSION = 'money.follow_up' as const
 
 /** A refund row as the commands and the reads see it. */
 export type RefundRow = typeof paymentRefunds.$inferSelect
+
+/** A payment whose refunds are followed: a table's, or a booking's prepayment (#584). */
+export type RefundPayment = typeof payments.$inferSelect
+
+/** A payment locked for its refunds: the route's locks (`Locked`) or a prepayment's (#584). */
+export interface RefundLocked {
+  readonly payment: RefundPayment
+  /** The open alert of each kind claimed, by kind. */
+  readonly alerts: Locked['alerts']
+}
+
+/**
+ * Where a refund's Log entry and alert point: a table's payment names its table and sitting, a
+ * booking's prepayment its reservation (#584), never a table it does not have.
+ */
+export function refundPlaceOf(
+  payment: Pick<RefundPayment, 'kind' | 'tableId' | 'sittingId' | 'reservationId'>,
+): { tableId?: string; sittingId?: string; reservationId?: string } {
+  const prepayment = prepaymentOf(payment)
+  if (prepayment !== null) return { reservationId: prepayment.reservationId }
+  const table = tablePaymentOf(payment)
+  return table === null ? {} : { tableId: table.tableId, sittingId: table.sittingId }
+}
+
+/**
+ * Locks a payment for its refunds (`payment.observe`, the storno and "Got it"): a table's payment
+ * takes its whole route (`lockRoute`); a booking's prepayment, which has no table, its refund alerts
+ * and then itself, in the same fixed order (#584).
+ */
+export async function lockRefundRoute(
+  stx: ServiceTx,
+  id: string,
+  alertKinds: readonly string[] = [],
+): Promise<RefundLocked | ServiceResult> {
+  const [row] = await stx.tx
+    .select({ kind: payments.kind })
+    .from(payments)
+    .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
+  if (row === undefined) return refused(null, 'payment_missing')
+  if (row.kind !== 'prepayment') return lockRoute(stx, id, { alertKinds })
+  const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
+  if (alertKinds.length > 0) {
+    stx.rows.claim(
+      'alert',
+      alertKinds.map((kind) => `${kind}:${id}`),
+    )
+    const rows = await stx.tx
+      .select({ id: alerts.id, kind: alerts.kind, doneAt: alerts.doneAt })
+      .from(alerts)
+      .where(and(inArray(alerts.kind, [...alertKinds]), eq(alerts.subjectId, id)))
+      .orderBy(alerts.kind)
+      .for('update')
+    for (const found of rows) {
+      if (!open.has(found.kind) || found.doneAt === null) open.set(found.kind, found)
+    }
+  }
+  stx.rows.claim('payment', [id])
+  const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
+  if (payment === undefined || payment.kind !== 'prepayment') {
+    return refused(null, 'payment_missing')
+  }
+  return { payment, alerts: open }
+}
 
 /** Closes the open alerts of a payment of these ids, as an answer would (no Done button). */
 export async function closeAlertRows(
@@ -130,7 +196,7 @@ function lessMinor(a: number, b: number): number {
  */
 export async function reconcileRefunds(
   stx: ServiceTx,
-  locked: Locked,
+  locked: RefundLocked,
   refunds: readonly ObservedRefund[],
   totalMinor: number,
   /**
@@ -262,7 +328,7 @@ export async function reconcileRefunds(
 }
 
 /** A refund Restro sent, read back in the provider's list and not failed: its row is confirmed. */
-async function confirmRefund(stx: ServiceTx, locked: Locked, row: RefundRow): Promise<void> {
+async function confirmRefund(stx: ServiceTx, locked: RefundLocked, row: RefundRow): Promise<void> {
   const { payment } = locked
   await stx.tx
     .update(paymentRefunds)
@@ -271,8 +337,7 @@ async function confirmRefund(stx: ServiceTx, locked: Locked, row: RefundRow): Pr
   await stx.log({
     kind: 'payment.refund_sent',
     paymentId: payment.id,
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    ...refundPlaceOf(payment),
     toState: 'confirmed',
     details: {
       refundId: row.id,
@@ -287,7 +352,11 @@ async function confirmRefund(stx: ServiceTx, locked: Locked, row: RefundRow): Pr
  * A refund the provider says did not go through: its row is marked and its alert closes. One card's
  * refund of a group payment's line is tried again instead (`afterRefundFailed`).
  */
-async function markRefundFailed(stx: ServiceTx, locked: Locked, row: RefundRow): Promise<void> {
+async function markRefundFailed(
+  stx: ServiceTx,
+  locked: RefundLocked,
+  row: RefundRow,
+): Promise<void> {
   const { payment } = locked
   await stx.tx
     .update(paymentRefunds)
@@ -296,8 +365,7 @@ async function markRefundFailed(stx: ServiceTx, locked: Locked, row: RefundRow):
   await stx.log({
     kind: 'payment.refund_seen',
     paymentId: payment.id,
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    ...refundPlaceOf(payment),
     toState: 'failed',
     details: {
       refundId: row.id,
@@ -330,7 +398,7 @@ export const REFUND_CARD_TRIES = 3
  */
 export async function afterRefundFailed(
   stx: ServiceTx,
-  locked: Locked,
+  locked: RefundLocked,
   row: RefundRow,
 ): Promise<void> {
   const { payment } = locked
@@ -371,8 +439,7 @@ export async function afterRefundFailed(
     await stx.log({
       kind: 'payment.refund_requested',
       paymentId: payment.id,
-      tableId: payment.tableId,
-      sittingId: payment.sittingId,
+      ...refundPlaceOf(payment),
       toState: 'requested',
       reason: 'retry',
       details: {
@@ -400,7 +467,7 @@ export async function afterRefundFailed(
  */
 async function addRefundRow(
   stx: ServiceTx,
-  locked: Locked,
+  locked: RefundLocked,
   refund: ObservedRefund,
   holdId: string | null,
   found: 'nightly' | undefined,
@@ -423,8 +490,7 @@ async function addRefundRow(
   await stx.log({
     kind: 'payment.refund_seen',
     paymentId: payment.id,
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    ...refundPlaceOf(payment),
     toState: 'seen',
     details: {
       refundId: id,
@@ -459,7 +525,7 @@ export interface OutsideRefund {
  */
 export async function insertRefundAlert(
   stx: ServiceTx,
-  payment: Locked['payment'],
+  payment: RefundPayment,
   refundId: string,
   outside?: OutsideRefund,
 ): Promise<void> {
@@ -476,6 +542,7 @@ export async function insertRefundAlert(
       paymentId: payment.id,
       refundId,
       tableId: payment.tableId,
+      ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
       paymentDate: payment.serviceDate,
       providerKind: payment.providerKind,
       ...(outside === undefined
@@ -507,7 +574,7 @@ async function markStorno(
     .from(paymentRefunds)
     .where(and(eq(paymentRefunds.id, command.refundId), eq(paymentRefunds.venueId, stx.venueId)))
   if (found === undefined) return refused(null, 'refund_missing')
-  const locked = await lockRoute(stx, found.paymentId, { alertKinds: [PAYMENT_REFUNDED_KIND] })
+  const locked = await lockRefundRoute(stx, found.paymentId, [PAYMENT_REFUNDED_KIND])
   if (refusedLock(locked)) return locked
   const [refund] = await stx.tx
     .select()
@@ -538,8 +605,7 @@ async function markStorno(
   await stx.log({
     kind: 'payment.storno',
     paymentId: payment.id,
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    ...refundPlaceOf(payment),
     toState: done ? 'done' : 'open',
     details: { refundId: refund.id },
   })
@@ -612,7 +678,7 @@ async function markFailedSeen(
     .from(paymentRefunds)
     .where(and(eq(paymentRefunds.id, command.refundId), eq(paymentRefunds.venueId, stx.venueId)))
   if (found === undefined) return refused(null, 'refund_missing')
-  const locked = await lockRoute(stx, found.paymentId)
+  const locked = await lockRefundRoute(stx, found.paymentId)
   if (refusedLock(locked)) return locked
   const [refund] = await stx.tx
     .select()
@@ -644,8 +710,7 @@ async function markFailedSeen(
   await stx.log({
     kind: 'payment.refund_failed_seen',
     paymentId: payment.id,
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    ...refundPlaceOf(payment),
     toState: seen ? 'seen' : 'open',
     details: { refundId: refund.id },
   })

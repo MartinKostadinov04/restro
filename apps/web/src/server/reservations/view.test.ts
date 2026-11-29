@@ -157,6 +157,7 @@ describe('one reservation’s sheet', () => {
     payRule: { rule: null, beaten: [] },
     endedByNightEnd: false,
     prepayment: null,
+    money: null,
     history: [
       {
         seq: 1,

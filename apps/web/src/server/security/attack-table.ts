@@ -1513,6 +1513,20 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'recordReservationMoneyAction',
+    how: "the money recorded on the victim's booking",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.recordReservationMoneyAction({
+        venueId: x.id,
+        reservationId: x.reservation,
+        amountMinor: 3000,
+        method: 'cash',
+        returned: 'kept',
+      })
+    },
+  },
+  {
     action: 'undoArrivalAction',
     call: (v) => {
       const x = v.venues[0]
@@ -2734,6 +2748,17 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         amountMinor: 100,
+      }),
+  },
+  {
+    action: 'recordReservationMoneyAction',
+    call: (v, a) =>
+      nightBook.recordReservationMoneyAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
+        amountMinor: 3000,
+        method: 'cash',
+        returned: 'kept',
       }),
   },
   {

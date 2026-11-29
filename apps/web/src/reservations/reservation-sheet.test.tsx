@@ -5,6 +5,7 @@
 // device remembers, which the read marks `mine` — never raises the notice.
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationDetailAction } from '@/server/reservations/actions'
@@ -82,6 +83,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
   history,
   endedByNightEnd: false,
   prepayment: null,
+  money: null,
 })
 
 /** Opens the sheet on the first version, then answers every later read with the second. */
@@ -327,5 +329,95 @@ describe('the sheet, on an online request (#578)', () => {
     expect(screen.queryByTestId('rv-sheet-confirm')).toBeNull()
     expect(screen.queryByTestId('rv-sheet-decline')).toBeNull()
     expect(screen.getByTestId('rv-answer-who').textContent).toContain('confirms or declines')
+  })
+})
+
+describe('the sheet, on a booking with money (#584)', () => {
+  const PAID = {
+    amountMinor: 3000,
+    currency: 'EUR',
+    method: 'cash',
+    returned: 'none',
+  } as const satisfies NonNullable<RvDetailView['money']>
+
+  type OnCancel = ComponentProps<typeof ReservationSheet>['onCancel']
+
+  async function openPaid(
+    money: NonNullable<RvDetailView['money']> | null,
+    over: {
+      payRule?: boolean
+      onCancel?: OnCancel
+    } = {},
+  ) {
+    const roleFrame = { ...frame, can: { ...frame.can, payRule: over.payRule ?? true } }
+    vi.mocked(reservationDetailAction).mockResolvedValue({
+      ok: true,
+      frame: roleFrame,
+      detail: { ...detail([]), money },
+    })
+    renderWithIntl(
+      <ReservationSheet
+        frame={roleFrame}
+        reservationId="rv_one"
+        writable
+        busy={false}
+        onEdit={vi.fn()}
+        onCopy={vi.fn()}
+        onNoShow={vi.fn()}
+        onPutBack={vi.fn()}
+        onCancel={over.onCancel ?? vi.fn()}
+        onConfirm={vi.fn()}
+        onDecline={vi.fn()}
+        onDelete={vi.fn()}
+        onArrive={null}
+        onGuests={null}
+        onFree={null}
+        onChangeTables={null}
+        onPayRule={vi.fn()}
+        onRecordMoney={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(screen.getByTestId('rv-edit')).toBeTruthy())
+  }
+
+  it('reads the amount, how it came and whether it was given back', async () => {
+    await openPaid({ ...PAID, returned: 'given_back' })
+    expect(screen.getByTestId('rv-money-line').textContent).toMatch(/30.*Cash.*Given back/)
+    expect(screen.getByTestId('rv-money-record').textContent).toBe('Record money…')
+  })
+
+  it('shows a role that may not change it the line only', async () => {
+    await openPaid({ ...PAID, returned: 'kept' }, { payRule: false })
+    expect(screen.getByTestId('rv-money-line').textContent).toContain('Kept by the club')
+    expect(screen.queryByTestId('rv-money-record')).toBeNull()
+    expect(screen.getByTestId('rv-money-cant')).toBeTruthy()
+  })
+
+  it('asks what happens to the money inside Cancel, and will not cancel without an answer', async () => {
+    const onCancel = vi.fn<OnCancel>()
+    await openPaid(PAID, { onCancel })
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('rv-cancel'))
+    const dialog = await screen.findByTestId('rv-cancel-dialog')
+    expect(dialog.textContent).toContain('What happens to the')
+    // Do is never disabled: pressed without an answer, the question says so and nothing is sent.
+    await user.click(screen.getByTestId('rv-cancel-dialog-do'))
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(await screen.findByText('Choose what happens to the money.')).toBeTruthy()
+    await user.click(screen.getByTestId('rv-money-answer-to_give_back'))
+    await user.click(screen.getByTestId('rv-cancel-dialog-do'))
+    expect(onCancel).toHaveBeenCalledWith('rv_one', 'Ivanova', expect.any(Function), 'to_give_back')
+  })
+
+  it('does not ask once the money is answered for', async () => {
+    const onCancel = vi.fn<OnCancel>()
+    await openPaid({ ...PAID, returned: 'kept' }, { onCancel })
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('rv-cancel'))
+    await screen.findByTestId('rv-cancel-dialog')
+    expect(screen.queryByTestId('rv-money-question')).toBeNull()
+    await user.click(screen.getByTestId('rv-cancel-dialog-do'))
+    expect(onCancel).toHaveBeenCalledWith('rv_one', 'Ivanova', expect.any(Function), undefined)
   })
 })

@@ -18,6 +18,12 @@
 // refunded total kept on the card; the payment's total is the sum over its cards. A hold has no
 // dispute columns yet, so a reading that shows a dispute on one card is refused as before and the
 // worker's warning stays.
+//
+// A booking's prepayment (#584) has no table: its refunds are kept the same way, by id, with the
+// storno to-do and the alert, and its reservation's money record reads given back once they reach
+// what was taken (`recordPrepaymentRefund`). Nothing is emailed: the venue refunded, and the provider
+// tells the guest. A reading that shows a dispute on one is refused, as a card's is: disputes on a
+// prepayment are their own ticket.
 
 import { alerts, PAYMENT_DISPUTE_STATES, paymentHolds, payments } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
@@ -27,16 +33,20 @@ import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
 import { PAYMENT_DISPUTED_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { type Locked, lockRoute, refusedLock } from './pay-route'
+import { type Locked, refusedLock } from './pay-route'
+import { prepaymentOf, tablePaymentOnly } from './payment-kind'
 import {
   closeAlertRows,
   FOLLOW_UP_ALERT_PERMISSION,
+  lockRefundRoute,
   openAlertsOf,
   REFUND_LIST_CAP,
+  type RefundLocked,
   reconcileRefunds,
   refundTotalMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
+import { recordPrepaymentRefund } from './reservations/money'
 import { accepted, refused } from './results'
 
 // The service path imports nothing under connectors/ (no-outbound.test.ts), so the reading's shape
@@ -99,10 +109,17 @@ export function paymentObserve() {
     permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
-      const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_REFUNDED_KIND, PAYMENT_DISPUTED_KIND],
-      })
-      if (refusedLock(locked)) return locked
+      const route = await lockRefundRoute(stx, command.paymentId, [
+        PAYMENT_REFUNDED_KIND,
+        PAYMENT_DISPUTED_KIND,
+      ])
+      if (refusedLock(route)) return route
+      if (prepaymentOf(route.payment) !== null) return observePrepayment(stx, route, command)
+      const locked: Locked = {
+        ...route,
+        leases: new Map(),
+        payment: tablePaymentOnly(route.payment),
+      }
       const { payment } = locked
       if (payment.sharedMinor !== null) return observeCard(stx, locked, command)
       if (
@@ -272,6 +289,84 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
       refundsConfirmed: refunds.confirmed,
       refundsStray: refunds.stray,
       storedMinor: hold.refundedMinor,
+    },
+  })
+}
+
+/**
+ * The provider's reading of a booking's prepayment (#584): its refunds kept by id like any payment's
+ * (the storno to-do and the alert with them), its refunded total, and its reservation's money record
+ * (`recordPrepaymentRefund`). A dispute on one is refused: a prepayment's dispute is its own ticket.
+ */
+async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: ObserveCommand) {
+  const { payment } = locked
+  const prepayment = prepaymentOf(payment)
+  if (prepayment === null) return refused(null, 'payment_missing')
+  if (
+    payment.providerKind !== command.providerKind ||
+    payment.providerPaymentRef !== command.providerPaymentRef
+  ) {
+    return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+  }
+  if (command.dispute !== null) {
+    return refused(null, 'payment_mismatch', { reason: 'prepayment_dispute' })
+  }
+  if (payment.capturedMinor === null) return refused(null, 'payment_not_captured')
+  const refundedMinor =
+    command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
+  if (payment.capturedMinor !== command.capturedMinor || refundedMinor > payment.capturedMinor) {
+    return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+  }
+  const refunds =
+    command.refunds === null
+      ? NO_REFUNDS
+      : await reconcileRefunds(
+          stx,
+          locked,
+          command.refunds,
+          refundedMinor,
+          undefined,
+          command.check,
+        )
+  if (
+    payment.refundedMinor === refundedMinor &&
+    refunds.added + refunds.failed + refunds.named + refunds.confirmed + refunds.stray === 0
+  ) {
+    return accepted(null, {
+      details: {
+        changed: false,
+        refundsUnmatched: refunds.unmatched,
+        storedMinor: payment.refundedMinor,
+      },
+    })
+  }
+  if (refunds.stray > 0) await tripStrayRefund(stx, payment, refunds.strayRows)
+  await stx.tx
+    .update(payments)
+    .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(payments.id, payment.id))
+  await recordPrepaymentRefund(
+    stx,
+    {
+      id: payment.id,
+      reservationId: prepayment.reservationId,
+      capturedMinor: payment.capturedMinor,
+      currency: payment.currency,
+    },
+    refundedMinor,
+    payment.refundedMinor,
+  )
+  return accepted(null, {
+    details: {
+      changed: true,
+      refundedMinor,
+      dispute: null,
+      refundsAdded: refunds.added,
+      refundsFailed: refunds.failed,
+      refundsUnmatched: refunds.unmatched,
+      refundsConfirmed: refunds.confirmed,
+      refundsStray: refunds.stray,
+      storedMinor: payment.refundedMinor,
     },
   })
 }

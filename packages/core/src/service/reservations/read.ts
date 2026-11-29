@@ -37,6 +37,7 @@ import { readPayFirstSettings } from '../../pay-first-settings'
 import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
+import { moneyOfRow, type ReservationMoneyRead } from './money'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
 import { prepaymentNotTaken } from './prepayment'
@@ -197,6 +198,8 @@ export interface ReservationDetail {
   readonly endedByNightEnd: boolean
   /** The booking's prepayment (#582, D136); null where it asked for none. */
   readonly prepayment: ReservationPrepaymentRead | null
+  /** The money on it (#584): the sheet's Money line; null where there is none. */
+  readonly money: ReservationMoneyRead | null
 }
 
 /** How a booking's prepayment stands, for the sheet's Prepayment line (#582). */
@@ -590,6 +593,7 @@ const HISTORY_KINDS = [
   'reservation.spots',
   'reservation.restored',
   'reservation.pay_rule',
+  'reservation.money',
 ] as const
 
 /**
@@ -647,6 +651,8 @@ export async function readReservationDetail(
         prepayMinor: reservations.prepayMinor,
         prepayCurrency: reservations.prepayCurrency,
         prepayPaymentId: reservations.prepayPaymentId,
+        prepayMethod: reservations.prepayMethod,
+        prepayReturn: reservations.prepayReturn,
       })
       .from(reservations)
       .leftJoin(guests, eq(guests.id, reservations.guestId))
@@ -755,6 +761,7 @@ export async function readReservationDetail(
         mine: row.madeBy !== null && row.madeBy === me,
         payRule: { rule: storedPayRule(row.payRule), beaten },
         prepayment,
+        money: moneyOfRow(row),
         endedByNightEnd: endedByNightEnd(
           entries
             .filter((entry) => entry.kind === 'reservation.status')

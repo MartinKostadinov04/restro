@@ -96,6 +96,7 @@ const storno: ActionRow = {
     refundId: 'rf_0123456789ABCDEFGHIJKL',
     paymentId: 'py_1',
     paymentNumber: 'AB3CD',
+    booking: null,
     amountMinor: 400,
     chargeMinor: 500,
     serviceDate: '2026-10-28',
@@ -126,7 +127,7 @@ const failed: ActionRow = {
   table: '7',
   numbered: true,
   at: '2026-10-29T21:25:00.000Z',
-  refundFailed: { refundId: 'rf_2', paymentId: 'py_1', amountMinor: 700 },
+  refundFailed: { refundId: 'rf_2', paymentId: 'py_1', amountMinor: 700, booking: null },
 }
 
 function draw(row: ActionRow, view: ActionRowView) {

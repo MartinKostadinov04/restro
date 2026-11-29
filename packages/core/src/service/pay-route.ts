@@ -360,9 +360,10 @@ export function at(
   return accepted(null, { details: { paymentId: payment.id, state, changed, ...more } })
 }
 
-/** True when `lockRoute` refused instead of locking. */
-export const refusedLock = (locked: Locked | ServiceResult): locked is ServiceResult =>
-  'status' in locked
+/** True when `lockRoute` (or `lockRefundRoute`) refused instead of locking. */
+export const refusedLock = <T extends { readonly payment: unknown }>(
+  locked: T | ServiceResult,
+): locked is ServiceResult => 'status' in locked
 
 // ---------------------------------------------------------------------------------------------
 // The queue

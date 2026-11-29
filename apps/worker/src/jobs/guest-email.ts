@@ -5,8 +5,10 @@
 // When the job runs it reads the reservation and the guest record again and sends only while the
 // news is still true: the reservation is still in that state, not taken out of the book, and the
 // Log entry that recorded the news is still its latest of that kind. A deletion, a later change or
-// a guest erased meanwhile (a retry can run minutes later) sends nothing. The email address is
-// read here and dropped after the one send.
+// a guest erased meanwhile (a retry can run minutes later) sends nothing. One kind outlives a
+// deletion (#584): "the card is no longer held" (`prepayment_released`) is still true of a booking
+// taken out of the book, since deleting it is what let the hold go, and the guest is owed it. The
+// email address is read here and dropped after the one send.
 //
 // A send the service refuses for good (a bad address, a spent quota) is logged and ends the job;
 // one it could not take now (busy, unreachable) throws, and pg-boss tries the job again with its
@@ -106,7 +108,9 @@ export function guestEmailDecision(
     }
   | { readonly send: false; readonly reason: GuestEmailSkip } {
   if (news === null) return { send: false, reason: 'reservation_missing' }
-  if (news.deleted || !STILL_TRUE[job.kind](news) || news.latestEntry !== job.entry) {
+  // A deleted booking still tells the guest his card is no longer held (#584): the delete let it go.
+  const goneForIt = news.deleted && job.kind !== 'prepayment_released'
+  if (goneForIt || !STILL_TRUE[job.kind](news) || news.latestEntry !== job.entry) {
     return { send: false, reason: 'news_changed' }
   }
   if (news.email === null || news.email.trim() === '') {

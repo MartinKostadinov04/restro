@@ -150,7 +150,7 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
   }
 
   /** A booking of the night whose prepayment was taken: a captured payment with no table. */
-  async function capturedPrepayment(): Promise<void> {
+  async function capturedPrepayment(): Promise<{ id: string; ref: string }> {
     const booking = newId('rv')
     await world.owner.query(
       `insert into restro.reservations
@@ -161,6 +161,7 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
       [booking, world.tenantId, world.venueId, NIGHT],
     )
     const id = newId('py')
+    const ref = `simpay_${randomUUID().replaceAll('-', '')}`
     await world.owner.query(
       `insert into restro.payments
          (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
@@ -175,9 +176,10 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
         booking,
         NIGHT,
         createHash('sha256').update(id).digest('hex'),
-        `simpay_${randomUUID().replaceAll('-', '')}`,
+        ref,
       ],
     )
+    return { id, ref }
   }
 
   const refundedAlerts = async (paymentId: string) =>
@@ -189,14 +191,15 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
       )
     ).rows
 
-  it('reads each captured payment of the night, and each captured card of a group payment', async () => {
+  it('reads each captured payment of the night, each captured card of a group payment, and a prepayment', async () => {
     const single = await payment({ table: 0 })
     const group = await payment({ table: 1, shared: 2000 })
     const first = await card(group.id, 'captured', 0)
     const second = await card(group.id, 'captured', 1)
     await card(group.id, 'held', 2)
-    // Not read: a payment not captured, one of another night, and a booking's prepayment.
-    await capturedPrepayment()
+    // A booking's prepayment taken is read on its booking's night (#584).
+    const prepayment = await capturedPrepayment()
+    // Not read: a payment not captured, and one of another night.
     await payment({ table: 2, state: 'released' })
     await payment({ table: 3, day: '2026-11-19' })
 
@@ -210,6 +213,7 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
         [single.id, null, single.ref],
         [group.id, first.id, first.ref],
         [group.id, second.id, second.ref],
+        [prepayment.id, null, prepayment.ref],
       ].sort(),
     )
     for (const read of reads) {

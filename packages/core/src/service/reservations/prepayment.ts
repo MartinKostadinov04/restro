@@ -705,7 +705,12 @@ async function recordCaptured(
   // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
-    .set({ prepayMinor: captured, prepayMethod: 'online', ...stx.provenance, updatedAt: sql`now()` })
+    .set({
+      prepayMinor: captured,
+      prepayMethod: 'online',
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
     .where(eq(reservations.id, reservation.id))
   await logPrepayment(stx, reservation, payment.id, 'taken', {
     amountMinor: captured,

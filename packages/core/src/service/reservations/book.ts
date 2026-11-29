@@ -26,6 +26,7 @@ import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { venuePhoneKey } from './guests'
+import { answerMoney, type MoneyAnswer, moneyQuestion } from './money'
 import {
   heldStretch,
   isSpotConflict,
@@ -812,8 +813,17 @@ export async function openReservation(
  */
 export async function cancelReservation(
   stx: ServiceTx,
-  command: { readonly reservationId: string; readonly reason?: string | null },
-  options: { readonly block?: boolean; readonly night?: (line: Reservation) => string } = {},
+  command: {
+    readonly reservationId: string
+    readonly reason?: string | null
+    readonly money?: MoneyAnswer
+  },
+  options: {
+    readonly block?: boolean
+    readonly night?: (line: Reservation) => string
+    /** The guest's own cancel (#584): his money stays as it stands, for staff to answer later. */
+    readonly moneyStays?: boolean
+  } = {},
 ): Promise<ServiceResult> {
   const open = await openReservation(
     stx,
@@ -825,6 +835,10 @@ export async function cancelReservation(
   if (reservation.kind === 'block' && options.block !== true) return refuse('kind_not_allowed')
   const move = moveStatus(reservation.status as ReservationStatus, 'cancelled')
   if (!move.ok) return refuse(move.code)
+  // Money on it is asked about, in this same command (#584, story 22).
+  const money = options.moneyStays === true ? undefined : command.money
+  const unanswered = options.moneyStays === true ? null : moneyQuestion(reservation, money)
+  if (unanswered !== null) return unanswered
   const freed = await releaseHeldSpots(stx, reservation.id)
   await stx.tx
     .update(reservations)
@@ -838,6 +852,7 @@ export async function cancelReservation(
     })
     .where(eq(reservations.id, reservation.id))
   stx.touchNight(reservation.serviceDate)
+  const answered = await answerMoney(stx, reservation, money, 'cancel')
   await stx.log({
     kind: 'reservation.status',
     reservationId: reservation.id,
@@ -845,7 +860,7 @@ export async function cancelReservation(
     fromState: reservation.status,
     toState: 'cancelled',
     reason: command.reason ?? undefined,
-    details: { freed: freed.join(',') },
+    details: { freed: freed.join(','), ...(answered === null ? {} : { money: answered }) },
   })
   // A guest with an address is told (#576, D136); the caller queues the email from the answer.
   const email = await guestEmailOwed(stx, reservation, 'reservation_cancelled')
@@ -868,7 +883,11 @@ export async function cancelReservation(
  */
 export async function deleteReservation(
   stx: ServiceTx,
-  command: { readonly reservationId: string; readonly reason?: string | null },
+  command: {
+    readonly reservationId: string
+    readonly reason?: string | null
+    readonly money?: MoneyAnswer
+  },
 ): Promise<ServiceResult> {
   const open = await openReservation(stx, command.reservationId)
   if (!open.ok) return refuse(open.code)
@@ -878,6 +897,8 @@ export async function deleteReservation(
     const me = await staffMemberOf(stx)
     if (me === null || reservation.madeBy !== me) return refuse('permission_denied')
   }
+  const unanswered = moneyQuestion(reservation, command.money)
+  if (unanswered !== null) return unanswered
   const freed = await releaseHeldSpots(stx, reservation.id)
   await stx.tx
     .update(reservations)
@@ -890,6 +911,7 @@ export async function deleteReservation(
     })
     .where(eq(reservations.id, reservation.id))
   stx.touchNight(reservation.serviceDate)
+  const answered = await answerMoney(stx, reservation, command.money, 'delete')
   await stx.log({
     kind: 'reservation.changed',
     reservationId: reservation.id,
@@ -897,7 +919,7 @@ export async function deleteReservation(
     fromState: reservation.status,
     toState: 'deleted',
     reason: command.reason ?? undefined,
-    details: { freed: freed.join(',') },
+    details: { freed: freed.join(','), ...(answered === null ? {} : { money: answered }) },
   })
   // As a cancel (D136, #582): a hold not yet to be taken is let go. Restore does not hold again.
   owePrepaymentStep(stx, reservation)

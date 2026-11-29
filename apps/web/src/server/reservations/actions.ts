@@ -314,6 +314,12 @@ const Save = z.strictObject({
 
 const Booked = z.strictObject({ venueId, reservationId: idSchema('rv'), pin })
 
+/** What happens to the money on a booking at a cancel or a delete (#584); absent: none on it. */
+const MoneyAnswer = z.enum(['kept', 'to_give_back', 'given_back'])
+
+/** A cancel or a delete, with its answer to the money question where the booking has money. */
+const BookedWithMoney = Booked.extend({ money: MoneyAnswer.optional() })
+
 const Copy = z.strictObject({
   venueId,
   reservationId: idSchema('rv'),
@@ -390,12 +396,12 @@ export async function saveBookingAction(input: unknown): Promise<RvWriteResult> 
 
 /** Calls a booking off: the guest's doing, so it stays on the night as Cancelled (D135). */
 export async function cancelBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
+  const parsed = BookedWithMoney.safeParse(input)
   if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
+  const { venueId: id, reservationId, pin: typed, money } = parsed.data
   return performReservationWrite(
     { venueId: id, ...withPin(typed) },
-    { type: 'reservation.cancel', reservationId },
+    { type: 'reservation.cancel', reservationId, ...(money === undefined ? {} : { money }) },
   )
 }
 
@@ -433,12 +439,12 @@ export async function declineRequestAction(input: unknown): Promise<RvWriteResul
 
 /** Takes a booking out of the book: one that should never have existed. The Log keeps who. */
 export async function deleteBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
+  const parsed = BookedWithMoney.safeParse(input)
   if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
+  const { venueId: id, reservationId, pin: typed, money } = parsed.data
   return performReservationWrite(
     { venueId: id, ...withPin(typed) },
-    { type: 'reservation.delete', reservationId },
+    { type: 'reservation.delete', reservationId, ...(money === undefined ? {} : { money }) },
   )
 }
 
@@ -874,6 +880,42 @@ export async function setPrepaymentAmountAction(input: unknown): Promise<RvWrite
       reservationId,
       amountMinor,
       providerMinimumMinor: terms.minimumMinor,
+    },
+  )
+}
+
+const RecordMoney = z
+  .strictObject({
+    venueId,
+    reservationId: idSchema('rv'),
+    /** The amount, minor units of the venue's currency (rule 8). */
+    amountMinor: z.number().int().min(1).max(1_000_000).optional(),
+    method: z.enum(['cash', 'card', 'bank_transfer']).optional(),
+    returned: z.enum(['none', 'kept', 'to_give_back', 'given_back']).optional(),
+    pin,
+  })
+  .refine(
+    (value) =>
+      (value.amountMinor === undefined) === (value.method === undefined) &&
+      (value.amountMinor !== undefined || value.returned !== undefined),
+  )
+
+/**
+ * "Record money…" on a reservation's sheet (#584): the money on it by hand (an amount and how it
+ * came), or what became of it. Money that came online keeps its amount and how it came.
+ */
+export async function recordReservationMoneyAction(input: unknown): Promise<RvWriteResult> {
+  const parsed = RecordMoney.safeParse(input)
+  if (!parsed.success) return invalidWrite()
+  const { venueId: id, reservationId, amountMinor, method, returned, pin: typed } = parsed.data
+  return performReservationWrite(
+    { venueId: id, ...withPin(typed) },
+    {
+      type: 'reservation.record_money',
+      reservationId,
+      ...(amountMinor === undefined ? {} : { amountMinor }),
+      ...(method === undefined ? {} : { method }),
+      ...(returned === undefined ? {} : { returned }),
     },
   )
 }

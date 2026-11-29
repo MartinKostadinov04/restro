@@ -18,6 +18,7 @@ import type {
   ReservationAccess,
   ReservationDetail,
   ReservationKind,
+  ReservationMoneyRead,
   ReservationNightRead,
   ReservationPrepaymentRead,
   ReservationRefusal,
@@ -241,6 +242,8 @@ export interface RvDetailView {
   readonly endedByNightEnd: boolean
   /** The booking's prepayment (#582): how it stands and its amounts; null where it asked none. */
   readonly prepayment: ReservationPrepaymentRead | null
+  /** The money on it (#584), the sheet's Money line; null where there is none. */
+  readonly money: ReservationMoneyRead | null
 }
 
 /**
@@ -318,6 +321,7 @@ export function rvDetailView(detail: ReservationDetail, timezone: string): RvDet
     payRule: { rule: detail.payRule.rule, beaten: detail.payRule.beaten },
     endedByNightEnd: detail.endedByNightEnd,
     prepayment: detail.prepayment,
+    money: detail.money,
     history: detail.history.map((line) => ({
       seq: line.seq,
       time: clock(line.at) ?? '',

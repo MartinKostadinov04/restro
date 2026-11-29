@@ -401,6 +401,20 @@ describe('the refund and dispute alerts (#222)', () => {
     expect(alertMessage(refunded, context('en'), 'new').title).toContain('the payment provider')
   })
 
+  it('words a booking’s prepayment refund without a table (#584)', () => {
+    const prepayment = {
+      kind: 'payment_refunded',
+      details: { refundId: 'rf_3', reservationId: 'rv_1', tableId: null, providerKind: 'stripe' },
+    }
+    const noTable = (locale: AlertLocale) => ({ ...context(locale), tableLabel: null })
+    expect(alertMessage(prepayment, { ...noTable('en'), provider: 'Stripe' }, 'new').title).toBe(
+      'A booking’s prepayment was refunded in Stripe. Make the storno in barsy.',
+    )
+    expect(alertMessage(prepayment, { ...noTable('bg'), provider: 'Stripe' }, 'new').title).toBe(
+      'Предплащане по резервация е върнато в Stripe. Направете сторно в barsy.',
+    )
+  })
+
   it('tells the group the table and the payment’s day, with no amount', () => {
     expect(alertMessage(disputed, context('en'), 'new').title).toBe(
       'Table 7: card dispute on a payment of 28 Oct 2026. A manager sees the evidence in Restro.',

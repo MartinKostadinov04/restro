@@ -245,6 +245,8 @@ export interface NightPayments {
     readonly paymentNumber: string
     readonly table: string
     readonly numbered: boolean
+    /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
+    readonly booking: string | null
     /** The service day the refund was seen on. */
     readonly serviceDate: string
   }[]
@@ -562,6 +564,7 @@ export async function readNightPayments(
             paymentNumber: refund.paymentNumber,
             table: refund.name ?? refund.number ?? '',
             numbered: refund.name === null && refund.number !== null,
+            booking: refund.booking?.partyLabel ?? null,
             serviceDate: refund.serviceDate,
           }))
         : []

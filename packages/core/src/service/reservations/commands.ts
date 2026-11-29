@@ -67,6 +67,7 @@ import { changeTables } from './change-tables'
 import { addClosedDate, ClosedDateSchema, removeClosedDate } from './closed-dates'
 import { cancelReservationByGuest } from './guest-link'
 import { eraseGuest, saveGuest, setGuestPrivateNote } from './guests'
+import { MoneyAnswerSchema, RecordMoneySchema, recordMoney } from './money'
 import { sweepPassedNight } from './night'
 import { requestReservation, setOnlineBooking } from './online'
 import { setOnlineGuests } from './online-choice'
@@ -442,6 +443,8 @@ export const RESERVATION_COMMANDS = {
       type: z.literal('reservation.cancel'),
       reservationId,
       reason: code.nullable().optional(),
+      /** What happens to the money on it (#584): asked only where there is money. */
+      money: MoneyAnswerSchema.optional(),
     }),
     origins: ['staff'],
     // The hostess on duty cancels a colleague's booking (D135 13.18), and so does whoever holds the
@@ -538,6 +541,8 @@ export const RESERVATION_COMMANDS = {
       type: z.literal('reservation.delete'),
       reservationId,
       reason: code.nullable().optional(),
+      /** What happens to the money on it (#584): asked only where there is money. */
+      money: MoneyAnswerSchema.optional(),
     }),
     origins: ['staff'],
     // The engine lets in whoever works tonight's reservations; the handler then asks for
@@ -606,6 +611,15 @@ export const RESERVATION_COMMANDS = {
     permission: 'reservations.pay_rule',
     idempotency: 'by_nature',
     handle: setPrepaymentAmount,
+  }),
+  // The money on a reservation (#584): "Record money…" on the sheet, by hand, and what became of
+  // it. Money, so the pay rule's own key, and four digits on a shared device (D141).
+  'reservation.record_money': defineCommand({
+    schema: RecordMoneySchema,
+    origins: ['staff'],
+    permission: 'reservations.pay_rule',
+    idempotency: 'by_nature',
+    handle: recordMoney,
   }),
   // The worker's steps: the provider's hold, its reading, the capture and the release.
   'prepayment.hold_created': defineCommand({
