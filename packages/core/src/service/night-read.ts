@@ -48,9 +48,13 @@ import type { Permission } from './permissions'
 import type { TonightRefusal } from './read'
 import {
   noShowRatePercent,
+  RESERVATION_COUNT_KEYS,
+  RESERVATION_DOOR_KEYS,
   type ReservationCounts,
+  type ReservationDoor,
   reservationCounts,
   storedReservationCounts,
+  storedReservationDoor,
 } from './reservation-counts'
 import { sentOrderLinesOf } from './sent-lines'
 import { type ReadServiceDayTotals, readStoredTotals, serviceDayTotals } from './service-day-close'
@@ -1059,6 +1063,14 @@ export interface NightRead {
 export interface NightReservations extends ReservationCounts {
   /** Whole percent, or null when no booking was due to arrive or fail to. */
   readonly noShowRate: number | null
+  /**
+   * The rest of the door (#360). A key is null where it is unknown: a night closed before it was
+   * written, or a median with nothing to measure. `resPrepayMinor` names money, so it is null for a
+   * reader without `night.view_full`, as the tips are.
+   */
+  readonly door: {
+    readonly [K in keyof ReservationDoor]: ReservationDoor[K] | null
+  }
 }
 
 /** True when the actor may read the end of the night. */
@@ -1100,16 +1112,33 @@ async function reservationsOfDay(
   venueId: string,
   day: string,
   closedTotals: Readonly<Record<string, unknown>> | null,
+  full: boolean,
 ): Promise<NightReservations | null> {
   const stored = closedTotals === null ? null : storedReservationCounts(closedTotals)
-  const counts = stored ?? (await reservationCounts(tx, venueId, day))
+  const live = stored === null ? await reservationCounts(tx, venueId, day) : null
+  const counts = Object.fromEntries(
+    RESERVATION_COUNT_KEYS.map((key) => [key, (stored ?? live)?.[key]]),
+  ) as unknown as ReservationCounts
+  // A night still open is counted now; a closed one reads what its close wrote, and a key it never
+  // wrote is unknown (the live count fills no gap in a closed night, #358).
+  const door =
+    closedTotals === null && live !== null ? live : storedReservationDoor(closedTotals ?? {})
   const [settings] = await tx
     .select({ venueId: reservationSettings.venueId })
     .from(reservationSettings)
     .where(eq(reservationSettings.venueId, venueId))
   const any = Object.values(counts).some((value) => value > 0)
   if (settings === undefined && !any) return null
-  return { ...counts, noShowRate: noShowRatePercent(counts) }
+  return {
+    ...counts,
+    noShowRate: noShowRatePercent(counts),
+    // The prepayment's money is `night.view_full`'s, with the tips: the key never reaches a reader
+    // without it, whatever the stored or live source.
+    door: {
+      ...Object.fromEntries(RESERVATION_DOOR_KEYS.map((key) => [key, door[key]])),
+      resPrepayMinor: full ? door.resPrepayMinor : null,
+    } as unknown as ReservationDoor,
+  }
 }
 
 /** The end of the night for one service day (`day`, default today). */
@@ -1134,7 +1163,13 @@ export async function readNight(
       .select({ closedAt: reservationNights.closedAt })
       .from(reservationNights)
       .where(and(eq(reservationNights.venueId, venue.id), eq(reservationNights.serviceDate, day)))
-    const reservations = await reservationsOfDay(tx, venue.id, day, written)
+    const reservations = await reservationsOfDay(
+      tx,
+      venue.id,
+      day,
+      written,
+      reader.held.has('night.view_full'),
+    )
     const sent = await sentOrderPage(tx, reader, {
       day,
       search: '',

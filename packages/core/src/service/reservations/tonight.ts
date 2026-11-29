@@ -206,6 +206,7 @@ export async function putBackReservation(
     .set({
       status: to,
       endedAt: null,
+      endedByNight: false,
       queueKey: to === 'waiting' ? await nextQueueKey(stx, reservation.serviceDate) : null,
       ...stx.provenance,
       updatedAt: sql`now()`,
@@ -262,6 +263,8 @@ export async function undoPutBack(
       status: to,
       queueKey: null,
       endedAt: sql`now()`,
+      // The undo returns the party to the status the night's end gave it: it is the night's again.
+      endedByNight: true,
       ...stx.provenance,
       updatedAt: sql`now()`,
     })

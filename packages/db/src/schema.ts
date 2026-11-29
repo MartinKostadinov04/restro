@@ -4011,6 +4011,14 @@ export const reservations = restro.table(
      * (CLAUDE.md's never-list) and the Log must still name what was there.
      */
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    /**
+     * True while the night's end gave the party its end status (D138's sweep): Finished, No-show,
+     * Not seated or Declined by the night and not by a person. A Put back clears it and its Undo
+     * sets it again. The night's numbers leave these parties out of how long a party sat (D144:
+     * that measures a hostess forgetting, not a party leaving), and the Log that also says so is
+     * swept after 31 days while the reservation row is kept (#360).
+     */
+    endedByNight: boolean('ended_by_night').notNull().default(false),
     /** D136's pay rule on a reservation; ticket #334 writes it. */
     payRule: text('pay_rule'),
     /** D136's money record, declared and unwritten in part 1 (rule 8: minor units). */
@@ -4109,6 +4117,10 @@ export const reservations = restro.table(
       sql`${t.partyLabel} is null or length(btrim(${t.partyLabel})) between 1 and 80`,
     ),
     check('reservations_note', sql`${t.note} is null or length(${t.note}) <= 500`),
+    check(
+      'reservations_ended_by_night',
+      sql`not ${t.endedByNight} or ${t.status} in ('finished', 'no_show', 'not_seated', 'declined')`,
+    ),
     check(
       'reservations_reason',
       sql`${t.reason} is null or ${t.reason} ~ '^[a-z][a-z0-9_]{0,63}$'`,

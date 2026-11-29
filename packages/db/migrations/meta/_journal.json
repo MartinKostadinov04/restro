@@ -470,6 +470,13 @@
       "when": 1795977912584,
       "tag": "0066_money_record",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795979480274,
+      "tag": "0067_reservation_ended_by_night",
+      "breakpoints": true
     }
   ]
 }

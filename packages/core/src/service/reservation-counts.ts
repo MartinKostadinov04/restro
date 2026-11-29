@@ -9,8 +9,24 @@
 //   - covers = the party size of the parties that arrived; a cancelled, no-show or not-seated
 //     party is not a cover.
 //
-// A row taken out of the book (`deleted_at`) is not counted. The counts are plain numbers under
-// `res*` keys of the totals object (jsonb of scalars: no schema change, D144).
+// The three definitions above are fixed here and nowhere else, and each has its reason, because a
+// club must not read a different number from ours than from its last system (D144):
+//   - the no-show rate leaves walk-ins out because one cannot fail to arrive, and Not seated out of
+//     both sides because a party the night's end never seated was not a party that did not come
+//     (D138). The two counts are stored (`resNoShows`, `resBookingsArrived`) and a reader divides:
+//     a stored rate could not be summed over a month;
+//   - covers are the seated, so a booked-but-absent party is never a cover (the two covers keys
+//     differ on purpose: booked is what was promised, seated is what came);
+//   - how long a party sat (`resSatSeconds`) is `seated_at → ended_at` of a Finished party, named as
+//     itself and never "turn time" (that is the venue's setting for how long a table is held). A
+//     party the night's sweep finished (`reservations.ended_by_night`) is left out: its end says
+//     when the night ended, not when the party left, so it would measure a hostess forgetting.
+//
+// A row taken out of the book (`deleted_at`) is not counted. The numbers are plain scalars under
+// `res*` keys of the totals object (jsonb: no schema change, D144). The medians are whole seconds
+// rounded as `posAnswerSeconds` is, and are null where no party gave anything to measure: never 0.
+// A night closed before a key existed lacks it, and a reader takes a missing key as unknown
+// (`storedReservationDoor`), never 0.
 
 import { type ReadTx, serviceDays } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
@@ -32,6 +48,45 @@ export interface ReservationCounts {
   readonly resCoversSeated: number
 }
 
+/**
+ * The rest of the door's numbers (#360). Medians are whole seconds, null with nothing to measure.
+ * Only `resPrepayMinor` names money: `night.view_full`, with the tips (D144).
+ */
+export interface ReservationDoor {
+  readonly resBlocks: number
+  /** Bookings the guest was asked to prepay (`prepay_state` left `none`: asked, held, taken or let go). */
+  readonly resPrepayAsked: number
+  /** Of them, the ones whose money was taken (`prepay_state = 'taken'`). */
+  readonly resPrepayTaken: number
+  /** What was taken, minor units of the venue's currency. */
+  readonly resPrepayMinor: number
+  /** How long parties sat: `seated_at → ended_at` of Finished parties the night did not end. */
+  readonly resSatSeconds: number | null
+  /** How late bookings were seated: `starts_at → seated_at`; negative when seated early. */
+  readonly resLateSeconds: number | null
+  /** How long walk-ins waited: `created_at → seated_at`. */
+  readonly resWaitedSeconds: number | null
+  /** How far ahead bookings were made: `created_at → starts_at`. */
+  readonly resBookedAheadSeconds: number | null
+  /** How long before its hour a booking was cancelled: `ended_at → starts_at`. */
+  readonly resCancelLeadSeconds: number | null
+}
+
+export const RESERVATION_DOOR_KEYS = [
+  'resBlocks',
+  'resPrepayAsked',
+  'resPrepayTaken',
+  'resPrepayMinor',
+  'resSatSeconds',
+  'resLateSeconds',
+  'resWaitedSeconds',
+  'resBookedAheadSeconds',
+  'resCancelLeadSeconds',
+] as const satisfies readonly (keyof ReservationDoor)[]
+
+/** Everything the reservation rows of a night give: what a close or a re-roll writes whole. */
+export type ReservationDayNumbers = ReservationCounts & ReservationDoor
+
 export const RESERVATION_COUNT_KEYS = [
   'resBookings',
   'resWalkIns',
@@ -49,8 +104,8 @@ export async function reservationCounts(
   tx: Pick<ReadTx, 'execute'>,
   venueId: string,
   day: string,
-): Promise<ReservationCounts> {
-  const result = await tx.execute<Record<keyof ReservationCounts, string>>(sql`
+): Promise<ReservationDayNumbers> {
+  const result = await tx.execute<Record<keyof ReservationDayNumbers, string | null>>(sql`
     select
       count(*) filter (where kind = 'booking') as "resBookings",
       count(*) filter (where kind = 'walk_in') as "resWalkIns",
@@ -62,14 +117,46 @@ export async function reservationCounts(
       count(*) filter (where kind <> 'block' and status = 'not_seated') as "resNotSeated",
       coalesce(sum(party_size) filter (where kind = 'booking'), 0) as "resCoversBooked",
       coalesce(sum(party_size) filter (where kind <> 'block' and status in ('seated', 'finished')), 0)
-        as "resCoversSeated"
+        as "resCoversSeated",
+      count(*) filter (where kind = 'block') as "resBlocks",
+      count(*) filter (where kind = 'booking' and prepay_state <> 'none') as "resPrepayAsked",
+      count(*) filter (where kind = 'booking' and prepay_state = 'taken') as "resPrepayTaken",
+      coalesce(sum(prepay_minor) filter (where kind = 'booking' and prepay_state = 'taken'), 0)
+        as "resPrepayMinor",
+      round(percentile_cont(0.5) within group (order by extract(epoch from ended_at - seated_at))
+        filter (where kind <> 'block' and status = 'finished' and not ended_by_night
+                  and seated_at is not null and ended_at is not null))::text as "resSatSeconds",
+      round(percentile_cont(0.5) within group (order by extract(epoch from seated_at - starts_at))
+        filter (where kind = 'booking' and seated_at is not null))::text as "resLateSeconds",
+      round(percentile_cont(0.5) within group (order by extract(epoch from seated_at - created_at))
+        filter (where kind = 'walk_in' and seated_at is not null))::text as "resWaitedSeconds",
+      round(percentile_cont(0.5) within group (order by extract(epoch from starts_at - created_at))
+        filter (where kind = 'booking'))::text as "resBookedAheadSeconds",
+      round(percentile_cont(0.5) within group (order by extract(epoch from starts_at - ended_at))
+        filter (where kind = 'booking' and status = 'cancelled' and ended_at is not null))::text
+        as "resCancelLeadSeconds"
     from restro.reservations
     where venue_id = ${venueId} and service_date = ${day} and deleted_at is null`)
   const row = result.rows[0]
   if (row === undefined) throw new Error('the reservation counts query returned no row')
   return Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [key, Number(value)]),
-  ) as unknown as ReservationCounts
+    // A median with nothing to measure is null, never 0; every other column is a count or a sum.
+    Object.entries(row).map(([key, value]) => [key, value === null ? null : Number(value)]),
+  ) as unknown as ReservationDayNumbers
+}
+
+/**
+ * The rest of the door as a closed day's totals hold it: a key the night's close never wrote (a
+ * night closed before #360) is null, unknown, and the live count never fills the gap, as for the
+ * funnel keys (#358). A stored median that is null stays null.
+ */
+export function storedReservationDoor(totals: Readonly<Record<string, unknown>>): ReservationDoor {
+  return Object.fromEntries(
+    RESERVATION_DOOR_KEYS.map((key) => {
+      const value = totals[key]
+      return [key, typeof value === 'number' && Number.isFinite(value) ? value : null]
+    }),
+  ) as unknown as ReservationDoor
 }
 
 /** The counts a closed day's totals hold, or null for a night closed before they were written. */
