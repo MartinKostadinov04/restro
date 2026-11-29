@@ -12,6 +12,10 @@
 //                                                 the POS's file unchanged, or not sent)
 //   anything else                                 `prepayment.receipt` due: the till to-do in
 //                                                 Tonight › Needs you, raised now
+//   no turn, a failed write of its own, past       `prepayment.receipt` due, `not_reached`: the
+//   `PREPAYMENT_RECEIPT_REACH_MS` since capture    retries are over, the till owes it (before the
+//                                                 limit such a run throws and is tried again; the
+//                                                 payment recovery queues one still pending)
 //
 // The guest's address is read from his record when the receipt is issued (`ask`), carried to the
 // one call and the one send, and never recorded: the `receiptEmail` step keeps a code, the Log
@@ -29,6 +33,7 @@ import {
   type PAYMENT_STEP_NAMES,
   type PREPAYMENT_RECEIPT_DUE_REASONS,
   type PREPAYMENT_RECEIPT_METHODS,
+  PREPAYMENT_RECEIPT_REACH_MS,
   type PrepaymentReceiptAsk,
   prepaymentReceiptState,
   ReceiptNumberSchema,
@@ -69,6 +74,7 @@ export interface PrepaymentReceiptKit {
 /** The step's view of the prepayment kit: commands, steps and the receipt's own lendings. */
 export interface ReceiptStepKit {
   readonly log: Logger
+  readonly now: () => Date
   readonly receipt: PrepaymentReceiptKit
   apply(command: Record<string, unknown> & { readonly type: string }): Promise<unknown>
   recordStep(
@@ -85,6 +91,8 @@ export interface ReceiptPayment {
   readonly id: string
   readonly reservationId: string
   readonly capturedMinor: number | null
+  /** When the money was taken: the receipt is due from then. */
+  readonly settledAt: Date | null
   readonly receiptNumber: string | null
   readonly receiptToBringAt: Date | null
   readonly receiptBroughtAt: Date | null
@@ -96,14 +104,38 @@ export function receiptSaleRef(paymentId: string): string {
 }
 
 /**
- * The receipt of a captured prepayment, once: issued by the POS, or due at the till. Throws the
- * kit's retry error only where nothing was recorded (no turn at the POS): the job runs again.
+ * The receipt of a captured prepayment, once: issued by the POS, or due at the till. A run that
+ * concluded nothing (no turn at the POS, a step it could not record, a failed read) throws and is
+ * tried again, until `PREPAYMENT_RECEIPT_REACH_MS` after the capture: from then such a run hands
+ * the receipt to the till (`not_reached`), so it never stays pending with nothing in Needs you.
  */
 export async function prepaymentReceiptStep(
   kit: ReceiptStepKit,
   payment: ReceiptPayment,
 ): Promise<void> {
   if (prepaymentReceiptState(payment) !== 'pending') return
+  try {
+    await issueOrHandOver(kit, payment)
+  } catch (error) {
+    const since = payment.settledAt === null ? 0 : kit.now().getTime() - payment.settledAt.getTime()
+    if (since < PREPAYMENT_RECEIPT_REACH_MS) throw error
+    // Past the limit. A sale asked for (any `issueReceipt` row) is never handed over as unasked:
+    // the next run words it `refused` or `unknown` from that row.
+    if ((await kit.latestStep('issueReceipt')) !== null) throw error
+    kit.log.warn(
+      { paymentId: payment.id, error: error instanceof Error ? error.name : 'error' },
+      "the POS was not reached for the prepayment's receipt in time: the till owes it",
+    )
+    await kit.apply({
+      type: 'prepayment.receipt',
+      paymentId: payment.id,
+      outcome: 'due',
+      reason: 'not_reached',
+    })
+  }
+}
+
+async function issueOrHandOver(kit: ReceiptStepKit, payment: ReceiptPayment): Promise<void> {
   const due = (reason: DueReason) =>
     kit.apply({ type: 'prepayment.receipt', paymentId: payment.id, outcome: 'due', reason })
   // A sale asked for before is never asked again: refused, the till owes it; anything else may

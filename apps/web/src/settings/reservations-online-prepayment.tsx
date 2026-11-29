@@ -235,12 +235,26 @@ export function OnlinePrepaymentRows({
           </SettingValue>
         )}
       </SettingRow>
-      {/* The filing line (#585, D175): a reminder only, with none of Restro's company details. */}
+      {/* The filing line (#585, D175): a reminder only, with none of Restro's company details,
+          and the venue's booking page link the filing names, where the page has an address. */}
       <p
         className="break-words px-3 pb-3 text-sm text-muted-foreground"
         data-testid="rs-prepay-filing"
       >
         {t('rs_prepay_filing')}
+        {view.bookingAddress === null ? null : (
+          <>
+            {' '}
+            {t('rs_prepay_filing_page')}{' '}
+            <a
+              href={view.bookingAddress}
+              className="break-all underline underline-offset-2"
+              data-testid="rs-prepay-filing-page"
+            >
+              {view.bookingAddress}
+            </a>
+          </>
+        )}
       </p>
       {terms.payingOn ? null : (
         <p className="break-words px-3 pb-3 text-sm" data-testid="rs-prepay-paying">

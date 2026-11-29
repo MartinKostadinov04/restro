@@ -12,7 +12,8 @@
 // the scenario file the instance names in `integrations.config.sim_scenario` (default
 // `quiet-night`), which is the one the simulator server was started with. All the shipped
 // scenarios share Demo Bar's switches; a server running different ones makes the connector throw
-// loudly on a behaviour the simulator does not define, never guess.
+// loudly on a behaviour the simulator does not define, never guess. The part-payment article a
+// prepayment's receipt is sold as (#585) is the scenario's article marked `partPayment`.
 
 import {
   SERVICE_TIMINGS,
@@ -98,6 +99,9 @@ export function serviceConnectorFor(
     transport,
     login: readingLogin(scenario),
     switches: scenario.switches,
+    // The venue's part-payment article (#585), as the scenario's till holds it: the one the
+    // simulator's harness passes too. A scenario without one declares no prepayment receipt.
+    partPaymentItem: scenario.scenario.articles.find((article) => article.partPayment === true)?.id,
   })
 }
 

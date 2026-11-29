@@ -55,6 +55,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
+import { recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import { handleProviderNotices } from '../src/jobs/provider-notices'
 import type { JobQueue } from '../src/jobs/types'
@@ -255,6 +256,11 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
     )
     expect(found?.n).toBe('0')
     expect((await stored(paymentId))?.receipt_email).toBeNull()
+    const [row] = await query<{ n: string }>(
+      `select count(*) as n from restro.payments p where p.id = $1 and row_to_json(p)::text like $2`,
+      [paymentId, `%${EMAIL}%`],
+    )
+    expect(row?.n).toBe('0')
   }
 
   const somePhone = () => `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`
@@ -310,6 +316,33 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
     })
     return booking
   }
+  /** A prepayment the guest's card paid and the provider's dashboard took: no receipt step yet. */
+  async function takenByCheck(receiptByEmail = false) {
+    const booking = await heldBooking(receiptByEmail)
+    await provider.capture({
+      accountRef: providerRef(accountRef),
+      paymentRef: booking.ref,
+      amountMinor: AMOUNT_MINOR,
+      idempotencyKey: `dashboard:${booking.paymentId}`,
+    })
+    expect(await checkPayment(env(), target(booking.paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'captured',
+    })
+    return booking
+  }
+  /** Moves the capture back by `minutes`, as if the receipt had been pending that long. */
+  const capturedAgo = (paymentId: string, minutes: number) =>
+    query(
+      `update restro.payments set settled_at = now() - make_interval(mins => $2) where id = $1`,
+      [paymentId, minutes],
+    )
+  /** A POS nobody can reach: its connector cannot be built, so no sale is ever asked. */
+  const unreachable = (): Partial<PaymentJobDeps> => ({
+    connectorFor: () => {
+      throw new Error('the POS is out of reach')
+    },
+  })
   /** How many payment-check jobs were queued for this payment. */
   const checksOf = (paymentId: string) =>
     sent.filter(
@@ -598,5 +631,80 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
     expect(owedPrepare(paymentId)).toHaveLength(1)
     await preparePayment(env(), target(paymentId), deps())
     expect(await receiptLog(paymentId)).toEqual([expect.objectContaining({ to_state: 'issued' })])
+  })
+
+  it('asked by email, the guest erased during the hold: no email, his address nowhere, paper at the till', async () => {
+    await reset({ ...SALE, electronicReceipt: true })
+    const booking = await heldBooking(true)
+    // During the hold the wish is a yes/no in the Log, and his address is on his record alone.
+    expect(await receiptLog(booking.paymentId)).toEqual([])
+    const [asked] = await query<{ details: Record<string, unknown> }>(
+      `select details from restro.log_entries
+        where payment_id = $1 and kind = 'reservation.prepayment' and to_state = 'asked'`,
+      [booking.paymentId],
+    )
+    expect(asked?.details).toMatchObject({ receiptEmail: true })
+    await addressKeptNowhere(booking.paymentId)
+    const [guest] = await query<{ id: string }>(
+      'select guest_id as id from restro.reservations where id = $1',
+      [booking.reservationId],
+    )
+    await apply({ type: 'guest.erase', guestId: guest?.id } as ServiceCommand)
+    await apply({
+      type: 'reservation.confirm',
+      reservationId: booking.reservationId,
+    } as ServiceCommand)
+    await preparePayment(env(), target(booking.paymentId), deps())
+    expect(await receiptLog(booking.paymentId)).toEqual([
+      { to_state: 'due', details: { reason: 'no_email' } },
+    ])
+    expect(await stored(booking.paymentId)).toMatchObject({ to_bring: true, receipt_number: null })
+    expect(sales()).toEqual([])
+    expect(sender.sent).toEqual([])
+    await addressKeptNowhere(booking.paymentId)
+    // His record and his booking hold nothing of him either (the other tests' guests share it).
+    const [left] = await query<{ n: string }>(
+      `select (select count(*) from restro.guests g where g.id = $1 and row_to_json(g)::text like $3)
+            + (select count(*) from restro.reservations r
+                where r.id = $2 and row_to_json(r)::text like $3) as n`,
+      [guest?.id, booking.reservationId, `%${EMAIL}%`],
+    )
+    expect(left?.n).toBe('0')
+  })
+
+  it('the POS out of reach: tried again within the limit, then the till to-do, `not_reached`', async () => {
+    const { paymentId } = await takenByCheck()
+    await capturedAgo(paymentId, 1)
+    // Within the limit a run that reached nothing throws, and the job is tried again.
+    await expect(preparePayment(env(), target(paymentId), deps(unreachable()))).rejects.toThrow()
+    expect(await receiptLog(paymentId)).toEqual([])
+    expect(await stored(paymentId)).toMatchObject({ to_bring: false, receipt_number: null })
+    // Past it, the till owes the receipt: the to-do is in Needs you, and no sale was asked.
+    await capturedAgo(paymentId, 3)
+    await preparePayment(env(), target(paymentId), deps(unreachable()))
+    expect(await receiptLog(paymentId)).toEqual([
+      { to_state: 'due', details: { reason: 'not_reached' } },
+    ])
+    expect(await stored(paymentId)).toMatchObject({ to_bring: true })
+    expect((await steps(paymentId)).some((step) => step.startsWith('issueReceipt'))).toBe(false)
+    expect(sales()).toEqual([])
+  })
+
+  it('the payment recovery prepares a receipt still pending past the limit, and nothing else', async () => {
+    const pending = await takenByCheck()
+    const fresh = await takenByCheck()
+    const issued = await takenAtConfirm()
+    await capturedAgo(pending.paymentId, 3)
+    await capturedAgo(issued.paymentId, 3)
+    sent.length = 0
+    await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+    expect(owedPrepare(pending.paymentId)).toHaveLength(1)
+    expect(owedPrepare(fresh.paymentId)).toEqual([])
+    expect(owedPrepare(issued.paymentId)).toEqual([])
+    // The job it queued issues the receipt.
+    await preparePayment(env(), target(pending.paymentId), deps())
+    expect(await receiptLog(pending.paymentId)).toEqual([
+      expect.objectContaining({ to_state: 'issued' }),
+    ])
   })
 })

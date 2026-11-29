@@ -52,6 +52,8 @@ export interface SeededVenue {
   /** The booking's guest, a regular named after the marker, with a private note (#333). */
   readonly guest: string
   readonly payment: string
+  /** A booking's captured prepayment whose receipt the till owes (#585). */
+  readonly prepayment: string
   /**
    * A captured payment of tonight with one paid line the POS closed (148): refundable by its own
    * venue's staff, so only tenancy stands between another tenant and a refund of it.
@@ -332,6 +334,18 @@ async function seedVenue(
     guest,
     reservation,
   ])
+  // The booking's captured prepayment whose receipt the till owes (#585): what the receipt number's
+  // action names, so only the venue check stands between another tenant and its to-do.
+  const prepayment = newId('py')
+  await owner.query(
+    `insert into restro.payments
+       (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+        amount_minor, captured_minor, currency, provider_kind, settled_at, receipt_to_bring_at,
+        source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 2000, 2000, 'EUR', 'sim', now(),
+             now(), $7, $8, $9)`,
+    [prepayment, tenantId, venue.id, reservation, day, hex64(), ...SEED],
+  )
   await owner.query(
     `insert into restro.guest_private_notes
        (tenant_id, venue_id, guest_id, staff_member_id, note, source, actor, job_id)
@@ -399,6 +413,7 @@ async function seedVenue(
     reservation,
     guest,
     payment,
+    prepayment,
     paidPayment,
     refund,
     alert,

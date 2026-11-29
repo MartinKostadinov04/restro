@@ -208,7 +208,7 @@ function Content({
                           provider: view.provider ?? t('pb_provider_none'),
                         })
                       : row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined
-                        ? prepayReceiptTitle(row.prepayReceipt)
+                        ? prepayReceiptTitle(row.prepayReceipt, view.source)
                         : row.kind === 'night_end'
                           ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
                           : row.kind === 'paused'

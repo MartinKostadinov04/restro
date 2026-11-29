@@ -1063,7 +1063,7 @@ export const ATTACKS: readonly Attack[] = [
       const x = v.venues[0]
       return tonight.prepaymentReceiptNumberAction({
         venueId: x.id,
-        paymentId: x.payment,
+        paymentId: x.prepayment,
         receiptNumber: '0000042',
       })
     },
@@ -2466,7 +2466,7 @@ export const MIXED: readonly Attack[] = [
     call: (v, a) =>
       tonight.prepaymentReceiptNumberAction({
         venueId: a.venues[0].id,
-        paymentId: v.venues[0].payment,
+        paymentId: v.venues[0].prepayment,
         receiptNumber: '0000042',
       }),
   },

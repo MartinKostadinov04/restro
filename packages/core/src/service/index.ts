@@ -636,6 +636,8 @@ export {
 export {
   PREPAYMENT_RECEIPT_DUE_REASONS,
   PREPAYMENT_RECEIPT_METHODS,
+  PREPAYMENT_RECEIPT_REACH_MS,
+  PREPAYMENT_RECEIPT_SALE_MAYBE_MADE,
   type PrepaymentReceiptAsk,
   type PrepaymentReceiptTodo,
   prepaymentReceiptAsk,

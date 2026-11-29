@@ -967,6 +967,13 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
       status: 'refused',
       code: 'step_attempted',
     })
+    // A prepayment's receipt sale is asked once, a refusal included (#585): the till owes it then.
+    expect(await attempt('issueReceipt')).toMatchObject({ status: 'accepted' })
+    await recordStep(id, 'issueReceipt', 'refused')
+    expect(await attempt('issueReceipt')).toMatchObject({
+      status: 'refused',
+      code: 'step_attempted',
+    })
   })
 
   it('refuses to release a cancelled payment whose entry was attempted, unless a manager said so', async () => {

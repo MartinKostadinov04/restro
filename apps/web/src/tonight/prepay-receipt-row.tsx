@@ -16,13 +16,21 @@ import { useTonightRun } from './run'
 
 type PrepayReceipt = NonNullable<ActionRow['prepayReceipt']>
 
-/** The row's title: whose prepayment, how much, and from when the receipt is due. */
+/**
+ * The row's title: whose prepayment, how much, and from when the receipt is due. Where the POS may
+ * already hold the sale, staff are sent to find it in `source`, never to ring it up again.
+ */
 export function usePrepayReceiptTitle() {
   const t = useTranslations('tonight')
   const money = useMoney()
   return useCallback(
-    (todo: PrepayReceipt) => {
+    (todo: PrepayReceipt, source: string) => {
       const values = { amount: money(todo.amountMinor, todo.currency), time: todo.due }
+      if (todo.saleMaybeMade) {
+        return todo.name === null
+          ? t('pr_t_find_noname', { ...values, source })
+          : t('pr_t_find', { ...values, source, name: todo.name })
+      }
       return todo.name === null
         ? t('pr_t_noname', values)
         : t('pr_t', { ...values, name: todo.name })

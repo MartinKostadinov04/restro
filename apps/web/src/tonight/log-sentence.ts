@@ -145,7 +145,6 @@ const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
   amount: 'lg_rv_prepay_amount',
 }
 
-/** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
 /** Each move of a prepayment's receipt (#585, D175): never its number or the guest's address. */
 const PREPAYMENT_RECEIPT_SENTENCES: Readonly<Record<string, string>> = {
   issued: 'lg_rv_prepay_rcpt_issued',
@@ -153,6 +152,7 @@ const PREPAYMENT_RECEIPT_SENTENCES: Readonly<Record<string, string>> = {
   entered: 'lg_rv_prepay_rcpt_entered',
 }
 
+/** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
 const PAY_RULE_SENTENCES: Readonly<Record<string, string>> = {
   venue: 'lg_rv_pr_venue',
   on_bill: 'lg_rv_pr_on_bill',

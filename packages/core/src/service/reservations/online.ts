@@ -53,7 +53,7 @@ import { venuePhoneKey } from './guests'
 import { confirmOwnPick, confirmsItself, guestPickOf } from './online-choice'
 import { readOnlineSettings } from './online-settings'
 import { askPrepayment, repeatPrepayment } from './prepayment'
-import { prepaymentReceiptEmail } from './prepayment-receipt'
+import { prepaymentReceiptWanted } from './prepayment-receipt'
 import {
   lockGuestByPhone,
   lockSettings,
@@ -293,7 +293,7 @@ export async function requestReservation(
       guestId,
       handleHash: command.prepaymentHandleHash ?? null,
       actionId: command.actionId,
-      receiptEmail: await prepaymentReceiptEmail(stx, guestId, command.receiptByEmail === true),
+      receiptWanted: await prepaymentReceiptWanted(stx, command.receiptByEmail === true),
     },
     online,
   )

@@ -22,7 +22,9 @@
 // - takes a booking's prepayment on (#582, `./prepayments.ts`): it has no table, so none of the
 //   table's rules above is its; a held one is prepared once its booking is answered (the answer's
 //   own step was lost), and checked at its hold's deadline. It is never reported stuck: that alert
-//   is the table payment's (`payment.stuck`).
+//   is the table payment's (`payment.stuck`). A captured one whose receipt still has neither a
+//   number nor a to-do `PREPAYMENT_RECEIPT_REACH_MS` after the capture (#585) is prepared again:
+//   that run issues it, or hands it to the till (`not_reached`).
 // The queues hold one waiting job per payment, so a payment already queued is not queued twice.
 // One worker runs for the pilot: "a close is sent once" holds within one process (the close's
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
@@ -33,6 +35,7 @@ import {
   applyService,
   isFinalPaymentState,
   PAYMENT_UNCONFIRMED_REASONS,
+  PREPAYMENT_RECEIPT_REACH_MS,
   RECEIPT_EMAIL_KEPT_MS,
 } from '@restro/core/service'
 import {
@@ -300,6 +303,35 @@ export async function recoverPayments(
           }
         } catch (error) {
           env.log.warn({ paymentId: row.id, err: error }, 'a payment could not be recovered')
+        }
+      }
+
+      // The prepayments' receipts nothing took on (#585): captured, no number, no to-do, past the
+      // limit. A settled payment is not in the pass above, so they are found here.
+      const receipts = await withTenant(env.pool, tenantId, (tx) =>
+        tx
+          .select({ id: payments.id, venueId: payments.venueId })
+          .from(payments)
+          .where(
+            and(
+              eq(payments.kind, 'prepayment'),
+              eq(payments.state, 'captured'),
+              isNull(payments.receiptNumber),
+              isNull(payments.receiptToBringAt),
+              sql`${payments.settledAt} < now() - make_interval(secs => ${PREPAYMENT_RECEIPT_REACH_MS / 1000})`,
+            ),
+          )
+          .orderBy(payments.id),
+      )
+      for (const row of receipts) {
+        const target = { tenantId, venueId: row.venueId, paymentId: row.id } as const
+        try {
+          if (await send(env, JOB_NAMES.paymentPrepare, target, 0)) prepared += 1
+        } catch (error) {
+          env.log.warn(
+            { paymentId: row.id, err: error },
+            'a prepayment receipt could not be queued',
+          )
         }
       }
 

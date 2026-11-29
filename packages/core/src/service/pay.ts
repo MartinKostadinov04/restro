@@ -1376,7 +1376,8 @@ export function paymentStep() {
         }
       }
       if (command.outcome === 'attempting' && ONCE_STEPS.includes(command.step)) {
-        // A close is sent once; an entry once unless the POS refused it (nothing written). A run
+        // A close is sent once, a prepayment's receipt sale once even after a refusal (#585: the
+        // till owes it then); an entry once unless the POS refused it (nothing written). A run
         // that finds another's attempt backs off before it calls the POS (#113).
         const [latest] = await stx.tx
           .select({ outcome: paymentSteps.outcome })
@@ -1384,10 +1385,7 @@ export function paymentStep() {
           .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, command.step)))
           .orderBy(desc(paymentSteps.seq))
           .limit(1)
-        if (
-          latest !== undefined &&
-          (command.step === 'payAndClose' || latest.outcome !== 'refused')
-        ) {
+        if (latest !== undefined && (command.step !== 'addLines' || latest.outcome !== 'refused')) {
           return refused(null, 'step_attempted', { step: command.step })
         }
       }

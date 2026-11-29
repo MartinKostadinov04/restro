@@ -13,12 +13,13 @@
 //
 // Its Log entries are a kind of their own (`prepayment.receipt`), never `reservation.prepayment`:
 // the "Prepayment taken" email checks that the entry it was owed for is still that kind's latest.
-// The guest's wish to get the receipt by email rides as a boolean in the `taken` entry's details
-// (`RECEIPT_EMAIL_DETAIL`), never the address: the address is read from the guest's record when
-// the receipt is issued.
+// The guest's wish to get the receipt by email rides as a boolean in the `asked` entry's details
+// (`RECEIPT_EMAIL_DETAIL`), never the address: not on the payment row, not in the Log. The address
+// is read from the guest's record when the receipt is issued, so a guest erased in between gets
+// none and the receipt is due at the till (D140).
 
 import { guests, logEntries, payments, type ReadTx, reservations } from '@restro/db'
-import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
@@ -26,7 +27,7 @@ import { defineCommand, type ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { readVenueCapabilities } from '../table-capabilities'
 
-/** The `taken` entry's detail that says the guest asked for the receipt by email (a boolean). */
+/** The `asked` entry's detail that says the guest asked for the receipt by email (a boolean). */
 export const RECEIPT_EMAIL_DETAIL = 'receiptEmail'
 
 /** How the receipt reached the guest, as the `prepayment.receipt` entry records it. */
@@ -44,8 +45,9 @@ export const PREPAYMENT_RECEIPT_METHODS = [
 
 /**
  * Why the till owes the receipt: the POS declares no such sale (or the venue has no POS), it
- * refused, it never answered, it closed with no receipt, or the guest asked for it by email and
- * his record has no address any more.
+ * refused, it never answered, it closed with no receipt, the guest asked for it by email and his
+ * record has no address any more, or the worker could not reach the POS for it in time
+ * (`PREPAYMENT_RECEIPT_REACH_MS`: no turn, a failed write of its own, a lost job).
  */
 export const PREPAYMENT_RECEIPT_DUE_REASONS = [
   'not_offered',
@@ -53,7 +55,25 @@ export const PREPAYMENT_RECEIPT_DUE_REASONS = [
   'unknown',
   'no_receipt',
   'no_email',
+  'not_reached',
 ] as const
+
+/**
+ * The reasons after which the POS may already hold the sale: it was asked for and its answer never
+ * came back (`unknown`), or it closed with no receipt (`no_receipt`). Staff find that sale and type
+ * its number; ringing it up again would be a second receipt. After the others no sale was made.
+ */
+export const PREPAYMENT_RECEIPT_SALE_MAYBE_MADE: readonly (typeof PREPAYMENT_RECEIPT_DUE_REASONS)[number][] =
+  ['unknown', 'no_receipt']
+
+/**
+ * How long a captured prepayment's receipt may stay with neither a number nor a to-do: past it, a
+ * run that cannot reach the POS hands the receipt to the till (`not_reached`), and the payment
+ * recovery queues the receipt step again for one still pending. Two minutes: the receipt is due
+ * when the money is taken (Наредба Н-18), the prepare job's own five retries take about a minute,
+ * and one recovery pass (every 30 s) after them still lands the to-do within three minutes.
+ */
+export const PREPAYMENT_RECEIPT_REACH_MS = 2 * 60_000
 
 const paymentId = idSchema('py')
 
@@ -248,15 +268,16 @@ export const PREPAYMENT_RECEIPT_COMMANDS = {
 
 /** What the worker needs to issue the receipt: the guest's wish and, where he asked, his address. */
 export interface PrepaymentReceiptAsk {
-  /** The guest ticked "Email me the receipt" (the `taken` entry's boolean). */
+  /** The guest ticked "Email me the receipt" (the `asked` entry's boolean). */
   readonly wantsEmail: boolean
   /** The guest record's address, read now; null without one (or once he is erased). */
   readonly email: string | null
 }
 
 /**
- * The guest's wish for this prepayment's receipt by email, from the `taken` Log entry that
- * recorded its capture, and his address from his record as it is now. Never stored anywhere else.
+ * The guest's wish for this prepayment's receipt by email, from the `asked` Log entry that
+ * recorded the booking's prepayment, and his address from his record as it is now. The address is
+ * never stored anywhere else.
  */
 export async function prepaymentReceiptAsk(
   tx: Pick<ServiceTx['tx'], 'select'>,
@@ -270,7 +291,7 @@ export async function prepaymentReceiptAsk(
         eq(logEntries.paymentId, payment.id),
         eq(logEntries.reservationId, payment.reservationId),
         eq(logEntries.kind, 'reservation.prepayment'),
-        eq(logEntries.toState, 'taken'),
+        eq(logEntries.toState, 'asked'),
       ),
     )
     .orderBy(desc(logEntries.seq))
@@ -300,6 +321,13 @@ export interface PrepaymentReceiptTodo {
   readonly dueAt: Date
   /** When the to-do was raised. */
   readonly raisedAt: Date
+  /** Why the till owes it (the `due` entry's reason); null where the entry is gone. */
+  readonly reason: (typeof PREPAYMENT_RECEIPT_DUE_REASONS)[number] | null
+  /**
+   * The POS may already hold the sale (`PREPAYMENT_RECEIPT_SALE_MAYBE_MADE`): staff find it and
+   * type its number, never ring it up again. A missing reason counts as one, the cautious reading.
+   */
+  readonly saleMaybeMade: boolean
 }
 
 /**
@@ -323,6 +351,11 @@ export async function prepaymentReceiptTodos(
       currency: payments.currency,
       settledAt: payments.settledAt,
       raisedAt: payments.receiptToBringAt,
+      // The latest `due` entry's reason: the one the to-do was raised with.
+      reason: sql<string | null>`(select l.details ->> 'reason' from restro.log_entries l
+        where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
+          and l.kind = 'prepayment.receipt' and l.to_state = 'due'
+        order by l.seq desc limit 1)`,
     })
     .from(payments)
     .innerJoin(reservations, eq(reservations.id, payments.reservationId))
@@ -347,12 +380,21 @@ export async function prepaymentReceiptTodos(
         guestName: row.erasedAt === null ? row.guestName : null,
         partyLabel: row.partyLabel,
         amountMinor,
+        ...reasonOf(row.reason),
         currency: row.currency,
         dueAt: row.settledAt ?? row.raisedAt,
         raisedAt: row.raisedAt,
       },
     ]
   })
+}
+
+function reasonOf(stored: string | null): Pick<PrepaymentReceiptTodo, 'reason' | 'saleMaybeMade'> {
+  const reason = PREPAYMENT_RECEIPT_DUE_REASONS.find((known) => known === stored) ?? null
+  return {
+    reason,
+    saleMaybeMade: reason === null || PREPAYMENT_RECEIPT_SALE_MAYBE_MADE.includes(reason),
+  }
 }
 
 /**
@@ -368,20 +410,10 @@ export async function venueEmailsPrepaymentReceipt(tx: ReadTx, venueId: string):
 }
 
 /**
- * The address a booking's prepayment keeps for its receipt while the money is held (the column a
- * table payment keeps its own in, erased as it leaves `held`): the guest record's, where he ticked
- * "Email me the receipt" and the venue can send one; else null. The capture keeps only the wish.
+ * Whether the booking's prepayment keeps the guest's wish for its receipt by email: he ticked
+ * "Email me the receipt" and the venue can send one. Only this boolean is kept (the `asked`
+ * entry); the address stays on the guest's record, which an erase empties (D140).
  */
-export async function prepaymentReceiptEmail(
-  stx: ServiceTx,
-  guestId: string,
-  wanted: boolean,
-): Promise<string | null> {
-  if (!wanted || !(await venueEmailsPrepaymentReceipt(stx.tx, stx.venueId))) return null
-  const [guest] = await stx.tx
-    .select({ email: guests.email })
-    .from(guests)
-    .where(and(eq(guests.id, guestId), isNull(guests.erasedAt)))
-  const email = guest?.email?.trim() ?? ''
-  return email === '' ? null : email
+export async function prepaymentReceiptWanted(stx: ServiceTx, wanted: boolean): Promise<boolean> {
+  return wanted && (await venueEmailsPrepaymentReceipt(stx.tx, stx.venueId))
 }

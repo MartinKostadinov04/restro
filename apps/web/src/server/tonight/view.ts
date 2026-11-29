@@ -127,6 +127,11 @@ export interface ActionRow {
     readonly amountMinor: number
     readonly currency: string
     readonly due: string
+    /**
+     * The POS may already hold the sale (it was asked, and its answer was lost or carried no
+     * number): staff find it there and type its number, and never ring it up again.
+     */
+    readonly saleMaybeMade: boolean
   }
   /** A table paused by the cap: the refused sent order's total and the cap, minor units (S10). */
   readonly cap?: { readonly totalMinor: number; readonly capMinor: number }
@@ -774,6 +779,7 @@ export function buildTonightView(input: {
         amountMinor: todo.amountMinor,
         currency: todo.currency,
         due: due === null ? '' : due.date === today ? due.time : `${due.date} ${due.time}`,
+        saleMaybeMade: todo.saleMaybeMade,
       },
     })
   }

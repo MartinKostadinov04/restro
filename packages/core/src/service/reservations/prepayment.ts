@@ -216,8 +216,11 @@ export async function askPrepayment(
     readonly handleHash: string | null
     /** The page's id for the request: only it gets a new handle (`repeatPrepayment`). */
     readonly actionId: string
-    /** Where the guest asked for the receipt by email (`prepaymentReceiptEmail`, #585). */
-    readonly receiptEmail?: string | null
+    /**
+     * The guest ticked "Email me the receipt" where the venue can send one (`prepaymentReceiptWanted`,
+     * #585). Kept as a boolean in the `asked` entry only: the address is never on the payment row.
+     */
+    readonly receiptWanted?: boolean
   },
   online: OnlineSettings,
 ): Promise<string | null> {
@@ -251,7 +254,6 @@ export async function askPrepayment(
     amountMinor,
     currency,
     providerKind: account.providerKind,
-    receiptEmail: booking.receiptEmail ?? null,
     ...stx.provenance,
   })
   // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
@@ -271,7 +273,7 @@ export async function askPrepayment(
     { id: booking.reservationId, guestId: booking.guestId },
     paymentId,
     'asked',
-    { amountMinor, currency },
+    { amountMinor, currency, [RECEIPT_EMAIL_DETAIL]: booking.receiptWanted === true },
   )
   stx.owePaymentStep(paymentId)
   return paymentId
@@ -709,12 +711,10 @@ async function recordCaptured(
     .update(reservations)
     .set({ prepayMinor: captured, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(reservations.id, reservation.id))
-  // The guest's tick for the receipt by email (#585): the address on the row is erased as it
-  // leaves `held`, so the entry keeps the wish (a boolean), and the receipt step is owed.
+  // The receipt step is owed (#585); the guest's tick for it by email is in the `asked` entry.
   await logPrepayment(stx, reservation, payment.id, 'taken', {
     amountMinor: captured,
     currency: payment.currency,
-    [RECEIPT_EMAIL_DETAIL]: payment.receiptEmail !== null,
   })
   await owePrepaymentEmail(stx, reservation, 'prepayment_taken')
   stx.owePaymentStep(payment.id)

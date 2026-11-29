@@ -1,6 +1,6 @@
 // The Tonight view builder (#85): the order of "Needs you" (plan §4), a table's tile (plan §5), the
 // pause banners (plan §3, §12 B) and the out-of-stock notice (plan §12 A), from a reading of Tonight.
-import type { Tonight } from '@restro/core/service'
+import type { PrepaymentReceiptTodo, Tonight } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
 import { buildTonightView, ROW_RANK } from './view'
@@ -634,7 +634,7 @@ describe('what the actor may do', () => {
 })
 
 describe('the till to-do of a prepayment’s receipt (#585)', () => {
-  const todo = (over: Record<string, unknown> = {}) => ({
+  const todo = (over: Partial<PrepaymentReceiptTodo> = {}): PrepaymentReceiptTodo => ({
     paymentId: 'py_1',
     reservationId: 'rv_1',
     guestName: 'Елена Димитрова',
@@ -643,6 +643,8 @@ describe('the till to-do of a prepayment’s receipt (#585)', () => {
     currency: 'EUR',
     dueAt: new Date('2026-10-27T19:00:00Z'),
     raisedAt: new Date('2026-10-27T19:00:00Z'),
+    reason: 'refused',
+    saleMaybeMade: false,
     ...over,
   })
 
@@ -660,8 +662,16 @@ describe('the till to-do of a prepayment’s receipt (#585)', () => {
         currency: 'EUR',
         // 21:00 in Sofia, today: the time alone.
         due: '21:00',
+        saleMaybeMade: false,
       },
     })
+  })
+
+  it('says where the POS may already hold the sale, so it is looked up and not rung up again', () => {
+    const v = view(
+      tonight({ prepaymentReceipts: [todo({ reason: 'unknown', saleMaybeMade: true })] }),
+    )
+    expect(v.rows[0]?.prepayReceipt?.saleMaybeMade).toBe(true)
   })
 
   it('names the party when the guest has no record, and dates a due time from another day', () => {

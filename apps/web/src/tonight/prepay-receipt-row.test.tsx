@@ -57,7 +57,7 @@ const base = (over: Partial<ActionRowView['can']> = {}): ActionRowView => ({
   can: { ...CAN, ...over },
 })
 
-const row = (name: string | null): ActionRow => ({
+const row = (name: string | null, saleMaybeMade = false): ActionRow => ({
   id: 'prepay_receipt:py_0123456789ABCDEFGHIJKL',
   kind: 'prepay_receipt',
   tableId: '',
@@ -70,6 +70,7 @@ const row = (name: string | null): ActionRow => ({
     amountMinor: 5000,
     currency: 'EUR',
     due: '21:00',
+    saleMaybeMade,
   },
 })
 
@@ -100,6 +101,23 @@ describe('the prepayment receipt row', () => {
     draw(row(null), base())
     expect(
       screen.getByText(/Issue the receipt for a prepayment of .*50\.00, due 21:00/),
+    ).toBeTruthy()
+  })
+
+  it('sends staff to find a sale the POS may hold, by its name, and never to ring it up again', () => {
+    draw(row('Колева', true), base())
+    expect(
+      screen.getByText(
+        /Find the sale of Колева's prepayment of .*50\.00 in Mistral, around 21:00, and type its number; don't ring it up again/,
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Issue the receipt/)).toBeNull()
+  })
+
+  it('words a sale the POS may hold without the name where it is not the reader’s to see', () => {
+    draw(row(null, true), base())
+    expect(
+      screen.getByText(/Find the sale of a prepayment of .*50\.00 in Mistral, around 21:00/),
     ).toBeTruthy()
   })
 

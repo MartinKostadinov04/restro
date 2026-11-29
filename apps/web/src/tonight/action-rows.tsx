@@ -463,7 +463,7 @@ export function ActionRowItem({
   } else if (row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined) {
     // A prepayment's receipt the POS did not issue (#585): the till issues it, staff type its
     // number. Whoever may answer Needs you types it; nobody else gets a field.
-    title = prepayReceiptTitle(row.prepayReceipt)
+    title = prepayReceiptTitle(row.prepayReceipt, view.source)
     if (view.can.answer) {
       answer = (
         <PrepayReceiptAnswer venueId={view.venueId} todo={row.prepayReceipt} primary={primary} />

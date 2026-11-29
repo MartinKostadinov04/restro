@@ -511,7 +511,7 @@ export const RESERVATION_COMMANDS = {
         .optional(),
       /**
        * The guest ticked "Email me the receipt" (#585): kept only where the venue can send a
-       * prepayment's receipt (`prepaymentReceiptEmail`).
+       * prepayment's receipt (`prepaymentReceiptWanted`), as a boolean in the `asked` entry.
        */
       receiptByEmail: z.boolean().optional(),
     }),
