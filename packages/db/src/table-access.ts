@@ -169,6 +169,9 @@ export const TABLE_ACCESS = {
   alerts: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   pauses: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   service_days: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // What each item sold on a closed day (D144; #359): written once by `service_day.close`, never
+  // changed or swept; erased with the venue.
+  night_items: { tenancy: 'tenant', app: ['SELECT', 'INSERT'], purge: PURGED },
   staff_members: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   venue_roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   staff_assignments: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },

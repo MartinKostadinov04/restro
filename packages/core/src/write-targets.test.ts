@@ -59,6 +59,8 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   guestPrivateNotes: 'guest_private_notes',
   reservationSettings: 'reservation_settings',
   reservationNights: 'reservation_nights',
+  // What each item sold on a closed night (#359), written by the day's close.
+  nightItems: 'night_items',
 }
 
 /**
@@ -138,6 +140,8 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'paymentAccounts',
   // #84: the end of a service day keeps its totals.
   'serviceDays',
+  // #359: and what each item sold that night.
+  'nightItems',
   // #323: the reservations side. Every one of them is written by a command of
   // `reservations/commands.ts` and by nothing else in the repo.
   'floorPlans',

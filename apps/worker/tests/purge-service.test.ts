@@ -384,6 +384,15 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
   })
 
   it('erases each row on its date and none before', async () => {
+    // A night's items are in no retention list: a row from long past the 18 months stays (#359).
+    const itemId = newId('nd')
+    await query(
+      `insert into restro.night_items
+         (tenant_id, venue_id, service_date, item_id, quantity, amount_minor, sent_orders,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 2, 900, 1, $5, $6, $7)`,
+      [tenantId, venueId, OLD_DAY, itemId, ...SEED],
+    )
     const { counts } = await purgeService({ purgePool }, { tenantId, now: NOW })
     expect(counts).toMatchObject({
       sent_order_notes: 2,
@@ -436,6 +445,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await exists('push_subscriptions', ids.pushDue ?? '', 'endpoint_hash')).toBe(false)
     expect(await exists('push_subscriptions', ids.pushKept ?? '', 'endpoint_hash')).toBe(true)
     expect(await exists('push_subscriptions', ids.pushLive ?? '', 'endpoint_hash')).toBe(true)
+    expect(await exists('night_items', itemId, 'item_id')).toBe(true)
   })
 
   it('logs the run as counts only, once, and a run with nothing due logs nothing', async () => {
@@ -519,6 +529,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
         'sent_order_notes',
         'staff_members',
         'service_days',
+        'night_items',
       ]) {
         await expect(client.query(`delete from restro.${table}`)).rejects.toMatchObject({
           code: '42501',
@@ -741,6 +752,13 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       [tenantId, v, OLD_DAY, ...SEED],
     )
     await query(
+      `insert into restro.night_items
+         (tenant_id, venue_id, service_date, item_id, quantity, amount_minor, sent_orders,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 1, 500, 1, $5, $6, $7)`,
+      [tenantId, v, OLD_DAY, newId('nd'), ...SEED],
+    )
+    await query(
       `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
        values ($1, $2, $3, 'Bar tablet', 'session-gone', $4, $5, $6)`,
       [newId('dv'), tenantId, v, ...SEED],
@@ -778,6 +796,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       'pauses',
       'log_entries',
       'service_days',
+      'night_items',
       'staff_assignments',
       'venue_roles',
       'shared_devices',

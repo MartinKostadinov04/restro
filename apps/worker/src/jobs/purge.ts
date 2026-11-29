@@ -333,6 +333,7 @@ const VENUE_SERVICE_TABLES = [
   'guest_events',
   'bill_readings',
   'locks',
+  'night_items',
   // One statement for all of them: a duplicate's `duplicate_of` is checked at its end.
   'sent_orders',
   'sittings',
