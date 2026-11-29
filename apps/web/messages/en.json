@@ -2649,6 +2649,8 @@
     "sold_back_b": "{name} can be ordered again by everyone in the club.",
     "sold_is": "Sold out tonight",
     "sold_paid": "A line already paid for is still refunded by hand.",
+    "sold_off_till": "Not on sale in {source}",
+    "sold_off_other": "Not on sale",
     "sold_mark_t": "Sold out tonight: {name}",
     "sold_back_t": "Back on sale: {name}",
     "lg_sold_out": "Marked sold out tonight",

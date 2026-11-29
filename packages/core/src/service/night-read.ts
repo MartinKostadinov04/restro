@@ -36,7 +36,7 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm'
 
-import { soldOutTonightOf } from '../apply/sold-out'
+import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
 import { TEAM_ALERT_KINDS } from './alert-rules'
@@ -489,6 +489,8 @@ export interface SentOrderDetail {
     readonly note: string | null
     /** The item carries tonight's sold-out mark, whatever night this order is from. */
     readonly soldOut: boolean
+    /** The menu has it off sale otherwise (`till`: the POS's flag): no mark of ours undoes it (rule 5). */
+    readonly offSale: 'till' | 'other' | null
   }[]
   readonly sentAt: Date | null
   /** The POS bill it joined, as staff know it there (rule 3: staff screens only). */
@@ -560,6 +562,11 @@ export async function readSentOrderDetail(
       itemIds: lines.map((line) => line.itemId),
       day: reader.today,
     })
+    const offSale = await offSaleOf(tx, {
+      itemIds: lines.map((line) => line.itemId),
+      venueId: reader.venue.id,
+      day: reader.today,
+    })
     return {
       ok: true,
       access: accessOf(reader),
@@ -573,6 +580,7 @@ export async function readSentOrderDetail(
           unitMinor: line.unitMinor,
           note: notes.get(line.id) ?? null,
           soldOut: markedTonight.has(line.itemId),
+          offSale: offSale.get(line.itemId) ?? null,
         })),
         sentAt: row.sentAt,
         posBillRef: row.posBillRef,

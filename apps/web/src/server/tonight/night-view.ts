@@ -297,6 +297,8 @@ export interface SentDetailView {
     readonly note: string | null
     /** The item carries tonight's sold-out mark. */
     readonly soldOut: boolean
+    /** Off sale elsewhere (the POS's flag or another layer): words only, no tap (rule 5). */
+    readonly offSale: 'till' | 'other' | null
   }[]
   /** The POS bill it joined, as staff know it there; null until it has joined one. */
   readonly billRef: string | null
@@ -314,6 +316,7 @@ export function sentDetailView(detail: SentOrderDetail, timezone: string): SentD
       options: line.optionNames,
       note: line.note,
       soldOut: line.soldOut,
+      offSale: line.offSale,
     })),
     billRef: detail.posBillRef,
     steps: detail.steps.map((step) => ({

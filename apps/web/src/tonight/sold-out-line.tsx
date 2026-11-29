@@ -24,8 +24,21 @@ import type { Frame } from '@/server/tonight/night-view'
 
 import { useTonightRun } from './run'
 
+/**
+ * Which of the three states a line is in. The POS's word comes first: an item it has off sale
+ * stays off sale whatever our mark says, and no tap may promise otherwise (rule 5), so an item
+ * both marked and off sale there is `off`, with no "Back on sale".
+ */
+export function soldOutLineState(
+  soldOut: boolean,
+  offSale: 'till' | 'other' | null,
+): 'off_till' | 'off_other' | 'sold' | 'on' {
+  if (offSale !== null) return `off_${offSale}`
+  return soldOut ? 'sold' : 'on'
+}
+
 /** What the tap needs to know of the screen. */
-export type SoldOutFrame = Pick<Frame, 'venueId' | 'device'> & {
+export type SoldOutFrame = Pick<Frame, 'venueId' | 'device' | 'source'> & {
   readonly can: Pick<Frame['can'], 'soldOut'>
 }
 
@@ -34,6 +47,7 @@ export function SoldOutLine({
   itemId,
   name,
   soldOut,
+  offSale,
   onDone,
 }: {
   frame: SoldOutFrame
@@ -43,11 +57,22 @@ export function SoldOutLine({
   name: string
   /** It already carries tonight's mark. */
   soldOut: boolean
+  /** The menu has it off sale otherwise (the POS's flag): words only, no tap (rule 5). */
+  offSale: 'till' | 'other' | null
   /** Called after the mark was saved: the sheet reads again. */
   onDone?: () => void
 }) {
   const t = useTranslations('tonight')
   const { run, busy } = useTonightRun()
+  const state = soldOutLineState(soldOut, offSale)
+  // Words only, whoever looks: there is nothing to tap, and the staff should know why.
+  if (state === 'off_till' || state === 'off_other') {
+    return (
+      <span className="mt-1 block text-muted-foreground" data-testid="sold-out-off">
+        {state === 'off_till' ? t('sold_off_till', { source: frame.source }) : t('sold_off_other')}
+      </span>
+    )
+  }
   if (!frame.can.soldOut && !frame.device) return null
 
   const tap = () =>

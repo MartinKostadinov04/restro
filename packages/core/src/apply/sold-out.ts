@@ -29,8 +29,14 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { ActorSchema, type ChangeSet, type ChangeSetOp } from '../change-set'
-import { idSchema, newId } from '../ids'
-import { serviceDate, serviceEditionLayer } from '../service-day'
+import type { MenuDocument } from '../document/types'
+import { idSchema, type NodeId, newId } from '../ids'
+import { combineField, readsLayer } from '../resolve'
+import { indexRows, pickLayers } from '../resolve/layers'
+import { type OffSaleBy, saleStateOf } from '../sale-state'
+import { liveEditions, serviceDate, serviceEditionLayer } from '../service-day'
+import { findField } from '../template'
+import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { type ApplyResult, applyInTransaction } from './apply'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
@@ -167,6 +173,65 @@ export async function soldOutTonightOf(
       ),
     )
   return new Set(rows.filter((row) => row.value === false).map((row) => row.nodeId))
+}
+
+/**
+ * Which of these items the menu has off sale for a reason other than tonight's mark (`till`: the
+ * POS's own flag; `other`: another layer), as the Studio's sale card resolves it: the same
+ * `for_sale` rows, the same live editions, the same `pickLayers`, `combineField` and
+ * `saleStateOf`. An item that is on sale, or off sale only by tonight's mark, is not in the map.
+ * An item both marked and off sale in the POS is in it: the POS's word holds, and no mark of ours
+ * may put it back on sale (rule 5). Carries a reason, never a POS id (rule 3).
+ */
+export async function offSaleOf(
+  tx: Pick<WriteTx, 'select'>,
+  input: { readonly itemIds: readonly string[]; readonly venueId: string; readonly day: string },
+): Promise<ReadonlyMap<string, OffSaleBy>> {
+  const ids = [...new Set(input.itemIds)]
+  const definition = findField(VENUE_MENU_TEMPLATE, 'item', 'for_sale')
+  if (ids.length === 0 || definition === undefined) return new Map()
+  const rows = await tx
+    .select({
+      nodeId: fieldValues.nodeId,
+      fieldKey: fieldValues.fieldKey,
+      layer: fieldValues.layer,
+      scope: fieldValues.scope,
+      value: fieldValues.value,
+      valueHash: fieldValues.valueHash,
+      source: fieldValues.source,
+      observedAt: fieldValues.observedAt,
+      basis: fieldValues.basis,
+      valid: fieldValues.valid,
+    })
+    .from(fieldValues)
+    .where(and(inArray(fieldValues.nodeId, ids), eq(fieldValues.fieldKey, 'for_sale')))
+  const active = new Set(liveEditions(input.venueId, input.day).map((id) => `edition:${id}`))
+  const index = indexRows(
+    rows.map((row) => ({
+      ...row,
+      observedAt: row.observedAt.toISOString(),
+    })) as unknown as MenuDocument['values'],
+    `venue:${input.venueId}`,
+    (layer) => active.has(layer),
+  )
+  const off = new Map<string, OffSaleBy>()
+  for (const id of ids) {
+    const picked = pickLayers(
+      definition,
+      index.get(id as NodeId)?.get('for_sale'),
+      (layer) => readsLayer(definition, false, layer),
+      true,
+    )
+    const { field } = combineField({
+      definition,
+      layers: picked.values,
+      linkedToTill: false,
+      locales: [],
+    })
+    const { offSale } = saleStateOf(field)
+    if (offSale !== null) off.set(id, offSale)
+  }
+  return off
 }
 
 async function assertActiveItems(tx: WriteTx, ids: readonly string[]): Promise<void> {
