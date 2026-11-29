@@ -113,8 +113,10 @@ test('the to-do says whose prepayment, how much and from when, with the field to
   const { page } = tablet
   await open(page)
   await expect(todo(page)).toHaveCount(1)
+  // Forty minutes back crosses midnight in the venue's zone when the run starts just after it:
+  // the due time then carries its day.
   await expect(todo(page)).toContainText(
-    /Issue the receipt for Колева's prepayment of €50\.00, due \d{2}:\d{2}/,
+    /Issue the receipt for Колева's prepayment of €50\.00, due (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}/,
   )
   await expect(todo(page).getByLabel('Receipt number')).toBeVisible()
   // Save waits for a number.
