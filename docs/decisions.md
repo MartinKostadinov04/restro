@@ -152,7 +152,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D145](decisions/D145.md) | The guest's card form offers no Link account and asks the guest to save nothing | firm; refines D127 |
 | [D146](decisions/D146.md) | Screens are reviewed in rounds by an explorer and an independent reviewer, with Anthropic's design-critique, accessibility-review and ux-copy vendored whole; the design plugins switched off in Restro | firm; refines D106, D109, D123; contradicts D123 on vendoring |
 | [D147](decisions/D147.md) | Staff mark an item sold out, and it is sold out for the whole club that night | firm; narrows D124 |
-| [D148](decisions/D148.md) | If a payment went through Restro and staff mark the line undeliverable, Restro sends the money back | firm (Martin 11-18: the guard narrowed to one step; "No, never block": nothing stops a confirmed refund); refines D112, D122 §8, D124 §4, D125 3.5, D126, D127 4.4 and 6.1, D132 and D136 |
+| [D148](decisions/D148.md) | If a payment went through Restro and staff mark the line undeliverable, Restro sends the money back | firm (Martin 11-18: the guard narrowed to one step; "No, never block": nothing stops a confirmed refund); refined by #503 (Martin 11-28: the IP lock is set but not relied on; only Restro's team switches the route back on); refines D112, D122 §8, D124 §4, D125 3.5, D126, D127 4.4 and 6.1, D132 and D136 |
 | [D149](decisions/D149.md) | Prices are kept right by asking the POS often, and a till-only happy hour waits | firm |
 | [D150](decisions/D150.md) | No POS is connected without first being tested in a test environment | firm |
 | [D151](decisions/D151.md) | Carrying a printed receipt to the guest is not Restro's work | firm |

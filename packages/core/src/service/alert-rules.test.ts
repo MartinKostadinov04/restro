@@ -9,6 +9,9 @@ import {
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
   PAYMENT_ALERT_KINDS,
+  PAYMENT_REFUND_ROUTE_OFF_KIND,
+  PAYMENT_REFUNDED_KIND,
+  quietReceivers,
   ruleOf,
   serviceHoursWindow,
   TEAM_ALERT_KINDS,
@@ -106,11 +109,41 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check and the money alerts outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts and the refund warnings outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
-    expect(outside.sort()).toEqual(['pre_opening_check', ...PAYMENT_ALERT_KINDS].sort())
+    expect(outside.sort()).toEqual(
+      [
+        'pre_opening_check',
+        ...PAYMENT_ALERT_KINDS,
+        // #503: a refund outside Restro reaches the owners at any hour, and so does the stop.
+        PAYMENT_REFUNDED_KIND,
+        PAYMENT_REFUND_ROUTE_OFF_KIND,
+      ].sort(),
+    )
+  })
+})
+
+describe('a refund outside Restro (#503)', () => {
+  it('pushes once to the owners, at once, and tells the venue group once', () => {
+    const rule = ruleOf(PAYMENT_REFUNDED_KIND, 'venue')
+    expect(rule.push).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null, ownersOnly: true })
+    expect(rule.venueTelegram).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+    expect(rule.team).toBeNull()
+  })
+
+  it('pushes only a refund outside Restro the stop has not already told the owners of', () => {
+    expect(quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true })).toEqual([])
+    // Restro's own refund (no mark of outside): the group's storno message only.
+    expect(quietReceivers(PAYMENT_REFUNDED_KIND, {})).toEqual(['push'])
+    // A stray refund whose stop pushed already: one push, not two.
+    expect(
+      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true, ownersToldBy: 'al_stop' }),
+    ).toEqual(['push'])
+    // Every other kind keeps its receivers.
+    expect(quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true })).toEqual([])
+    expect(quietReceivers(PAUSED_KIND, {})).toEqual([])
   })
 })
 

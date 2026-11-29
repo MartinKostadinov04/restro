@@ -9,9 +9,15 @@
 // the rest are listed in the pull request for Martin to confirm.
 //
 // Pure: the worker gives it the venue's name, the table's label and the POS's name (`{source}`, D82).
+//
+// Who reads it can change the words (#503): an owner's push about a refund outside Restro carries its
+// amount and time; the venue's Telegram group and Restro's team chat never see an amount (decision
+// log 5.8). Nothing here says who made a refund: Restro's software cannot know (the three limits of
+// #503), so the words stay calm and leave it to the owner.
 
+import { CURRENCIES, type Currency, formatMoney } from '../money'
 import { wallClock } from '../service-day'
-import type { Step } from './alert-delivery'
+import type { Receiver, Step } from './alert-delivery'
 
 /** The two pilot languages. */
 export type AlertLocale = 'bg' | 'en'
@@ -37,6 +43,8 @@ export interface MessageContext {
   readonly source: string
   /** The payment provider's name for `{provider}` (#222), or null where it is not known. */
   readonly provider?: string | null
+  /** The venue's time zone, for a time in the words (#503); without it no time is said. */
+  readonly timeZone?: string
 }
 
 /** The alert as the words read it. */
@@ -103,11 +111,18 @@ interface Strings {
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
   readonly refundAlarm: (venue: string) => string
   readonly refundAlarmBody: string
-  /** Restro's own refunds were stopped at the venue (148): a refund with no row of ours was made. */
+  /**
+   * Restro's own refunds were stopped at the venue (148): a refund with Restro's mark and no row of
+   * ours was made. Restro's team switches them back on after checking (#503); staff refund in the
+   * provider's dashboard meanwhile. The owners' push names the refund's amount and time.
+   */
   readonly refundRouteOff: (venue: string) => string
-  readonly refundRouteOffBody: string
-  /** A refund made in the provider's dashboard (#222): the group is told, with no amount. */
+  readonly refundRouteOffBody: (provider: string, refund: RefundWords | null) => string
+  /** A refund the provider shows (#222): the group is told, with no amount. */
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
+  /** A refund outside Restro, to the owners (#503): its amount and when Restro saw it. */
+  readonly refundOutsideTitle: (venue: string, provider: string, refund: RefundWords) => string
+  readonly refundOutsideBody: (refund: RefundWords) => string
   /** A card dispute (#222): the table and the payment's day, with no amount. */
   readonly paymentDisputed: (table: string, date: string) => string
   /** `{provider}` where the provider's name is not known. */
@@ -123,6 +138,15 @@ interface Strings {
 }
 
 const joinedParts = (parts: readonly string[]) => parts.filter((part) => part !== '').join(', ')
+
+/** A refund in an owner's words: its amount, the time on the venue's clocks, and how it was found. */
+interface RefundWords {
+  readonly amount: string
+  /** `02:00`, or null where the time is not known. */
+  readonly time: string | null
+  /** Found by the nightly backup read, not by a notice: the time is when that read saw it. */
+  readonly nightly: boolean
+}
 
 const EN: Strings = {
   table: (label) => (label === null ? 'A table' : `Table ${label}`),
@@ -177,8 +201,12 @@ const EN: Strings = {
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
   refundRouteOff: (venue) => `${venue}: refunds from Restro are switched off`,
-  refundRouteOffBody:
-    'A refund was made with Restro’s refund key that Restro did not send. Check the provider’s dashboard. Settings, Paying, switches Restro’s refunds back on.',
+  refundRouteOffBody: (provider, refund) =>
+    `${
+      refund === null
+        ? 'A refund carrying Restro’s mark was made that Restro did not send.'
+        : `A ${refund.amount} refund carrying Restro’s mark was made${refund.time === null ? '' : ` at ${refund.time}`} that Restro did not send.`
+    } Restro’s team switches refunds from Restro back on after checking. Meanwhile, refund in ${provider}’s dashboard.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -186,6 +214,16 @@ const EN: Strings = {
       : 'The payment account can’t take card payments now. Open Settings, Paying, to see what is missing and choose Reconnect.',
   paymentRefunded: (table, provider, source) =>
     `${table}: a refund was made in ${provider}. Make the storno in ${source}.`,
+  refundOutsideTitle: (venue, provider, refund) =>
+    `${venue}: a ${refund.amount} refund was made in ${provider}’s dashboard or outside Restro${
+      refund.time === null || refund.nightly ? '' : ` at ${refund.time}`
+    }`,
+  refundOutsideBody: (refund) =>
+    `${
+      refund.nightly && refund.time !== null
+        ? `Restro’s nightly check found it at ${refund.time}. `
+        : ''
+    }If nobody at the venue made it, tell Restro.`,
   paymentDisputed: (table, date) =>
     `${table}: card dispute on a payment of ${date}. A manager sees the evidence in Restro.`,
   providerNone: 'the payment provider',
@@ -260,8 +298,12 @@ const BG: Strings = {
   refundAlarmBody:
     'Възстановяванията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
   refundRouteOff: (venue) => `${venue}: възстановяванията от Restro са спрени`,
-  refundRouteOffBody:
-    'Направено е възстановяване с ключа на Restro, което Restro не е изпратил. Проверете таблото на доставчика. Настройки, Плащане, ги включва отново.',
+  refundRouteOffBody: (provider, refund) =>
+    `${
+      refund === null
+        ? 'Направено е връщане с отметката на Restro, което Restro не е изпратил.'
+        : `Направено е връщане на ${refund.amount} с отметката на Restro${refund.time === null ? '' : ` в ${refund.time}`}, което Restro не е изпратил.`
+    } Екипът на Restro включва отново връщанията от Restro след проверка. Дотогава връщайте през таблото на ${provider}.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -269,6 +311,16 @@ const BG: Strings = {
       : 'Платежната сметка не може да приема плащания с карта. Отворете Настройки, Плащане, за да видите какво липсва, и изберете Свържи отново.',
   paymentRefunded: (table, provider, source) =>
     `${table}: направено е връщане в ${provider}. Направете сторно в ${source}.`,
+  refundOutsideTitle: (venue, provider, refund) =>
+    `${venue}: направено е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
+      refund.time === null || refund.nightly ? '' : ` в ${refund.time}`
+    }`,
+  refundOutsideBody: (refund) =>
+    `${
+      refund.nightly && refund.time !== null
+        ? `Нощната проверка на Restro го откри в ${refund.time}. `
+        : ''
+    }Ако никой в обекта не го е направил, кажете на Restro.`,
   paymentDisputed: (table, date) =>
     `${table}: спор по картово плащане от ${date}. Мениджър вижда доказателствата в Restro.`,
   providerNone: 'доставчика на плащания',
@@ -335,11 +387,57 @@ function itemsOf(details: Readonly<Record<string, unknown>>): string {
     .join(', ')
 }
 
-/** The words of one alert at one step of its delivery. */
-export function alertMessage(alert: AlertWords, context: MessageContext, step: Step): AlertMessage {
+/** `02:00` on the venue's clocks. */
+function clockOf(at: Date, timeZone: string): string {
+  const { hour, minute } = wallClock(at, timeZone)
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/**
+ * A refund's amount and time from an alert's details (#503), or null where they are not there (an
+ * alert raised before they were kept). The amount goes through the money module only (rule 8).
+ */
+function refundWordsOf(
+  details: Readonly<Record<string, unknown>>,
+  context: MessageContext,
+): RefundWords | null {
+  const { amountMinor, currency, seenAt } = details
+  if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor < 1) {
+    return null
+  }
+  if (typeof currency !== 'string' || !(CURRENCIES as readonly string[]).includes(currency)) {
+    return null
+  }
+  const at = typeof seenAt === 'string' ? new Date(seenAt) : null
+  const time =
+    at === null || Number.isNaN(at.getTime()) || context.timeZone === undefined
+      ? null
+      : clockOf(at, context.timeZone)
+  return {
+    amount: formatMoney(
+      amountMinor,
+      currency as Currency,
+      context.locale === 'bg' ? 'bg_BG' : 'en_US',
+    ),
+    time,
+    nightly: details.found === 'nightly',
+  }
+}
+
+/**
+ * The words of one alert at one step of its delivery, for one receiver. Left out, the receiver is
+ * anyone but an owner's push: the words with no amount (Tonight's Log reads them so).
+ */
+export function alertMessage(
+  alert: AlertWords,
+  context: MessageContext,
+  step: Step,
+  receiver?: Receiver,
+): AlertMessage {
   const { venueName, source } = context
   const words = TABLES[context.locale]
   const table = context.tableLabel ?? words.table(null)
+  const provider = context.provider ?? words.providerNone
   switch (alert.kind) {
     case 'order_unconfirmed':
       return {
@@ -419,11 +517,17 @@ export function alertMessage(alert: AlertWords, context: MessageContext, step: S
       return { title: words.paymentStuck(venueName, table), body: '' }
     case 'paying_unstable':
       return { title: words.payingUnstable(venueName), body: '' }
-    case 'payment_refunded':
-      return {
-        title: words.paymentRefunded(table, context.provider ?? words.providerNone, source),
-        body: '',
+    case 'payment_refunded': {
+      // The owners' push about a refund outside Restro names its amount and time (#503).
+      const refund = receiver === 'push' ? refundWordsOf(alert.details, context) : null
+      if (refund !== null && alert.details.outsideRestro === true) {
+        return {
+          title: words.refundOutsideTitle(venueName, provider, refund),
+          body: words.refundOutsideBody(refund),
+        }
       }
+      return { title: words.paymentRefunded(table, provider, source), body: '' }
+    }
     case 'payment_disputed':
       return {
         title: words.paymentDisputed(table, words.day(asText(alert.details.paymentDate) ?? '')),
@@ -441,7 +545,11 @@ export function alertMessage(alert: AlertWords, context: MessageContext, step: S
     case 'payment_refund_route_off':
       return {
         title: words.refundRouteOff(venueName),
-        body: words.refundRouteOffBody,
+        // Only a push names the refund's amount; Restro's team chat reads it with none.
+        body: words.refundRouteOffBody(
+          provider,
+          receiver === 'push' ? refundWordsOf(alert.details, context) : null,
+        ),
       }
     default:
       return { title: `${venueName}: ${alert.kind}`, body: '' }
@@ -479,9 +587,7 @@ export function doneLine(
   timeZone: string,
   locale: AlertLocale = 'en',
 ): string {
-  const { hour, minute } = wallClock(at, timeZone)
-  const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-  return TABLES[locale].done(by, time)
+  return TABLES[locale].done(by, clockOf(at, timeZone))
 }
 
 /** What the bot says back to a person who pressed Done. */

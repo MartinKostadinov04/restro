@@ -87,6 +87,8 @@ export type TableCommand =
   | { readonly type: 'ordering.pause'; readonly barId: string | null; readonly undo?: UndoToken }
   | { readonly type: 'ordering.lift'; readonly pauseId: string }
   | { readonly type: 'ordering.undo_pause'; readonly pauseId: string; readonly undo: UndoToken }
+  /** Restro's admin team only (#503): refunds from Restro back on after a stray refund stopped them. */
+  | { readonly type: 'payment_account.refund_route_on' }
   | {
       readonly type: 'push.subscribe'
       readonly endpoint: string

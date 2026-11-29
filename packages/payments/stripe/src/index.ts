@@ -5,6 +5,7 @@
 
 export {
   checkStripeKey,
+  checkStripePlatformKey,
   checkStripeRefundKey,
   STRIPE_ENVS,
   StripeConfigError,

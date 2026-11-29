@@ -55,7 +55,7 @@ import {
   type StripeCharge,
   type StripePaymentIntent,
 } from './api'
-import { checkStripeKey, checkStripeRefundKey, withoutSecrets } from './config'
+import { checkStripePlatformKey, checkStripeRefundKey, withoutSecrets } from './config'
 import { classify, detailOf, failedWrite, isMissing, type WriteStep } from './errors'
 import {
   connectionStatus,
@@ -126,9 +126,9 @@ const REFUND_PAGES = 10
 const DEFAULT_TIMEOUT_MS = 20_000
 
 export interface StripeProviderOptions {
-  /** The deployment's environment (`PAYMENTS_ENV`): checked against the key (`checkStripeKey`). */
+  /** The deployment's environment (`PAYMENTS_ENV`): checked against the key (`checkStripePlatformKey`). */
   readonly env: string
-  /** The platform's secret or restricted key. Never logged. */
+  /** The platform's key: restricted (`rk_`) in staging and production, #503. Never logged. */
   readonly key: string
   /**
    * The refund-only restricted key (the 11-18 refund decision, 148), used by `refundLine` alone;
@@ -148,7 +148,7 @@ type Got<T> = { ok: true; value: T } | { ok: false; missing: boolean; reason: st
 
 /** The Stripe provider. Throws `StripeConfigError` when the key does not fit the environment. */
 export function createStripeProvider(options: StripeProviderOptions): PaymentProvider {
-  const { key } = checkStripeKey(options.env, options.key)
+  const { key } = checkStripePlatformKey(options.env, options.key)
   const fetchFn = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   const now = options.now ?? (() => new Date())
   const stripe = new Stripe(key, {

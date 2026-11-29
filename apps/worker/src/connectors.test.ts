@@ -33,11 +33,13 @@ describe('paymentProviders (#107)', () => {
     )
   })
 
-  it('stops on a live key outside production, a test key in production, or no environment', () => {
+  it('stops on a live key outside production, a test key in production, a secret key in staging, or no environment', () => {
     for (const env of [
       { PAYMENTS_ENV: 'staging', STRIPE_SECRET_KEY: LIVE_KEY },
       { PAYMENTS_ENV: 'production', STRIPE_SECRET_KEY: TEST_KEY },
       { STRIPE_SECRET_KEY: TEST_KEY },
+      // A secret key (sk_) as the platform's key in a deployed environment (#503).
+      { PAYMENTS_ENV: 'staging', STRIPE_SECRET_KEY: TEST_KEY },
     ]) {
       const message = refusal(env).message
       expect(message).not.toContain(env.STRIPE_SECRET_KEY.slice(8))

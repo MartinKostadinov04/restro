@@ -17,6 +17,7 @@ import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { STAFF_UNDO_WINDOW_MS } from '../table-order'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { alertMessage } from './alert-text'
 import type { ServiceActor, ServiceContext } from './context'
 import {
   applyService,
@@ -201,8 +202,25 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
 
     const alerts = await alertsOf(target.id, 'payment_refunded')
     expect(alerts).toHaveLength(1)
-    // The group is told the table and the day, never an amount (decision log 5.8).
-    expect(JSON.stringify(alerts[0]?.details)).not.toMatch(/500|amount/i)
+    // The group is told the table and the day, never an amount (decision log 5.8): its words are
+    // read without the amount (alert-text). The amount is kept only for the owners' push about a
+    // refund outside Restro (#503), beside the mark that says so, and nowhere else in the details.
+    const { outsideRestro, amountMinor, currency, seenAt, ...rest } = alerts[0]?.details ?? {}
+    expect({ outsideRestro, amountMinor, currency }).toEqual({
+      outsideRestro: true,
+      amountMinor: 500,
+      currency: 'EUR',
+    })
+    expect(typeof seenAt).toBe('string')
+    expect(JSON.stringify(rest)).not.toMatch(/500|amount/i)
+    expect(
+      alertMessage(
+        { kind: 'payment_refunded', details: alerts[0]?.details ?? {} },
+        { locale: 'en', venueName: 'Club', tableLabel: null, source: 'the POS', timeZone: 'UTC' },
+        'new',
+        'venueTelegram',
+      ).title,
+    ).not.toMatch(/5\.00|500/)
     // The provider's id stays on the row (rule 3).
     expect(rows[0]?.provider_refund_ref).toBe('re_500')
     expect(JSON.stringify(await logKinds(target.id, 'payment.refund_seen'))).not.toContain('re_500')

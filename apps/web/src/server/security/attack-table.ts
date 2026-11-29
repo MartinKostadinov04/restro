@@ -1082,6 +1082,10 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'switchRefundsOnAction',
+    call: (v) => tonight.switchRefundsOnAction({ venueId: v.venues[0].id }),
+  },
+  {
     action: 'undoPauseAction',
     call: (v) => {
       const x = v.venues[0]

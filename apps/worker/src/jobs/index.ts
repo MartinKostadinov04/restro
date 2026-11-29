@@ -38,6 +38,7 @@ import { createGuestEmailJob } from './guest-email'
 import { createSendJobs } from './order-send'
 import { orderTidyTick } from './order-tidy'
 import { createPaymentRecoveryJob } from './payment-recovery'
+import { createNightlyRefundJob } from './payment-refund-nightly'
 import { createPaymentRefundJob } from './payment-refunds'
 import { createPaymentJobs } from './payments'
 import { createProviderNoticesJob } from './provider-notices'
@@ -124,6 +125,8 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
           createPaymentRecoveryJob({ sim: config.sim, providers, receiptSender }),
           // Restro's own refunds (148): the one job that calls the provider's refund step.
           createPaymentRefundJob({ providers }),
+          // A lost notice can't hide a refund: each night is read back once (#503).
+          createNightlyRefundJob({ providers }),
         ]),
   ]
   // The Send (#77) needs no credentials either (the simulated POS has none); like the readings, a

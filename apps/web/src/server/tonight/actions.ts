@@ -426,6 +426,25 @@ export async function liftRestroPauseAction(input: unknown): Promise<TonightResu
   })
 }
 
+const RestroRefunds = z.strictObject({ venueId })
+
+/**
+ * Switches refunds from Restro back on at a venue after a stray refund stopped them: Restro's admin
+ * team only, once it has checked (#503, Martin 11-28). Like a Restro pause, anyone else stays the
+ * account they are, an owner included, and core refuses them `restro_only`; a PIN is no way in.
+ */
+export async function switchRefundsOnAction(input: unknown): Promise<TonightResult> {
+  const parsed = RestroRefunds.safeParse(input)
+  if (!parsed.success) return INVALID
+  return perform(
+    parsed.data,
+    (scope) => command(scope, { type: 'payment_account.refund_route_on' }),
+    {
+      asOperator: true,
+    },
+  )
+}
+
 const UndoPause = z.strictObject({ venueId, pauseId: idSchema('pa'), undo: undo.unwrap() })
 
 /** The Undo of the person's own pause (RR-58): no PIN and no manager, inside its 30 seconds. */

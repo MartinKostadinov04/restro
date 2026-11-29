@@ -57,6 +57,7 @@ import {
   stornoDoneAction,
   stornoUndoAction,
   subscribePushAction,
+  switchRefundsOnAction,
   undoOpenAllAction,
   undoPauseAction,
   undoWaiterCallAction,
@@ -271,6 +272,20 @@ describe('the undo token of a staff Undo (#219)', () => {
     expect(scope.actor).toEqual({ kind: 'operator', userId: 'us_1' })
     // A PIN is no way in: only the session's own grant, which the command path checks.
     expect(await liftRestroPauseAction({ venueId: VENUE, pauseId: PAUSE, pin: '1234' })).toEqual({
+      ok: false,
+      error: 'invalid',
+    })
+  })
+
+  it('switches refunds from Restro back on as the Restro team only (#503)', async () => {
+    runTableCommand.mockResolvedValue(ok)
+    await switchRefundsOnAction({ venueId: VENUE })
+    const [scope, command] = runTableCommand.mock.calls[0] as [{ actor: unknown }, unknown]
+    expect(command).toEqual({ type: 'payment_account.refund_route_on' })
+    expect(scope.actor).toEqual({ kind: 'operator', userId: 'us_1' })
+    expect(personAtSharedDevice).not.toHaveBeenCalled()
+    // A PIN is no way in, and core refuses anyone who is not the Restro team.
+    expect(await switchRefundsOnAction({ venueId: VENUE, pin: '1234' })).toEqual({
       ok: false,
       error: 'invalid',
     })

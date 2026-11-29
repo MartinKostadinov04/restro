@@ -483,3 +483,31 @@ describe('the state in the alert’s details', () => {
     expect(withDelivery({ reference: 'K7Q' }, state)).toEqual({ reference: 'K7Q', delivery: state })
   })
 })
+
+describe('a receiver an alert keeps quiet (#503)', () => {
+  const refunded = (id: string, quiet: boolean) =>
+    alert({
+      id,
+      kind: 'payment_refunded',
+      ...(quiet ? { quietFor: ['push'] as const } : {}),
+    })
+
+  it('skips the push of a refund the owners need not be pushed about, and still tells the group', () => {
+    const result = plan([refunded('al_own', true)])
+    expect(result.steps).toEqual([
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_own'], ownersOnly: false },
+    ])
+  })
+
+  it('pushes a refund outside Restro to the owners alone, at any hour', () => {
+    const result = plan([refunded('al_out', false), refunded('al_own', true)], {
+      window: CLOSED_WINDOW,
+    })
+    expect(result.steps).toEqual([
+      { receiver: 'push', step: 'new', alertIds: ['al_out'], ownersOnly: true },
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_out'], ownersOnly: false },
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_own'], ownersOnly: false },
+    ])
+    expect(result.suppress).toEqual([])
+  })
+})

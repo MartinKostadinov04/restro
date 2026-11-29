@@ -416,3 +416,121 @@ describe('the refund and dispute alerts (#222)', () => {
     }
   })
 })
+
+describe('a refund outside Restro reaches the owners (#503)', () => {
+  // 02:00 in Sofia (UTC+2 in November).
+  const outside = {
+    kind: 'payment_refunded',
+    details: {
+      refundId: 'rf_1',
+      providerKind: 'stripe',
+      outsideRestro: true,
+      amountMinor: 4000,
+      currency: 'EUR',
+      seenAt: '2026-11-28T00:00:00.000Z',
+    },
+  }
+  const sofia = (locale: AlertLocale) => ({
+    ...context(locale),
+    provider: 'Stripe',
+    timeZone: 'Europe/Sofia',
+  })
+
+  it('pushes the amount and the time, in calm words', () => {
+    const push = alertMessage(outside, sofia('en'), 'new', 'push')
+    expect(push.title).toBe(
+      'Club Nova: a €40.00 refund was made in Stripe’s dashboard or outside Restro at 02:00',
+    )
+    expect(push.body).toBe('If nobody at the venue made it, tell Restro.')
+    const bg = alertMessage(outside, sofia('bg'), 'new', 'push')
+    expect(bg.title).toBe(
+      'Club Nova: направено е връщане на 40,00 € в таблото на Stripe или извън Restro в 02:00',
+    )
+    expect(bg.body).toBe('Ако никой в обекта не го е направил, кажете на Restro.')
+    for (const message of [push, bg]) {
+      expect(`${message.title} ${message.body}`).not.toMatch(/fraud|измам/i)
+    }
+  })
+
+  it('keeps today’s words for the venue group, with no amount', () => {
+    for (const receiver of ['venueTelegram', 'team', undefined] as const) {
+      const message = alertMessage(outside, sofia('en'), 'new', receiver)
+      expect(message.title).toBe('Table 7: a refund was made in Stripe. Make the storno in barsy.')
+      expect(`${message.title}${message.body}`).not.toMatch(/40|€/)
+    }
+  })
+
+  it('says the nightly check found it, at the time it did', () => {
+    const nightly = { ...outside, details: { ...outside.details, found: 'nightly' } }
+    const push = alertMessage(nightly, sofia('en'), 'new', 'push')
+    expect(push.title).toBe(
+      'Club Nova: a €40.00 refund was made in Stripe’s dashboard or outside Restro',
+    )
+    expect(push.body).toBe(
+      'Restro’s nightly check found it at 02:00. If nobody at the venue made it, tell Restro.',
+    )
+    expect(alertMessage(nightly, sofia('bg'), 'new', 'push').body).toBe(
+      'Нощната проверка на Restro го откри в 02:00. Ако никой в обекта не го е направил, кажете на Restro.',
+    )
+  })
+
+  it('names the provider only through the context', () => {
+    expect(
+      alertMessage(outside, { ...sofia('en'), provider: undefined }, 'new', 'push').title,
+    ).toBe(
+      'Club Nova: a €40.00 refund was made in the payment provider’s dashboard or outside Restro at 02:00',
+    )
+  })
+
+  it('pushes Restro’s own refund as the group reads it: it carries no amount', () => {
+    const own = {
+      kind: 'payment_refunded',
+      details: { refundId: 'rf_2', providerKind: 'stripe' },
+    }
+    expect(alertMessage(own, sofia('en'), 'new', 'push').title).toBe(
+      'Table 7: a refund was made in Stripe. Make the storno in barsy.',
+    )
+  })
+})
+
+describe('the stray-refund stop (#503)', () => {
+  const stop = {
+    kind: 'payment_refund_route_off',
+    details: {
+      reason: 'stray',
+      refundId: 'rf_1',
+      amountMinor: 1250,
+      currency: 'EUR',
+      seenAt: '2026-11-27T22:30:00.000Z',
+    },
+  }
+  const sofia = (locale: AlertLocale) => ({
+    ...context(locale),
+    provider: 'Stripe',
+    timeZone: 'Europe/Sofia',
+  })
+
+  it('tells the owners Restro’s team switches refunds back on, and points to the dashboard meanwhile', () => {
+    const push = alertMessage(stop, sofia('en'), 'new', 'push')
+    expect(push.title).toBe('Club Nova: refunds from Restro are switched off')
+    expect(push.body).toBe(
+      'A €12.50 refund carrying Restro’s mark was made at 00:30 that Restro did not send. Restro’s team switches refunds from Restro back on after checking. Meanwhile, refund in Stripe’s dashboard.',
+    )
+    expect(alertMessage(stop, sofia('bg'), 'new', 'push').body).toBe(
+      'Направено е връщане на 12,50 € с отметката на Restro в 00:30, което Restro не е изпратил. Екипът на Restro включва отново връщанията от Restro след проверка. Дотогава връщайте през таблото на Stripe.',
+    )
+  })
+
+  it('never sends the owners to Settings, and names no amount to the team', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      for (const receiver of ['push', 'team'] as const) {
+        const message = alertMessage(stop, sofia(locale), 'new', receiver)
+        expect(`${message.title} ${message.body}`).not.toMatch(/Settings|Настройки/)
+      }
+    }
+    const team = alertMessage(stop, sofia('en'), 'new', 'team')
+    expect(team.body).toBe(
+      'A refund carrying Restro’s mark was made that Restro did not send. Restro’s team switches refunds from Restro back on after checking. Meanwhile, refund in Stripe’s dashboard.',
+    )
+  })
+})
