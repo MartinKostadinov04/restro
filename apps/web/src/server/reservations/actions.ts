@@ -12,12 +12,14 @@
 // `reservations.tonight` to read, `reservations.block` to write. A failure is a plain `{ ok: false }`
 // with the detail in the log, never on the screen.
 import { addDaysToDay, idSchema, localInstant, serviceDate } from '@restro/core'
+import { guestLinkToken, guestLinkTokenHash } from '@restro/core/service'
 import type { Venue } from '@restro/db'
 import { z } from 'zod'
 
 import { BLOCK_REASONS } from '@/reservations/block-reasons'
 import { BOOKING_REASONS } from '@/reservations/booking-reasons'
 
+import { serverEnv } from '../env'
 import { logError } from '../log'
 import { prepaymentTermsOf } from '../prepayment-terms'
 import { requireTenant } from '../session'
@@ -917,6 +919,65 @@ export async function recordReservationMoneyAction(input: unknown): Promise<RvWr
       ...(method === undefined ? {} : { method }),
       ...(returned === undefined ? {} : { returned }),
     },
+  )
+}
+
+const SendPaymentLink = z.strictObject({
+  venueId,
+  reservationId: idSchema('rv'),
+  /** The guest's email, typed where the record holds none or holds another; null keeps it. */
+  email: z.string().trim().max(200).pipe(z.email()).nullable(),
+  pin,
+})
+
+/**
+ * "Send payment link" (#583): the guest gets an email with his own booking link, where he pays the
+ * prepayment as on the booking page (Turnstile first). The link's token is worked out here from the
+ * guest link's key and only its hash goes to the command; without the key, the platform's gate or
+ * the venue's card payments there is no link to send. `reservations.pay_rule`, checked inside.
+ */
+export async function sendPaymentLinkAction(input: unknown): Promise<RvWriteResult> {
+  const parsed = SendPaymentLink.safeParse(input)
+  if (!parsed.success) return invalidWrite()
+  const { venueId: id, reservationId, email, pin: typed } = parsed.data
+  const scope = await scopeOf(id)
+  if (scope === null) return { ok: false, error: 'venue_missing' }
+  const key = serverEnv().GUEST_LINK_KEY
+  if (key === undefined) return { ok: false, error: 'link_unavailable' }
+  const terms = await prepaymentTermsOf(scope.tenantId, scope.venue)
+  if (!terms.allowed) return { ok: false, error: 'prepayment_off' }
+  if (!terms.payingOn) return { ok: false, error: 'paying_not_set_up' }
+  return performReservationWrite(
+    { venueId: id, ...withPin(typed) },
+    {
+      type: 'reservation.send_payment_link',
+      reservationId,
+      tokenHash: guestLinkTokenHash(guestLinkToken(key, reservationId)),
+      email,
+    },
+  )
+}
+
+const PaidInCash = z.strictObject({
+  venueId,
+  reservationId: idSchema('rv'),
+  /** The amount the confirmation named, minor units (rule 8): a changed amount is refused. */
+  amountMinor: z.number().int().min(1).max(1_000_000),
+  pin,
+})
+
+/**
+ * "Paid in cash" (#583): the prepayment is recorded as paid at the venue, the amount the
+ * confirmation named; a card form still open is closed. No table's bill is touched.
+ * `reservations.pay_rule`, checked inside; the Log names who.
+ */
+export async function paidInCashAction(input: unknown): Promise<RvWriteResult> {
+  const parsed = PaidInCash.safeParse(input)
+  if (!parsed.success) return invalidWrite()
+  const { venueId: id, reservationId, amountMinor, pin: typed } = parsed.data
+  return performReservationWrite(
+    { venueId: id, ...withPin(typed) },
+    { type: 'reservation.paid_in_cash', reservationId, amountMinor },
   )
 }
 

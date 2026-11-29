@@ -76,6 +76,7 @@ const row = (over: Partial<RvRowView> = {}): RvRowView => ({
   byVenue: false,
   seatedAt: null,
   endedAt: null,
+  prepayment: 'none',
   ...over,
 })
 
@@ -100,6 +101,7 @@ const night = (over: Partial<RvNightView> = {}): RvNightView => {
     counts: over.counts ?? {
       all: rows.length,
       late: rows.filter((one) => one.late).length,
+      prepayment: 0,
       byStatus,
     },
   }

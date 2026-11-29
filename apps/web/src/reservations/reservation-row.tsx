@@ -150,6 +150,12 @@ export function ReservationRow({
               {t('s_late')}
             </Badge>
           ) : null}
+          {/* The money the club still wants (#583): a word, never a colour alone. */}
+          {row.prepayment === 'pending' || row.prepayment === 'lapsed' ? (
+            <Badge variant="outline" data-testid="rv-prepay-word">
+              {t(row.prepayment === 'pending' ? 'rw_prepay_pending' : 'rw_prepay_lapsed')}
+            </Badge>
+          ) : null}
         </span>
         <ChevronRightIcon
           aria-hidden

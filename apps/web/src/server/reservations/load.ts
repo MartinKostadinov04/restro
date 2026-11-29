@@ -21,6 +21,7 @@ import {
 import type { Venue } from '@restro/db'
 
 import { getPool } from '../db'
+import { prepaymentTermsOf } from '../prepayment-terms'
 import {
   type RvArrivalChecksView,
   type RvChecksView,
@@ -105,7 +106,7 @@ export async function loadReservationNight(
 
 /** One reservation for its sheet; null `detail` when the venue has no such line. */
 export async function loadReservationDetail(
-  scope: RvScope,
+  scope: RvScope & { readonly venue: Pick<Venue, 'id' | 'timezone' | 'currency'> },
   reservationId: string,
   /** The person a shared device remembers, whose lines are this reader's own (S18). */
   deviceStaffMemberId: string | null = null,
@@ -116,10 +117,22 @@ export async function loadReservationDetail(
     deviceStaffMemberId,
   })
   if (!read.ok) return read
+  // Send payment link wants a venue that can take a card now (#583): the platform's gate and its
+  // own payment account. Read only for a sheet that may offer it.
+  const offers = read.detail?.prepaymentOffers
+  const terms =
+    offers?.link === true || offers?.confirmLink === true
+      ? await prepaymentTermsOf(scope.tenantId, scope.venue)
+      : null
+  const paying = {
+    on: terms !== null && terms.allowed && terms.payingOn,
+    currency: terms?.currency ?? scope.venue.currency,
+  }
   return {
     ok: true,
     frame: rvFrameOf(read.access, scope.venue.id),
-    detail: read.detail === null ? null : rvDetailView(read.detail, read.access.venue.timezone),
+    detail:
+      read.detail === null ? null : rvDetailView(read.detail, read.access.venue.timezone, paying),
   }
 }
 

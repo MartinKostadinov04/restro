@@ -8,6 +8,11 @@
 //        its Cancel, behind Turnstile: core's `cancelGuestBooking`, the guest command
 //        `reservation.guest_cancel` through `applyService`, with the cancellation's email queued in
 //        the same transaction (#592).
+//   POST /api/booking/link/<token>/pay
+//        the pay step of a booking whose prepayment reads "Prepayment pending" (#583), behind
+//        Turnstile: core's `payGuestBooking`, the guest command `reservation.guest_pay`, with the
+//        prepayment's first step queued in the same transaction. The answer is the payment handle
+//        the page then follows as the booking page does (`/api/booking/payment`).
 //
 // The token travels in the path only, never in a query string, and is never logged: the logs name
 // the event and the venue. An unknown, a malformed and an expired token get the same answer, 404
@@ -19,13 +24,14 @@
 // not guessing. The logic sits here, apart from the route file, so tests can call it with their own
 // pool.
 
-import { JOB_NAMES } from '@restro/core'
+import { JOB_NAMES, prepaymentsAllowed } from '@restro/core'
 import {
   type GuestLinkBooking as CoreGuestLinkBooking,
   cancelGuestBooking,
   guestEmailJobOf,
   type HumanCheck,
   MAX_GUEST_LINK_TOKEN_LENGTH,
+  payGuestBooking,
   readGuestBooking,
   type ServiceOptions,
 } from '@restro/core/service'
@@ -39,6 +45,8 @@ import {
   GuestLinkBookingSchema,
   GuestLinkQuerySchema,
   type GuestLinkRefusal,
+  type GuestPayReply,
+  GuestPayReplySchema,
   guestLinkRefusalOf,
 } from '@restro/shell'
 
@@ -59,6 +67,8 @@ export interface BookingLinkApiDeps {
   readonly limiter?: BadCodeLimiter
   /** Queues the cancellation's email in the command's transaction; tests pass their own. */
   readonly queueJobs?: ServiceOptions['queueJobs']
+  /** Whether the platform lets prepayments run here (`prepaymentsAllowed`, #583). */
+  readonly prepaymentsAllowed?: boolean
 }
 
 const HEADERS = {
@@ -120,6 +130,7 @@ function wireOf(booking: CoreGuestLinkBooking): GuestLinkBooking {
     state: booking.state,
     canCancel: booking.canCancel,
     nightStarted: booking.nightStarted,
+    prepayment: booking.prepayment,
   } satisfies Record<keyof GuestLinkBooking, unknown>)
 }
 
@@ -140,6 +151,7 @@ export async function handleGuestLinkRead(
       token: tokenOf(token),
       guestLinkKey: deps.guestLinkKey,
       now: deps.now?.() ?? new Date(),
+      prepaymentsAllowed: deps.prepaymentsAllowed === true,
     })
     if (booking === null) return gone()
     return json(wireOf(booking))
@@ -197,6 +209,7 @@ export async function handleGuestLinkCancel(
       token: tokenOf(token),
       guestLinkKey: deps.guestLinkKey,
       now,
+      prepaymentsAllowed: deps.prepaymentsAllowed === true,
     })
     if (booking === null) return gone()
     return json(
@@ -209,6 +222,80 @@ export async function handleGuestLinkCancel(
     logError('booking_link_cancel_failed', error)
     return refusal('unavailable', 500)
   }
+}
+
+/** The pay step's refusal, in the pay step's own reply shape. */
+function payRefusal(code: GuestLinkRefusal, status: number): Response {
+  return json(
+    GuestPayReplySchema.parse({ ok: false, refusal: code } satisfies GuestPayReply),
+    status,
+  )
+}
+
+/** `POST /api/booking/link/<token>/pay`. */
+export async function handleGuestLinkPay(
+  request: Request,
+  token: string,
+  deps: BookingLinkApiDeps,
+): Promise<Response> {
+  const body = await readCapped(request, BOOKING_API_MAX_BYTES)
+  if (!body.ok) return payRefusal('invalid_request', 413)
+  let raw: unknown
+  try {
+    raw = JSON.parse(body.text)
+  } catch {
+    return payRefusal('invalid_request', 400)
+  }
+  // The same body as the Cancel's: the venue, the page's action id and Turnstile's token.
+  const parsed = GuestCancelRequestSchema.safeParse(raw)
+  if (!parsed.success) return payRefusal('invalid_request', 400)
+  if (!allowed(deps.limiter ?? bookingLinks, request)) return payRefusal('rate_limited', 429)
+  const form = parsed.data
+  try {
+    const result = await payGuestBooking(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      token: tokenOf(token),
+      guestLinkKey: deps.guestLinkKey,
+      actionId: form.actionId,
+      ...(form.humanToken === undefined ? {} : { humanToken: form.humanToken }),
+      humanCheck: deps.humanCheck,
+      onGuard: (kind) => logInfo('booking_link_guard', { guard: kind, venueId: form.venue }),
+      queueJobs: deps.queueJobs ?? queuePaymentSteps,
+      prepaymentsAllowed: deps.prepaymentsAllowed === true,
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status !== 'accepted' || result.prepaymentHandle === undefined) {
+      const code = result.status === 'accepted' ? 'unavailable' : guestLinkRefusalOf(result.code)
+      if (code === 'link_unknown') return payRefusal('link_unknown', 404)
+      if (code === 'unavailable') {
+        logInfo('booking_link_pay_refused', {
+          venueId: form.venue,
+          code: result.status === 'accepted' ? 'no_handle' : result.code,
+        })
+      }
+      return payRefusal(code, code === 'human_check' ? 403 : 409)
+    }
+    logInfo('booking_link_pay_started', { venueId: form.venue })
+    return json(
+      GuestPayReplySchema.parse({
+        ok: true,
+        prepayment: { handle: result.prepaymentHandle },
+      } satisfies GuestPayReply),
+    )
+  } catch (error) {
+    logError('booking_link_pay_failed', error)
+    return payRefusal('unavailable', 500)
+  }
+}
+
+/** The pay step's prepayment: the worker makes its hold, queued in the command's transaction. */
+const queuePaymentSteps: NonNullable<ServiceOptions['queueJobs']> = async (
+  _result,
+  queue,
+  owed,
+) => {
+  await enqueuePaymentStepsIn(queue, owed)
 }
 
 /** The cancellation's guest email, queued in the command's own transaction (#592). */
@@ -231,5 +318,6 @@ export function bookingLinkApiDeps(pool: DbPool): BookingLinkApiDeps {
     pool,
     humanCheck: turnstileCheck(env.TURNSTILE_SECRET_KEY),
     guestLinkKey: env.GUEST_LINK_KEY,
+    prepaymentsAllowed: prepaymentsAllowed(process.env),
   }
 }

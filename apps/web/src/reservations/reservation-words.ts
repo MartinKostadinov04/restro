@@ -12,7 +12,7 @@ import type { PayRule } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback } from 'react'
 import type { RvHistoryView, RvRowView, RvStatus } from '@/server/reservations/view'
-import { MONEY_SENTENCES } from '@/tonight/log-sentence'
+import { MONEY_SENTENCES, PREPAYMENT_SENTENCES } from '@/tonight/log-sentence'
 
 /** The state of one reservation, as its row and its sheet say it. */
 export function useStatusWord() {
@@ -133,6 +133,8 @@ export function useHistoryText() {
         })
       case 'reservation.money':
         return t(MONEY_SENTENCES[line.toState ?? ''] ?? 'lg_rv_money_other')
+      case 'reservation.prepayment':
+        return t(PREPAYMENT_SENTENCES[line.toState ?? ''] ?? 'lg_rv_prepay_other')
       default:
         return null
     }

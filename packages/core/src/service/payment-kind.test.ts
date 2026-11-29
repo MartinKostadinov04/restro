@@ -79,6 +79,19 @@ describe("a held prepayment's next step (#582; D136)", () => {
     expect(prepaymentNextStep(at('requested', new Date()))).toBe('release')
   })
 
+  it('lets it go once the money is on the record another way, even a capture already due (#583)', () => {
+    for (const prepayMethod of ['cash', 'card', 'bank_transfer']) {
+      for (const status of ['requested', 'reserved', 'seated']) {
+        const reservation = { ...at(status), prepayMethod }
+        expect(prepaymentNextStep(reservation), `${prepayMethod} ${status}`).toBe('release')
+        expect(prepaymentNextStep(reservation, true), `${prepayMethod} due`).toBe('release')
+      }
+    }
+    // The hold's own capture (`online`) and no method at all change nothing.
+    expect(prepaymentNextStep({ ...at('reserved'), prepayMethod: 'online' })).toBe('capture')
+    expect(prepaymentNextStep({ ...at('requested'), prepayMethod: null })).toBe('wait')
+  })
+
   it('takes the sheet amount, never above what the card holds', () => {
     fc.assert(
       fc.property(

@@ -38,9 +38,18 @@ import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-rea
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { type ReservationMoneyRead, readMoney } from './money'
+import { readOnlineSettings } from './online-settings'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
 import { prepaymentNotTaken } from './prepayment'
+import {
+  confirmOffersLink,
+  type PrepaymentLife,
+  paidInCashOffered,
+  paymentLinkOffered,
+  prepaymentLife,
+  prepaymentWanted,
+} from './prepayment-life'
 import { nightWritable, type ReservationRefusal } from './rows'
 import {
   endedByNightEnd,
@@ -116,12 +125,16 @@ export interface ReservationRow {
   readonly cancelledByVenue: boolean
   /** When the row last changed, so a sheet can tell that somebody else has moved on. */
   readonly updatedAt: Date
+  /** Where its prepayment stands (#583): "Prepayment pending" and "No longer paid" read from it. */
+  readonly prepayment: PrepaymentLife
 }
 
 /** The counts the filters carry: every status with a row, plus the whole night and the late ones. */
 export interface ReservationCounts {
   readonly all: number
   readonly late: number
+  /** The bookings whose prepayment still wants the money: pending, or the hold lapsed (#583). */
+  readonly prepayment: number
   readonly byStatus: Readonly<Record<ReservationStatus, number>>
 }
 
@@ -200,12 +213,36 @@ export interface ReservationDetail {
   readonly prepayment: ReservationPrepaymentRead | null
   /** The money on it (#584): the sheet's Money line; null where there is none. */
   readonly money: ReservationMoneyRead | null
+  /** What the sheet may offer for the money while it is not in (#583). */
+  readonly prepaymentOffers: ReservationPrepaymentOffers
+}
+
+/**
+ * The prepayment's buttons (#583), as the booking's own state allows them. The venue's payment
+ * account and the platform's gate are the web's to add: core reaches no provider.
+ */
+export interface ReservationPrepaymentOffers {
+  /** "Send payment link": a booking ahead whose card is not held, the venue asking a prepayment. */
+  readonly link: boolean
+  /** "Paid in cash": money asked for and not in. */
+  readonly cash: boolean
+  /** Confirm says the hold lapsed and offers the link again. */
+  readonly confirmLink: boolean
+  /** What the link asks: the booking's own amount, else the venue's online amount; null for none. */
+  readonly amountMinor: number | null
 }
 
 /** How a booking's prepayment stands, for the sheet's Prepayment line (#582). */
 export interface ReservationPrepaymentRead {
-  /** Asked (the card not held yet), held, taken, let go, or not taken (the capture failed). */
-  readonly state: 'asked' | 'held' | 'taken' | 'released' | 'not_taken'
+  /**
+   * Asked (the card not held yet), held, taken, let go, not taken (the capture failed), lapsed (the
+   * hold ran out at its deadline, #583), or paid in cash (#583).
+   */
+  readonly state: 'asked' | 'held' | 'taken' | 'released' | 'not_taken' | 'lapsed' | 'cash'
+  /** Its life as `prepaymentLife` reads it (#583). */
+  readonly life: PrepaymentLife
+  /** A payment of the guest's card stands behind it, so its amount can change before Confirm. */
+  readonly withPayment: boolean
   /** What Confirm takes (or took), minor units of `currency`. */
   readonly amountMinor: number
   /** What the guest's card holds: the most the amount can be (a hold is never raised). */
@@ -236,14 +273,17 @@ async function prepaymentOfRow(
   venueId: string,
   row: {
     readonly prepayState: string
+    readonly prepayMethod: string | null
     readonly prepayMinor: number | null
     readonly prepayCurrency: string | null
     readonly prepayPaymentId: string | null
   },
+  now: Date,
 ): Promise<ReservationPrepaymentRead | null> {
-  if (row.prepayState === 'none' || row.prepayMinor === null || row.prepayCurrency === null) {
-    return null
-  }
+  if (row.prepayMinor === null || row.prepayCurrency === null) return null
+  // Paid in cash leaves the online prepayment at none and the money on the record (#583, #584).
+  const cash = row.prepayMethod === 'cash'
+  if (row.prepayState === 'none' && !cash) return null
   const [payment] =
     row.prepayPaymentId === null
       ? []
@@ -252,6 +292,7 @@ async function prepaymentOfRow(
             state: payments.state,
             reason: payments.reason,
             amountMinor: payments.amountMinor,
+            captureBefore: payments.captureBefore,
           })
           .from(payments)
           .where(
@@ -261,14 +302,22 @@ async function prepaymentOfRow(
               eq(payments.kind, 'prepayment'),
             ),
           )
-  const state =
-    payment !== undefined && prepaymentNotTaken(payment)
+  const life = prepaymentLife({ ...row, payment: payment ?? null }, now)
+  const state = cash
+    ? 'cash'
+    : payment !== undefined && prepaymentNotTaken(payment)
       ? 'not_taken'
-      : row.prepayState === 'held' || row.prepayState === 'taken' || row.prepayState === 'released'
-        ? row.prepayState
-        : 'asked'
+      : life === 'lapsed'
+        ? 'lapsed'
+        : row.prepayState === 'held' ||
+            row.prepayState === 'taken' ||
+            row.prepayState === 'released'
+          ? row.prepayState
+          : 'asked'
   return {
     state,
+    life,
+    withPayment: payment !== undefined,
     amountMinor: row.prepayMinor,
     heldMinor: payment?.amountMinor ?? row.prepayMinor,
     currency: row.prepayCurrency,
@@ -413,6 +462,11 @@ const nightColumns = {
   seatedAt: reservations.seatedAt,
   endedAt: reservations.endedAt,
   updatedAt: reservations.updatedAt,
+  prepayState: reservations.prepayState,
+  prepayMethod: reservations.prepayMethod,
+  paymentState: payments.state,
+  paymentReason: payments.reason,
+  paymentCaptureBefore: payments.captureBefore,
 } as const
 
 /** The Area an online request asked for (#580), joined by name for the list and the sheet. */
@@ -420,6 +474,41 @@ const askedArea = and(
   eq(areas.tenantId, reservations.tenantId),
   eq(areas.id, reservations.requestedAreaId),
 )
+
+/** The booking's own prepayment (#583), joined for the list's word and the Pending count. */
+const ownPrepayment = and(
+  eq(payments.tenantId, reservations.tenantId),
+  eq(payments.id, reservations.prepayPaymentId),
+  eq(payments.kind, 'prepayment'),
+)
+
+/** Where a listed row's prepayment stands, from the columns `nightColumns` joins (#583). */
+function lifeOfListed(
+  row: {
+    readonly prepayState: string
+    readonly prepayMethod: string | null
+    readonly paymentState: string | null
+    readonly paymentReason: string | null
+    readonly paymentCaptureBefore: Date | null
+  },
+  now: Date,
+): PrepaymentLife {
+  return prepaymentLife(
+    {
+      prepayState: row.prepayState,
+      prepayMethod: row.prepayMethod,
+      payment:
+        row.paymentState === null
+          ? null
+          : {
+              state: row.paymentState,
+              reason: row.paymentReason,
+              captureBefore: row.paymentCaptureBefore,
+            },
+    },
+    now,
+  )
+}
 
 /** One night of a venue, with the nights around it that hold something. */
 export async function readReservationNight(
@@ -451,6 +540,7 @@ export async function readReservationNight(
       .from(reservations)
       .leftJoin(guests, eq(guests.id, reservations.guestId))
       .leftJoin(areas, askedArea)
+      .leftJoin(payments, ownPrepayment)
       .where(nightOf)
       // Arrival order, not the order the bookings were taken in (D135, the lead's call).
       .orderBy(asc(reservations.startsAt), asc(reservations.id))
@@ -483,6 +573,7 @@ export async function readReservationNight(
         endedAt: row.endedAt,
         cancelledByVenue: status === 'cancelled' && row.reason === UNDONE_ARRIVAL_REASON,
         updatedAt: row.updatedAt,
+        prepayment: lifeOfListed(row, now),
       }
       return { ...party, late: isLate(party, now) }
     }
@@ -498,6 +589,7 @@ export async function readReservationNight(
             .from(reservations)
             .leftJoin(guests, eq(guests.id, reservations.guestId))
             .leftJoin(areas, askedArea)
+            .leftJoin(payments, ownPrepayment)
             .where(
               and(
                 eq(reservations.venueId, reader.venue.id),
@@ -516,9 +608,11 @@ export async function readReservationNight(
 
     const byStatus = emptyByStatus()
     let late = 0
+    let prepayment = 0
     for (const row of rows) {
       byStatus[row.status] += 1
       if (row.late) late += 1
+      if (prepaymentWanted(row.prepayment)) prepayment += 1
     }
 
     const [night] = await tx
@@ -556,7 +650,7 @@ export async function readReservationNight(
         rows,
         waiting: await waitingParties(tx, reader.venue.id, day, now),
         deleted: binned.map((row) => toRow(row, binnedSpots)),
-        counts: { all: rows.length, late, byStatus },
+        counts: { all: rows.length, late, prepayment, byStatus },
         hasMore: found.length > page.length,
         days: days.map((row) => row.day),
       },
@@ -594,6 +688,7 @@ const HISTORY_KINDS = [
   'reservation.restored',
   'reservation.pay_rule',
   'reservation.money',
+  'reservation.prepayment',
 ] as const
 
 /**
@@ -648,10 +743,10 @@ export async function readReservationDetail(
         payRule: reservations.payRule,
         askedFor: areas.name,
         prepayState: reservations.prepayState,
+        prepayMethod: reservations.prepayMethod,
         prepayMinor: reservations.prepayMinor,
         prepayCurrency: reservations.prepayCurrency,
         prepayPaymentId: reservations.prepayPaymentId,
-        prepayMethod: reservations.prepayMethod,
         prepayReturn: reservations.prepayReturn,
       })
       .from(reservations)
@@ -740,13 +835,25 @@ export async function readReservationDetail(
       reservationId: row.id,
       settings: readPayFirstSettings(venue?.settings ?? {}),
     })
-    const prepayment = await prepaymentOfRow(tx, reader.venue.id, row)
+    const prepayment = await prepaymentOfRow(tx, reader.venue.id, row, now)
+    const life: PrepaymentLife = prepayment?.life ?? 'none'
+    // The link asks the booking's own amount, else the venue's online one; none where the venue
+    // asks no prepayment (the command refuses `prepayment_off` the same way).
+    const [asked] = await tx
+      .select({ online: reservationSettings.online })
+      .from(reservationSettings)
+      .where(eq(reservationSettings.venueId, reader.venue.id))
+    const asking = readOnlineSettings(asked?.online)
+    const linkAmount =
+      asking.prepayment && asking.prepaymentMinor !== null
+        ? (row.prepayMinor ?? asking.prepaymentMinor)
+        : null
 
     return {
       ok: true,
       access,
       detail: {
-        row: { ...party, late: isLate(party, now) },
+        row: { ...party, prepayment: life, late: isLate(party, now) },
         serviceDate: row.serviceDate,
         madeBy: row.madeBy === null ? null : (named.get(`staff:${row.madeBy}`) ?? null),
         email: row.guestEmail,
@@ -762,6 +869,12 @@ export async function readReservationDetail(
         payRule: { rule: storedPayRule(row.payRule), beaten },
         prepayment,
         money: await readMoney(tx, row),
+        prepaymentOffers: {
+          link: linkAmount !== null && paymentLinkOffered(life, status),
+          cash: paidInCashOffered(life, status),
+          confirmLink: linkAmount !== null && confirmOffersLink(life),
+          amountMinor: linkAmount,
+        },
         endedByNightEnd: endedByNightEnd(
           entries
             .filter((entry) => entry.kind === 'reservation.status')

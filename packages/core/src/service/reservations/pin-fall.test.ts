@@ -77,6 +77,12 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'prepayment.hold_unknown': null,
   'prepayment.settle': null,
   'prepayment.captured': null,
+  // #583: the payment link and cash are money on a reservation; the guest's pay step and the
+  // worker's warning nobody on staff taps.
+  'reservation.send_payment_link': 'pay_rule',
+  'reservation.paid_in_cash': 'pay_rule',
+  'reservation.guest_pay': null,
+  'prepayment.warn': null,
   'reservation.hold_spots': 'spots',
   'reservation.release_spots': 'spots',
   // #331: changing a party's tables is the same tap as holding or freeing its spots.

@@ -70,6 +70,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
     byVenue: false,
     seatedAt: null,
     endedAt: null,
+    prepayment: 'none',
   },
   day: '2026-11-20',
   made: null,
@@ -84,6 +85,13 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
   endedByNightEnd: false,
   prepayment: null,
   money: null,
+  prepaymentOffers: {
+    link: false,
+    cash: false,
+    confirmLink: false,
+    amountMinor: null,
+    currency: 'EUR',
+  },
 })
 
 /** Opens the sheet on the first version, then answers every later read with the second. */

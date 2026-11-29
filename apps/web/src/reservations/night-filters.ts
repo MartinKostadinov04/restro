@@ -10,18 +10,36 @@
 // queue's order is its meaning, so `waitingQueue` puts the party that has waited longest at the
 // top. It is the same rows under the same filter, in the order core read the queue in — never a
 // second list.
+//
+// "Prepayment pending" (#583) is the chip of the bookings whose prepayment the club still wants:
+// asked for and not in, or whose card hold ran out. It sits after "Requested", another thing to
+// chase, and is drawn only where a booking is behind it.
 import type { RvCountsView, RvRowView, RvStatus, RvWaitingView } from '@/server/reservations/view'
 
 import { RV_STATUSES } from './statuses'
 
-/** One filter: everything, the late ones, or one state. */
-export type ReservationFilter = 'all' | 'late' | RvStatus
+/** One filter: everything, the late ones, the prepayments still wanted, or one state. */
+export type ReservationFilter = 'all' | 'late' | 'prepayment' | RvStatus
+
+/** The lives of a prepayment the club still wants (#583), as core's `prepaymentWanted`. */
+const WANTED = ['pending', 'lapsed'] as const
+
+/** Whether a row's prepayment is still wanted: it reads "Prepayment pending" or "No longer paid". */
+export function rowWantsPrepayment(row: RvRowView): boolean {
+  return (WANTED as readonly string[]).includes(row.prepayment)
+}
 
 /**
  * The filters in the order they are drawn. Every state has one of its own, so no row is
  * unreachable (D138's eight states, not the seven the ticket names).
  */
-export const RESERVATION_FILTERS: readonly ReservationFilter[] = ['all', 'late', ...RV_STATUSES]
+export const RESERVATION_FILTERS: readonly ReservationFilter[] = [
+  'all',
+  'late',
+  'requested',
+  'prepayment',
+  ...RV_STATUSES.filter((status) => status !== 'requested'),
+]
 
 /** The rows a filter leaves. */
 export function filterRows(
@@ -30,6 +48,7 @@ export function filterRows(
 ): readonly RvRowView[] {
   if (filter === 'all') return rows
   if (filter === 'late') return rows.filter((row) => row.late)
+  if (filter === 'prepayment') return rows.filter(rowWantsPrepayment)
   return rows.filter((row) => row.status === filter)
 }
 
@@ -37,6 +56,7 @@ export function filterRows(
 export function filterCount(counts: RvCountsView, filter: ReservationFilter): number {
   if (filter === 'all') return counts.all
   if (filter === 'late') return counts.late
+  if (filter === 'prepayment') return counts.prepayment
   return counts.byStatus[filter] ?? 0
 }
 

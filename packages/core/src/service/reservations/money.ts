@@ -38,6 +38,7 @@ import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
+import { type PrepaymentLife, prepaymentLife, prepaymentWanted } from './prepayment-life'
 import { lockReservation, type Reservation, refuse } from './rows'
 
 /** How money recorded by hand came: the closed list less `online`, which only the provider marks. */
@@ -205,7 +206,7 @@ export async function answerMoney(
 ): Promise<MoneyAnswer | null> {
   if (answer === undefined || money === null) return null
   if (reservation.prepayReturn === answer) return answer
-  // counts-unaffected: only the money record's own columns move, which no night counts (D144).
+  // counts-unaffected: only `prepay_return` moves, which no night's counts read (D144).
   await stx.tx
     .update(reservations)
     .set({ prepayReturn: answer, ...stx.provenance, updatedAt: sql`now()` })
@@ -225,34 +226,38 @@ export async function answerMoney(
   return answer
 }
 
-/** The payment reason a hold that ran out at its deadline is let go with (`prepayment.check`). */
-const HOLD_LAPSED_REASON = 'expired'
-
 /**
- * Where an online prepayment still open stands, as #583's prepayment life reads it: `pending`
- * (asked, no card held yet), `lapsed` (the hold ran out at its deadline, let go `expired` or the
- * deadline past before the check ran), `held` (the card holds it), or null for anything else.
+ * Where the booking's prepayment stands now, as #583's prepayment life reads it (one definition):
+ * the reservation's `prepay_` columns, its payment's state, reason and capture deadline, and the
+ * database's clock. A plain read of the payment under the reservation's lock.
  */
-async function prepaymentPendingNow(
+async function prepaymentLifeNow(
   stx: ServiceTx,
-  reservation: { readonly prepayState: string; readonly prepayPaymentId: string | null },
-): Promise<'pending' | 'lapsed' | 'held' | null> {
-  if (reservation.prepayState === 'asked') return 'pending'
-  if (reservation.prepayState !== 'held' && reservation.prepayState !== 'released') return null
+  reservation: {
+    readonly prepayState: string
+    readonly prepayMethod: string | null
+    readonly prepayPaymentId: string | null
+  },
+): Promise<PrepaymentLife> {
   const [payment] =
     reservation.prepayPaymentId === null
       ? []
       : await stx.tx
-          .select({ reason: payments.reason, captureBefore: payments.captureBefore })
+          .select({
+            state: payments.state,
+            reason: payments.reason,
+            captureBefore: payments.captureBefore,
+          })
           .from(payments)
           .where(and(eq(payments.id, reservation.prepayPaymentId), eq(payments.kind, 'prepayment')))
-  if (reservation.prepayState === 'released') {
-    return payment?.reason === HOLD_LAPSED_REASON ? 'lapsed' : null
-  }
-  const before = payment?.captureBefore ?? null
-  if (before === null) return 'held'
-  const now = await stx.dbNow()
-  return now.getTime() >= before.getTime() ? 'lapsed' : 'held'
+  return prepaymentLife(
+    {
+      prepayState: reservation.prepayState,
+      prepayMethod: reservation.prepayMethod,
+      payment: payment ?? null,
+    },
+    await stx.dbNow(),
+  )
 }
 
 /**
@@ -278,9 +283,10 @@ export async function recordMoney(
   if (reservation === null) return refuse('reservation_missing')
   if (reservation.deletedAt !== null && typed) return refuse('reservation_missing')
   if (reservation.kind === 'block') return refuse('kind_not_allowed')
-  const pending = await prepaymentPendingNow(stx, reservation)
-  if (pending === 'pending' || pending === 'lapsed') return refuse('prepayment_pending')
-  if (pending === 'held') return refuse('prepayment_open')
+  const life = await prepaymentLifeNow(stx, reservation)
+  // Cash for money asked and not in goes through "Paid in cash" (#583), never here.
+  if (prepaymentWanted(life)) return refuse('prepayment_pending')
+  if (life === 'held') return refuse('prepayment_open')
   if (typed && reservation.prepayMethod === 'online') return refuse('money_online')
   if (!typed && reservation.prepayMethod === null) return refuse('money_missing')
   // What the provider gave back whole is its to state (story 25): no hand reads it otherwise.
@@ -315,7 +321,7 @@ export async function recordMoney(
   ) {
     return accepted(null, { details: { ...details, changed: false } })
   }
-  // counts-unaffected: only the money record's own columns move, which no night counts (D144).
+  // The amount and how it came are what the night's money totals count (#360): the night is named.
   await stx.tx
     .update(reservations)
     .set({
@@ -327,6 +333,7 @@ export async function recordMoney(
       updatedAt: sql`now()`,
     })
     .where(eq(reservations.id, reservation.id))
+  stx.touchNight(reservation.serviceDate)
   const recorded =
     amountMinor !== reservation.prepayMinor ||
     currency !== reservation.prepayCurrency ||
@@ -367,7 +374,7 @@ export async function recordPrepaymentRefund(
   const ours = reservation.prepayPaymentId === payment.id && reservation.prepayMethod === 'online'
   const marks = whole && ours && reservation.prepayReturn !== 'given_back'
   if (marks) {
-    // counts-unaffected: only the money record's own columns move, which no night counts (D144).
+    // counts-unaffected: only `prepay_return` moves, which no night's counts read (D144).
     await stx.tx
       .update(reservations)
       .set({ prepayReturn: 'given_back', ...stx.provenance, updatedAt: sql`now()` })

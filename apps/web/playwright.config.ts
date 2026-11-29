@@ -74,6 +74,9 @@ const serverEnvironment = (origin: string) => ({
   // Not production: the simulated provider's stand-in onboarding page (#398) is offered only where
   // the environment is named and is not production, as the worker's simulator is.
   PAYMENTS_ENV: 'test',
+  // The platform's prepayment gate (#582), open on the test servers only, against the simulated
+  // provider: the reservations' Send payment link (#583) needs it. Never opened anywhere else.
+  PREPAYMENTS_ALLOWED: 'true',
   // Tonight's "Turn on" (RR-86) needs the public key; the spec stubs the browser's push APIs. In the
   // key's shape, no key at all: nothing is ever pushed in a test.
   VAPID_PUBLIC_KEY: `B${'p'.repeat(86)}`,

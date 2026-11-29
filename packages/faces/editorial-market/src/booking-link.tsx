@@ -6,11 +6,16 @@
 // shows cancelled only once the host says the server did it (D72: no local success). Once the night
 // has started, a change is a call to the club. A link that opens nothing gets one plain page,
 // whatever the reason.
+//
+// Where the club asks a prepayment that is still to pay ("Prepayment pending", #583), the link says
+// the amount and offers to pay it: the host then opens the booking page's own card form, and the
+// link shows the card held only once the server says so.
 
 import {
   bookingNightLabel,
   type GuestLinkBinding,
   type GuestLinkBooking,
+  guestLinkPrepaymentAmount,
   type Locale,
   stringsFor,
 } from '@restro/shell'
@@ -88,6 +93,35 @@ export function GuestLinkBody({
         <p className="bk-refusal bk-link-note" role="alert">
           {refusal}
         </p>
+      )}
+      {booking.prepayment === null ? null : (
+        <section
+          className="bk-prepayment"
+          data-part="booking.prepayment"
+          aria-labelledby={`${id}-prepay`}
+        >
+          <h2 className="bk-label" id={`${id}-prepay`}>
+            {words.prepaymentTitle}
+          </h2>
+          <p>{words.prepaymentText(guestLinkPrepaymentAmount(booking.prepayment, locale))}</p>
+          {link.payFailed === true ? (
+            <p className="bk-refusal bk-link-note" role="alert">
+              {words.payFailed}
+            </p>
+          ) : null}
+          {booking.prepayment.canPay && link.pay !== undefined ? (
+            <div className="bk-link-actions">
+              <button
+                className="bk-send"
+                type="button"
+                disabled={link.paying === true || link.cancelling}
+                onClick={link.pay}
+              >
+                {link.paying === true ? words.payStarting : words.pay}
+              </button>
+            </div>
+          ) : null}
+        </section>
       )}
       {booking.canCancel ? (
         <div className="bk-link-actions">

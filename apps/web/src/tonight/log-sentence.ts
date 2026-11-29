@@ -133,8 +133,14 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
   refund_wording: 'lg_rv_set_refund_wording',
 }
 
-/** Each move of a booking's prepayment (#582, D136). */
-const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
+/**
+ * Each move of a booking's prepayment (#582, D136), and its pending life (#583): the link sent, the
+ * money recorded paid in cash, the 48-hour warning. A reservation's sheet says the same sentences.
+ */
+export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
+  link_sent: 'lg_rv_prepay_link_sent',
+  cash: 'lg_rv_prepay_cash',
+  warned: 'lg_rv_prepay_warned',
   asked: 'lg_rv_prepay_asked',
   held: 'lg_rv_prepay_held',
   due: 'lg_rv_prepay_due',

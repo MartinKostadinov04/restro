@@ -198,6 +198,7 @@ describe.skipIf(!hasDatabase)("a guest's own link to his booking (as the restro_
       state: 'requested',
       canCancel: true,
       nightStarted: false,
+      prepayment: null,
     })
     expect(await open(second.token)).toMatchObject({
       night: NEXT_FRIDAY,

@@ -39,6 +39,8 @@ import { venuePath } from '@restro/core'
 //
 // A booking that asked for a prepayment has its Prepayment line under it (#582,
 // `reservation-prepayment.tsx`): how it stands, and the amount Confirm takes while it is held.
+// While the money is still wanted (#583), Send payment link is the sheet's primary action and Paid
+// in cash sits beside it, in that section; Edit then steps back to an outline button.
 import { EllipsisIcon, PhoneIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -88,7 +90,13 @@ import {
   type MoneyRecordChange,
   MoneySection,
 } from './reservation-money'
-import { type PrepaymentAmountChange, PrepaymentSection } from './reservation-prepayment'
+import {
+  type CashPayment,
+  PaymentLinkDialog,
+  type PaymentLinkSend,
+  type PrepaymentAmountChange,
+  PrepaymentSection,
+} from './reservation-prepayment'
 import {
   useByClubWord,
   useGuestsText,
@@ -232,6 +240,8 @@ function Body({
   onPayRule,
   onPrepaymentAmount,
   onRecordMoney,
+  onSendLink,
+  onCash,
   onSettled,
 }: {
   detail: RvDetailView
@@ -245,6 +255,9 @@ function Body({
   onPrepaymentAmount: ((change: PrepaymentAmountChange) => void) | undefined
   /** The money record's write (#584); absent where the screen offers no change of it. */
   onRecordMoney: ((change: MoneyRecordChange) => void) | undefined
+  /** Send payment link and Paid in cash (#583); absent where the screen offers them not. */
+  onSendLink: ((send: PaymentLinkSend) => void) | undefined
+  onCash: ((payment: CashPayment) => void) | undefined
   /** The pay rule's write settled: the sheet reads again. */
   onSettled: () => void
 }) {
@@ -316,6 +329,8 @@ function Body({
           frame={frame}
           busy={busy}
           onAmount={onPrepaymentAmount}
+          onSendLink={onSendLink}
+          onCash={onCash}
         />
       )}
       {row.kind === 'block' ? null : (
@@ -364,6 +379,8 @@ export function ReservationSheet({
   onPayRule,
   onPrepaymentAmount,
   onRecordMoney,
+  onSendPaymentLink,
+  onPaidInCash,
   onClose,
 }: {
   frame: RvFrame
@@ -418,6 +435,10 @@ export function ReservationSheet({
   onPrepaymentAmount?: (change: PrepaymentAmountChange) => void
   /** "Record money…" (#584); absent: the Money line is read-only. */
   onRecordMoney?: (change: MoneyRecordChange) => void
+  /** Emails the guest his link to pay the prepayment on (#583); the sheet reads it again. */
+  onSendPaymentLink?: (send: PaymentLinkSend) => void
+  /** Records the prepayment paid in cash (#583); the sheet reads it again. */
+  onPaidInCash?: (payment: CashPayment) => void
   onClose: () => void
 }) {
   const t = useTranslations('reservations')
@@ -430,7 +451,9 @@ export function ReservationSheet({
   const [failed, setFailed] = useState(false)
   // Who changed the reservation while this sheet was open, once that has happened.
   const [changedBy, setChangedBy] = useState<WhoView | null>(null)
-  const [asking, setAsking] = useState<'cancel' | 'delete' | 'confirm' | 'decline' | null>(null)
+  const [asking, setAsking] = useState<'cancel' | 'delete' | 'confirm' | 'decline' | 'link' | null>(
+    null,
+  )
   // Cancel's and Delete's answer to the money question (#584), and whether Do came without one.
   const [moneyAnswer, setMoneyAnswer] = useState<MoneyAnswer | null>(null)
   const [moneyUnanswered, setMoneyUnanswered] = useState(false)
@@ -535,6 +558,35 @@ export function ReservationSheet({
   // present and asks for the PIN. A person signed in whose role may not reads who may.
   const nightClosedIt = detail != null && writable && detail.endedByNightEnd
   const mayPutBack = nightClosedIt && mayManage
+  // The money still wanted (#583): Send payment link is the primary action (in the Prepayment
+  // section), so the footer's own buttons step back. The write's permission decides on the server.
+  const mayPay = frame.can.payRule || frame.device
+  const linkFirst =
+    detail != null && writable && mayPay && onSendPaymentLink !== undefined
+      ? detail.prepaymentOffers.link
+      : false
+  const sendLink =
+    onSendPaymentLink === undefined || !writable
+      ? undefined
+      : (send: PaymentLinkSend) =>
+          onSendPaymentLink({
+            ...send,
+            done: () => {
+              send.done()
+              load()
+            },
+          })
+  const paidInCash =
+    onPaidInCash === undefined || !writable
+      ? undefined
+      : (payment: CashPayment) =>
+          onPaidInCash({
+            ...payment,
+            done: () => {
+              payment.done()
+              load()
+            },
+          })
   const body = detail ? (
     <Body
       detail={detail}
@@ -567,6 +619,8 @@ export function ReservationSheet({
                 },
               })
       }
+      onSendLink={sendLink}
+      onCash={paidInCash}
       onSettled={load}
     />
   ) : failed ? (
@@ -646,7 +700,7 @@ export function ReservationSheet({
       {mayEdit && detail ? (
         <Button
           type="button"
-          variant={mayArrive || mayGuests || mayAnswer ? 'outline' : 'default'}
+          variant={mayArrive || mayGuests || mayAnswer || linkFirst ? 'outline' : 'default'}
           className={WRAPS}
           disabled={busy}
           data-testid="rv-edit"
@@ -670,7 +724,7 @@ export function ReservationSheet({
       {detail?.phone ? (
         <Button
           asChild
-          variant={mayEdit || mayAnswer ? 'outline' : 'default'}
+          variant={mayEdit || mayAnswer || linkFirst ? 'outline' : 'default'}
           className={WRAPS}
           data-testid="rv-call"
         >
@@ -809,6 +863,7 @@ export function ReservationSheet({
         detail={detail}
         busy={busy}
         onClose={() => setAsking(null)}
+        {...(sendLink !== undefined && mayPay ? { onSendLink: () => setAsking('link') } : {})}
         onConfirm={(spotIds, refusal) =>
           onConfirm(detail.row.id, party, spotIds, refusal, () => {
             setAsking(null)
@@ -816,6 +871,15 @@ export function ReservationSheet({
           })
         }
       />
+    ) : asking === 'link' ? (
+      sendLink === undefined ? null : (
+        <PaymentLinkDialog
+          detail={detail}
+          busy={busy}
+          onSendLink={sendLink}
+          onClose={() => setAsking(null)}
+        />
+      )
     ) : asking === 'decline' ? (
       <ConfirmDialog
         testId="rv-decline-dialog"

@@ -571,6 +571,14 @@ export interface BookingLinkStrings {
   readonly goneText: string
   readonly loadFailedText: string
   readonly retry: string
+  /** The prepayment the club asks (#583), with its amount. */
+  readonly prepaymentTitle: string
+  readonly prepaymentText: (amount: string) => string
+  /** The button that opens the card form, as the booking page's. */
+  readonly pay: string
+  readonly payStarting: string
+  /** The pay step did not start: the guest may try again. */
+  readonly payFailed: string
   readonly refusals: {
     readonly night_started: string
     readonly link_unknown: string
@@ -1098,6 +1106,11 @@ const EN: Strings = {
     goneText: 'This link no longer opens a booking. Call the club if you need to.',
     loadFailedText: 'The booking did not load. Try again in a moment.',
     retry: 'Try again',
+    prepaymentTitle: 'Prepayment',
+    prepaymentText: (amount) => `The club asks a prepayment of ${amount} for this booking.`,
+    pay: 'Pay the prepayment',
+    payStarting: 'Opening the card form…',
+    payFailed: 'The payment did not start. Try again in a moment.',
     refusals: {
       night_started: 'The night has started. To change the booking, call the club.',
       link_unknown: 'This link no longer opens a booking. Call the club if you need to.',
@@ -1612,6 +1625,11 @@ const BG: Strings = {
     goneText: 'Този линк вече не отваря резервация. Обадете се на клуба, ако е нужно.',
     loadFailedText: 'Резервацията не се зареди. Опитайте отново след малко.',
     retry: 'Опитайте отново',
+    prepaymentTitle: 'Предплащане',
+    prepaymentText: (amount) => `Клубът иска предплащане от ${amount} за тази резервация.`,
+    pay: 'Платете предплащането',
+    payStarting: 'Отваря се формата за карта…',
+    payFailed: 'Плащането не започна. Опитайте отново след малко.',
     refusals: {
       night_started: 'Вечерта вече започна. За промяна се обадете на клуба.',
       link_unknown: 'Този линк вече не отваря резервация. Обадете се на клуба, ако е нужно.',

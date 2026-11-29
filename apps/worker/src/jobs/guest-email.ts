@@ -83,6 +83,8 @@ const STILL_TRUE: Readonly<Record<GuestEmailKind, (news: GuestEmailNews) => bool
   // #582: the prepayment's news is true while the booking's prepayment still reads so.
   prepayment_taken: (news) => news.prepayState === 'taken',
   prepayment_released: (news) => news.prepayState === 'released',
+  // #583: the link is worth sending while the booking still waits for the money.
+  prepayment_link: (news) => news.prepayState === 'asked',
 }
 
 /** The guest's own link to the booking (#579): `guest-email/link.ts`. */

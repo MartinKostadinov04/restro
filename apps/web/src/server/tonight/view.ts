@@ -3,16 +3,16 @@
 // each table and the pause banners can be tested without a database. Plain data, safe to send to
 // the browser: our ids and public fields only (rule 3), times as text in the venue's zone.
 import type { CallWaiterKind, PayFirstLevel, PayingMissing } from '@restro/core'
-import { holdsStaffRightsOnly, type Tonight } from '@restro/core/service'
+import { holdsStaffRightsOnly, PREPAYMENT_WARN_BEFORE_MS, type Tonight } from '@restro/core/service'
 
 /**
  * The rows of "Needs you", most costly to leave first (plan §4; paying plan 2026-10-29): a payment
  * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
- * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills
- * the night's end found still open (#332), and the money of a cancelled or deleted booking nobody
- * answered for (#584).
+ * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills the
+ * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), and the
+ * money of a cancelled or deleted booking nobody answered for (#584).
  */
 export const ROW_RANK = {
   pay: 0,
@@ -28,6 +28,7 @@ export const ROW_RANK = {
   refund_failed: 5,
   night_end: 5,
   money_answer: 5,
+  prepay_warn: 5,
   stopped: 6,
 } as const
 
@@ -135,6 +136,17 @@ export interface ActionRow {
     readonly deleted: boolean
     /** The booking's service day, `YYYY-MM-DD`. */
     readonly serviceDate: string
+  }
+  /**
+   * A booking whose card hold ends within 48 hours with no answer yet (#583): who, the night it is
+   * for (YYYY-MM-DD), so the row opens that night's reservations, and when the hold ends, as a day
+   * and a time in the venue's zone (the provider's own deadline). It names no table.
+   */
+  readonly prepayWarn?: {
+    readonly reservationId: string
+    readonly name: string | null
+    readonly serviceDate: string
+    readonly endsAt: { readonly date: string; readonly time: string } | null
   }
   /** A table paused by the cap: the refused sent order's total and the cap, minor units (S10). */
   readonly cap?: { readonly totalMinor: number; readonly capMinor: number }
@@ -784,6 +796,25 @@ export function buildTonightView(input: {
       numbered: false,
       at: ended.at.toISOString(),
       nightEnd: { openBills: ended.openBills ?? 0, at: clock(ended.at) ?? '' },
+    })
+  }
+  // The card holds that end within 48 hours (#583): one row per booking, the to-do pattern, until the
+  // club answers it (the warning is raised once; the row goes with the answer or the hold).
+  for (const warning of tonight.prepaymentWarnings ?? []) {
+    rows.push({
+      id: 'prepay_warn:' + warning.reservationId,
+      kind: 'prepay_warn',
+      tableId: '',
+      table: '',
+      numbered: false,
+      // Raised when the hold's last 48 hours began: "N min ago" counts from there.
+      at: new Date(warning.captureBefore.getTime() - PREPAYMENT_WARN_BEFORE_MS).toISOString(),
+      prepayWarn: {
+        reservationId: warning.reservationId,
+        name: warning.name,
+        serviceDate: warning.serviceDate,
+        endsAt: holdOf(warning.captureBefore, timezone),
+      },
     })
   }
   rows.sort(

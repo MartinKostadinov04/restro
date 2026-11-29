@@ -8,17 +8,38 @@
 // card holds (a hold is never raised) and at least the smallest amount the venue's payment account
 // takes. A role without `reservations.pay_rule` reads the line as text and one line saying who may;
 // on a shared device the field is there and the PIN sheet names the person (D141).
+//
+// A booking whose money is still wanted (#583) reads "Prepayment pending", or, once the card's hold
+// ran out at its deadline, that the card is no longer held. Its two buttons sit here: **Send
+// payment link**, the primary one ("Choose then act": the guest's email, then Send), which emails
+// the guest his own booking link to pay on, and **Paid in cash**, a confirmation naming the amount.
+// Both need `reservations.pay_rule`; a role without it sees no buttons and one line.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
 
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
-import { setPrepaymentAmountAction } from '@/server/reservations/actions'
+import { WRAPS } from '@/lib/wrapping'
+import {
+  paidInCashAction,
+  sendPaymentLinkAction,
+  setPrepaymentAmountAction,
+} from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
 import { useMoney } from '@/tonight/money'
 
 import type { PartyName } from './booking-actions'
+import { ConfirmDialog } from './confirm-dialog'
 import type { RvRunSpec } from './use-reservation-run'
 
 /** One change of the amount, as the sheet asks for it. */
@@ -96,6 +117,107 @@ export function usePrepaymentAmount({
   )
 }
 
+/** One "Send payment link", as the sheet asks for it (#583). */
+export interface PaymentLinkSend {
+  readonly reservationId: string
+  readonly party: PartyName
+  /** The address typed in the dialog; null sends to the one on the guest's record. */
+  readonly email: string | null
+  /** The currency of the amount the link asks, for a refusal's words. */
+  readonly currency: string
+  /** It worked: the dialog closes. */
+  readonly done: () => void
+}
+
+/** One "Paid in cash", the amount the confirmation named (#583). */
+export interface CashPayment {
+  readonly reservationId: string
+  readonly party: PartyName
+  readonly amountMinor: number
+  readonly currency: string
+  readonly done: () => void
+}
+
+/** The refusals the two buttons can say more about than the general wording. */
+function usePendingRefusal() {
+  const t = useTranslations('reservations')
+  const money = useMoney()
+  return useCallback(
+    (currency: string) =>
+      (error: string, details: Readonly<Record<string, unknown>> | undefined): string | null => {
+        if (error === 'guest_missing') return t('pp_link_no_guest')
+        if (error === 'email_missing') return t('pp_link_no_email')
+        if (error === 'link_unavailable') return t('pp_link_unavailable')
+        if (error === 'prepayment_off') return t('pp_off')
+        if (error === 'paying_not_set_up') return t('pp_paying_off')
+        if (error === 'prepayment_held') return t('pp_already_held')
+        if (error === 'prepayment_busy') return t('pp_busy')
+        if (error === 'prepayment_settled') return t('pp_settled')
+        if (error === 'prepayment_not_asked') return t('pp_not_asked')
+        if (error === 'prepayment_amount_changed' && typeof details?.amountMinor === 'number') {
+          return t('pp_cash_changed', { amount: money(details.amountMinor, currency) })
+        }
+        return null
+      },
+    [money, t],
+  )
+}
+
+/** The two writes of a booking whose money is still wanted, through the plan's runner (#583). */
+export function usePrepaymentPending({
+  frame,
+  run,
+  onChanged,
+}: {
+  frame: RvFrame
+  run: (spec: RvRunSpec) => void
+  onChanged: () => void
+}) {
+  const t = useTranslations('reservations')
+  const money = useMoney()
+  const refusal = usePendingRefusal()
+  const venueId = frame.venueId
+  const sendLink = useCallback(
+    ({ reservationId, party, email, currency, done }: PaymentLinkSend) =>
+      run({
+        id: `rv-prepay-link:${reservationId}`,
+        done: t('pp_link_done', { party }),
+        pin: { title: t('pp_link_pin', { party }), body: t('bk_pin_b') },
+        act: (pin) =>
+          sendPaymentLinkAction({
+            venueId,
+            reservationId,
+            email,
+            ...(pin === undefined ? {} : { pin }),
+          }),
+        refusal: refusal(currency),
+        onDone: () => done(),
+        after: onChanged,
+      }),
+    [onChanged, refusal, run, t, venueId],
+  )
+  const paidInCash = useCallback(
+    ({ reservationId, party, amountMinor, currency, done }: CashPayment) =>
+      run({
+        id: `rv-prepay-cash:${reservationId}`,
+        done: t('pp_cash_done', { party, amount: money(amountMinor, currency) }),
+        pin: { title: t('pp_cash_pin', { party }), body: t('bk_pin_b') },
+        act: (pin) =>
+          paidInCashAction({
+            venueId,
+            reservationId,
+            amountMinor,
+            ...(pin === undefined ? {} : { pin }),
+          }),
+        refusal: refusal(currency),
+        onDone: () => done(),
+        after: onChanged,
+      }),
+    [money, onChanged, refusal, run, t, venueId],
+  )
+  return { sendLink, paidInCash }
+}
+
 /** The words of each state, with the amount where it has one. */
 const STATE_WORDS = {
   asked: 'pp_asked',
@@ -103,19 +225,155 @@ const STATE_WORDS = {
   taken: 'pp_taken',
   released: 'pp_released',
   not_taken: 'pp_not_taken',
+  lapsed: 'pp_lapsed',
+  cash: 'pp_cash',
 } as const
+
+/** A plain shape check of a typed address: the server's own check decides. */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * "Send payment link" (#583), "Choose then act": the guest's email, filled from his record where
+ * it holds one, then Send. An address typed here is kept on his record.
+ */
+export function PaymentLinkDialog({
+  detail,
+  busy,
+  onSendLink,
+  onClose,
+}: {
+  detail: RvDetailView
+  busy: boolean
+  onSendLink: (send: PaymentLinkSend) => void
+  onClose: () => void
+}) {
+  const t = useTranslations('reservations')
+  const money = useMoney()
+  const party = detail.row.name ?? t('no_name')
+  const offers = detail.prepaymentOffers
+  const amountMinor = offers.amountMinor ?? detail.prepayment?.amountMinor ?? null
+  const amount = amountMinor === null ? '' : money(amountMinor, offers.currency)
+  const onSend = (email: string | null) =>
+    onSendLink({
+      reservationId: detail.row.id,
+      party,
+      email,
+      currency: offers.currency,
+      done: onClose,
+    })
+  // The address on record is the one the link goes to: never changed from here. The field is
+  // there only where the record holds none.
+  const saved = detail.email?.trim() ?? ''
+  const [email, setEmail] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)
+  const fieldId = `rv-prepay-link-email-${detail.row.id}`
+
+  function send() {
+    if (saved !== '') {
+      onSend(null)
+      return
+    }
+    const typed = email.trim()
+    if (typed === '') {
+      setProblem(t('pp_link_no_email'))
+      return
+    }
+    if (!EMAIL_SHAPE.test(typed)) {
+      setProblem(t('pp_link_bad_email'))
+      return
+    }
+    setProblem(null)
+    onSend(typed)
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md" data-testid="rv-prepay-link-dialog">
+        <DialogHeader>
+          <DialogTitle className="[overflow-wrap:anywhere]">
+            {t('pp_link_t', { party })}
+          </DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {t('pp_link_b', { amount })}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-1"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault()
+            send()
+          }}
+        >
+          {saved !== '' ? (
+            <p className="text-sm [overflow-wrap:anywhere]" data-testid="rv-prepay-link-to">
+              {t('pp_link_to', { email: saved })}
+            </p>
+          ) : (
+            <>
+              <label htmlFor={fieldId} className="text-sm text-muted-foreground">
+                {t('pp_link_email')}
+              </label>
+              <Input
+                id={fieldId}
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                value={email}
+                disabled={busy}
+                aria-invalid={problem === null ? undefined : true}
+                aria-describedby={problem === null ? undefined : `${fieldId}-problem`}
+                data-testid="rv-prepay-link-email"
+                onChange={(event) => {
+                  setEmail(event.target.value)
+                  setProblem(null)
+                }}
+              />
+              <FieldError id={`${fieldId}-problem`}>{problem}</FieldError>
+            </>
+          )}
+          <DialogFooter>
+            <Button
+              type="submit"
+              className={WRAPS}
+              disabled={busy}
+              data-testid="rv-prepay-link-send"
+            >
+              {t('pp_link_send')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className={WRAPS}
+              data-testid="rv-prepay-link-close"
+              onClick={onClose}
+            >
+              {t('close')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 export function PrepaymentSection({
   detail,
   frame,
   busy,
   onAmount,
+  onSendLink,
+  onCash,
 }: {
   detail: RvDetailView
   frame: RvFrame
   busy: boolean
   /** Absent where the screen offers no change of the amount: the line is read-only. */
   onAmount: ((change: PrepaymentAmountChange) => void) | undefined
+  /** "Send payment link" (#583); absent where the screen offers it not. */
+  onSendLink?: ((send: PaymentLinkSend) => void) | undefined
+  /** "Paid in cash" (#583); absent where the screen offers it not. */
+  onCash?: ((payment: CashPayment) => void) | undefined
 }) {
   const t = useTranslations('reservations')
   const money = useMoney()
@@ -123,21 +381,41 @@ export function PrepaymentSection({
   const savedText = prepayment === null ? '' : minorToDecimal(prepayment.amountMinor)
   const [text, setText] = useState(savedText)
   const [problem, setProblem] = useState<string | null>(null)
+  const [asking, setAsking] = useState<'link' | 'cash' | null>(null)
   useEffect(() => {
     setText(savedText)
     setProblem(null)
   }, [savedText])
-  if (prepayment === null) return null
+  const offers = detail.prepaymentOffers
+  const offersLink = offers.link && onSendLink !== undefined
+  // The amount the money is wanted for: the booking's own, else what the link would ask.
+  const cashMinor = prepayment?.amountMinor ?? offers.amountMinor
+  const offersCash = offers.cash && onCash !== undefined && cashMinor !== null
+  if (prepayment === null && !offersLink) return null
 
-  const amount = money(prepayment.amountMinor, prepayment.currency)
-  // The amount changes while the request waits for its answer: Confirm asks for the capture.
+  const currency = prepayment?.currency ?? offers.currency
+  const amount = prepayment === null ? '' : money(prepayment.amountMinor, prepayment.currency)
+  // The amount changes while the request waits for its answer: Confirm asks for the capture. Only
+  // where a payment of the guest's card stands behind it: a link not paid yet has none to change.
   const answered = detail.row.status !== 'requested'
-  const open = !answered && (prepayment.state === 'asked' || prepayment.state === 'held')
+  const open =
+    prepayment !== null &&
+    prepayment.withPayment &&
+    !answered &&
+    (prepayment.state === 'asked' || prepayment.state === 'held')
   const words =
-    answered && prepayment.state === 'held' ? 'pp_held_answered' : STATE_WORDS[prepayment.state]
-  // On a shared device the field is drawn and the PIN sheet names the person (D141).
-  const may = (frame.can.payRule || frame.device) && onAmount !== undefined
+    prepayment === null
+      ? null
+      : answered && prepayment.state === 'held'
+        ? 'pp_held_answered'
+        : prepayment.life === 'pending'
+          ? 'pp_pending'
+          : STATE_WORDS[prepayment.state]
+  // On a shared device the controls are drawn and the PIN sheet names the person (D141).
+  const mayPay = frame.can.payRule || frame.device
+  const may = mayPay && onAmount !== undefined
   const party: PartyName = detail.row.name ?? t('no_name')
+  const pending = offersLink || offersCash
 
   function save() {
     if (prepayment === null || onAmount === undefined) return
@@ -176,9 +454,71 @@ export function PrepaymentSection({
   return (
     <section className="space-y-2" data-testid="rv-prepay">
       <h3 className="font-medium">{t('pp_title')}</h3>
-      <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-state">
-        {t(words, { amount })}
-      </p>
+      {words === null ? null : (
+        <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-state">
+          {t(words, { amount })}
+        </p>
+      )}
+      {pending && mayPay ? (
+        <div className="flex min-w-0 flex-wrap gap-2">
+          {offersLink ? (
+            <Button
+              type="button"
+              className={WRAPS}
+              disabled={busy}
+              data-testid="rv-prepay-link"
+              onClick={() => setAsking('link')}
+            >
+              {t('pp_link')}
+            </Button>
+          ) : null}
+          {offersCash ? (
+            <Button
+              type="button"
+              variant={offersLink ? 'outline' : 'default'}
+              className={WRAPS}
+              disabled={busy}
+              data-testid="rv-prepay-cash"
+              onClick={() => setAsking('cash')}
+            >
+              {t('pp_cash_do')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {pending && !mayPay ? (
+        <p className="text-muted-foreground" data-testid="rv-prepay-pending-cant">
+          {t('pp_cant_pending')}
+        </p>
+      ) : null}
+      {asking === 'link' && onSendLink !== undefined ? (
+        <PaymentLinkDialog
+          detail={detail}
+          busy={busy}
+          onClose={() => setAsking(null)}
+          onSendLink={onSendLink}
+        />
+      ) : null}
+      {asking === 'cash' && onCash !== undefined && cashMinor !== null ? (
+        <ConfirmDialog
+          testId="rv-prepay-cash-dialog"
+          title={t('pp_cash_t', { party, amount: money(cashMinor, currency) })}
+          body={t('pp_cash_b')}
+          doLabel={t('pp_cash_do')}
+          keepLabel={t('pp_cash_keep')}
+          busy={busy}
+          onKeep={() => setAsking(null)}
+          onDo={() =>
+            onCash({
+              reservationId: detail.row.id,
+              party,
+              amountMinor: cashMinor,
+              currency,
+              done: () => setAsking(null),
+            })
+          }
+        />
+      ) : null}
       {open && may ? (
         <div className="grid gap-1">
           <label htmlFor={`rv-prepay-amount-${detail.row.id}`} className="text-muted-foreground">
@@ -216,7 +556,7 @@ export function PrepaymentSection({
           <FieldError id={`rv-prepay-problem-${detail.row.id}`}>{problem}</FieldError>
         </div>
       ) : null}
-      {open && onAmount !== undefined && !may ? (
+      {open && onAmount !== undefined && !may && !pending ? (
         <p className="text-muted-foreground" data-testid="rv-prepay-cant">
           {t('pp_cant')}
         </p>

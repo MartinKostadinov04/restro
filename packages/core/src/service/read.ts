@@ -115,6 +115,7 @@ import {
 import { type MoneyToAnswer, moneyToAnswer } from './reservations/money'
 import { payRuleAtTable, payRulesAtTables } from './reservations/pay-rule'
 import { compareSpotNames } from './reservations/plan-state'
+import { type PrepaymentWarning, readPrepaymentWarnings } from './reservations/prepayment-warnings'
 import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-parties'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
@@ -1278,6 +1279,12 @@ export interface Tonight {
     readonly early: boolean
     readonly openBills: number | null
   } | null
+  /**
+   * The card holds of requests still unanswered that end within 48 hours (#583): one "Needs you"
+   * row each, for whoever works tonight's reservations (the party's name is the booking book's);
+   * null otherwise.
+   */
+  readonly prepaymentWarnings?: readonly PrepaymentWarning[] | null
   /** Tonight's Log, newest first, for `log.view`; null otherwise. */
   readonly log:
     | readonly {
@@ -1787,6 +1794,9 @@ export async function readTonight(
           ? null
           : { at: record.at, early: record.early, openBills: record.openBills }
       })(),
+      prepaymentWarnings: held.has('reservations.tonight')
+        ? await readPrepaymentWarnings(tx, venue.id, input.now ?? new Date())
+        : null,
     }
     return { ok: true, tonight } as const
   })

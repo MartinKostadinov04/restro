@@ -18,6 +18,8 @@ import { RV_STATUSES } from '@/reservations/statuses'
 import { rvDetailView, rvFrameOf, rvNightView, rvRowView } from './view'
 
 const SOFIA = 'Europe/Sofia'
+const PAYING_OFF = { on: false, currency: 'BGN' } as const
+const PAYING_ON = { on: true, currency: 'BGN' } as const
 
 const venue = {
   id: 'vn_demo',
@@ -56,12 +58,14 @@ const row = (over: Partial<ReservationRow> = {}): ReservationRow => ({
   late: false,
   cancelledByVenue: false,
   updatedAt: new Date('2026-11-09T18:00:00Z'),
+  prepayment: 'none',
   ...over,
 })
 
 const counts = (over: Partial<ReservationCounts> = {}): ReservationCounts => ({
   all: 1,
   late: 0,
+  prepayment: 0,
   byStatus: Object.fromEntries(RV_STATUSES.map((state) => [state, 0])) as Record<
     ReservationStatus,
     number
@@ -158,6 +162,7 @@ describe('one reservation’s sheet', () => {
     endedByNightEnd: false,
     prepayment: null,
     money: null,
+    prepaymentOffers: { link: true, cash: false, confirmLink: true, amountMinor: 2000 },
     history: [
       {
         seq: 1,
@@ -186,14 +191,14 @@ describe('one reservation’s sheet', () => {
   })
 
   it('has the telephone number and the email, for its two buttons alone', () => {
-    const view = rvDetailView(detail(), SOFIA)
+    const view = rvDetailView(detail(), SOFIA, PAYING_OFF)
     expect(view.phone).toBe('+359888123456')
     expect(view.email).toBe('guest@example.test')
     expect(view.row.name).toBe('Ivanova')
   })
 
   it('keeps the Log’s order and its hours, and never a contact detail in a line (D140)', () => {
-    const view = rvDetailView(detail(), SOFIA)
+    const view = rvDetailView(detail(), SOFIA, PAYING_OFF)
     expect(view.history.map((line) => [line.seq, line.time])).toEqual([
       [1, '18:00'],
       [2, '23:40'],
@@ -203,11 +208,33 @@ describe('one reservation’s sheet', () => {
   })
 
   it('carries which lines the reader wrote, so their own write is never news to them', () => {
-    expect(rvDetailView(detail(), SOFIA).history.map((line) => line.mine)).toEqual([false, true])
+    expect(rvDetailView(detail(), SOFIA, PAYING_OFF).history.map((line) => line.mine)).toEqual([
+      false,
+      true,
+    ])
   })
 
   it('says nothing about who took it where the Log does not know', () => {
-    expect(rvDetailView(detail({ madeBy: null }), SOFIA).made).toBeNull()
+    expect(rvDetailView(detail({ madeBy: null }), SOFIA, PAYING_OFF).made).toBeNull()
+  })
+
+  it('offers the payment link only where the venue can take a card (#583)', () => {
+    expect(rvDetailView(detail(), SOFIA, PAYING_ON).prepaymentOffers).toEqual({
+      link: true,
+      cash: false,
+      confirmLink: true,
+      amountMinor: 2000,
+      currency: 'BGN',
+    })
+    const off = rvDetailView(detail(), SOFIA, PAYING_OFF).prepaymentOffers
+    expect([off.link, off.confirmLink]).toEqual([false, false])
+  })
+
+  it('carries a row’s prepayment and the night’s Pending count (#583)', () => {
+    expect(rvRowView(row({ prepayment: 'lapsed' }), SOFIA).prepayment).toBe('lapsed')
+    expect(rvNightView(night({ counts: counts({ prepayment: 2 }) }), SOFIA).counts.prepayment).toBe(
+      2,
+    )
   })
 })
 
