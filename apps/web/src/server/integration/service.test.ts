@@ -23,6 +23,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { sealKeyId } from '@restro/core/seal'
+import { hasOpenPrepayment } from '@restro/core/service'
 import {
   barsyVenues,
   createPool,
@@ -58,6 +59,9 @@ import {
   type VenueScope,
 } from './service'
 import type { InstanceView, LinkedMenuSource, MenuSourceView } from './view'
+
+/** The deletion asks the real question about prepayments, as the action does (#582). */
+const archiveChecks = { openPrepayments: hasOpenPrepayment }
 
 const keys = generateKeyPairSync('x25519')
 const PUBLIC_KEY = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
@@ -874,7 +878,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('leaves a deleted venue out', async () => {
-        await archiveVenue(app, tenant, venueB.id)
+        await archiveVenue(app, tenant, venueB.id, archiveChecks)
         sent.length = 0
         const result = await syncAll(orgScope(), services(), id)
         expect(result).toEqual({ ok: true, pulls: 1 })

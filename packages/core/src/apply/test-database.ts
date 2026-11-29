@@ -140,3 +140,9 @@ export async function cleanUp(owner: pg.Pool, tenantIds: readonly string[]): Pro
   }
   await owner.query('delete from restro.tenants where id = any($1)', [tenantIds])
 }
+
+/**
+ * `archiveVenue`'s prepayment check for these venues, which take no booking: apply's tests reach no
+ * service table, so the real question (core/service's `hasOpenPrepayment`) is asked elsewhere.
+ */
+export const NO_OPEN_PREPAYMENTS = { openPrepayments: async (): Promise<boolean> => false }

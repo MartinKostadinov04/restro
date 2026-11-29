@@ -24,7 +24,14 @@ import { apply } from './apply'
 import { createAsset } from './create-asset'
 import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { loadDraft, PublishError, publishMenu } from './publish'
-import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
+import {
+  appDatabaseUrl,
+  cleanUp,
+  hasDatabase,
+  NO_OPEN_PREPAYMENTS,
+  openOwnerPool,
+  testSlug,
+} from './test-database'
 import { archiveVenue } from './venue-lifecycle'
 
 const COLOURS = { primary: '#f5f1ea', secondary: '#e7e0d4', tertiary: '#e0a43a' }
@@ -165,7 +172,7 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
     ).id as `vn_${string}`
     archivedVenueId = (await provisionVenue(app, tenant, { name: 'Gone', slug: testSlug('gone') }))
       .id as `vn_${string}`
-    await archiveVenue(app, tenant, archivedVenueId)
+    await archiveVenue(app, tenant, archivedVenueId, NO_OPEN_PREPAYMENTS)
     menu = await provisionMenu(app, tenant, venueId)
     const section = newId('nd') as NodeId
     const item = newId('nd') as NodeId

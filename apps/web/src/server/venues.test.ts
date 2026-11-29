@@ -18,6 +18,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { hasOpenPrepayment } from '@restro/core/service'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,6 +26,9 @@ import { getPool } from './db'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
 import { listVenueCards } from './venues'
 import { unpublishVenueAction } from './venues-actions'
+
+/** The deletion asks the real question about prepayments, as the action does (#582). */
+const archiveChecks = { openPrepayments: hasOpenPrepayment }
 
 const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
 const queue = vi.hoisted(() => ({
@@ -218,7 +222,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
   it('leaves out a venue in the bin, and another organisation’s venues', async () => {
     const gone = await makeVenue('Cards Gone', false)
     const theirs = await makeVenue('Cards Theirs', false, otherTenant)
-    await archiveVenue(getPool(), tenant, gone.venue.id)
+    await archiveVenue(getPool(), tenant, gone.venue.id, archiveChecks)
     const ids = (await cards()).map((card) => card.id)
     expect(ids).not.toContain(gone.venue.id)
     expect(ids).not.toContain(theirs.venue.id)
@@ -277,7 +281,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
     const theirCards = await listVenueCards(getPool(), otherTenant)
     expect(theirCards.find((card) => card.id === theirs.venue.id)?.state).toBe('live')
 
-    await archiveVenue(getPool(), tenant, venue.id)
+    await archiveVenue(getPool(), tenant, venue.id, archiveChecks)
     expect(await unpublishVenueAction({ venueId: venue.id })).toEqual({
       ok: false,
       error: 'venue_archived',

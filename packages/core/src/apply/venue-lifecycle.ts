@@ -145,7 +145,7 @@ export interface ArchiveChecks {
    * True while a booking's prepayment at the venue is still open (#582): core/service's
    * `hasOpenPrepayment`, which the deleting action hands in. Run under the venue's row lock.
    */
-  readonly openPrepayments?: (tx: WriteTx, venueId: string) => Promise<boolean>
+  readonly openPrepayments: (tx: WriteTx, venueId: string) => Promise<boolean>
 }
 
 /**
@@ -159,7 +159,7 @@ export async function archiveVenue(
   pool: DbPool,
   tenantId: string,
   venueId: string,
-  checks: ArchiveChecks = {},
+  checks: ArchiveChecks,
 ): Promise<ArchivedVenue> {
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -176,7 +176,7 @@ export async function archiveVenue(
         tableTokens: [],
       }
     }
-    if (await checks.openPrepayments?.(tx, venueId)) {
+    if (await checks.openPrepayments(tx, venueId)) {
       throw new ProvisionError('prepayments_open', `the venue ${venueId} has open prepayments`)
     }
     const tableTokens = await tableTokensOf(tx, venueId)
