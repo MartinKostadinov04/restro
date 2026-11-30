@@ -8,6 +8,7 @@ import { sentOrders } from '@restro/db'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
+import { rerollNightOrders } from './night-orders-reroll'
 import { giveLinesBack } from './sent-lines'
 
 /** What a pay-first sent order moves by: its payment's row. */
@@ -66,16 +67,28 @@ export async function settlePayFirstSentOrder(
   payment: PayFirstPayment & { readonly kind: string },
   answer: 'receipt_printed' | 'no_receipt' | 'on_till' | 'not_on_till',
 ): Promise<void> {
-  if (payment.kind !== 'pay_first') return
+  if (payment.kind !== 'pay_first' || payment.sentOrderId === null) return
+  let moved: boolean
   if (answer === 'receipt_printed' || answer === 'on_till') {
-    await movePayFirstSentOrder(stx, payment, ['unconfirmed'], 'added')
-    return
+    moved = await movePayFirstSentOrder(stx, payment, ['unconfirmed'], 'added')
+  } else {
+    const from = answer === 'not_on_till' ? ['unconfirmed', 'added'] : ['unconfirmed']
+    moved = await movePayFirstSentOrder(stx, payment, from, 'not_sent', { reason: answer })
+    if (moved && answer === 'not_on_till') {
+      await giveLinesBack(
+        stx,
+        await stx.tx.select().from(sentOrders).where(eq(sentOrders.id, payment.sentOrderId)),
+      )
+    }
   }
-  const from = answer === 'not_on_till' ? ['unconfirmed', 'added'] : ['unconfirmed']
-  const moved = await movePayFirstSentOrder(stx, payment, from, 'not_sent', { reason: answer })
-  if (!moved || answer !== 'not_on_till' || payment.sentOrderId === null) return
-  await giveLinesBack(
-    stx,
-    await stx.tx.select().from(sentOrders).where(eq(sentOrders.id, payment.sentOrderId)),
-  )
+  if (!moved) return
+  // The round may belong to a night already closed: that night's order numbers are written again
+  // (#659, D144), after every row lock the answer took.
+  const [order] = await stx.tx
+    .select({ serviceDate: sentOrders.serviceDate, retainUntil: sentOrders.retainUntil })
+    .from(sentOrders)
+    .where(eq(sentOrders.id, payment.sentOrderId))
+  if (order !== undefined) {
+    await rerollNightOrders(stx, { day: order.serviceDate, retainUntil: order.retainUntil })
+  }
 }
