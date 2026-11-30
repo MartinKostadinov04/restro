@@ -550,12 +550,16 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
       .locator('main :is(button, a[href]):visible:not([data-venue-bottom-bar] *)')
       .last()
     await last.focus()
-    const focused = await last.boundingBox()
-    if (focused === null) throw new Error('the last control is not drawn')
-    expect(
-      focused.y + focused.height,
-      'focused control ends above the bottom bar',
-    ).toBeLessThanOrEqual(barBox.y + 0.5)
+    // The page may scroll smoothly: wait for the focused control to come to rest above the bar.
+    await expect
+      .poll(
+        async () => {
+          const box = await last.boundingBox()
+          return box === null ? Number.POSITIVE_INFINITY : box.y + box.height
+        },
+        { message: 'focused control ends above the bottom bar' },
+      )
+      .toBeLessThanOrEqual(barBox.y + 0.5)
   } finally {
     await context.close().catch(() => undefined)
   }
