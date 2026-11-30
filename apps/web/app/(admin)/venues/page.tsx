@@ -14,42 +14,16 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { getPool } from '@/server/db'
+import { openableVenueCards } from '@/server/opening-venue'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
 import { staffLanding } from '@/server/tonight/landing'
-import { venueScreensOf } from '@/server/venue-screen-rules'
-import {
-  reachesEveryVenue,
-  type VenuePerson,
-  venuePersonOf,
-  venueViewerOf,
-} from '@/server/venue-viewer'
-import { getVenue, listVenueCards } from '@/server/venues'
-import type { VenueCard as VenueCardData } from '@/server/venues-result'
+import { venuePersonOf } from '@/server/venue-viewer'
 
 export async function generateMetadata() {
   const t = await getTranslations('venues')
   return { title: t('title') }
-}
-
-/**
- * The organisation's venue cards this person opens a screen of (D157): every one for an owner, an
- * admin or Restro's team, else the venues where they hold a role. A card for any other would open
- * the 404 of no venue.
- */
-async function openableVenueCards(person: VenuePerson): Promise<VenueCardData[]> {
-  const cards = await listVenueCards(getPool(), person.tenantId)
-  if (await reachesEveryVenue(person)) return cards
-  const opens = await Promise.all(
-    cards.map(async (card) => {
-      const venue = await getVenue(person.tenantId, card.id)
-      if (venue === null) return false
-      return venueScreensOf(await venueViewerOf(person, venue, null, false)).length > 0
-    }),
-  )
-  return cards.filter((_, index) => opens[index])
 }
 
 export default async function VenuesPage() {
