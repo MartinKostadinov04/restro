@@ -21,6 +21,7 @@ import {
   payStartCommand,
   pickTable,
   pickWhole,
+  prepaidOffOf,
   receiptEmailOf,
   reconcilePicks,
   refusalText,
@@ -452,6 +453,89 @@ describe('a bill with the POS’s own negative lines (#293, DA-8; rule 8)', () =
     // One line only: the discount alone is also nothing to pay.
     const only = bill([{ id: 1, amountMinor: -400 }])
     expect(payBlock(PAYING, only, pickWhole(new Map(), only), NO_TIP, false)).toBe('nothing_owed')
+  })
+})
+
+describe('"Prepaid at booking": the party\'s prepayment off the bill (D181, #682; rule 8)', () => {
+  const b = bill([
+    { id: 1, amountMinor: 3000 },
+    { id: 2, amountMinor: 1500 },
+  ])
+  const off = { ...b, prepaidMinor: 2000, prepaidOffBill: true as const }
+
+  it('comes off only where the host says so and the lines are worth at least it', () => {
+    expect(prepaidOffOf(off, 4500)).toBe(2000)
+    expect(prepaidOffOf(off, 2000)).toBe(2000)
+    expect(prepaidOffOf(off, 1999)).toBe(0)
+    expect(prepaidOffOf({ ...b, prepaidMinor: 2000 }, 4500)).toBe(0)
+    expect(prepaidOffOf({ prepaidOffBill: true }, 4500)).toBe(0)
+    expect(prepaidOffOf(null, 4500)).toBe(0)
+  })
+
+  it('takes it off the lines, and the tip stays a percent of the lines', () => {
+    const picks = pickWhole(new Map(), off)
+    expect(choosePay(picks, { kind: 'percent', percent: 10 }, true, off)).toMatchObject({
+      itemsMinor: 4500,
+      prepaidMinor: 2000,
+      tipMinor: 450,
+      totalMinor: 2950,
+    })
+    // Without the host's flag nothing comes off.
+    expect(choosePay(picks, NO_TIP, true, b)).toMatchObject({ prepaidMinor: 0, totalMinor: 4500 })
+  })
+
+  it('leaves the whole bill to pay where the ticked lines are worth less than it', () => {
+    const picks = togglePick(new Map(), off, bn(2))
+    expect(choosePay(picks, NO_TIP, true, off)).toMatchObject({
+      prepaidMinor: 0,
+      totalMinor: 1500,
+    })
+  })
+
+  it('measures the smallest card payment on what is held, and greys Pay where nothing is left', () => {
+    const picks = pickWhole(new Map(), off)
+    expect(payBlock(PAYING, off, picks, NO_TIP, true)).toBe(null)
+    expect(payBlock({ ...PAYING, minCardMinor: 2600 }, off, picks, NO_TIP, true)).toBe(
+      'below_minimum',
+    )
+    // The tip lifts what is held over the smallest payment.
+    expect(
+      payBlock({ ...PAYING, minCardMinor: 2600 }, off, picks, { kind: 'other', minor: 100 }, true),
+    ).toBe(null)
+    // Lines the prepayment covers whole: nothing for a card, even with a tip.
+    const covered = { ...off, prepaidMinor: 4500 }
+    expect(payBlock(PAYING, covered, picks, { kind: 'other', minor: 500 }, true)).toBe(
+      'below_minimum',
+    )
+  })
+
+  it('holds the lines less the credit plus the tip, never a negative credit (property)', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5_000_000 }),
+        fc.integer({ min: 0, max: 5_000_000 }),
+        fc.constantFrom(...TIP_PERCENTS),
+        (lines, prepaid, percent) => {
+          const one = bill([{ id: 1, amountMinor: lines }])
+          const withCredit = { ...one, prepaidMinor: prepaid, prepaidOffBill: true as const }
+          const totals = choosePay(
+            pickWhole(new Map(), withCredit),
+            { kind: 'percent', percent },
+            true,
+            withCredit,
+          )
+          expect(totals.prepaidMinor).toBeGreaterThanOrEqual(0)
+          expect(totals.prepaidMinor === 0 || totals.prepaidMinor === prepaid).toBe(true)
+          expect(totals.prepaidMinor <= lines).toBe(true)
+          // What is held plus the discount is the lines plus the tip.
+          expect(totals.totalMinor + totals.prepaidMinor).toBe(lines + totals.tipMinor)
+          // The tip does not shrink with the credit.
+          expect(totals.tipMinor).toBe(
+            choosePay(pickWhole(new Map(), one), { kind: 'percent', percent }, true).tipMinor,
+          )
+        },
+      ),
+    )
   })
 })
 
