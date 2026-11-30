@@ -71,6 +71,8 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'reservation.prepayment_amount': 'pay_rule',
   'reservation.record_money': 'pay_rule',
   'reservation_online_prepayment.set': null,
+  // #682: taking the prepayment off the bill is the same settings-class switch (D181).
+  'reservation_prepayment_off_bill.set': null,
   'prepayment.hold_created': null,
   'prepayment.check': null,
   'prepayment.cancel': null,
