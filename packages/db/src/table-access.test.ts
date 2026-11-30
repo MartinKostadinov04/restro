@@ -51,16 +51,32 @@ describe('table access list', () => {
     expect(deletable).toEqual([...APP_DELETE_TABLES].sort())
   })
 
+  /** The only system tables the purge role may delete from, each named by a decision (D83, D174). */
+  const PURGED_SYSTEM_TABLES = new Set(['provider_notices', 'songs'])
+
+  it('names exactly two system tables the purge role may erase, and no more (D67)', () => {
+    expect([...PURGED_SYSTEM_TABLES].sort()).toEqual(['provider_notices', 'songs'])
+    const erasedSystem = Object.entries(access)
+      .filter(([, table]) => table.tenancy === 'system' && (table.purge ?? []).includes('DELETE'))
+      .map(([name]) => name)
+      .sort()
+    expect(erasedSystem).toEqual(['provider_notices', 'songs'])
+  })
+
   it('gives the purge role DELETE only on tenant data, INSERT only on its own records, never UPDATE', () => {
     for (const [name, table] of Object.entries(access)) {
       const purge: readonly string[] = table.purge ?? []
       expect(purge.includes('UPDATE'), `${name}: the purge role never updates`).toBe(false)
       if (purge.includes('DELETE')) {
-        // The one platform-level table it erases: the provider's notices, 18 months on (#166).
-        const expected = name === 'provider_notices' ? 'system' : 'tenant'
+        // The two platform-level tables it erases, each named by a decision and no others: the
+        // provider's notices, 18 months on (#166), and the song catalogue, whose rows the music
+        // provider's own policy caps at thirty days (D174 points 4 and 5: "Dropping is the purge
+        // job's, through `restro_purge`, in the daily purge tick beside `purgeProviderNotices`").
+        // A third name here is a guardrail change (D67): stop and ask.
+        const expected = PURGED_SYSTEM_TABLES.has(name) ? 'system' : 'tenant'
         expect(
           table.tenancy,
-          `${name}: the purge role deletes tenant data only, except provider_notices`,
+          `${name}: the purge role deletes tenant data only, except ${[...PURGED_SYSTEM_TABLES].join(' and ')}`,
         ).toBe(expected)
       }
       if (purge.includes('INSERT')) {
