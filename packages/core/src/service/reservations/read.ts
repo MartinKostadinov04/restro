@@ -49,6 +49,7 @@ import {
   paymentLinkOffered,
   prepaymentLife,
   prepaymentWanted,
+  recordMoneyOffered,
 } from './prepayment-life'
 import { nightWritable, type ReservationRefusal } from './rows'
 import {
@@ -228,6 +229,11 @@ export interface ReservationPrepaymentOffers {
   readonly cash: boolean
   /** Confirm says the hold lapsed and offers the link again. */
   readonly confirmLink: boolean
+  /**
+   * "Record money…": never while the card holds it, and while the money is still wanted only on a
+   * closed booking, where recording it ends the pending prepayment (#669).
+   */
+  readonly record: boolean
   /** What the link asks: the booking's own amount, else the venue's online amount; null for none. */
   readonly amountMinor: number | null
   /**
@@ -901,6 +907,7 @@ export async function readReservationDetail(
           link: linkAmount !== null && paymentLinkOffered(life, status),
           cash: paidInCashOffered(life, status),
           confirmLink: linkAmount !== null && confirmOffersLink(life),
+          record: recordMoneyOffered(life, status),
           amountMinor: linkAmount,
           // An owner's, on their own sign-in: never a PIN on a shared device (settings-class).
           closeUnresolved:

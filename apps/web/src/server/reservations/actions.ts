@@ -953,7 +953,8 @@ const SendPaymentLink = z.strictObject({
  * "Send payment link" (#583): the guest gets an email with his own booking link, where he pays the
  * prepayment as on the booking page (Turnstile first). The link's token is worked out here from the
  * guest link's key and only its hash goes to the command; without the key, the platform's gate or
- * the venue's card payments there is no link to send. `reservations.pay_rule`, checked inside.
+ * the venue's card payments there is no link to send. `reservations.manage`, checked inside; the
+ * Log names who.
  */
 export async function sendPaymentLinkAction(input: unknown): Promise<RvWriteResult> {
   const parsed = SendPaymentLink.safeParse(input)
@@ -988,7 +989,7 @@ const PaidInCash = z.strictObject({
 /**
  * "Paid in cash" (#583): the prepayment is recorded as paid at the venue, the amount the
  * confirmation named; a card form still open is closed. No table's bill is touched.
- * `reservations.pay_rule`, checked inside; the Log names who.
+ * `reservations.manage`, checked inside; the Log names who.
  */
 export async function paidInCashAction(input: unknown): Promise<RvWriteResult> {
   const parsed = PaidInCash.safeParse(input)

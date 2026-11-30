@@ -24,6 +24,7 @@ import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Design Club', slug: 'design-club' }
 const VENUE = { name: 'Design Club Sofia', slug: 'design-club' }
@@ -155,6 +156,13 @@ async function seed(): Promise<void> {
     existingTwo ??
     (await provisionVenue(pool, organizationId, { name: VENUE_TWO.name, slug: VENUE_TWO.slug }))
   await provisionMenu(pool, organizationId, venueTwo.id)
+  // The plain member's role at both venues, which reads and changes nothing: without a role at a
+  // venue a member opens none of its screens (D157).
+  await readerAtVenues(
+    'seed-design-e2e',
+    { tenantId: organizationId, userId: memberId, displayName: 'Design Member' },
+    [venue.id, venueTwo.id],
+  )
 
   // The document: created once, its values put back to the baseline every time.
   const known = new Set(

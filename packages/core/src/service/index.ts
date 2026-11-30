@@ -661,6 +661,7 @@ export {
   prepaymentWanted,
   prepaymentWarnAt,
   prepaymentWarnDue,
+  recordMoneyOffered,
 } from './reservations/prepayment-life'
 export {
   PREPAYMENT_RECEIPT_DUE_REASONS,

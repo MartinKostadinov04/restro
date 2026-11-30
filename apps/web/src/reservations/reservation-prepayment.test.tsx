@@ -25,12 +25,13 @@ const NO_OFFERS: Offers = {
   link: false,
   cash: false,
   confirmLink: false,
+  record: true,
   amountMinor: null,
   currency: 'EUR',
   closeUnresolved: false,
 }
 
-const frame = (payRule: boolean, device = false): RvFrame => ({
+const frame = (payRule: boolean, device = false, manage = true): RvFrame => ({
   venueId: 'vn_demo',
   timezone: 'Europe/Sofia',
   today: '2026-11-20',
@@ -40,7 +41,7 @@ const frame = (payRule: boolean, device = false): RvFrame => ({
   phoneRequired: true,
   can: {
     tonight: true,
-    manage: true,
+    manage,
     block: false,
     editPast: false,
     endNight: false,
@@ -327,7 +328,24 @@ describe("the sheet's money still wanted (#583)", () => {
     )
   })
 
-  it('shows a role without the pay rule no buttons and one line', () => {
+  it('shows a role that does not manage reservations no buttons and one line, pay rule or not', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true, cash: true })}
+        frame={frame(true, false, false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.queryAllByRole('button')).toEqual([])
+    expect(screen.getByTestId('rv-prepay-pending-cant').textContent).toBe(
+      'Only someone who manages reservations sends a payment link or records cash.',
+    )
+  })
+
+  it('gives a role that manages reservations, without the pay rule, the link and cash (#322)', () => {
     renderWithIntl(
       <PrepaymentSection
         detail={pendingDetail(PENDING, { link: true, cash: true })}
@@ -338,9 +356,35 @@ describe("the sheet's money still wanted (#583)", () => {
         onCash={vi.fn()}
       />,
     )
-    expect(screen.queryAllByRole('button')).toEqual([])
-    expect(screen.getByTestId('rv-prepay-pending-cant').textContent).toBe(
-      'Only someone who sets the pay rule sends a payment link or records cash.',
+    const buttons = screen.getAllByRole('button').map((one) => one.textContent)
+    expect(buttons).toEqual(['Send payment link', 'Paid in cash'])
+    expect(screen.queryByTestId('rv-prepay-pending-cant')).toBeNull()
+  })
+
+  it('keeps the amount the pay rule’s while a manager without it sends the link', () => {
+    // A request whose card form is open: the amount could change, but not by this role.
+    renderWithIntl(
+      <PrepaymentSection
+        detail={
+          {
+            row: { id: 'rv_one', name: 'Maria', status: 'requested' },
+            prepayment: { ...PENDING, withPayment: true },
+            email: null,
+            prepaymentOffers: { ...NO_OFFERS, amountMinor: 2000, link: true, cash: true },
+          } as unknown as RvDetailView
+        }
+        frame={frame(false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-link')).toBeTruthy()
+    expect(screen.getByTestId('rv-prepay-cash')).toBeTruthy()
+    expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
+    expect(screen.getByTestId('rv-prepay-cant').textContent).toBe(
+      'Only someone who sets the pay rule changes the amount.',
     )
   })
 })

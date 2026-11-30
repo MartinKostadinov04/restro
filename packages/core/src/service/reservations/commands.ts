@@ -11,13 +11,15 @@
 //   decline: #578) and taking out one she made herself (#328);
 // - `reservations.manage` — the manager's acts on the booking book (D135: "stays the manager's"):
 //   take out another's, restore, and put back what the night's end closed; being the wider key,
-//   it also edits and cancels (`alsoPermittedBy`);
+//   it also edits and cancels (`alsoPermittedBy`); and a pending prepayment's payment link and
+//   "Paid in cash" (#583; Martin 11-30 on #322);
 // - `reservations.block` — blocking and unblocking spots;
 // - `reservations.end_night` — ending the night (D138);
 // - `reservations.edit_past` — not a command's own key: the handler reads it when the night it is
 //   asked to write has already passed (`nightWritable`), so the same command serves both cases;
-// - `reservations.pay_rule` — the pay rule a party carries (#334), and nothing else: a key of its
-//   own, so a venue may give a hostess the rule without giving her the booking book;
+// - `reservations.pay_rule` — the pay rule a party carries (#334) and the money on a booking (the
+//   prepayment's amount, "Record money…"): a key of its own, so a venue may give a hostess the rule
+//   without giving her the booking book;
 // - `settings.reservations`, `settings.guests` — the plan, the spots, the settings and the guest
 //   records; settings-class, so a PIN on a shared device never reaches them (`isSettingsPermission`).
 //
@@ -638,7 +640,8 @@ export const RESERVATION_COMMANDS = {
     handle: setPrepaymentAmount,
   }),
   // The money on a reservation (#584): "Record money…" on the sheet, by hand, and what became of
-  // it. Money, so the pay rule's own key, and four digits on a shared device (D141).
+  // it. Money, so the pay rule's own key, and four digits on a shared device (D141). On a closed
+  // booking it also ends a pending prepayment (#669).
   'reservation.record_money': defineCommand({
     schema: RecordMoneySchema,
     origins: ['staff'],
@@ -720,19 +723,20 @@ export const RESERVATION_COMMANDS = {
     handle: closePrepaymentUnresolved,
   }),
   // --- A prepayment still waiting for the guest's money (#583; D136) -------------------------
-  // Sending the payment link and recording cash are money on a reservation: the pay rule's own key
-  // (Manager-class, which a venue may give a hostess), four digits on a shared device.
+  // Sending the payment link and recording cash are for whoever manages the booking book
+  // (`reservations.manage`; Martin 11-30 on #322), each under that person's name in the Log; four
+  // digits on a shared device. Changing the amount stays the pay rule's own key.
   'reservation.send_payment_link': defineCommand({
     schema: SendPaymentLinkSchema,
     origins: ['staff'],
-    permission: 'reservations.pay_rule',
+    permission: 'reservations.manage',
     idempotency: 'by_nature',
     handle: sendPaymentLink,
   }),
   'reservation.paid_in_cash': defineCommand({
     schema: PaidInCashSchema,
     origins: ['staff'],
-    permission: 'reservations.pay_rule',
+    permission: 'reservations.manage',
     idempotency: 'by_nature',
     handle: paidInCash,
   }),
