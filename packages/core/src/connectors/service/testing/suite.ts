@@ -119,44 +119,44 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
   serviceReadSuite(harness)
   describe(`${harness.name}: service connector conformance, writes`, () => {
     check(
-      'a round on an empty table opens a bill where allowed, else needs_first_item',
+      'a sent order on an empty table opens a bill where allowed, else needs_first_item',
       emptyTableCheck,
       harness,
     )
     if (harness.connector.capabilities.firstItemsOpenBill) {
       check(
-        'a round on an empty payment table names the bill it opened, and a reading finds it (pay-first)',
+        'a sent order on an empty payment table names the bill it opened, and a reading finds it (pay-first)',
         newBillReferenceCheck,
         harness,
       )
     }
-    check('a round joins the oldest POS bill of tonight', oldestBillCheck, harness)
+    check('a sent order joins the oldest POS bill of tonight', oldestBillCheck, harness)
     check(
-      'a round joins a staff-opened bill only where declared (D124 §3)',
+      'a sent order joins a staff-opened bill only where declared (D124 §3)',
       staffBillCheck,
       harness,
     )
     if (harness.connector.capabilities.billOpeningTime) {
       check(
-        'a round never joins a POS bill from before the service day (D124 §2)',
+        'a sent order never joins a POS bill from before the service day (D124 §2)',
         yesterdaysBillCheck,
         harness,
       )
     }
-    check('a round never joins a POS bill under payment', excludedBillCheck, harness)
+    check('a sent order never joins a POS bill under payment', excludedBillCheck, harness)
     if (harness.waiter.closeBillBeforeNextWrite === undefined) {
       it.todo(
-        'a round onto a bill closed meanwhile is refused for that bill (the harness cannot close it)',
+        'a sent order onto a bill closed meanwhile is refused for that bill (the harness cannot close it)',
       )
     } else {
       check(
-        'a round onto a bill closed meanwhile is refused for that bill',
+        'a sent order onto a bill closed meanwhile is refused for that bill',
         closedBillCheck,
         harness,
       )
     }
     check(
-      'a round under stalled writes is unknown within the write timeout, never refused, written once',
+      'a sent order under stalled writes is unknown within the write timeout, never refused, written once',
       writeTimeoutCheck,
       harness,
     )

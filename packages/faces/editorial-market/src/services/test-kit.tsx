@@ -5,7 +5,7 @@
 import {
   type BillLineStatus,
   type BillLineView,
-  type BillRoundView,
+  type BillSentOrderView,
   type BillView,
   type CommandResult,
   EMPTY_SERVICE_STATE,
@@ -161,19 +161,19 @@ export function billLine(
   return { id, name: text(name), qty, total: eur(minor), status, options: [] }
 }
 
-export function billRound(
+export function billSentOrder(
   id: string,
   origin: 'guest' | 'staff',
   lines: readonly BillLineView[],
   actionId: string | null = null,
   time = '19:42',
-): BillRoundView {
+): BillSentOrderView {
   return { id, origin, time, actionId, lines }
 }
 
 /** A bill; the total is the host's (given), not a sum. */
-export function billOf(rounds: readonly BillRoundView[], totalMinor: number): BillView {
-  return { revision: 1, rounds, total: eur(totalMinor), updatedAt: '2026-10-07T20:30:00+03:00' }
+export function billOf(sentOrders: readonly BillSentOrderView[], totalMinor: number): BillView {
+  return { revision: 1, sentOrders, total: eur(totalMinor), updatedAt: '2026-10-07T20:30:00+03:00' }
 }
 
 export function request(

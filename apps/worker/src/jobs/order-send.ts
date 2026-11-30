@@ -9,25 +9,25 @@
 // call, so a crash anywhere leaves a state the sweep can settle:
 // 1. `sent_order.start` takes the table's slot (one sent order in flight per table) for the
 //    oldest waiting one;
-// 2. the table is read (three tries): the bill before the round, for the alert and the read-back.
+// 2. the table is read (three tries): the bill before the sent order, for the alert and the read-back.
 //    No complete read → Not sent (`pos_unreachable`), the lines back on the order;
-// 3. `sending` is written, then the round is added once, with the sent order's id as the
+// 3. `sending` is written, then the sent order is added once, with the sent order's id as the
 //    reference where the POS keeps one (`ownLineReference`) or deduplicates (`idempotentAdd`);
 // 4. done → Added (Awaiting approval where the POS declares `approvalAtBar`); a definite "no" →
 //    Not sent with the POS's code (a closed or locked bill is tried again, past that bill, on the
 //    next open one or a new one, D115: nothing was written); a read inside the add that failed,
 //    or a definite busy, never went out: Not sent (`pos_unreachable`, D116);
 //    unknown → `checking`, and the table is read back for about a minute (`readBackWindowMs`):
-//    the round found → Added; anything Restro can't tell from staff's (a waiter's identical
-//    round) → Unconfirmed; nothing within the window → Unconfirmed. Never sent again (D115).
-//    After Added a reading of the table is queued, so every phone sees the round (D116); the
+//    the sent order found → Added; anything Restro can't tell from staff's (a waiter's identical
+//    sent order) → Unconfirmed; nothing within the window → Unconfirmed. Never sent again (D115).
+//    After Added a reading of the table is queued, so every phone sees the sent order (D116); the
 //    table's gap between readings still applies.
 // Every POS call is bounded here (its turn at the instance's budget, then its timeout) and the
 // read-back ends on a clock deadline, so a run settles within its slot lease (`send-timings.ts`
 // in core derives each lease from the same timings): the sweep never settles a sent order this
 // worker is still reading back.
 // The reading before the write is kept on the sent order (`landing_basis`) so a later reading of
-// the table can still find an Unconfirmed round that lands late (#135, core `late-landing.ts`).
+// the table can still find an Unconfirmed sent order that lands late (#135, core `late-landing.ts`).
 // A note goes to the POS only where it reaches the ticket (`notesReachTicket`).
 // The connection's breaker (#79, ./breaker.ts) hears every call: a read or an add that answered
 // is a good call, one that failed or came late a failed call, an add that timed out a write
@@ -126,7 +126,7 @@ export interface SendJobDeps {
   readonly connectorFor?: typeof serviceConnectorFor
   /** The seam's timings; tests shorten them. */
   readonly timings?: ServiceTimings
-  /** How often a `checking` round is read back. */
+  /** How often a `checking` sent order is read back. */
   readonly readBackEveryMs?: number
   /** Waits between read-backs and tries; tests pass a fake. */
   readonly sleep?: (ms: number) => Promise<void>
@@ -147,10 +147,10 @@ export type SendOutcome =
 
 const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** The refusal scopes that are the connection's, not the round's: they pause at once. */
+/** The refusal scopes that are the connection's, not the sent order's: they pause at once. */
 const LOGIN_SCOPES: ReadonlySet<string> = new Set(['login', 'venue'])
 
-/** How long after Added the reading waits, so the round's own calls have left the POS's second. */
+/** How long after Added the reading waits, so the sent order's own calls have left the POS's second. */
 const READING_AFTER_ADDED_SECONDS = 2
 
 /** Queues a reading of the table after Added (D116). A failure changes nothing of the outcome. */
@@ -265,7 +265,7 @@ async function sendOne(
   integrationId = prepared.integrationId
   const paused = () => connectionPaused(env.pool, payload.tenantId, prepared.integrationId)
   if (await paused()) return settle('not_sent', 'ordering_paused')
-  // From the first read to the round's answer, one table at a time on this POS; nothing left yet.
+  // From the first read to the sent order's answer, one table at a time on this POS; nothing left yet.
   if (!(await turn.take(prepared.integrationId))) return settle('not_sent', 'pos_unreachable')
 
   const timings = deps.timings ?? SERVICE_TIMINGS
@@ -405,20 +405,20 @@ async function sendOne(
         prepared.connector.addLines(context, { ...request, excludeBills: [...excludeBills] }),
       )
       if (answer.kind === 'answered') return answer.value
-      // No turn: the round never left. Late: it may still land, so it is read back.
+      // No turn: the sent order never left. Late: it may still land, so it is read back.
       return answer.kind === 'no_turn'
         ? ({ kind: 'no_turn' } as const)
         : ({ kind: 'unknown', reason: 'the add timed out' } as const)
     } catch (error) {
       // A throw after the request left may mean it landed: treated as unknown, never resent.
-      env.log.warn({ sentOrderId, err: error }, 'the round could not be added')
+      env.log.warn({ sentOrderId, err: error }, 'the sent order could not be added')
       return { kind: 'unknown', reason: 'the add threw' } as const
     }
   }
   let outcome = await add()
   // The bill closed or was locked between the read and the add; nothing was written, so the table
-  // is read again and the round goes on the next open bill or a new one (D115). Where neither is
-  // allowed, what stopped the round is the reason it is Not sent.
+  // is read again and the sent order goes on the next open bill or a new one (D115). Where neither is
+  // allowed, what stopped the sent order is the reason it is Not sent.
   for (
     let tries = 1;
     tries < ADD_TRIES &&
@@ -468,7 +468,7 @@ async function sendOne(
       ])
       return outOfStock([line.itemId])
     }
-    // Nothing went out, and the POS said nothing of the round (D116).
+    // Nothing went out, and the POS said nothing of the sent order (D116).
     if (refusal.code === 'busy' || refusal.code === 'read_failed') {
       return settle('not_sent', 'pos_unreachable')
     }
@@ -505,7 +505,7 @@ async function sendOne(
       })
     }
     if (verdict.kind === 'ambiguous') {
-      env.log.info({ sentOrderId, why: verdict.reason }, 'a round could not be told apart')
+      env.log.info({ sentOrderId, why: verdict.reason }, 'a sent order could not be told apart')
       return unconfirmed('check_ambiguous')
     }
   }
@@ -659,7 +659,7 @@ export async function slotTargets(
         .where(
           and(
             eq(sentOrders.state, 'waiting'),
-            // A pay-first round goes with its payment (#113), never through the table's slot.
+            // A pay-first sent order goes with its payment (#113), never through the table's slot.
             eq(sentOrders.kind, 'on_bill'),
             or(isNull(locks.holder), isNull(locks.key)),
           ),
@@ -676,7 +676,7 @@ export function createSendJobs(deps: SendJobDeps): JobDefinition[] {
     name: JOB_NAMES.orderSend,
     options: {
       // One waiting and one running per table (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts). Never
-      // `stately`: its stale list of running keys held a table's next round up to two minutes (#286).
+      // `stately`: its stale list of running keys held a table's next sent order up to two minutes (#286).
       policy: 'short',
       // The sweep queues a waiting order again, so the queue may be created again (registry.ts).
       previousPolicy: 'stately',

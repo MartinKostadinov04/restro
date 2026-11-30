@@ -238,7 +238,7 @@ export function nightWritesLockKey(venueId: string, serviceDate: string): string
 
 /**
  * Lines up every write of one venue's night, until the transaction ends (C1 of the 11-18 screen
- * round). The night's record cannot do it alone: it exists only once the night was closed or swept
+ * sent order). The night's record cannot do it alone: it exists only once the night was closed or swept
  * (`night.ts`), so on a night ahead `SELECT … FOR UPDATE` finds no row and locks nothing, and two
  * bookings on one spot would each read the other's as not there yet (read committed) and both be
  * accepted. A transaction-scoped advisory lock exists whether the row does or not.
@@ -344,8 +344,8 @@ export async function readSettings(stx: ServiceTx): Promise<ReservationSettings 
 /**
  * The venue's reservation settings, locked until the transaction ends: for a command that writes a
  * value back from what it read (the closed dates' list), so two at once queue instead of the later
- * one writing over the earlier (C7 of the 11-18 screen round). Not a rank of `LOCK_RANKS`: the
- * commands that take it lock no other row, so it can never be waited for the other way round.
+ * one writing over the earlier (C7 of the 11-18 screen review). Not a rank of `LOCK_RANKS`: the
+ * commands that take it lock no other row, so it can never be waited for the other way around.
  */
 export async function lockSettings(stx: ServiceTx): Promise<ReservationSettings | null> {
   const [row] = await stx.tx
@@ -467,7 +467,7 @@ export async function heldSpotsOn(
   // somebody lifts it, and with dates it runs to the morning after its last night (D137). So the
   // blocks of the nights before this one that are still on when it begins are in the way of a
   // booking here as well; the overlap rule then reads each one's own stretch (C2 of the 11-18
-  // screen round: a dated block was read on its first night only).
+  // screen review: a dated block was read on its first night only).
   const starts = nightStartsAt(venue, serviceDate)
   const openBlocks = await joined().where(
     and(

@@ -162,7 +162,7 @@ export async function peekNight(
  * `allFound` is false when one of the spots asked for is not on this venue's floor at all. The
  * difference matters: a party being *seated* on a spot nobody can find must be refused, because
  * an empty table list reads as "this party has no table" and would seat it with the codes shut
- * and nothing on the screen to say so. Closing is the other way round — a spot taken off the
+ * and nothing on the screen to say so. Closing is the other way around — a spot taken off the
  * floor has no table left to close — so those paths read `tableIds` on its own.
  */
 export async function tablesOfSpots(
@@ -216,7 +216,7 @@ async function peekParty(
 }
 
 /**
- * Which of these open sittings have something on them: a round their phones sent (any sent order,
+ * Which of these open sittings have something on them: a sent order their phones placed (any sent order,
  * whatever became of it) or lines in the guests' open bag, as `DoorTable.hasOrder` reads it. Starting
  * such a table over would throw an order away, so it is the hostess's question (walk P24, #419). A
  * table only opened for phones has neither. Read once for all of them.
@@ -323,7 +323,7 @@ export type TableWorkResult =
  * does to the floor (D137, log 12.12).
  *
  * A table that is already open is the interesting case, and only a table with **something ordered
- * on it** in its current sitting — a round its phones sent, or lines in their unsent bag — is a
+ * on it** in its current sitting — a sent order its phones placed, or lines in their unsent bag — is a
  * question (walk P24, #419): "is it the same party?" is about the order already on the table, and
  * starting over would throw it away. The answer is the hostess's: `true` keeps its sitting and
  * everything in it, `false` sends ordering's own "New guests", and `undefined` is refused. A table
@@ -362,7 +362,7 @@ export async function openPartyTables(
   // and the renewal that would throw it away (#419).
   if (mayOpenClose) await preClaimTableWork(stx, sorted)
   // Of the tables already open, the ones with something on them — the guests' unsent bag or a
-  // round their phones sent — are the ones that need her answer.
+  // sent order their phones placed — are the ones that need her answer.
   const withOrder = await tablesWithOrder(
     stx,
     alreadyOpen.flatMap((tableId) => {
@@ -807,7 +807,7 @@ async function lastArrival(stx: ServiceTx, reservationId: string): Promise<Arriv
  * Undoes an arrival: a party marked present by mistake goes back as it was before the arrival, and
  * the codes that arrival opened close again.
  *
- * As it was (C5 of the 11-18 screen round, the lead's call of 11-19): its own reason is kept, and
+ * As it was (C5 of the 11-18 screen review, the lead's call of 11-19): its own reason is kept, and
  * the spots it held just before the arrival are claimed again where nobody has taken them since,
  * as a restore does, for the stretch it had before: the end the arrival gave it is put back too.
  * Where they cannot be had, it comes back without them and the answer says so (`spotsLost`), with
@@ -984,7 +984,7 @@ export async function holdReservationSpots(
 /**
  * `reservation.release_spots`, the door's **"Free"**: the party has gone, so the spots it holds go
  * back to the plan and the codes of their Tables close, because a phone at a freed table must not
- * put another round on that bill (#329). A table whose payment is on the way is refused
+ * put another sent order on that bill (#329). A table whose payment is on the way is refused
  * `payment_in_flight`, the same check the closing hour makes.
  *
  * **It does not end the party** (#327, D134, D136): the row keeps its status and its hours, and
@@ -1002,7 +1002,7 @@ export async function releaseReservationSpots(
   const freeing =
     command.spotIds === undefined ? held : held.filter((id) => command.spotIds?.includes(id))
   // The codes close before the party is locked: a sitting's rank comes long before a
-  // reservation's, so the other way round would throw `LockOrderError` (`lock-order.ts`).
+  // reservation's, so the other way around would throw `LockOrderError` (`lock-order.ts`).
   const work = await closePartyTables(stx, (await tablesOfSpots(stx, freeing)).tableIds)
   if (!work.ok) return refused(null, work.code, work.details)
 

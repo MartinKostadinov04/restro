@@ -159,7 +159,7 @@ describe('the Menu source card of a POS venue: the common part', () => {
       expect(screen.queryByTestId('run-venue')).toBeNull()
     })
 
-    // Screen round 2026-11-18, S4: a table read sat under "Not synced yet" as "Last run: Other".
+    // Screen review 2026-11-18, S4: a table read sat under "Not synced yet" as "Last run: Other".
     // A table read is the simulated POS's `floor_read` or barsy's `places_read`.
     it.each(['floor_read', 'places_read'])(
       'sums up with the last menu run, never a table read (%s), which stays in the list',

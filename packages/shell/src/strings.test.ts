@@ -82,7 +82,7 @@ describe('the guest strings', () => {
     expect(bg.duplicateAsk(4)).not.toBe(en.duplicateAsk(4))
   })
 
-  it('words the service screens as the 11-18 screen round settled (lane 3, F1, F2, F4)', () => {
+  it('words the service screens as the 11-18 screen review settled (lane 3, F1, F2, F4)', () => {
     const en = stringsFor('en_US').services
     const bg = stringsFor('bg_BG').services
     // F1: an empty Pay sheet, and the second step's button.

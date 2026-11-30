@@ -113,6 +113,28 @@ export const LOG_KINDS = {
   // What was erased and when, for the audit D140 asks for; never what was erased (the name, the
   // number). The entry names the guest's own id, which points at an emptied record.
   'guest.erased': 'record',
+  // Song requests (#521; D162 to D171). Every entry about one request is a `record`, because each
+  // of them is about money: what was asked, what each supporter paid, and how it ended. None of
+  // them ever carries the guest's session, his name or a greeting's words — the request's id and a
+  // code, nothing else (D111, rule 3).
+  'song_request.asked': 'record',
+  'song_request.supported': 'record',
+  // Where the request went, as `fromState` to `toState` over `SONG_REQUEST_STATUSES`: this is what
+  // tells a withdrawal, a refusal, the ninety-minute release and the night's sweep apart, each
+  // with its own reason code.
+  'song_request.status': 'record',
+  // A greeting approved or refused (D169), as `toState`; never the words.
+  'song_request.greeting': 'record',
+  // One supporter's money: held, captured at the play-mark, or released (D163). A release is never
+  // written here as a refund, and the refund kinds above are never written by a song command: a
+  // released hold was never captured, so there is nothing to refund (decision log row 1.18).
+  'song_request.money': 'record',
+  // The venue's door to new requests, opened or closed, by a person or by the automatic stop
+  // (D168): the night's own, like every other pause of a night.
+  'songs.door': 'night',
+  // The night's end released every request still held (decision log row 1.13).
+  'songs.night_end': 'night',
+  'song_settings.changed': 'record',
 } as const satisfies Record<string, LogRetention>
 
 /** One kind of Log entry. */
@@ -146,6 +168,11 @@ export const LogEntryInputSchema = z.strictObject({
   reservationId: idSchema('rv').optional(),
   /** The guest record this entry is about (D140): the id alone, never what it held. */
   guestId: idSchema('gu').optional(),
+  /**
+   * The song request this entry is about (#521): every song-request entry names it, so a night can
+   * be read either way around. The id alone — never the guest's session, his name or a greeting.
+   */
+  songRequestId: idSchema('sq').optional(),
   fromState: CodeSchema.optional(),
   toState: CodeSchema.optional(),
   reason: CodeSchema.optional(),
@@ -197,6 +224,7 @@ export async function appendLogEntry(
       sittingId: entry.sittingId ?? null,
       reservationId: entry.reservationId ?? null,
       guestId: entry.guestId ?? null,
+      songRequestId: entry.songRequestId ?? null,
       fromState: entry.fromState ?? null,
       toState: entry.toState ?? null,
       reason: entry.reason ?? null,

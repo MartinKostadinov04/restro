@@ -681,7 +681,7 @@ export interface RvDoorTableView {
   /** The label is a number, so a dialogue says «Маса 22» rather than a bare 22. */
   readonly numbered: boolean
   readonly open: boolean
-  /** An order is on this table in its current sitting (a sent round or the bag): the only reason to ask (#419). */
+  /** An order is on this table in its current sitting (a sent order or the bag): the only reason to ask (#419). */
   readonly hasOrder: boolean
   readonly bill: boolean
 }

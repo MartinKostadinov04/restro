@@ -1,10 +1,10 @@
 // The late landing of an Unconfirmed sent order (#135; D115, D116, D122 §4) on Postgres through the
-// real Send and reading jobs, against a real simulator server over HTTP. A round whose write lands
+// real Send and reading jobs, against a real simulator server over HTTP. A sent order whose write lands
 // only after the read-back window ends Unconfirmed (the table pauses, one alert); the table goes on
-// being read, and the reading that shows the round after all writes one Log entry
+// being read, and the reading that shows the sent order after all writes one Log entry
 // (`sent_order.landed_late`) and the matched POS lines on the sent order, once. It never sends the
-// round again and never moves the sent order back to Added. A reading that shows other changes too
-// (a waiter's round), a partial reading and a reading after the service day concluded nothing
+// sent order again and never moves the sent order back to Added. A reading that shows other changes too
+// (a waiter's sent order), a partial reading and a reading after the service day concluded nothing
 // (rule 6).
 import { type IntegrationId, newId, serviceDate, type VenueId } from '@restro/core'
 import {
@@ -315,7 +315,7 @@ describe.skipIf(!hasDatabase)('the late landing of an Unconfirmed sent order', (
     expect(await sentOrder(id)).toMatchObject({ state: 'unconfirmed' })
   })
 
-  it("writes nothing when a waiter's round came as well (ambiguous), and tries again on the next reading", async () => {
+  it("writes nothing when a waiter's sent order came as well (ambiguous), and tries again on the next reading", async () => {
     const id = await unconfirmed()
     simClock.advance(LATE_MS)
     sim.host.engine.waiter.addRound(POS_TABLE, [{ article: ARTICLE_B }])
@@ -364,7 +364,7 @@ describe.skipIf(!hasDatabase)('the late landing of an Unconfirmed sent order', (
     )
   }
 
-  it('does not take a later identical round that was confirmed for the Unconfirmed one (A never reached the POS, B did and was Added)', async () => {
+  it('does not take a later identical sent order that was confirmed for the Unconfirmed one (A never reached the POS, B did and was Added)', async () => {
     const a = await unconfirmed(2, 'hang')
     await resume()
     const b = await waiting(2)

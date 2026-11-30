@@ -61,6 +61,21 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   reservationNights: 'reservation_nights',
   // What each item sold on a closed night (#359), written by the day's close.
   nightItems: 'night_items',
+  // Song requests (#521): the venue's prices and settings, the night's door, the requests, each
+  // guest's support of one, the awaiting-play set and the same-song cooldown. Service data with no
+  // layer (D122 §9), written by `applyService` and by nothing else.
+  songPrices: 'song_prices',
+  songSettings: 'song_settings',
+  songNights: 'song_nights',
+  songRequests: 'song_requests',
+  songSupports: 'song_supports',
+  songAwaiting: 'song_awaiting',
+  songCooldowns: 'song_cooldowns',
+  // Restro's own record of the music service's tracks (D173): the third kind of row rule 1 covers,
+  // a cache of an outside system's own objects. No code writes it yet; SR-2 (#522) adds the music
+  // search's narrow module and this table to SERVICE_WRITE_TARGETS with it, as #104 did for the
+  // paying tables above.
+  songs: 'songs',
 }
 
 /**
@@ -78,6 +93,22 @@ const RESERVATION_TABLES = [
   'guestPrivateNotes',
   'reservationSettings',
   'reservationNights',
+] as const
+
+/**
+ * The song-request tables: written by core/service and nowhere else in the repo (#521). A song
+ * request is service data with no layer (D122 §9), so the menu write path never names one, and no
+ * screen, worker job or connector writes one either. `songs` is deliberately not here: it is the
+ * music search's own (D173 §3), pinned by its own dependency-cruiser rule in SR-2 (#522).
+ */
+const SONG_TABLES = [
+  'songPrices',
+  'songSettings',
+  'songNights',
+  'songRequests',
+  'songSupports',
+  'songAwaiting',
+  'songCooldowns',
 ] as const
 
 /** The paying tables: written by core/service and nowhere else in the repo (#104). */
@@ -153,6 +184,16 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'guestPrivateNotes',
   'reservationSettings',
   'reservationNights',
+  // #521: the song-request side. Every one of them is written by a command of
+  // `songs/commands.ts` and by nothing else in the repo. `songs` itself is not here: SR-2 (#522)
+  // adds the music search's own module, which D173 §3 puts beside the notice writer.
+  'songPrices',
+  'songSettings',
+  'songNights',
+  'songRequests',
+  'songSupports',
+  'songAwaiting',
+  'songCooldowns',
 ]
 
 function sourceFiles(dir: string): string[] {
@@ -300,6 +341,68 @@ describe('the write-target guard', () => {
           ...sqlWriteTargets(text).filter((name) => sqlNames.has(name)),
         ].map((name) => `${relative(repoRoot, file).replaceAll(sep, '/')}: ${name}`)
       })
+    expect(found).toEqual([])
+  })
+
+  it('nothing outside core/service writes a song-request table, anywhere in the repo', () => {
+    const drizzleNames = new Set<string>(SONG_TABLES)
+    const sqlNames = new Set(SONG_TABLES.map((name) => SERVICE_TABLES[name]))
+    const files = ['apps', 'packages'].flatMap((top) => sourceFiles(join(repoRoot, top)))
+    expect(files.length).toBeGreaterThan(100)
+    const outside = (dir: string) => (file: string) => !file.startsWith(dir + sep)
+    const found = files
+      .filter(outside(serviceRoot))
+      .filter(outside(join(repoRoot, 'packages', 'db')))
+      .flatMap((file) => {
+        const text = readFileSync(file, 'utf8')
+        return [
+          ...drizzleWriteTargets(text).filter((name) => drizzleNames.has(name)),
+          ...sqlWriteTargets(text).filter((name) => sqlNames.has(name)),
+        ].map((name) => `${relative(repoRoot, file).replaceAll(sep, '/')}: ${name}`)
+      })
+    expect(found).toEqual([])
+  })
+
+  it('nothing in the repo writes `songs` yet: SR-2 adds the music search and its own rule', () => {
+    const files = ['apps', 'packages'].flatMap((top) => sourceFiles(join(repoRoot, top)))
+    const found = files
+      .filter((file) => !file.startsWith(join(repoRoot, 'packages', 'db') + sep))
+      .flatMap((file) => {
+        const text = readFileSync(file, 'utf8')
+        return [
+          ...drizzleWriteTargets(text).filter((name) => name === 'songs'),
+          ...sqlWriteTargets(text).filter((name) => name === 'songs'),
+        ].map((name) => `${relative(repoRoot, file).replaceAll(sep, '/')}: ${name}`)
+      })
+    expect(found).toEqual([])
+  })
+
+  it('no song module imports a connector or a payment provider (rule 7, D127)', () => {
+    const songFiles = sourceFiles(join(serviceRoot, 'songs'))
+    expect(songFiles.length).toBeGreaterThan(2)
+    const found = songFiles
+      .filter((file) =>
+        /from\s+['"](?:@restro\/(?:barsy|stripe)|[^'"]*connectors)/.test(
+          readFileSync(file, 'utf8'),
+        ),
+      )
+      .map(rel)
+    expect(found).toEqual([])
+  })
+
+  it('no song module names a table, a sitting or a bill (D170: a request has no table)', () => {
+    const songFiles = sourceFiles(join(serviceRoot, 'songs'))
+    const found = songFiles.flatMap((file) => {
+      const text = stripComments(readFileSync(file, 'utf8'))
+      return [
+        ...drizzleWriteTargets(text).filter((name) =>
+          ['venueTables', 'sittings', 'billReadings', 'tableOrders', 'sentOrders'].includes(name),
+        ),
+        ...dbImports(text).filter((name) =>
+          ['venueTables', 'sittings', 'billReadings', 'tableOrders', 'sentOrders'].includes(name),
+        ),
+      ].map((name) => `${rel(file)}: ${name}`)
+    })
     expect(found).toEqual([])
   })
 

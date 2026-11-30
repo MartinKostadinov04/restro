@@ -1,5 +1,5 @@
 // Pay-first items (#113; D113, D117, D122 §5 and §8, D127; design §5.2, §5.3): the guest pays for
-// a round before it reaches the bar. A Send with pay-first lines sends its on-the-bill lines as
+// a sent order before it reaches the bar. A Send with pay-first lines sends its on-the-bill lines as
 // before (`send.ts`); the pay-first lines become a payment of kind `pay_first` with its own sent
 // order, and the route enters them on a free payment table once the card is held:
 //
@@ -11,7 +11,7 @@
 //   your waiter". Whether pay-first applies at a table, and an item's default mode, are the
 //   venue's settings (`pay-first-settings.ts`).
 // - Until `entered`, a failure releases the hold and frees the lines on the order (`release`).
-// - After `entered` (the round is on the POS, or may be), nothing releases on its own: a POS total
+// - After `entered` (the sent order is on the POS, or may be), nothing releases on its own: a POS total
 //   lower than the lines captures the POS's amount where the provider captures less; a higher
 //   total, any failed check, or an entry whose outcome stays unknown is `unconfirmed`, for a
 //   manager's answer.
@@ -222,9 +222,9 @@ export interface PayFirstSendPart {
 export const PAY_FIRST_SEND_REFUSALS = [
   /** The venue's account lost access (#114). */
   'paying_paused',
-  /** The table's POS can't take a pay-first round, or paying is off: order from the waiter. */
+  /** The table's POS can't take a pay-first sent order, or paying is off: order from the waiter. */
   'paying_not_offered',
-  /** The round and its tip are below the venue's card minimum. */
+  /** The sent order and its tip are below the venue's card minimum. */
   'below_minimum',
   /** A tip where the POS can't put one on the receipt (D127; the phone hears `ordering.tips`). */
   'tip_not_offered',
@@ -246,8 +246,8 @@ export interface PayFirstPrepared {
  * Checks and prices a Send's pay-first part (#113) inside the Send's transaction, after its
  * on-the-bill part took its lines. The lines must be some of the order's live, unheld pay-first
  * lines, all of them in a "Send and pay" (`order_changed`); they are priced from the published menu (rule 5); the POS must take a
- * pay-first round and paying be on (`paying_not_offered`, `paying_paused`). No cap, pace or repeat
- * guard: the guest pays before the round goes anywhere.
+ * pay-first sent order and paying be on (`paying_not_offered`, `paying_paused`). No cap, pace or repeat
+ * guard: the guest pays before the sent order goes anywhere.
  */
 export async function preparePayFirst(
   stx: ServiceTx,
@@ -329,7 +329,7 @@ export async function preparePayFirst(
 
 /**
  * Writes the pay-first payment (`requested`) and its lines, after its sent order (the payment
- * names it). Its lines carry no POS reference: the round is not on the POS yet. Their amounts are
+ * names it). Its lines carry no POS reference: the sent order is not on the POS yet. Their amounts are
  * the prices the guest saw.
  */
 export async function insertPayFirst(
@@ -415,13 +415,13 @@ async function dropLines(stx: ServiceTx, locked: Locked): Promise<void> {
 }
 
 /**
- * `payment.entered`: the outcome of entering the round on the payment's payment table. `entered`
+ * `payment.entered`: the outcome of entering the sent order on the payment's payment table. `entered`
  * (the POS took it, or a read back found it there) → `entered`, its sent order `added`; `refused`
  * (nothing written) → cancelled and the hold released; `unknown` (not found after the read-back
- * window) → `unconfirmed`, for a manager: the round may still be on the POS.
+ * window) → `unconfirmed`, for a manager: the sent order may still be on the POS.
  *
  * Once an entry was attempted (D127 3.13) nothing releases the hold on its own: a refusal after it
- * (the POS place gone, the payment table read busy with what may be the round) is `unknown` too.
+ * (the POS place gone, the payment table read busy with what may be the sent order) is `unknown` too.
  * A cancel that finds an entry attempted is turned `unknown` the same way (from `cancelling`).
  */
 export function paymentEntered() {
@@ -430,7 +430,7 @@ export function paymentEntered() {
       type: z.literal('payment.entered'),
       paymentId,
       outcome: z.enum(['entered', 'refused', 'unknown']),
-      /** The POS bill the round opened, when the POS named it; kept in the row (rule 3). */
+      /** The POS bill the sent order opened, when the POS named it; kept in the row (rule 3). */
       billRef: PosRefSchema.nullable(),
       code: CodeSchema.nullable(),
     }),
@@ -485,8 +485,8 @@ export function paymentEntered() {
 }
 
 /**
- * The note on a pay-first round's first line, where notes reach the ticket: the guest's table, so
- * the bar takes the round there although it is entered on a payment table ("for Table 7").
+ * The note on a pay-first sent order's first line, where notes reach the ticket: the guest's table, so
+ * the bar takes the sent order there although it is entered on a payment table ("for Table 7").
  */
 export function payFirstTableNote(locale: AlertLocale, label: string): string {
   return locale === 'bg' ? `за ${label}` : `for ${label}`
@@ -499,64 +499,64 @@ const ReadLineSchema = z.strictObject({
   amountMinor: z.int(),
 })
 
-/** One line of the round, as it was entered: its POS item, quantity and the price the guest saw. */
-export interface RoundLine {
+/** One line of the sent order, as it was entered: its POS item, quantity and the price the guest saw. */
+export interface PayFirstLine {
   readonly item: string
   readonly quantity: string
   readonly amountMinor: number
 }
 
 /**
- * True when a bill is the round (#113): every line of it is one of the round's lines, the same POS
+ * True when a bill is the sent order (#113): every line of it is one of the sent order's lines, the same POS
  * item, no more of it and for no more. Lines the POS dropped or lowered are allowed (the check
  * captures the lower total); anything else (a waiter's line, a line of another item, a higher
  * amount) is someone else's bill.
  *
  * The match is line for line, and fails safe (unconfirmed, for a manager): the service connector
- * must read bill lines in the round's shape, one line per line entered, its option rows folded
+ * must read bill lines in the sent order's shape, one line per line entered, its option rows folded
  * into it and a quantity the POS split across rows summed back. A connector that can't is a
  * connector gap, never a looser match here.
  */
-export function billIsRound(
-  round: readonly RoundLine[],
+export function billIsSentOrder(
+  sentOrder: readonly PayFirstLine[],
   bill: readonly {
     readonly item: string | null
     readonly quantity: string
     readonly amountMinor: number
   }[],
 ): boolean {
-  return matchRound(round, bill) !== null
+  return matchSentOrder(sentOrder, bill) !== null
 }
 
-/** A round line the POS closed: its place in the round and what the POS closed it as (#197). */
-export interface ClosedRoundLine {
-  /** The index of the line in the round (the payment's lines, in their order). */
+/** A sent order line the POS closed: its place in the sent order and what the POS closed it as (#197). */
+export interface ClosedPayFirstLine {
+  /** The index of the line in the sent order (the payment's lines, in their order). */
   readonly index: number
   readonly quantity: string
   readonly amountMinor: number
 }
 
 /**
- * The round's lines the bill holds, each as the POS has it (its quantity and amount), or null when
- * the bill is not the round (`billIsRound`). A round line the bill does not hold was dropped by the
+ * The sent order's lines the bill holds, each as the POS has it (its quantity and amount), or null when
+ * the bill is not the sent order (`billIsSentOrder`). A sent order line the bill does not hold was dropped by the
  * POS and is not here.
  */
-export function matchRound(
-  round: readonly RoundLine[],
+export function matchSentOrder(
+  sentOrder: readonly PayFirstLine[],
   bill: readonly {
     readonly item: string | null
     readonly quantity: string
     readonly amountMinor: number
   }[],
-): readonly ClosedRoundLine[] | null {
+): readonly ClosedPayFirstLine[] | null {
   if (bill.length === 0) return null
   const taken = new Set<number>()
-  const closed: ClosedRoundLine[] = []
+  const closed: ClosedPayFirstLine[] = []
   for (const line of bill) {
     const item = line.item
     if (item === null) return null
     const quantity = quantityKey(line.quantity)
-    const index = round.findIndex(
+    const index = sentOrder.findIndex(
       (own, at) =>
         !taken.has(at) &&
         own.item === item &&
@@ -578,20 +578,20 @@ export type PayFirstCheck =
       readonly ok: true
       readonly amountMinor: number
       readonly lowered: boolean
-      /** The round's lines the POS closed, at its quantity and amount (`matchRound`). */
-      readonly closed: readonly ClosedRoundLine[]
+      /** The sent order's lines the POS closed, at its quantity and amount (`matchSentOrder`). */
+      readonly closed: readonly ClosedPayFirstLine[]
     }
   | { readonly ok: false; readonly why: string }
 
 /**
  * The check before the close (#113), pure: the payment table holds one open, unpaid bill, its total
- * its lines. Its total equal to the round's priced lines closes for the hold; lower (the POS's own
+ * its lines. Its total equal to the sent order's priced lines closes for the hold; lower (the POS's own
  * prices, a line it dropped) closes for the POS's amount, only where the provider captures less;
  * higher, never: the guest agreed to the held amount. The amount must still be held.
  */
 export function payFirstCheck(input: {
-  /** The round's lines as priced at Send, or null where they can't be named on the POS now. */
-  readonly round: readonly RoundLine[] | null
+  /** The sent order's lines as priced at Send, or null where they can't be named on the POS now. */
+  readonly sentOrder: readonly PayFirstLine[] | null
   readonly tipMinor: number
   readonly bill: {
     readonly bills: number
@@ -610,10 +610,10 @@ export function payFirstCheck(input: {
   const bill = input.bill
   if (bill === null || bill.lines.length === 0) return { ok: false, why: 'no_bill' }
   if (bill.bills > 1) return { ok: false, why: 'several_bills' }
-  if (input.round === null) return { ok: false, why: 'round_unknown' }
-  const closed = matchRound(input.round, bill.lines)
+  if (input.sentOrder === null) return { ok: false, why: 'round_unknown' }
+  const closed = matchSentOrder(input.sentOrder, bill.lines)
   if (closed === null) return { ok: false, why: 'not_the_round' }
-  const linesMinor = signedSumMinor(input.round.map((line) => line.amountMinor)) ?? 0
+  const linesMinor = signedSumMinor(input.sentOrder.map((line) => line.amountMinor)) ?? 0
   if (bill.paidMinor > 0) return { ok: false, why: 'part_paid' }
   if (signedSumMinor(bill.lines.map((line) => line.amountMinor)) !== bill.totalMinor) {
     return { ok: false, why: 'total_changed' }
@@ -629,9 +629,9 @@ export function payFirstCheck(input: {
 }
 
 /**
- * `payment.pay_first_checked`: the worker's reading of the payment table after the round was
+ * `payment.pay_first_checked`: the worker's reading of the payment table after the sent order was
  * entered. `entered` → `checked` (the amount lowered to the POS's), or `unconfirmed`
- * (`entered_check_failed`) with a staff alert: the round is on the POS, so the hold is never
+ * (`entered_check_failed`) with a staff alert: the sent order is on the POS, so the hold is never
  * released on its own.
  */
 export function paymentPayFirstChecked() {
@@ -648,7 +648,7 @@ export function paymentPayFirstChecked() {
         })
         .nullable(),
       /**
-       * The POS item of each of the round's lines, in their order, as the worker enters them; null
+       * The POS item of each of the sent order's lines, in their order, as the worker enters them; null
        * where one has no POS link now. The amounts are the payment's own.
        */
       items: z.array(z.string().min(1).max(200)).max(100).nullable(),
@@ -677,7 +677,7 @@ export function paymentPayFirstChecked() {
         .where(eq(paymentLines.paymentId, payment.id))
         .orderBy(paymentLines.position)
       const items = command.items
-      const round =
+      const sentOrder =
         items === null || items.length !== lines.length
           ? null
           : lines.map((line, index) => ({
@@ -686,7 +686,7 @@ export function paymentPayFirstChecked() {
               amountMinor: line.amountMinor,
             }))
       const check = payFirstCheck({
-        round,
+        sentOrder,
         tipMinor: payment.tipMinor,
         bill: command.bill,
         partialCapture: command.partialCapture,

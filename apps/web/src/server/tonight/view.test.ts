@@ -983,7 +983,7 @@ describe('the money rows of "Needs you" (#115)', () => {
     expect(v.rows.map((row) => row.kind)).toEqual(['check', 'stopped'])
   })
 
-  it("words a pay-first round as the till's question and a second question as items not back", () => {
+  it("words a pay-first sent order as the till's question and a second question as items not back", () => {
     const v = view(
       tonight({
         alerts: [

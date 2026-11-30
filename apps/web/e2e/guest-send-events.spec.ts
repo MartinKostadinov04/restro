@@ -6,7 +6,7 @@
 // column for a phone number, a name, an address, an IP address or anything a guest typed.
 //
 // The fixture is the Send's own (scripts/seed-send-e2e.ts): a fresh code, a fresh sitting, no
-// pause. Nothing here Sends, so this spec spends none of D118's pace (6 rounds per table per 15
+// pause. Nothing here Sends, so this spec spends none of D118's pace (6 sent orders per table per 15
 // minutes) and leaves guest-send.spec.ts its four.
 //
 // The file is named to sort beside guest-send.spec.ts on purpose. Playwright runs a shard's files

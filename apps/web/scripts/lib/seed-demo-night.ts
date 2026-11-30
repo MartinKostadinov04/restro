@@ -4,14 +4,14 @@
 //
 // - the staff's own work (the roles, the people, opening tables, the book, the blocks) as the
 //   signed-in owner, through `runSettingsCommand`, which is what the screens call;
-// - the phones' work (a round in the bag, a waiter call) as a **guest** and the POS's bills as the
+// - the phones' work (an addition to the order, a waiter call) as a **guest** and the POS's bills as the
 //   **worker's** `reading.record`, through `src/server/seed/service.ts`: the guest context carries
 //   the table's code hash, which is what the table row already holds, so no plain code is needed,
 //   and the reading is the very command the sync sends.
 //
 // What is deliberately not here, and why, is in the report: no payment (the simulated provider's
 // account lives in the worker's memory, so a seeded one would read back as missing), no closed
-// bill with a receipt (a closed bill is the worker's own read), and no sent round (a Send without
+// bill with a receipt (a closed bill is the worker's own read), and no sent order (a Send without
 // the worker running would sit Unconfirmed; the walk sends one itself).
 
 import { randomUUID } from 'node:crypto'
@@ -33,9 +33,9 @@ import {
   DEMO_BLOCK,
   DEMO_CALLS,
   DEMO_OPEN_TABLES,
+  DEMO_ORDER_ADDITIONS,
   DEMO_PARTIES,
   DEMO_PEOPLE,
-  DEMO_ROUNDS,
   DEMO_SCENARIO,
   DEMO_WAITING,
 } from './demo-club'
@@ -46,7 +46,7 @@ export interface SeededDemoNight {
   readonly serviceDate: string
   readonly opened: number
   readonly bills: number
-  readonly rounds: number
+  readonly additions: number
   readonly calls: number
   readonly bookings: number
   readonly waiting: number
@@ -141,16 +141,16 @@ export async function seedDemoNight(
   const set = standing > 0
   if (set) {
     skipped.push(
-      `the night of ${day} already holds ${standing} line(s) in the book: its rounds, calls and bookings were left as they are`,
+      `the night of ${day} already holds ${standing} line(s) in the book: its additions to the order, calls and bookings were left as they are`,
     )
   }
 
   // Opening a table and recording a reading are idempotent in themselves — a table already open
-  // stays open, and a reading replaces the bills it reads — so they run every time. A round and a
-  // waiter call are not: each would be a second round in the bag and a second call on the floor.
+  // stays open, and a reading replaces the bills it reads — so they run every time. An addition to the order and a
+  // waiter call are not: each would be a second addition to the order and a second call on the floor.
   const opened = await openTables(scope, club, skipped)
   const bills = await recordBills(pool, tenantId, club, now, skipped)
-  const rounds = set ? 0 : await addRounds(pool, tenantId, club, skipped)
+  const additions = set ? 0 : await addOrderAdditions(pool, tenantId, club, skipped)
   const calls = set ? 0 : await callWaiters(pool, tenantId, club, skipped)
   const book = set
     ? { bookings: standing, waiting: 0, blocked: 0 }
@@ -160,7 +160,7 @@ export async function seedDemoNight(
     serviceDate: day,
     opened,
     bills,
-    rounds,
+    additions,
     calls,
     bookings: book.bookings,
     waiting: book.waiting,
@@ -256,22 +256,22 @@ async function recordBills(
   return written
 }
 
-/** The rounds in the bag: guest commands, with the table's code hash as a phone's carries it. */
-async function addRounds(
+/** The additions to the order: guest commands, with the table's code hash as a phone's carries it. */
+async function addOrderAdditions(
   pool: DbPool,
   tenantId: string,
   club: SeededDemoClub,
   skipped: string[],
 ): Promise<number> {
   let added = 0
-  for (const round of DEMO_ROUNDS) {
-    const tableId = club.tableIds.get(round.table)
-    const codeHash = club.codeHashes.get(round.table)
+  for (const addition of DEMO_ORDER_ADDITIONS) {
+    const tableId = club.tableIds.get(addition.table)
+    const codeHash = club.codeHashes.get(addition.table)
     if (tableId === undefined || codeHash === undefined) {
-      skipped.push(`the round for table ${round.table} has no table or no code`)
+      skipped.push(`the addition for table ${addition.table} has no table or no code`)
       continue
     }
-    for (const line of round.lines) {
+    for (const line of addition.lines) {
       const itemId = club.itemsByArticle.get(line.article)
       if (itemId === undefined) {
         skipped.push(`article ${line.article} has no item on the menu`)
@@ -299,7 +299,7 @@ async function addRounds(
         { tableCodeHash: codeHash },
       )
       if (placed.ok) added += 1
-      else skipped.push(`a round line on table ${round.table} was refused: ${placed.error}`)
+      else skipped.push(`an order line on table ${addition.table} was refused: ${placed.error}`)
     }
   }
   return added

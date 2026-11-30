@@ -1,5 +1,5 @@
 // #286, #308 (designer audit DA-34): the next job of a key must start at once when nothing of its
-// key is running: a table's next round, a payment's next step, a menu's next publish, a venue's
+// key is running: a table's next sent order, a payment's next step, a menu's next publish, a venue's
 // next table files or purge, an organisation's next index, a connection's next probe, a guest's
 // next email. pg-boss fetches past the singleton keys of `singleton` and `stately` queues that were
 // running at its monitor's last count (`queue.singletons_active`, written about once a minute,

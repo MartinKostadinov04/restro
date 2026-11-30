@@ -350,13 +350,13 @@ export {
   tipOf,
 } from './pay'
 export {
-  billIsRound,
+  billIsSentOrder,
   type PayFirstCheck,
+  type PayFirstLine,
   type PayFirstState,
   payFirstCheck,
   payFirstPossibleAt,
   payFirstTableNote,
-  type RoundLine,
 } from './pay-first'
 export {
   PayFirstChangeSchema,

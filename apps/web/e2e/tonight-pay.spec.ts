@@ -126,7 +126,7 @@ test("a waiter's own phone sees the questions and who answers them, with no butt
   // The table's tile reads Payment while a question waits for its answer.
   await expect(tile(page, 'Table 1')).toHaveAttribute('data-state', 'payment')
   await expect(tile(page, 'Table 1')).toContainText('Payment')
-  // The pay-first round asks about the till, not about a receipt.
+  // The pay-first sent order asks about the till, not about a receipt.
   await expect(rowOf(page, '3')).toContainText('Is the order on the till?')
   await expect(rowOf(page, '3')).toContainText('Paid first · order P3X1')
   await expect(rowOf(page, '1')).toContainText('Was the receipt printed?')

@@ -423,7 +423,7 @@ export function takeSentLines(
       earlier: order.earlier,
       idleExpiresAt: lines.some(live) ? now + ORDER_IDLE_MS : null,
     },
-    // In the order's own order, as the round is entered.
+    // In the order's own order, as the sent order is entered.
     lines: sendable.filter((line) => picked.includes(line)),
   }
 }
@@ -465,7 +465,7 @@ export function holdPayFirstLines(
     left.splice(at, 1)
   }
   if (whole && left.length > 0) return { ok: false, code: 'order_changed' }
-  // In the order's own order, as the round is entered.
+  // In the order's own order, as the sent order is entered.
   const lines = candidates.filter((line) => picked.includes(line))
   return {
     ok: true,

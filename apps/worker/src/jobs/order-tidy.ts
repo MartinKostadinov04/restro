@@ -11,7 +11,7 @@
 // back. `order.tidy` changes nothing when nothing is due, so a run that races a phone is harmless.
 // A table that fails is logged and skipped, so it never holds up the tables after it; so is an
 // organisation whose listing fails, and each of the tick's three passes runs whatever the others do
-// (screen round 11-18, C4): one tenant's error never stops the waiter calls or pauses of the rest.
+// (screen review 11-18, C4): one tenant's error never stops the waiter calls or pauses of the rest.
 
 import { randomUUID } from 'node:crypto'
 

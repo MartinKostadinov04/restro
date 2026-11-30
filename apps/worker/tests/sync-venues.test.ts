@@ -408,7 +408,7 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
       await pullA()
       expect(publishes()).toEqual([world.venueId])
 
-      // The other way round, and the pull of the other venue: the rule is still each venue's own.
+      // The other way around, and the pull of the other venue: the rule is still each venue's own.
       await rules(world.venueId, 'manual', 'show')
       await rules(venueB, 'auto', 'show')
       advance(10 * MINUTE)
