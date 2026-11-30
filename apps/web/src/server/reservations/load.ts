@@ -15,6 +15,7 @@ import {
   readReservationAccess,
   readReservationDetail,
   readReservationNight,
+  readReservationsOfferedAt,
   readSpotHistory,
   type ServiceActor,
 } from '@restro/core/service'
@@ -88,6 +89,20 @@ export async function reservationsOffered(input: {
     actor: { kind: 'user', userId: input.userId, sessionId: input.sessionId },
   })
   return read.ok
+}
+
+/** The venues, of those asked, whose Reservations this person is offered: one read for all. */
+export async function reservationsOfferedAt(input: {
+  readonly tenantId: string
+  readonly venueIds: readonly string[]
+  readonly userId: string
+  readonly sessionId: string
+}): Promise<ReadonlySet<string>> {
+  return readReservationsOfferedAt(getPool(), {
+    tenantId: input.tenantId,
+    venueIds: input.venueIds,
+    actor: { kind: 'user', userId: input.userId, sessionId: input.sessionId },
+  })
 }
 
 /** One night's list, in arrival order (D135), with the nights that hold something. */

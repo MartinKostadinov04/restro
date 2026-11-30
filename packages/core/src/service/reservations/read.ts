@@ -443,6 +443,27 @@ export async function readReservationAccess(
   })
 }
 
+/**
+ * The venues, of those asked, at which the actor works tonight's reservations: what
+ * `readReservationAccess` says for each, read in one transaction under one tenant setting, for the
+ * admin frame's sidebar and bottom bar (#467, one read instead of one per venue).
+ */
+export async function readReservationsOfferedAt(
+  pool: DbPool,
+  input: Omit<ReadInput, 'venueId'> & { readonly venueIds: readonly string[] },
+): Promise<ReadonlySet<string>> {
+  const { venueIds, ...rest } = input
+  if (venueIds.length === 0) return new Set()
+  return withTenant(pool, input.tenantId, async (tx) => {
+    const offered = new Set<string>()
+    // One transaction carries one statement at a time, so the venues are asked in turn.
+    for (const venueId of venueIds) {
+      if ((await openReservations(tx, { ...rest, venueId })).ok) offered.add(venueId)
+    }
+    return offered
+  })
+}
+
 /** An empty count of every status, so a filter's number is never undefined. */
 function emptyByStatus(): Record<ReservationStatus, number> {
   return Object.fromEntries(RESERVATION_STATUSES.map((status) => [status, 0])) as Record<

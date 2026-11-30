@@ -21,7 +21,7 @@ import {
   venueScreenAnswer,
   venueScreensOf,
 } from './venue-screen-rules'
-import { mayOpenVenueScreen } from './venue-viewer'
+import { mayOpenVenueScreen, venueViewerOf } from './venue-viewer'
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -531,10 +531,15 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
     expect(await answer()).toBe('404')
   })
 
-  it('answers a shared device with nothing to draw: the frame says what it takes (RR-85)', async () => {
+  it('sends a shared device to its own venue, without reading a role (#467)', async () => {
     atVenues(VISITORS['shared device'])
-    expect(await organizationSettingsGuard()).toBeNull()
+    expect(await answer()).toBe(`redirect ${venuePath(VENUE)}`)
     expect(readVenueAccess).not.toHaveBeenCalled()
+  })
+
+  it('sends a shared device of another venue to that venue, whoever’s account it is', async () => {
+    atVenues(VISITORS['shared device of another venue'])
+    expect(await answer()).toBe(`redirect ${venuePath(OTHER_VENUE)}`)
   })
 
   it('never sends a member with no role anywhere to a venue', async () => {
@@ -552,5 +557,26 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
         venueId,
         actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
       })
+  })
+})
+
+describe('venueViewerOf: the reservations read once for every venue (#467)', () => {
+  const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'owner' }
+
+  it('takes the answer from the set it is given and asks no venue on its own', async () => {
+    const offered = new Set([VENUE])
+    expect((await venueViewerOf(person, { id: VENUE }, null, true, offered)).reservations).toBe(
+      true,
+    )
+    expect(
+      (await venueViewerOf(person, { id: OTHER_VENUE }, null, true, offered)).reservations,
+    ).toBe(false)
+    expect(reservationsOffered).not.toHaveBeenCalled()
+  })
+
+  it('still asks the venue itself when no set is given', async () => {
+    vi.mocked(reservationsOffered).mockResolvedValue(true)
+    expect((await venueViewerOf(person, { id: VENUE }, null, true)).reservations).toBe(true)
+    expect(reservationsOffered).toHaveBeenCalledTimes(1)
   })
 })

@@ -150,7 +150,9 @@ test('a tablet with an owner’s account is not offered what it would be refused
   // staff account does it, on Tonight ("Make this the bar tablet").
   seed('device', TONIGHT_OWNER_EMAIL)
 
+  // The venues list is not a device's (#467): its own venue's first screen opens instead.
   await tablet.goto('/venues')
+  await expect(tablet).toHaveURL(new RegExp(`${venuePath}/tonight$`), { timeout: 30_000 })
   await expect(tablet.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 })
   await expect(tablet.getByTestId('new-venue')).toHaveCount(0)
   // A shared device has no sidebar at all (D161, D122 §7): its name in the top bar opens the
@@ -164,17 +166,14 @@ test('a tablet with an owner’s account is not offered what it would be refused
   await tablet.screenshot({ path: test.info().outputPath('rr-85-tablet-menu.png') })
   await tablet.keyboard.press('Escape')
 
-  // The old links: the organisation's Settings say what they need, the venue's land on Tonight,
-  // as its Settings' own path does.
-  await tablet.goto('/settings')
-  await expect(tablet.getByTestId('settings-own-signin')).toBeVisible({ timeout: 30_000 })
-  await expect(tablet.getByTestId('settings-content')).toHaveCount(0)
-  await tablet.screenshot({ path: test.info().outputPath('rr-85-tablet-settings.png') })
-
+  // The old links: the organisation's Settings and the venue's both land on Tonight, as its
+  // Settings' own path does (#467: not left on a page with only Back).
   for (const address of ['?tab=settings', '/settings']) {
     await tablet.goto(`${venuePath}${address}`)
     await expect(tablet, address).toHaveURL(new RegExp(`${venuePath}/tonight$`))
   }
+  await tablet.goto('/settings')
+  await expect(tablet).toHaveURL(new RegExp(`${venuePath}/tonight$`), { timeout: 30_000 })
   // Tonight and the night's list are all it has (D141), a row of two even at 390 px: at the door
   // the tab a hostess needs is one tap, never behind a chooser.
   await expect(onScreen(tablet, 'tonight')).toBeVisible({ timeout: 30_000 })

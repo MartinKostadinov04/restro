@@ -11,7 +11,7 @@ import { SettingsHeader } from './settings-header'
 import { SettingsNav } from './settings-nav'
 import {
   SETTINGS_SECTIONS,
-  settingsSectionOf,
+  settingsSectionAtPath,
   settingsSectionPath,
   visibleSettingsSections,
 } from './settings-sections'
@@ -52,11 +52,11 @@ describe('the Settings sections', () => {
   })
 
   it('own their path and anything below it, and nothing else', () => {
-    expect(settingsSectionOf('/settings/general')?.value).toBe('general')
-    expect(settingsSectionOf('/settings/integrations')?.value).toBe('integrations')
-    expect(settingsSectionOf('/settings/integrations/barsy')?.value).toBe('integrations')
-    expect(settingsSectionOf('/settings')).toBeUndefined()
-    expect(settingsSectionOf('/settings/integrationsx')).toBeUndefined()
+    expect(settingsSectionAtPath('/settings/general')?.value).toBe('general')
+    expect(settingsSectionAtPath('/settings/integrations')?.value).toBe('integrations')
+    expect(settingsSectionAtPath('/settings/integrations/barsy')?.value).toBe('integrations')
+    expect(settingsSectionAtPath('/settings')).toBeUndefined()
+    expect(settingsSectionAtPath('/settings/integrationsx')).toBeUndefined()
   })
 })
 

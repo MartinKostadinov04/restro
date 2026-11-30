@@ -19,8 +19,6 @@ export async function generateMetadata() {
 // values, the others see them (the action checks the role again).
 export default async function SettingsGeneralPage() {
   const tenant = await organizationSettingsGuard()
-  // A shared device: the Settings frame says what it takes instead (RR-85).
-  if (tenant === null) return null
   const { organization } = tenant
   const t = await getTranslations('settings')
   const address = await organizationAddress(getPool(), organization.id)

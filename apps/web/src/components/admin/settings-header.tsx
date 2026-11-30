@@ -7,11 +7,11 @@ import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 
 import { AdminHeader } from './admin-header'
-import { SETTINGS_PATH, settingsSectionOf } from './settings-sections'
+import { SETTINGS_PATH, settingsSectionAtPath } from './settings-sections'
 
 export function SettingsHeader() {
   const t = useTranslations()
-  const section = settingsSectionOf(usePathname())
+  const section = settingsSectionAtPath(usePathname())
 
   return section ? (
     <AdminHeader
