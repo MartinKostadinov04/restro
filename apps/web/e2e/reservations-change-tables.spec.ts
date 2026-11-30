@@ -143,7 +143,7 @@ test('a move closes the old table’s codes, opens the new one’s, and says the
 
   await expect(toast(page, 'Tables changed.')).toBeVisible()
   // Restro moves no bill (D110): the round stays on Table 1 until staff move it at the till.
-  await expect(toast(page, 'The bill stays on Маса 7. Move it at the till.')).toBeVisible()
+  await expect(toast(page, 'The bill stays on Маса 7. Move it at the POS.')).toBeVisible()
   await expect(changing(page)).toHaveCount(0)
 
   expect(await readTile(page, 'Table 1')).toBe('closed')
