@@ -517,6 +517,17 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
     // sentence; their height is measured directly.
     const rows = page.getByRole('menuitem')
     await expect(rows.first()).toBeVisible()
+    // The menu opens with a zoom: a row measured half-way is smaller than it will be.
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter(
+            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+          )
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    )
     for (const row of await rows.all()) {
       const box = await row.boundingBox()
       expect(box?.height ?? 0, 'a row of More').toBeGreaterThanOrEqual(FLOOR)
