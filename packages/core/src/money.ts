@@ -337,6 +337,47 @@ export function splitRefundMinor(
   return parts
 }
 
+/** One not-served line's refund on a bill that used a party's prepayment, split (D181). */
+export interface AdvanceRefundSplit {
+  /** What goes back to each card that paid the bill, in the cards' order. */
+  readonly cards: number[]
+  /** What goes back to the booking's prepayment. */
+  readonly prepaymentMinor: number
+}
+
+/**
+ * Splits a not-served line's refund on a bill that used a party's prepayment (D181, "Refunds on a
+ * bill that used the credit"), in integer minor units (rule 8). The line goes back at its full
+ * price, never cut down by the discount: first to the card(s) that paid the bill, up to what each
+ * captured less what it already got back (`roomMinor`); on several cards (a group payment) that
+ * part is split in proportion to what each paid of the bill (`splitRefundMinor`, D160 2.15). The
+ * rest goes to the booking's prepayment, up to `prepaymentRoomMinor` (what it captured less what it
+ * already got back, never above what of it the bill took off). Null when the cards and the
+ * prepayment together cannot take the line back. A tip is the guest's money like the rest: the
+ * guest gets the line's price back across his cards either way.
+ *
+ * Ivan's €210 bill, €200 off it, his card paid €10: `splitAdvanceRefundMinor(3000, [{ paidMinor:
+ * 1000, roomMinor: 1000 }], 20000)` → `{ cards: [1000], prepaymentMinor: 2000 }`.
+ */
+export function splitAdvanceRefundMinor(
+  lineMinor: number,
+  cards: readonly RefundCard[],
+  prepaymentRoomMinor: number,
+): AdvanceRefundSplit | null {
+  assertMinor(lineMinor, 'the line')
+  assertMinor(prepaymentRoomMinor, "the prepayment's room")
+  const cardsRoom = cards.reduce((total, card) => {
+    assertMinor(card.roomMinor, "a card's room")
+    return addMinor(total, card.roomMinor)
+  }, 0)
+  const cardsMinor = Math.min(lineMinor, cardsRoom)
+  const prepaymentMinor = subtractMinor(lineMinor, cardsMinor)
+  if (prepaymentMinor > prepaymentRoomMinor) return null
+  const split = splitRefundMinor(cardsMinor, cards)
+  if (split === null) return null
+  return { cards: split, prepaymentMinor }
+}
+
 const formatters = new Map<string, Intl.NumberFormat>()
 
 /**

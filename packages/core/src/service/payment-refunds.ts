@@ -19,7 +19,7 @@
 // where a reading touches it, comes after (`recordPrepaymentRefund`).
 
 import { alerts, logEntries, paymentRefunds, payments } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -28,6 +28,8 @@ import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, tablePaymentOf } from './payment-kind'
+import { advancePrepaymentOf } from './refund-advance'
+import { ADVANCE_FREEING_STATES } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
 import { changedSince, tokenEntry, UndoTokenSchema } from './undo'
 
@@ -391,10 +393,39 @@ export function cardOf(row: Pick<RefundRow, 'holdId'>): { holdId?: string } {
 export const REFUND_CARD_TRIES = 3
 
 /**
- * After a refund row did not go through. One card's refund of a group payment's line is tried
- * again, as a new row with the same amount and the day the staff tapped, until its tries run out;
- * the line reads "refund being sent" meanwhile (D72). The alert about the refund closes only once
- * no row of the line stands any more; on a payment with one card, at once, as before.
+ * The payments one line's refund may go to (D181, #683): a bill that took a party's prepayment off
+ * and that prepayment, whichever of the two is locked; null for any other payment, whose line's
+ * refund stays on itself. Plain reads: the other payment is not locked (`LOCK_RANKS`).
+ */
+async function advanceLinePayments(
+  stx: ServiceTx,
+  payment: RefundPayment,
+): Promise<readonly string[] | null> {
+  if (payment.kind === 'prepayment' && payment.reservationId !== null) {
+    const [bill] = await stx.tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.venueId, stx.venueId),
+          eq(payments.advanceReservationId, payment.reservationId),
+          notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
+        ),
+      )
+    return bill === undefined ? null : [payment.id, bill.id]
+  }
+  if (payment.advanceMinor === 0) return null
+  const prepayment = await advancePrepaymentOf(stx.tx, payment)
+  return prepayment === null ? [payment.id] : [payment.id, prepayment.id]
+}
+
+/**
+ * After a refund row did not go through. One card's refund of a group payment's line, and one part
+ * of a line's refund on a bill that used a party's prepayment (D181: the card's or the prepayment's),
+ * is tried again, as a new row of the same payment with the same amount and the day the staff
+ * tapped, until its tries run out; the line reads "refund being sent" meanwhile (D72). The alert
+ * about the refund closes only once no row of the line stands any more; on a payment with one card,
+ * at once, as before.
  */
 export async function afterRefundFailed(
   stx: ServiceTx,
@@ -402,25 +433,34 @@ export async function afterRefundFailed(
   row: RefundRow,
 ): Promise<void> {
   const { payment } = locked
-  if (row.origin !== 'line' || row.holdId === null || row.linePosition === null) {
+  const shared =
+    row.origin === 'line' && row.linePosition !== null
+      ? row.holdId !== null
+        ? [payment.id]
+        : await advanceLinePayments(stx, payment)
+      : null
+  if (shared === null || row.linePosition === null) {
     await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, row.id))
     return
   }
   const lineRows = await stx.tx
     .select({
       id: paymentRefunds.id,
+      paymentId: paymentRefunds.paymentId,
       holdId: paymentRefunds.holdId,
       failedAt: paymentRefunds.failedAt,
     })
     .from(paymentRefunds)
     .where(
       and(
-        eq(paymentRefunds.paymentId, payment.id),
+        inArray(paymentRefunds.paymentId, [...shared]),
         eq(paymentRefunds.origin, 'line'),
         eq(paymentRefunds.linePosition, row.linePosition),
       ),
     )
-  const tries = lineRows.filter((other) => other.holdId === row.holdId).length
+  const tries = lineRows.filter(
+    (other) => other.paymentId === payment.id && other.holdId === row.holdId,
+  ).length
   if (tries < REFUND_CARD_TRIES) {
     const id = newId('rf')
     await stx.tx.insert(paymentRefunds).values({
@@ -447,16 +487,19 @@ export async function afterRefundFailed(
         retryOf: row.id,
         amountMinor: row.amountMinor,
         line: row.linePosition,
-        holdId: row.holdId,
+        ...cardOf(row),
         providerKind: payment.providerKind,
       },
     })
     return
   }
-  // The card's tries ran out: the Log and the end of the night show it did not go through (148).
+  // The part's tries ran out: the Log and the end of the night show it did not go through (148).
   if (lineRows.some((other) => other.failedAt === null && other.id !== row.id)) return
   for (const other of lineRows) {
-    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, other.id))
+    await closeAlertRows(
+      stx,
+      await openAlertsOf(stx, other.paymentId, PAYMENT_REFUNDED_KIND, other.id),
+    )
   }
 }
 
@@ -528,6 +571,11 @@ export async function insertRefundAlert(
   payment: RefundPayment,
   refundId: string,
   outside?: OutsideRefund,
+  /**
+   * The bill a line's refund is of, where its first part went to the booking's prepayment (D181):
+   * the alert is about the prepayment's row, and names the bill's table and night.
+   */
+  bill?: { readonly tableId: string | null; readonly paymentDate: string },
 ): Promise<void> {
   await stx.tx.insert(alerts).values({
     id: newId('al'),
@@ -541,9 +589,9 @@ export async function insertRefundAlert(
     details: {
       paymentId: payment.id,
       refundId,
-      tableId: payment.tableId,
+      tableId: bill?.tableId ?? payment.tableId,
       ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
-      paymentDate: payment.serviceDate,
+      paymentDate: bill?.paymentDate ?? payment.serviceDate,
       providerKind: payment.providerKind,
       ...(outside === undefined
         ? {}

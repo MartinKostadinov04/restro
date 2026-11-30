@@ -68,6 +68,7 @@ import { paymentNumberOf } from './payment-number'
 import { refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
+import { advanceLineRefunds } from './refund-advance'
 import { withoutTipMinor } from './staff-amount'
 
 export { PAYMENT_ALERT_KINDS }
@@ -997,19 +998,25 @@ export async function readPaymentDetail(
       .orderBy(asc(paymentLines.position))
     // Restro's own refunds of the lines (148), read for whoever opens the sheet: they hold a line's
     // amount and no tip, and the one who taps "Not served" must see what became of it.
-    const lineRefundRows = await tx
-      .select({
-        refundId: paymentRefunds.id,
-        position: paymentRefunds.linePosition,
-        holdId: paymentRefunds.holdId,
-        amountMinor: paymentRefunds.amountMinor,
-        failedAt: paymentRefunds.failedAt,
-        confirmedAt: paymentRefunds.confirmedAt,
-        actor: paymentRefunds.actor,
-      })
-      .from(paymentRefunds)
-      .where(and(eq(paymentRefunds.paymentId, row.id), eq(paymentRefunds.origin, 'line')))
-      .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
+    // On a bill that used a party's prepayment (D181, #683), a line's part that went back to the
+    // booking's prepayment is a row of the prepayment: read with the bill's own.
+    const lineRefundRows = [
+      ...(await tx
+        .select({
+          refundId: paymentRefunds.id,
+          paymentId: paymentRefunds.paymentId,
+          position: paymentRefunds.linePosition,
+          holdId: paymentRefunds.holdId,
+          amountMinor: paymentRefunds.amountMinor,
+          failedAt: paymentRefunds.failedAt,
+          confirmedAt: paymentRefunds.confirmedAt,
+          actor: paymentRefunds.actor,
+        })
+        .from(paymentRefunds)
+        .where(and(eq(paymentRefunds.paymentId, row.id), eq(paymentRefunds.origin, 'line')))
+        .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))),
+      ...(await advanceLineRefunds(tx, [row.id])),
+    ]
     const [account] = await tx
       .select({ off: paymentAccounts.refundRouteOffAt })
       .from(paymentAccounts)
@@ -1112,8 +1119,8 @@ export async function readPaymentDetail(
               },
       }),
     )
-    // A group payment's line has one row per card (#546): its amount over every card, and
-    // "refunded" once every card is confirmed.
+    // A group payment's line has one row per card (#546), a line that used the prepayment one per
+    // payment (D181): its amount over all of them, and "refunded" once every one is confirmed.
     const lines: PaymentLineDetail[] = lineRows.map((line) => {
       const refund = lineRefundStanding(
         lineRefundRows.filter((candidate) => candidate.position === line.position),
