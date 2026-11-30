@@ -63,6 +63,13 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
 
+  // The venue's modules (D155), Ordering off and Reservations on.
+  const orderingOff = (venueId: string) =>
+    query(
+      `update restro.venues set settings = jsonb_set(settings, '{modules}', $2::jsonb) where id = $1`,
+      [venueId, JSON.stringify({ ordering: false, reservations: true, song_requests: false })],
+    )
+
   const setOrdering = (venueId: string, serviceHours: unknown) =>
     query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
@@ -117,7 +124,7 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
     }
 
     beforeEach(async () => {
-      await query(`update restro.venues set settings = settings - 'ordering'`)
+      await query(`update restro.venues set settings = settings - 'ordering' - 'modules'`)
       ;({ venueId, sittings: sittingIds } = await venueWithOpenTables('Closing Bar', HOURS, 3))
       const other = await venueWithOpenTables(
         'No hours Bar',
@@ -204,6 +211,12 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
       expect(ended).toEqual([{ n: '1' }])
     })
 
+    it('closes the tables with the Ordering module off: the closing hour ends Reservations’ night too (D155)', async () => {
+      await orderingOff(venueId)
+      expect(await closeTablesAtClosingHour(pool, new Date('2026-10-24T02:30:00Z'), quiet)).toBe(3)
+      for (const id of sittingIds) expect((await endState(id))?.end_reason).toBe('closing_hour')
+    })
+
     it('leaves a venue with no hours alone', async () => {
       await closeTablesAtClosingHour(pool, new Date('2026-10-24T03:00:00Z'), quiet)
       expect((await endState(untouchedSitting))?.ended_at).toBeNull()
@@ -258,7 +271,7 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
 
     beforeEach(async () => {
       // Earlier tests' venues have their own instances: they take no part in this one.
-      await query(`update restro.venues set settings = settings - 'ordering'`)
+      await query(`update restro.venues set settings = settings - 'ordering' - 'modules'`)
       host += 1
       const integrationId = (
         await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9500 + host}` })
@@ -348,6 +361,16 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
 
     it('raises no alert when the check passes', async () => {
       expect(await check('2026-10-23T18:30:00Z')).toEqual({ checked: 1, failed: 0, alerted: 0 })
+      expect(await alerts()).toEqual([])
+    })
+
+    it('checks nothing at a venue whose Ordering module is off: no probe, no pause, no alert (D155)', async () => {
+      await orderingOff(demo.venueId)
+      answer = { kind: 'unknown', reason: 'timed out' }
+      expect(await check('2026-10-23T17:00:00Z')).toEqual({ checked: 0, failed: 0, alerted: 0 })
+      expect(await check('2026-10-23T18:30:00Z')).toEqual({ checked: 0, failed: 0, alerted: 0 })
+      expect(probes).toBe(0)
+      expect(await pauses()).toEqual([])
       expect(await alerts()).toEqual([])
     })
 

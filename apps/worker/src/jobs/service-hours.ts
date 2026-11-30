@@ -3,7 +3,8 @@
 //   service-hours-tick  every minute: at a venue's closing hour, closes every table for phones
 //                       (`hours.close_tables`: a Log entry per table, reason `closing_hour`), and
 //                       later, even by day, a table that closing kept for a payment, once it ended
-//   pre-opening-tick    every minute: from 2 hours before a venue opens, every 10 minutes (both
+//   pre-opening-tick    every minute, at a venue whose Ordering module is on (D155): from 2 hours
+//                       before it opens, every 10 minutes (both
 //                       the venue's settings), checks that Restro can work with its POS: the
 //                       connector's read-only probe, the one a pause uses. A refusal pauses the
 //                       connection at once and an unreachable POS does too, so the venue opens in
@@ -23,8 +24,10 @@ import {
   JOB_NAMES,
   type OrderingSettings,
   preOpeningCheckAt,
+  readModules,
   readOrderingSettings,
   serviceNightAt,
+  type VenueModules,
 } from '@restro/core'
 import { applyService, BREAKER_CAUSES } from '@restro/core/service'
 import {
@@ -58,6 +61,8 @@ export interface NightVenue {
   readonly timeZone: string
   readonly dayEndsAt: string
   readonly settings: OrderingSettings
+  /** The venue's modules (D155): the closing hour runs whatever they are, the pre-opening check only with Ordering on. */
+  readonly modules: VenueModules
 }
 
 /** The live venues, in every organisation, that have service hours. */
@@ -87,6 +92,7 @@ export async function venuesWithHours(pool: DbPool): Promise<NightVenue[]> {
         timeZone: row.timeZone,
         dayEndsAt: row.dayEndsAt,
         settings,
+        modules: readModules(row.stored),
       })
     }
   }
@@ -209,7 +215,9 @@ export interface PreOpeningRun {
 /**
  * Runs the pre-opening check that is due now at each venue with hours: probes each POS instance
  * the venue is read from, feeds the connection's breaker, and from the alert time on alerts when
- * the check failed. A venue with no POS instance (a hand-made venue) has nothing to check.
+ * the check failed. A venue with no POS instance (a hand-made venue) has nothing to check, and a
+ * venue whose Ordering module is off is not checked: the check and its alert are Ordering's (D155,
+ * #461). Its closing hour still runs, since it also ends Reservations' night.
  */
 export async function runPreOpeningChecks(
   env: BreakerEnvironment,
@@ -218,6 +226,7 @@ export async function runPreOpeningChecks(
 ): Promise<PreOpeningRun> {
   const now = env.now()
   const due = (await venuesWithHours(env.pool)).flatMap((venue) => {
+    if (!venue.modules.ordering) return []
     const check = preOpeningCheckAt(now, clockOf(venue), venue.settings.preOpeningCheck)
     const key = check === null ? null : `${venue.venueId}:${check.serviceDate}:${check.slot}`
     return check === null || key === null || checked.has(key) ? [] : [{ venue, check, key }]
