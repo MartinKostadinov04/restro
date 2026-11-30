@@ -146,6 +146,13 @@ export const JOB_NAMES = {
    */
   serviceHoursTick: 'service-hours-tick',
   /**
+   * Scheduled, every minute (#523; D163, decision log rows 1.13 and 1.22): releases every song
+   * request whose release time has run out (`songs.release_expired`, the ninety minutes), then
+   * sweeps each song night whose service day has passed (`song_night.sweep`). Both owe the holds
+   * their release, which rides in the command's own transaction. Not sent by anyone else.
+   */
+  songNightTick: 'song-night-tick',
+  /**
    * Scheduled, every minute (#82, D120, D122 §4): from 2 hours before a venue opens, every 10
    * minutes, checks that Restro can work with its POS (the connector's probe) and, from 30
    * minutes before, alerts when it cannot. Nothing on a closed night. Not sent by anyone else.

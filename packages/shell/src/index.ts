@@ -376,6 +376,13 @@ export {
   shareStartCommand,
   shareTotals,
 } from './sharing'
+export {
+  SONG_MONEY_OUTCOMES,
+  type SongMoneyOutcome,
+  type SongMoneyView,
+  songMoneyOutcome,
+  songMoneyWord,
+} from './song-money'
 export { isOutOfStock, refusedOutOfStock } from './stock'
 export {
   type BookingLinkStrings,
@@ -383,6 +390,7 @@ export {
   type GuestStrings,
   type PayingStrings,
   type ServiceStrings,
+  type SongMoneyStrings,
   type Strings,
   stringsFor,
 } from './strings'
