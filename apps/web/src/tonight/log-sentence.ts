@@ -352,7 +352,7 @@ export const SENTENCES = {
   // "Deducted at the till" (D180) names who said it.
   'reservation.money': (l, c) =>
     l.reservationStatus === 'deducted_at_till'
-      ? c.say('lg_rv_money_deducted_by', { who: c.who(l.by) })
+      ? c.say('lg_rv_money_deducted_by', { who: c.who(l.by), source: c.source })
       : c.say(
           (l.reservationStatus === null ? undefined : MONEY_SENTENCES[l.reservationStatus]) ??
             'lg_rv_money_other',

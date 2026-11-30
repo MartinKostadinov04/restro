@@ -171,7 +171,7 @@ export function TableSheet({
                       ? {
                           pin: {
                             level: 'own' as const,
-                            title: t('sh_deducted'),
+                            title: t('sh_deducted', { source: view.source }),
                             body: t('sh_deducted_b', { source: view.source }),
                           },
                         }
@@ -182,11 +182,11 @@ export function TableSheet({
                         reservationId: party.id,
                         ...(pin === undefined ? {} : { pin }),
                       }),
-                    done: t('sh_deducted_toast'),
+                    done: t('sh_deducted_toast', { source: view.source }),
                   })
                 }
               >
-                {t('sh_deducted')}
+                {t('sh_deducted', { source: view.source })}
               </Button>
             </dd>
           )}

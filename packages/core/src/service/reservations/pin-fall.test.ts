@@ -81,6 +81,8 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   // worker's warning nobody on staff taps.
   'reservation.send_payment_link': 'pay_rule',
   'reservation.paid_in_cash': 'pay_rule',
+  // D180: the deduction in the POS is money on a reservation.
+  'reservation.deducted_at_till': 'pay_rule',
   'reservation.guest_pay': null,
   'prepayment.warn': null,
   'reservation.hold_spots': 'spots',
