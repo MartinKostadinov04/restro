@@ -1017,6 +1017,28 @@ describe('the money rows of "Needs you" (#115)', () => {
     expect(older.rows[0]?.money?.earlier).toBe('2026-10-25')
   })
 
+  it("names a booking's prepayment not taken by its party and night, never a table (#657)", () => {
+    const booking = { reservationId: 'rv_1', name: 'Maria', serviceDate: '2026-11-07' }
+    const v = view(
+      tonight({
+        alerts: [
+          {
+            ...payAlert('al_pp', 'payment_capture_failed', {
+              tableId: null,
+              reservationId: 'rv_1',
+              amountMinor: 2000,
+            }),
+            booking,
+          },
+        ],
+      }),
+    )
+    expect(v.rows[0]?.money?.booking).toEqual(booking)
+    // A table's own failed capture carries no booking.
+    const table = view(tonight({ alerts: [payAlert('al_f', 'payment_capture_failed')] }))
+    expect(table.rows[0]?.money?.booking).toBeUndefined()
+  })
+
   it("turns a table's tile red while a question waits, and only then", () => {
     const waiting = view(tonight({ alerts: [payAlert('al_a', 'payment_unconfirmed')] }))
     const tile = waiting.groups.flatMap((g) => g.tables).find((x) => x.id === TABLE)

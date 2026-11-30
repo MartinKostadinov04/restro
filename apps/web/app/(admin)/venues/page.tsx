@@ -14,12 +14,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { getPool } from '@/server/db'
+import { openableVenueCards } from '@/server/opening-venue'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
 import { staffLanding } from '@/server/tonight/landing'
-import { listVenueCards } from '@/server/venues'
+import { venuePersonOf } from '@/server/venue-viewer'
 
 export async function generateMetadata() {
   const t = await getTranslations('venues')
@@ -40,7 +40,7 @@ export default async function VenuesPage() {
   if (landing !== null) {
     redirect(venuePath(landing.venueId, landing.tab ?? 'studio'))
   }
-  const venues = await listVenueCards(getPool(), organization.id)
+  const venues = await openableVenueCards(venuePersonOf({ organization, user, sessionId }))
   const t = await getTranslations('venues')
   // Owners and admins add and unpublish venues (the actions check the role again), on their own
   // sign-in: a shared device is not offered it (RR-85).

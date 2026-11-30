@@ -1,17 +1,16 @@
 // The Studio tab, a server component (U4), with its two subtabs (D92, D129):
 //
 // - Structure: the menu the URL names (`?menu=`, else the live one; one of the venue's several,
-//   D88), with the menu switcher on top and the Guest functions card under the menu. It reads the
+//   D88), with the menu switcher on top and the Menu filters card under the menu. It reads the
 //   menu document and the items that sit in no section (core/apply, read side), resolves it for this
 //   venue and hands the client component a plain view.
 // - Design: a page of its own (`/venues/<id>/design`), which reads its own data; the subtab only
 //   leads there.
 //
 // Nothing here writes: the writes are the server actions in ./actions.ts, `@/server/menus-actions`
-// and the guest functions' own.
+// and the filters card's own.
 import {
   CurrencySchema,
-  hasPrivacyNotice,
   type Locale,
   liveEditions,
   mergeDocumentParts,
@@ -33,7 +32,6 @@ import { getLocale } from 'next-intl/server'
 import { Suspense } from 'react'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
-import { readGuestConnections } from '@/server/composer/guest-connections'
 import { composerMenusOf } from '@/server/composer/menu'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
@@ -41,13 +39,12 @@ import { canEditMenu, canManageIntegration, canMarkSoldOut } from '@/server/role
 import { tillLabelOfVenue } from '@/server/tables/service'
 import { loadTillLabels, tillLabelOf } from '@/server/till-label'
 import { venueHasTill } from '@/server/venues'
-import { privacyHref } from '@/settings/privacy-href'
 
 import { Composer } from './composer'
 import { ComposerSkeleton } from './composer-skeleton'
 import { ComposerSubtabs } from './composer-subtabs'
-import { GuestFeaturesCard } from './guest-features-panel'
 import { MenuBar } from './menu-bar'
+import { MenuFiltersCard } from './menu-filters-card'
 import { NoMenu } from './no-menu'
 import { buildComposerView } from './view-model'
 
@@ -73,21 +70,15 @@ export function ComposerTab({ tenantId, role, venue, menu }: ComposerTabProps) {
   )
 }
 
-/** Structure: the menu switcher, then the section tree and the items, then the Guest functions. */
+/** Structure: the menu switcher, then the section tree and the items, then the Menu filters. */
 async function StructureSubtab({ tenantId, role, venue, menu: requested }: ComposerTabProps) {
   const { menus, current } = await composerMenusOf(tenantId, venue.id, requested)
   const manager = canManageIntegration(role)
-  const connections = await readGuestConnections(tenantId, venue.id)
-  const guestFeatures = (
-    <GuestFeaturesCard
+  const menuFilters = (
+    <MenuFiltersCard
       venueId={venue.id}
       features={readGuestFeatures(venue.settings)}
       canEdit={manager}
-      connections={connections}
-      privacy={{
-        onFile: hasPrivacyNotice(venue.settings),
-        href: privacyHref(venue.id),
-      }}
     />
   )
   if (current === null) {
@@ -96,7 +87,7 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
     return (
       <div className="grid gap-4">
         <NoMenu venueId={venue.id} canCreate={manager} source={source} />
-        {guestFeatures}
+        {menuFilters}
       </div>
     )
   }
@@ -184,7 +175,7 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
         canDelete={manager}
         payFirstDefault={payFirstDefault}
       />
-      {guestFeatures}
+      {menuFilters}
     </div>
   )
 }

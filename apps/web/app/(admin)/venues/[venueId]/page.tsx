@@ -1,6 +1,7 @@
 // /venues/<id>: the venue's own address. Each screen has its own path since #460
 // (`/venues/<id>/studio`, `/tonight`, `/ordering/settings`…); this page draws none. It sends the
-// person to their first screen there (the Studio; a shared device's Tonight), and an old link
+// person to their first screen there (the Studio; a shared device's Tonight; a staff-only sign-in's
+// Reservations or Tonight, D157), and an old link
 // (`?tab=…&section=…`, from a bookmark, an installed panel or an e-mail) to the screen it meant,
 // through that screen's guard: the 404 of another organisation's venue and the device's Tonight come
 // from there, before the redirect.

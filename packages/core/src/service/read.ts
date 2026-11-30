@@ -125,7 +125,12 @@ import {
   type PrepaymentReceiptTodo,
   prepaymentReceiptTodos,
 } from './reservations/prepayment-receipt'
-import { type PrepaymentWarning, readPrepaymentWarnings } from './reservations/prepayment-warnings'
+import {
+  type AlertBooking,
+  type PrepaymentWarning,
+  readAlertBookings,
+  readPrepaymentWarnings,
+} from './reservations/prepayment-warnings'
 import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-parties'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
@@ -1259,6 +1264,11 @@ export interface Tonight {
     /** The service day it was raised on: a payment question may outlive its night (#162). */
     readonly serviceDate: string
     readonly details: Record<string, unknown>
+    /**
+     * The booking a prepayment's alert is about (#657), which has no table: its party (for who
+     * works the booking book, else null) and its night. Absent for every other alert.
+     */
+    readonly booking?: AlertBooking
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
@@ -1560,6 +1570,15 @@ export async function readTonight(
 
     // The prepayments' receipts the till owes (#585): raised at capture, any night's.
     const namesParties = held.has('reservations.tonight') || grants.device === true
+    // The bookings the prepayments' alerts are about (#657): they have no table to name.
+    const alertBookings = await readAlertBookings(
+      tx,
+      venue.id,
+      openAlerts.flatMap((alert) =>
+        typeof alert.details.reservationId === 'string' ? [alert.details.reservationId] : [],
+      ),
+      namesParties,
+    )
     const prepaymentReceipts =
       namesParties || held.has('alerts.answer')
         ? (await prepaymentReceiptTodos(tx, venue.id)).map((todo) =>
@@ -1817,7 +1836,14 @@ export async function readTonight(
                 ),
               }
             : alert,
-        ),
+        )
+        .map((alert) => {
+          const booking =
+            typeof alert.details.reservationId === 'string'
+              ? alertBookings.get(alert.details.reservationId)
+              : undefined
+          return booking === undefined ? alert : { ...alert, booking }
+        }),
       landedLate: landed.flatMap((row) =>
         row.sentOrderId === null ? [] : [{ sentOrderId: row.sentOrderId, at: row.at }],
       ),

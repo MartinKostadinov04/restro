@@ -238,6 +238,11 @@ export type RvCommand =
       readonly amountMinor: number
     }
   | {
+      /** Closes a prepayment that never settled as unresolved, in Restro only (#661). */
+      readonly type: 'reservation.prepayment_close_unresolved'
+      readonly reservationId: string
+    }
+  | {
       readonly type: 'guest.save'
       readonly guestId?: string
       readonly name?: string

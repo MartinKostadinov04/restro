@@ -7,7 +7,9 @@
 // phone taps once with the right and sees no button without it, only the line "A manager or owner
 // answers this." for a payment question (never a disabled button). The PIN sheet names the
 // consequence and is the confirmation: no Undo for an answer that moves money.
+import { venuePath } from '@restro/core'
 import { CreditCardIcon, PackageSearchIcon, TriangleAlertIcon, WalletCardsIcon } from 'lucide-react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
@@ -35,6 +37,8 @@ export const MONEY_ICONS = {
 
 /** The title a money row announces and shows (`m_t`, `ms_t`, …). */
 export function moneyTitleKey(money: MoneyRow): string {
+  // A booking's prepayment not taken (#657): no bill, no table, its own words.
+  if (money.booking !== undefined && money.variant === 'capture_failed') return 'mf_pp_t'
   return variantTitleKey(money.variant, money.question === 'lines_not_back')
 }
 
@@ -226,26 +230,31 @@ export function useMoneyRowParts(
   }
 
   const ack = ACK[m.variant]
+  const booking = m.booking
   const description =
-    m.variant === 'stuck'
-      ? t('ms_d', { table: name, source: view.source })
-      : m.variant === 'stopped'
-        ? t('mc_d', { table: name })
-        : m.variant === 'capture_failed'
-          ? t('mf_d', { table: name, amt, source: view.source })
-          : m.variant === 'hold_expired'
-            ? t('mh_d', { table: name, amt, source: view.source })
-            : m.charged
-              ? t('mr_d_charged', {
-                  table: name,
-                  amt,
-                  provider: view.provider ?? t('pb_provider_none'),
-                })
-              : t('mr_d', { table: name })
+    booking !== undefined && m.variant === 'capture_failed'
+      ? t('mf_pp_d', { amt, name: booking.name ?? t('pw_no_name') })
+      : m.variant === 'stuck'
+        ? t('ms_d', { table: name, source: view.source })
+        : m.variant === 'stopped'
+          ? t('mc_d', { table: name })
+          : m.variant === 'capture_failed'
+            ? t('mf_d', { table: name, amt, source: view.source })
+            : m.variant === 'hold_expired'
+              ? t('mh_d', { table: name, amt, source: view.source })
+              : m.charged
+                ? t('mr_d_charged', {
+                    table: name,
+                    amt,
+                    provider: view.provider ?? t('pb_provider_none'),
+                  })
+                : t('mr_d', { table: name })
   const body = (
     <div className="space-y-1 text-sm">
       <p className="text-muted-foreground [overflow-wrap:anywhere]">{description}</p>
-      {m.variant === 'capture_failed' ? (
+      {booking !== undefined ? (
+        <p className="text-muted-foreground">{dateText(booking.serviceDate)}</p>
+      ) : m.variant === 'capture_failed' ? (
         <>
           <p className="[overflow-wrap:anywhere]">{t('mf_storno')}</p>
           <p className="text-muted-foreground [overflow-wrap:anywhere]">{t('mf_gone')}</p>
@@ -257,44 +266,58 @@ export function useMoneyRowParts(
   const mayAck =
     m.alertId !== '' &&
     (ack.pin === 'own' ? view.can.answer || view.device : view.can.followUp || view.device)
+  // A booking's row opens its night's reservations, as the 48-hour warning's does (#583).
+  const open =
+    booking === undefined ? null : (
+      <Button asChild variant="outline" className={BUTTON}>
+        <Link href={venuePath(view.venueId, 'reservations', { day: booking.serviceDate })}>
+          {t('pw_open')}
+        </Link>
+      </Button>
+    )
   return {
     title,
     body,
     answer: mayAck ? (
-      <Button
-        type="button"
-        variant="outline"
-        className={BUTTON}
-        disabled={busy}
-        onClick={() =>
-          run({
-            id: `ack:${m.alertId}`,
-            ...(view.device
-              ? {
-                  pin: {
-                    level: ack.pin,
-                    title: t(ack.label),
-                    body: description,
-                    // A money alert's answer is confirmed on the sheet, remembered person or not.
-                    confirm: true,
-                  },
-                }
-              : {}),
-            act: async (pin) => {
-              const result = await doneAlertAction({
-                venueId: view.venueId,
-                alertId: m.alertId,
-                pin,
-              })
-              router.refresh()
-              return result
-            },
-            done: t(ack.toast),
-          })
-        }
-      >
-        {t(ack.label)}
-      </Button>
-    ) : null,
+      <>
+        {open}
+        <Button
+          type="button"
+          variant="outline"
+          className={BUTTON}
+          disabled={busy}
+          onClick={() =>
+            run({
+              id: `ack:${m.alertId}`,
+              ...(view.device
+                ? {
+                    pin: {
+                      level: ack.pin,
+                      title: t(ack.label),
+                      body: description,
+                      // A money alert's answer is confirmed on the sheet, remembered person or not.
+                      confirm: true,
+                    },
+                  }
+                : {}),
+              act: async (pin) => {
+                const result = await doneAlertAction({
+                  venueId: view.venueId,
+                  alertId: m.alertId,
+                  pin,
+                })
+                router.refresh()
+                return result
+              },
+              done: t(ack.toast),
+            })
+          }
+        >
+          {t(ack.label)}
+        </Button>
+      </>
+    ) : (
+      open
+    ),
   }
 }

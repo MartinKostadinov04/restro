@@ -21,8 +21,10 @@
 // - probes a paused payment provider when its breaker says one is due (./payment-breaker.ts);
 // - takes a booking's prepayment on (#582, `./prepayments.ts`): it has no table, so none of the
 //   table's rules above is its; a held one is prepared once its booking is answered (the answer's
-//   own step was lost), and checked at its hold's deadline. It is never reported stuck: that alert
-//   is the table payment's (`payment.stuck`). Within 48 hours of that deadline, with its request
+//   own step was lost), and checked at its hold's deadline. Restro's team is told once
+//   (`prepayment.stuck`, #661) when one stays `cancelling` 10 minutes after its last change, or
+//   stays held 10 minutes after its capture fell due (it was to be taken, or its deadline passed),
+//   the table payment's bound. Within 48 hours of that deadline, with its request
 //   still unanswered, it gets its warning (#583, `prepayment.warn`): once per hold, the command
 //   finds a warning already raised and writes nothing. A captured one whose receipt still has
 //   neither a number nor a to-do `PREPAYMENT_RECEIPT_REACH_MS` after the capture (#585) is
@@ -97,6 +99,12 @@ export interface RecoveryRow {
    * prepayment has a step to take. Left out for a table's payment.
    */
   readonly prepaymentAnswered?: boolean
+  /**
+   * A held prepayment's capture is overdue by this much (#661): since it was to be taken (its `due`
+   * Log entry) or since its hold's deadline, whichever came first; null where neither came yet.
+   * Left out for a table's payment.
+   */
+  readonly overdueMs?: number | null
 }
 
 /** What a pass does about a payment. */
@@ -106,14 +114,20 @@ export type RecoveryAction = 'prepare' | 'read_back_later' | 'free_later' | 'che
 function prepaymentActions(row: RecoveryRow): readonly RecoveryAction[] {
   const stale = row.idleMs >= PAYMENT_STALE_MS
   if (row.state === 'awaiting_guest') return stale ? ['check'] : []
-  if (row.state === 'cancelling' && (row.releaseRefused || row.holdUnread)) {
-    return ['read_back_later']
+  if (row.state === 'cancelling') {
+    // A cancel whose hold is still not let go, the table payment's bound after its last change.
+    const stuck: readonly RecoveryAction[] = row.changedMs >= PAYMENT_STUCK_MS ? ['stuck'] : []
+    if (row.releaseRefused || row.holdUnread) return ['read_back_later', ...stuck]
+    return stale ? ['prepare', ...stuck] : stuck
   }
   if (row.state === 'held') {
-    if (row.captureDue) return ['check']
-    return row.prepaymentAnswered === true && stale ? ['prepare'] : []
+    // A capture overdue by the same bound: it was to be taken, or its hold's deadline passed.
+    const stuck: readonly RecoveryAction[] =
+      row.overdueMs != null && row.overdueMs >= PAYMENT_STUCK_MS ? ['stuck'] : []
+    if (row.captureDue) return ['check', ...stuck]
+    return row.prepaymentAnswered === true && stale ? ['prepare', ...stuck] : stuck
   }
-  return (row.state === 'priced' || row.state === 'cancelling') && stale ? ['prepare'] : []
+  return row.state === 'priced' && stale ? ['prepare'] : []
 }
 
 /** What a pass does about one payment (pure: the clock tests drive it). */
@@ -228,6 +242,14 @@ export async function recoverPayments(
             from restro.reservations r
             where r.id = ${payments.reservationId}
               and (r.status <> 'requested' or r.deleted_at is not null))`,
+            // A held prepayment's capture overdue since it fell due (#661): its `due` entry or its
+            // hold's deadline, whichever came first (`least` skips a null).
+            overdueMs: sql<string | null>`case when ${payments.kind} = 'prepayment'
+              and ${payments.state} = 'held' then (extract(epoch from now() - least(
+                (select min(l.at) from restro.log_entries l
+                  where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
+                    and l.kind = 'reservation.prepayment' and l.to_state = 'due'),
+                ${payments.captureBefore})) * 1000)::text end`,
             // A held prepayment within 48 hours of its own deadline, its request unanswered and no
             // warning raised yet (#583): `prepayment.warn` decides again under its locks.
             warnDue: sql<boolean>`${payments.kind} = 'prepayment' and ${payments.state} = 'held'
@@ -308,15 +330,20 @@ export async function recoverPayments(
             releaseRefused: row.releaseRefused === true,
             holdUnread: row.holdUnread === true,
             prepaymentAnswered: row.prepaymentAnswered === true,
+            overdueMs: row.overdueMs === null ? null : ms(row.overdueMs),
           })
           for (const action of actions) {
             if (action === 'check') {
               await send(env, JOB_NAMES.paymentCheck, target, 0)
               checked += 1
             } else if (action === 'stuck') {
+              // A prepayment has no table: the bill's route refuses it, so it has its own (#661).
               const { result } = await applyService(
                 env.pool,
-                { type: 'payment.stuck', paymentId: row.id },
+                {
+                  type: row.kind === 'prepayment' ? 'prepayment.stuck' : 'payment.stuck',
+                  paymentId: row.id,
+                },
                 {
                   tenantId,
                   venueId: row.venueId,

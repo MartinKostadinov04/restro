@@ -13,8 +13,33 @@ import { getSessionCookie } from 'better-auth/cookies'
 import { type NextRequest, NextResponse } from 'next/server'
 
 import { bookingPagePolicy } from '@/frame-headers'
+import { LAST_VENUE_COOKIE, LAST_VENUE_MAX_AGE_SECONDS } from '@/lib/last-venue'
 import { AUTH_COOKIE_PREFIX } from '@/server/cookie-prefix'
 import { bookingFrameAncestors } from '@/server/env'
+
+const VENUE_PAGE = /^\/venues\/(vn_[0-9A-Za-z]{22})(?:\/|$)/
+
+// Remembers the venue a signed-in person opens (D158) in a first-party, httpOnly session cookie that
+// holds only our venue id. Staff side only: the matcher already leaves the guest pages out. A
+// prefetch of a link is not an opening. The id is shape-checked here and checked against what the
+// person can open when it is read (`openingVenueFor`), so a forged value opens nothing.
+function rememberVenue(request: NextRequest, response: NextResponse): void {
+  if (
+    request.headers.has('next-router-prefetch') ||
+    request.headers.get('purpose') === 'prefetch'
+  ) {
+    return
+  }
+  const venueId = VENUE_PAGE.exec(request.nextUrl.pathname)?.[1]
+  if (venueId === undefined || request.cookies.get(LAST_VENUE_COOKIE)?.value === venueId) return
+  response.cookies.set(LAST_VENUE_COOKIE, venueId, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    ...(LAST_VENUE_MAX_AGE_SECONDS === undefined ? {} : { maxAge: LAST_VENUE_MAX_AGE_SECONDS }),
+  })
+}
 
 export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith('/book/')) {
@@ -27,7 +52,11 @@ export function proxy(request: NextRequest) {
     )
     return response
   }
-  if (getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) return NextResponse.next()
+  if (getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) {
+    const response = NextResponse.next()
+    rememberVenue(request, response)
+    return response
+  }
 
   const login = new URL('/login', request.url)
   const { pathname, search } = request.nextUrl

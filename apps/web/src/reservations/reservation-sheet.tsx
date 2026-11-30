@@ -96,6 +96,7 @@ import {
   type PaymentLinkSend,
   type PrepaymentAmountChange,
   PrepaymentSection,
+  type UnresolvedClose,
 } from './reservation-prepayment'
 import {
   useByClubWord,
@@ -242,6 +243,7 @@ function Body({
   onRecordMoney,
   onSendLink,
   onCash,
+  onCloseUnresolved,
   onSettled,
 }: {
   detail: RvDetailView
@@ -258,6 +260,8 @@ function Body({
   /** Send payment link and Paid in cash (#583); absent where the screen offers them not. */
   onSendLink: ((send: PaymentLinkSend) => void) | undefined
   onCash: ((payment: CashPayment) => void) | undefined
+  /** Close as unresolved (#661); absent where the screen offers it not. */
+  onCloseUnresolved: ((close: UnresolvedClose) => void) | undefined
   /** The pay rule's write settled: the sheet reads again. */
   onSettled: () => void
 }) {
@@ -331,6 +335,7 @@ function Body({
           onAmount={onPrepaymentAmount}
           onSendLink={onSendLink}
           onCash={onCash}
+          onCloseUnresolved={onCloseUnresolved}
         />
       )}
       {row.kind === 'block' ? null : (
@@ -381,6 +386,7 @@ export function ReservationSheet({
   onRecordMoney,
   onSendPaymentLink,
   onPaidInCash,
+  onCloseUnresolved,
   onClose,
 }: {
   frame: RvFrame
@@ -439,6 +445,11 @@ export function ReservationSheet({
   onSendPaymentLink?: (send: PaymentLinkSend) => void
   /** Records the prepayment paid in cash (#583); the sheet reads it again. */
   onPaidInCash?: (payment: CashPayment) => void
+  /**
+   * "Close as unresolved" (#661): on any night, a past one too, since the 7 days come after the
+   * deadline; the offer itself is the owner's.
+   */
+  onCloseUnresolved?: (close: UnresolvedClose) => void
   onClose: () => void
 }) {
   const t = useTranslations('reservations')
@@ -559,10 +570,11 @@ export function ReservationSheet({
   const nightClosedIt = detail != null && writable && detail.endedByNightEnd
   const mayPutBack = nightClosedIt && mayManage
   // The money still wanted (#583): Send payment link is the primary action (in the Prepayment
-  // section), so the footer's own buttons step back. The write's permission decides on the server.
-  const mayPay = frame.can.payRule || frame.device
+  // section), so the footer's own buttons step back. It is the booking book's (`manage`, #322);
+  // the write's permission decides on the server.
+  const mayLink = frame.can.manage || frame.device
   const linkFirst =
-    detail != null && writable && mayPay && onSendPaymentLink !== undefined
+    detail != null && writable && mayLink && onSendPaymentLink !== undefined
       ? detail.prepaymentOffers.link
       : false
   const sendLink =
@@ -584,6 +596,17 @@ export function ReservationSheet({
             ...payment,
             done: () => {
               payment.done()
+              load()
+            },
+          })
+  const closeUnresolved =
+    onCloseUnresolved === undefined
+      ? undefined
+      : (close: UnresolvedClose) =>
+          onCloseUnresolved({
+            ...close,
+            done: () => {
+              close.done()
               load()
             },
           })
@@ -621,6 +644,7 @@ export function ReservationSheet({
       }
       onSendLink={sendLink}
       onCash={paidInCash}
+      onCloseUnresolved={closeUnresolved}
       onSettled={load}
     />
   ) : failed ? (
@@ -863,7 +887,7 @@ export function ReservationSheet({
         detail={detail}
         busy={busy}
         onClose={() => setAsking(null)}
-        {...(sendLink !== undefined && mayPay ? { onSendLink: () => setAsking('link') } : {})}
+        {...(sendLink !== undefined && mayLink ? { onSendLink: () => setAsking('link') } : {})}
         onConfirm={(spotIds, refusal) =>
           onConfirm(detail.row.id, party, spotIds, refusal, () => {
             setAsking(null)

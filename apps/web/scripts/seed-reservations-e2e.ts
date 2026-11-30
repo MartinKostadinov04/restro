@@ -133,7 +133,8 @@ async function seed(): Promise<void> {
     if (!venue) throw new Error('the venue was not made')
     const venueId = venue.id
 
-    // The viewer: a role that works tonight's reservations and nothing of the settings.
+    // The viewer: a role that works tonight's reservations and reads the Log, and nothing of the
+    // settings (more than Staff's rights, so the venue's Settings open for it, read-only: D157).
     const staff = await owner.query<{ id: string }>(
       'select id from restro.staff_members where tenant_id = $1 and user_id = $2',
       [tenantId, viewerId],
@@ -149,7 +150,14 @@ async function seed(): Promise<void> {
       await owner.query(
         `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
          values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-        [roleId, tenantId, venueId, 'Floor', JSON.stringify(['reservations.tonight']), ...SEED],
+        [
+          roleId,
+          tenantId,
+          venueId,
+          'Floor',
+          JSON.stringify(['reservations.tonight', 'log.view']),
+          ...SEED,
+        ],
       )
       await owner.query(
         `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)

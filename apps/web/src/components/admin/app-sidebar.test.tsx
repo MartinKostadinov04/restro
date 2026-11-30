@@ -57,6 +57,7 @@ interface Options {
   collapsed?: boolean
   canCreateVenue?: boolean
   staffOnly?: boolean
+  organizationSettings?: boolean
   organizations?: typeof ONE_ORGANIZATION
 }
 
@@ -66,6 +67,7 @@ function renderSidebar({
   collapsed = false,
   canCreateVenue = true,
   staffOnly = false,
+  organizationSettings = true,
   organizations = ONE_ORGANIZATION,
 }: Options = {}) {
   navigation.pathname = pathname
@@ -78,6 +80,7 @@ function renderSidebar({
         activeOrganizationId="tn_one"
         canCreateVenue={canCreateVenue}
         staffOnly={staffOnly}
+        organizationSettings={organizationSettings}
         user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
       />
     </SidebarProvider>,
@@ -180,6 +183,7 @@ describe('the Venues group', () => {
           activeOrganizationId="tn_one"
           canCreateVenue={false}
           staffOnly={false}
+          organizationSettings
           user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
         />
       </SidebarProvider>,
@@ -365,6 +369,14 @@ describe('the Organisation group', () => {
     expect(settings.getAttribute('aria-current')).toBeNull()
   })
 
+  it('is not drawn for a person the organisation’s Settings refuse (D157)', () => {
+    renderSidebar({ pathname: '/venues/vn_alpha', staffOnly: true, organizationSettings: false })
+    expect(screen.queryByTestId('nav-settings')).toBeNull()
+    expect(
+      screen.queryByText('Organisation', { selector: '[data-sidebar="group-label"]' }),
+    ).toBeNull()
+  })
+
   it('lights Settings on every settings page', () => {
     renderSidebar({ pathname: '/settings/integrations' })
     expect(screen.getByTestId('nav-settings').getAttribute('aria-current')).toBe('page')
@@ -380,6 +392,7 @@ describe('the Organisation group', () => {
           activeOrganizationId="tn_one"
           canCreateVenue
           staffOnly={false}
+          organizationSettings
           user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
         />
       </SidebarProvider>,

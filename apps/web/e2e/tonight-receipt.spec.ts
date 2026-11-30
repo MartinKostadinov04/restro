@@ -27,6 +27,9 @@ function seed(...args: string[]): string {
 async function signIn(page: Page, email: string) {
   await signInAs(page, email, { lands: /\/venues\/vn_[^/?]+|\/venues$/ })
   if (/\/venues\/vn_/.test(page.url())) return
+  // The bar tablet's account holds no role at the venue, so it opens none of its screens until the
+  // test makes its session the venue's shared device (D157); then `/venues` sends it to Tonight.
+  if (email === TONIGHT_TABLET_EMAIL) return
   // A staff-only account is sent on into its venue a moment after the list address shows, and the
   // link may be gone with the page it was on: then the address is the answer, not the click.
   await page
@@ -81,6 +84,9 @@ test.beforeAll(async ({ browser }) => {
   // The bar tablet's session becomes a shared device, seeded directly: in the app a staff account
   // does it on Tonight with "Make this the bar tablet".
   seed('device', TONIGHT_TABLET_EMAIL)
+  // A shared device opens on Tonight (D122 §7).
+  await tablet.page.goto('/venues')
+  await expect(tablet.page).toHaveURL(/\/venues\/vn_[^/?]+\/tonight/)
   seed('night', 'receipts')
 })
 

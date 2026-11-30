@@ -87,6 +87,10 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'reservation.deducted_at_pos': 'pay_rule',
   'reservation.guest_pay': null,
   'prepayment.warn': null,
+  // #661: the worker's stuck alert nobody taps; closing as unresolved is an owner's, on their own
+  // sign-in only (settings-class, `settings.connect_payments`), so a PIN never reaches it.
+  'prepayment.stuck': null,
+  'reservation.prepayment_close_unresolved': null,
   'reservation.hold_spots': 'spots',
   'reservation.release_spots': 'spots',
   // #331: changing a party's tables is the same tap as holding or freeing its spots.
