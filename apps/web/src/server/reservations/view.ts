@@ -30,11 +30,9 @@ import type {
   SpotState,
   WaitingPartyRead,
 } from '@restro/core/service'
-
+import { providerDisplayName } from '@/connectors/notices'
 import type { RV_SPOT_STATES } from '@/reservations/spot-states'
 import type { RV_STATUSES } from '@/reservations/statuses'
-
-import { providerDisplayName } from '@/connectors/notices'
 
 import { clockIn, type WhoView, whoView } from '../tonight/night-view'
 import { holdOf } from '../tonight/view'
