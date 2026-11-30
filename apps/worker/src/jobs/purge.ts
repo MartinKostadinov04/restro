@@ -307,7 +307,7 @@ async function deleteRows(tx: PurgeTx, table: string, where: SQL): Promise<reado
  * Every service row of a venue (#84, D83: a venue purge erases all of them), children before the
  * rows they name: the paying, the night's rows, the Log, the readings and locks, sent orders,
  * sittings, the closed days, the venue's roles, assignments and shared devices, then the
- * reservations side. The organisation's staff members are not the venue's and stay (the staff step
+ * reservations side and the song requests (#521). The organisation's staff members are not the venue's and stay (the staff step
  * lets them go).
  *
  * The reservations block (#361, D140): the holds a reservation has on a spot go first
@@ -318,12 +318,23 @@ async function deleteRows(tx: PurgeTx, table: string, where: SQL): Promise<reado
  * step: a spot names a table.
  */
 const VENUE_SERVICE_TABLES = [
+  // Song requests (#521, migration 0068): a supporter's row names his payment, so it goes before
+  // the paying tables; the request itself is named by a payment, so it waits until after them.
+  'song_supports',
+  'song_awaiting',
+  'song_cooldowns',
   'payment_refunds',
   'payment_steps',
   'payment_holds',
   'payment_lines',
   'payments',
   'payment_accounts',
+  // The rest of the song rows, once the payments that name a request have gone: the requests, the
+  // nights they belong to, the venue's settings and every price row that priced one.
+  'song_requests',
+  'song_nights',
+  'song_settings',
+  'song_prices',
   'sent_order_notes',
   'table_orders',
   'waiter_calls',
@@ -1099,6 +1110,12 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *     and steps, first, so the sent orders and sittings they name may go in the same run. One
  *     waiting for a manager's answer or with an open dispute is kept.
  *
+ * The song requests (#521) go by the same two classes: the night's working set after 31 days (the
+ * awaiting-play set, the cooldowns), one supporter's row and his request after 18 months, with the
+ * record Log entries that name it. His row goes before the payments, because it names the payment
+ * that was his hold; the request goes after them, because a payment names its request. The venue's
+ * song settings stay: they are the venue's, not the night's, and go with the venue.
+ *
  * Then the archived staff members past their `retain_until` that no `record` entry names any
  * more, with their assignments, and the push subscriptions revoked 31 days ago (by the account or
  * by the push service's 404/410; #83). An alert's delivery state is in its `details` and goes with
@@ -1118,6 +1135,32 @@ export async function purgeService(
     for (const venue of venueRows) {
       const { night, record } = serviceRetentionCutoffs(now, venue.timezone, venue.dayEndsAt)
       const ofVenue = sql`venue_id = ${venue.id}`
+      // Song requests, the part that goes before the payments (#521). The awaiting-play set and
+      // the cooldown that kept a song from being asked twice are the night's working rows and say
+      // nothing once the night is over, so they go with the other night rows. One supporter's row
+      // waits for the record cutoff, as the Log entries about his request do, and must go before
+      // the payments below: it names the payment that was his hold.
+      count(
+        counts,
+        'song_awaiting',
+        await deleteRows(tx, 'song_awaiting', sql`${ofVenue} and service_date < ${night}`),
+      )
+      count(
+        counts,
+        'song_cooldowns',
+        await deleteRows(tx, 'song_cooldowns', sql`${ofVenue} and service_date < ${night}`),
+      )
+      count(
+        counts,
+        'song_supports',
+        await deleteRows(
+          tx,
+          'song_supports',
+          sql`${ofVenue} and song_request_id in (select r.id from restro.song_requests r
+                                                  where r.venue_id = ${venue.id}
+                                                    and r.service_date < ${record})`,
+        ),
+      )
       await deleteDuePayments(tx, venue.id, now, counts)
       // The sent orders due: past their date, named by no payment, and not the original of a
       // kept duplicate (the kept rows are closed over `duplicate_of`).
@@ -1216,6 +1259,50 @@ export async function purgeService(
               and not exists (select 1 from restro.table_orders s where s.sitting_id = sittings.id)
               and not exists (select 1 from restro.waiter_calls s where s.sitting_id = sittings.id)
               and not exists (select 1 from restro.payments s where s.sitting_id = sittings.id)`,
+        ),
+      )
+      // The song requests past the record cutoff, now that the payments that named them have gone
+      // and nothing of the night still holds them, then the nights no request belongs to any more
+      // and the price rows no request was priced by. A request a payment still names is kept, as a
+      // sitting is: the money's own 18 months decide, and they are never shorter.
+      count(
+        counts,
+        'song_requests',
+        await deleteRows(
+          tx,
+          'song_requests',
+          sql`${ofVenue} and service_date < ${record}
+              and not exists (select 1 from restro.song_supports s
+                               where s.song_request_id = song_requests.id)
+              and not exists (select 1 from restro.song_awaiting a
+                               where a.song_request_id = song_requests.id)
+              and not exists (select 1 from restro.song_cooldowns c
+                               where c.last_request_id = song_requests.id)
+              and not exists (select 1 from restro.payments p
+                               where p.song_request_id = song_requests.id)`,
+        ),
+      )
+      count(
+        counts,
+        'song_nights',
+        await deleteRows(
+          tx,
+          'song_nights',
+          sql`${ofVenue} and service_date < ${record}
+              and not exists (select 1 from restro.song_requests r
+                               where r.venue_id = ${venue.id}
+                                 and r.service_date = song_nights.service_date)`,
+        ),
+      )
+      count(
+        counts,
+        'song_prices',
+        await deleteRows(
+          tx,
+          'song_prices',
+          sql`${ofVenue} and ended_at is not null
+              and not exists (select 1 from restro.song_requests r
+                               where r.price_id = song_prices.id)`,
         ),
       )
     }

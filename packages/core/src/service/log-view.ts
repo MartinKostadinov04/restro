@@ -87,12 +87,13 @@ export const LOG_KIND_GROUP = {
   // Song requests (#521; D162 to D171). Every one of them is shown: a venue that takes money for a
   // song has to be able to read what was asked, what each supporter paid and how it ended.
   //
-  // The money lines go under *money*, and the rest under *orders*, which is where the DJ's own work
-  // belongs — his taps are the night's work, like a waiter's. The door is under *pauses*, with the
-  // ordering pause it reuses (D171: the door is not a permission of its own either), and the
-  // settings and prices under *settings*.
-  'song_request.asked': 'money',
-  'song_request.supported': 'money',
+  // Only the money line itself goes under *money*, as a reservation's does (its prepayment and its
+  // money are there, while the booking being made is not). The rest is under *orders*, which is
+  // where the asking and the DJ's own work belong — his taps are the night's work, like a waiter's.
+  // The door is under *pauses*, with the ordering pause it reuses (D171: the door is not a
+  // permission of its own either), and the settings and prices under *settings*.
+  'song_request.asked': 'orders',
+  'song_request.supported': 'orders',
   'song_request.status': 'orders',
   'song_request.greeting': 'orders',
   'song_request.money': 'money',
