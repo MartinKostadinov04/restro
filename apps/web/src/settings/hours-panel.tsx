@@ -4,7 +4,8 @@
 // first, each with a switch and "23:00 – 05:00 · last orders 04:30"; switching a day off saves at
 // once with Undo and keeps its times, switching it on brings them back the same way; a day with no
 // times to bring back opens its dialog, and tapping an open row opens it too.
-// Before opening: the pre-opening check's timing, only for a venue with a POS. Writes go through
+// Before opening: the pre-opening check's timing, only for a venue with a POS and Ordering on (with
+// Ordering off, Hours is Reservations' and says nothing of phones ordering, D155). Writes go through
 // `settings.ordering_set`, which checks `settings.guards` and the sign-in again.
 import type { OrderingSettings, ServiceHours, ServiceHoursOfDay } from '@restro/core'
 import { PencilIcon } from 'lucide-react'
@@ -92,12 +93,14 @@ export function HoursPanel({ view }: { view: OrderingView }) {
     <div className="grid grid-cols-1 gap-4" data-testid="hours-panel" aria-busy={pending}>
       <div>
         <h2 className="text-xl font-semibold tracking-tight">{t('st_hours')}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t('st_hours_lede', { dayEnd })}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t(view.orderingModule ? 'st_hours_lede' : 'st_hours_lede_open', { dayEnd })}
+        </p>
       </div>
       {view.canChange ? null : <ReadOnlyLine />}
       {noNightOpen(hours) ? (
         <p className="text-sm font-medium" data-testid="hours-none">
-          {t('st_hours_none')}
+          {t(view.orderingModule ? 'st_hours_none' : 'st_hours_none_open')}
         </p>
       ) : null}
       <ul className="divide-y rounded-lg border bg-card" data-testid="hours-days">
@@ -135,7 +138,8 @@ export function HoursPanel({ view }: { view: OrderingView }) {
           )
         })}
       </ul>
-      {view.hasPos ? <PreOpening view={view} runner={runner} /> : null}
+      {/* The pre-opening check is Ordering's (D155): with Ordering off it is not offered. */}
+      {view.hasPos && view.orderingModule ? <PreOpening view={view} runner={runner} /> : null}
       <DayDialog
         day={editing}
         view={view}

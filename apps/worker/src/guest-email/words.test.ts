@@ -165,7 +165,7 @@ describe('the prepayment emails (#582, #583; D175)', () => {
   it('say taken and no longer held in both languages, naming the amount', () => {
     expect(guestEmailWords('prepayment_taken', 'en', prepaid).subject).toBe('Prepayment taken')
     expect(guestEmailWords('prepayment_released', 'en', prepaid).subject).toBe(
-      'Your card is no longer held',
+      'The hold on your card is released',
     )
     for (const kind of ['prepayment_taken', 'prepayment_released', 'prepayment_link'] as const) {
       for (const language of GUEST_EMAIL_LANGUAGES) {

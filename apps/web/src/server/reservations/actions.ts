@@ -11,7 +11,7 @@
 // (or, on a shared device, as the person a PIN names). The service side checks the permission again:
 // `reservations.tonight` to read, `reservations.block` to write. A failure is a plain `{ ok: false }`
 // with the detail in the log, never on the screen.
-import { addDaysToDay, idSchema, localInstant, serviceDate } from '@restro/core'
+import { addDaysToDay, idSchema, localInstant, readModules, serviceDate } from '@restro/core'
 import { guestLinkToken, guestLinkTokenHash } from '@restro/core/service'
 import type { Venue } from '@restro/db'
 import { z } from 'zod'
@@ -63,11 +63,14 @@ export type RvAnswer<T> =
 
 const FAILED = { ok: false } as const
 
-/** The scope of the signed-in account for one of its venues, or null. */
+/**
+ * The scope of the signed-in account for one of its venues, or null: also for a venue whose
+ * Reservations are off (D155, #461), whose screens and reads are refused.
+ */
 async function scopeOf(id: string): Promise<(RvScope & { readonly venue: Venue }) | null> {
   const { organization, user, sessionId } = await requireTenant()
   const venue = await getVenue(organization.id, id)
-  if (!venue) return null
+  if (!venue || !readModules(venue.settings).reservations) return null
   return {
     tenantId: organization.id,
     venue,

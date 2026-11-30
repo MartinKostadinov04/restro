@@ -15,7 +15,7 @@ export function useAdminLocale(): AdminLocale {
   return resolveAdminLocale(useLocale())
 }
 
-/** "Maria Ivanova", "barsy sync", "the system", or "a team member" when the person is not known. */
+/** "Maria Ivanova", "the POS sync", "the system", or "a team member" when the person is not known. */
 export function useActorLabel(): (actor: ActorView) => string {
   const t = useTranslations('publish.actor')
   return (actor) => (actor.kind === 'person' ? (actor.name ?? t('person')) : t(actor.kind))

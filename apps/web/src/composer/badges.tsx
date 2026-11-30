@@ -115,7 +115,7 @@ export function NameFromTillBadge({
         {/* The sentence is long: it wraps inside the screen rather than widen it (WCAG 1.4.10). */}
         <button
           type="button"
-          className="max-w-full min-w-0 rounded-[0.75rem] text-left focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="max-w-full min-w-0 rounded-[0.75rem] text-left focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
           data-testid="name-from-till-badge"
         >
           <Badge
@@ -165,7 +165,7 @@ export function ReviewBadge({ count, readOnly = false }: { count: number; readOn
       <HoverCardTrigger asChild>
         <button
           type="button"
-          className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
           data-testid="review-badge"
           data-count={count}
         >
@@ -232,7 +232,7 @@ export function IssuesBadge({ issues }: { issues: readonly ComposerIssue[] }) {
         {/* The 18 px keeps its 44 px square clear of the name above it in an item row (D123). */}
         <button
           type="button"
-          className="tap-area rounded-full phone:mt-[18px] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="tap-area rounded-full phone:mt-[18px] focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
           data-testid="issues-badge"
           data-count={issues.length}
         >

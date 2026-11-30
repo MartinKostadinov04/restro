@@ -253,7 +253,7 @@ describe("the sheet's money still wanted (#583)", () => {
       />,
     )
     expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
-      'The card is no longer held — send the payment link again',
+      'The hold on the card has ended — send a payment link',
     )
   })
 

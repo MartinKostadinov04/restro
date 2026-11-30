@@ -14,7 +14,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import {
-  FIRST_SECTION_OF,
+  firstSectionOf,
   NO_SETTINGS_RIGHTS,
   SETTINGS_SECTION_DEFS,
   type SettingsModule,
@@ -171,7 +171,7 @@ export function SettingsSections({
     (value): value is SettingsSectionValue => sections.some((section) => section === value),
     // The payment provider's return (#116) is Paying's: leaving Paying leaves it behind.
     ['connection'],
-    FIRST_SECTION_OF[module],
+    firstSectionOf(module, rights),
   )
   return (
     <UrlTabs

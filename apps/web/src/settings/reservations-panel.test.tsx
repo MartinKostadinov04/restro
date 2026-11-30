@@ -48,6 +48,7 @@ function view(
 ): ReservationsView {
   return {
     venueId: VENUE,
+    hoursScreen: 'ordering-settings',
     canChange: true,
     email: 'owner@example.com',
     settings: {
@@ -96,6 +97,19 @@ describe('Settings › Reservations', () => {
     const link = screen.getByTestId('rs-hours-link')
     expect(link.getAttribute('href')).toBe(`/venues/${VENUE}/ordering/settings`)
     expect(link.parentElement?.textContent).toBe("Your club's nights are set in Hours.")
+  })
+
+  it('links to Hours where they are shown: this Settings with Ordering off, nowhere with neither', () => {
+    const { unmount } = renderWithIntl(
+      <ReservationsPanel view={view({}, { hoursScreen: 'reservations-settings' })} />,
+    )
+    expect(screen.getByTestId('rs-hours-link').getAttribute('href')).toBe(
+      `/venues/${VENUE}/reservations/settings`,
+    )
+    unmount()
+    renderWithIntl(<ReservationsPanel view={view({}, { hoursScreen: null })} />)
+    expect(screen.queryByTestId('rs-hours-link')).toBeNull()
+    expect(screen.getByText("Your club's nights are set in Hours.")).toBeTruthy()
   })
 
   it('saves a switch at once with Undo that puts the old value back', async () => {

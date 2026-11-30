@@ -132,7 +132,7 @@ export function ItemToolbar({
               type="button"
               onClick={() => toggleTagFilter(tag.id)}
               aria-label={t('removeFilter', { tag: tag.name })}
-              className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+              className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
             >
               <TagChip color={tag.color} className="pr-1">
                 {tag.name}

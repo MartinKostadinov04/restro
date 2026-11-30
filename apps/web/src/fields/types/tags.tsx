@@ -91,7 +91,7 @@ function TagsEditor({ value, onChange, inputId }: EditorProps<'tags'>) {
                 data-testid="tag-toggle"
                 data-tag-id={tag.id}
                 className={cn(
-                  'rounded-full focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+                  'rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
                   on
                     ? 'ring-2 ring-ring ring-offset-2 ring-offset-background'
                     : 'opacity-60 hover:opacity-100',

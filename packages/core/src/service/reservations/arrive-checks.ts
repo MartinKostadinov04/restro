@@ -21,23 +21,24 @@ import {
   reservationSettings,
   reservationSpots,
   reservations,
-  sentOrders,
-  sittings,
   spots,
-  tableOrders,
   venueTables,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
 import type { PayRule } from '../../pay-first-settings'
 import { open, type ReadInput } from '../night-read'
 import { holdsSpotNow } from './overlap'
 import { storedPayRule } from './pay-rule'
-import { holdsOfNight, nightBounds, planDayOf } from './plan-read'
+import { holdsOfNight, nightBounds, openTables, planDayOf } from './plan-read'
 import { openReservations, type ReservationReadRefusal } from './read'
 import { nightWritable, type ReservationRefusal } from './rows'
 import type { ReservationKind } from './status'
+
+// The one definition of "something is ordered on this table" lives in `plan-read.ts`, which the
+// floor plan reads too (#446); change-tables and the door keep importing it from here.
+export { openTables }
 
 /** What the door asks about: the spots being tapped, and the party being seated on them. */
 export interface ArrivalChecksInput extends ReadInput {
@@ -178,72 +179,6 @@ async function tablesOfSpots(
     }
   }
   return bySpot
-}
-
-/**
- * Which of these tables are open for phones, and which already have something on them: the lines
- * of the open round, and whether a round was already sent in that sitting. `hadBillLines` carries
- * a reading the POS gave that sitting, so a bill opened at the POS counts too (#329).
- */
-export async function openTables(
-  tx: ReadTx,
-  venueId: string,
-  tableIds: readonly string[],
-): Promise<
-  Map<string, { readonly open: boolean; readonly bill: boolean; readonly hasOrder: boolean }>
-> {
-  const byTable = new Map<string, { open: boolean; bill: boolean; hasOrder: boolean }>()
-  if (tableIds.length === 0) return byTable
-  const open = await tx
-    .select({ id: sittings.id, tableId: sittings.tableId, hadBillLines: sittings.hadBillLines })
-    .from(sittings)
-    .where(
-      and(
-        eq(sittings.venueId, venueId),
-        inArray(sittings.tableId, [...tableIds]),
-        isNull(sittings.endedAt),
-      ),
-    )
-  if (open.length === 0) return byTable
-  // The open sitting's own bag, by sitting: a table keeps an order row for each sitting it has had,
-  // and an earlier sitting's empty one must never stand in for this one's (#419).
-  const orders = await tx
-    .select({
-      sittingId: tableOrders.sittingId,
-      lines: sql<number>`jsonb_array_length(${tableOrders.lines})`,
-    })
-    .from(tableOrders)
-    .where(
-      and(
-        eq(tableOrders.venueId, venueId),
-        inArray(
-          tableOrders.sittingId,
-          open.map((row) => row.id),
-        ),
-      ),
-    )
-  const lines = new Map(orders.map((row) => [row.sittingId, Number(row.lines)]))
-  const sent = new Set(
-    (
-      await tx
-        .select({ sittingId: sentOrders.sittingId })
-        .from(sentOrders)
-        .where(
-          inArray(
-            sentOrders.sittingId,
-            open.map((row) => row.id),
-          ),
-        )
-    ).map((row) => row.sittingId),
-  )
-  for (const row of open) {
-    byTable.set(row.tableId, {
-      open: true,
-      bill: row.hadBillLines || sent.has(row.id) || (lines.get(row.id) ?? 0) > 0,
-      hasOrder: sent.has(row.id) || (lines.get(row.id) ?? 0) > 0,
-    })
-  }
-  return byTable
 }
 
 /**

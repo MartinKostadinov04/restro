@@ -82,6 +82,7 @@ const NO_PLAN: Plan = { plans: [], spots: [], kinds: [], tables: [], unreadable:
 function view(plan: Plan, canChange = true): ReservationsView {
   return {
     venueId: VENUE,
+    hoursScreen: 'ordering-settings',
     canChange,
     email: 'owner@example.com',
     settings: {

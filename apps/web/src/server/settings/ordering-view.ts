@@ -8,6 +8,7 @@ import {
   type OrderingSettings,
   readGuestFeatures,
   readLegalDetails,
+  readModules,
   readOrderingSettings,
 } from '@restro/core'
 import { serviceHoursWindow } from '@restro/core/service'
@@ -47,6 +48,11 @@ export interface OrderingView {
   readonly privacyNotice: boolean
   /** True while ordering from the phone is on (the Design tab's guest features). */
   readonly orderingOn: boolean
+  /**
+   * True while the venue's Ordering module is on (D155, #461). Off, Hours is Reservations' and
+   * shows none of Ordering's parts (the pre-opening check, the wording about phones ordering).
+   */
+  readonly orderingModule: boolean
   /**
    * The venue's legal details with its privacy notice link (#198), or null until all four are
    * filled in: the section's form for them, the same one Settings › Paying draws (#288).
@@ -120,6 +126,7 @@ export async function loadOrderingView(input: {
     email: input.email,
     privacyNotice: hasPrivacyNotice(input.venue.settings),
     orderingOn: readGuestFeatures(input.venue.settings).ordering,
+    orderingModule: readModules(input.venue.settings).ordering,
     legal: readLegalDetails(input.venue.settings),
     canEditLegal: input.canEditLegal,
   }

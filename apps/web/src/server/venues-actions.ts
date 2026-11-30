@@ -20,6 +20,7 @@ import {
   LocaleSchema,
   MAX_RETIRED_TOKENS,
   menuPath,
+  NEW_VENUE_MODULES,
   type TenantId,
   type VenueId,
 } from '@restro/core'
@@ -118,6 +119,8 @@ async function createByHand(tenantId: string, data: CreateVenueData): Promise<Cr
     currency: NEW_VENUE_CURRENCY,
     defaultLocale: languages.main,
     enabledLocales: languages.enabled,
+    // A new venue starts with the menu only (D155); its modules are switched on in Settings.
+    modules: NEW_VENUE_MODULES,
   })
   try {
     await provisionMenu(pool, tenantId, venue.id)
@@ -155,6 +158,7 @@ async function createFromTillVenue(
         currency: NEW_VENUE_CURRENCY,
         defaultLocale: till.defaultLocale,
         enabledLocales: [till.defaultLocale],
+        modules: NEW_VENUE_MODULES,
       })
       if (!added.ok) {
         return { ok: false, error: added.error === 'link_taken' ? 'link_taken' : 'invalid' }

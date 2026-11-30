@@ -29,6 +29,7 @@ import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
 import { readTonight } from '../read'
 import { readArrivalChecks, readTablesTonight } from './arrive-checks'
+import { readFloorPlan } from './plan-read'
 
 /** The venue's turn time in these tests: ninety minutes, as a club's would be. */
 const TURN = 90
@@ -313,6 +314,48 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
     expect(now).not.toBeNull()
     expect(now).not.toBe(was)
     await accept({ type: 'table.close', tableId: tableOf('D2') })
+  })
+
+  it('reads a spot Busy on the plan only when its table has an order on it (#446)', async () => {
+    const stateOf = async (name: string) => {
+      const plan = await readFloorPlan(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: { kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` },
+      })
+      if (!plan.ok) throw new Error(plan.code)
+      return plan.plan.spots.find((spot) => spot.id === spotId(name))?.state
+    }
+    // "Open all" opened it and nothing is ordered: still Free (walk P21).
+    await accept({ type: 'table.open', tableId: tableOf('D2') })
+    const sittingId = await openSittingOf(tableOf('D2'))
+    if (sittingId === null) throw new Error('the table did not open')
+    expect(await stateOf('D2')).toBe('free')
+    // A line in the bag reads Busy.
+    await world.owner.query(
+      `insert into restro.table_orders
+         (id, tenant_id, venue_id, table_id, sitting_id, lines, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, '[{"n":1}]'::jsonb, 'guest', 'guest', 'test-seed')
+       on conflict (tenant_id, sitting_id) do update set lines = excluded.lines`,
+      [newId('to'), world.tenantId, world.venueId, tableOf('D2'), sittingId],
+    )
+    expect(await stateOf('D2')).toBe('busy')
+    // A sent order reads Busy too, once the bag is empty again.
+    await world.owner.query(
+      `update restro.table_orders set lines = '[]'::jsonb where sitting_id = $1`,
+      [sittingId],
+    )
+    expect(await stateOf('D2')).toBe('free')
+    await world.addSentOrder({
+      tableId: tableOf('D2'),
+      sittingId,
+      actionId: randomUUID(),
+      reference: randomUUID().slice(0, 6).toUpperCase(),
+      serviceDate: today,
+    })
+    expect(await stateOf('D2')).toBe('busy')
+    await accept({ type: 'table.close', tableId: tableOf('D2') })
+    expect(await stateOf('D2')).toBe('free')
   })
 
   it('asks about a table whose phones filled a bag and sent nothing: starting over would lose it', async () => {

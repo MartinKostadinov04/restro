@@ -23,6 +23,7 @@ import * as organization from '@/server/organization-actions'
 import * as publish from '@/server/publish/actions'
 import * as nightBook from '@/server/reservations/actions'
 import * as alerts from '@/server/settings/alerts-actions'
+import * as modules from '@/server/settings/modules-actions'
 import * as ordering from '@/server/settings/ordering-actions'
 import * as paying from '@/server/settings/paying-actions'
 import { payingInstallation, payingReturnAddress } from '@/server/settings/paying-addresses'
@@ -1637,6 +1638,20 @@ export const ATTACKS: readonly Attack[] = [
         venueId: v.venues[0].id,
         slug: `attack-${newId('us').slice(3, 11).toLowerCase()}`,
       }),
+  },
+  {
+    action: 'switchModuleAction',
+    how: 'off',
+    call: (v) =>
+      modules.switchModuleAction({ venueId: v.venues[0].id, module: 'reservations', on: false }),
+    refusal: 'venue_missing',
+  },
+  {
+    action: 'switchModuleAction',
+    how: 'on',
+    call: (v) =>
+      modules.switchModuleAction({ venueId: v.venues[0].id, module: 'ordering', on: true }),
+    refusal: 'venue_missing',
   },
   {
     action: 'renameVenueAction',

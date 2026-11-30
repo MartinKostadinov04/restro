@@ -73,7 +73,7 @@ export function SoldOutChip() {
                       setOpen(false)
                       openItem(id)
                     }}
-                    className="min-w-0 truncate rounded-sm text-left text-sm font-medium hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                    className="min-w-0 truncate rounded-sm text-left text-sm font-medium hover:underline focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {name}
                   </button>

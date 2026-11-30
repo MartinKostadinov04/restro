@@ -255,6 +255,11 @@ export function SpotSheet({
           </p>
         </div>
       )}
+      {spot.state === 'busy' ? (
+        <p className="text-muted-foreground" data-testid="rv-spot-busy">
+          {t('p_busy_note')}
+        </p>
+      ) : null}
       <section className="space-y-1">
         <h3 className="font-medium">{t('p_holds')}</h3>
         {spot.holds.length === 0 ? (

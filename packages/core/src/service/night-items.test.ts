@@ -1,8 +1,8 @@
 // What each item sold on a night (#359; D144 part 2) on a real Postgres, as the restro_app role:
 // the close writes one row per item from the `added` sent orders only, sums quantities and minor
 // units (options are in the stored unit price, never counted), counts an item once per order, writes
-// nothing a second time, and the table is the tenant's alone and the app role can neither update nor
-// delete it. The aggregation itself is pure and runs without a database. Skipped without one.
+// nothing a second time, and the table is the tenant's alone and the app role cannot
+// delete from it (it may update, #659). The aggregation itself is pure and runs without a database. Skipped without one.
 import { randomUUID } from 'node:crypto'
 
 import { withTenant } from '@restro/db'
@@ -169,15 +169,12 @@ describe.skipIf(!hasDatabase)('the night items the close writes (as the restro_a
     }
   })
 
-  it('cannot be updated or deleted by the app role', async () => {
-    for (const statement of [
-      `update restro.night_items set quantity = quantity + 1`,
-      `delete from restro.night_items`,
-    ]) {
-      await expect(
-        withTenant(world.app, world.tenantId, (tx) => tx.execute(sql.raw(statement))),
-      ).rejects.toThrow()
-    }
+  it('cannot be deleted by the app role', async () => {
+    await expect(
+      withTenant(world.app, world.tenantId, (tx) =>
+        tx.execute(sql.raw(`delete from restro.night_items`)),
+      ),
+    ).rejects.toThrow()
     expect((await items(DAY)).length).toBe(2)
   })
 })

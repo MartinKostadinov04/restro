@@ -2,7 +2,8 @@
 // as one short tenant transaction, in this order:
 // 1. the command's schema and its origin, and for a settings change a fresh sign-in, before the
 //    database is asked;
-// 2. `lock_timeout` 2 s and `statement_timeout` 5 s, then the venue locked `FOR SHARE` and live;
+// 2. `lock_timeout` 2 s and `statement_timeout` 5 s, then the venue locked `FOR SHARE` and live,
+//    and for a staff or guest command, its module switched on (`module_off`, D155);
 // 3. the table, where the command names one, and for a guest the table code it came with: the
 //    code must still be the table's and the table must still have a guest page (`code_retired`);
 //    for a located guest command, the sitting its location pass names must still be the table's
@@ -40,6 +41,7 @@ import { type QueueExecutor, queueExecutorOf } from '../apply/queue-executor'
 import { lockLiveVenue } from '../apply/venue-lock'
 import { recordEvents as recordGuestEvents } from '../events'
 import { type GuestEmailJob, GuestEmailJobSchema, type PaymentJob, PaymentJobSchema } from '../jobs'
+import { readModules, type VenueModule } from '../modules'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
@@ -156,8 +158,8 @@ interface Envelope {
 }
 
 /**
- * Runs one command against a registry. `applyService` passes the real one; tests pass their own
- * definitions to drive the machinery. A context that doesn't parse is the caller's bug and
+ * Runs one command against a registry. `applyService` passes the real one with each command's
+ * module (`COMMAND_MODULES`); tests pass their own definitions to drive the machinery. A context that doesn't parse is the caller's bug and
  * throws; a command that doesn't parse is the phone's and is refused `invalid_command`.
  */
 export async function executeCommand(
@@ -166,6 +168,7 @@ export async function executeCommand(
   input: unknown,
   contextInput: ServiceContext,
   options: ServiceOptions = {},
+  commandModules: Readonly<Record<string, VenueModule | null>> = {},
 ): Promise<ServiceResult> {
   const context = ServiceContextSchema.parse(contextInput)
   const rawActionId =
@@ -209,6 +212,14 @@ export async function executeCommand(
       const live = await lockLiveVenue(tx, context.venueId, definition.venueLock ?? 'share')
       if (live.refused !== null) throw new Refusal(refused(actionId, live.refused))
       const venue = live.venue
+
+      // A module the venue switched off refuses its commands (D155, K12a), read under the same
+      // lock `setModules` takes the row `FOR UPDATE` with. The worker's steps finish what was
+      // started before the switch, so they are never refused.
+      const module = commandModules[type] ?? null
+      if (module !== null && context.origin !== 'worker' && !readModules(venue.settings)[module]) {
+        throw new Refusal(refused(actionId, 'module_off'))
+      }
 
       if (command.tableId !== undefined) {
         const [table] = await tx

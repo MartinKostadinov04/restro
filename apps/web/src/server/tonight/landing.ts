@@ -2,6 +2,7 @@
 // tablet or a waiter's phone never shows the venues list. Staff-only means an account that is not
 // an owner or admin of the organisation; it lands only when exactly one venue is theirs (a shared
 // device's venue, or the one their staff assignment names).
+import { readModules } from '@restro/core'
 import { readNightAccess } from '@restro/core/service'
 import { sharedDevices, staffAssignments, staffMembers, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -9,6 +10,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { getPool } from '../db'
 import { reservationsOffered } from '../reservations/load'
 import { canManageIntegration } from '../roles'
+import { getVenue } from '../venues'
 
 /** The one venue a staff-only sign-in works at, and whether this session is a shared device. */
 async function staffLandingPlace(input: {
@@ -58,7 +60,10 @@ export async function staffLandingVenue(input: {
 /** Where a staff-only sign-in lands: the venue, and the screen their role starts a shift on. */
 export interface StaffLanding {
   readonly venueId: string
-  /** The screen to open, or null for the venue's first one (the Studio). */
+  /**
+   * The screen to open, or null for the venue's own address (`firstVenueScreen`: the Studio, or a
+   * shared device's first screen).
+   */
   readonly tab: 'reservations' | 'tonight' | null
 }
 
@@ -80,18 +85,22 @@ export async function staffLanding(input: {
 }): Promise<StaffLanding | null> {
   const { venueId, device } = await staffLandingPlace(input)
   if (venueId === null) return null
-  if (device) return { venueId, tab: 'tonight' }
+  // A module the venue switched off has no screen to land on (D155, #461).
+  const modules = readModules((await getVenue(input.tenantId, venueId))?.settings)
+  if (device) return { venueId, tab: modules.ordering ? 'tonight' : null }
   const actor = { kind: 'user', userId: input.userId, sessionId: input.sessionId } as const
   if (
-    await reservationsOffered({
+    modules.reservations &&
+    (await reservationsOffered({
       tenantId: input.tenantId,
       venueId,
       userId: input.userId,
       sessionId: input.sessionId,
-    })
+    }))
   ) {
     return { venueId, tab: 'reservations' }
   }
+  if (!modules.ordering) return { venueId, tab: null }
   const night = await readNightAccess(getPool(), { tenantId: input.tenantId, venueId, actor })
   const opens =
     night.ok && (night.access.permissions as readonly string[]).includes('tables.open_close')

@@ -149,7 +149,7 @@ describe('a spot at a moment', () => {
     expect(isLateHold(block({ startsAt: at(20) }), at(23))).toBe(false)
   })
 
-  it('answers with one of the five words and nothing else', () => {
+  it('answers with one of the six words and nothing else', () => {
     const cases: readonly SpotHoldFact[][] = [
       [],
       [hold()],
@@ -160,8 +160,30 @@ describe('a spot at a moment', () => {
     for (const holds of cases) {
       for (const hour of [19, 22, 23, 24]) {
         expect(SPOT_STATES).toContain(spotStateAt(holds, at(hour)))
+        expect(SPOT_STATES).toContain(spotStateAt(holds, at(hour), { tableHasOrder: true }))
       }
     }
+  })
+})
+
+describe('a spot whose table has an order on it (#446)', () => {
+  const order = { tableHasOrder: true }
+
+  it('is busy only where it would have been free', () => {
+    expect(spotStateAt([], at(23), order)).toBe('busy')
+    expect(spotStateAt([hold()], at(21, 30), order)).toBe('busy')
+    expect(spotStateAt([hold()], at(24), order)).toBe('busy')
+    expect(spotStateAt([], at(23), { tableHasOrder: false })).toBe('free')
+    expect(spotStateAt([], at(23))).toBe('free')
+  })
+
+  it('lets every hold win', () => {
+    expect(spotStateAt([hold()], at(22, 5), order)).toBe('held')
+    expect(spotStateAt([hold()], at(22, LATE_AFTER_MINUTES), order)).toBe('late')
+    expect(spotStateAt([hold({ status: 'seated', seatedAt: at(22) })], at(23), order)).toBe(
+      'sitting',
+    )
+    expect(spotStateAt([block()], at(23), order)).toBe('blocked')
   })
 })
 
@@ -184,6 +206,10 @@ describe('a spot on a night that has passed', () => {
 
   it('is blocked where a block kept it out of use', () => {
     expect(spotStateOfNight([block()])).toBe('blocked')
+  })
+
+  it('never says busy: a past night is read from its holds alone (#446)', () => {
+    expect(spotStateOfNight([])).toBe('free')
   })
 
   it('never says late: a night that is over has no hour to be past', () => {

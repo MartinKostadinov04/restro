@@ -100,6 +100,7 @@ export async function VenueScreenFrame({
             venueId={venue.id}
             current={screen}
             rights={{ reservations: viewer.reservations }}
+            modules={viewer.modules}
           >
             {children}
           </DeviceScreenRow>

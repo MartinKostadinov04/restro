@@ -25,7 +25,7 @@ A venue with no POS, whose menus Restro's users build and fully control. "By han
 _Avoid_: by-hand venue, Restro venue, manual venue
 
 **Module**:
-A part of what a venue does that it can have or not: Ordering, Reservations, later Song requests (D155, proposed). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. Interface: "Модул / Module"; code: `module`.
+A part of what a venue does that it can have or not: Ordering, Reservations, later Song requests (D155). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. Switched on per venue in Venue › Settings › Модули (`venues.settings.modules`, written by `setModules`); off means not shown and refused, and deletes nothing. A venue from before the switch reads with Ordering and Reservations on; a new venue starts with none. Interface: "Модул / Module"; code: `module`.
 _Avoid_: feature base, add-on, feature (clashes with Guest feature)
 
 **Screen**:
@@ -38,6 +38,7 @@ Draft (never published, or unpublished), Live, Archived, or Deleted.
 **Archived**:
 A venue an owner has removed but can still restore, for 30 days. Guests and the admin no longer see it.
 _Avoid_: deleted (while it can still be restored), binned
+_Interface (D76, D83)_: an owner "deletes" a venue, and the Settings page that lists the archived ones is "Deleted venues" (БГ „Изтрити заведения“). Keep those words: they are the decisions' own, and the page says that a venue stays restorable for 30 days until it is purged. "Delete permanently" is the button that purges it at once. Do not rename the page or the button to "Archived".
 
 **Deleted**:
 A venue that can no longer be restored: its own data has been purged.

@@ -1,3 +1,4 @@
+import { readModules } from '@restro/core'
 import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
 import type { ReactNode } from 'react'
@@ -49,10 +50,11 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const [venues, landing] = await Promise.all([
     listVenues(organization.id).then((all) =>
       Promise.all(
-        all.map(async ({ id, name }) => ({
+        all.map(async ({ id, name, settings }) => ({
           id,
           name,
           reservations: await reservationsOffered({ ...scope, venueId: id }),
+          modules: readModules(settings),
         })),
       ),
     ),

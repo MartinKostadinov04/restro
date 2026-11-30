@@ -144,7 +144,7 @@ test.afterAll(async () => {
   await owner?.context.close()
 })
 
-test('the plan is one tap from the list, and its legend names all five states', async () => {
+test('the plan is one tap from the list, and its legend names all six states', async () => {
   const { page } = owner
   await page.goto(`/venues/${venueId}/reservations`)
   await expect(page.getByTestId('reservations-night')).toBeVisible()
@@ -158,9 +158,9 @@ test('the plan is one tap from the list, and its legend names all five states', 
 
   // The legend is on the screen, not behind anything, and every state is a word beside a symbol.
   const legend = page.getByTestId('rv-legend').getByRole('listitem')
-  // A table open for phones is not a state of its own: only a party sitting makes a spot busy (#419).
-  await expect(legend).toHaveText(['No reservation', 'Held', 'Sitting', 'Late', 'Blocked'])
-  for (const state of ['free', 'held', 'sitting', 'late', 'blocked']) {
+  // A table open for phones is not a state of its own (#419); only one with an order on it reads Busy (#446).
+  await expect(legend).toHaveText(['No reservation', 'Busy', 'Held', 'Sitting', 'Late', 'Blocked'])
+  for (const state of ['free', 'busy', 'held', 'sitting', 'late', 'blocked']) {
     await expect(page.getByTestId('rv-legend').locator(`[data-state="${state}"] svg`)).toHaveCount(
       1,
     )
