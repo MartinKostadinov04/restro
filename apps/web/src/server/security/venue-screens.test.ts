@@ -187,7 +187,7 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
   it('the organisation’s Settings, read from the rows (D157)', async () => {
     const settingsOpen = async (org: SeededOrg, who: Who) =>
       opensOrganizationSettings(
-        (await organizationViewerFor({ tenantId: org.tenantId, ...as(org, who) })).viewer,
+        await organizationViewerFor({ tenantId: org.tenantId, ...as(org, who) }),
       )
     const staff = await orgWith('staff')
     expect(await settingsOpen(staff, 'staff')).toBe(false)
@@ -196,5 +196,8 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
       expect(await settingsOpen(staff, who), who).toBe(true)
     const manager = await orgWith('manager')
     expect(await settingsOpen(manager, 'manager')).toBe(true)
+    // A member with no role at any venue: refused, so the venues' POS connections stay hidden.
+    const plain = await orgWith(null)
+    expect(await settingsOpen(plain, 'member')).toBe(false)
   }, 120_000)
 })

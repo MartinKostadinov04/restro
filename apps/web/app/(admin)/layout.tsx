@@ -9,8 +9,13 @@ import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { staffLandingVenue } from '@/server/tonight/landing'
-import { venueScreensOf } from '@/server/venue-screen-rules'
-import { reachesEveryVenue, venuePersonOf, venueViewerOf } from '@/server/venue-viewer'
+import { opensOrganizationSettings, venueScreensOf } from '@/server/venue-screen-rules'
+import {
+  organizationViewerOf,
+  reachesEveryVenue,
+  venuePersonOf,
+  venueViewerOf,
+} from '@/server/venue-viewer'
 import { listVenues } from '@/server/venues'
 
 // Staff install the panel like an app from here (D120, RR-86). Set on this layout, never on the
@@ -56,6 +61,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           return {
             id: venue.id,
             name: venue.name,
+            venueRole: viewer.venueRole,
+            staffOnly: viewer.staffOnly,
             reservations: viewer.reservations,
             modules: viewer.modules,
             screens: venueScreensOf(viewer),
@@ -66,6 +73,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     staffLandingVenue(person),
   ])
   const staffOnly = landing !== null
+  // The Organisation group's Settings, drawn only for whoever they open for (D157), read from the
+  // venues already read above.
+  const organizationSettings = opensOrganizationSettings(organizationViewerOf(everyVenue, venues))
 
   return (
     <AdminFrameProvider value={{ device: null, staffOnly }}>
@@ -79,6 +89,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           // Owners and admins add venues (the action checks the role again).
           canCreateVenue={canManageIntegration(organization.role)}
           staffOnly={staffOnly}
+          organizationSettings={organizationSettings}
           user={{ name: user.name, email: user.email }}
         />
         <SidebarInset className="min-w-0">{children}</SidebarInset>

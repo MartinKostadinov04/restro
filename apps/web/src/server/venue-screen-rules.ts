@@ -141,13 +141,14 @@ export interface OrganizationViewer {
 }
 
 /**
- * True when the person opens the organisation's Settings. A shared device never does; an owner,
- * an admin and Restro's team always do; a staff-only sign-in, one holding Staff's rights or fewer at
- * every venue where it holds a role, does not. Anyone else does, and changes there only what their
- * organisation role allows (each section's own check).
+ * True when the person opens the organisation's Settings (D157). A shared device never does; an
+ * owner, an admin and Restro's team always do; anyone else only with a role somewhere whose rights
+ * go beyond Staff's. A staff-only sign-in does not, and neither does a member with no role at any
+ * venue. Whoever opens them changes there only what their organisation role allows (each section's
+ * own check).
  */
 export function opensOrganizationSettings(viewer: OrganizationViewer): boolean {
   if (viewer.sharedDevice) return false
   if (viewer.everyVenue) return true
-  return !(viewer.staffOnlyAt.length > 0 && viewer.staffOnlyAt.every(Boolean))
+  return viewer.staffOnlyAt.some((staffOnly) => !staffOnly)
 }

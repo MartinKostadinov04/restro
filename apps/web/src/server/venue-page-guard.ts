@@ -65,16 +65,19 @@ export async function venuePageGuard(
 
 /**
  * The guard every page of the organisation's Settings calls first (D157: "every Settings refuses" a
- * staff-only sign-in). A shared device and a staff-only sign-in are sent to the venue they work at,
- * whose own address opens their first screen; one with no single such venue gets the 404. A layout
- * is never the guard, so each Settings page asks here itself.
+ * staff-only sign-in). Answers the session when the person opens them, and null on a shared device:
+ * the page then draws nothing and the Settings frame says what it takes instead (RR-85). A
+ * staff-only sign-in is sent to the venue it works at, whose own address opens its first screen;
+ * with no single such venue, and for a member with no role at any venue, the 404 of no venue. A
+ * layout is never the guard, so each Settings page asks here itself.
  */
-export async function organizationSettingsGuard(): Promise<Tenant> {
+export async function organizationSettingsGuard(): Promise<Tenant | null> {
   const tenant = await requireTenant()
   const person = venuePersonOf(tenant)
-  const { viewer, deviceVenueId } = await organizationViewerFor(person)
+  const viewer = await organizationViewerFor(person)
   if (opensOrganizationSettings(viewer)) return tenant
-  const home = deviceVenueId ?? (await staffLandingVenue(person))
+  if (viewer.sharedDevice) return null
+  const home = viewer.staffOnlyAt.length > 0 ? await staffLandingVenue(person) : null
   if (home === null) notFound()
   redirect(venuePath(home))
 }

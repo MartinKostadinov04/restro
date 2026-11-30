@@ -485,8 +485,8 @@ describe('opensOrganizationSettings: the organisation’s Settings (D157)', () =
     expect(opensOrganizationSettings({ ...person, staffOnlyAt: [false] })).toBe(true)
   })
 
-  it('keeps today’s answer for a member with no role at any venue', () => {
-    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [] })).toBe(true)
+  it('refuses a member with no role at any venue', () => {
+    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [] })).toBe(false)
   })
 })
 
@@ -514,7 +514,8 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
     ['admin', 'open'],
     ['Restro team', 'open'],
     ['manager', 'open'],
-    ['no role at the venue', 'open'],
+    // No role at any venue: the 404 of no venue, never the venues' POS connections.
+    ['no role at the venue', '404'],
   ] as const)('%s: %s', async (name, expected) => {
     atVenues(VISITORS[name])
     expect(await answer()).toBe(expected)
@@ -530,10 +531,16 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
     expect(await answer()).toBe('404')
   })
 
-  it('sends a shared device to its own venue, whoever’s account it is', async () => {
-    atVenues(VISITORS['shared device of another venue'])
-    expect(await answer()).toBe(`redirect ${venuePath(OTHER_VENUE)}`)
+  it('answers a shared device with nothing to draw: the frame says what it takes (RR-85)', async () => {
+    atVenues(VISITORS['shared device'])
+    expect(await organizationSettingsGuard()).toBeNull()
     expect(readVenueAccess).not.toHaveBeenCalled()
+  })
+
+  it('never sends a member with no role anywhere to a venue', async () => {
+    atVenues(VISITORS['no role at the venue'])
+    expect(await answer()).toBe('404')
+    expect(staffLandingVenue).not.toHaveBeenCalled()
   })
 
   it('reads a member’s role at every venue of the organisation, as the member', async () => {

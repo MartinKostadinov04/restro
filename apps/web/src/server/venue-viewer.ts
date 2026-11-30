@@ -115,32 +115,32 @@ export async function mayOpenVenueScreen(
   return opensVenueScreen(screen, await venueViewerFor(person, venue))
 }
 
-/**
- * Who `person` is across the organisation, for its Settings (D157), and the venue this session is a
- * shared device of, if it is one.
- */
-export async function organizationViewerFor(
-  person: VenuePerson,
-): Promise<{ viewer: OrganizationViewer; deviceVenueId: string | null }> {
+/** Who `person` is across the organisation, for its Settings (D157). */
+export async function organizationViewerFor(person: VenuePerson): Promise<OrganizationViewer> {
   const [device, everyVenue] = await Promise.all([
     sharedDeviceOf(person.tenantId, person.sessionId),
     reachesEveryVenue(person),
   ])
   if (device !== null || everyVenue) {
-    return {
-      viewer: { sharedDevice: device !== null, everyVenue, staffOnlyAt: [] },
-      deviceVenueId: device?.venueId ?? null,
-    }
+    return { sharedDevice: device !== null, everyVenue, staffOnlyAt: [] }
   }
   const roles = await Promise.all(
     (await listVenues(person.tenantId)).map((venue) => venueRoleOf(person, venue.id, false)),
   )
+  return organizationViewerOf(false, roles)
+}
+
+/**
+ * The organisation-wide viewer from what each venue's viewer already says: for the admin frame,
+ * which reads every venue for its sidebar anyway.
+ */
+export function organizationViewerOf(
+  everyVenue: boolean,
+  atVenues: readonly Pick<VenueViewer, 'venueRole' | 'staffOnly'>[],
+): OrganizationViewer {
   return {
-    viewer: {
-      sharedDevice: false,
-      everyVenue: false,
-      staffOnlyAt: roles.filter((role) => role.venueRole).map((role) => role.staffOnly),
-    },
-    deviceVenueId: null,
+    sharedDevice: false,
+    everyVenue,
+    staffOnlyAt: atVenues.filter((role) => role.venueRole).map((role) => role.staffOnly),
   }
 }
