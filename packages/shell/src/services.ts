@@ -9,7 +9,7 @@
 //
 // A face never succeeds on its own (D72). After a command it shows "pending", and only a result
 // of `accepted` or `rejected` from the host, or the host's state, changes what the guest sees:
-// it adds no bill round, confirms no waiter and reports no payment by itself. Every amount a
+// it adds no sent order on the bill, confirms no waiter and reports no payment by itself. Every amount a
 // face shows comes from the host as `ViewMoney`, except the bag estimate (bag.ts).
 //
 // The table's shared order (D117, D121; #75): every phone at a table edits one order. The face
@@ -271,6 +271,13 @@ const TipFields = {
 
 const oneTip = { message: 'set either tipMinor or tipPercent, not both', path: ['tipPercent'] }
 
+/**
+ * The party's prepaid credit as the phone was shown it (D180, `TableBillView.prepaidMinor`): the
+ * host adds it to a Pay and to Split the amount, never the face. A credit that changed since is
+ * `bill_changed`, as a changed line is. Absent is none.
+ */
+const SeenPrepaidSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional()
+
 /** `pay.start`: whole lines of the bill (a line's whole quantity) or the whole bill (D127). */
 export const PayStartSchema = z
   .strictObject({
@@ -280,6 +287,7 @@ export const PayStartSchema = z
     seen: SeenSchema,
     ...TipFields,
     receiptEmail: ReceiptEmailSchema.optional(),
+    prepaidMinor: SeenPrepaidSchema,
   })
   .refine((command) => command.tipMinor === null || command.tipPercent === null, oneTip)
 
@@ -294,6 +302,7 @@ export const ShareStartSchema = z.strictObject({
   actionId: ActionIdSchema,
   pick: PickSchema,
   seen: SeenSchema,
+  prepaidMinor: SeenPrepaidSchema,
 })
 
 /**
@@ -456,7 +465,7 @@ export interface CommandResult {
  * State (host → face)
  * ------------------------------------------------------------------------------------------- */
 
-/** One line of a bill round. */
+/** One line of a sent order on the bill. */
 export interface BillLineView {
   readonly id: string
   readonly name: ViewText
@@ -466,13 +475,13 @@ export interface BillLineView {
   readonly options: readonly ViewText[]
 }
 
-/** One round of the table bill: what the guests sent together, or what staff entered. */
-export interface BillRoundView {
+/** One sent order of the table bill: what the guests sent together, or what staff entered. */
+export interface BillSentOrderView {
   readonly id: string
   readonly origin: 'guest' | 'staff'
-  /** The time of the round as the host wants it shown ("19:42"). */
+  /** The time of the sent order as the host wants it shown ("19:42"). */
   readonly time: string
-  /** The `actionId` of the `order.send` this round answers, or null for a staff round. */
+  /** The `actionId` of the `order.send` this sent order answers, or null for a staff sent order. */
   readonly actionId: string | null
   readonly lines: readonly BillLineView[]
 }
@@ -480,7 +489,7 @@ export interface BillRoundView {
 /** The table bill as the host has it. The face draws it and never adds to it. */
 export interface BillView {
   readonly revision: number
-  readonly rounds: readonly BillRoundView[]
+  readonly sentOrders: readonly BillSentOrderView[]
   readonly total: ViewMoney
   readonly updatedAt: string
 }
@@ -551,6 +560,12 @@ export interface TableBillView {
   readonly parts: readonly TableBillPartView[]
   /** The lines paid in the app in this sitting, greyed under "Paid in the app" on every phone. */
   readonly paidLines: readonly PaidLineView[]
+  /**
+   * What the party prepaid and the venue still holds (D180), minor units: paying in the app leaves
+   * at least this much of the party's open lines for the waiter's bill, and a Pay or a split that
+   * would leave less is refused `prepayment_reserved`. Only the amount, never whose. Absent is none.
+   */
+  readonly prepaidMinor?: number
 }
 
 /** One member table of a linked group's bill, under its own heading. Nothing names a person. */
@@ -657,7 +672,7 @@ export interface PaymentLineView {
  */
 export interface PaymentView {
   readonly id: string
-  /** `pay_first`: a round paid at Send; `bill`: lines of the table's bill. */
+  /** `pay_first`: a sent order paid at Send; `bill`: lines of the table's bill. */
   readonly mode: 'bill' | 'pay_first'
   /** The short number the guest shows the waiter. */
   readonly number: string
@@ -821,7 +836,7 @@ export interface SentOrderView {
   /** When it was sent, in milliseconds since the epoch by the phone's clock: for counting only. */
   readonly sentAt: number
   /**
-   * When the round settled (the POS took it, or it ended), by the phone's clock like `sentAt`;
+   * When the sent order settled (the POS took it, or it ended), by the phone's clock like `sentAt`;
    * null while it is in flight. The bill reading is compared with this, not with `sentAt` (P15).
    */
   readonly settledAt?: number | null
@@ -830,7 +845,7 @@ export interface SentOrderView {
   /** Sent from this phone: only this phone shows "Sending…" (D122 §5). */
   readonly mine: boolean
   /**
-   * A pay-first round on the POS whose payment a manager ended "No receipt": ordered, the card not
+   * A pay-first sent order on the POS whose payment a manager ended "No receipt": ordered, the card not
    * charged. The phone says so instead of "Added to your bill" (#114, Martin 10-29).
    */
   readonly unpaid?: true

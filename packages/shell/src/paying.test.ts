@@ -246,7 +246,7 @@ describe('choosing what to pay (#45, D127)', () => {
     }
   })
 
-  it("keeps the ticks across a friend's new round and clears only a line that changed or went", () => {
+  it("keeps the ticks across a friend's new sent order and clears only a line that changed or went", () => {
     const picks = pickWhole(new Map(), b)
     const friendAdded = bill([
       { id: 1, amountMinor: 1250 },
@@ -503,7 +503,7 @@ describe("the payment's screens (#110, D127)", () => {
       end: 'isolate_refused',
       again: false,
     })
-    // Not on the till: the round's lines are back in the bag (D116), so it can go again.
+    // Not on the till: the sent order's lines are back in the bag (D116), so it can go again.
     expect(ended('not_on_till')).toEqual({ kind: 'ended', end: 'no_receipt', again: true })
     expect(ended('cancelled')).toEqual({ kind: 'ended', end: 'cancelled', again: false })
     // A reason the guide has no words for is worded calmly, never as a step of the till.
@@ -561,6 +561,20 @@ describe("the guest words of the bill and paying (the guide's table, 10-28)", ()
     const bg = stringsFor('bg_BG').services.refusals
     expect(bg.paying_paused).toBe('Плащането с карта е спряно в момента. Попитайте сервитьора.')
     expect(bg.unknown_payment).toBe('Не намираме това плащане. Попитайте сервитьора.')
+  })
+
+  it('words the prepaid party’s reserve: no name, an ask for the waiter (D180)', () => {
+    const en = stringsFor('en_US').services
+    const bg = stringsFor('bg_BG').services
+    expect(refusalText(en, 'prepayment_reserved', { command: 'pay.start' })).toBe(
+      'Your party has a prepayment. Ask your waiter for the bill.',
+    )
+    expect(refusalText(bg, 'prepayment_reserved', { command: 'pay.start' })).toBe(
+      'Компанията ви има предплащане. Помолете сервитьора за сметката.',
+    )
+    expect(refusalText(en, 'prepayment_reserved', { command: 'share.start' })).toBe(
+      en.refusals.prepayment_reserved,
+    )
   })
 
   it('says no receipt word in any paying word, in either language (Н-18 чл. 7а, D127 1.4)', () => {
@@ -709,7 +723,7 @@ describe('the words Martin approved on 10-29 (#114)', () => {
     }
   })
 
-  it('shows a pay-first round ended "No receipt" as ordered and unpaid, and nothing else that way', () => {
+  it('shows a pay-first sent order ended "No receipt" as ordered and unpaid, and nothing else that way', () => {
     const released = (reason: string, mode: 'bill' | 'pay_first') =>
       payScreen(payment({ state: 'released', reason, mode, form: null }))
     expect(released('no_receipt', 'pay_first')).toEqual({
@@ -717,7 +731,7 @@ describe('the words Martin approved on 10-29 (#114)', () => {
       end: 'pay_first_unpaid',
       again: false,
     })
-    // On the bill, "No receipt" is the payment that was not completed; a round the till never took
+    // On the bill, "No receipt" is the payment that was not completed; a sent order the till never took
     // (Not on the till) was not ordered, so "your order went through" would be untrue.
     expect(released('no_receipt', 'bill')).toMatchObject({ end: 'no_receipt' })
     expect(released('not_on_till', 'pay_first')).toMatchObject({ end: 'no_receipt' })

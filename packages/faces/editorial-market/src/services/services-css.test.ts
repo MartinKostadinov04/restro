@@ -149,7 +149,7 @@ describe('the stylesheet of the services (R13)', () => {
     expect(SERVICES_CSS).not.toMatch(/line-clamp/)
   })
 
-  it('holds the rules of the services and none of the browsing page, and the other way round', () => {
+  it('holds the rules of the services and none of the browsing page, and the other way around', () => {
     expect(EDITORIAL_CSS).not.toContain('.ro-')
     expect(
       services

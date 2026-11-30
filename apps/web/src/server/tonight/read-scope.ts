@@ -1,7 +1,7 @@
 // What Tonight's read-only server actions share (night-actions.ts, payment-actions.ts): the scope
 // of the signed-in account for one of its venues, and the try that turns a failed read into one
 // answer. One copy, so a fix to who reads (the person a shared device remembers, the tenant) reaches
-// every read (screen round 11-18, C6). Not a 'use server' file: nothing here is an action.
+// every read (screen review 11-18, C6). Not a 'use server' file: nothing here is an action.
 import { readModules } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 

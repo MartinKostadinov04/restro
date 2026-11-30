@@ -6,11 +6,11 @@ import { type ServiceState, stringsFor } from '@restro/shell'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { distinctRounds, keyed } from './bill'
+import { distinctSentOrders, keyed } from './bill'
 import {
   billLine,
   billOf,
-  billRound,
+  billSentOrder,
   drawFace,
   eur,
   fakeHost,
@@ -37,37 +37,47 @@ afterEach(() => {
 const view = orderingView()
 const A = '11111111-1111-4111-8111-111111111111'
 
-const staff = billRound('s1', 'staff', [
+const staff = billSentOrder('s1', 'staff', [
   billLine('w1', 'Still water', 1, 450, 'served'),
   billLine('w2', 'House wine', 2, 1400, 'preparing'),
 ])
-const guest = billRound('g1', 'guest', [billLine('g1-1', 'Hummus', 1, 700, 'received')], A, '20:15')
+const guest = billSentOrder(
+  'g1',
+  'guest',
+  [billLine('g1-1', 'Hummus', 1, 700, 'received')],
+  A,
+  '20:15',
+)
 
 const openBill = () => {
   fireEvent.click(screen.getByRole('button', { name: 'Your table’s bill' }))
   return screen.getByRole('dialog', { name: 'Your table’s bill' })
 }
 
-describe('distinctRounds', () => {
-  it('keeps every round of the host, in its order', () => {
+describe('distinctSentOrders', () => {
+  it('keeps every sent order of the host, in its order', () => {
     const bill = billOf([staff, guest], 2550)
-    expect(distinctRounds(bill).map((round) => round.id)).toEqual(['s1', 'g1'])
-    expect(distinctRounds(null)).toEqual([])
+    expect(distinctSentOrders(bill).map((sentOrder) => sentOrder.id)).toEqual(['s1', 'g1'])
+    expect(distinctSentOrders(null)).toEqual([])
   })
 
-  it('draws a guest round once when the state echoes it, matched by actionId', () => {
-    const echo = billRound('g1-echo', 'guest', [billLine('e1', 'Hummus', 1, 700, 'preparing')], A)
-    expect(distinctRounds(billOf([staff, guest, echo], 2550)).map((round) => round.id)).toEqual([
-      's1',
-      'g1',
-    ])
-  })
-
-  it('draws a round whose id repeats once, and never merges staff rounds (they have no actionId)', () => {
-    const second = billRound('s2', 'staff', [billLine('x', 'Bread', 1, 380)])
+  it('draws a guest sent order once when the state echoes it, matched by actionId', () => {
+    const echo = billSentOrder(
+      'g1-echo',
+      'guest',
+      [billLine('e1', 'Hummus', 1, 700, 'preparing')],
+      A,
+    )
     expect(
-      distinctRounds(billOf([staff, staff, second, { ...second, id: 's3' }], 0)).map(
-        (round) => round.id,
+      distinctSentOrders(billOf([staff, guest, echo], 2550)).map((sentOrder) => sentOrder.id),
+    ).toEqual(['s1', 'g1'])
+  })
+
+  it('draws a sent order whose id repeats once, and never merges staff sent orders (they have no actionId)', () => {
+    const second = billSentOrder('s2', 'staff', [billLine('x', 'Bread', 1, 380)])
+    expect(
+      distinctSentOrders(billOf([staff, staff, second, { ...second, id: 's3' }], 0)).map(
+        (sentOrder) => sentOrder.id,
       ),
     ).toEqual(['s1', 's2', 's3'])
   })
@@ -82,18 +92,18 @@ describe('distinctRounds', () => {
 })
 
 describe('the bill sheet', () => {
-  it("shows the host's rounds, with who made them, a status for each line, and the host's total", () => {
+  it("shows the host's sent orders, with who made them, a status for each line, and the host's total", () => {
     // The total is the host's own and is deliberately not the sum of the lines.
     drawFace(fakeHost({ bill: billOf([staff, guest], 9999) }))
     const sheet = openBill()
-    const rounds = [...sheet.querySelectorAll('.ro-round')]
-    expect(rounds).toHaveLength(2)
-    expect(rounds[0]?.textContent).toContain('Order 1 · 19:42')
-    expect(rounds[0]?.textContent).toContain('From the waiter')
-    expect(rounds[1]?.textContent).toContain('Order 2 · 20:15')
-    expect(rounds[1]?.textContent).toContain('From the app')
-    expect(rounds[0]?.getAttribute('data-source')).toBe('staff')
-    expect(rounds[1]?.getAttribute('data-source')).toBe('guest')
+    const sentOrders = [...sheet.querySelectorAll('.ro-sent-order')]
+    expect(sentOrders).toHaveLength(2)
+    expect(sentOrders[0]?.textContent).toContain('Order 1 · 19:42')
+    expect(sentOrders[0]?.textContent).toContain('From the waiter')
+    expect(sentOrders[1]?.textContent).toContain('Order 2 · 20:15')
+    expect(sentOrders[1]?.textContent).toContain('From the app')
+    expect(sentOrders[0]?.getAttribute('data-source')).toBe('staff')
+    expect(sentOrders[1]?.getAttribute('data-source')).toBe('guest')
     expect(within(sheet).getByText('Served')).toBeTruthy()
     expect(within(sheet).getByText('Preparing')).toBeTruthy()
     expect(within(sheet).getByText('Received')).toBeTruthy()
@@ -103,7 +113,7 @@ describe('the bill sheet', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
   })
 
-  it("shows the bill button with the host's total only once the bill has a round", () => {
+  it("shows the bill button with the host's total only once the bill has a sent order", () => {
     const host = fakeHost()
     const page = drawFace(host)
     expect(screen.getByRole('button', { name: 'Your table’s bill' }).textContent).toBe('Bill')
@@ -115,8 +125,8 @@ describe('the bill sheet', () => {
     expect(screen.getByRole('button', { name: 'Your table’s bill' }).textContent).toBe('Bill')
   })
 
-  it('draws a guest round once even when the state lists it twice', () => {
-    const echo = billRound(
+  it('draws a guest sent order once even when the state lists it twice', () => {
+    const echo = billSentOrder(
       'g1-echo',
       'guest',
       [billLine('e1', 'Hummus', 1, 700, 'preparing')],
@@ -125,11 +135,11 @@ describe('the bill sheet', () => {
     )
     drawFace(fakeHost({ bill: billOf([staff, guest, echo], 2550) }))
     const sheet = openBill()
-    expect(sheet.querySelectorAll('.ro-round[data-source="guest"]')).toHaveLength(1)
+    expect(sheet.querySelectorAll('.ro-sent-order[data-source="guest"]')).toHaveLength(1)
     expect(within(sheet).getAllByText('Hummus')).toHaveLength(1)
   })
 
-  it('never adds a round of its own: a bill that is empty stays empty after the host accepted an order', async () => {
+  it('never adds a sent order of its own: a bill that is empty stays empty after the host accepted an order', async () => {
     const host = fakeHost({ order: orderOf([orderLine(itemNamed(orderingView(), 'Hummus'))]) })
     drawFace(host)
     fireEvent.click(screen.getByRole('button', { name: /View bag/ }))
@@ -138,30 +148,30 @@ describe('the bill sheet', () => {
     )
     await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
     await act(async () => host.of('order.send')[0]?.answer())
-    // The face opens nothing and draws no round: the bill is the host's.
+    // The face opens nothing and draws no sent order: the bill is the host's.
     expect(screen.queryByRole('dialog', { name: 'Your table’s bill' })).toBeNull()
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Your table’s bill' }))
     const sheet = await screen.findByRole('dialog', { name: 'Your table’s bill' })
     expect(within(sheet).getByText('Nothing has been ordered yet.')).toBeTruthy()
-    expect(sheet.querySelector('.ro-round')).toBeNull()
+    expect(sheet.querySelector('.ro-sent-order')).toBeNull()
     expect(within(sheet).queryByRole('button', { name: /^Pay/ })).toBeNull()
   })
 
-  it("shows a round when the host's state gets it, and updates a line when the host changes its status", () => {
+  it("shows a sent order when the host's state gets it, and updates a line when the host changes its status", () => {
     const host = fakeHost({ bill: billOf([staff], 1850) })
     const page = drawFace(host)
     const sheet = openBill()
-    expect(sheet.querySelectorAll('.ro-round')).toHaveLength(1)
+    expect(sheet.querySelectorAll('.ro-sent-order')).toHaveLength(1)
     page.update({ bill: billOf([staff, guest], 2550) })
-    expect(sheet.querySelectorAll('.ro-round')).toHaveLength(2)
+    expect(sheet.querySelectorAll('.ro-sent-order')).toHaveLength(2)
     expect(within(sheet).getByText('Received')).toBeTruthy()
     page.update({
       bill: billOf(
         [
           staff,
-          billRound('g1', 'guest', [billLine('g1-1', 'Hummus', 1, 700, 'served')], A, '20:15'),
+          billSentOrder('g1', 'guest', [billLine('g1-1', 'Hummus', 1, 700, 'served')], A, '20:15'),
         ],
         2550,
       ),
@@ -171,7 +181,7 @@ describe('the bill sheet', () => {
   })
 
   it('strikes through a cancelled line and keeps it on the bill with its status', () => {
-    const cancelled = billRound('s1', 'staff', [billLine('c1', 'Soup', 1, 600, 'cancelled')])
+    const cancelled = billSentOrder('s1', 'staff', [billLine('c1', 'Soup', 1, 600, 'cancelled')])
     drawFace(fakeHost({ bill: billOf([cancelled], 0) }))
     const sheet = openBill()
     expect(within(sheet).getByText('Cancelled')).toBeTruthy()
@@ -229,17 +239,17 @@ describe('the bill sheet', () => {
   })
 
   it("keeps the host's lines in their language when the text is a fallback", () => {
-    const round = billRound('s1', 'staff', [
+    const sentOrder = billSentOrder('s1', 'staff', [
       { ...billLine('f1', 'Soupe', 1, 500), name: text('Soupe', 'fr_FR') },
     ])
-    drawFace(fakeHost({ bill: billOf([round], 500) }))
+    drawFace(fakeHost({ bill: billOf([sentOrder], 500) }))
     const sheet = openBill()
     expect(within(sheet).getByText('Soupe').getAttribute('lang')).toBe('fr-FR')
   })
 
   it('shows the option texts of a line', () => {
     const line = { ...billLine('o1', 'Bowl', 1, 1250), options: [text('Large'), text('Avocado')] }
-    drawFace(fakeHost({ bill: billOf([billRound('s1', 'staff', [line])], 1250) }))
+    drawFace(fakeHost({ bill: billOf([billSentOrder('s1', 'staff', [line])], 1250) }))
     expect(openBill().textContent).toContain('Large · Avocado')
     expect(eur(1250).text).toBe('€12.50')
   })

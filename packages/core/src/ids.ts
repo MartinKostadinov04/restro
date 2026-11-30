@@ -18,6 +18,8 @@ import { z } from 'zod'
  * Reservations (D134, D140; ticket #323): `fp` one floor plan of a venue, `sp` one spot on it (a
  * spot may link to a `tb` table and is never one), `rv` one reservation (a booking, a walk-in, a
  * waiting party or a block), `gu` one guest record of a venue.
+ * Song requests (D162 to D173; ticket #521): `sg` one song in Restro's own record of the music
+ * service's tracks, `sq` one song request of a night, `pl` one row of a venue's song prices.
  */
 export const ID_KINDS = [
   'nd',
@@ -56,6 +58,9 @@ export const ID_KINDS = [
   'sp',
   'rv',
   'gu',
+  'sg',
+  'sq',
+  'pl',
 ] as const
 
 /** One of the id kind prefixes. */
@@ -128,6 +133,12 @@ export type BillId = Id<'rd'>
 export type BillLineId = Id<'bn'>
 /** Id of an organisation's saved Style (D129, My styles). */
 export type SavedStyleId = Id<'ds'>
+/** Id of a song in Restro's own record of the music service's tracks (D173); platform-wide. */
+export type SongId = Id<'sg'>
+/** Id of a song request of one night at one venue (D162 to D170); it carries no table (D170). */
+export type SongRequestId = Id<'sq'>
+/** Id of one row of a venue's song prices (D162 point 4): the row that priced a request. */
+export type SongPriceId = Id<'pl'>
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 const RANDOM_BYTES = 16

@@ -33,7 +33,7 @@ export const LOCK_RANKS = [
   'payment',
   // Reservations (#323), at the very end on purpose: seating a party opens the table, so a
   // handler locks the sitting and its order first and the reservation after it (tickets #329 and
-  // #332 need exactly that order). A handler that would need the other way round — a reservation
+  // #332 need exactly that order). A handler that would need the other way around — a reservation
   // held before a sitting — is a stop-and-ask, not a reordering of this list.
   //
   // A reservation ranks before the night's record: a command is given a line's id and must read
@@ -43,6 +43,21 @@ export const LOCK_RANKS = [
   'reservation',
   'reservation_night',
   'guest',
+  // Song requests (#521), after everything else and after `payment` on purpose: the money ranks
+  // before the row it is for, exactly as a prepayment's does, so the worker's capture and release
+  // lock the payment first and the request after it (`lockPrepayment` is the same shape). The DJ's
+  // play-mark enters by the request's id and hands each payment to the worker instead of calling
+  // the provider itself.
+  //
+  // The night's record ranks **before** the requests on it, the opposite way around from
+  // reservations, and that is deliberate: every song command refills the awaiting-play set before
+  // it returns (`fillAwaitingSet`), which needs the night's counter and the requests it promotes
+  // together, so the night has to be the outer lock. It makes the night's row the one mutex of the
+  // feature: two song writes of one night never run at once. A command given only a request's id
+  // reads it unlocked first to learn its night (`nightOfRequest`), which is safe because a request
+  // never moves night.
+  'song_night',
+  'song_request',
 ] as const
 
 /** One kind of row. */

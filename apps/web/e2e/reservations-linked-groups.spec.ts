@@ -89,7 +89,7 @@ test('story 2: a party’s tables share one outline on the plan, and the table a
   await page.goto(`/venues/${venueId}/reservations?view=plan`)
   await expect(plan(page)).toBeVisible()
 
-  // Иванова: two tables that touch (one outline round both) and one apart (the same outline on its
+  // Иванова: two tables that touch (one outline around both) and one apart (the same outline on its
   // own). Петров: two tables, one outline.
   const outlines = plan(page).getByTestId('rv-group-outline')
   await expect(outlines).toHaveCount(3)

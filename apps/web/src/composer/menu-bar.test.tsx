@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The menu switcher names the open menu in the server's HTML (S35 of the 11-18 screen round,
+// The menu switcher names the open menu in the server's HTML (S35 of the 11-18 screen review,
 // #459): Radix fills an empty SelectValue from the option list only after the page has hydrated,
 // so the trigger was blank for as long as that took.
 import { NextIntlClientProvider } from 'next-intl'

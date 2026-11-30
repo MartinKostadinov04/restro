@@ -1,6 +1,6 @@
-// Send's guards (#78; D117, D118, D122 §4). `roundKey` alone, then on a real Postgres as the
+// Send's guards (#78; D117, D118, D122 §4). `sentOrderKey` alone, then on a real Postgres as the
 // restro_app role: the duplicate check asks first and a new action naming the sent order sends it
-// again; a Not sent order or another sitting is no duplicate; a round over the cap or past the pace
+// again; a Not sent order or another sitting is no duplicate; a sent order over the cap or past the pace
 // refuses, pauses the table for "ask your waiter" and writes one Log entry per table, guard and
 // minute; a pace trip raises one alert to Restro's admin team; a sold-out line stays on the order
 // while the others go; where the POS takes no notes or options, a line with them or an item that
@@ -20,32 +20,32 @@ import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import { guestResult } from './guest'
 import { refused } from './results'
-import { GUARD_TRIPPED_CAUSE, ORDER_PACE_ALERT, roundKey } from './send-guards'
+import { GUARD_TRIPPED_CAUSE, ORDER_PACE_ALERT, sentOrderKey } from './send-guards'
 import type { SendMenu } from './send-menu'
 
-describe('roundKey', () => {
+describe('sentOrderKey', () => {
   const gin = newId('nd')
   const lime = newId('nd')
   const ice = newId('nd')
 
   it('compares items and quantities, merging identical lines and ignoring order', () => {
     expect(
-      roundKey([
+      sentOrderKey([
         { itemId: gin, optionIds: [lime, ice], qty: 1 },
         { itemId: gin, optionIds: [], qty: 2 },
         { itemId: gin, optionIds: [ice, lime], qty: 1 },
       ]),
     ).toBe(
-      roundKey([
+      sentOrderKey([
         { itemId: gin, optionIds: [], qty: 2 },
         { itemId: gin, optionIds: [lime, ice], qty: 2 },
       ]),
     )
-    expect(roundKey([{ itemId: gin, optionIds: [], qty: 2 }])).not.toBe(
-      roundKey([{ itemId: gin, optionIds: [], qty: 3 }]),
+    expect(sentOrderKey([{ itemId: gin, optionIds: [], qty: 2 }])).not.toBe(
+      sentOrderKey([{ itemId: gin, optionIds: [], qty: 3 }]),
     )
-    expect(roundKey([{ itemId: gin, optionIds: [lime], qty: 1 }])).not.toBe(
-      roundKey([{ itemId: gin, optionIds: [], qty: 1 }]),
+    expect(sentOrderKey([{ itemId: gin, optionIds: [lime], qty: 1 }])).not.toBe(
+      sentOrderKey([{ itemId: gin, optionIds: [], qty: 1 }]),
     )
   })
 })
@@ -241,7 +241,7 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
 
   beforeEach(async () => {
     // Each test starts with the cap and pace off, on a table of its own history: the pace counts
-    // a table's sent orders over every sitting, so earlier tests' rounds are settled Not sent.
+    // a table's sent orders over every sitting, so earlier tests' sent orders are settled Not sent.
     tableId = world.tables[0] as string
     await settings({ capMinor: null, pacePer15Minutes: null })
     await world.owner.query(
@@ -282,7 +282,7 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
       [world.tenantId, world.venueId, tableId, age],
     )
 
-  it('asks before sending the same round again, and sends it on a new action naming the first', async () => {
+  it('asks before sending the same sent order again, and sends it on a new action naming the first', async () => {
     await add(beer, 2)
     const first = await send()
     expect(first.status).toBe('accepted')
@@ -309,7 +309,7 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
     expect(await orderLines()).toEqual([])
     expect(await sentOrdersOfTable()).toBe(2)
 
-    // A different round goes at once.
+    // A different sent order goes at once.
     await add(beer, 1)
     expect((await send()).status).toBe('accepted')
   })
@@ -335,13 +335,13 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
     expect((await send()).status).toBe('accepted')
   })
 
-  it('lets a round exactly at the cap through', async () => {
+  it('lets a sent order exactly at the cap through', async () => {
     await settings({ capMinor: 1350 })
     await add(beer, 3)
     expect((await send()).status).toBe('accepted')
   })
 
-  it('refuses a round over the cap, pausing the table for "ask your waiter" with one Log entry', async () => {
+  it('refuses a sent order over the cap, pausing the table for "ask your waiter" with one Log entry', async () => {
     await settings({ capMinor: 1000 })
     await add(beer, 3)
     const tripped = await send()
@@ -366,8 +366,8 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
 
   it('refuses past the pace, pauses the table and alerts the Restro team once', async () => {
     await settings({ pacePer15Minutes: 3 })
-    for (let round = 1; round <= 3; round++) {
-      await add(beer, round)
+    for (let pass = 1; pass <= 3; pass++) {
+      await add(beer, pass)
       expect((await send()).status).toBe('accepted')
     }
     await add(beer, 4)

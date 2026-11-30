@@ -130,6 +130,7 @@ import {
   undoOpenAll,
 } from './sittings'
 import { soldOutMark } from './sold-out-mark'
+import { SONG_COMMANDS } from './songs/commands'
 import {
   addStaff,
   archiveRole,
@@ -759,7 +760,7 @@ export const SERVICE_COMMANDS = {
   // #111: the route after the hold: the queue, the turn, the move, the last check, the close, the
   // capture, the undo, and a manager's answer to an unconfirmed close.
   ...PAY_ROUTE_COMMANDS,
-  // #113: a pay-first round entered on a payment table, and its check before the close.
+  // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).
   ...SHARE_COMMANDS,
@@ -851,6 +852,11 @@ export const SERVICE_COMMANDS = {
   // guest records and their erasure, the booking book, tonight's statuses and spots, the waiting
   // list, the blocks, and the night's record with the sweep that marks who was never seated.
   ...RESERVATION_COMMANDS,
+  // #521: the song-request side — a guest's ask, his support of somebody else's and his
+  // withdrawal, the DJ's play-marks and their sixty-second undo, his answers to a greeting and the
+  // size of his set, the door to new requests, the venue's settings and prices, and the worker's
+  // automatic stop, ninety-minute release, night sweep and the two it writes down about the money.
+  ...SONG_COMMANDS,
 } as const satisfies Record<string, CommandDefinition>
 
 /** One command type. */

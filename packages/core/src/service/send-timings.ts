@@ -7,28 +7,28 @@
 import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
 
 /**
- * Tries of the round when its POS bill turns out closed or locked (D115: read the table again, the
+ * Tries of the sent order when its POS bill turns out closed or locked (D115: read the table again, the
  * next open bill or a new one). Nothing is written by a try that is refused.
  */
 export const ADD_TRIES = 3
 
-/** Tries of the read before the round, and the pause between two. */
+/** Tries of the read before the sent order, and the pause between two. */
 export const BEFORE_READ_TRIES = 3
 export const BEFORE_READ_PAUSE_MS = 1_000
 
 /**
- * Reads of item availability before the round (#80): one, where the connector declares
+ * Reads of item availability before the sent order (#80): one, where the connector declares
  * `itemAvailability`. An incomplete one is not tried again: the POS's refusal still protects.
  */
 export const AVAILABILITY_READS = 1
 
-/** How often the table is read back while a round is `checking`. */
+/** How often the table is read back while a sent order is `checking`. */
 export const READ_BACK_EVERY_MS = 5_000
 
 /**
  * The longest a POS call waits for its turn at the instance's budget (one call at a time per
  * instance, shared with the floor reads and other tables' Sends). A call that gets no turn never
- * left: a read is incomplete, a round is Not sent. Starting value, tuned with the budgets.
+ * left: a read is incomplete, a sent order is Not sent. Starting value, tuned with the budgets.
  */
 export const BUDGET_WAIT_MS = 15_000
 
@@ -39,7 +39,7 @@ export interface SlotLeaseSeconds {
   /**
    * From `sent_order.start`: the wait for the POS's turn among the tables, the probe the breaker
    * may ask for first (#79, after a write timed out), then the availability read (#80) and the read
-   * before the round, with its tries and pauses.
+   * before the sent order, with its tries and pauses.
    */
   readonly start: number
   /** From `sending`: the write, and its further tries after a closed or locked bill. */

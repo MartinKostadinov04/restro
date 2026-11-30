@@ -269,7 +269,7 @@ export async function placeItemAction(input: unknown): Promise<ActionResult> {
   return perform({ venueId, menuId }, async (context) => {
     if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
     // Every key is written as a placement, so every key's item must be this venue's, not only
-    // the one being moved (screen round 11-18, S27).
+    // the one being moved (screen review 11-18, S27).
     const itemIds = [move.itemId, ...move.keys.map((entry) => entry.id)]
     if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
     return placeItemOps(move)
@@ -303,7 +303,7 @@ export async function createSectionAction(input: unknown): Promise<ActionResult>
     if (!(await inMenu(context, section.parentId))) return null
     // The id is the client's: a new section, never an existing node. apply() treats a repeated
     // createNode under the same parent as done, and the title after it would overwrite that
-    // section's (screen round 11-18, S28). Another organisation's id is hidden by RLS here and
+    // section's (screen review 11-18, S28). Another organisation's id is hidden by RLS here and
     // stopped by the nodes primary key in apply().
     if (await getNodeBasics(context.tenantId, section.id)) return null
     return createSectionOps({ ...section, menuId: context.menuId, title })

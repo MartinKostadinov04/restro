@@ -6,7 +6,7 @@
 // - A wrong PIN counts against the device and its organisation (`PinGuard`, in the web process's
 //   memory); the fifth in five minutes on the device, or any past the organisation's ceiling, makes
 //   the device wait and writes a `guard.tripped` entry, kept 18 months. A right PIN clears nothing,
-//   so a person's own PIN cannot reset someone's guesses (screen round 11-18, X1).
+//   so a person's own PIN cannot reset someone's guesses (screen review 11-18, X1).
 // - A right PIN starts that person's own short session on the device (D141 12.11, #324): the next
 //   write is taken from the device and asks for nothing, until the device has been idle a few
 //   minutes (`shared-device.ts`).

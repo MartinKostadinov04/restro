@@ -3,7 +3,7 @@
 // use for their own PIN). Each trip is a `guard.tripped` entry in the Log (`identifyStaffByPin`
 // writes it).
 //
-// A correct PIN forgets nothing (screen round 11-18, X1): on a shared tablet the person guessing
+// A correct PIN forgets nothing (screen review 11-18, X1): on a shared tablet the person guessing
 // may hold a PIN of their own, and if their own PIN wiped the count, four guesses and their own PIN,
 // repeated, would walk the 10,000 PINs without a trip and without a Log entry. The wrong PINs leave
 // the window by age alone, and the trips are forgotten an hour after the device's last wait ended
@@ -15,7 +15,7 @@
 // `PIN_GUARD_SCOPE_WINDOW_MS`, each further wrong PIN makes the device it was typed on wait the first
 // wait, without climbing that device's own ladder; the Log names the cause.
 //
-// The numbers (screen round 11-18, X1; the lead's call, 11-19): NIST SP 800-63B §5.2.2 asks a
+// The numbers (screen review 11-18, X1; the lead's call, 11-19): NIST SP 800-63B §5.2.2 asks a
 // verifier to rate-limit failed attempts per account (at most 100) and to prefer growing waits to
 // lock-outs; OWASP's Authentication Cheat Sheet ("Account lockout") warns that a shared lock-out is
 // itself a denial of service, so the wait is per device. Five per device in five minutes with waits

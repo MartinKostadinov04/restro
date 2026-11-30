@@ -329,7 +329,7 @@ export async function holdsOfNight(
   )
   // The blocks of the nights before this one that are still on (D137): still reserved, still
   // holding, begun by the time this night ended, and either with no end of any kind or with dates
-  // that run past this night's start (C2 of the 11-18 screen round: a dated block was drawn on its
+  // that run past this night's start (C2 of the 11-18 screen review: a dated block was drawn on its
   // first night only). A block somebody has lifted since is not among them: the Log says it was
   // there, and a past night's plan does not re-draw it.
   const openBlocks = and(
@@ -376,7 +376,7 @@ export async function holdsOfNight(
 
 /**
  * Which of these tables are open for phones, and which already have something on them: the lines
- * of the open round, and whether a round was already sent in that sitting. `hadBillLines` carries
+ * of the open sent order, and whether a sent order was already sent in that sitting. `hadBillLines` carries
  * a reading the POS gave that sitting, so a bill opened at the POS counts too (#329).
  */
 export async function openTables(

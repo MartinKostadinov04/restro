@@ -376,7 +376,7 @@ describe('the waiting list, under its own filter (#330)', () => {
     expect(rows[0]?.textContent).toContain('Waiting for 20 min')
     expect(rows[1]?.textContent).toContain('Petrov')
     expect(rows[1]?.textContent).toContain('Waiting for 50 min')
-    // One line says the order, because every other filter reads the other way round.
+    // One line says the order, because every other filter reads the other way around.
     expect(screen.getByTestId('rv-waiting-note')).toBeTruthy()
     // The number is a link to ring, and only a party that left one has it.
     const calls = screen.getAllByTestId('rv-row-call')

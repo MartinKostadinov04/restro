@@ -363,50 +363,91 @@ _Avoid_: location token, geo session, verified device
 ## Song requests and payments
 
 **Song request**:
-A song a guest asks the DJ to play, paid or free. Lives in a venue's request queue for one service day.
-_Avoid_: bid (the amount on a request), track, song (alone)
+A song a guest asks the DJ to play, paid or free. It lives in a venue's request queue for one service day and belongs to the guests who support it, not to a table: a request has no table and no bill.
+_Avoid_: bid, track, song (alone), dedication
+
+**Supporter**:
+A guest whose money, or whose free ask, is on a song request. A request has one or more supporters, counted as distinct guests, and each one has a payment of his own.
+_Avoid_: backer, bidder, contributor
+
+**Support**:
+Adding yourself to a request somebody else already asked for. Each supporter pays the request's own price again; nobody tops an amount up, and no amount ever buys a place.
+_Avoid_: boost, bid up, top up, upvote
 
 **Paid request**:
-A song request with money held on it. Ordered in the queue by its total amount.
+A song request with money held on it, one hold per supporter.
 
 **Free request**:
-A song request with no money. Queued behind every paid request, in the order it arrived.
+A song request with no money, where the venue allows asking without paying. Queued behind every paid request.
 
-**Boost**:
-Adding money to a song request that is already in the queue, under your own name.
-_Avoid_: bid up, top up
+**Greeting**:
+A message a guest sends with a request, read out or shown in the room. It waits for the DJ's eyes before any of it reaches the room.
+_Avoid_: shout-out, dedication, message
 
-**Backer**:
-A guest whose money is on a song request. A request has one or more backers.
-_Avoid_: contributor, bidder
+**Tied greeting**:
+A greeting attached to a song request. Refusing it keeps the song: only the greeting's money goes back.
+
+**Free-standing greeting**:
+A greeting with no song under it, asked and priced on its own. Refusing it ends the request, because there is nothing else in it.
 
 **Request queue**:
-A venue's song requests for the current service day, in play order.
+A venue's song requests for the current service day, in the order they will reach the DJ: paid before free, more supporters before fewer, and the earlier ask before the later one.
 _Avoid_: playlist, bids, list
 
-**Lock window**:
-The playing request and the next N requests, which no request or boost can displace. N is a venue setting.
-_Avoid_: freeze, buffer
+**Awaiting-play set**:
+The handful of requests that are with the DJ now, in the order they entered it. He plays them in whatever order he likes. Its size is a venue setting the DJ can change from his own screen; a request leaves the set only when he marks it.
+_Avoid_: lock window, buffer, freeze, up next
+
+**Requests open**:
+The venue is taking new requests tonight. The DJ opens and closes requests himself during the night; the only setting is the automatic stop.
+_Avoid_: intake on, accepting, queue open
+
+**Requests closed**:
+The venue is taking no new requests tonight. What is already in the queue is unaffected: those requests keep the time they were promised.
+_Avoid_: intake off, paused, queue closed
 
 **Played**:
-A song request the DJ accepted and played; its holds are captured.
+A song request the DJ marked as played. Its holds are captured, after a short window in which he can undo the mark.
 
-**Skipped**:
-A song request the DJ passed over; its holds are released or refunded.
+**Not played**:
+A song request the DJ marked as not played, with a reason. Its holds are released at once, and no money is ever taken.
+_Avoid_: skipped, rejected, declined, denied
+
+**Withdrawn**:
+A song request whose supporters all took their support back while it was still waiting. Their holds are released.
+
+**Refused**:
+A greeting the DJ would not have read out. A tied greeting refused leaves the song standing; a free-standing greeting refused ends the request.
+
+**Released**:
+A song request whose holds went back without the DJ marking it: the venue's promised time ran out, or the request was withdrawn. Nothing was taken.
+_Avoid_: expired, timed out, cancelled, refunded
+
+**Swept**:
+A song request still waiting when the night ended. Its holds are released.
+_Avoid_: cleared, purged, expired
 
 **Hold**:
-Money reserved on a guest's card for a request, not yet taken.
+Money reserved on one supporter's card for a request, not yet taken.
 _Avoid_: authorisation, pre-auth, freeze
 
-**Capture**:
-Taking held money. Happens when the DJ accepts a request.
+**Held**:
+A hold that stands: the money is reserved and untaken.
+
+**Captured**:
+Held money taken. It happens only when the DJ has marked a request played and the window to undo that has passed; nothing else takes a song request's money.
+_Avoid_: charged, collected, settled
 
 **Release**:
-Letting a hold lapse without taking the money.
-_Avoid_: cancel, void
+Letting a hold go without taking the money. A release is not a refund: nothing was taken, so there is nothing to give back.
+_Avoid_: cancel, void, refund, reverse
 
 **Refund**:
-Returning money that was captured.
+Returning money that was captured. A song request's hold is never refunded; it is released.
+
+**Song cooldown**:
+How long a venue leaves between playing one song and taking a request for it again. Set per venue, counted per song.
+_Avoid_: repeat block, cooloff, blacklist
 
 **Payment provider**:
 A company that moves card money for a venue: myPOS, Stripe. Plugged in through a connector, like a POS system.
@@ -421,4 +462,5 @@ One phone's anonymous visit to a venue's guest page, with or without a table cod
 _Avoid_: user, account, login
 
 **DJ**:
-The organisation role that runs a venue's request queue.
+Whoever runs a venue's request queue. Not a role Restro ships: a venue makes a role holding the song-queue permission and nothing else, so a DJ account cannot read a bill.
+_Avoid_: deejay, host, operator

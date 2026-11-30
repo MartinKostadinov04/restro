@@ -95,7 +95,7 @@ export interface WorkerConfig {
    */
   readonly posSync: boolean
   /**
-   * True: the Send jobs run (`order-send` and its sweep, #77), which add rounds to a POS as a
+   * True: the Send jobs run (`order-send` and its sweep, #77), which add sent orders to a POS as a
    * waiter would (rule 7). WORKER_SEND, on or off; unset follows WORKER_POS_SYNC. The end-to-end
    * tests turn it on with the sync off, against the simulated POS only.
    */
@@ -721,7 +721,7 @@ function describeIssue(issue: z.core.$ZodIssue): string {
  * | `REVEAL_SERVICE_TOKEN` | bearer token of the reveal endpoint (32+ characters); without it the endpoint is off | unset |
  * | `BILL_ID_KEY` | key of a reading's `rd_` and `bn_` ids (32+ characters, #74); without it no table reading runs | unset |
  * | `WORKER_POS_SYNC` | `off` registers no POS sync job even with the seal keys (end-to-end tests) | on |
- * | `WORKER_SEND` | `on` or `off`: the Send jobs (#77), which add rounds to a POS | as `WORKER_POS_SYNC` |
+ * | `WORKER_SEND` | `on` or `off`: the Send jobs (#77), which add sent orders to a POS | as `WORKER_POS_SYNC` |
  * | `TELEGRAM_BOT_TOKEN` | the alerts bot's token (#83); without it nothing goes to Telegram | unset |
  * | `TELEGRAM_TEAM_CHAT_ID` | the Restro team's Telegram chat; without it the team is not messaged | unset |
  * | `HEALTHCHECKS_PING_URL` | the https address pinged every minute (the outside watchdog) | unset |

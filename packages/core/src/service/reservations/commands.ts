@@ -7,7 +7,7 @@
 // The permissions are D141's eight, no more:
 // - `reservations.tonight` — the hostess's taps: arrivals, the waiting list, the plan's spots,
 //   **taking** a booking (create, copy), **working** any booking whoever took it (edit, cancel:
-//   D135 13.18, S20 of the 11-18 screen round), **answering** an online request (confirm,
+//   D135 13.18, S20 of the 11-18 screen review), **answering** an online request (confirm,
 //   decline: #578) and taking out one she made herself (#328);
 // - `reservations.manage` — the manager's acts on the booking book (D135: "stays the manager's"):
 //   take out another's, restore, and put back what the night's end closed; being the wider key,
@@ -67,7 +67,13 @@ import { changeTables } from './change-tables'
 import { addClosedDate, ClosedDateSchema, removeClosedDate } from './closed-dates'
 import { cancelReservationByGuest } from './guest-link'
 import { eraseGuest, saveGuest, setGuestPrivateNote } from './guests'
-import { MoneyAnswerSchema, RecordMoneySchema, recordMoney } from './money'
+import {
+  DeductedAtPosSchema,
+  deductedAtPos,
+  MoneyAnswerSchema,
+  RecordMoneySchema,
+  recordMoney,
+} from './money'
 import { sweepPassedNight } from './night'
 import { requestReservation, setOnlineBooking } from './online'
 import { setOnlineGuests } from './online-choice'
@@ -635,6 +641,16 @@ export const RESERVATION_COMMANDS = {
     permission: 'reservations.pay_rule',
     idempotency: 'by_nature',
     handle: recordMoney,
+  }),
+  // "Deducted in the POS" on Tonight (D180): whoever works tonight's floor says the party's
+  // prepayment came off its bill. Only a Log entry; on a shared device, four digits name the hand
+  // (it touches money, D141's line, so no tap fall maps it).
+  'reservation.deducted_at_pos': defineCommand({
+    schema: DeductedAtPosSchema,
+    origins: ['staff'],
+    permission: 'reservations.tonight',
+    idempotency: 'by_nature',
+    handle: deductedAtPos,
   }),
   // The worker's steps: the provider's hold, its reading, the capture and the release.
   'prepayment.hold_created': defineCommand({

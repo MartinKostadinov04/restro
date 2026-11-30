@@ -47,7 +47,7 @@ export async function readVenueCapabilities(
 /**
  * Whether a POS instance serves any table of the venue, so a sent order has somewhere to go
  * (D122). The guest-feature notes in the composer read it. A POS instance is the whole fact: no
- * capability is about ordering itself, and one that declared nothing still takes a round.
+ * capability is about ordering itself, and one that declared nothing still takes a sent order.
  */
 export async function readVenueServesOrders(
   pool: DbPool,

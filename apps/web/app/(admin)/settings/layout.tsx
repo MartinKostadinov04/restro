@@ -9,7 +9,7 @@ import { onSharedDevice } from '@/server/staff/shared-device'
 import { OwnSignInNotice } from '@/settings/section-notices'
 
 // No title of its own: a plain title here would drop the root's "%s · Restro" template for the
-// sections below it, whose browser tabs would then read only "General" (screen round 2026-11-18,
+// sections below it, whose browser tabs would then read only "General" (screen review 2026-11-18,
 // S21). `/settings` itself only redirects.
 
 // The frame of the organisation's Settings (D73, D74): a title, the sections to move between, and

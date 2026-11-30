@@ -85,7 +85,7 @@ export async function openSittingBills(
     .where(and(eq(sittings.venueId, venueId), isNull(sittings.endedAt)))
   if (open.length === 0) return { open: 0, bills: 0, paying: 0 }
   const ids = open.map((row) => row.id)
-  // A bill is open where the POS showed lines for the sitting or a round was sent onto it; a round
+  // A bill is open where the POS showed lines for the sitting or a sent order was sent onto it; a sent order
   // that never reached the POS (`not_sent`) put nothing on a bill.
   const sent = new Set(
     (

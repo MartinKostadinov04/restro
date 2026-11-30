@@ -10,7 +10,7 @@
 // (#108), and registers no sync job (one warning in the log). `seal-table-codes` (#70) needs only
 // the public key; WORKER_POS_SYNC=off keeps the sync jobs out while the keys are set. The table
 // readings (#74) run beside the floor reading when BILL_ID_KEY is set (one warning in the log
-// when it is not). The Send jobs (#77) add guests' rounds to a POS as a waiter would; WORKER_SEND
+// when it is not). The Send jobs (#77) add guests' sent orders to a POS as a waiter would; WORKER_SEND
 // switches them (unset, they follow WORKER_POS_SYNC), and they need no sealing key. The closing-hour
 // tick (#82) needs nothing but the database. The connection probe (#79) runs wherever a POS is
 // read or written to: a breaker that pauses must probe to lift; the pre-opening check (#82) runs
@@ -146,10 +146,26 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   // The purge (D83) runs only where the purge role's connection is set; without it nothing is
   // ever erased, and the log says so once.
   const purgeDatabaseUrl = config.purgeDatabaseUrl ?? null
+  // The team's chat, which a failed purge and a failed backup both tell: neither belongs to a
+  // venue, so neither can raise an alert row (D83, ticket #320).
+  const teamChat = config.alerts?.teamChatId ?? null
+  const teamTelegram = config.alerts === undefined ? null : telegramClientOf(config.alerts)
+  const tellTheTeam =
+    teamTelegram === null || teamChat === null
+      ? null
+      : async (text: string) => {
+          await teamTelegram.sendMessage(teamChat, text)
+        }
   const purgeJobs =
-    purgeDatabaseUrl === null ? [] : createPurgeJobs({ purgeDatabaseUrl, publishStore })
+    purgeDatabaseUrl === null
+      ? []
+      : createPurgeJobs({ purgeDatabaseUrl, publishStore, notify: tellTheTeam })
   if (purgeDatabaseUrl === null) {
     log.warn('DATABASE_URL_PURGE is not set: the purge jobs are not registered (nothing is erased)')
+  } else if (tellTheTeam === null) {
+    log.warn(
+      'TELEGRAM_BOT_TOKEN and TELEGRAM_TEAM_CHAT_ID are not both set: a failed purge run is only in the log and in job_runs',
+    )
   }
 
   // The backup (ticket #320, D103) runs only where the backup role's connection is set. A failed
@@ -159,9 +175,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     log.warn('DATABASE_URL_BACKUP is not set: the db-backup job is not registered (no dumps)')
   } else {
     const backup = config.backup
-    const teamChat = config.alerts?.teamChatId ?? null
-    const teamTelegram = config.alerts === undefined ? null : telegramClientOf(config.alerts)
-    if (teamTelegram === null || teamChat === null) {
+    if (tellTheTeam === null) {
       log.warn(
         'TELEGRAM_BOT_TOKEN and TELEGRAM_TEAM_CHAT_ID are not both set: a failed database backup is only in the log and the db-backup.dead queue',
       )
@@ -171,12 +185,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
         databaseUrl: backup.databaseUrl,
         store: await createBackupStore(backup.store),
         dump: pgDump(backup.pgDumpPath ?? undefined),
-        notify:
-          teamTelegram === null || teamChat === null
-            ? null
-            : async (text) => {
-                await teamTelegram.sendMessage(teamChat, text)
-              },
+        notify: tellTheTeam,
       }),
     )
   }

@@ -313,7 +313,13 @@ function tableBillOf(bill: GuestTableState['bill'], at: number, now: number): Ta
     owedMinor: bill.owedMinor,
     parts: partsOf(bill.parts),
     paidLines: bill.paidLines,
+    ...(bill.prepaidMinor === undefined ? {} : { prepaidMinor: bill.prepaidMinor }),
   }
+}
+
+/** The party's prepaid credit a Pay or a split carries (D180). */
+interface PrepaidSeen {
+  readonly prepaidMinor: number
 }
 
 /** The table's linked group's bill as the face draws it (#319), or null in none. */
@@ -1003,7 +1009,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   }
 
   /**
-   * A round of this table is on its way to the POS, a share of its bill is on (its parts move under
+   * A sent order of this table is on its way to the POS, a share of its bill is on (its parts move under
    * an unchanged version), or this phone's edit or payment is out.
    */
   function busy(): boolean {
@@ -1134,6 +1140,15 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     schedule(jitter(wait))
   }
 
+  /**
+   * A Pay or a split carries the party's prepaid credit as this phone was shown it (D180): the
+   * server's knock refuses `bill_changed` where it moved since. The face never sets it.
+   */
+  function withPrepaid(command: GuestCommand): GuestCommand | (GuestCommand & PrepaidSeen) {
+    if (command.kind !== 'pay.start' && command.kind !== 'share.start') return command
+    return { ...command, prepaidMinor: server?.bill?.prepaidMinor ?? 0 }
+  }
+
   async function post(command: GuestCommand, ageMs: number, check: GuestCheck): Promise<Response> {
     return request(`${base}/api/guest/actions`, {
       method: 'POST',
@@ -1149,7 +1164,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        command,
+        command: withPrepaid(command),
         ageMs,
         view: view(),
         ...(Object.keys(check).length === 0 ? {} : { check }),
@@ -1227,7 +1242,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       retired = true
       return settle(answer('rejected', 'code_retired'))
     }
-    // A refusal below 500 is an answer (D121: offline means no answer; screen round 11-18, C3): the
+    // A refusal below 500 is an answer (D121: offline means no answer; screen review 11-18, C3): the
     // phone is not offline, and Send and Pay stay open.
     if (response.status === 429) {
       answered()

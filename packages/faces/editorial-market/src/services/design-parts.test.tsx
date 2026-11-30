@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   billLine,
   billOf,
-  billRound,
+  billSentOrder,
   drawFace,
   type FakeHost,
   fakeHost,
@@ -66,7 +66,7 @@ describe('the design parts of a sheet', () => {
       () =>
         fakeHost({
           ...paying(),
-          bill: billOf([billRound('g1', 'guest', [billLine('g1-1', 'Hummus', 1, 700)])], 700),
+          bill: billOf([billSentOrder('g1', 'guest', [billLine('g1-1', 'Hummus', 1, 700)])], 700),
         }),
       'Your table’s bill',
       ['bill', 'bill.lines', 'bill.total', 'button'],

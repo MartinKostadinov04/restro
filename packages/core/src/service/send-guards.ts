@@ -55,17 +55,17 @@ const TRIP_REASON: Readonly<Record<SendGuard, string>> = {
 const MINUTE = 60_000
 
 /** One line as the duplicate check compares it: its item, options and quantity, never its note. */
-interface RoundLine {
+interface PayFirstLine {
   readonly itemId: string
   readonly optionIds: readonly string[]
   readonly qty: number
 }
 
 /**
- * The items and quantities of a round, as one comparable text: identical lines merged, notes left
+ * The items and quantities of a sent order, as one comparable text: identical lines merged, notes left
  * out, the order of lines and options ignored.
  */
-export function roundKey(lines: readonly RoundLine[]): string {
+export function sentOrderKey(lines: readonly PayFirstLine[]): string {
   const quantities = new Map<string, number>()
   for (const line of lines) {
     const key = `${line.itemId}+${[...line.optionIds].sort().join(',')}`
@@ -90,7 +90,7 @@ export interface Duplicate {
 export async function findDuplicate(
   stx: ServiceTx,
   target: { readonly tableId: string; readonly sittingId: string },
-  lines: readonly RoundLine[],
+  lines: readonly PayFirstLine[],
   now: Date,
 ): Promise<Duplicate | null> {
   const since = new Date(now.getTime() - DUPLICATE_WINDOW_MINUTES * MINUTE)
@@ -107,8 +107,8 @@ export async function findDuplicate(
       ),
     )
     .orderBy(desc(sentOrders.createdAt))
-  const key = roundKey(lines)
-  const same = recent.find((row) => roundKey(sentOrderLinesOf(row.lines)) === key)
+  const key = sentOrderKey(lines)
+  const same = recent.find((row) => sentOrderKey(sentOrderLinesOf(row.lines)) === key)
   if (same === undefined) return null
   return {
     sentOrderId: same.id,

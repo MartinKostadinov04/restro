@@ -11,7 +11,7 @@
 //   would be about 50 calls a minute). The queue holds one read per table (`exclusive`, keyed by
 //   the table); a table is read at most once every `TABLE_READ_MIN_GAP_MS`, so "a few times a
 //   minute at most"; and a read starts only while the login's per-second budget has room for it
-//   beside a round or a payment (`InstanceBudgets`, the one budget every POS call goes through). A
+//   beside a sent order or a payment (`InstanceBudgets`, the one budget every POS call goes through). A
 //   read the budget can't take now is skipped: the next tick or the next guest reads it.
 // - A reading that is not complete, or a read that throws, is recorded as not complete: it
 //   concludes nothing (rule 6), and the phones are told the bill shown is the last good one. A

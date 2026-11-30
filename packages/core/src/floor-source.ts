@@ -1,5 +1,5 @@
 // Which part of a POS instance's floor a venue serves (spec #64 Implementation Decisions 10 and the
-// connector-fitness verification, round-2 row 11): two venues may share one POS installation (a
+// connector-fitness verification, review-2 row 11): two venues may share one POS installation (a
 // club and its restaurant on one login), and each picks its halls or its bars out of it. The pick
 // is `venues.settings.floor_source`, Zod-checked, written only by `setFloorSource` (core/apply).
 // A venue that never saved one serves the whole floor.
