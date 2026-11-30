@@ -377,12 +377,15 @@ export const SENTENCES = {
           'lg_rv_pr_venue',
       ),
     }),
-  // A booking's prepayment (#582): asked, held, taken or let go.
+  // A booking's prepayment (#582): asked, held, taken or let go. An owner's "Close as unresolved"
+  // (#661) names who closed it.
   'reservation.prepayment': (l, c) =>
-    c.say(
-      (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
-        'lg_rv_prepay_other',
-    ),
+    l.reservationStatus === 'unresolved'
+      ? c.say('lg_rv_prepay_unresolved', { who: c.who(l.by) })
+      : c.say(
+          (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
+            'lg_rv_prepay_other',
+        ),
   // A prepayment's receipt (#585): the POS issued it, the till owes it, or staff typed its number.
   'prepayment.receipt': (l, c) =>
     c.say(

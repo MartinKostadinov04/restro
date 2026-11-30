@@ -1571,6 +1571,17 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'closeUnresolvedPrepaymentAction',
+    how: "the victim's prepayment closed as unresolved",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.closeUnresolvedPrepaymentAction({
+        venueId: x.id,
+        reservationId: x.reservation,
+      })
+    },
+  },
+  {
     action: 'deductedAtPosAction',
     how: "a deduction in the POS logged on the victim's party",
     call: (v) => {
@@ -2857,6 +2868,17 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         amountMinor: 100,
+      }),
+  },
+  {
+    action: 'closeUnresolvedPrepaymentAction',
+    // The attacker is his own venue's owner on a fresh sign-in, so the refusal is the victim's
+    // booking not being found in the attacker's venue, never a missing permission.
+    refusal: 'reservation_missing',
+    call: (v, a) =>
+      nightBook.closeUnresolvedPrepaymentAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
       }),
   },
   {

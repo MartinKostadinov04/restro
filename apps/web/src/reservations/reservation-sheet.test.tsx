@@ -92,6 +92,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
     record: true,
     amountMinor: null,
     currency: 'EUR',
+    closeUnresolved: false,
   },
 })
 
@@ -411,6 +412,7 @@ describe('the sheet, on a booking with money (#584)', () => {
         amountMinor: 2000,
         heldMinor: 2000,
         currency: 'EUR',
+        closableAt: null,
       },
       prepaymentOffers: { ...base.prepaymentOffers, record },
     })
