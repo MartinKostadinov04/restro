@@ -566,8 +566,8 @@
       "back": "Back to the venues"
     },
     "error": {
-      "title": "Something went wrong",
-      "description": "This page did not load. Try again; if it keeps happening, tell the person who looks after Restro for you.",
+      "title": "This page did not load",
+      "description": "Try again; if it keeps happening, tell the person who looks after Restro for you.",
       "retry": "Try again",
       "back": "Back to the venues"
     }
