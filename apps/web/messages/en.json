@@ -416,7 +416,8 @@
   },
   "noOrganization": {
     "title": "No organisation yet",
-    "description": "{email} is not a member of any organisation. Ask the Restro team to invite you."
+    "description": "{email} is not a member of any organisation. Ask the Restro team to invite you.",
+    "descriptionWithContact": "{email} is not a member of any organisation. Ask the Restro team for an invite: <contact>{address}</contact>."
   },
   "language": {
     "label": "Language",
