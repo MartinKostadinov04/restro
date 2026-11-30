@@ -209,7 +209,7 @@ When both services are up:
 
 ## 8. The domain, for check 5 only
 
-> **On Coolify** staging has its own address (an `sslip.io` one for now, `restro.synexcloud.com` later, D172), so the
+> **On Coolify** staging has its own address (the `sslip.io` one Coolify generates, D172, D183), so the
 > purchase below is no longer needed for check 5; the phone part still is.
 
 Check 5 — Apple Pay and Google Pay — needs a domain registered with Stripe, so a
