@@ -48,6 +48,7 @@ import { addMinor, percentOfMinor, subtractMinor, sumSignedMinor } from '../mone
 import { readPayFirstSettings } from '../pay-first-settings'
 import { readPayingSettings } from '../paying-settings'
 import { DecimalQuantitySchema } from '../quantity'
+import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { orderFromRow, releaseHeldLines } from '../table-order'
 import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
@@ -71,9 +72,8 @@ import {
   reserveBillsOf,
   reserveHolds,
 } from './reservations/prepaid-credit'
-import { accepted, refused, type ServiceResult } from './results'
-import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
+import { accepted, refused, type ServiceResult } from './results'
 import { readTableCapabilities } from './table-capabilities'
 
 /** Why a guest's pay command was refused (design §3; the template words each, #45). */
@@ -919,7 +919,8 @@ async function prepaidReserve(
   linesMinor: number,
   capabilities: RecordedServiceCapabilities,
 ): Promise<
-  { readonly refusal: 'bill_changed' | 'prepayment_reserved' } | { readonly advance: Advance | null }
+  | { readonly refusal: 'bill_changed' | 'prepayment_reserved' }
+  | { readonly advance: Advance | null }
 > {
   const changed = { refusal: 'bill_changed' } as const
   const none = { advance: null } as const

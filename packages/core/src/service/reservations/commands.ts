@@ -108,10 +108,7 @@ import {
   setOnlinePrepayment,
   setPrepaymentAmount,
 } from './prepayment'
-import {
-  PrepaymentOffBillSchema,
-  setPrepaymentOffBill,
-} from './prepayment-deduction'
+import { PrepaymentOffBillSchema, setPrepaymentOffBill } from './prepayment-deduction'
 import {
   GuestPaySchema,
   PaidInCashSchema,

@@ -174,7 +174,9 @@ export function switchesOf(
     throw new Error('electronicReceiptFile needs electronicReceipt: the file is the receipt')
   }
   if (switches.prepaymentDiscountOnClose && !switches.prepaymentSale) {
-    throw new Error('prepaymentDiscountOnClose needs prepaymentSale: the advance is one the POS sold')
+    throw new Error(
+      'prepaymentDiscountOnClose needs prepaymentSale: the advance is one the POS sold',
+    )
   }
   if (switches.movePartialQuantity && !switches.moveLines && switches.billsPerTable === 'one') {
     throw new Error('movePartialQuantity needs a way to move rows (moveLines or several bills)')

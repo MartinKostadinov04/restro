@@ -148,8 +148,7 @@ describe("a booking's prepayment off the bill on the simulated POS (D181, #682)"
           expect(outcome.kind).toBe('done')
           const closed = await waiter.closedBill?.(handle.ref)
           expect(closed?.totalMinor).toBe(amountMinor)
-          const discounts =
-            closed?.lines.filter((line) => line.item?.pos === PART_PAYMENT) ?? []
+          const discounts = closed?.lines.filter((line) => line.item?.pos === PART_PAYMENT) ?? []
           expect(discounts.map((line) => line.amountMinor)).toStrictEqual([-advanceMinor])
           const paid = engine.state.bills.find((bill) => bill.id === handle.ref.pos)?.payments
           expect(paid?.map((payment) => payment.amountMinor)).toStrictEqual([amountMinor])

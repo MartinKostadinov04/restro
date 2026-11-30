@@ -756,7 +756,8 @@ export class SimEngine {
     if (call.receiptEmail !== null && !s.electronicReceipt) {
       throw new UndefinedBehaviour('an electronic receipt', 'Q38')
     }
-    if (call.advance !== undefined && call.advance !== null) this.#advanceRow(bill, call.advance, login)
+    if (call.advance !== undefined && call.advance !== null)
+      this.#advanceRow(bill, call.advance, login)
     const receipt = this.#takePayments(bill, call.payments, login, noReceipt, call.receiptEmail)
     return {
       bill: bill.id,
@@ -795,7 +796,10 @@ export class SimEngine {
     if (advance.amountMinor <= 0) throw new PosRefusal('bad_request', 'an advance above 0')
     const balance = subtractMinor(billTotal(bill), paidOf(bill))
     if (advance.amountMinor > balance) {
-      throw new PosRefusal('amount_mismatch', `the advance is ${advance.amountMinor}, the balance ${balance}`)
+      throw new PosRefusal(
+        'amount_mismatch',
+        `the advance is ${advance.amountMinor}, the balance ${balance}`,
+      )
     }
     bill.rows.push({
       id: this.#id('row'),

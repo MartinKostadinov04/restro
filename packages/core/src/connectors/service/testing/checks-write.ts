@@ -601,7 +601,8 @@ export const advanceOnCloseCheck: Check<WriteHarness> = async (harness) => {
   const callsBefore = harness.pos.calls().length
   const outcome = await connector.payAndClose(kitContext(harness), {
     isolated: setUp.handle,
-    amountMinor: setUp.linesMinor > advanceMinor ? subtractMinor(setUp.linesMinor, advanceMinor) : 0,
+    amountMinor:
+      setUp.linesMinor > advanceMinor ? subtractMinor(setUp.linesMinor, advanceMinor) : 0,
     tipMinor: 0,
     advanceMinor,
     paymentType: null,
@@ -619,7 +620,8 @@ export const advanceOnCloseCheck: Check<WriteHarness> = async (harness) => {
       .calls()
       .slice(callsBefore)
       .filter((call) => call.write)
-    for (const call of wrote) problems.push(`a refused advance still wrote to the POS: ${call.name}`)
+    for (const call of wrote)
+      problems.push(`a refused advance still wrote to the POS: ${call.name}`)
     return problems
   }
 

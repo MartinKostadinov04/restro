@@ -63,9 +63,9 @@ import {
   LOCATION_CONSENT_VERSION,
   type OrderEdit,
   orderLineIdFor,
+  sumSignedMinor,
   type TableOrderDraft,
   type TableOrderLine,
-  sumSignedMinor,
   UNDO_WINDOW_MS,
 } from '@restro/core'
 import {
