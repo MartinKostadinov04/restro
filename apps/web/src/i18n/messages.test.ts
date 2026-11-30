@@ -106,7 +106,7 @@ describe('interface messages (BG and EN)', () => {
 
   // Copy rule 8 and GLOSSARY "POS" (_Avoid_: till, cash register): an owner-facing string names the
   // POS by `{source}` (D82) or as "the POS" / „POS системата“. The keys below belong to screens of
-  // other lanes of the 2026-11-18 screen round and wait for them; the list may only shrink (D67).
+  // other lanes of the 2026-11-18 screen review and wait for them; the list may only shrink (D67).
   it('never call the POS "till" or "каса" outside the keys still waiting for their screens', () => {
     const tillEn = /\btills?\b/i
     const tillBg = /(?<!\p{L})кас(?:а|ата|и|ите)(?!\p{L})/iu

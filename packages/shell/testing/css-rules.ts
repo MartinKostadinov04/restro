@@ -314,7 +314,7 @@ export function valuesOf(
 /** `var(--x)` worked out from `tokens`, again and again, leaving a variable it does not know. */
 export function withTokens(value: string, tokens: Readonly<Record<string, string>>): string {
   let out = value
-  for (let round = 0; round < 8; round++) {
+  for (let sentOrder = 0; sentOrder < 8; sentOrder++) {
     const next = out.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => tokens[name] ?? whole)
     if (next === out) break
     out = next

@@ -374,7 +374,7 @@ export async function seedReservationsNight(
     width: 80,
     height: 240,
   })
-  // The neighbour of Маса 9, close enough for one outline round both (#540).
+  // The neighbour of Маса 9, close enough for one outline around both (#540).
   const table10 = linked
     ? await spot({
         name: BOOK.groupNeighbour,
@@ -505,7 +505,7 @@ export async function seedReservationsNight(
     // Linked groups: Петров sits on the two tables at the other end of the room.
     spots: linked && table10 !== null ? [table9, table10] : [booth1],
   })
-  // On the Change tables night Иванова is already at her table, with a round on its bill.
+  // On the Change tables night Иванова is already at her table, with a sent order on its bill.
   const late = await reservation({
     serviceDate: day,
     starts: `now() - interval '40 minutes'`,
@@ -541,7 +541,7 @@ export async function seedReservationsNight(
     // The tables the night left open, as the door would have: Иванова's with a bill on it,
     // Петров's with none, and Бар 13's with a bill and nobody holding the spot (a waiter opened
     // it). `night empty` ran first, so no other sitting is open.
-    const open = async (tableId: string | undefined, bill: boolean, round = false) => {
+    const open = async (tableId: string | undefined, bill: boolean, sentOrder = false) => {
       if (tableId === undefined) throw new Error('the club has fewer than four tables')
       const sittingId = newId('st')
       await owner.query(
@@ -551,9 +551,9 @@ export async function seedReservationsNight(
          values ($1, $2, $3, $4, $5, 'one', now() - interval '35 minutes', $6, $7, $8, $9)`,
         [sittingId, tenantId, venueId, tableId, day, bill, ...SEED],
       )
-      // A round its phones sent: the one thing that makes the door ask "is it the same party?"
+      // A sent order its phones placed: the one thing that makes the door ask "is it the same party?"
       // (#419). A bill the POS showed (`had_bill_lines`) is the open-bill warning's, not that.
-      if (!round) return
+      if (!sentOrder) return
       await owner.query(
         `insert into restro.sent_orders
            (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, reference, state,
@@ -628,7 +628,7 @@ export async function seedReservationsNight(
                     itemPos: null,
                     itemId: null,
                     name: null,
-                    posName: 'Round',
+                    posName: 'Sent order',
                     quantity: '1',
                     amountMinor: totalMinor,
                     enteredBy: 'staff',

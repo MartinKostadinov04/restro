@@ -54,7 +54,7 @@ const A = { id: 'rv_a', name: 'Иванова', spotIds: ['sp_1', 'sp_2', 'sp_3'
 const B = { id: 'rv_b', name: 'Петров', spotIds: ['sp_4', 'sp_5'] }
 
 describe('GroupOutlines', () => {
-  it('draws one outline round adjoining tables and the same outline on the one apart', () => {
+  it('draws one outline around adjoining tables and the same outline on the one apart', () => {
     renderWithIntl(<GroupOutlines plan={plan([A])} shown={SPOTS} />)
     const outlines = screen.getAllByTestId('rv-group-outline')
     expect(outlines.map((one) => one.getAttribute('data-spots'))).toEqual(['2', '1'])

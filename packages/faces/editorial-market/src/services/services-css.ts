@@ -39,7 +39,7 @@ export const SERVICES_CSS = `
 .rm .ro-quick > * {
   pointer-events: auto;
 }
-/* The "+" is a real 44 x 44 px button that looks like the designer's round one: the negative margin
+/* The "+" is a real 44 x 44 px button that looks like the designer's sent order one: the negative margin
    keeps the room it takes (--ro-circle, 32 to 38 px), and the round fill is its ::before. */
 .rm .ro-plus {
   --ro-circle: var(--ro-btn);
@@ -830,13 +830,13 @@ export const SERVICES_CSS = `
 .rm .ro-sent {
   margin-top: 8px;
 }
-.rm .ro-round {
+.rm .ro-sent-order {
   margin-top: 22px;
   padding: 16px;
   border-radius: var(--rm-radius);
   background: color-mix(in srgb, currentColor 7%, transparent);
 }
-.rm .ro-round header {
+.rm .ro-sent-order header {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -845,23 +845,23 @@ export const SERVICES_CSS = `
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.rm .ro-round em {
+.rm .ro-sent-order em {
   padding: 3px 9px;
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   border-radius: var(--rm-full);
   font-style: normal;
 }
-.rm .ro-round[data-source="guest"] em {
+.rm .ro-sent-order[data-source="guest"] em {
   border-color: transparent;
   background: var(--rm-accent);
   color: var(--rm-on-accent);
 }
-.rm .ro-round ul {
+.rm .ro-sent-order ul {
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
 }
-.rm .ro-round li {
+.rm .ro-sent-order li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 10px;
@@ -869,7 +869,7 @@ export const SERVICES_CSS = `
   padding: 10px 0;
   font-size: calc(14px * var(--rm-type));
 }
-.rm .ro-round li[data-status="cancelled"] .ro-tabname {
+.rm .ro-sent-order li[data-status="cancelled"] .ro-tabname {
   text-decoration: line-through;
 }
 .rm .ro-tabname {
@@ -957,7 +957,7 @@ export const SERVICES_CSS = `
   opacity: 0.75;
 }
 /* The payment number (D127, the guide's Paid: "the number in large type", at least 40 px at 7:1):
-   the guest turns the phone round and a waiter reads it across a bar, so it takes the waiter
+   the guest turns the phone around and a waiter reads it across a bar, so it takes the waiter
    reference's 48 px and the sheet's full writing colour, not the status panel's 75 % (#293, DA-11). */
 .rm .ro-state p.ro-pay-number,
 .rm .ro-pay-number {
@@ -1237,11 +1237,11 @@ export const SERVICES_CSS = `
 .rm[data-bill-rows="zebra"] .ro-lines li:nth-child(odd) {
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
-.rm[data-bill-rows="zebra"] .ro-round li {
+.rm[data-bill-rows="zebra"] .ro-sent-order li {
   padding-inline: 8px;
   border-radius: calc(var(--rm-radius) * 0.5);
 }
-.rm[data-bill-rows="zebra"] .ro-round li:nth-child(even) {
+.rm[data-bill-rows="zebra"] .ro-sent-order li:nth-child(even) {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
 
@@ -1270,7 +1270,7 @@ export const SERVICES_CSS = `
   display: inline;
   margin-left: 6px;
 }
-.rm[data-bill-lines="compact"] .ro-round li {
+.rm[data-bill-lines="compact"] .ro-sent-order li {
   padding-block: 6px;
 }
 

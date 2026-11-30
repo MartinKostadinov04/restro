@@ -7,14 +7,14 @@
 // Two halves. The first drives the guest API directly, as the page does: a guest adds two of the
 // pay-first item and taps Send: the Send's pay-first part is a payment, read by the handle in
 // `X-Restro-Payment` until the card form. The guest pays at the form and comes back: the hold is
-// taken, the round is entered on a free payment table (its first line naming the guest's table),
+// taken, the sent order is entered on a free payment table (its first line naming the guest's table),
 // checked against the hold, closed and captured. The table's state shows the line as paid first
 // while it waits, and nothing of the payment's handle.
 //
 // The second half is the screen (#258): a browser is the guest, on the renderer in both Styles
 // (guest-faces.ts). The order says the line is "Not ordered until paid" and the one button "Pay"; the
 // guest taps it, leaves the card form with "Pay later" (the line is back on the order, not ordered),
-// taps it again, finishes the sim card form and ends on "Paid" with the round on the table's sent
+// taps it again, finishes the sim card form and ends on "Paid" with the sent order on the table's sent
 // orders as Added. The tip row and "Send and pay" (a bill line beside the pay-first one) need a till
 // that records a tip and a table with both kinds of line: they are unit-tested on the face, because
 // the harness's POS records no tip.
@@ -221,7 +221,7 @@ test.describe('the guest API', () => {
     expect(paid.amountMinor).toBe(2 * PRICE_MINOR)
     expect(paid.form).toBeNull()
 
-    // The round is on one payment table, as one bill of its own, closed; its line names table 1.
+    // The sent order is on one payment table, as one bill of its own, closed; its line names table 1.
     const bills = await harness.paymentTableBills()
     expect(bills).toHaveLength(1)
     expect(bills[0]?.state).toBe('closed')
@@ -341,7 +341,7 @@ for (const style of ORDER_STYLES) {
       await harness.pay(paymentId)
       await page.locator('[data-slot="pay.form.submit"]').click()
 
-      // Only the host's captured makes "Paid"; then the number, and the round shows as Added.
+      // Only the host's captured makes "Paid"; then the number, and the sent order shows as Added.
       await expect(page.locator('[data-pay-screen="paid"]')).toBeVisible({ timeout: 120_000 })
       await expect(page.locator('[data-slot="pay.number"]')).toHaveText(/^[A-Z0-9]{5}$/)
       await page.locator('[data-slot="pay.back"]').click()

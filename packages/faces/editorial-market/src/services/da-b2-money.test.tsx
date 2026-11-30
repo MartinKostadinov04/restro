@@ -2,7 +2,7 @@
 
 // DA-B2 (designer audit, money on the new screens), brought in by #293. Every one of them now says
 // what the face must do: DA-B2-1 and DA-B2-4 were fixed by #293, DA-B2-2 and DA-B2-3 by #294 (Call
-// a waiter, which turned the last two round).
+// a waiter, which turned the last two around).
 
 import { ANSWER_LOST_CODE } from '@restro/shell'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -140,7 +140,7 @@ describe('DA-B2-4: the tip chosen for one payment does not carry to the next', (
     fireEvent.click(sendButton(sheet))
     await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
     await act(async () => host.of('order.send')[0]?.answer())
-    // The round went, the Mojito was paid and left the order. Later the guest adds another Mojito.
+    // The sent order went, the Mojito was paid and left the order. Later the guest adds another Mojito.
     page.update({ order: orderOf([]), payment: null })
     page.update({ order: orderOf([orderLine(mojito, 1, { mode: 'pay_first' as const })]) })
     // D127: "nothing selected". The old 10 % is gone, from the buttons and from the amount.

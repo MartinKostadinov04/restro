@@ -2,7 +2,7 @@
 
 // The Tables & QR tab (briefs S3-07, S5; D94, D95): the venue's areas as sections, each with its
 // tables as a grid of cards, the menu each area and table shows, and the card that says where the
-// codes lead. An index of the areas at the top jumps to each (screen round 11-18, S14). Owners and
+// codes lead. An index of the areas at the top jumps to each (screen review 11-18, S14). Owners and
 // admins see, create, change, turn off and print codes and edit areas, tables and menus; everyone
 // else reads the tables and menus, without codes (S25). On a venue with a till the areas and tables are the
 // till's (renamed, reordered and hidden here); on a venue made by hand the owner makes them. The

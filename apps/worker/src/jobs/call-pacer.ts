@@ -1,5 +1,5 @@
 // One POS login's calls per second (RR-67; rule 9: one login per connection). Every call on the
-// wire takes a place here right before it leaves, a round's and a payment's as much as a read-back
+// wire takes a place here right before it leaves, a sent order's and a payment's as much as a read-back
 // or a table read, so a chain and the tick can't together pass the limit, whichever job asks. The
 // figure is the connector's. In memory, per process: the worker is the only process that calls a
 // POS, and a restart waits out nothing more than the POS's own limit would.
@@ -65,7 +65,7 @@ export class CallPacer {
 
   /**
    * True while under half the budget is used. This does what the read-only bucket did: a read
-   * (at least two calls) that starts now still leaves a round its calls, and reads alone come to
+   * (at least two calls) that starts now still leaves a sent order its calls, and reads alone come to
    * about one table a second at five calls a second. A read with no room is skipped, not queued.
    */
   hasRoomForRead(): boolean {

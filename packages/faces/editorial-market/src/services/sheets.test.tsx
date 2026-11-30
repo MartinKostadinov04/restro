@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   billLine,
   billOf,
-  billRound,
+  billSentOrder,
   drawFace,
   fakeHost,
   itemNamed,
@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 const view = orderingView()
-const bill = billOf([billRound('s1', 'staff', [billLine('w1', 'Wine', 1, 900, 'served')])], 900)
+const bill = billOf([billSentOrder('s1', 'staff', [billLine('w1', 'Wine', 1, 900, 'served')])], 900)
 const withBill: Partial<ServiceState> = {
   bill,
   tableBill: tableBillOf(),

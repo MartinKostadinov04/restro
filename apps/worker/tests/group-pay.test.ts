@@ -375,7 +375,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
   beforeEach(() => reset())
 
   /**
-   * A fresh till with a round on each member table, nothing in flight, every table read, and the
+   * A fresh till with a sent order on each member table, nothing in flight, every table read, and the
    * party seated again on its four tables in fresh sittings (a whole bill paid ends them all).
    * Earlier tests' payments are over, their payment tables free.
    */
@@ -687,10 +687,10 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
 
   it("a waiter's bill like the picked lines on the payment table before any move: nothing moves onto it", async () => {
     const before = everyTableRows()
-    // Tables 1 and 3 have the same round: a waiter's bill of it matches table 1's lines.
+    // Tables 1 and 3 have the same sent order: a waiter's bill of it matches table 1's lines.
     const picked = [...(await linesOf('1')), ...(await linesOf('3'))]
     const id = await held('3', picked)
-    // Once the payment holds its payment table, a waiter rings the same round there.
+    // Once the payment holds its payment table, a waiter rings the same sent order there.
     let rung: string | null = null
     beforeCall = async (method, args) => {
       if (method !== 'readTable' || rung !== null) return
@@ -716,7 +716,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
   it('a failed last check: every line goes back to its own table, nothing closed', async () => {
     const before = everyTableRows()
     const id = await held('2', await everyLine(), true)
-    // A waiter puts a round on the payment's bill on its payment table, after the moves.
+    // A waiter puts a sent order on the payment's bill on its payment table, after the moves.
     let done = false
     beforeCall = (method, args) => {
       if (method !== 'readIsolated' || done) return
@@ -727,7 +727,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     const row = await drive(id)
     expect(row).toMatchObject({ state: 'released', reason: 'check_failed', payment_table_id: null })
     expect(calls('closeBill')).toBe(0)
-    // The waiter's round goes back with the payment's bill, to the table that is put back last.
+    // The waiter's sent order goes back with the payment's bill, to the table that is put back last.
     const after = everyTableRows()
     expect(after.slice(0, 1)).toEqual(before.slice(0, 1))
     expect(after.slice(2)).toEqual(before.slice(2))

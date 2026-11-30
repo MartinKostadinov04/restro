@@ -427,7 +427,7 @@ export async function handleProviderNotices(
     reachedEnd = true
     break
   }
-  // A run that went all the way round starts the next one from the start.
+  // A run that went all the way around starts the next one from the start.
   state.resumeAfter = reachedEnd ? 0 : after
   if (newlyLate.length > 0) {
     env.log.error(

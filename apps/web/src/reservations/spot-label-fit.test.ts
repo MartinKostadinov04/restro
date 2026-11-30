@@ -1,4 +1,4 @@
-// A tile shows a spot's whole name or none (#492, R5 of the 11-18 screen round): spot «15» cut to
+// A tile shows a spot's whole name or none (#492, R5 of the 11-18 screen review): spot «15» cut to
 // «1…» on a 38 px tile read as spot 1.
 import { describe, expect, it } from 'vitest'
 

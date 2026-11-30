@@ -44,7 +44,7 @@ export type SpotShape = (typeof SPOT_SHAPES)[number]
 
 /** What the folder knows about one shape. */
 export interface SpotShapeDefinition {
-  /** How the screen rounds it. */
+  /** How the screen sent orders it. */
   readonly corner: SpotCorner
   /**
    * The shape is drawn round, so its numbers must describe a square. An oval table is the `pill`,

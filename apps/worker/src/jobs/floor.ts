@@ -1,5 +1,5 @@
 // The floor reading jobs (#71; spec #64 Implementation Decisions 3 and 7; verification: platform
-// rows 11 and 20, round-2 row 11).
+// rows 11 and 20, review-2 row 11).
 //
 //   floor-read       read one mapped venue's floor through its instance's service connector and
 //                    write it (bars, tables, the payment tables among them) through `apply()`
@@ -69,7 +69,7 @@ export const FLOOR_RUN_KIND = 'floor_read'
 const FLOOR_KINDS = ['sim'] as const
 
 /**
- * One budget per POS instance, shared by every job of this process (verification, round-2 row 11):
+ * One budget per POS instance, shared by every job of this process (verification, review-2 row 11):
  * two venues of one installation never read it at the same time. An instance is one login (rule 9),
  * so its budgets are the login's: one call chain at a time, one call at a time, and a number of
  * calls a second (`paceOf`), the connector's figure or the cautious default.
@@ -103,7 +103,7 @@ export class InstanceBudgets {
     return (signal) => this.#pacer(integrationId, perSecond).take(signal)
   }
 
-  /** True while a read may start: it never takes the room a round or a payment needs. */
+  /** True while a read may start: it never takes the room a sent order or a payment needs. */
   hasRoomForRead(integrationId: string, connector: Pick<ServiceReader, 'callsPerSecond'>): boolean {
     const perSecond = connector.callsPerSecond ?? CAUTIOUS_CALLS_PER_SECOND
     return this.#pacer(integrationId, perSecond).hasRoomForRead()
@@ -130,12 +130,12 @@ export class InstanceBudgets {
 }
 
 /**
- * A run's turn for a chain of POS calls that belong together (the reads before a round and the
- * round; a route step's reads and its write). The worker runs several tables at once, and each
+ * A run's turn for a chain of POS calls that belong together (the reads before a sent order and the
+ * sent order; a route step's reads and its write). The worker runs several tables at once, and each
  * call of `forInstance` is one at a time but counts several calls on the POS's side (a table read
- * is two, a round three). Chains of two tables that took turns call by call use up a POS's limit
- * per second where one table's chain does not: the round's own read is then answered "busy", the
- * round's outcome is unknown, and the table pauses. So one instance runs one chain at a time, as
+ * is two, a sent order three). Chains of two tables that took turns call by call use up a POS's limit
+ * per second where one table's chain does not: the sent order's own read is then answered "busy", the
+ * sent order's outcome is unknown, and the table pauses. So one instance runs one chain at a time, as
  * it did with one run per queue, while a run that only waits (a read-back window) holds nothing.
  */
 export class PosTurn {

@@ -1,7 +1,7 @@
 // The demo club in the database, up to the moment the doors open: the venue on its simulated POS,
 // its menu, Restro's own enrichment over it, the floor and its Tables with codes, the ported paper
 // plan, the design, the settings, the guest features and the published snapshot. The night itself
-// (people, open tables, bills, rounds, bookings) is `seed-demo-night.ts`.
+// (people, open tables, bills, sent orders, bookings) is `seed-demo-night.ts`.
 //
 // Every write goes through the one path for its kind of data (rule 1): the menu through
 // `apply()`, the floor through `applyFloor` under a job run as the worker's `floor_read` writes
@@ -104,7 +104,7 @@ export interface SeededDemoClub {
   readonly codeHashes: ReadonlyMap<string, string>
   /** The `tb_` id of each Table, by its number. */
   readonly tableIds: ReadonlyMap<string, string>
-  /** Our item node id, by the POS's article id: what the night's rounds order. */
+  /** Our item node id, by the POS's article id: what the night's sent orders hold. */
   readonly itemsByArticle: ReadonlyMap<string, NodeId>
   /** Our option node id, by `<article>:<group>:<option>` (`demo-bar.ts`'s `optionKey`). */
   readonly optionsByKey: ReadonlyMap<string, NodeId>
@@ -356,7 +356,7 @@ async function seedFloor(
   }
   // The simulated POS has no login to check: its floor reading stands for the connection check
   // (`apps/web/src/connectors/sim/server.ts`). This reading is the instance's last check, so
-  // Integrations never shows "Connected" beside "Last checked: Never" (screen round 2026-11-18,
+  // Integrations never shows "Connected" beside "Last checked: Never" (screen review 2026-11-18,
   // S6). Only our own database is written; no POS is asked (rule 7).
   await updateIntegration(pool, tenantId, integrationId, { lastCheckedAt: new Date() })
 }
