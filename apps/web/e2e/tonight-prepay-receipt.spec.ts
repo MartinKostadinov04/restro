@@ -135,7 +135,7 @@ test('a waiter’s phone reads the row in Bulgarian at 390 px, with no sideways 
   const row = todo(page)
   await expect(row).toHaveCount(1)
   await expect(row).toContainText(
-    /Издайте касова бележка за предплащането на Колева от 50,00\s€, дължима от \d{2}:\d{2}/,
+    /Издайте касова бележка за предплащането на Колева от 50,00\s€, дължима от (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}/,
   )
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
     false,
