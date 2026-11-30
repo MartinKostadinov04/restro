@@ -35,6 +35,7 @@ import {
   paymentLines,
   paymentSteps,
   payments,
+  reservations,
   sentOrders,
   venueTables,
 } from '@restro/db'
@@ -63,6 +64,13 @@ import {
   linkedGroupOfTable,
   linkedGroupReadings,
 } from './reservations/linked-group'
+import {
+  creditOf,
+  partiesAt,
+  partyBills,
+  reserveBillsOf,
+  reserveHolds,
+} from './reservations/prepaid-credit'
 import { accepted, refused, type ServiceResult } from './results'
 import { readTableCapabilities } from './table-capabilities'
 
@@ -104,6 +112,11 @@ export const PAY_REFUSALS = [
    * declare one close with several card payments, or guests at the venue pay before they order.
    */
   'share_not_offered',
+  /**
+   * The party prepaid (D180): this payment would leave its open lines, over every table it holds,
+   * worth less than its credit. The waiter brings the bill and deducts it in the POS.
+   */
+  'prepayment_reserved',
 ] as const
 
 /** How long the guest has to confirm once the form's values reach the phone (design §6). */
@@ -531,7 +544,15 @@ interface StartCommand {
   readonly seen: readonly z.output<typeof SeenLineSchema>[]
   readonly tip: z.output<typeof TipSchema>
   readonly receiptEmail?: string | undefined
+  /** The party's prepaid credit as the phone saw it (D180); absent is none. */
+  readonly seenPrepaidMinor?: number | undefined
 }
+
+/**
+ * The phone's knock on the party's credit (D180): the prepaid credit it was shown, minor units. A
+ * credit that changed since is `bill_changed`, as a changed line is.
+ */
+const SeenPrepaidSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional()
 
 /**
  * `share.start`: a phone starts sharing the ticked lines by amount, "The whole bill" by default
@@ -554,6 +575,7 @@ export function shareStart() {
       handleHash,
       pick: PickSchema,
       seen: z.array(SeenLineSchema).min(1).max(200),
+      seenPrepaidMinor: SeenPrepaidSchema,
     }),
     origins: ['guest'],
     permission: null,
@@ -577,6 +599,7 @@ export function payStart() {
       pick: PickSchema,
       /** The knock: every picked line as the phone saw it. */
       seen: z.array(SeenLineSchema).min(1).max(200),
+      seenPrepaidMinor: SeenPrepaidSchema,
       tip: TipSchema,
       /**
        * The guest's email for the venue's electronic receipt (D127, #186): one valid address. Kept
@@ -750,6 +773,10 @@ async function startPayment(
   if (covered.some((tableId) => (open.get(tableId) ?? 0) >= TABLE_OPEN_PAYMENTS)) {
     return refuse('table_busy')
   }
+  // A prepaid party's credit stays covered by its open lines (D180), checked after the route's
+  // locks: the parties' reservations are held for share, so no money write lands in between.
+  const reserved = await prepaidReserve(stx, command, lines)
+  if (reserved !== null) return refuse(reserved)
 
   const linesMinor = signedSumMinor(lines.map(({ line }) => line.amountMinor))
   if (linesMinor === null || linesMinor === 0) return refuse('ask_waiter_to_split')
@@ -840,6 +867,40 @@ async function startPayment(
     if ((orders.get(tableId) ?? null) !== null) stx.rows.touch(tableId)
   }
   return at(command, { id }, 'requested', true)
+}
+
+/**
+ * The prepaid party's reserve (D180): `bill_changed` where the party's credit is not the one the
+ * phone saw, `prepayment_reserved` where paying the picked lines would leave the party's open lines
+ * worth less than the credit, else null. The parties are read once to know which reservations to
+ * hold, held `FOR SHARE` (after every lock the route took: payment ranks before reservation), and
+ * read again: a party seated or moved meanwhile changed what the phone was shown.
+ */
+async function prepaidReserve(
+  stx: ServiceTx,
+  command: StartCommand,
+  lines: readonly PayableLine[],
+): Promise<'bill_changed' | 'prepayment_reserved' | null> {
+  const seen = command.seenPrepaidMinor ?? 0
+  const peek = await partiesAt(stx.tx, command.tableId)
+  if (peek.reservationIds.length === 0) return seen === 0 ? null : 'bill_changed'
+  const fresh = stx.rows.claim('reservation', peek.reservationIds)
+  if (fresh.length > 0) {
+    await stx.tx
+      .select({ id: reservations.id })
+      .from(reservations)
+      .where(and(inArray(reservations.id, fresh), eq(reservations.venueId, stx.venueId)))
+      .orderBy(reservations.id)
+      .for('share')
+  }
+  const parties = await partiesAt(stx.tx, command.tableId)
+  if (parties.reservationIds.join() !== peek.reservationIds.join()) return 'bill_changed'
+  const { creditMinor } = await creditOf(stx.tx, stx.venueId, parties.reservationIds)
+  if (creditMinor !== seen) return 'bill_changed'
+  if (creditMinor === 0) return null
+  const bills = await partyBills(stx.tx, { venueId: stx.venueId, sittingIds: parties.sittingIds })
+  const picked = new Set(lines.map(({ line }) => line.pos))
+  return reserveHolds(creditMinor, reserveBillsOf(bills, picked)) ? null : 'prepayment_reserved'
 }
 
 /** `pay.returned` and `pay.cancel` name their payment by its handle. */

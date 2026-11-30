@@ -383,6 +383,8 @@ export const GuestTableStateSchema = z.strictObject({
       parts: BillPartsSchema,
       /** The lines paid in the app in this sitting (D127 1.2): never who paid. */
       paidLines: PaidLinesSchema,
+      /** The party's prepaid credit (D180): only the amount, never whose. Absent is none. */
+      prepaidMinor: minor.nonnegative().optional(),
     })
     .nullable(),
   /**

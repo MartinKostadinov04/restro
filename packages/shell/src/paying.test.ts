@@ -563,6 +563,20 @@ describe("the guest words of the bill and paying (the guide's table, 10-28)", ()
     expect(bg.unknown_payment).toBe('Не намираме това плащане. Попитайте сервитьора.')
   })
 
+  it('words the prepaid party’s reserve: no name, an ask for the waiter (D180)', () => {
+    const en = stringsFor('en_US').services
+    const bg = stringsFor('bg_BG').services
+    expect(refusalText(en, 'prepayment_reserved', { command: 'pay.start' })).toBe(
+      'Your party has a prepayment. Ask your waiter for the bill.',
+    )
+    expect(refusalText(bg, 'prepayment_reserved', { command: 'pay.start' })).toBe(
+      'Компанията ви има предплащане. Помолете сервитьора за сметката.',
+    )
+    expect(refusalText(en, 'prepayment_reserved', { command: 'share.start' })).toBe(
+      en.refusals.prepayment_reserved,
+    )
+  })
+
   it('says no receipt word in any paying word, in either language (Н-18 чл. 7а, D127 1.4)', () => {
     // "бон" and "фискал…" are the venue's fiscal device's words; a Cyrillic word has no , so
     // the start of a word is "not after a letter".

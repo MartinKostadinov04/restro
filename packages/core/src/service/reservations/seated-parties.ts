@@ -19,6 +19,8 @@ import type { ReadTx } from '@restro/db'
 import { guests, reservationSpots, reservations, sittings, spots } from '@restro/db'
 import { and, asc, eq, gte, isNull, ne } from 'drizzle-orm'
 
+import { deductedMinorOf, prepaidCreditMinor, readMoney } from './money'
+
 /** One party seated at a table. */
 export interface SeatedParty {
   readonly reservationId: string
@@ -26,8 +28,9 @@ export interface SeatedParty {
   readonly name: string | null
   readonly partySize: number | null
   /**
-   * The prepayment taken for the booking (#585, D175), for the waiter to deduct at the till on
-   * the table's final receipt; null where none was taken.
+   * The party's prepaid credit (D180, #585): money taken online or recorded by hand that the club
+   * still holds, for the waiter to deduct in the POS on the table's final receipt; null where
+   * there is none (no money, or it was given back).
    */
   readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
 }
@@ -51,6 +54,9 @@ export async function seatedPartiesAtTables(
       prepayState: reservations.prepayState,
       prepayMinor: reservations.prepayMinor,
       prepayCurrency: reservations.prepayCurrency,
+      prepayMethod: reservations.prepayMethod,
+      prepayReturn: reservations.prepayReturn,
+      prepayPaymentId: reservations.prepayPaymentId,
     })
     .from(sittings)
     .innerJoin(spots, and(eq(spots.venueId, input.venueId), eq(spots.tableId, sittings.tableId)))
@@ -69,6 +75,8 @@ export async function seatedPartiesAtTables(
       and(
         eq(reservations.tenantId, reservationSpots.tenantId),
         eq(reservations.id, reservationSpots.reservationId),
+        // The venue's own party, as the linked group reads it.
+        eq(reservations.venueId, sittings.venueId),
         eq(reservations.status, 'seated'),
         // A block is a reservation too (D137), but nobody sits in it.
         ne(reservations.kind, 'block'),
@@ -82,14 +90,14 @@ export async function seatedPartiesAtTables(
   for (const row of rows) {
     const list = byTable.get(row.tableId) ?? []
     if (list.some((party) => party.reservationId === row.reservationId)) continue
+    const money = await readMoney(tx, { id: row.reservationId, ...row })
+    const credit = prepaidCreditMinor(money, deductedMinorOf(row.reservationId))
     list.push({
       reservationId: row.reservationId,
       name: row.partyLabel ?? row.guestName,
       partySize: row.partySize,
       prepaid:
-        row.prepayState === 'taken' && row.prepayMinor !== null && row.prepayCurrency !== null
-          ? { amountMinor: row.prepayMinor, currency: row.prepayCurrency }
-          : null,
+        money !== null && credit > 0 ? { amountMinor: credit, currency: money.currency } : null,
     })
     byTable.set(row.tableId, list)
   }

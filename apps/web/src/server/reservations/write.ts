@@ -219,6 +219,11 @@ export type RvCommand =
       readonly method?: 'cash' | 'card' | 'bank_transfer'
       readonly returned?: 'none' | 'kept' | 'to_give_back' | 'given_back'
     }
+  /** "Deducted in the POS" on Tonight (D180): only a Log entry; the reserve is not lifted. */
+  | {
+      readonly type: 'reservation.deducted_at_pos'
+      readonly reservationId: string
+    }
   | {
       /** Emails the guest the link to pay the prepayment (#583); an email typed is saved first. */
       readonly type: 'reservation.send_payment_link'

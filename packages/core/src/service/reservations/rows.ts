@@ -168,6 +168,11 @@ export const RESERVATION_REFUSALS = [
    * otherwise (#584).
    */
   'money_refunded',
+  /**
+   * "Deducted in the POS" (D180) is for a party seated tonight: this one is not (any more), so
+   * there is no bill to deduct its prepayment on.
+   */
+  'party_not_seated',
 ] as const
 
 /** One reservation refusal code. */

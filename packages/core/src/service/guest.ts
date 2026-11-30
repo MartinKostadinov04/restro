@@ -306,6 +306,11 @@ export interface GuestTableState {
     readonly parts: readonly GuestBillPart[]
     /** The lines paid in the app in this sitting (D127 1.2): never who paid. */
     readonly paidLines: readonly GuestPaidLine[]
+    /**
+     * The party's prepaid credit (D180), minor units: paying in the app leaves at least this much
+     * of the party's open lines for the waiter's bill. Only the amount (rule 3). Absent is none.
+     */
+    readonly prepaidMinor?: number
   } | null
   /**
    * The linked group's bill where the table is in one (#319, D160 §1): every member table's lines
@@ -757,6 +762,7 @@ export function projectGuestState(
             owedMinor: bill.owedMinor,
             parts: partsOf(bill),
             paidLines: paidLinesOf(bill),
+            ...(read.prepaidMinor === undefined ? {} : { prepaidMinor: read.prepaidMinor }),
           },
     group: !sees || read.group === null ? null : groupBillOf(read.group),
   }
@@ -1269,12 +1275,14 @@ const PAY_LIMITS: ReadonlySet<GuestLimitName> = new Set(['payGap', 'pays'])
 /**
  * The Pay refusals the guest fixes on the phone and sends again at once, so they give back the
  * 15 s `payGap`: the bill moved under the phone (a line changed, or another phone is paying it),
- * or the pick is below the venue's smallest card payment. Every other refusal keeps the gap.
+ * the pick is below the venue's smallest card payment, or it would leave less than the party
+ * prepaid (D180: fewer lines can still go). Every other refusal keeps the gap.
  */
 const PAY_GAP_GIVEN_BACK: ReadonlySet<string> = new Set<(typeof PAY_REFUSALS)[number]>([
   'bill_changed',
   'being_paid',
   'below_minimum',
+  'prepayment_reserved',
 ])
 
 /** Whether a Send also carries on-the-bill lines, which can go without its pay-first part. */
@@ -1855,6 +1863,7 @@ async function payAct(
             handleHash: hashPaymentHandle(handle),
             pick: input.command.pick,
             seen: input.command.seen,
+            ...seenPrepaidOf(input),
           }
         : type === 'share.hold'
           ? {
@@ -1944,6 +1953,16 @@ async function payAct(
   }
 }
 
+/**
+ * The party's prepaid credit as the phone was shown it (D180): the shell's `prepaidMinor`, the
+ * engine's `seenPrepaidMinor`. Absent is none; the engine's schema checks the value.
+ */
+function seenPrepaidOf(input: GuestActInput): { readonly seenPrepaidMinor?: unknown } {
+  return input.command.prepaidMinor === undefined
+    ? {}
+    : { seenPrepaidMinor: input.command.prepaidMinor }
+}
+
 /** A `pay.start`'s command for the engine, with its fresh handle's hash. */
 function payStartCommand(
   input: GuestActInput,
@@ -1960,6 +1979,7 @@ function payStartCommand(
     handleHash: hashPaymentHandle(handle),
     pick: input.command.pick,
     seen: input.command.seen,
+    ...seenPrepaidOf(input),
     tip: tipOfCommand(input.command),
     // The guest's email for the venue's electronic receipt (D127, #186): the engine's schema
     // checks it, and refuses it where the connector declares no electronic receipt.

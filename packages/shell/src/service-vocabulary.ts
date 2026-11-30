@@ -116,6 +116,11 @@ export const GUEST_REFUSAL_CODES = [
    * not close one bill with several card payments, or guests here pay before they order.
    */
   'share_not_offered',
+  /**
+   * Pay or Split the amount (D180): the party prepaid, and paying this would leave its open lines
+   * worth less than what it prepaid. The waiter brings the bill and deducts the prepayment.
+   */
+  'prepayment_reserved',
   /** Split the amount: the share is no longer taking parts (covered, or let go). */
   'share_over',
   /** Split the amount: the part asked for is above what is left of the shared amount. */

@@ -67,7 +67,13 @@ import { changeTables } from './change-tables'
 import { addClosedDate, ClosedDateSchema, removeClosedDate } from './closed-dates'
 import { cancelReservationByGuest } from './guest-link'
 import { eraseGuest, saveGuest, setGuestPrivateNote } from './guests'
-import { MoneyAnswerSchema, RecordMoneySchema, recordMoney } from './money'
+import {
+  DeductedAtPosSchema,
+  deductedAtPos,
+  MoneyAnswerSchema,
+  RecordMoneySchema,
+  recordMoney,
+} from './money'
 import { sweepPassedNight } from './night'
 import { requestReservation, setOnlineBooking } from './online'
 import { setOnlineGuests } from './online-choice'
@@ -635,6 +641,16 @@ export const RESERVATION_COMMANDS = {
     permission: 'reservations.pay_rule',
     idempotency: 'by_nature',
     handle: recordMoney,
+  }),
+  // "Deducted in the POS" on Tonight (D180): whoever works tonight's floor says the party's
+  // prepayment came off its bill. Only a Log entry; on a shared device, four digits name the hand
+  // (it touches money, D141's line, so no tap fall maps it).
+  'reservation.deducted_at_pos': defineCommand({
+    schema: DeductedAtPosSchema,
+    origins: ['staff'],
+    permission: 'reservations.tonight',
+    idempotency: 'by_nature',
+    handle: deductedAtPos,
   }),
   // The worker's steps: the provider's hold, its reading, the capture and the release.
   'prepayment.hold_created': defineCommand({

@@ -223,6 +223,8 @@ export function pinFallActionOf(type: string, payload: unknown): PinFallAction |
     case 'reservation.record_money':
     case 'reservation.send_payment_link':
     case 'reservation.paid_in_cash':
+    // A prepaid party's deduction in the POS (D180) is money on a reservation too.
+    case 'reservation.deducted_at_pos':
       return 'pay_rule'
     case 'night.end':
       return 'end_night'
