@@ -106,6 +106,9 @@ interface Strings {
   readonly payingPausedBody: (source: string) => string
   readonly payingUnstable: (venue: string) => string
   readonly paymentStuck: (venue: string, table: string) => string
+  readonly prepaymentCaptureFailed: (venue: string) => string
+  readonly prepaymentCaptureFailedBody: string
+  readonly prepaymentStuck: (venue: string) => string
   readonly paymentAccountLost: (venue: string) => string
   readonly paymentAccountLostBody: (reason: 'access_removed' | 'account_restricted') => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
@@ -204,6 +207,9 @@ const EN: Strings = {
     `The payment provider is not answering. Ordering goes on; take payments in ${source}.`,
   payingUnstable: (venue) => `${venue}: card payments in the app are unstable`,
   paymentStuck: (venue, table) => `${venue}: a card payment is not moving on (${table})`,
+  prepaymentCaptureFailed: (venue) => `${venue}: a booking’s prepayment couldn’t be taken`,
+  prepaymentCaptureFailedBody: 'Nothing was charged, and the card hold was released.',
+  prepaymentStuck: (venue) => `${venue}: a booking’s prepayment is not moving on`,
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -305,6 +311,9 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
+  prepaymentCaptureFailed: (venue) => `${venue}: предплащане по резервация не можа да бъде взето`,
+  prepaymentCaptureFailedBody: 'Нищо не е таксувано, а задържането по картата е освободено.',
+  prepaymentStuck: (venue) => `${venue}: предплащане по резервация не продължава`,
   refundAlarm: (venue) => `${venue}: много възстановявания тази вечер`,
   refundAlarmBody:
     'Възстановяванията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
@@ -440,6 +449,15 @@ function refundWordsOf(
 }
 
 /**
+ * True where the alert is about a booking's prepayment, which has no table (#584, #657): its
+ * details name the reservation, or the Log, which keeps no details, says so (`booking`).
+ */
+function aboutBooking(alert: AlertWords, context: MessageContext): boolean {
+  if (context.tableLabel !== null) return false
+  return typeof alert.details.reservationId === 'string' || alert.details.booking === true
+}
+
+/**
  * The words of one alert at one step of its delivery, for one receiver. Left out, the receiver is
  * anyone but an owner's push: the words with no amount (Tonight's Log reads them so).
  */
@@ -502,6 +520,13 @@ export function alertMessage(
     case 'payment_stranded':
       return { title: words.paymentStranded(table), body: words.paymentStrandedBody(source) }
     case 'payment_capture_failed':
+      // A booking's prepayment has no table and no bill (#657): its words name the booking.
+      if (aboutBooking(alert, context)) {
+        return {
+          title: words.prepaymentCaptureFailed(venueName),
+          body: words.prepaymentCaptureFailedBody,
+        }
+      }
       return {
         title: words.paymentCaptureFailed(venueName, table),
         body: words.paymentCaptureFailedBody(source),
@@ -529,6 +554,7 @@ export function alertMessage(
       }
     }
     case 'payment_stuck':
+      if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
     case 'paying_unstable':
       return { title: words.payingUnstable(venueName), body: '' }
@@ -542,7 +568,7 @@ export function alertMessage(
         }
       }
       // A booking's prepayment has no table (#584): its words name the booking, never a table.
-      if (typeof alert.details.reservationId === 'string' && context.tableLabel === null) {
+      if (aboutBooking(alert, context)) {
         return { title: words.prepaymentRefunded(provider, source), body: '' }
       }
       return { title: words.paymentRefunded(table, provider, source), body: '' }

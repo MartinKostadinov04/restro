@@ -16,6 +16,7 @@ vi.mock('@/server/reservations/actions', () => ({
   setPrepaymentAmountAction: vi.fn(),
   sendPaymentLinkAction: vi.fn(),
   paidInCashAction: vi.fn(),
+  closeUnresolvedPrepaymentAction: vi.fn(),
 }))
 
 type Offers = RvDetailView['prepaymentOffers']
@@ -27,6 +28,7 @@ const NO_OFFERS: Offers = {
   record: true,
   amountMinor: null,
   currency: 'EUR',
+  closeUnresolved: false,
 }
 
 const frame = (payRule: boolean, device = false, manage = true): RvFrame => ({
@@ -64,6 +66,7 @@ const HELD: ReservationPrepaymentRead = {
   amountMinor: 2000,
   heldMinor: 2000,
   currency: 'EUR',
+  closableAt: null,
 }
 
 describe("the sheet's Prepayment line (#582)", () => {
@@ -190,6 +193,7 @@ const PENDING: ReservationPrepaymentRead = {
   amountMinor: 2000,
   heldMinor: 2000,
   currency: 'EUR',
+  closableAt: null,
 }
 
 const pendingDetail = (
@@ -381,6 +385,64 @@ describe("the sheet's money still wanted (#583)", () => {
     expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
     expect(screen.getByTestId('rv-prepay-cant').textContent).toBe(
       'Only someone who sets the pay rule changes the amount.',
+    )
+  })
+})
+
+describe("the sheet's Close as unresolved (#661)", () => {
+  /** A held card whose capture never settled, 7 days past its deadline. */
+  const STUCK: ReservationPrepaymentRead = {
+    ...HELD,
+    closableAt: new Date('2026-11-10T00:00:00Z'),
+  }
+
+  it('is not offered before the 7 days, or to someone who is not the owner', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(STUCK, { closeUnresolved: false })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onCloseUnresolved={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('rv-prepay-unresolved')).toBeNull()
+  })
+
+  it("asks first, saying nothing reaches the provider and to check the provider's dashboard", async () => {
+    const user = userEvent.setup()
+    const onCloseUnresolved = vi.fn()
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(STUCK, { closeUnresolved: true })}
+        frame={frame(false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onCloseUnresolved={onCloseUnresolved}
+      />,
+    )
+    await user.click(screen.getByTestId('rv-prepay-unresolved'))
+    const dialog = screen.getByTestId('rv-prepay-unresolved-dialog')
+    expect(dialog.textContent).toContain("Close Maria's prepayment as unresolved?")
+    expect(dialog.textContent).toContain('sends nothing to the payment provider')
+    expect(dialog.textContent).toContain("payment provider's dashboard")
+    await user.click(screen.getByTestId('rv-prepay-unresolved-dialog-do'))
+    expect(onCloseUnresolved).toHaveBeenCalledWith(
+      expect.objectContaining({ reservationId: 'rv_one', party: 'Maria' }),
+    )
+  })
+
+  it("reads the closed prepayment as unresolved, pointing at the provider's dashboard", () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail({ ...STUCK, state: 'unresolved', closableAt: null }, {})}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
+      "Closed as unresolved · check the payment in your payment provider's dashboard",
     )
   })
 })
