@@ -32,6 +32,7 @@ import {
   CircleIcon,
   ClockIcon,
   type LucideIcon,
+  ReceiptTextIcon,
   SofaIcon,
   TableIcon,
   TriangleAlertIcon,
@@ -72,6 +73,9 @@ const SYMBOL_ICON: Record<SpotSymbol, LucideIcon> = {
 // the hostess to do something now. A block is dashed, which is a shape, not a colour (WCAG 1.4.1).
 const STATE_LOOK: Record<RvSpotState, { readonly icon: LucideIcon; readonly tile: string }> = {
   free: { icon: CircleIcon, tile: 'border-border bg-card text-foreground' },
+  // Busy: a table with an order on it and no reservation (#446). A solid, firmer border than Free,
+  // and its own symbol, so it never rests on a colour.
+  busy: { icon: ReceiptTextIcon, tile: 'border-foreground/40 bg-card text-foreground' },
   held: { icon: ClockIcon, tile: 'border-foreground/25 bg-muted/50 text-foreground' },
   sitting: { icon: UsersIcon, tile: 'border-foreground/50 bg-muted text-foreground' },
   late: { icon: TriangleAlertIcon, tile: 'border-warning bg-warning/20 text-foreground' },

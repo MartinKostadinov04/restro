@@ -51,7 +51,7 @@ type EveryStatus<T extends readonly ReservationStatus[]> = [
 export type RvStatus = EveryStatus<typeof RV_STATUSES>[number]
 
 /**
- * The same hold for the plan's five spot states (`src/reservations/spot-states.ts`): a state core
+ * The same hold for the plan's six spot states (`src/reservations/spot-states.ts`): a state core
  * derives and the browser has no word for would make this type `never`, and the plan's views below
  * stop compiling rather than a tile drawing a state nobody can read.
  */

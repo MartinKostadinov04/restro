@@ -2,7 +2,7 @@
 
 // Venue › Reservations, the floor plan (#327; D134, D137, D141, D123, D107). The second view of
 // the tab: the club's own room, every spot with its name, its kind's symbol and its state tonight,
-// and a legend that names all five states — a hostess must read this at a glance at 02:00, so the
+// and a legend that names all six states — a hostess must read this at a glance at 02:00, so the
 // state is never a colour alone and never behind a toggle.
 //
 // It only reads the plan. The writes it offers — keep a spot back from booking and lift that block

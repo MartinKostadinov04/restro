@@ -2787,6 +2787,8 @@
     "tab_view_list": "List",
     "p_states": "States",
     "p_free": "No reservation",
+    "p_busy": "Busy",
+    "p_busy_note": "There is an order on this table. No reservation holds the spot.",
     "p_held": "Held",
     "p_sitting": "Sitting",
     "p_late": "Late",

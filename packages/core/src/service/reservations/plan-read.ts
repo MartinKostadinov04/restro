@@ -31,8 +31,10 @@ import {
   reservationSettings,
   reservationSpots,
   reservations,
+  sentOrders,
   sittings,
   spots,
+  tableOrders,
   venueSpotKinds,
   venueTables,
   withTenant,
@@ -373,19 +375,21 @@ export async function holdsOfNight(
 }
 
 /**
- * Which of these tables are open for phones (ticket #329). The one thing the floor plan reads off
- * the floor: not a bill, not a payment, not a line — only whether the table has a sitting with no
- * end, which is exactly what "open for phones" means (`sittings.ts`). A night that has passed is
- * never asked: it has no "now".
+ * Which of these tables are open for phones, and which already have something on them: the lines
+ * of the open round, and whether a round was already sent in that sitting. `hadBillLines` carries
+ * a reading the POS gave that sitting, so a bill opened at the POS counts too (#329).
  */
-export async function openTablesAmong(
+export async function openTables(
   tx: ReadTx,
   venueId: string,
   tableIds: readonly string[],
-): Promise<Set<string>> {
-  if (tableIds.length === 0) return new Set()
-  const rows = await tx
-    .select({ tableId: sittings.tableId })
+): Promise<
+  Map<string, { readonly open: boolean; readonly bill: boolean; readonly hasOrder: boolean }>
+> {
+  const byTable = new Map<string, { open: boolean; bill: boolean; hasOrder: boolean }>()
+  if (tableIds.length === 0) return byTable
+  const open = await tx
+    .select({ id: sittings.id, tableId: sittings.tableId, hadBillLines: sittings.hadBillLines })
     .from(sittings)
     .where(
       and(
@@ -394,7 +398,46 @@ export async function openTablesAmong(
         isNull(sittings.endedAt),
       ),
     )
-  return new Set(rows.map((row) => row.tableId))
+  if (open.length === 0) return byTable
+  // The open sitting's own bag, by sitting: a table keeps an order row for each sitting it has had,
+  // and an earlier sitting's empty one must never stand in for this one's (#419).
+  const orders = await tx
+    .select({
+      sittingId: tableOrders.sittingId,
+      lines: sql<number>`jsonb_array_length(${tableOrders.lines})`,
+    })
+    .from(tableOrders)
+    .where(
+      and(
+        eq(tableOrders.venueId, venueId),
+        inArray(
+          tableOrders.sittingId,
+          open.map((row) => row.id),
+        ),
+      ),
+    )
+  const lines = new Map(orders.map((row) => [row.sittingId, Number(row.lines)]))
+  const sent = new Set(
+    (
+      await tx
+        .select({ sittingId: sentOrders.sittingId })
+        .from(sentOrders)
+        .where(
+          inArray(
+            sentOrders.sittingId,
+            open.map((row) => row.id),
+          ),
+        )
+    ).map((row) => row.sittingId),
+  )
+  for (const row of open) {
+    byTable.set(row.tableId, {
+      open: true,
+      bill: row.hadBillLines || sent.has(row.id) || (lines.get(row.id) ?? 0) > 0,
+      hasOrder: sent.has(row.id) || (lines.get(row.id) ?? 0) > 0,
+    })
+  }
+  return byTable
 }
 
 /** One hold as a sheet reads it. `now` says whether it covers the moment asked about. */
@@ -509,9 +552,9 @@ export async function readFloorPlan(
 
     // Which of the spots' tables are open for phones: said on the spot's sheet (ticket #329), and
     // never part of what the spot reads as (walk P21, #419).
-    const openTables = passed
-      ? new Set<string>()
-      : await openTablesAmong(
+    const tableFacts = passed
+      ? new Map<string, { readonly open: boolean; readonly hasOrder: boolean }>()
+      : await openTables(
           tx,
           reader.venue.id,
           found.flatMap((row) => (row.tableId === null ? [] : [row.tableId])),
@@ -533,10 +576,14 @@ export async function readFloorPlan(
         continue
       }
       const own = holds.get(row.id) ?? []
-      const tableOpen = row.tableId !== null && openTables.has(row.tableId)
+      const tableOpen = row.tableId !== null && tableFacts.has(row.tableId)
       // A night that has passed has no "now" to ask about: its state is what the spot was used
       // for, and nothing on it covers a moment.
-      const state = passed ? spotStateOfNight(own) : spotStateAt(own, now)
+      // Tonight, a spot nothing holds reads Busy when its table has an order on it (#446).
+      const hasOrder = row.tableId !== null && tableFacts.get(row.tableId)?.hasOrder === true
+      const state = passed
+        ? spotStateOfNight(own)
+        : spotStateAt(own, now, { tableHasOrder: hasOrder })
       const lead = passed ? null : leadingHold(own, state, now)
       drawn.push({
         id: row.id,
