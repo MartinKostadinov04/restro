@@ -47,6 +47,7 @@ import {
   type GuestLinkRefusal,
   type GuestPayReply,
   GuestPayReplySchema,
+  GuestPayRequestSchema,
   guestLinkRefusalOf,
 } from '@restro/shell'
 
@@ -246,8 +247,9 @@ export async function handleGuestLinkPay(
   } catch {
     return payRefusal('invalid_request', 400)
   }
-  // The same body as the Cancel's: the venue, the page's action id and Turnstile's token.
-  const parsed = GuestCancelRequestSchema.safeParse(raw)
+  // The Cancel's body (the venue, the page's action id and Turnstile's token), and the guest's
+  // "Email me the receipt" tick (#668).
+  const parsed = GuestPayRequestSchema.safeParse(raw)
   if (!parsed.success) return payRefusal('invalid_request', 400)
   if (!allowed(deps.limiter ?? bookingLinks, request)) return payRefusal('rate_limited', 429)
   const form = parsed.data
@@ -263,6 +265,7 @@ export async function handleGuestLinkPay(
       onGuard: (kind) => logInfo('booking_link_guard', { guard: kind, venueId: form.venue }),
       queueJobs: deps.queueJobs ?? queuePaymentSteps,
       prepaymentsAllowed: deps.prepaymentsAllowed === true,
+      receiptByEmail: form.receiptByEmail,
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
     if (result.status !== 'accepted' || result.prepaymentHandle === undefined) {

@@ -165,15 +165,23 @@ describe("a guest's own link to his booking (#579)", () => {
     const asked = {
       ...CONFIRMED,
       state: 'requested' as const,
-      prepayment: { amountMinor: 2000, currency: 'EUR' as const, canPay: true },
+      prepayment: {
+        amountMinor: 2000,
+        currency: 'EUR' as const,
+        canPay: true,
+        receiptEmail: false,
+      },
     }
     const { rerender } = draw(linkOf({ booking: asked, pay }))
     expect(screen.getByRole('heading', { name: 'Prepayment' })).toBeTruthy()
     expect(
       screen.getByText(/The club asks for a prepayment of .*20.* for this booking\./),
     ).toBeTruthy()
+    // A venue that cannot email the receipt: no tick, and the pay step asks for none.
+    expect(screen.queryByLabelText('Email me the receipt')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Pay the prepayment' }))
     expect(pay).toHaveBeenCalledTimes(1)
+    expect(pay).toHaveBeenCalledWith(false)
     rerender(
       <EditorialMarketBooking
         view={view}
@@ -200,11 +208,44 @@ describe("a guest's own link to his booking (#579)", () => {
   it('says the amount without a Pay button where the guest may not pay here', () => {
     const asked = {
       ...CONFIRMED,
-      prepayment: { amountMinor: 2000, currency: 'EUR' as const, canPay: false },
+      prepayment: {
+        amountMinor: 2000,
+        currency: 'EUR' as const,
+        canPay: false,
+        receiptEmail: true,
+      },
     }
     draw(linkOf({ booking: asked, pay: vi.fn() }))
     expect(screen.getByRole('heading', { name: 'Prepayment' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Pay the prepayment' })).toBeNull()
+    expect(screen.queryByLabelText('Email me the receipt')).toBeNull()
+  })
+
+  it('asks for the receipt by email on the pay step where the venue can send one (#668)', () => {
+    const asked = {
+      ...CONFIRMED,
+      state: 'requested' as const,
+      prepayment: { amountMinor: 2000, currency: 'EUR' as const, canPay: true, receiptEmail: true },
+    }
+    // Left unticked: the pay step says no.
+    const no = vi.fn()
+    draw(linkOf({ booking: asked, pay: no }))
+    const unticked = screen.getByLabelText('Email me the receipt') as HTMLInputElement
+    expect(unticked.checked).toBe(false)
+    expect(unticked.closest('[data-part]')?.getAttribute('data-part')).toBe('booking.receipt-email')
+    fireEvent.click(screen.getByRole('button', { name: 'Pay the prepayment' }))
+    expect(no).toHaveBeenCalledWith(false)
+    cleanup()
+    // Ticked: the pay step says yes.
+    const yes = vi.fn()
+    draw(linkOf({ booking: asked, pay: yes }))
+    fireEvent.click(screen.getByLabelText('Email me the receipt'))
+    fireEvent.click(screen.getByRole('button', { name: 'Pay the prepayment' }))
+    expect(yes).toHaveBeenCalledWith(true)
+    cleanup()
+    // In Bulgarian, the booking page's own words.
+    draw(linkOf({ booking: asked, pay: vi.fn() }), { ...BOOKING, locale: 'bg_BG' })
+    expect(screen.getByLabelText('Изпратете ми касовата бележка по имейл')).toBeTruthy()
   })
 
   it('speaks Bulgarian on a Bulgarian page', () => {
