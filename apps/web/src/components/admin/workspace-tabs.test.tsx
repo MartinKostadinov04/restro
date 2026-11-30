@@ -8,6 +8,9 @@ import { renderWithIntl } from '@/test-utils'
 import {
   canonicalScreenAddress,
   FIRST_SECTION_OF,
+  firstSectionOf,
+  hoursModuleOf,
+  hoursScreenOf,
   legacyVenueAddress,
   NO_SETTINGS_RIGHTS,
   SETTINGS_MODULE_OF,
@@ -55,6 +58,14 @@ describe('the venue’s screens, declared once', () => {
       'reservations',
     ])
     expect(sharedDeviceTabsOf().map((tab) => tab.value)).toEqual(['tonight'])
+  })
+
+  it('takes an off module’s tab from a shared device (D155, #461)', () => {
+    const tabs = (ordering: boolean, reservations: boolean) =>
+      sharedDeviceTabsOf({ reservations: true }, { ordering, reservations }).map((tab) => tab.value)
+    expect(tabs(false, true)).toEqual(['reservations'])
+    expect(tabs(true, false)).toEqual(['tonight'])
+    expect(tabs(false, false)).toEqual([])
   })
 
   it('reads an old tab where its content went (D97, D129, CF-09b)', () => {
@@ -290,6 +301,49 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
   })
 })
 
+describe('Hours follows the module that is on (D155, #461)', () => {
+  const offer = (ordering: boolean, reservations: boolean) => ({
+    hasTill: true,
+    rights: { ...everything.rights, modules: { ordering, reservations } },
+  })
+
+  it('names the screen that shows Hours: Ordering’s, else Reservations’, else none', () => {
+    expect(hoursModuleOf({ ordering: true, reservations: true })).toBe('ordering')
+    expect(hoursModuleOf({ ordering: true, reservations: false })).toBe('ordering')
+    expect(hoursScreenOf({ ordering: false, reservations: true })).toBe('reservations-settings')
+    expect(hoursScreenOf({ ordering: false, reservations: false })).toBeNull()
+  })
+
+  it('makes Hours the first of Reservations’ sections with Ordering off', () => {
+    const { rights } = offer(false, true)
+    expect(settingsSectionsOf(true, rights, 'reservations')).toEqual(['hours', 'reservations'])
+    expect(settingsSectionsOf(true, rights, 'ordering')).toEqual([])
+    expect(firstSectionOf('reservations', rights)).toBe('hours')
+    // Unchanged with Ordering on.
+    expect(settingsSectionsOf(true, offer(true, true).rights, 'reservations')).toEqual([
+      'reservations',
+    ])
+  })
+
+  it.each([
+    // [ordering, reservations, screen, query, where it is sent (null: left as it is)]
+    [true, true, 'ordering-settings', '', null],
+    [true, true, 'reservations-settings', 'section=hours', '/venues/vn_1/ordering/settings'],
+    [false, true, 'reservations-settings', '', null],
+    [false, true, 'reservations-settings', 'section=hours', '/venues/vn_1/reservations/settings'],
+    [false, true, 'reservations-settings', 'section=reservations', null],
+    // With neither module on, Hours is not shown: the venue's own Settings opens instead.
+    [false, false, 'settings', 'section=hours', '/venues/vn_1/settings'],
+  ] as const)(
+    'ordering %s, reservations %s: %s?%s → %s',
+    (ordering, reservations, screen, query, to) => {
+      expect(
+        screenAddressRedirect('vn_1', screen, parse(query), offer(ordering, reservations)),
+      ).toBe(to)
+    },
+  )
+})
+
 describe('legacyVenueAddress: an old ?tab= link leads to the screen it meant (#460)', () => {
   it.each([
     ['', 'studio', {}],
@@ -336,5 +390,38 @@ describe('legacyVenueAddress: an old ?tab= link leads to the screen it meant (#4
       Object.entries(address.query).filter((entry) => typeof entry[1] === 'string'),
     )
     expect(written).toEqual(query)
+  })
+
+  // An old Hours link lands on the Hours that exists (D155, #461), never on an off module's 404.
+  it.each([
+    [true, true, 'ordering-settings', {}],
+    [true, false, 'ordering-settings', {}],
+    [false, true, 'reservations-settings', {}],
+    [false, false, 'settings', {}],
+  ] as const)(
+    '?tab=settings&section=hours with Ordering %s and Reservations %s → %s %j',
+    (ordering, reservations, screenName, query) => {
+      const address = legacyVenueAddress(parse('tab=settings&section=hours'), {
+        ordering,
+        reservations,
+      })
+      expect(address.screen).toBe(screenName)
+      expect(address.screen).toBe(hoursScreenOf({ ordering, reservations }) ?? 'settings')
+      const written = Object.fromEntries(
+        Object.entries(address.query).filter((entry) => typeof entry[1] === 'string'),
+      )
+      expect(written).toEqual(query)
+    },
+  )
+
+  it('keeps Reservations’ own section a section once Hours leads its Settings', () => {
+    const address = legacyVenueAddress(parse('tab=settings&section=reservations'), {
+      ordering: false,
+      reservations: true,
+    })
+    expect(address).toEqual({
+      screen: 'reservations-settings',
+      query: { section: 'reservations', connection: undefined },
+    })
   })
 })

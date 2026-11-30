@@ -22,6 +22,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { isVenueSlug } from '../guest-files'
 import { isId, type NodeId, newId } from '../ids'
 import { LOCALES, type Locale } from '../locales'
+import { MODULES_SETTINGS_KEY, type VenueModules, VenueModulesSchema } from '../modules'
 import { CURRENCIES, type Currency } from '../money'
 import { newPublicId } from '../public-id'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
@@ -147,6 +148,13 @@ export interface ProvisionVenueInput {
   readonly currency?: Currency
   readonly defaultLocale?: Locale
   readonly enabledLocales?: readonly Locale[]
+  /**
+   * The modules the venue starts with (D155, #461): the admin's "new venue" passes
+   * `NEW_VENUE_MODULES`, the menu only. Left out, the venue stores no switch and reads as every
+   * venue did before it (`MODULES_BEFORE_THE_SWITCH`): what scripts and tests that make a venue to
+   * work its night rely on.
+   */
+  readonly modules?: VenueModules
 }
 
 /** Postgres error code of the failure inside a Drizzle error (Drizzle wraps the driver error). */
@@ -172,6 +180,8 @@ interface CheckedVenue {
   readonly currency: Currency
   readonly defaultLocale: Locale
   readonly enabledLocales: Locale[]
+  /** The venue's first settings: its modules, when the input names them. */
+  readonly settings: Record<string, unknown>
 }
 
 /** Refuses a malformed name, slug, time zone, currency or locale list before the database is touched. */
@@ -218,6 +228,13 @@ function checkedVenue(tenantId: string, input: ProvisionVenueInput): CheckedVenu
       'the default locale must be one of the enabled locales',
     )
   }
+  let settings: Record<string, unknown> = {}
+  if (input.modules !== undefined) {
+    const modules = VenueModulesSchema.safeParse(input.modules)
+    if (!modules.success)
+      throw new ProvisionError('invalid_input', 'the modules must be three switches')
+    settings = { [MODULES_SETTINGS_KEY]: modules.data }
+  }
   return {
     name,
     slug: input.slug,
@@ -226,6 +243,7 @@ function checkedVenue(tenantId: string, input: ProvisionVenueInput): CheckedVenu
     currency,
     defaultLocale,
     enabledLocales,
+    settings,
   }
 }
 

@@ -2,8 +2,8 @@
 // its modules (ordering, reservations; D155) and the venue itself — each entry opening one screen
 // at its own path (`venuePath`, #460). Each module has its own "Settings" (D156). A new module is one
 // group here plus its screens. The page's guard decides again who may open what: a missing entry is
-// a convenience, never the guard.
-import { type VenueScreen, venuePath } from '@restro/core'
+// a convenience, never the guard. A module the venue switched off (D155, #461) loses its group.
+import { type VenueModule, type VenueModules, type VenueScreen, venuePath } from '@restro/core'
 import {
   CalendarDaysIcon,
   ConciergeBellIcon,
@@ -36,6 +36,8 @@ export type VenueNavGroupKey = 'menu' | 'ordering' | 'reservations' | 'venue'
 export interface VenueNavGroup {
   readonly key: VenueNavGroupKey
   readonly labelKey: string
+  /** The module the group is (D155): shown only while the venue has it on. */
+  readonly module?: VenueModule
   readonly entries: readonly VenueNavEntry[]
 }
 
@@ -60,6 +62,7 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
   {
     key: 'ordering',
     labelKey: 'nav.groups.ordering',
+    module: 'ordering',
     entries: [
       {
         key: 'tonight',
@@ -73,6 +76,7 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
   {
     key: 'reservations',
     labelKey: 'nav.groups.reservations',
+    module: 'reservations',
     entries: [
       {
         key: 'reservations',
@@ -90,16 +94,22 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
 export interface VenueNavViewer {
   /** `reservations.tonight` at this venue (D141, #326): the night's list is theirs. */
   readonly reservations: boolean
+  /** The venue's modules (D155): a module that is off loses its group. */
+  readonly modules: VenueModules
 }
 
 /** The groups this person is shown at a venue; a group keeps its Settings whatever else goes. */
 export function venueNavGroupsOf(viewer: VenueNavViewer): readonly VenueNavGroup[] {
-  return VENUE_NAV_GROUPS.map((group) => ({
-    ...group,
-    entries: group.entries.filter(
-      (entry) => entry.screen !== 'reservations' || viewer.reservations,
-    ),
-  })).filter((group) => group.entries.length > 0)
+  return VENUE_NAV_GROUPS.filter(
+    (group) => group.module === undefined || viewer.modules[group.module],
+  )
+    .map((group) => ({
+      ...group,
+      entries: group.entries.filter(
+        (entry) => entry.screen !== 'reservations' || viewer.reservations,
+      ),
+    }))
+    .filter((group) => group.entries.length > 0)
 }
 
 /** The address an entry opens, at one venue. */

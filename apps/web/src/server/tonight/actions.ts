@@ -6,7 +6,7 @@
 // action — or, with no PIN, the person whose own short session is still on the device (D141 12.11,
 // #324); then it calls tables.ts, whose service write path checks the permission. The mark of a
 // payment table is a settings change: it takes no PIN, only the person's own sign-in.
-import { idSchema } from '@restro/core'
+import { idSchema, readModules } from '@restro/core'
 import {
   endpointHashOf,
   PushSubscribeSchema,
@@ -234,7 +234,9 @@ export async function nightEndPreviewAction(
   try {
     const { organization, user, sessionId } = await requireTenant()
     const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false, error: 'venue_missing' }
+    // An off Ordering (D155, #461) is refused like a missing venue: its screens are gone.
+    if (!venue || !readModules(venue.settings).ordering)
+      return { ok: false, error: 'venue_missing' }
     const now = new Date()
     const read = await readNightEndPreview(getPool(), {
       tenantId: organization.id,
@@ -555,7 +557,7 @@ export async function tableBillAction(input: unknown): Promise<
   try {
     const { organization, user, sessionId } = await requireTenant()
     const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false }
+    if (!venue || !readModules(venue.settings).ordering) return { ok: false }
     // As Tonight's own reads ask: a quick answer, so its tablet reads, and another venue's doesn't
     // (RR-84).
     const access = await readVenueAccess(getPool(), {
@@ -602,7 +604,7 @@ export async function tableBookedLaterAction(
   try {
     const { organization, user, sessionId } = await requireTenant()
     const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false }
+    if (!venue || !readModules(venue.settings).ordering) return { ok: false }
     const read = await readTablesTonight(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,

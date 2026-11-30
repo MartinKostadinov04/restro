@@ -2,12 +2,28 @@
 // of ours serves one till venue (`tillVenueLinks`), and a till venue's places are mirrored into
 // the platform's `tables` (`tillPlaces`, D95). Platform code reads them under these names, so no
 // vendor word reaches it; the columns are the connector package's own.
-import { barsyVenues, integrations, venues } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { barsyVenues, integrations, type ReadTx, venues } from '@restro/db'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { mirrorTillVenueIn } from '../apply/barsy-venues'
 
 export { barsyVenues as tillVenueLinks, places as tillPlaces } from '@restro/db'
+
+/**
+ * Whether the venue's source can take orders onto a bill (D155, K12c): the venue serves a till
+ * venue of a POS instance in use, so a sent order has a bill to go onto (D122). A hand-made venue
+ * has no till and no bill. The integration layer's answer for the module switch: the platform never
+ * reads it from a POS's name.
+ */
+export async function venueTakesOrdersOntoBill(tx: ReadTx, venueId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ bid: barsyVenues.bid })
+    .from(barsyVenues)
+    .innerJoin(integrations, eq(integrations.id, barsyVenues.integrationId))
+    .where(and(eq(barsyVenues.venueId, venueId), isNull(integrations.removedAt)))
+    .limit(1)
+  return row !== undefined
+}
 
 /** The till venue a venue of ours served before it was deleted (`venues.settings.till_before_delete`). */
 export interface TillLink {

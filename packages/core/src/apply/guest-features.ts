@@ -12,6 +12,7 @@ import { z } from 'zod'
 
 import { idSchema } from '../ids'
 import { hasPrivacyNotice } from '../legal-details'
+import { readModules } from '../modules'
 import {
   canonicalFeatures,
   type GuestFeatures,
@@ -33,6 +34,11 @@ export type GuestFeaturesErrorCode =
    * nothing was written. Ordering already on stays on.
    */
   | 'privacy_missing'
+  /**
+   * Ordering, the bill, paying or a waiter call was being offered while the venue's Ordering module
+   * is off (D155, #461): switch the module on first. Nothing was written.
+   */
+  | 'ordering_off'
 
 /** Thrown by `setGuestFeatures`. */
 export class GuestFeaturesError extends Error {
@@ -78,6 +84,16 @@ export async function setGuestFeatures(
       )
     }
     const previous = readGuestFeatures(locked.venue.settings)
+    if (
+      features !== null &&
+      offersOrderingService(features) &&
+      !readModules(locked.venue.settings).ordering
+    ) {
+      throw new GuestFeaturesError(
+        'ordering_off',
+        'the venue ordering module is off: switch it on before offering its services',
+      )
+    }
     if (features?.ordering && !previous.ordering && !hasPrivacyNotice(locked.venue.settings)) {
       throw new GuestFeaturesError(
         'privacy_missing',
@@ -89,4 +105,9 @@ export async function setGuestFeatures(
     await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
     return readGuestFeatures(settings)
   })
+}
+
+/** A service of the Ordering module (D155): everything a guest is offered but the menu's filters. */
+function offersOrderingService(features: GuestFeatures): boolean {
+  return features.ordering || features.bill || features.pay || features.call_waiter.enabled
 }

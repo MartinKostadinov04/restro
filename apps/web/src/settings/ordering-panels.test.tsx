@@ -42,6 +42,7 @@ function view(
     email: 'owner@example.com',
     privacyNotice: true,
     orderingOn: false,
+    orderingModule: true,
     legal: null,
     canEditLegal: true,
     ...more,
@@ -231,6 +232,21 @@ describe('Settings › Hours', () => {
     unmount()
     renderWithIntl(<HoursPanel view={view({}, { hasPos: false })} />)
     expect(screen.queryByTestId('hours-preopen')).toBeNull()
+  })
+
+  it('offers none of Ordering’s parts while the Ordering module is off (D155, #461)', () => {
+    const { unmount } = renderWithIntl(<HoursPanel view={view({}, { orderingModule: false })} />)
+    expect(screen.queryByTestId('hours-preopen')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Before opening' })).toBeNull()
+    expect(screen.getByText(/^When the venue is open\./)).toBeTruthy()
+    expect(screen.queryByText(/order from their phones/)).toBeNull()
+    expect(screen.getByTestId('hours-none').textContent).toBe('No night is open yet.')
+    // The days themselves stay: Reservations reads the hours and the closed nights.
+    expect(screen.getByRole('switch', { name: 'Thursday' })).toBeTruthy()
+    unmount()
+    renderWithIntl(<HoursPanel view={view({}, { orderingModule: false })} />, { locale: 'bg' })
+    expect(screen.getByTestId('hours-none').textContent).toBe('Още няма отворена вечер.')
+    expect(screen.getByText(/^Кога заведението е отворено\./)).toBeTruthy()
   })
 
   it('shows read-only values with one line and no controls for a role without the right', () => {

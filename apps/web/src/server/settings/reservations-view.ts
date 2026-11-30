@@ -4,7 +4,7 @@
 // data safe for the browser. Reads only; the writes are the server
 // actions in `reservations-actions.ts`, which the service write path checks again. Part 2's values
 // are not read here: no screen shows them (spec #321, decision 9).
-import { guestBookingPath, serviceDate } from '@restro/core'
+import { guestBookingPath, readModules, serviceDate } from '@restro/core'
 import { organizationAddress } from '@restro/core/apply'
 import {
   type PlanEditorRead,
@@ -13,6 +13,8 @@ import {
   readReservationSettings,
 } from '@restro/core/service'
 import type { Venue } from '@restro/db'
+
+import { hoursScreenOf, type SettingsVenueScreen } from '@/components/admin/workspace-tab-defs'
 
 import { getPool } from '../db'
 import { defaultQrBaseUrl } from '../env'
@@ -36,6 +38,11 @@ export interface ReservationsView {
    * Paying is set up, the currency and the provider's smallest amount.
    */
   readonly prepayment: PrepaymentTerms
+  /**
+   * The Settings screen that shows the venue's Hours (D155, #461: Ordering's while Ordering is on,
+   * this one's otherwise), or null with neither module on.
+   */
+  readonly hoursScreen: SettingsVenueScreen | null
   /** True when the person holds `settings.reservations`: otherwise the section is read-only. */
   readonly canChange: boolean
   /** The signed-in person's email, for the password again. */
@@ -96,6 +103,7 @@ export async function loadReservationsView(input: {
     ),
     plan,
     prepayment,
+    hoursScreen: hoursScreenOf(readModules(input.venue.settings)),
     canChange: input.canChange,
     email: input.email,
   }

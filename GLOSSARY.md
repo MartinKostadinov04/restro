@@ -25,7 +25,7 @@ A venue with no POS, whose menus Restro's users build and fully control. "By han
 _Avoid_: by-hand venue, Restro venue, manual venue
 
 **Module**:
-A part of what a venue does that it can have or not: Ordering, Reservations, later Song requests (D155, proposed). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. Interface: "Модул / Module"; code: `module`.
+A part of what a venue does that it can have or not: Ordering, Reservations, later Song requests (D155). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. Switched on per venue in Venue › Settings › Модули (`venues.settings.modules`, written by `setModules`); off means not shown and refused, and deletes nothing. A venue from before the switch reads with Ordering and Reservations on; a new venue starts with none. Interface: "Модул / Module"; code: `module`.
 _Avoid_: feature base, add-on, feature (clashes with Guest feature)
 
 **Screen**:

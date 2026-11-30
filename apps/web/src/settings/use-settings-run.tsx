@@ -80,6 +80,7 @@ const KNOWN = new Set([
   'settings_missing',
   'closed_dates_full',
   'spot_missing',
+  'module_off',
 ])
 
 /**

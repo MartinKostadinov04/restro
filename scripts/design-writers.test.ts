@@ -60,6 +60,8 @@ const SETTINGS_WRITERS: readonly string[] = [
   'packages/core/src/apply/floor.ts',
   'packages/core/src/apply/guest-features.ts',
   'packages/core/src/apply/languages.ts',
+  // reviewed by the lead 11-30 (#461, D67): writes only the `modules` key
+  'packages/core/src/apply/modules.ts',
   'packages/core/src/apply/ordering-settings.ts',
   'packages/core/src/apply/pay-first-settings.ts',
   'packages/core/src/apply/paying-settings.ts',
