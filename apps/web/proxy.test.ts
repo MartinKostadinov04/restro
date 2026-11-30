@@ -110,4 +110,30 @@ describe("proxy (the booking page's framing policy, #581, D178)", () => {
     const response = proxy(request('/venues', 'restro.session_token=abc.def'))
     expect(response.headers.get('content-security-policy')).toBeNull()
   })
+
+  describe('remembering the last venue (D158)', () => {
+    const SESSION = 'restro.session_token=abc.def'
+    const VENUE = 'vn_0123456789abcdefABCDEF'
+
+    it('sets a session cookie with only our venue id, httpOnly and SameSite=Lax', () => {
+      const cookie = proxy(request(`/venues/${VENUE}/studio`, SESSION)).cookies.get(
+        'restro_last_venue',
+      )
+      expect(cookie?.value).toBe(VENUE)
+      expect(cookie?.httpOnly).toBe(true)
+      expect(cookie?.sameSite).toBe('lax')
+      expect(cookie?.maxAge).toBeUndefined()
+    })
+
+    it('sets nothing for the list, a made-up id, a prefetch or a request without a session', () => {
+      for (const path of ['/venues', '/venues/vn_x/studio', '/venues/nd_0123456789abcdefABCDEF']) {
+        expect(proxy(request(path, SESSION)).cookies.get('restro_last_venue'), path).toBeUndefined()
+      }
+      const prefetch = new NextRequest(`http://localhost:3000/venues/${VENUE}`, {
+        headers: { cookie: SESSION, 'next-router-prefetch': '1' },
+      })
+      expect(proxy(prefetch).cookies.get('restro_last_venue')).toBeUndefined()
+      expect(proxy(request(`/venues/${VENUE}`)).cookies.get('restro_last_venue')).toBeUndefined()
+    })
+  })
 })
