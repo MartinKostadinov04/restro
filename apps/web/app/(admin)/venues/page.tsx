@@ -46,7 +46,7 @@ async function openableVenueCards(person: VenuePerson): Promise<VenueCardData[]>
     cards.map(async (card) => {
       const venue = await getVenue(person.tenantId, card.id)
       if (venue === null) return false
-      return venueScreensOf(await venueViewerOf(person, venue, false, false)).length > 0
+      return venueScreensOf(await venueViewerOf(person, venue, null, false)).length > 0
     }),
   )
   return cards.filter((_, index) => opens[index])

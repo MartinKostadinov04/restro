@@ -14,8 +14,8 @@ import { reservationsOffered } from './reservations/load'
 import { canManageIntegration } from './roles'
 import { isOperator } from './staff/service'
 import { sharedDeviceOf } from './staff/shared-device'
-import { opensVenueScreen, type VenueViewer } from './venue-screen-rules'
-import { getVenue } from './venues'
+import { type OrganizationViewer, opensVenueScreen, type VenueViewer } from './venue-screen-rules'
+import { getVenue, listVenues } from './venues'
 
 /** The signed-in person, as `requireTenant` gives them. */
 export interface VenuePerson {
@@ -63,21 +63,29 @@ async function venueRoleOf(
 }
 
 /**
- * Who `person` is at `venue`. `sharedDevice` is whether this session is a shared device of the
- * organisation; `everyVenue` is `reachesEveryVenue(person)`, read once per request by a caller that
- * asks for several venues.
+ * Who `person` is at `venue`. `deviceVenueId` is the venue this session is a shared device of, or
+ * null for a person's own sign-in; `everyVenue` is `reachesEveryVenue(person)`, read once per
+ * request by a caller that asks for several venues.
  */
 export async function venueViewerOf(
   person: VenuePerson,
   venue: { readonly id: string; readonly settings?: unknown },
-  sharedDevice: boolean,
+  deviceVenueId: string | null,
   everyVenue: boolean,
 ): Promise<VenueViewer> {
   const [role, reservations] = await Promise.all([
-    venueRoleOf(person, venue.id, everyVenue),
+    // A shared device is its own venue's and no other's (D122 §7), whoever's account it is.
+    deviceVenueId !== null
+      ? { venueRole: deviceVenueId === venue.id, staffOnly: false }
+      : venueRoleOf(person, venue.id, everyVenue),
     reservationsOffered({ ...person, venueId: venue.id }),
   ])
-  return { sharedDevice, ...role, reservations, modules: readModules(venue.settings) }
+  return {
+    sharedDevice: deviceVenueId !== null,
+    ...role,
+    reservations,
+    modules: readModules(venue.settings),
+  }
 }
 
 /** Who `person` is at `venue`, reading for this one venue whether the session is a shared device. */
@@ -89,7 +97,7 @@ export async function venueViewerFor(
     sharedDeviceOf(person.tenantId, person.sessionId),
     reachesEveryVenue(person),
   ])
-  return venueViewerOf(person, venue, device !== null, everyVenue)
+  return venueViewerOf(person, venue, device?.venueId ?? null, everyVenue)
 }
 
 /**
@@ -105,4 +113,34 @@ export async function mayOpenVenueScreen(
   const venue = await getVenue(person.tenantId, venueId)
   if (venue === null) return false
   return opensVenueScreen(screen, await venueViewerFor(person, venue))
+}
+
+/**
+ * Who `person` is across the organisation, for its Settings (D157), and the venue this session is a
+ * shared device of, if it is one.
+ */
+export async function organizationViewerFor(
+  person: VenuePerson,
+): Promise<{ viewer: OrganizationViewer; deviceVenueId: string | null }> {
+  const [device, everyVenue] = await Promise.all([
+    sharedDeviceOf(person.tenantId, person.sessionId),
+    reachesEveryVenue(person),
+  ])
+  if (device !== null || everyVenue) {
+    return {
+      viewer: { sharedDevice: device !== null, everyVenue, staffOnlyAt: [] },
+      deviceVenueId: device?.venueId ?? null,
+    }
+  }
+  const roles = await Promise.all(
+    (await listVenues(person.tenantId)).map((venue) => venueRoleOf(person, venue.id, false)),
+  )
+  return {
+    viewer: {
+      sharedDevice: false,
+      everyVenue: false,
+      staffOnlyAt: roles.filter((role) => role.venueRole).map((role) => role.staffOnly),
+    },
+    deviceVenueId: null,
+  }
 }

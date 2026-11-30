@@ -5,7 +5,7 @@ import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
 import { loadIntegrationsView } from '@/server/integration/service'
 import { canManageIntegration } from '@/server/roles'
-import { requireTenant } from '@/server/session'
+import { organizationSettingsGuard } from '@/server/venue-page-guard'
 
 export async function generateMetadata() {
   const t = await getTranslations('settings')
@@ -14,10 +14,11 @@ export async function generateMetadata() {
 
 // Settings -> Integrations (D81): the systems the organisation uses, a tab for each, and in it the
 // named connections to that system. A server component (U4): it reads the whole page in one go and
-// hands the cards plain data. Everyone in the organisation may open it; owners and admins change
+// hands the cards plain data. Everyone in the organisation may open it but a shared device and a
+// staff-only sign-in (D157, `organizationSettingsGuard`); owners and admins change
 // things, the others see it read-only (the actions check the role again).
 export default async function SettingsIntegrationsPage() {
-  const { organization } = await requireTenant()
+  const { organization } = await organizationSettingsGuard()
   const t = await getTranslations('settings')
   const view = await loadIntegrationsView(
     {

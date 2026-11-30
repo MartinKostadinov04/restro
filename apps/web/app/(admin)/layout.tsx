@@ -52,7 +52,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     listVenues(organization.id).then((all) =>
       Promise.all(
         all.map(async (venue) => {
-          const viewer = await venueViewerOf(person, venue, false, everyVenue)
+          const viewer = await venueViewerOf(person, venue, null, everyVenue)
           return {
             id: venue.id,
             name: venue.name,

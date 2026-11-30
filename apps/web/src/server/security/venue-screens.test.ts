@@ -13,7 +13,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
-import { mayOpenVenueScreen } from '../venue-viewer'
+import { opensOrganizationSettings } from '../venue-screen-rules'
+import { mayOpenVenueScreen, organizationViewerFor } from '../venue-viewer'
 import { asked, refusingFetch } from './attack-session'
 import { ATTACKS } from './attack-table'
 import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
@@ -27,6 +28,16 @@ vi.mock('@/server/log', async () => (await import('./attack-session')).logModule
 
 /** The Studio's reads a person can call as server actions. */
 const STUDIO_READS = ['loadItemSheetAction', 'loadItemHistoryAction', 'previewDraftAction'] as const
+
+/** The Publish bar's writes, behind the same Studio rule (`publish/actions.ts`). */
+const PUBLISH_WRITES = [
+  'publishNowAction',
+  'approveHeldAction',
+  'rejectHeldAction',
+  'rollbackAction',
+  'saveAutomationAction',
+  'resumeAutoPublishAction',
+] as const
 
 type Who = 'owner' | 'admin' | 'manager' | 'staff' | 'member' | 'tablet'
 
@@ -75,7 +86,10 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
     return { userId, role, sessionId }
   }
 
-  const call = (org: SeededOrg, action: (typeof STUDIO_READS)[number]) => {
+  const call = (
+    org: SeededOrg,
+    action: (typeof STUDIO_READS)[number] | (typeof PUBLISH_WRITES)[number],
+  ) => {
     const entry = ATTACKS.find((attack) => attack.action === action)
     if (entry === undefined) throw new Error(`no attack for ${action}`)
     return entry.call(org, org)
@@ -116,6 +130,13 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
         expect(refused(action, answer), `${action} answered ${JSON.stringify(answer)}`).toBe(true)
       }
     }, 60_000)
+
+    it(`${who}: the Publish bar's writes are refused`, async () => {
+      const org = await orgWith(kind)
+      as(org, who)
+      for (const action of PUBLISH_WRITES)
+        expect(await call(org, action), action).toEqual({ ok: false, error: 'not_allowed' })
+    }, 60_000)
   }
 
   for (const [who, kind] of [
@@ -154,5 +175,26 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
     const plain = await orgWith(null)
     for (const screen of ['studio', 'settings', 'tonight'] as const)
       expect(await opens(plain, 'member', 0, screen), screen).toBe(false)
+  }, 120_000)
+
+  it('a shared device opens its own venue and no other (D122 §7)', async () => {
+    const org = await orgWith(null)
+    expect(await opens(org, 'tablet', 0, 'tonight')).toBe(true)
+    for (const screen of ['tonight', 'reservations', 'studio', 'settings'] as const)
+      expect(await opens(org, 'tablet', 1, screen), screen).toBe(false)
+  }, 60_000)
+
+  it('the organisation’s Settings, read from the rows (D157)', async () => {
+    const settingsOpen = async (org: SeededOrg, who: Who) =>
+      opensOrganizationSettings(
+        (await organizationViewerFor({ tenantId: org.tenantId, ...as(org, who) })).viewer,
+      )
+    const staff = await orgWith('staff')
+    expect(await settingsOpen(staff, 'staff')).toBe(false)
+    expect(await settingsOpen(staff, 'tablet')).toBe(false)
+    for (const who of ['owner', 'admin'] as const)
+      expect(await settingsOpen(staff, who), who).toBe(true)
+    const manager = await orgWith('manager')
+    expect(await settingsOpen(manager, 'manager')).toBe(true)
   }, 120_000)
 })

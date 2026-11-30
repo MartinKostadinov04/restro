@@ -9,11 +9,13 @@ import { reservationsOffered } from '@/server/reservations/load'
 import { requireTenant } from '@/server/session'
 import { isOperator } from '@/server/staff/service'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
-import { getVenue } from '@/server/venues'
+import { staffLandingVenue } from '@/server/tonight/landing'
+import { getVenue, listVenues } from '@/server/venues'
 
-import { venuePageGuard } from './venue-page-guard'
+import { organizationSettingsGuard, venuePageGuard } from './venue-page-guard'
 import {
   firstVenueScreen,
+  opensOrganizationSettings,
   opensVenueScreen,
   type VenueViewer,
   venueScreenAnswer,
@@ -31,7 +33,8 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/server/session', () => ({ requireTenant: vi.fn() }))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
-vi.mock('@/server/venues', () => ({ getVenue: vi.fn() }))
+vi.mock('@/server/venues', () => ({ getVenue: vi.fn(), listVenues: vi.fn() }))
+vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn() }))
 vi.mock('@/server/staff/shared-device', () => ({ sharedDeviceOf: vi.fn() }))
 vi.mock('@/server/staff/service', () => ({ isOperator: vi.fn() }))
 vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn() }))
@@ -41,6 +44,8 @@ vi.mock('@restro/core/service', async (original) => ({
 }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
+/** Another venue of the same organisation. */
+const OTHER_VENUE = 'vn_ZYXWVUTSRQPONMLKJIHGFE'
 
 const STAFF = DEFAULT_ROLE_PERMISSIONS.staff
 const MANAGER = DEFAULT_ROLE_PERMISSIONS.manager
@@ -53,6 +58,8 @@ interface Visitor {
   /** The venue is another organisation's (row-level security hides it) or does not exist. */
   readonly otherTenant?: boolean
   readonly device?: boolean
+  /** The shared device is another venue's of the organisation, not this one's. */
+  readonly deviceElsewhere?: boolean
   /** On Restro's admin team. */
   readonly operator?: boolean
   /** What the person's role at this venue holds (`readVenueAccess`); none without one. */
@@ -92,6 +99,13 @@ const VISITORS = {
     role: 'owner',
     device: true,
     reservations: false,
+  },
+  // A shared device is its own venue's and no other's, whoever's account it is (D122 §7).
+  'shared device of another venue': {
+    role: 'owner',
+    device: true,
+    deviceElsewhere: true,
+    reservations: true,
   },
 } as const satisfies Record<string, Visitor>
 
@@ -160,6 +174,8 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
   'shared device': serviceOnly('tonight'),
   'shared device without reservations.tonight': serviceOnly('tonight', 'redirect tonight'),
+  // Not its venue: the 404 of no venue on every screen, Tonight and Reservations included.
+  'shared device of another venue': EVERY_SCREEN_404,
 }
 
 function visit(visitor: Visitor) {
@@ -175,7 +191,10 @@ function visit(visitor: Visitor) {
   )
   vi.mocked(sharedDeviceOf).mockResolvedValue(
     visitor.device === true
-      ? ({ name: 'Bar tablet', venueId: VENUE } as Awaited<ReturnType<typeof sharedDeviceOf>>)
+      ? ({
+          name: 'Bar tablet',
+          venueId: visitor.deviceElsewhere === true ? OTHER_VENUE : VENUE,
+        } as Awaited<ReturnType<typeof sharedDeviceOf>>)
       : null,
   )
   vi.mocked(isOperator).mockResolvedValue(visitor.operator === true)
@@ -443,5 +462,88 @@ describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen
     expect(await mayOpenVenueScreen(staff, VENUE, 'tonight')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'reservations')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'settings')).toBe(false)
+  })
+})
+
+describe('opensOrganizationSettings: the organisation’s Settings (D157)', () => {
+  const person = { sharedDevice: false, everyVenue: false }
+
+  it('opens them to an owner, an admin and Restro’s team, never to a shared device', () => {
+    expect(opensOrganizationSettings({ ...person, everyVenue: true, staffOnlyAt: [] })).toBe(true)
+    for (const everyVenue of [false, true])
+      expect(
+        opensOrganizationSettings({ sharedDevice: true, everyVenue, staffOnlyAt: [] }),
+        `everyVenue ${everyVenue}`,
+      ).toBe(false)
+  })
+
+  it('refuses a sign-in that is staff-only at every venue where it holds a role', () => {
+    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [true] })).toBe(false)
+    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [true, true] })).toBe(false)
+    // More than Staff's rights at one venue: a manager there, so not staff-only.
+    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [true, false] })).toBe(true)
+    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [false] })).toBe(true)
+  })
+
+  it('keeps today’s answer for a member with no role at any venue', () => {
+    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [] })).toBe(true)
+  })
+})
+
+describe('organizationSettingsGuard: every page of the organisation’s Settings (D157)', () => {
+  async function answer(): Promise<string> {
+    try {
+      await organizationSettingsGuard()
+      return 'open'
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+
+  function atVenues(visitor: Visitor, landing: string | null = VENUE) {
+    visit(visitor)
+    vi.mocked(listVenues).mockResolvedValue([
+      { id: VENUE },
+      { id: OTHER_VENUE },
+    ] as unknown as Awaited<ReturnType<typeof listVenues>>)
+    vi.mocked(staffLandingVenue).mockResolvedValue(landing)
+  }
+
+  it.each([
+    ['owner', 'open'],
+    ['admin', 'open'],
+    ['Restro team', 'open'],
+    ['manager', 'open'],
+    ['no role at the venue', 'open'],
+  ] as const)('%s: %s', async (name, expected) => {
+    atVenues(VISITORS[name])
+    expect(await answer()).toBe(expected)
+  })
+
+  it('sends a staff-only sign-in to its venue’s first screen', async () => {
+    atVenues(VISITORS['staff-only'])
+    expect(await answer()).toBe(`redirect ${venuePath(VENUE)}`)
+  })
+
+  it('gives a staff-only sign-in with no one venue the 404', async () => {
+    atVenues(VISITORS['staff-only'], null)
+    expect(await answer()).toBe('404')
+  })
+
+  it('sends a shared device to its own venue, whoever’s account it is', async () => {
+    atVenues(VISITORS['shared device of another venue'])
+    expect(await answer()).toBe(`redirect ${venuePath(OTHER_VENUE)}`)
+    expect(readVenueAccess).not.toHaveBeenCalled()
+  })
+
+  it('reads a member’s role at every venue of the organisation, as the member', async () => {
+    atVenues(VISITORS['staff-only'])
+    await answer()
+    for (const venueId of [VENUE, OTHER_VENUE])
+      expect(readVenueAccess).toHaveBeenCalledWith(expect.anything(), {
+        tenantId: 'org_ours',
+        venueId,
+        actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
+      })
   })
 })

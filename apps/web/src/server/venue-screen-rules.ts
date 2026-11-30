@@ -7,7 +7,7 @@
 //   switch is `venues.settings.modules`, read by core's `readModules`.
 // - Reservations is for a role holding `reservations.tonight` (D141), on a device too.
 // - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
-//   account works them (D141, #326).
+//   account works them (D141, #326), at its own venue only; any other venue is the 404 of no venue.
 // - A person opens a venue's screens only with a role there (D157, step 0's S4): an owner or admin
 //   of the organisation and Restro's team at every venue, anyone else through a role at this venue
 //   holding at least one right. Without one, every screen is the same 404 as no venue.
@@ -40,7 +40,8 @@ export interface VenueViewer {
   readonly sharedDevice: boolean
   /**
    * A role at this venue (D157, S4): an owner or admin of the organisation, Restro's team, or a
-   * live assignment here whose role holds at least one right.
+   * live assignment here whose role holds at least one right. On a shared device: this is the
+   * venue the device is registered to.
    */
   readonly venueRole: boolean
   /**
@@ -84,7 +85,7 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   const module = SCREEN_MODULE[screen]
   if (module !== null && !viewer.modules[module]) return false
   if (screen === 'reservations' && !viewer.reservations) return false
-  if (viewer.sharedDevice) return SERVICE_SCREENS.has(screen)
+  if (viewer.sharedDevice) return viewer.venueRole && SERVICE_SCREENS.has(screen)
   if (!viewer.venueRole) return false
   if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
   return true
@@ -124,4 +125,29 @@ export function venueScreenAnswer(screen: VenueScreen, viewer: VenueViewer): Ven
   return first !== screen && opensVenueScreen(first, viewer)
     ? { kind: 'redirect', to: first }
     : NOT_FOUND
+}
+
+/**
+ * What decides whether a person opens the organisation's Settings (D157: "every Settings refuses"
+ * a staff-only sign-in), read across the organisation's venues.
+ */
+export interface OrganizationViewer {
+  /** This session is a shared device (D122 §7): it works one venue's night and nothing else. */
+  readonly sharedDevice: boolean
+  /** An owner or admin of the organisation, or Restro's team. */
+  readonly everyVenue: boolean
+  /** For each venue where the person holds a role: whether it is a staff-only one there. */
+  readonly staffOnlyAt: readonly boolean[]
+}
+
+/**
+ * True when the person opens the organisation's Settings. A shared device never does; an owner,
+ * an admin and Restro's team always do; a staff-only sign-in, one holding Staff's rights or fewer at
+ * every venue where it holds a role, does not. Anyone else does, and changes there only what their
+ * organisation role allows (each section's own check).
+ */
+export function opensOrganizationSettings(viewer: OrganizationViewer): boolean {
+  if (viewer.sharedDevice) return false
+  if (viewer.everyVenue) return true
+  return !(viewer.staffOnlyAt.length > 0 && viewer.staffOnlyAt.every(Boolean))
 }
