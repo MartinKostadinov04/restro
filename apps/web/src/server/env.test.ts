@@ -57,6 +57,27 @@ describe('the web app and the Web Push keys (RR-86)', () => {
   })
 })
 
+describe('the support address of the no-organisation page (#474)', () => {
+  const base = {
+    DATABASE_URL: 'postgres://restro_app:x@localhost:54329/restro',
+    BETTER_AUTH_SECRET: 'x'.repeat(32),
+  }
+
+  it('is optional: unset or empty means no contact', () => {
+    expect(ServerEnvSchema.parse(base).SUPPORT_EMAIL).toBeUndefined()
+    expect(ServerEnvSchema.parse({ ...base, SUPPORT_EMAIL: '  ' }).SUPPORT_EMAIL).toBeUndefined()
+  })
+
+  it('keeps an e-mail address, trimmed, and refuses anything else', () => {
+    expect(
+      ServerEnvSchema.parse({ ...base, SUPPORT_EMAIL: ' help@restro.test ' }).SUPPORT_EMAIL,
+    ).toBe('help@restro.test')
+    expect(ServerEnvSchema.safeParse({ ...base, SUPPORT_EMAIL: 'not an address' }).success).toBe(
+      false,
+    )
+  })
+})
+
 describe('the web app and the sealing private key', () => {
   it('the server settings do not declare it', () => {
     expect(Object.keys(ServerEnvSchema.shape)).not.toContain(PRIVATE_KEY_VARIABLE)

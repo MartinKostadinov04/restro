@@ -1,9 +1,10 @@
 import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
-
+import { NoOrganizationNotice } from '@/components/auth/no-organization-notice'
 import { SignOutButton } from '@/components/auth/sign-out-button'
 import { LocaleToggle } from '@/components/locale-toggle'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { serverEnv } from '@/server/env'
 import { requireAccess } from '@/server/session'
 
 export async function generateMetadata() {
@@ -28,7 +29,12 @@ export default async function NoOrganizationPage() {
           <CardTitle>
             <h1>{t('title')}</h1>
           </CardTitle>
-          <CardDescription>{t('description', { email: access.user.email })}</CardDescription>
+          <CardDescription>
+            <NoOrganizationNotice
+              email={access.user.email}
+              supportEmail={serverEnv().SUPPORT_EMAIL}
+            />
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <SignOutButton />
