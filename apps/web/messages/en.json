@@ -679,7 +679,7 @@
       "noItems": {
         "title": "No items in this section",
         "description": "Create an item with New item, or drag items here from another section or from Unsorted.",
-        "descriptionTill": "Items come from the till. Drag them here from Unsorted or another section; photos, descriptions and tags are added here.",
+        "descriptionTill": "Items come from {source}. Drag them here from Unsorted or another section; photos, descriptions and tags are added here.",
         "descriptionReadOnly": "Drag items here from another section or from Unsorted.",
         "descriptionMember": "An owner or admin puts items in this section."
       },
@@ -794,7 +794,7 @@
       "not_found": "This venue or its menu was not found. Reload the page.",
       "invalid": "This action is not allowed.",
       "not_allowed": "Only an owner or admin can change the menu.",
-      "till_venue": "This venue gets its items from the till: items cannot be created, renamed in the list or deleted here.",
+      "till_venue": "This venue gets its items from {source}: items cannot be created, renamed in the list or deleted here.",
       "rejected": "The change cannot be made. For example, sections can be nested three levels deep at most, and a tag that was archived meanwhile cannot be added.",
       "failed": "Something went wrong. The change was not saved, try again.",
       "till_section": "This section comes from {source}: it can be hidden, not deleted.",
@@ -1032,7 +1032,7 @@
   },
   "publish": {
     "actor": {
-      "sync": "barsy sync",
+      "sync": "the POS sync",
       "system": "the system",
       "person": "a team member"
     },
@@ -1163,7 +1163,7 @@
     },
     "paused": {
       "title": "Automatic publishing is paused because you returned to an older version.",
-      "text": "Until you publish or resume it, changes from the till wait in the draft and guests keep seeing the version you returned to.",
+      "text": "Until you publish or resume it, changes from the POS wait in the draft and guests keep seeing the version you returned to.",
       "resume": "Resume automatic publishing",
       "resuming": "Resuming…"
     },
@@ -1603,7 +1603,7 @@
     "venueMenuNone": "This venue has no menu yet. An area or a table shows the live menu once the venue has one.",
     "empty": {
       "title": "No tables yet",
-      "description": "Areas and tables come from {source}. They appear at its next read. A venue without a till adds its own areas and tables.",
+      "description": "Areas and tables come from {source}. They appear at its next read. A venue without a POS adds its own areas and tables.",
       "action": "Go to Source"
     },
     "emptyHand": {
@@ -3011,7 +3011,7 @@
     "ct_swapping": "{party} moves to {spots}.",
     "ct_taken": "Held for {party} from {time}: {spot}. Pick another spot.",
     "ct_blocked": "Blocked ({reason}): {spot}.",
-    "ct_bill_stays": "The bill stays on {spot}. Move it at the till.",
+    "ct_bill_stays": "The bill stays on {spot}. Move it at the POS.",
     "ct_done": "Tables changed.",
     "ct_undone": "Tables changed back.",
     "ct_pin": "Change {party}’s tables",

@@ -42,14 +42,10 @@ const bgLeaves = leaves(bg as Tree)
 const enLeaves = leaves(en as Tree)
 
 /**
- * Messages that still say "till" / "каса", on screens outside lane 5 (Studio, Tables, Tonight,
- * Reservations), as "<language> <key>": each language's entry leaves the list when that text is fixed.
+ * Messages that still say "till" / "каса", on screens outside lane 5 (Tonight, which
+ * belongs to the Ordering area), as "<language> <key>": each language's entry leaves the list when that text is fixed.
  */
 const TILL_WAITING: ReadonlySet<string> = new Set([
-  'en composer.empty.noItems.descriptionTill',
-  'en composer.errors.till_venue',
-  'en publish.paused.text',
-  'en tables.empty.description',
   'en tonight.m_q_till',
   'en tonight.m_till_ok',
   'en tonight.m_till_no',
@@ -60,11 +56,6 @@ const TILL_WAITING: ReadonlySet<string> = new Set([
   'en tonight.pr_not_on_till',
   'en tonight.pr_enter_refused',
   'en tonight.pr_isolate_refused',
-  'en reservations.ct_bill_stays',
-  'bg composer.empty.noItems.descriptionTill',
-  'bg composer.errors.till_venue',
-  'bg publish.paused.text',
-  'bg tables.empty.description',
   'bg tonight.m_q_till',
   'bg tonight.m_till_ok',
   'bg tonight.m_till_no',
@@ -75,7 +66,6 @@ const TILL_WAITING: ReadonlySet<string> = new Set([
   'bg tonight.pr_not_on_till',
   'bg tonight.pr_enter_refused',
   'bg tonight.pr_isolate_refused',
-  'bg reservations.ct_bill_stays',
 ])
 
 /** Messages that still say "Something went wrong", on screens outside lane 5 (Studio, Tables, Design). */
