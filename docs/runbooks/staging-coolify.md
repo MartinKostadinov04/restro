@@ -39,11 +39,11 @@ is no later move to another domain. Below, **`<staging address>`** means that ad
 - It must start with **`https://`**, not `http://`: sign-in cookies, Stripe's notices and the
   wallets all need HTTPS, and the web build refuses an `http://` address. If Coolify generated an
   `http://` address, edit it to `https://` (Coolify then fetches a certificate for it).
-- Send the lead the address once Coolify shows it (§5): it goes into four variables and the
+- Send the lead the address once Coolify shows it (§5): it goes into three variables in §5 and the
   Turnstile widget, and the lead needs it to prepare the variables file.
 - **Not known yet:** whether the address stays the same after a redeploy (D183; Martin is
-  asking Levente). If it ever changes, update `BETTER_AUTH_URL` and `NEXT_PUBLIC_CDN_BASE_URL`
-  (and `PUBLIC_BASE_URL`, if set), add the new host to the Turnstile widget, and redeploy. Then
+  asking Levente). If it ever changes, update `BETTER_AUTH_URL`, `NEXT_PUBLIC_CDN_BASE_URL` and
+  `PUBLIC_BASE_URL` (§5), add the new host to the Turnstile widget, and redeploy. Then
   tell the lead, who moves the Stripe endpoint (check 4) and registers the wallets again for the
   new host (check 5).
 
@@ -113,12 +113,13 @@ worker and never the web app.
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | ✓ | | | from the Turnstile widget (§1) |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | ✓ | | | the `pk_test_…` key |
 | `NEXT_PUBLIC_CDN_BASE_URL` | ✓ | | | `<staging address>/cdn` |
+| `GUEST_LINK_KEY` | ✓ | ✓ | | one fresh random value, the same in both: it signs a guest's own booking link (#579) |
+| `PUBLIC_BASE_URL` | ✓ | ✓ | | `<staging address>`: the address in that link, and on the web app the table QR codes' default. The worker refuses `GUEST_LINK_KEY` without it |
 | `STRIPE_NOTICE_SECRET` | ✓ | | | the signing secret of the test-mode endpoint (§8); can be blank at the first deploy |
 | `STRIPE_SECRET_KEY` | | ✓ | | the `rk_test_…` key |
 | `SIM_POS_CONTROL_TOKEN` | | | ✓ | a fresh random value |
 
-Optional, and left blank on staging unless the lead says otherwise: `PUBLIC_BASE_URL`,
-`VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
+Optional, and left blank on staging unless the lead says otherwise: `VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
 `docs/runbooks/staging-deploy.md` §6) (web); `STRIPE_REFUND_KEY`, `BARSY_PRODUCTION_HOSTS`, the Telegram,
 Healthchecks, Web Push and receipt-email settings (worker); `SIM_POS_SCENARIO` (the simulator's
 starting scenario, `quiet-night` when blank).
