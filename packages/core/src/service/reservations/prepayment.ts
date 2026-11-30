@@ -1250,7 +1250,8 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
  * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
  * leaves it alone. A card held reads let go on the booking (with no email: nobody knows it was).
  * Logged under the owner's name. Before the 7 days it refuses `prepayment_not_overdue`; once
- * settled, `prepayment_settled`.
+ * settled, `prepayment_settled`; where the booking points to another payment once both are locked,
+ * `prepayment_busy`.
  */
 export async function closePrepaymentUnresolved(
   stx: ServiceTx,
@@ -1266,6 +1267,9 @@ export async function closePrepaymentUnresolved(
   const payment = await lockPrepayment(stx, found.paymentId)
   const reservation = await lockReservation(stx, command.reservationId)
   if (payment === null || reservation === null) return refuse('prepayment_missing')
+  // The booking moved to another payment (or none) between the read and the locks: as the pending
+  // prepayment's moves refuse it (`prepayment-pending.ts`), nothing is closed on a stale read.
+  if (reservation.prepayPaymentId !== payment.id) return refuse('prepayment_busy')
   if (payment.settledAt !== null) return refuse('prepayment_settled')
   const from = prepaymentUnresolvedFrom(payment)
   if ((await stx.dbNow()).getTime() < from.getTime()) {

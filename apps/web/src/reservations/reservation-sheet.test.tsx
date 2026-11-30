@@ -412,6 +412,7 @@ describe('the sheet, on a booking with money (#584)', () => {
         amountMinor: 2000,
         heldMinor: 2000,
         currency: 'EUR',
+        closableAt: null,
       },
       prepaymentOffers: { ...base.prepaymentOffers, record },
     })

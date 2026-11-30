@@ -348,6 +348,52 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
     expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
   })
 
+  it('closes nothing when the booking points to another payment once both are locked', async () => {
+    const a = await stuckCancelling()
+    const b = await stuckCancelling()
+    await backdate(
+      `update restro.payments set capture_before = now() - interval '7 days 1 hour' where id = any($1)`,
+      [[a.paymentId, b.paymentId]],
+    )
+    const close = (reservationId: string) =>
+      ({ type: 'reservation.prepayment_close_unresolved', reservationId }) as ServiceCommand
+
+    // A's payment is held by another hand: the close reads A's payment id, then waits on its lock.
+    // Meanwhile the booking moves to B's payment, and only then does the close get its locks.
+    const outcome = await withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('select id from restro.payments where id = $1 for update', [a.paymentId])
+      const closing = attempt(close(a.reservationId))
+      for (let tries = 0; tries < 200; tries += 1) {
+        const [waiting] = await query<{ n: number }>(
+          `select count(*)::int as n from pg_locks where locktype = 'transactionid' and not granted`,
+        )
+        if ((waiting?.n ?? 0) > 0) break
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      await client.query('set local session_replication_role = replica')
+      await client.query('update restro.reservations set prepay_payment_id = $2 where id = $1', [
+        a.reservationId,
+        b.paymentId,
+      ])
+      await client.query('commit')
+      return closing
+    })
+    expect(outcome).toMatchObject({ status: 'refused', code: 'prepayment_busy' })
+    // Neither payment was closed on the stale read.
+    expect(await stored(a.paymentId)).toMatchObject({ state: 'cancelling', settled_at: null })
+    expect(await stored(b.paymentId)).toMatchObject({ state: 'cancelling', settled_at: null })
+
+    // Put back, both close as they should, so the last case starts with none open.
+    await backdate('update restro.reservations set prepay_payment_id = $2 where id = $1', [
+      a.reservationId,
+      a.paymentId,
+    ])
+    await apply(close(a.reservationId))
+    await apply(close(b.reservationId))
+    expect(await openPrepayments()).toBe(0)
+  })
+
   // Last: it deletes the venue every other case uses.
   it('lets an owner close one the provider never answered for, 7 days past its deadline', async () => {
     const { reservationId, paymentId } = await stuckCancelling()
