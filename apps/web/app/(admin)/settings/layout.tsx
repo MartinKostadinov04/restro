@@ -1,3 +1,5 @@
+import { venuePath } from '@restro/core'
+import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import type { ReactNode } from 'react'
 
@@ -5,8 +7,7 @@ import { SettingsHeader } from '@/components/admin/settings-header'
 import { SettingsNav } from '@/components/admin/settings-nav'
 import { canDeleteVenue } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { onSharedDevice } from '@/server/staff/shared-device'
-import { OwnSignInNotice } from '@/settings/section-notices'
+import { sharedDeviceOf } from '@/server/staff/shared-device'
 
 // No title of its own: a plain title here would drop the root's "%s · Restro" template for the
 // sections below it, whose browser tabs would then read only "General" (screen review 2026-11-18,
@@ -20,9 +21,10 @@ import { OwnSignInNotice } from '@/settings/section-notices'
 export default async function SettingsLayout({ children }: { children: ReactNode }) {
   const t = await getTranslations('settings')
   const { organization, sessionId } = await requireTenant()
-  // A shared device has no link here; an old link says what it takes instead of offering sections
-  // that would only answer "not allowed" (RR-85).
-  const device = await onSharedDevice({ tenantId: organization.id, sessionId })
+  // A shared device has no link here; an old link sends it to its venue (#467), as every page below
+  // does through `organizationSettingsGuard`.
+  const device = await sharedDeviceOf(organization.id, sessionId)
+  if (device !== null) redirect(venuePath(device.venueId))
 
   return (
     <>
@@ -32,14 +34,8 @@ export default async function SettingsLayout({ children }: { children: ReactNode
           <h1 className="text-2xl font-semibold tracking-tight">{t('title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('description')}</p>
         </div>
-        {device ? (
-          <OwnSignInNotice />
-        ) : (
-          <>
-            <SettingsNav isOwner={canDeleteVenue(organization.role)} />
-            <div data-testid="settings-content">{children}</div>
-          </>
-        )}
+        <SettingsNav isOwner={canDeleteVenue(organization.role)} />
+        <div data-testid="settings-content">{children}</div>
       </div>
     </>
   )

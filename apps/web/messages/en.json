@@ -559,6 +559,19 @@
       }
     }
   },
+  "adminFrame": {
+    "notFound": {
+      "title": "Page not found",
+      "description": "This address opens nothing you can use. The venue may have been deleted, or it is not one of yours.",
+      "back": "Back to the venues"
+    },
+    "error": {
+      "title": "Something went wrong",
+      "description": "This page did not load. Try again; if it keeps happening, tell the person who looks after Restro for you.",
+      "retry": "Try again",
+      "back": "Back to the venues"
+    }
+  },
   "venues": {
     "title": "Venues",
     "description": "The venues of {organization}.",
@@ -3260,7 +3273,6 @@
     "st_cancel": "Cancel",
     "st_saved": "Saved",
     "st_readonly": "Only someone with the right to change settings can change these.",
-    "st_own_signin": "Settings need your own sign-in.",
     "st_fail": "Couldn't load the settings. Check the connection; it tries again by itself.",
     "st_password_title": "Enter your password to change settings",
     "st_password_line": "You're signed in as {email}. Settings ask for the password again after 15 minutes.",

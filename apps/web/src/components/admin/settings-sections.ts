@@ -43,7 +43,7 @@ export function visibleSettingsSections(isOwner: boolean): readonly SettingsSect
 }
 
 /** The section that owns a path (the section itself or anything below it), or undefined. */
-export function settingsSectionOf(
+export function settingsSectionAtPath(
   pathname: string,
 ): (typeof SETTINGS_SECTIONS)[number] | undefined {
   return SETTINGS_SECTIONS.find((section) => {

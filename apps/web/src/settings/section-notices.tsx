@@ -1,12 +1,10 @@
 'use client'
 
 // The lines every owner-settings section shares (#87, plans' States tables): the section could not
-// be read (it asks again by itself), a role that may read but not change, and a shared device,
-// where settings never open with a PIN (D122 §7).
+// be read (it asks again by itself) and a role that may read but not change.
 import { useTranslations } from 'next-intl'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Empty, EmptyDescription, EmptyHeader } from '@/components/ui/empty'
 import { useTimedRefresh } from '@/hooks/use-timed-refresh'
 
 /** How long a section that failed to load waits before it asks again. */
@@ -34,17 +32,5 @@ export function ReadOnlyLine() {
     <p className="text-sm text-muted-foreground" data-testid="settings-readonly">
       {t('st_readonly')}
     </p>
-  )
-}
-
-/** The organisation's Settings on a shared device, by an old link: nothing else is drawn. */
-export function OwnSignInNotice() {
-  const t = useTranslations('ownerSettings')
-  return (
-    <Empty data-testid="settings-own-signin">
-      <EmptyHeader>
-        <EmptyDescription>{t('st_own_signin')}</EmptyDescription>
-      </EmptyHeader>
-    </Empty>
   )
 }

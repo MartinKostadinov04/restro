@@ -18,6 +18,7 @@ import {
 } from '@/components/admin/workspace-tab-defs'
 
 import { requireTenant } from './session'
+import { sharedDeviceOf } from './staff/shared-device'
 import { staffLandingVenue } from './tonight/landing'
 import {
   opensOrganizationSettings,
@@ -65,18 +66,22 @@ export async function venuePageGuard(
 
 /**
  * The guard every page of the organisation's Settings calls first (D157: "every Settings refuses" a
- * staff-only sign-in). Answers the session when the person opens them, and null on a shared device:
- * the page then draws nothing and the Settings frame says what it takes instead (RR-85). A
- * staff-only sign-in is sent to the venue it works at, whose own address opens its first screen;
- * with no single such venue, and for a member with no role at any venue, the 404 of no venue. A
- * layout is never the guard, so each Settings page asks here itself.
+ * staff-only sign-in). Answers the session when the person opens them. A shared device is sent to
+ * its own venue (#467: it has no sidebar, so a page that only said what it takes would leave Back
+ * as the way out), and a staff-only sign-in to the venue it works at; either address opens that
+ * venue's first screen. With no single such venue, and for a member with no role at any venue, the
+ * 404 of no venue. A layout is never the guard, so each Settings page asks here itself.
  */
-export async function organizationSettingsGuard(): Promise<Tenant | null> {
+export async function organizationSettingsGuard(): Promise<Tenant> {
   const tenant = await requireTenant()
   const person = venuePersonOf(tenant)
   const viewer = await organizationViewerFor(person)
   if (opensOrganizationSettings(viewer)) return tenant
-  if (viewer.sharedDevice) return null
+  if (viewer.sharedDevice) {
+    const device = await sharedDeviceOf(tenant.organization.id, tenant.sessionId)
+    if (device !== null) redirect(venuePath(device.venueId))
+    notFound()
+  }
   const home = viewer.staffOnlyAt.length > 0 ? await staffLandingVenue(person) : null
   if (home === null) notFound()
   redirect(venuePath(home))
