@@ -13,7 +13,8 @@
 // What: the night's captured payments of one card, and every captured card of a group payment
 // (#546: each card is its own provider payment and its own reading). A booking's prepayment taken
 // is read too, on its booking's night (the payment's `service_date`, #584): `payment.observe` keeps
-// its refunds like a table's and marks the reservation's money given back.
+// its refunds like a table's and marks the reservation's money given back, and keeps its dispute
+// like a table's (#656), so a dispute no longer holds the rest of its reading.
 // Provider ids stay here and in the worker (rule 3).
 
 import {
