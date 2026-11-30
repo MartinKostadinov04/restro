@@ -100,7 +100,7 @@ async function keyboardDrag(handleName: string, key: 'ArrowUp' | 'ArrowDown', ti
 /** Drags an item by its handle with the mouse onto the row of a section in the tree. */
 async function mouseDragItemToSection(itemName: string, sectionName: string) {
   // The mouse only acts on what is on screen, so both ends of the drag must be in view at once. The
-  // Guest functions card makes the page long enough that scrolling to a low row can take the tree off
+  // Menu filters card makes the page long enough that scrolling to a low row can take the tree off
   // the top, so the window is as tall as the page for the drag.
   const size = page.viewportSize()
   if (!size) throw new Error('no viewport')
@@ -160,7 +160,7 @@ test('opens on the Studio tab with the demo menu: sections, items, badges', asyn
   await snapshot('composer-bg-light-desktop.png')
 })
 
-test('the Studio holds Structure and the guest features; Design is a page of its own; old links land there', async () => {
+test('the Studio holds Structure and the menu filters; Design is a page of its own; old links land there', async () => {
   // The venue's sidebar has no Design entry (D92, D129, D161): Design is the Studio's second subtab.
   const venueNav = page.getByRole('navigation', { name: 'Навигация в заведението' })
   await expect(venueNav.getByRole('link', { name: 'Студио' })).toBeVisible()
@@ -173,7 +173,9 @@ test('the Studio holds Structure and the guest features; Design is a page of its
     'true',
   )
   await expect(page.getByTestId('composer')).toBeVisible()
-  await expect(page.getByTestId('guest-features-panel')).toBeVisible()
+  await expect(page.getByTestId('menu-filters-card')).toBeVisible()
+  // The services at the table are Ordering's "For guests" card (#462): the Studio keeps no copy.
+  await expect(page.getByTestId('guest-features-card')).toHaveCount(0)
   await page.getByRole('tab', { name: 'Дизайн' }).click()
   await expect(page).toHaveURL(new RegExp(`${venue}/design`))
   await expect(page.getByTestId('design-panel')).toBeVisible()

@@ -4,8 +4,8 @@ import { addressOfVenue } from './menu-path'
 import { signInAs } from './sign-in'
 import { ADMIN_EMAIL, GUEST_SLUG, VENUE_NAME } from './support'
 
-// The composer's "Guest features" card (brief SH-05b, D71; on the Design subtab since S6, D92) on a
-// production build, with the REAL
+// The Studio's "Menu filters" card (brief SH-05b, D71; the services at the table moved to Settings ›
+// Ordering's "For guests" card, #462) on a production build, with the REAL
 // worker beside it, in English. The demo venue's "Filters (diet and tags)" switch is turned off and
 // saved, the menu is published the real way with the Publish button, and a fresh browser then finds
 // no filter control on the guest page (data-slot="menu.filters"). The switch goes back on and is
@@ -34,10 +34,10 @@ async function guestFilterControls(browser: Browser): Promise<number> {
   }
 }
 
-/** Sets the filters switch in the Guest features card (the Studio, under Structure) and saves it. */
+/** Sets the filters switch in the Menu filters card (the Studio, under Structure) and saves it. */
 async function saveFiltersSwitch(on: boolean) {
   await page.goto(`/venues/${venueId}/studio`)
-  const panel = page.getByTestId('guest-features-panel')
+  const panel = page.getByTestId('menu-filters-card')
   await expect(panel).toBeVisible()
   const filters = panel.getByRole('switch', { name: FILTERS })
   if ((await filters.getAttribute('aria-checked')) !== String(on)) await filters.click()
@@ -85,7 +85,7 @@ test('before any change, the guest page of the demo menu has its filter control'
   expect(await guestFilterControls(browser)).toBe(1)
 })
 
-test('Filters off in the Guest features panel, saved', async () => {
+test('Filters off in the Menu filters card, saved', async () => {
   await saveFiltersSwitch(false)
 })
 

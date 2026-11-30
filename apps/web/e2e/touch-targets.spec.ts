@@ -279,8 +279,8 @@ async function checkPublishDialog(page: Page, floorPx: number = FLOOR) {
 
 /** The Studio's Structure, what opens over it, and the Design page, on the screen's own controls. */
 async function walkComposer(page: Page) {
-  // Guest features is on Structure, under the menu (stacked switches and checkboxes).
-  await expect(page.getByTestId('guest-features-panel')).toBeVisible()
+  // The menu filters card is on Structure, under the menu.
+  await expect(page.getByTestId('menu-filters-card')).toBeVisible()
   await expectFloor(page, 'Structure, top to bottom', 20)
   // The pickers and menus that open over the screen.
   await page.getByTestId('section-picker').click()
@@ -374,6 +374,8 @@ test('Settings › Staff, Settings › Ordering and the QR links guide: a 44 px 
     await expectFloor(page, 'Settings › Staff', 3, '[data-testid="staff-panel"]')
     await page.goto(`/venues/${venueId}/ordering/settings?section=ordering`)
     await expect(page.getByTestId('ordering-panel')).toBeVisible()
+    // The "For guests" card (#462) is part of the panel measured here.
+    await expect(page.getByTestId('guest-features-card')).toBeVisible()
     await expectFloor(page, 'Settings › Ordering', 3, '[data-testid="ordering-panel"]')
     await page.goto(`/guides/qr-links?venue=${venueId}`)
     await expect(page.getByTestId('guide-back')).toBeVisible()
