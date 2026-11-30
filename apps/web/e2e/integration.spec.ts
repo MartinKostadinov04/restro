@@ -65,7 +65,7 @@ async function jobs(name: string) {
 }
 
 async function signIn(target: Page, email: string) {
-  await signInAs(target, email, { lands: /\/venues$/ })
+  await signInAs(target, email, { lands: /\/venues(\/vn_[^/?]+\/[a-z-]+)?$/ })
 }
 
 async function openSettings(target: Page) {
