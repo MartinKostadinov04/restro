@@ -51,16 +51,30 @@ describe('table access list', () => {
     expect(deletable).toEqual([...APP_DELETE_TABLES].sort())
   })
 
-  /** The only system tables the purge role may delete from, each named by a decision (D83, D174). */
-  const PURGED_SYSTEM_TABLES = new Set(['provider_notices', 'songs'])
+  /**
+   * The only system tables the purge role may delete from, each named by a decision and, for the
+   * last of them, by Martin's own yes:
+   *
+   * - `provider_notices` — D83 and #166: the payment provider's notices, 18 months on.
+   * - `songs` — D174: a song row the provider no longer returns, or that nothing refers to any
+   *   more, dropped in the daily tick beside `purgeProviderNotices`.
+   * - `music_searches` — D182 and Martin, 11-30, asked "May the cleanup job also delete old rows
+   *   of the music-search count table?" and answering "Yes, allow it": the days gone by of the
+   *   search's own ration.
+   */
+  const PURGED_SYSTEM_TABLES = new Set(['provider_notices', 'songs', 'music_searches'])
 
-  it('names exactly two system tables the purge role may erase, and no more (D67)', () => {
-    expect([...PURGED_SYSTEM_TABLES].sort()).toEqual(['provider_notices', 'songs'])
+  it('names exactly three system tables the purge role may erase, and no more (D67)', () => {
+    expect([...PURGED_SYSTEM_TABLES].sort()).toEqual([
+      'music_searches',
+      'provider_notices',
+      'songs',
+    ])
     const erasedSystem = Object.entries(access)
       .filter(([, table]) => table.tenancy === 'system' && (table.purge ?? []).includes('DELETE'))
       .map(([name]) => name)
       .sort()
-    expect(erasedSystem).toEqual(['provider_notices', 'songs'])
+    expect(erasedSystem).toEqual(['music_searches', 'provider_notices', 'songs'])
   })
 
   it('gives the purge role DELETE only on tenant data, INSERT only on its own records, never UPDATE', () => {
@@ -68,11 +82,13 @@ describe('table access list', () => {
       const purge: readonly string[] = table.purge ?? []
       expect(purge.includes('UPDATE'), `${name}: the purge role never updates`).toBe(false)
       if (purge.includes('DELETE')) {
-        // The two platform-level tables it erases, each named by a decision and no others: the
-        // provider's notices, 18 months on (#166), and the song catalogue, whose rows the music
+        // The three platform-level tables it erases, each named by a decision and no others: the
+        // provider's notices, 18 months on (#166); the song catalogue, whose rows the music
         // provider's own policy caps at thirty days (D174 points 4 and 5: "Dropping is the purge
-        // job's, through `restro_purge`, in the daily purge tick beside `purgeProviderNotices`").
-        // A third name here is a guardrail change (D67): stop and ask.
+        // job's, through `restro_purge`, in the daily purge tick beside `purgeProviderNotices`");
+        // and the music search's own ration, whose days gone by go the same way (D182, and
+        // Martin's "Yes, allow it" of 11-30). A fourth name here is a guardrail change (D67):
+        // stop and ask.
         const expected = PURGED_SYSTEM_TABLES.has(name) ? 'system' : 'tenant'
         expect(
           table.tenancy,

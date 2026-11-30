@@ -20,6 +20,7 @@
     "@restro/db": "workspace:*",
     "@restro/editorial-market": "workspace:*",
     "@restro/shell": "workspace:*",
+    "@restro/youtube": "workspace:*",
     "@stripe/stripe-js": "10.2.0",
     "better-auth": "1.7.7",
     "class-variance-authority": "0.7.1",

@@ -12,6 +12,7 @@
     "./seal": "./src/seal/index.ts",
     "./service": "./src/service/index.ts",
     "./service/notices": "./src/service/notices.ts",
+    "./service/song-catalogue": "./src/service/song-catalogue.ts",
     "./seal-open": "./src/seal/open/index.ts"
   },
   "scripts": {

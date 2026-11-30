@@ -4477,6 +4477,48 @@ export const songs = restro.table(
 )
 
 /**
+ * What the music search has spent of the service's daily allowance, one row per the service's own
+ * quota day (D182; #522). Platform-wide, like the catalogue beside it and like the allowance
+ * itself: the key is Restro's, not a venue's, and the ration is the whole platform's.
+ *
+ * `quota_date` is the *service's* day, not ours: "Daily quotas reset at midnight Pacific Time
+ * (PT)" (developers.google.com/youtube/v3/determine_quota_cost, read 2026-11-30), so the caller
+ * works the date out in `America/Los_Angeles` and never in the venue's time zone or in UTC. One
+ * row per provider kind, so a second service would ration separately.
+ *
+ * The ceiling is deliberately *not* a column: it is the service's own published number, and it
+ * belongs in code with its source cited, where a reader can see where it came from. The row holds
+ * only what we have spent — counted before the call and never given back, because the service
+ * charges a unit for an invalid request too ("All API requests, including invalid requests, incur
+ * a quota cost of at least one point", same page). That is why there is no rollback.
+ *
+ * Upserted through `withSystem` by `apps/web/src/music/`, as `worker_heartbeats` is upserted by
+ * the worker: it is the search layer's own operational state, neither menu data nor a service row
+ * of a venue's night. It carries `source`, `actor` and `job` all the same (rule 2), and no layer.
+ * Old rows are the purge job's to drop (Martin, 11-30); nothing else ever deletes one.
+ */
+export const musicSearches = restro.table(
+  'music_searches',
+  {
+    /** The music service, as its package names itself. */
+    providerKind: text('provider_kind').notNull(),
+    /** The service's own quota day (see above), as a date with no time zone of its own. */
+    quotaDate: date('quota_date', { mode: 'string' }).notNull(),
+    /** How many calls of the rationed bucket have been counted against that day. */
+    spent: integer('spent').notNull().default(0),
+    firstSpentAt: timestamp('first_spent_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSpentAt: timestamp('last_spent_at', { withTimezone: true }).notNull().defaultNow(),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    primaryKey({ name: 'music_searches_pkey', columns: [t.providerKind, t.quotaDate] }),
+    check('music_searches_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
+    check('music_searches_spent', sql`${t.spent} >= 0`),
+    ...provenanceChecks('music_searches', t),
+  ],
+)
+
+/**
  * A venue's prices for song requests (`pl_`), as a list with one row rather than a column on the
  * settings (D162 point 4; decision log row 1.10a point 3): a price change mid-night must not
  * re-price the requests already waiting, so each price is its own row, each request names the row

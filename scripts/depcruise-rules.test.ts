@@ -540,9 +540,8 @@ describe('the music search: its own layer, two importers (D182)', () => {
       },
       [
         'music-only-from-web-music-and-worker',
-        // The pure layers also break their own rule by importing anything with I/O; the music
-        // rule is the one this case is about, and both firing is correct.
-        'pure-layers-no-data-or-apps',
+        // A face breaks its own rule as well by importing anything but react and the shell; the
+        // music rule is the one this case is about, and both firing is correct.
         'faces-only-react-and-shell',
       ],
     )
@@ -559,6 +558,43 @@ describe('the music search: its own layer, two importers (D182)', () => {
           "import '@restro/youtube'\nimport '../../../../packages/music/youtube/src/index'",
         'apps/worker/src/jobs/song-refresh.ts': "import '@restro/youtube'",
         'packages/music/youtube/src/search.ts': "import './index'",
+      },
+      [],
+    )
+  })
+})
+
+describe("the song catalogue's one writer: two callers (D173, #522)", () => {
+  const catalogue: Files = {
+    ...base,
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'packages/core/src/service/song-catalogue.ts': 'export const recordSongs = 1',
+  }
+
+  it("rejects every other caller: the worker's other jobs, an API route and core's own service", async () => {
+    const lines = await expectRules(
+      {
+        ...catalogue,
+        'apps/worker/src/jobs/night-report.ts':
+          "import '../../../../packages/core/src/service/song-catalogue'",
+        'apps/web/app/api/songs/route.ts':
+          "import '../../../../../packages/core/src/service/song-catalogue'",
+        'packages/core/src/service/orders.ts': "import './song-catalogue'",
+      },
+      ['song-catalogue-only-from-its-two-callers'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it("allows the web app's song folder, the worker's refresh job and the writer's own test", async () => {
+    await expectRules(
+      {
+        ...catalogue,
+        'apps/web/src/server/songs/catalogue.ts':
+          "import '../../../../../packages/core/src/service/song-catalogue'",
+        'apps/worker/src/jobs/song-refresh.ts':
+          "import '../../../../packages/core/src/service/song-catalogue'",
+        'packages/core/src/service/song-catalogue.test.ts': "import './song-catalogue'",
       },
       [],
     )

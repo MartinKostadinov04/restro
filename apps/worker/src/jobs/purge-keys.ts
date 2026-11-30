@@ -1,0 +1,314 @@
+// The declared record of every foreign key that points into a table the purge may erase, and how
+// the purge answers for it (#522, generalising #521's `PAYMENT_NAMING_TABLES`; D67, D83).
+//
+// Why it is declared and not derived: a key with no answer aborts the whole transaction it falls
+// in and erases nothing at all — for every organisation, until someone notices. #521 found exactly
+// that in its own first draft. A `pg_constraint` query can list the keys but cannot tell a right
+// answer from a missing one, because both right answers are correct and neither is in the schema:
+// the referring rows are erased first, or the parent's deletion is guarded by a `not exists` on
+// them. So the answers are written down here, and `tests/purge-service.test.ts` reads the keys out
+// of Postgres and fails on one this record does not name, or one it names that Postgres no longer
+// has. A guardrail only tightens (D67): the next table pointing into a purged one is a line here
+// *and* a step that answers for it, never a line alone.
+//
+// Keyed by `<referring table>.<constraint>`, as Postgres names them. The five answers:
+//
+//   children first    the referring rows are erased before the row they name.
+//   guarded           the parent goes only while nothing refers to it (`not exists`).
+//   set null          the key is `on delete set null`: Postgres answers for it.
+//   same statement    both ends go in one `delete`, so the key is checked at its end.
+//   no step names it  nothing erases or guards the referring rows: `KEYS_WITHOUT_A_STEP` below.
+
+/** Every key into a purged table, by `<referring table>.<constraint>`, and its answer. */
+export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
+  // `areas`, erased by the venue's purge (after its service rows, routes and tables) and `purgeTables` (an area deleted 30 days ago, whose tables were archived with it).
+  'menu_routes.menu_routes_area_fk':
+    'children first: `purgeVenue` erases the routes of the venue before its areas, `purgeTables` the routes of the areas it erases',
+  'reservations.reservations_requested_area_fk':
+    'no step names it: the venue purge erases the reservations first; `purgeTables` does not look at them',
+  'tables.tables_area_fk':
+    'children first: deleting an area archives its tables with it, and both steps erase the tables before the areas',
+  // `bars`, erased by the venue purge only, after the tables and the service rows that name a bar.
+  'payments.payments_bar_fk':
+    'children first: erased by `deleteVenueService` and the tables step, both before the bars',
+  'sent_orders.sent_orders_bar_fk':
+    'children first: erased by `deleteVenueService` and the tables step, both before the bars',
+  'tables.tables_bar_fk':
+    'children first: erased by `deleteVenueService` and the tables step, both before the bars',
+  // `barsy_venues`, erased by the instance purge (D91): the till layer's own rows.
+  'places.places_barsy_venue_fk':
+    'children first: the places go before the till venues they hang on',
+  // `floor_plans`, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
+  'spots.spots_plan_fk': 'children first: the spots go before the plan they name',
+  // `guests`, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
+  'guest_private_notes.guest_private_notes_guest_fk':
+    'children first: the notes and the reservations go before the guest record',
+  'reservations.reservations_guest_fk':
+    'children first: the notes and the reservations go before the guest record',
+  // `integrations`, erased by the instance purge, and only once no source record of it is still cited.
+  'barsy_venues.barsy_venues_integration_fk':
+    'children first: erased earlier in the same transaction',
+  'job_runs.job_runs_integration_fk': 'children first: erased earlier in the same transaction',
+  'source_links.source_links_integration_fk':
+    'children first: erased earlier in the same transaction',
+  'source_records.source_records_integration_fk':
+    'children first: erased earlier in the same transaction',
+  // `menus`, erased by the venue purge and `purgeMenu`, through `deleteMenus`.
+  'item_first_published.item_first_published_menu_fk':
+    'children first: erased before `deleteMenus` runs',
+  'menu_routes.menu_routes_menu_fk':
+    'set null: the key is `on delete set null` (a route without a menu falls back to the venue default)',
+  'publish_pointers.publish_pointers_menu_fk': 'children first: erased before `deleteMenus` runs',
+  'snapshots.snapshots_menu_fk': 'children first: erased before `deleteMenus` runs',
+  'venues.venues_live_menu_fk':
+    'set null: the key is `on delete set null`; the venue row itself goes last',
+  // `nodes`, erased by `deleteNodes`, which takes a whole subtree.
+  'events.events_node_fk': 'children first: `deleteNodes` erases it before the nodes',
+  'field_values.field_values_node_fk': 'children first: `deleteNodes` erases it before the nodes',
+  'item_first_published.item_first_published_node_fk':
+    'children first: `deleteNodes` erases it before the nodes',
+  'menus.menus_root_node_fk':
+    'children first: `deleteMenus` erases the menus before it calls `deleteNodes`',
+  'nodes.nodes_parent_fk':
+    'same statement: a subtree goes in one `delete`, so the key is checked at its end',
+  'placements.placements_item_fk': 'children first: `deleteNodes` erases it before the nodes',
+  'placements.placements_section_fk': 'children first: `deleteNodes` erases it before the nodes',
+  'source_links.source_links_node_fk': 'children first: `deleteNodes` erases it before the nodes',
+  // `payment_holds`, erased by `deleteDuePayments`, with the payment past its 18 months.
+  'payment_refunds.payment_refunds_hold_fk':
+    'children first: the refunds and the steps go before the hold',
+  'payment_steps.payment_steps_hold_fk':
+    'children first: the refunds and the steps go before the hold',
+  // `payments`, erased by `deleteDuePayments` (#112); named again in `PAYMENT_NAMING_TABLES`, which has its own test.
+  'payment_holds.payment_holds_payment_fk':
+    'children first: erased before the money, by `deleteDuePayments` or by `purgeService` above it',
+  'payment_lines.payment_lines_payment_fk':
+    'children first: erased before the money, by `deleteDuePayments` or by `purgeService` above it',
+  'payment_refunds.payment_refunds_payment_fk':
+    'children first: erased before the money, by `deleteDuePayments` or by `purgeService` above it',
+  'payment_steps.payment_steps_payment_fk':
+    'children first: erased before the money, by `deleteDuePayments` or by `purgeService` above it',
+  'song_supports.song_supports_payment_fk':
+    'children first: erased before the money, by `deleteDuePayments` or by `purgeService` above it',
+  // `reservations`, erased by the venue purge only (`VENUE_SERVICE_CHILD_TABLES`, then `VENUE_SERVICE_TABLES`).
+  'payments.payments_reservation_fk': 'children first: erased before the reservation it names',
+  'reservation_spots.reservation_spots_reservation_fk':
+    'children first: erased before the reservation it names',
+  // `sent_orders`, erased by `purgeService` at the sent order's `retain_until`.
+  'payments.payments_sent_order_fk':
+    'guarded: the `kept` set holds back any sent order a payment names',
+  'sent_order_notes.sent_order_notes_sent_order_fk':
+    'children first: the notes of a due sent order go in the statement before it',
+  'sent_orders.sent_orders_duplicate_of_fk':
+    'guarded: the recursive `kept` set closes over `duplicate_of`, so a kept copy keeps its original',
+  // `sittings`, erased by `purgeService` at the sitting's `retain_until`.
+  'payments.payments_sitting_fk':
+    'guarded: the sitting goes only while no row of this kind names it (`not exists`)',
+  'sent_orders.sent_orders_sitting_fk':
+    'guarded: the sitting goes only while no row of this kind names it (`not exists`)',
+  'table_orders.table_orders_sitting_fk':
+    'guarded: the sitting goes only while no row of this kind names it (`not exists`)',
+  'waiter_calls.waiter_calls_sitting_fk':
+    'guarded: the sitting goes only while no row of this kind names it (`not exists`)',
+  // `snapshots`, erased by the venue purge and `purgeVersions` (D96).
+  'publish_pointers.publish_pointers_snapshot_fk':
+    'guarded: `versionsToPurge` keeps what the publish pointer names; the venue purge erases the pointers first',
+  'snapshots.snapshots_restores_fk':
+    'guarded: `versionsToPurge` keeps a kept rollback record’s target, and the rest go in one statement',
+  // `song_prices`, erased by `purgeService`, once the night is 18 months past (#521).
+  'song_requests.song_requests_price_fk':
+    'guarded: a price row goes only while no request was priced by it (`not exists`)',
+  // `song_requests`, erased by `purgeService`, once the night is 18 months past (#521).
+  'payments.payments_song_request_fk':
+    'guarded: the request goes only while no row of this kind names it (`not exists`)',
+  'song_awaiting.song_awaiting_request_fk':
+    'guarded: the request goes only while no row of this kind names it (`not exists`)',
+  'song_cooldowns.song_cooldowns_request_fk':
+    'guarded: the request goes only while no row of this kind names it (`not exists`)',
+  'song_supports.song_supports_request_fk':
+    'guarded: the request goes only while no row of this kind names it (`not exists`)',
+  // `songs`, erased by `purgeCatalogue` (#522, D174): the catalogue belongs to no venue, and a row goes 30 days after it was last taken from the service.
+  'song_cooldowns.song_cooldowns_song_fk':
+    "guarded: `purgeCatalogue` asks every organisation in its own transaction which songs are referred to and erases none of those (a system transaction sees no venue's rows)",
+  'song_requests.song_requests_song_fk':
+    "guarded: `purgeCatalogue` asks every organisation in its own transaction which songs are referred to and erases none of those (a system transaction sees no venue's rows)",
+  // `source_records`, erased by the instance purge (D91).
+  'field_values.field_values_source_record_fk':
+    "guarded: a record a kept node's till value cites stays (`notExists`)",
+  // `spots`, erased by the venue purge only (`VENUE_SERVICE_CHILD_TABLES` first).
+  'reservation_spots.reservation_spots_spot_fk':
+    "children first: the reservation's holds go before the spot",
+  // `staff_members`, erased by `purgeService`, 18 months after the member was archived and once no record Log entry names him.
+  'guest_private_notes.guest_private_notes_staff_fk':
+    'no step names it: only the venue purge erases the notes',
+  'reservations.reservations_made_by_fk':
+    'no step names it: only the venue purge erases the reservations',
+  'shared_devices.shared_devices_person_fk':
+    'no step names it: only the venue purge erases the devices',
+  'staff_assignments.staff_assignments_staff_member_fk':
+    'children first: the assignments go in the statement before the member',
+  // `tables`, erased by the venue purge (after every service row) and `purgeTables` (a table deleted 30 days ago).
+  'bill_readings.bill_readings_table_fk':
+    'children first: the readings go in the statement before the tables',
+  'menu_routes.menu_routes_table_fk':
+    'children first: the routes go in the statement before the tables',
+  'payment_lines.payment_lines_table_fk':
+    'no step names it: `purgeTables` guards on `payments`, and a line of a split bill can name a table its payment does not',
+  'payments.payments_payment_table_fk':
+    'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
+  'payments.payments_table_fk':
+    'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
+  'places.places_table_fk':
+    'set null: the key is `on delete set null` (migration 0026), so a till place never holds a table back',
+  'sent_orders.sent_orders_table_fk':
+    'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
+  'sittings.sittings_table_fk':
+    'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
+  'spots.spots_table_fk':
+    'no step names it: a spot keeps its table id when the table is archived, and `purgeTables` does not look at the spots',
+  'table_orders.table_orders_table_fk':
+    'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
+  'waiter_calls.waiter_calls_table_fk':
+    'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
+  // `venue_roles`, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
+  'staff_assignments.staff_assignments_role_fk':
+    'children first: the assignments go before the roles',
+  // `venues`, erased by the venue purge, last of all; `venueTablesNotAccountedFor` already holds that list complete, table by table.
+  'alerts.alerts_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'areas.areas_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'bars.bars_venue_fk': 'children first: erased by a step of the venue purge before the venue row',
+  'barsy_venues.barsy_venues_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'bill_readings.bill_readings_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'floor_plans.floor_plans_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'guest_private_notes.guest_private_notes_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'guests.guests_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'item_first_published.item_first_published_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'locks.locks_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'log_entries.log_entries_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'menu_routes.menu_routes_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'menus.menus_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'night_items.night_items_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'pauses.pauses_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'payment_accounts.payment_accounts_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'payment_holds.payment_holds_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'payment_lines.payment_lines_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'payment_refunds.payment_refunds_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'payment_steps.payment_steps_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'payments.payments_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'publish_pointers.publish_pointers_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'reservation_nights.reservation_nights_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'reservation_settings.reservation_settings_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'reservations.reservations_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'sent_order_notes.sent_order_notes_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'sent_orders.sent_orders_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'service_days.service_days_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'shared_devices.shared_devices_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'sittings.sittings_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'snapshots.snapshots_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_awaiting.song_awaiting_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_cooldowns.song_cooldowns_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_nights.song_nights_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_prices.song_prices_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_requests.song_requests_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_settings.song_settings_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'song_supports.song_supports_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'spots.spots_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'staff_assignments.staff_assignments_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'table_orders.table_orders_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'tables.tables_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'tags.tags_venue_fk': 'children first: erased by a step of the venue purge before the venue row',
+  'venue_roles.venue_roles_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'venue_slug_history.venue_slug_history_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'venue_spot_kinds.venue_spot_kinds_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'waiter_calls.waiter_calls_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+}
+
+/**
+ * The keys above that no step of the purge answers for, found while writing this record (#522).
+ *
+ * None of them can erase anything wrongly: each would abort the one step it falls in, which the
+ * tick runs apart from the others, and each is a venue's own rows, so none can bite before a venue
+ * has lived through a retention. They are written down so the test can hold the list where it is:
+ * this baseline may shrink and never grow, as `scripts/vendor-words.baseline.json` only lowers
+ * (D67). Each is in #522's report to the lead with a one-line fix; the fixes are another ticket's,
+ * because each changes what a step of the purge keeps.
+ */
+export const KEYS_WITHOUT_A_STEP: readonly string[] = [
+  'guest_private_notes.guest_private_notes_staff_fk',
+  'payment_lines.payment_lines_table_fk',
+  'reservations.reservations_made_by_fk',
+  'reservations.reservations_requested_area_fk',
+  'shared_devices.shared_devices_person_fk',
+  'spots.spots_table_fk',
+]
+
+/**
+ * Which of `keys` this record does not name, and which it names that are not in `keys`, sorted:
+ * an empty answer on both sides is the only passing one. The caller reads the keys out of
+ * Postgres (`pg_constraint`, the tables the purge role may delete from), so a key added tomorrow
+ * is among them.
+ */
+export function purgeKeysNotAccountedFor(keys: readonly string[]): {
+  readonly missing: readonly string[]
+  readonly gone: readonly string[]
+} {
+  const named = new Set(Object.keys(PURGED_KEY_ANSWERS))
+  const found = new Set(keys)
+  return {
+    missing: [...found].filter((key) => !named.has(key)).sort(),
+    gone: [...named].filter((key) => !found.has(key)).sort(),
+  }
+}
+
+/** The keys whose answer is that no step names them, as the record itself says it. */
+export function keysWithoutAStep(): readonly string[] {
+  return Object.entries(PURGED_KEY_ANSWERS)
+    .filter(([, answer]) => answer.startsWith('no step names it'))
+    .map(([key]) => key)
+    .sort()
+}

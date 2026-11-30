@@ -272,6 +272,30 @@ module.exports = {
       from: { pathNot: ['^apps/web/src/music/', '^apps/worker/', '^packages/music/'] },
       to: { path: MUSIC_PACKAGES },
     },
+    // The song catalogue's one writer (D173 point 4): our own record of the music service's tracks
+    // is written by `packages/core/src/service/song-catalogue.ts` and called from two places only
+    // — the web app's record of the song a guest just chose, and the worker's nightly refresh.
+    // Shaped on `notice-route-records-only` next door: "no other caller" is a check, not a
+    // sentence in a ticket. The search itself writes nothing (D174).
+    {
+      name: 'song-catalogue-only-from-its-two-callers',
+      severity: 'error',
+      comment:
+        'Only apps/web/src/server/songs/ (the song a guest chose) and apps/worker/src/jobs/song-refresh* (the nightly refresh) may import the song catalogue writer, @restro/core/service/song-catalogue (packages/core/src/service/song-catalogue.ts): D173 gives the table one entry point and names its callers.',
+      from: {
+        pathNot: [
+          '^apps/web/src/server/songs/',
+          '^apps/worker/src/jobs/song-refresh',
+          '^packages/core/src/service/song-catalogue',
+        ],
+      },
+      to: {
+        path: [
+          '^packages/core/src/service/song-catalogue(/|\\.|$)',
+          '^@restro/core/service/song-catalogue$',
+        ],
+      },
+    },
     {
       name: 'notice-route-records-only',
       severity: 'error',

@@ -200,10 +200,14 @@ export function recordingKey(song: Pick<FoundSong, 'title' | 'artist'>): string 
   return `${flatten(song.artist)}|${flatten(song.title)}`
 }
 
-/** Keeps the first of each recording, in the order given (the service's relevance order). */
-export function collapseDuplicates(songs: readonly FoundSong[]): FoundSong[] {
+/**
+ * Keeps the first of each recording, in the order given (the service's relevance order). Generic in
+ * the song, so a caller that carries more on each entry (the web app marks the rows we already
+ * hold) gets its own type back and not this one.
+ */
+export function collapseDuplicates<T extends FoundSong>(songs: readonly T[]): T[] {
   const seen = new Set<string>()
-  const kept: FoundSong[] = []
+  const kept: T[] = []
   for (const song of songs) {
     const key = recordingKey(song)
     if (seen.has(key)) continue

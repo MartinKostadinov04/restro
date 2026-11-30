@@ -226,6 +226,13 @@ export const JOB_NAMES = {
    * One per piece of news (`ONE_RUN_PER_GROUP_JOBS`).
    */
   guestEmail: 'guest-email',
+  /**
+   * Scheduled, nightly (#522; D174): asks the music service again about the song rows something
+   * still refers to, before their thirty days are up, fifty ids a call out of the cheap bucket.
+   * A row the service no longer returns is left for the purge, never deleted here. Not sent by
+   * anyone else.
+   */
+  songRefresh: 'song-refresh',
 } as const
 
 /** One of the queue names. */
