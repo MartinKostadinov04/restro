@@ -10,10 +10,10 @@ import { readModules, type VenueScreen } from '@restro/core'
 import { holdsStaffRightsOnly, readVenueAccess } from '@restro/core/service'
 
 import { getPool } from './db'
-import { canManageIntegration } from './roles'
 import { reservationsOffered } from './reservations/load'
-import { sharedDeviceOf } from './staff/shared-device'
+import { canManageIntegration } from './roles'
 import { isOperator } from './staff/service'
+import { sharedDeviceOf } from './staff/shared-device'
 import { opensVenueScreen, type VenueViewer } from './venue-screen-rules'
 import { getVenue } from './venues'
 

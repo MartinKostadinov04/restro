@@ -7,8 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationsOffered } from '@/server/reservations/load'
 import { requireTenant } from '@/server/session'
-import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { isOperator } from '@/server/staff/service'
+import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { getVenue } from '@/server/venues'
 
 import { venuePageGuard } from './venue-page-guard'
@@ -88,7 +88,11 @@ const VISITORS = {
   // Restro's admin team keeps today's reach: it manages roles at any venue (D122 §7).
   'Restro team': { role: 'member', operator: true, held: [], reservations: false },
   'shared device': { role: 'owner', device: true, reservations: true },
-  'shared device without reservations.tonight': { role: 'owner', device: true, reservations: false },
+  'shared device without reservations.tonight': {
+    role: 'owner',
+    device: true,
+    reservations: false,
+  },
 } as const satisfies Record<string, Visitor>
 
 type Expected = 'open' | '404' | `redirect ${VenueScreen}`
@@ -151,7 +155,8 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   'staff-only door host (reservations.tonight alone)': serviceOnly('reservations'),
   // D157, S4: no screen without a role at the venue, the 404 of no venue.
   'no role at the venue': EVERY_SCREEN_404,
-  'Restro team': EVERY_SCREEN_OPEN,
+  // Its few rights hold no `reservations.tonight`, so the night's list sends it to the Studio.
+  'Restro team': { ...EVERY_SCREEN_OPEN, reservations: 'redirect studio' },
   // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
   'shared device': serviceOnly('tonight'),
   'shared device without reservations.tonight': serviceOnly('tonight', 'redirect tonight'),

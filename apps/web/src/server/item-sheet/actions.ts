@@ -17,9 +17,9 @@ import { enqueueJob } from '../jobs'
 import { logError } from '../log'
 import { canEditMenu, canMarkSoldOut } from '../roles'
 import { requireTenant } from '../session'
-import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import { markSoldOutInStudio } from '../sold-out/studio'
 import { onSharedDevice } from '../staff/shared-device'
+import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import {
   keepOverride,
   loadHistory,
