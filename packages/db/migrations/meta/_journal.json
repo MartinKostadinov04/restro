@@ -484,6 +484,13 @@
       "when": 1796038143595,
       "tag": "0068_song_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796049507868,
+      "tag": "0069_prepayment_deduction",
+      "breakpoints": true
     }
   ]
 }
