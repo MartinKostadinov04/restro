@@ -400,13 +400,16 @@ export interface GuestLinkBooking {
   readonly nightStarted: boolean
   /**
    * The prepayment the club asks of this booking (#583), while it reads "Prepayment pending":
-   * the amount, and whether the guest may pay it here now (the platform's gate open, the booking
-   * still ahead). Null where none is asked, or the card already holds it.
+   * the amount, whether the guest may pay it here now (the platform's gate open, the booking
+   * still ahead), and whether the venue can email its receipt (#668: the pay step offers "Email me
+   * the receipt" by the booking page's own rule, `venueEmailsPrepaymentReceipt`). Null where none
+   * is asked, or the card already holds it.
    */
   readonly prepayment: {
     readonly amountMinor: number
     readonly currency: string
     readonly canPay: boolean
+    readonly receiptEmail: boolean
   } | null
 }
 
@@ -476,6 +479,7 @@ export async function readGuestBooking(
       .innerJoin(spots, eq(spots.id, reservationSpots.spotId))
       .where(and(eq(reservationSpots.reservationId, found.id), isNull(reservationSpots.releasedAt)))
     const clock = wallClock(found.startsAt, venue.timezone)
+    const prepayment = guestLinkPrepaymentOf(found, input.prepaymentsAllowed === true, input.now)
     return {
       venueName: venue.name,
       night: found.serviceDate,
@@ -488,7 +492,14 @@ export async function readGuestBooking(
       state: guestBookingStateOf(found.status),
       canCancel: guestCanCancel(found, today),
       nightStarted: found.serviceDate <= today,
-      prepayment: guestLinkPrepaymentOf(found, input.prepaymentsAllowed === true, input.now),
+      prepayment:
+        prepayment === null
+          ? null
+          : {
+              ...prepayment,
+              receiptEmail:
+                prepayment.canPay && (await venueEmailsPrepaymentReceipt(tx, input.venueId)),
+            },
     }
   })
 }
@@ -507,7 +518,7 @@ function guestLinkPrepaymentOf(
   },
   allowed: boolean,
   now: Date,
-): GuestLinkBooking['prepayment'] {
+): Omit<NonNullable<GuestLinkBooking['prepayment']>, 'receiptEmail'> | null {
   if (found.prepayMinor === null || found.prepayCurrency === null) return null
   const life = prepaymentLife({ ...found, payment: null }, now)
   if (life !== 'pending') return null
@@ -593,6 +604,8 @@ export async function cancelGuestBooking(
 export type GuestPayInput = GuestCancelInput & {
   /** Whether the platform lets prepayments run here (`prepaymentsAllowed`); off refuses the step. */
   readonly prepaymentsAllowed?: boolean
+  /** The guest ticked "Email me the receipt" on the pay step (#668). */
+  readonly receiptByEmail?: boolean
 }
 
 /**
@@ -634,6 +647,7 @@ export async function payGuestBooking(
       actionId: input.actionId,
       tokenHash: guestLinkTokenHash(input.token),
       handleHash: hashPaymentHandle(handle),
+      receiptByEmail: input.receiptByEmail === true,
     },
     {
       tenantId: input.tenantId,
