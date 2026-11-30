@@ -35,6 +35,7 @@ import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Lifecycle Club', slug: 'lifecycle-club' }
 const PEOPLE = [
@@ -72,6 +73,9 @@ async function ensureUser(
 
 /** Every table that holds an organisation's menus, children before parents. */
 const TENANT_TABLES = [
+  // The member's role at a venue, before the venues it belongs to.
+  'staff_assignments',
+  'venue_roles',
   'publish_pointers',
   'item_first_published',
   'snapshots',
@@ -264,6 +268,17 @@ async function seed(): Promise<void> {
     slug: 'lifecycle-keeper',
   })
   await provisionMenu(pool, organizationId, keeper.id)
+  // The member's role at the bar, which reads and changes nothing: without a role at a venue a
+  // member opens none of its screens (D157).
+  await readerAtVenues(
+    'seed-lifecycle-e2e',
+    {
+      tenantId: organizationId,
+      userId: userIds.get(PEOPLE[2].email) ?? '',
+      displayName: PEOPLE[2].name,
+    },
+    [bar.id],
+  )
 
   console.log(
     JSON.stringify({

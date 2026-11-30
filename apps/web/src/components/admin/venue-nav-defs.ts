@@ -2,7 +2,8 @@
 // its modules (ordering, reservations; D155) and the venue itself — each entry opening one screen
 // at its own path (`venuePath`, #460). Each module has its own "Settings" (D156). A new module is one
 // group here plus its screens. The page's guard decides again who may open what: a missing entry is
-// a convenience, never the guard. A module the venue switched off (D155, #461) loses its group.
+// a convenience, never the guard. A module the venue switched off (D155, #461) loses its group, and
+// a screen the person does not open (D157, #463) its entry.
 import { type VenueModule, type VenueModules, type VenueScreen, venuePath } from '@restro/core'
 import {
   CalendarDaysIcon,
@@ -96,9 +97,17 @@ export interface VenueNavViewer {
   readonly reservations: boolean
   /** The venue's modules (D155): a module that is off loses its group. */
   readonly modules: VenueModules
+  /**
+   * The screens the person opens here, by the page guard's rule (`venueScreensOf`): an entry for
+   * any other screen is not shown (D157: a staff-only sign-in is shown Tonight and Reservations).
+   */
+  readonly screens?: readonly VenueScreen[]
 }
 
-/** The groups this person is shown at a venue; a group keeps its Settings whatever else goes. */
+/**
+ * The groups this person is shown at a venue: a group keeps its Settings whatever else goes, unless
+ * the person does not open them (D157), and a group left with no entry goes.
+ */
 export function venueNavGroupsOf(viewer: VenueNavViewer): readonly VenueNavGroup[] {
   return VENUE_NAV_GROUPS.filter(
     (group) => group.module === undefined || viewer.modules[group.module],
@@ -106,7 +115,9 @@ export function venueNavGroupsOf(viewer: VenueNavViewer): readonly VenueNavGroup
     .map((group) => ({
       ...group,
       entries: group.entries.filter(
-        (entry) => entry.screen !== 'reservations' || viewer.reservations,
+        (entry) =>
+          (entry.screen !== 'reservations' || viewer.reservations) &&
+          (viewer.screens === undefined || viewer.screens.includes(entry.screen)),
       ),
     }))
     .filter((group) => group.entries.length > 0)

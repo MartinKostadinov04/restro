@@ -7,7 +7,7 @@ import { DeletedVenuesList } from '@/components/admin/deleted-venues-list'
 import { SETTINGS_SECTIONS, settingsSectionPath } from '@/components/admin/settings-sections'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { canDeleteVenue } from '@/server/roles'
-import { requireTenant } from '@/server/session'
+import { organizationSettingsGuard } from '@/server/venue-page-guard'
 import { listArchivedVenues } from '@/server/venues'
 
 export async function generateMetadata() {
@@ -21,7 +21,10 @@ export async function generateMetadata() {
 // section they may not open does (S26). Restoring brings a venue back unpublished, with its till
 // linked again when that is still free.
 export default async function SettingsDeletedVenuesPage() {
-  const { organization } = await requireTenant()
+  const tenant = await organizationSettingsGuard()
+  // A shared device: the Settings frame says what it takes instead (RR-85).
+  if (tenant === null) return null
+  const { organization } = tenant
   if (!canDeleteVenue(organization.role)) redirect(settingsSectionPath(SETTINGS_SECTIONS[0]))
   const t = await getTranslations('settings')
   const archived = await listArchivedVenues(organization.id)

@@ -50,3 +50,26 @@ describe('every venue page calls the guard with its screen (#460)', () => {
     for (const below of others) expect(pages.get(below)).toMatch(NOT_SCREENS[below] as RegExp)
   })
 })
+
+describe('every page of the organisation’s Settings calls its guard (D157)', () => {
+  const SETTINGS = join(APP, '(admin)', 'settings')
+  const pages = readdirSync(SETTINGS, { recursive: true, encoding: 'utf8' })
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => file === 'page.tsx' || file.endsWith('/page.tsx'))
+
+  it('finds the Settings pages', () => {
+    expect(pages.sort()).toEqual([
+      'deleted-venues/page.tsx',
+      'general/page.tsx',
+      'integrations/page.tsx',
+      'page.tsx',
+    ])
+  })
+
+  it.each(pages)('%s', (page) => {
+    const source = readFileSync(join(SETTINGS, page), 'utf8')
+    expect(source).toMatch(/await organizationSettingsGuard\(\)/)
+    // The guard reads the session itself; a page that also asked `requireTenant` could read first.
+    expect(source).not.toMatch(/requireTenant\(/)
+  })
+})

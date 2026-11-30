@@ -5,7 +5,7 @@ import { getTranslations } from 'next-intl/server'
 import { OrganizationGeneral } from '@/components/admin/organization-general'
 import { getPool } from '@/server/db'
 import { canManageOrganization } from '@/server/roles'
-import { requireTenant } from '@/server/session'
+import { organizationSettingsGuard } from '@/server/venue-page-guard'
 
 export async function generateMetadata() {
   const t = await getTranslations('settings')
@@ -14,10 +14,14 @@ export async function generateMetadata() {
 
 // Settings -> General (D91): the organisation's name and its address name, the first part of every
 // guest address `/m/<organisation>/<venue>` (D84). A server component (U4): it reads the saved
-// values and hands them to the form. Everyone in the organisation may open it; owners change the
-// two values, the others see them (the action checks the role again).
+// values and hands them to the form. Owners, admins and members with more than Staff's rights at a
+// venue open it, never a shared device (D157, `organizationSettingsGuard`); owners change the two
+// values, the others see them (the action checks the role again).
 export default async function SettingsGeneralPage() {
-  const { organization } = await requireTenant()
+  const tenant = await organizationSettingsGuard()
+  // A shared device: the Settings frame says what it takes instead (RR-85).
+  if (tenant === null) return null
+  const { organization } = tenant
   const t = await getTranslations('settings')
   const address = await organizationAddress(getPool(), organization.id)
   if (address === null) notFound()
