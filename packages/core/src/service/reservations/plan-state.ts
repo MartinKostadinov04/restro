@@ -13,10 +13,15 @@
 //
 // **Open for phones is not occupied** (walk P21, #419). Tonight's "Open all" opens every table in
 // the house, so a state drawn from it called the whole room busy and sent staff to a plan in which
-// nothing meant anything. A spot reads busy only because a party is sitting at it, which is a
-// reservation row — a booking marked present, or a walk-in sat down — and nothing else. A table
-// opened for guests who walked up with no one put on the book reads Free here; the hostess sees
-// those guests on Tonight, and seating onto them is the door's same-company question (D122).
+// nothing meant anything. A spot reads Sitting only because a party is at it, which is a
+// reservation row — a booking marked present, or a walk-in sat down. A table merely opened for
+// guests who walked up with no one put on the book reads Free here; the hostess sees those guests
+// on Tonight, and seating onto them is the door's same-company question (D122).
+// The one exception (#446, Martin's choice B): a spot nothing holds reads Busy when its table's open sitting has something on
+// it, a sent order or lines in the bag — the very fact the door's same-company question asks. P21
+// was about a table merely open; a table with an order on it is in use whatever the book says, and
+// a hostess who read Free there would seat a party onto it. A hold always wins over it, a night
+// that has passed never reads it, and the caller passes the fact in: this module reads nothing.
 //
 // The holds themselves are the overlap rule's (`overlap.ts`): `holdsSpotNow` answers whether anyone
 // is **on** a spot at a moment, which is the plan's question — not `spotConflict`, which answers
@@ -32,8 +37,13 @@ import type { ReservationKind, ReservationStatus } from './status'
  * club lighting.
  */
 export const SPOT_STATES = [
-  /** Nobody holds it at this moment. */
+  /** Nobody holds it at this moment, and its table has no order on it. */
   'free',
+  /**
+   * Nobody holds it, but its table's open sitting has something on it: a sent order or lines in
+   * the bag (#446). Tonight only, and a hold always wins over it.
+   */
+  'busy',
   /** A booking holds it: the party is expected and nobody is there yet. */
   'held',
   /** A party is at it. */
@@ -100,6 +110,11 @@ export function isLateHold(hold: SpotHoldFact, now: Date, afterMinutes = LATE_AF
 /** What else the plan knows about a spot, beside the reservations holding it. */
 export interface SpotStateOptions {
   readonly afterMinutes?: number
+  /**
+   * The spot's table has an order on it in its open sitting (#446). Only a spot no hold covers
+   * reads it, as Busy instead of Free.
+   */
+  readonly tableHasOrder?: boolean
 }
 
 /**
@@ -119,7 +134,7 @@ export function spotStateAt(
   if (covering.some((hold) => hold.status === 'seated')) return 'sitting'
   if (covering.some((hold) => isLateHold(hold, now, afterMinutes))) return 'late'
   if (covering.length > 0) return 'held'
-  return 'free'
+  return options.tableHasOrder === true ? 'busy' : 'free'
 }
 
 /**
