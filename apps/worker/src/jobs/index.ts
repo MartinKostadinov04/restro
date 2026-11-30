@@ -48,6 +48,7 @@ import { createReadingJobs } from './readings'
 import { createSealTableCodesJob } from './seal-table-codes'
 import { createServiceDayJob, serviceDayTick } from './service-day'
 import { createPreOpeningJobs, serviceHoursTick } from './service-hours'
+import { songNightTick } from './song-nights'
 import { hasMusicKey, songRefreshJob } from './song-refresh'
 import { createStockJobs } from './stock'
 import type { JobDefinition } from './types'
@@ -59,6 +60,7 @@ export const jobs: readonly JobDefinition[] = [
   orderTidyTick,
   serviceDayTick,
   serviceHoursTick,
+  songNightTick,
 ]
 
 /** Every job this worker runs: the fixed ones, the publish jobs, and the sync jobs when the keys are set. */

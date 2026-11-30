@@ -161,6 +161,7 @@ import { toOrderLine } from './order-send'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
+import { checkSongHold, prepareSongHold, type SongHoldKit } from './song-holds'
 import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
 
 export type { PaymentProviders }
@@ -318,6 +319,35 @@ function prepaymentKit(
     queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
     retry: (message) => new PaymentStepRetry(message),
     receipt: prepaymentReceiptKit(env, target, deps),
+  }
+}
+
+/**
+ * One supporter's song-request hold (#523): the same helpers as the prepayment's, bound to the
+ * job's payment. It needs no guest email, no POS and no platform gate — a request the venue's
+ * module switch has closed is never asked for, and a hold already made is ended whatever the switch
+ * says afterwards (`command-modules.ts`).
+ */
+function songHoldKit(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  deps: PaymentJobDeps,
+): SongHoldKit {
+  return {
+    pool: env.pool,
+    log: env.log,
+    now: env.now,
+    target,
+    apply: (command) => apply(env, target, command),
+    recordStep: (step, key) => recordStep(env, target, step, key),
+    latestStep: (step) => latestStep(env, target, step),
+    providerKey: (step) => providerKey(env, target, step),
+    provider: (kind) => providerFor(env, target, deps, kind),
+    account: () => accountOf(env, target),
+    currency: (code) => currencyOf({ currency: code }),
+    queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
+    queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
+    retry: (message) => new PaymentStepRetry(message),
   }
 }
 
@@ -3387,8 +3417,9 @@ export function hasNextStep(payment: RouteState): boolean {
 /** The step a payment takes next, or null where it waits for the guest, staff or nothing. */
 function routeStep(payment: RouteState): RouteStep | null {
   const { state, reason } = payment
-  // A prepayment never takes the bill's route: its own is `./prepayments.ts` (#582).
-  if (payment.kind === 'prepayment') return null
+  // A prepayment never takes the bill's route: its own is `./prepayments.ts` (#582); nor does a
+  // song request's hold, whose route is `./song-holds.ts` (#523).
+  if (payment.kind === 'prepayment' || payment.kind === 'song_request') return null
   if (state === 'requested') return stepOf(price)
   if (state === 'priced') return stepOf(hold)
   const shared = payment.sharedMinor !== undefined && payment.sharedMinor !== null
@@ -3481,6 +3512,8 @@ export async function preparePayment(
   const stored = await storedPayment(env, target)
   // A booking's prepayment has no table and no POS step: its own route (#582).
   if (stored?.kind === 'prepayment') return preparePrepayment(prepaymentKit(env, target, deps))
+  // One supporter's song-request hold, likewise (#523): held at the ask, taken on the play-mark.
+  if (stored?.kind === 'song_request') return prepareSongHold(songHoldKit(env, target, deps))
   let last: string | null = null
   const started = env.now().getTime()
   // A covered share's holds let go before the cover are released whatever step comes next (#543).
@@ -3537,6 +3570,9 @@ export async function checkPayment(
   const stored = await storedPayment(env, target)
   // A booking's prepayment: its own check (#582).
   if (stored?.kind === 'prepayment') return checkPrepayment(prepaymentKit(env, target, deps))
+  // A song request's hold: its own check (#523), which also reads a standing hold back before the
+  // provider's authorisation deadline.
+  if (stored?.kind === 'song_request') return checkSongHold(songHoldKit(env, target, deps))
   const payment = stored === null ? null : tablePaymentOf(stored)
   if (payment === null) return { kind: 'missing' }
   if (payment.state === 'cancelling') {
