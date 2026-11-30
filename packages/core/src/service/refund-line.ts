@@ -76,6 +76,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
 import {
+  advanceLinePayments,
   afterRefundFailed,
   cardOf,
   closeAlertRows,
@@ -885,15 +886,38 @@ export function paymentRefundSent() {
     idempotency: 'by_state',
     async handle(stx, command) {
       const [found] = await stx.tx
-        .select({ paymentId: paymentRefunds.paymentId })
+        .select({
+          paymentId: paymentRefunds.paymentId,
+          origin: paymentRefunds.origin,
+          linePosition: paymentRefunds.linePosition,
+          holdId: paymentRefunds.holdId,
+        })
         .from(paymentRefunds)
         .where(
           and(eq(paymentRefunds.id, command.refundId), eq(paymentRefunds.venueId, stx.venueId)),
         )
       if (found === undefined) return refused(null, 'refund_missing')
+      // A part of a line on a bill that used a party's prepayment may close the line's alert on
+      // the other payment when its tries run out (`afterRefundFailed`): both payments' alerts are
+      // locked together, sorted, before either payment row, so the two parts' steps never wait on
+      // each other (#704). Plain reads; the alerts are locked below.
+      let alertsAlsoOf: readonly string[] = []
+      if (command.outcome === 'failed' && found.origin === 'line' && found.holdId === null) {
+        const [own] = await stx.tx
+          .select()
+          .from(payments)
+          .where(and(eq(payments.id, found.paymentId), eq(payments.venueId, stx.venueId)))
+        const line = own === undefined ? null : await advanceLinePayments(stx, own)
+        alertsAlsoOf = line ?? []
+      }
       // A table's payment takes its route; a booking's prepayment, whose row a line's refund on a
       // bill that used it may be (D181), its own locks.
-      const locked = await lockRefundRoute(stx, found.paymentId, [PAYMENT_REFUNDED_KIND])
+      const locked = await lockRefundRoute(
+        stx,
+        found.paymentId,
+        [PAYMENT_REFUNDED_KIND],
+        alertsAlsoOf,
+      )
       if (refusedLock(locked)) return locked
       const { payment } = locked
       const [row] = await stx.tx

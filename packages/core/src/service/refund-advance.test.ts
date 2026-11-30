@@ -602,6 +602,60 @@ describe.skipIf(!hasDatabase)(
       expect(await lineState(ivan.bill.id)).toMatchObject({ state: 'sending', amountMinor: 1_000 })
     })
 
+    it('runs both parts last-try failures at once without a deadlock, and closes the line alert once', async () => {
+      const ivan = await advanced({ table: 9 })
+      await tap(ivan.bill.id)
+      const live = async (paymentId: string) => {
+        const row = (await rowsOf(paymentId)).find((r) => r.failed_at === null)
+        if (row === undefined) throw new Error('no live row')
+        return row
+      }
+      // Both parts fail until each has one try left (the card's part is the bill's, the rest the
+      // prepayment's).
+      for (let tries = 1; tries < REFUND_CARD_TRIES; tries += 1) {
+        await failed((await live(ivan.bill.id)).id)
+        await failed((await live(ivan.prepayment.id)).id)
+      }
+      const lastBill = await live(ivan.bill.id)
+      const lastPrepayment = await live(ivan.prepayment.id)
+      // The line has one alert; each last answer may close it, from either payment (#704).
+      expect(
+        (await alertsOf('payment_refunded', ivan.bill.id)).filter((a) => a.done_at === null),
+      ).toHaveLength(1)
+      // A short pause after each part's row is marked widens the window the two steps overlap in,
+      // so the test does not depend on timing (the trigger is dropped after).
+      await world.owner.query(`
+        create or replace function restro.test_704_pause() returns trigger language plpgsql as $$
+        begin
+          if old.failed_at is null and new.failed_at is not null then perform pg_sleep(0.4); end if;
+          return new;
+        end $$`)
+      await world.owner.query(
+        `create trigger test_704_pause after update on restro.payment_refunds
+         for each row when (new.id in ($1, $2)) execute function restro.test_704_pause()`.replace(
+          /\$([12])/g,
+          (_, n) => `'${[lastBill.id, lastPrepayment.id][Number(n) - 1]}'`,
+        ),
+      )
+      let answers: Awaited<ReturnType<typeof failed>>[]
+      try {
+        answers = await Promise.all([failed(lastBill.id), failed(lastPrepayment.id)])
+      } finally {
+        await world.owner.query('drop trigger test_704_pause on restro.payment_refunds')
+        await world.owner.query('drop function restro.test_704_pause()')
+      }
+      expect(answers.map((answer) => answer.status)).toEqual(['accepted', 'accepted'])
+      for (const id of [ivan.bill.id, ivan.prepayment.id]) {
+        expect((await rowsOf(id)).every((row) => row.failed_at !== null)).toBe(true)
+      }
+      const all = [
+        ...(await alertsOf('payment_refunded', ivan.bill.id)),
+        ...(await alertsOf('payment_refunded', ivan.prepayment.id)),
+      ]
+      expect(all).toHaveLength(1)
+      expect(all[0]?.done_at).not.toBeNull()
+    })
+
     it('splits the card part across a group payment in proportion, then the rest to the prepayment', async () => {
       const group = await advanced({ table: 8, shared: [600, 400] })
       expect(await tap(group.bill.id)).toMatchObject({

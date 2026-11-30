@@ -67,32 +67,41 @@ export function refundPlaceOf(
 /**
  * Locks a payment for its refunds (`payment.observe`, the storno and "Got it"): a table's payment
  * takes its whole route (`lockRoute`); a booking's prepayment, which has no table, its refund alerts
- * and then itself, in the same fixed order (#584).
+ * and then itself, in the same fixed order (#584). `alertsAlsoOf` names other payments whose alerts
+ * of these kinds are locked in the same sorted claim (#704).
  */
 export async function lockRefundRoute(
   stx: ServiceTx,
   id: string,
   alertKinds: readonly string[] = [],
+  alertsAlsoOf: readonly string[] = [],
 ): Promise<RefundLocked | ServiceResult> {
   const [row] = await stx.tx
     .select({ kind: payments.kind })
     .from(payments)
     .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
   if (row === undefined) return refused(null, 'payment_missing')
-  if (row.kind !== 'prepayment') return lockRoute(stx, id, { alertKinds })
+  if (row.kind !== 'prepayment') return lockRoute(stx, id, { alertKinds, alertsAlsoOf })
   const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
   if (alertKinds.length > 0) {
+    const subjects = [...new Set([id, ...alertsAlsoOf])]
     stx.rows.claim(
       'alert',
-      alertKinds.map((kind) => `${kind}:${id}`),
+      subjects.flatMap((subject) => alertKinds.map((kind) => `${kind}:${subject}`)),
     )
     const rows = await stx.tx
-      .select({ id: alerts.id, kind: alerts.kind, doneAt: alerts.doneAt })
+      .select({
+        id: alerts.id,
+        kind: alerts.kind,
+        doneAt: alerts.doneAt,
+        subjectId: alerts.subjectId,
+      })
       .from(alerts)
-      .where(and(inArray(alerts.kind, [...alertKinds]), eq(alerts.subjectId, id)))
-      .orderBy(alerts.kind)
+      .where(and(inArray(alerts.kind, [...alertKinds]), inArray(alerts.subjectId, subjects)))
+      .orderBy(alerts.kind, alerts.subjectId)
       .for('update')
     for (const found of rows) {
+      if (found.subjectId !== id) continue
       if (!open.has(found.kind) || found.doneAt === null) open.set(found.kind, found)
     }
   }
@@ -397,7 +406,7 @@ export const REFUND_CARD_TRIES = 3
  * and that prepayment, whichever of the two is locked; null for any other payment, whose line's
  * refund stays on itself. Plain reads: the other payment is not locked (`LOCK_RANKS`).
  */
-async function advanceLinePayments(
+export async function advanceLinePayments(
   stx: ServiceTx,
   payment: RefundPayment,
 ): Promise<readonly string[] | null> {
