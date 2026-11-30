@@ -203,7 +203,7 @@ export function TagsPanel({
                                   <div
                                     {...drag.dragHandleProps}
                                     aria-label={t('drag', { name: tag.name })}
-                                    className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none active:cursor-grabbing"
+                                    className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                                   >
                                     <GripVerticalIcon className="size-4" aria-hidden />
                                   </div>

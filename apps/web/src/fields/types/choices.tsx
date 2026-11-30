@@ -119,7 +119,7 @@ function EnumSetEditor({ definition, value, onChange, inputId }: EditorProps<'en
               aria-pressed={pressed}
               onClick={() => toggle(option)}
               className={cn(
-                'rounded-full border px-3 py-1 text-sm transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+                'rounded-full border px-3 py-1 text-sm transition-colors focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
                 pressed
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-input bg-background text-foreground hover:bg-accent',

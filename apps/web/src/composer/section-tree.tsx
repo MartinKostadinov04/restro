@@ -79,7 +79,7 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
                   <div
                     {...drag.dragHandleProps}
                     aria-label={t('actions.dragSection', { name: title })}
-                    className="flex size-7 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none active:cursor-grabbing"
+                    className="flex size-7 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                   >
                     <GripVerticalIcon className="size-4" aria-hidden />
                   </div>
@@ -94,7 +94,7 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
                         ? t('actions.collapse', { name: title })
                         : t('actions.expand', { name: title })
                     }
-                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
                   >
                     <ChevronRightIcon
                       className={cn('size-4 transition-transform', open && 'rotate-90')}
@@ -109,7 +109,7 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
                   onClick={() => select(id)}
                   aria-current={selected ? 'true' : undefined}
                   className={cn(
-                    'min-w-0 flex-1 truncate rounded-sm py-1 text-left font-medium focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+                    'min-w-0 flex-1 truncate rounded-sm py-1 text-left font-medium focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
                     section.hidden && 'text-muted-foreground',
                   )}
                   data-testid="section-select"
@@ -199,7 +199,7 @@ function UnsortedRow() {
             type="button"
             onClick={() => select(UNSORTED_KEY)}
             aria-current={selected ? 'true' : undefined}
-            className="min-w-0 flex-1 truncate rounded-sm py-1.5 text-left font-medium focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="min-w-0 flex-1 truncate rounded-sm py-1.5 text-left font-medium focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
             data-testid="unsorted-select"
           >
             {t('unsorted')}
