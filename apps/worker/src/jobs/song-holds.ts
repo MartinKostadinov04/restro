@@ -266,10 +266,10 @@ async function hold(kit: SongHoldKit, { payment }: Read): Promise<void> {
  * `held`, taken: the amount the play-mark makes due, never above what the card holds. A capture
  * refused with the hold still standing gives the hold up: the song played, the venue lost the sale,
  * and the guest was never charged (D163's generous floor, read the other way around). It is given
- * up and not settled - the payment is marked `cancelling`, the release asks the provider, and
- * `released` is written only on a reading that shows the hold gone. Writing `released` here would
- * say the card is free while it stays frozen for the provider's whole authorisation lifetime,
- * which is the one thing this file must never do.
+ * up and not settled - the payment is marked `cancelling`, and the release writes `released` only
+ * once the provider has let the hold go: its own answer to the release call, or a reading that
+ * shows the hold gone. Writing `released` here would say the card is free while it stays frozen
+ * for the provider's whole authorisation lifetime, which is the one thing this file must never do.
  */
 async function capture(kit: SongHoldKit, found: Read): Promise<void> {
   const { payment, request, support } = found
@@ -325,7 +325,7 @@ async function capture(kit: SongHoldKit, found: Read): Promise<void> {
   }
   if (held && !again) {
     // Given up, not settled: the prepare loop reads `cancelling` next and runs the release, which
-    // asks the provider and writes `released` only on a reading that shows the hold gone.
+    // asks the provider and settles only on an answer or a reading that shows the hold gone.
     await kit.apply({
       type: 'songs.hold_unknown',
       paymentId: payment.id,

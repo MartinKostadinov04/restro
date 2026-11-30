@@ -224,8 +224,8 @@ export interface SongHoldCheckedRequest {
  * - `capture_refused`: the song played, the provider refused the capture, and its reading still
  *   shows the hold standing (#523). The venue lost the sale and the guest was never charged - but
  *   the card must not stay frozen for the provider's whole authorisation lifetime, so the hold is
- *   only *asked* to end here and is settled `released` by the worker's release on a reading that
- *   shows it gone. A pending release is never written down as money already back.
+ *   only *asked* to end here. The worker's release settles it `released` once the provider has let
+ *   it go, by its own answer or by a reading: a pending release is never money already back.
  */
 const CANCELLING_FROM = {
   hold_unknown: ['priced', 'awaiting_guest'],
