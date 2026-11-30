@@ -521,7 +521,7 @@ export function ReservationSheet({
   const status = detail?.row.status
   const ended = status !== undefined && (ENDED as readonly string[]).includes(status)
   // Editing and cancelling are whoever works tonight's (D135 13.18); deleting another's booking and
-  // bringing one back stay the manager's (S20 of the 11-18 screen round). A shared device shows
+  // bringing one back stay the manager's (S20 of the 11-18 screen review). A shared device shows
   // them all and asks for the PIN.
   const mayManage = frame.can.manage || frame.device
   const isBlock = detail?.row.kind === 'block'

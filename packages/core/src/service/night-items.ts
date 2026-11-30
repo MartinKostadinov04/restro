@@ -15,7 +15,7 @@
 // The write is an upsert on the item's key, from all the night's `added` sent orders, never a
 // delta: the close writes the rows with the day's totals, and a late answer to an order of a
 // closed night (`night-orders-reroll.ts`, #659) writes them again whole. So the app role holds
-// UPDATE on the table, and still no DELETE. An item no order holds any more (a pay-first round
+// UPDATE on the table, and still no DELETE. An item no order holds any more (a pay-first sent order
 // taken off the bill by `payment.answer`) keeps its stored row: the table's checks allow no zero
 // row and nothing may delete one.
 

@@ -99,7 +99,7 @@ export interface NightPaymentRow {
   readonly kind: string
   readonly state: string
   readonly reason: string | null
-  /** A pay-first round's order reference. */
+  /** A pay-first sent order's order reference. */
   readonly reference: string | null
   /** Without the tip for a role that never sees tips. */
   readonly amountMinor: number | null
@@ -662,7 +662,7 @@ async function moneySections(
     ...answers.map((answer) => answer.actor),
     ...raised.flatMap((row) => (row.doneBy === null ? [] : [row.doneBy])),
   ])
-  // The first answer at or after the alert was raised: a pay-first round asks its question again
+  // The first answer at or after the alert was raised: a pay-first sent order asks its question again
   // with a new alert, and the earlier answer belongs to the earlier one.
   const answered = (paymentId: string, answering: string, notBefore: Date) =>
     answers.find(

@@ -777,7 +777,7 @@ export async function addWaitingAction(input: unknown): Promise<RvWriteResult> {
 
 /**
  * More guests joined, or fewer came: the count of a party already sitting. It is the count only —
- * nothing about their table changes, and a round they have ordered is not touched (#329).
+ * nothing about their table changes, and a sent order they have ordered is not touched (#329).
  */
 export async function setGuestsAction(input: unknown): Promise<RvWriteResult> {
   const parsed = Guests.safeParse(input)
@@ -1077,7 +1077,7 @@ export async function holdSpotsAction(input: unknown): Promise<RvWriteResult> {
  * "Change tables" (#331, D137): the party's spots become the ones saved, and in a swap the other
  * party's too, in one write; a sitting party's codes follow. A bill left on a table it leaves stays
  * there (D110): the answer names those tables so the screen can say "move it at the till". Only a
- * venue with a till ever has a bill (a round sent to it, or the till's own reading), so a
+ * venue with a till ever has a bill (a sent order placed to it, or the till's own reading), so a
  * hand-made venue never gets the line (#331's plan).
  */
 export async function changeTablesAction(input: unknown): Promise<RvWriteResult> {

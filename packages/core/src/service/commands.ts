@@ -760,7 +760,7 @@ export const SERVICE_COMMANDS = {
   // #111: the route after the hold: the queue, the turn, the move, the last check, the close, the
   // capture, the undo, and a manager's answer to an unconfirmed close.
   ...PAY_ROUTE_COMMANDS,
-  // #113: a pay-first round entered on a payment table, and its check before the close.
+  // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).
   ...SHARE_COMMANDS,

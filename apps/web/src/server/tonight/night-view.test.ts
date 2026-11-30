@@ -569,7 +569,7 @@ describe('the reservation group of the end of the night (#408, D144)', () => {
   })
 })
 
-describe('the screen round Log lines (S15, S20)', () => {
+describe('the screen review Log lines (S15, S20)', () => {
   const input = {
     clock: clockIn('Europe/Sofia'),
     locale: 'en' as const,

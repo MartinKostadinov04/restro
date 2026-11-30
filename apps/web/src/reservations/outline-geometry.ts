@@ -6,7 +6,7 @@
 // different shapes, turned or not, need no special case, because a spot is only ever a rounded box.
 // Two spots are one cluster when their grown boxes touch, so a party on four adjoining tables has
 // one outline and a party with a table at the far end of the room has a second, the same outline,
-// round that table alone ("each separate table or cluster of the group gets the same outline").
+// sent order that table alone ("each separate table or cluster of the group gets the same outline").
 import type { SpotCorner, SpotPlace } from '@restro/core'
 import { SPOT_SHAPE_FOLDER } from '@restro/core'
 

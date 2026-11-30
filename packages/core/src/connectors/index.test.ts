@@ -69,7 +69,7 @@ describe('tillLinkTypeProblem', () => {
     }
     expect(tillLinkTypeProblem('second', 'item', 'product', withSecond)).toBeNull()
     expect(tillLinkTypeProblem('second', 'section', 'group', withSecond)).toBeNull()
-    // The first kind's words mean nothing to the second, and the other way round.
+    // The first kind's words mean nothing to the second, and the other way around.
     expect(tillLinkTypeProblem('second', 'item', 'article', withSecond)).toBe(
       'a item links to a product, not a article',
     )

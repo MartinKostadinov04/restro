@@ -2,7 +2,7 @@
 // simulated card provider. No template draws paying yet, so the phones are the guest API's own
 // callers, each with its own phone value, as the page will be. The other half of the test is the
 // pay harness on the worker's side (apps/worker/src/e2e/pay-harness.ts): the web app may not import
-// a payment provider, so it seeds a venue on the simulated POS with a waiter's round on table 1,
+// a payment provider, so it seeds a venue on the simulated POS with a waiter's sent order on table 1,
 // runs the payment jobs and plays the guest at the card form.
 //
 // One phone pays for a line: it is greyed for a friend's phone (`beingPaid`), the payer's phone

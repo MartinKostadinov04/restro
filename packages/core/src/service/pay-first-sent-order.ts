@@ -1,4 +1,4 @@
-// The sent order of a pay-first payment (#113): the guest's round, written at Send in `waiting`,
+// The sent order of a pay-first payment (#113): the guest's sent order, written at Send in `waiting`,
 // ends as its payment's route says. The payment owns it: the send worker never takes it up.
 // - Entered on a payment table → `added`, with the POS bill it opened (kept in the row, rule 3).
 // - Ended before the POS → `not_sent`; its entry unknown → `unconfirmed` until a manager answers.
@@ -56,11 +56,11 @@ export async function movePayFirstSentOrder(
 }
 
 /**
- * A manager answered a pay-first payment whose round was unconfirmed: "Receipt printed" and "on
- * the till" mean the round is on the POS (`added`); "No receipt" means the guest is not charged
- * for it, and "not on the till" that the round is not on the POS (any more), so it is Not sent and
+ * A manager answered a pay-first payment whose sent order was unconfirmed: "Receipt printed" and "on
+ * the till" mean the sent order is on the POS (`added`); "No receipt" means the guest is not charged
+ * for it, and "not on the till" that the sent order is not on the POS (any more), so it is Not sent and
  * its lines return to the bag, once, with Try again (D116). "No receipt" gives nothing back: staff
- * deal with the round where it is. No answer here touches the POS.
+ * deal with the sent order where it is. No answer here touches the POS.
  */
 export async function settlePayFirstSentOrder(
   stx: ServiceTx,
@@ -82,7 +82,7 @@ export async function settlePayFirstSentOrder(
     }
   }
   if (!moved) return
-  // The round may belong to a night already closed: that night's order numbers are written again
+  // The sent order may belong to a night already closed: that night's order numbers are written again
   // (#659, D144), after every row lock the answer took.
   const [order] = await stx.tx
     .select({ serviceDate: sentOrders.serviceDate, retainUntil: sentOrders.retainUntil })

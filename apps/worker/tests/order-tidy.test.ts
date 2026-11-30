@@ -69,7 +69,7 @@ allowSlowSetup()
 
 const quiet = { warn: () => undefined, error: () => undefined }
 
-describe('the minute tick (screen round 11-18, C4)', () => {
+describe('the minute tick (screen review 11-18, C4)', () => {
   it('runs every pass when the one before it fails, then fails the tick', async () => {
     const down = (): never => {
       throw new Error('the database is down')

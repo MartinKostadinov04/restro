@@ -198,12 +198,12 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
   // 1. Two saves at once on one venue's design.
   describe('saves of one venue’s design at once', () => {
     it('let exactly one through; the loser leaves no field behind (no half-merge)', async () => {
-      for (let round = 0; round < 5; round += 1) {
+      for (let pass = 0; pass < 5; pass += 1) {
         const before = readDesign(await storedSettings()).revision
-        const inputs = Array.from({ length: 8 }, (_, i) => variant(round * 8 + i + 1))
+        const inputs = Array.from({ length: 8 }, (_, i) => variant(pass * 8 + i + 1))
         const results = await Promise.all(inputs.map((design) => saveDesign(before, design)))
         const winners = results.flatMap(({ result }, i) => (result.applied === 1 ? [i] : []))
-        expect(winners, `round ${round}`).toHaveLength(1)
+        expect(winners, `sent order ${pass}`).toHaveLength(1)
         for (const [i, { result }] of results.entries()) {
           if (i === winners[0]) continue
           expect(result.rejected[0]?.code).toBe('stale_revision')
@@ -239,9 +239,9 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
       const old = variant(2)
       await saveDesign(0, old)
       const errors: unknown[] = []
-      for (let round = 0; round < 6; round += 1) {
+      for (let pass = 0; pass < 6; pass += 1) {
         const current = readDesign(await storedSettings())
-        const next = variant(round * 5 + 11)
+        const next = variant(pass * 5 + 11)
         const [published, saved] = await Promise.allSettled([
           publish(),
           saveDesign(current.revision, next),
@@ -253,7 +253,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
         const holder = candidates.find(
           (design) => JSON.stringify(design.values) === JSON.stringify(body?.design),
         )
-        expect(holder, `round ${round}: the design block is one whole design`).toBeDefined()
+        expect(holder, `sent order ${pass}: the design block is one whole design`).toBeDefined()
         // The theme tokens come from that same design, not the other one.
         expect(body?.theme.radius).toBe(themeRadiusOf(holder as DesignContent))
         expect(body?.theme.scheme).toBe((holder as DesignContent).values.general.screen)
@@ -271,14 +271,14 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
       await saveDesign(0, variant(2))
       await publish()
       const errors: unknown[] = []
-      for (let round = 0; round < 6; round += 1) {
+      for (let pass = 0; pass < 6; pass += 1) {
         await owner.query(`update restro.venues set unpublished_at = now() where id = $1`, [
           venueId,
         ])
         const current = readDesign(await storedSettings())
         const [published, saved] = await Promise.allSettled([
           publish(),
-          saveDesign(current.revision, variant(round * 7 + 21)),
+          saveDesign(current.revision, variant(pass * 7 + 21)),
         ])
         for (const outcome of [published, saved]) {
           if (outcome.status === 'rejected') errors.push(outcome.reason)
@@ -292,14 +292,14 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
   describe('two Styles saved with one name at once', () => {
     it('let one through and refuse the others as name_taken, never a database error', async () => {
       const names = ['Night', 'night', ' Night ', 'NIGHT', 'Night']
-      for (let round = 0; round < 4; round += 1) {
+      for (let pass = 0; pass < 4; pass += 1) {
         const settled = await Promise.allSettled(
-          names.map((name, i) => saveStyle(newId('ds'), styleContent(name, i + round))),
+          names.map((name, i) => saveStyle(newId('ds'), styleContent(name, i + pass))),
         )
         expect(settled.filter((outcome) => outcome.status === 'rejected')).toEqual([])
         const results = settled.map((outcome) => (outcome as PromiseFulfilledResult<never>).value)
         const winners = results.filter((result: { applied: number }) => result.applied === 1)
-        expect(winners, `round ${round}`).toHaveLength(1)
+        expect(winners, `sent order ${pass}`).toHaveLength(1)
         for (const result of results as {
           applied: number
           rejected: { code: string; reason: string }[]
@@ -309,7 +309,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
           expect(result.rejected[0]?.reason).toMatch(/already has the name/)
         }
         expect(await liveStyles()).toHaveLength(1)
-        // Clear the way for the next round.
+        // Clear the way for the next sent order.
         await owner.query('delete from restro.design_styles where tenant_id = $1', [tenant])
         await owner.query(`delete from restro.events where tenant_id = $1 and op = 'setStyle'`, [
           tenant,
@@ -374,7 +374,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
     })
 
     it('races of Undo against a new save of the name leave one live Style', async () => {
-      for (let round = 0; round < 6; round += 1) {
+      for (let pass = 0; pass < 6; pass += 1) {
         await owner.query('delete from restro.design_styles where tenant_id = $1', [tenant])
         const a = newId('ds')
         await saveStyle(a, styleContent('Night', 1))
@@ -480,11 +480,11 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
         ...variant(1),
         overrides: { light: { text: COLOURS.primary } },
       } as DesignContent
-      for (let round = 0; round < 4; round += 1) {
+      for (let pass = 0; pass < 4; pass += 1) {
         const rev = readDesign(await storedSettings()).revision
         const results = await Promise.all([
           saveDesign(rev, unreadable),
-          saveDesign(rev, variant(round + 2)),
+          saveDesign(rev, variant(pass + 2)),
           saveDesign(rev, unreadable),
         ])
         expect(results.map(({ result }) => result.applied).sort()).toEqual([0, 0, 1])

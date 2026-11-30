@@ -266,12 +266,12 @@ describe.skipIf(!hasDatabase)('payment.claim_table itself, at once (restro_app r
 
   it('gives N payments at once the M tables first come, first served, one holder each', async () => {
     const tables = paymentTables()
-    for (let round = 0; round < 8; round += 1) {
+    for (let pass = 0; pass < 8; pass += 1) {
       await night(tables)
       const queue: string[] = []
       for (let place = 0; place < 7; place += 1) queue.push(await held(60_000 + place * 1000))
       // Every order the runs may arrive in: the last in the queue often first.
-      const arrival = round % 2 === 0 ? [...queue].reverse() : queue
+      const arrival = pass % 2 === 0 ? [...queue].reverse() : queue
       await Promise.all(arrival.map((id) => claim(id, tables)))
       const taken = await holders()
       expect([...taken.values()].sort()).toEqual(queue.slice(0, 3).sort())
@@ -310,7 +310,7 @@ describe.skipIf(!hasDatabase)('payment.claim_table itself, at once (restro_app r
 
   it('never leaves a holder on a table the owner unmarked at the same moment', async () => {
     const tableId = paymentTables()[0] as string
-    for (let round = 0; round < 40; round += 1) {
+    for (let pass = 0; pass < 40; pass += 1) {
       const { id, marked, holder, onTable } = await claimAndUnmark(tableId)
       expect(onTable).toBe(holder === null ? null : tableId)
       if (holder !== null) {
@@ -326,14 +326,16 @@ describe.skipIf(!hasDatabase)('payment.claim_table itself, at once (restro_app r
   it('a claim and an unmark at the same moment both come to an answer: no deadlock', async () => {
     const tableId = paymentTables()[0] as string
     const failed: string[] = []
-    for (let round = 0; round < 40; round += 1) {
+    for (let pass = 0; pass < 40; pass += 1) {
       const { claimed, unmarked } = await claimAndUnmark(tableId)
       for (const [who, outcome] of [
         ['claim', claimed],
         ['unmark', unmarked],
       ] as const) {
         if (outcome.status === 'rejected') {
-          failed.push(`round ${round}, ${who}: ${String(outcome.reason?.cause ?? outcome.reason)}`)
+          failed.push(
+            `sent order ${pass}, ${who}: ${String(outcome.reason?.cause ?? outcome.reason)}`,
+          )
         }
       }
     }

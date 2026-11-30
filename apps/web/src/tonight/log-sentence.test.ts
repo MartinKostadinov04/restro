@@ -311,7 +311,7 @@ describe("the Log's sentences", () => {
     )
   })
 
-  it("words a pay-first round's answers as the till's, never as a receipt's (#115)", () => {
+  it("words a pay-first sent order's answers as the till's, never as a receipt's (#115)", () => {
     const none = context('en', new Set())
     expect(logSentence(line('payment.answered', { paymentAnswer: 'on_till' }), none)).toBe(
       'Payment for Table 7: On the till',
@@ -414,7 +414,7 @@ describe('the sentences of refunds, stornos and disputes (#222)', () => {
   })
 })
 
-describe('the screen round lines (S15, S20)', () => {
+describe('the screen review lines (S15, S20)', () => {
   const en = context('en', new Set())
   const bgSay = context('bg', new Set())
 

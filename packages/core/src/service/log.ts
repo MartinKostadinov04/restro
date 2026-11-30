@@ -170,7 +170,7 @@ export const LogEntryInputSchema = z.strictObject({
   guestId: idSchema('gu').optional(),
   /**
    * The song request this entry is about (#521): every song-request entry names it, so a night can
-   * be read either way round. The id alone — never the guest's session, his name or a greeting.
+   * be read either way around. The id alone — never the guest's session, his name or a greeting.
    */
   songRequestId: idSchema('sq').optional(),
   fromState: CodeSchema.optional(),

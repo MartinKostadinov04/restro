@@ -30,7 +30,7 @@ export interface DueWaiterCall {
 
 /**
  * The open calls whose time has passed or whose sitting has ended at `now`, in every organisation.
- * An organisation whose listing throws is logged, added to `failed` and skipped (screen round
+ * An organisation whose listing throws is logged, added to `failed` and skipped (screen review
  * 11-18, C4); the caller fails once the rest ran.
  */
 export async function dueWaiterCalls(

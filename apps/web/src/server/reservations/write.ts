@@ -136,7 +136,7 @@ export type RvCommand =
       /**
        * The hostess's answer where a table of theirs has an order on it, sent or in the guests' bag (#329,
        * #419): true keeps the order on it, false starts the table over. Left out only where no
-       * such table is open — a table open for phones with no round is started fresh, unasked; the
+       * such table is open — a table open for phones with no sent order is started fresh, unasked; the
        * write refuses `same_guests_unanswered` rather than choosing for her.
        */
       readonly sameGuests?: boolean

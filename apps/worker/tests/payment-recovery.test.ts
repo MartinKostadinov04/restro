@@ -96,12 +96,12 @@ describe('one pass of the payment recovery', () => {
     }
   })
 
-  it('takes a pay-first round on again from its entry or its check (#113)', () => {
+  it('takes a pay-first sent order on again from its entry or its check (#113)', () => {
     const payFirst = { kind: 'pay_first', paymentTableId: 'tb_payment', idleMs: PAYMENT_STALE_MS }
     for (const state of ['queued', 'entered', 'checked', 'closed']) {
       expect(recoveryActions(row({ ...payFirst, state }))).toEqual(['prepare'])
     }
-    // "No receipt" on a pay-first round cancels it at once: nothing is left at `unconfirmed`.
+    // "No receipt" on a pay-first sent order cancels it at once: nothing is left at `unconfirmed`.
     expect(
       recoveryActions(row({ ...payFirst, state: 'unconfirmed', reason: 'no_receipt' })),
     ).toEqual([])

@@ -16,7 +16,7 @@
 // also carries what a queue needs — how long the party has waited, and its number as a link to
 // ring, because calling the next one by hand is the whole of what the list is for (D137).
 //
-// On a phone the row stacks (the screen round's S16, WCAG 1.4.10): the hour, the name and the party
+// On a phone the row stacks (the screen review's S16, WCAG 1.4.10): the hour, the name and the party
 // on the first line with "…" in its corner, the state on the second, and the row's action full width
 // under them, so a name is never squeezed to a letter a line. From 768 px it is one line again, the
 // action and "…" at its end, with the "…" slot kept on every row so the buttons line up.

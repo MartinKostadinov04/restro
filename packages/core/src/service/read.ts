@@ -220,8 +220,8 @@ export interface TableStateRead {
     readonly createdAt: Date
     readonly settledAt: Date | null
     /**
-     * A pay-first round on the POS whose payment a manager ended "No receipt" (#113, #114): the
-     * round is ordered and the card was not charged, so the phone says "Ordered, not paid".
+     * A pay-first sent order on the POS whose payment a manager ended "No receipt" (#113, #114): the
+     * sent order is ordered and the card was not charged, so the phone says "Ordered, not paid".
      */
     readonly unpaid: boolean
     /** What was sent: our item and option ids and the quantity, never the stored names. */

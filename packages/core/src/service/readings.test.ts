@@ -180,7 +180,7 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
     return rows
   }
 
-  const round = posBill('B1', 900, [
+  const sentOrder = posBill('B1', 900, [
     { pos: '11', item: '501', name: 'Бира Каменица', quantity: '2', amountMinor: 1000 },
     { pos: '12', item: '999', name: 'Мезе', quantity: '0.5', amountMinor: 300 },
     { pos: '13', item: null, name: 'Отстъпка', quantity: '1', amountMinor: -400 },
@@ -188,7 +188,7 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
   ])
 
   it('stores nothing for a table with no open sitting', async () => {
-    expect(await record(table(0), complete(round))).toEqual({ recorded: false })
+    expect(await record(table(0), complete(sentOrder))).toEqual({ recorded: false })
     expect(await row(table(0))).toBeNull()
   })
 
@@ -198,7 +198,7 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
     const before = await state(tableId)
     expect(before.bill).toBeNull()
 
-    expect(await record(tableId, complete(round))).toEqual({
+    expect(await record(tableId, complete(sentOrder))).toEqual({
       recorded: true,
       complete: true,
       ended: false,
@@ -239,7 +239,7 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
       s.bill?.bills.flatMap((b) => [b.id, ...b.lines.map((l) => l.id)])
     const seq = Number((await row(tableId))?.read_seq)
 
-    await record(tableId, complete(round))
+    await record(tableId, complete(sentOrder))
     const again = await state(tableId)
     expect(again.version).toBe(first.version)
     expect(ids(again)).toEqual(ids(first))
@@ -318,7 +318,7 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
   it('ends the sitting once a payment of it is over and its payment table is free', async () => {
     const tableId = table(0)
     const sittingId = (await state(tableId)).sitting?.id ?? (await world.openSitting(tableId))
-    await record(tableId, complete(round))
+    await record(tableId, complete(sentOrder))
     await world.owner.query(
       `insert into restro.payments
          (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
@@ -343,7 +343,7 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
     const tableId = table(2)
     const sittingId = (await state(tableId)).sitting?.id ?? null
     if (sittingId === null) throw new Error('no sitting')
-    await record(tableId, complete(round))
+    await record(tableId, complete(sentOrder))
     await world.owner.query(
       `insert into restro.payments
          (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,

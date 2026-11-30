@@ -5,7 +5,7 @@ import { checkLanded, closeProof, landingBasisOf, type SentLineShape } from './l
 import { posRef } from './pos-ref'
 import type { BillLine, PosBill, TableBills } from './schemas'
 
-const REF = 'so_round'
+const REF = 'so_sent_order'
 
 function line(id: string, item: string, quantity: string, extra: Partial<BillLine> = {}): BillLine {
   return {
@@ -53,7 +53,7 @@ describe('checkLanded (D115, #77)', () => {
       })
     })
 
-    it('lands when exactly our round appeared, quantities compared as decimal text', () => {
+    it('lands when exactly our sent order appeared, quantities compared as decimal text', () => {
       const after = table(
         bill('b1', [
           line('l1', 'beer', '1'),
@@ -69,7 +69,7 @@ describe('checkLanded (D115, #77)', () => {
       })
     })
 
-    it('is ambiguous when a waiter slipped an identical round in as well', () => {
+    it('is ambiguous when a waiter slipped an identical sent order in as well', () => {
       const after = table(
         bill('b1', [
           line('l1', 'beer', '1'),
@@ -105,7 +105,7 @@ describe('checkLanded (D115, #77)', () => {
 
   describe('with the POS saying who entered a line', () => {
     const who = { ownLineReference: false, whoEnteredLine: true }
-    it("counts Restro's new lines only: a waiter's identical round doesn't make it doubtful", () => {
+    it("counts Restro's new lines only: a waiter's identical sent order doesn't make it doubtful", () => {
       const after = table(
         bill('b1', [
           line('l1', 'beer', '1'),
@@ -132,7 +132,7 @@ describe('checkLanded (D115, #77)', () => {
 
   describe("with Restro's reference read back", () => {
     const own = { ownLineReference: true, whoEnteredLine: false }
-    it('finds the round by its reference, on a second bill too', () => {
+    it('finds the sent order by its reference, on a second bill too', () => {
       const after = table(
         bill('b1', [line('l1', 'beer', '1'), line('l2', 'gin', '2')]),
         bill('b2', [
@@ -147,7 +147,7 @@ describe('checkLanded (D115, #77)', () => {
       })
     })
 
-    it('is ambiguous when the lines with our reference are not our round', () => {
+    it('is ambiguous when the lines with our reference are not our sent order', () => {
       const after = table(bill('b1', [line('l4', 'gin', '1', { restroRef: REF })]))
       expect(checkLanded({ before, after, sent, ref: REF, capabilities: own }).kind).toBe(
         'ambiguous',
@@ -165,14 +165,14 @@ describe('the reading kept for a late landing (#135)', () => {
 
   const readings: Record<string, TableBills> = {
     'the bill as it was': before,
-    'our round on it': table(
+    'our sent order on it': table(
       bill('b1', [
         line('l1', 'beer', '1'),
         line('l2', 'gin', '2', { enteredBy: 'restro', restroRef: REF }),
         line('l3', 'cola', '1.0', { enteredBy: 'restro', restroRef: REF }),
       ]),
     ),
-    "a waiter's identical round as well": table(
+    "a waiter's identical sent order as well": table(
       bill('b1', [
         line('l1', 'beer', '1'),
         line('l2', 'gin', '2', { enteredBy: 'restro', restroRef: REF }),
@@ -237,7 +237,7 @@ describe('the reading kept for a late landing (#135)', () => {
 })
 
 describe("a close's third proof (D127)", () => {
-  const close = { refs: new Set(['so_round', 'py_1-close']), amountMinor: 2200 }
+  const close = { refs: new Set(['so_sent_order', 'py_1-close']), amountMinor: 2200 }
   const closed = (extra: {
     receiptNumber?: string
     restroRefs?: string[]
@@ -254,7 +254,7 @@ describe("a close's third proof (D127)", () => {
     expect(closeProof(closed({ restroRefs: ['py_1-close'] }), close)).toEqual({
       receiptNumber: null,
     })
-    expect(closeProof(closed({ restroRefs: ['other', 'so_round'] }), close)).toEqual({
+    expect(closeProof(closed({ restroRefs: ['other', 'so_sent_order'] }), close)).toEqual({
       receiptNumber: null,
     })
   })

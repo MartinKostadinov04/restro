@@ -286,7 +286,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
     expect(await listStockMarks(app, tenant)).toEqual([])
   })
 
-  it('lapses a mark whose link went missing since (screen round 11-18, S26)', async () => {
+  it('lapses a mark whose link went missing since (screen review 11-18, S26)', async () => {
     await record([[negroni, false]], night)
     // A later read no longer finds the article: the link is missing, the mark is still there.
     await owner.query(

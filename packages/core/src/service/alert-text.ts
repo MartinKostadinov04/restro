@@ -85,7 +85,7 @@ interface Strings {
   readonly outOfStock: (source: string, item: string | null) => string
   readonly paymentUnconfirmed: (table: string) => string
   readonly paymentUnconfirmedBody: (source: string) => string
-  /** A pay-first round whose entry is not known: is it on its payment table? (#113, #115) */
+  /** A pay-first sent order whose entry is not known: is it on its payment table? (#113, #115) */
   readonly paymentUnconfirmedTillBody: (source: string) => string
   readonly paymentLinesNotBack: (table: string) => string
   readonly paymentLinesNotBackBody: (source: string) => string
@@ -495,7 +495,7 @@ export function alertMessage(
     case 'payment_unconfirmed':
       return {
         title: words.paymentUnconfirmed(table),
-        // A pay-first round before any close asks whether it is on the till, not about a receipt.
+        // A pay-first sent order before any close asks whether it is on the till, not about a receipt.
         body:
           alert.details.question === 'till'
             ? words.paymentUnconfirmedTillBody(source)

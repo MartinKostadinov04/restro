@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The sheet keeps itself current while it is open, and says who changed the reservation meanwhile.
-// Only somebody else's change is news (the screen round's S18): the hostess's own write already
+// Only somebody else's change is news (the screen review's S18): the hostess's own write already
 // said itself in its toast, so a line she wrote — on her own sign-in, or as the person a shared
 // device remembers, which the read marks `mine` — never raises the notice.
 import { screen, waitFor } from '@testing-library/react'
@@ -200,7 +200,7 @@ describe('the sheet, for a party sitting down', () => {
   })
 
   // Freeing returns the spots and leaves the party seated (D134), so once they are back there is
-  // nothing left to free (the screen round's R4).
+  // nothing left to free (the screen review's R4).
   it('does not offer it once the party holds no spot', async () => {
     await openSeated([])
     await waitFor(() => expect(screen.getByText('None yet')).toBeTruthy())
@@ -209,7 +209,7 @@ describe('the sheet, for a party sitting down', () => {
 })
 
 describe('the sheet, on a colleague’s booking', () => {
-  // The buttons are the ones the server lets the role run (S20 of the 11-18 screen round):
+  // The buttons are the ones the server lets the role run (S20 of the 11-18 screen review):
   // editing and cancelling take tonight's key or the booking book's; deleting another's booking
   // takes the booking book's alone.
   async function openTheirs(can: { tonight: boolean; manage: boolean }) {
