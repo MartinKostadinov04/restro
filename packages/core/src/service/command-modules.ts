@@ -22,6 +22,7 @@ import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
 import { SENT_ORDER_COMMANDS } from './sent-order'
+import { SONG_COMMANDS } from './songs/commands'
 
 type Classified = VenueModule | null
 
@@ -99,6 +100,17 @@ export const COMMAND_MODULES = {
   // Closing an unresolved prepayment ends money in flight: it must work with reservations off too,
   // or the venue could be neither archived nor disconnected from its provider (#661).
   'reservation.prepayment_close_unresolved': null,
+
+  // Song requests (#521; D162 to D171): the guest's ask, his support and his withdrawal, the
+  // DJ's taps on the queue and on the greetings, the door, the size of the awaiting-play set, and
+  // the venue's song settings and prices. The worker's own ticks of a night stay with the module,
+  // as ordering's sweep does: they finish the night the venue asked for, and naming them keeps the
+  // record honest about which module each command belongs to.
+  ...allIn(SONG_COMMANDS, 'song_requests'),
+  // The two that answer the provider are money already moving: a hold taken after the DJ marked a
+  // song played, or let go, must land wherever the switch stands by then.
+  'songs.capture_hold': null,
+  'songs.release_hold': null,
 
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),

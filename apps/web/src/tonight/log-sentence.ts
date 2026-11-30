@@ -137,6 +137,49 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
  * Each move of a booking's prepayment (#582, D136), and its pending life (#583): the link sent, the
  * money recorded paid in cash, the 48-hour warning. A reservation's sheet says the same sentences.
  */
+/**
+ * A song request's own states (#521), as the Log's codes. `support_withdrawn` is one guest leaving a
+ * request others still hold; `withdrawn` is the last one leaving, which ends it. A release and a
+ * sweep are never a refund (D163, row 1.18): nothing was taken, so the words never say "given
+ * back".
+ */
+export const SONG_STATUS_SENTENCES: Readonly<Record<string, string>> = {
+  waiting: 'lg_sq_waiting',
+  with_dj: 'lg_sq_with_dj',
+  played: 'lg_sq_played',
+  not_played: 'lg_sq_not_played',
+  withdrawn: 'lg_sq_withdrawn',
+  support_withdrawn: 'lg_sq_support_withdrawn',
+  refused: 'lg_sq_refused',
+  released: 'lg_sq_released',
+  swept: 'lg_sq_swept',
+}
+
+/** What the DJ said to a greeting (D167): it may be read out, or it may not. */
+export const SONG_GREETING_SENTENCES: Readonly<Record<string, string>> = {
+  approved: 'lg_sq_greet_approved',
+  refused: 'lg_sq_greet_refused',
+}
+
+/** One supporter's money on a request: taken after it played, or let go. */
+export const SONG_MONEY_SENTENCES: Readonly<Record<string, string>> = {
+  captured: 'lg_sq_money_captured',
+  released: 'lg_sq_money_released',
+}
+
+/** The door to new requests (D168): the DJ's own, or the venue's automatic stop. */
+export const SONG_DOOR_SENTENCES: Readonly<Record<string, string>> = {
+  open: 'lg_sq_door_open',
+  closed: 'lg_sq_door_closed',
+}
+
+/** Which song settings changed (D171): the venue's, the DJ's set size, or the prices. */
+export const SONG_SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
+  settings: 'lg_sq_settings',
+  awaiting_set_size: 'lg_sq_settings_set_size',
+  prices: 'lg_sq_settings_prices',
+}
+
 export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
   link_sent: 'lg_rv_prepay_link_sent',
   cash: 'lg_rv_prepay_cash',
@@ -390,6 +433,35 @@ export const SENTENCES = {
   // Studio (#516), naming the items by the guest menu's names (#514).
   'sold_out.marked': (l, c) => soldOutText(l, c, 'marked'),
   'sold_out.cleared': (l, c) => soldOutText(l, c, 'cleared'),
+  // A guest asked for a song or a greeting (#521, D162).
+  'song_request.asked': (_l, c) => c.say('lg_sq_asked'),
+  // Another guest put himself behind a request already waiting (D166): his own money, his own row.
+  'song_request.supported': (_l, c) => c.say('lg_sq_supported'),
+  // Where a request got to: with the DJ, played, not played, withdrawn, released or swept.
+  'song_request.status': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_STATUS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  // What the DJ said to a greeting (D167).
+  'song_request.greeting': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  // One supporter's money: taken once the request played, or let go.
+  'song_request.money': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  // The door to new requests, opened or closed (D168).
+  'songs.door': (l, c) =>
+    c.say((l.songStatus === null ? undefined : SONG_DOOR_SENTENCES[l.songStatus]) ?? 'lg_sq_other'),
+  // The night's end swept up whatever was still waiting (row 1.13).
+  'songs.night_end': (_l, c) => c.say('lg_sq_night_end'),
+  // The venue's song settings or its prices (D171, D162).
+  'song_settings.changed': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_SETTINGS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
   'lease.taken_over': null,
   'payment.hold_unread': null,
   'payment.hold': null,
