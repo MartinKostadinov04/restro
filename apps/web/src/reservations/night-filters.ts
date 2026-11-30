@@ -24,7 +24,7 @@ export type ReservationFilter = 'all' | 'late' | 'prepayment' | RvStatus
 /** The lives of a prepayment the club still wants (#583), as core's `prepaymentWanted`. */
 const WANTED = ['pending', 'lapsed'] as const
 
-/** Whether a row's prepayment is still wanted: it reads "Prepayment pending" or "No longer paid". */
+/** Whether a row's prepayment is still wanted: it reads "Prepayment pending" or "Card hold ended". */
 export function rowWantsPrepayment(row: RvRowView): boolean {
   return (WANTED as readonly string[]).includes(row.prepayment)
 }

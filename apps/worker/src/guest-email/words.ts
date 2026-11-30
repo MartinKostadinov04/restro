@@ -124,9 +124,9 @@ const NEWS: Readonly<
         `${venue} освободи сумата, задържана по картата Ви за резервацията. Нищо не е взето.`,
     },
     en: {
-      subject: 'Your card is no longer held',
+      subject: 'The hold on your card is released',
       headline: (venue) =>
-        `${venue} has let go of the amount held on your card for your reservation. Nothing was taken.`,
+        `${venue} has released the amount held on your card for your reservation. Nothing was taken.`,
     },
   },
   // #583: staff sent the link to pay the prepayment; the guest pays it through his own link below.
@@ -139,7 +139,7 @@ const NEWS: Readonly<
     en: {
       subject: 'Pay the prepayment for your reservation',
       headline: (venue) =>
-        `${venue} asks a prepayment for your reservation. Pay it through the link below.`,
+        `${venue} asks for a prepayment for your reservation. Pay it through the link below.`,
     },
   },
 }

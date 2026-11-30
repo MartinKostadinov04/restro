@@ -155,7 +155,7 @@ export interface RvRowView {
   readonly byVenue: boolean
   readonly seatedAt: string | null
   readonly endedAt: string | null
-  /** Where its prepayment stands (#583): the row says "Prepayment pending" or "No longer paid". */
+  /** Where its prepayment stands (#583): the row says "Prepayment pending" or "Card hold ended". */
   readonly prepayment: PrepaymentLife
 }
 
