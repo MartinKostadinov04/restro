@@ -340,6 +340,7 @@ export function ActionRowItem({
               returned: 'none',
               refundedMinor: 0,
               taking: false,
+              dispute: null,
             }}
             answerOnly
             busy={busy}
@@ -376,15 +377,23 @@ export function ActionRowItem({
   } else if (row.kind === 'dispute' && row.dispute !== undefined) {
     const { dispute } = row
     title = t('d_t')
-    body = (
-      <div className="space-y-0.5 text-sm text-muted-foreground">
-        <p className="[overflow-wrap:anywhere]">
-          {t('d_d', {
+    // A booking's prepayment has no table and no bill to give evidence of (#656): its words name the
+    // booking, and the venue answers it in the provider's dashboard.
+    const disputeText =
+      dispute.booking === null
+        ? t('d_d', {
             amt: money(dispute.amountMinor ?? 0, view.currency),
             table: name,
             date: dateText(dispute.serviceDate),
-          })}
-        </p>
+          })
+        : t('d_d_bk', {
+            amt: money(dispute.amountMinor ?? 0, view.currency),
+            party: dispute.booking,
+            date: dateText(dispute.serviceDate),
+          })
+    body = (
+      <div className="space-y-0.5 text-sm text-muted-foreground">
+        <p className="[overflow-wrap:anywhere]">{disputeText}</p>
         {dispute.due === null ? null : (
           <p className="font-medium text-foreground [overflow-wrap:anywhere]">
             {t('d_due', { provider, date: dateText(dispute.due.date) })}
@@ -394,8 +403,8 @@ export function ActionRowItem({
     )
     // The evidence is on the payment's page, for managers and owners: on the shared tablet, whose
     // own account holds no such right, a manager's PIN opens it (RR-58). The row leaves by itself
-    // when the provider says won or lost.
-    if (view.can.followUp || view.device) {
+    // when the provider says won or lost. A prepayment's has no evidence page: no button.
+    if (dispute.booking === null && (view.can.followUp || view.device)) {
       answer = (
         <>
           <Button
@@ -409,11 +418,7 @@ export function ActionRowItem({
           {askingPin ? (
             <PinSheet
               title={t('d_ok')}
-              body={t('d_d', {
-                amt: money(dispute.amountMinor ?? 0, view.currency),
-                table: name,
-                date: dateText(dispute.serviceDate),
-              })}
+              body={disputeText}
               level="manager"
               onLeave={() => setAskingPin(false)}
               onSubmit={async (pin) => {

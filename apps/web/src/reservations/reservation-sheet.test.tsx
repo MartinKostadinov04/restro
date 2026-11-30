@@ -3,7 +3,7 @@
 // Only somebody else's change is news (the screen round's S18): the hostess's own write already
 // said itself in its toast, so a line she wrote — on her own sign-in, or as the person a shared
 // device remembers, which the read marks `mine` — never raises the notice.
-import { screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -348,6 +348,7 @@ describe('the sheet, on a booking with money (#584)', () => {
     returned: 'none',
     refundedMinor: 0,
     taking: false,
+    dispute: null,
   } as const satisfies NonNullable<RvDetailView['money']>
 
   type OnCancel = ComponentProps<typeof ReservationSheet>['onCancel']
@@ -452,6 +453,39 @@ describe('the sheet, on a booking with money (#584)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByTestId('rv-cancel'))
     expect((await screen.findByTestId('rv-money-question')).textContent).toMatch(/30\.00/)
+  })
+
+  it('shows a card dispute on money taken online with where and by when to answer it (#656)', async () => {
+    const online = { ...PAID, method: 'online' } as const
+    await openPaid({
+      ...online,
+      dispute: { state: 'open', provider: 'Stripe', due: { date: '2026-12-19', time: '10:00' } },
+    })
+    expect(screen.getByTestId('rv-money-dispute').textContent).toBe(
+      'Card dispute: answer in Stripe by 19 December',
+    )
+    // The record itself is as it was: the line still reads the money.
+    expect(screen.getByTestId('rv-money-line').textContent).toMatch(/30.*Online/)
+  })
+
+  it('words a dispute with no answer-by date, and one won or lost (#656)', async () => {
+    const online = { ...PAID, method: 'online' } as const
+    const cases = [
+      [
+        { state: 'open', provider: null, due: null },
+        'Card dispute: answer in the payment provider',
+      ],
+      [{ state: 'won', provider: 'Stripe', due: null }, 'Dispute won: the club keeps the money.'],
+      [
+        { state: 'lost', provider: 'Stripe', due: null },
+        'Dispute lost: the money went back to the guest’s bank. Ask your accountant whether a storno is needed.',
+      ],
+    ] as const
+    for (const [dispute, text] of cases) {
+      cleanup()
+      await openPaid({ ...online, dispute })
+      expect(screen.getByTestId('rv-money-dispute').textContent).toBe(text)
+    }
   })
 
   it('asks about a prepayment being taken, and shows it with no Record button', async () => {
