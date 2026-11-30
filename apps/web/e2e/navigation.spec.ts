@@ -355,7 +355,9 @@ test('a plain member sees the venues and Settings, but is not offered New venue'
     height: 900,
   })
   try {
-    await expect(venueItems(target)).toHaveCount(5)
+    // The three the seed gives them a role at: the two the owner made above they hold none at, so
+    // the sidebar does not list them (D157).
+    await expect(venueItems(target)).toHaveCount(3)
     await expect(target.getByTestId('venue-nav-all')).toBeVisible()
     await expect(newVenueItem(target)).toHaveCount(0)
     await expect(target.getByRole('button', { name: 'New venue' })).toHaveCount(0)

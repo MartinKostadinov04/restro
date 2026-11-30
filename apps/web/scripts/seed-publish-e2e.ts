@@ -37,6 +37,7 @@ import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Publish Club', slug: 'publish-club' }
 const VENUE = { name: 'Publish Club Sofia', slug: 'publish-club' }
@@ -172,6 +173,13 @@ async function seed(): Promise<void> {
     existing ?? (await provisionVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
   const venueId = venue.id
   const menu = await provisionMenu(pool, organizationId, venueId)
+  // The plain member's role at the venue, which reads and changes nothing: without a role at a
+  // venue a member opens none of its screens (D157).
+  await readerAtVenues(
+    'seed-publish-e2e',
+    { tenantId: organizationId, userId: memberId, displayName: 'Publish Member' },
+    [venueId],
+  )
 
   // The document: created once, its values put back to the baseline every time.
   const known = new Set(

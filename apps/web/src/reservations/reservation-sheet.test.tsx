@@ -3,7 +3,7 @@
 // Only somebody else's change is news (the screen review's S18): the hostess's own write already
 // said itself in its toast, so a line she wrote — on her own sign-in, or as the person a shared
 // device remembers, which the read marks `mine` — never raises the notice.
-import { screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -89,6 +89,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
     link: false,
     cash: false,
     confirmLink: false,
+    record: true,
     amountMinor: null,
     currency: 'EUR',
   },
@@ -348,6 +349,7 @@ describe('the sheet, on a booking with money (#584)', () => {
     returned: 'none',
     refundedMinor: 0,
     taking: false,
+    dispute: null,
   } as const satisfies NonNullable<RvDetailView['money']>
 
   type OnCancel = ComponentProps<typeof ReservationSheet>['onCancel']
@@ -357,13 +359,18 @@ describe('the sheet, on a booking with money (#584)', () => {
     over: {
       payRule?: boolean
       onCancel?: OnCancel
+      /** The booking's own read where the case needs more than its money. */
+      detail?: (base: RvDetailView) => RvDetailView
+      /** What shows once the sheet is read; Edit where the booking is still ahead. */
+      ready?: string
     } = {},
   ) {
     const roleFrame = { ...frame, can: { ...frame.can, payRule: over.payRule ?? true } }
+    const base = { ...detail([]), money }
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
       frame: roleFrame,
-      detail: { ...detail([]), money },
+      detail: over.detail === undefined ? base : over.detail(base),
     })
     renderWithIntl(
       <ReservationSheet
@@ -388,8 +395,37 @@ describe('the sheet, on a booking with money (#584)', () => {
         onClose={vi.fn()}
       />,
     )
-    await waitFor(() => expect(screen.getByTestId('rv-edit')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId(over.ready ?? 'rv-edit')).toBeTruthy())
   }
+
+  /** A booking whose prepayment is still wanted: its card hold ran out (#583). */
+  const lapsed =
+    (status: RvDetailView['row']['status'], record: boolean) =>
+    (base: RvDetailView): RvDetailView => ({
+      ...base,
+      row: { ...base.row, status, prepayment: 'lapsed' },
+      prepayment: {
+        state: 'lapsed',
+        life: 'lapsed',
+        withPayment: true,
+        amountMinor: 2000,
+        heldMinor: 2000,
+        currency: 'EUR',
+      },
+      prepaymentOffers: { ...base.prepaymentOffers, record },
+    })
+
+  it('offers Record money on a closed booking whose prepayment is still pending (#669)', async () => {
+    await openPaid(null, { detail: lapsed('no_show', true), ready: 'rv-money' })
+    expect(screen.getByTestId('rv-money-none')).toBeTruthy()
+    expect(screen.getByTestId('rv-money-record').textContent).toBe('Record money…')
+  })
+
+  it('leaves the money still wanted to Paid in cash while the party is to come', async () => {
+    await openPaid(null, { detail: lapsed('reserved', false), ready: 'rv-prepay' })
+    expect(screen.queryByTestId('rv-money')).toBeNull()
+    expect(screen.queryByTestId('rv-money-record')).toBeNull()
+  })
 
   it('reads the amount, how it came and whether it was given back', async () => {
     await openPaid({ ...PAID, returned: 'given_back' })
@@ -452,6 +488,39 @@ describe('the sheet, on a booking with money (#584)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByTestId('rv-cancel'))
     expect((await screen.findByTestId('rv-money-question')).textContent).toMatch(/30\.00/)
+  })
+
+  it('shows a card dispute on money taken online with where and by when to answer it (#656)', async () => {
+    const online = { ...PAID, method: 'online' } as const
+    await openPaid({
+      ...online,
+      dispute: { state: 'open', provider: 'Stripe', due: { date: '2026-12-19', time: '10:00' } },
+    })
+    expect(screen.getByTestId('rv-money-dispute').textContent).toBe(
+      'Card dispute: answer in Stripe by 19 December',
+    )
+    // The record itself is as it was: the line still reads the money.
+    expect(screen.getByTestId('rv-money-line').textContent).toMatch(/30.*Online/)
+  })
+
+  it('words a dispute with no answer-by date, and one won or lost (#656)', async () => {
+    const online = { ...PAID, method: 'online' } as const
+    const cases = [
+      [
+        { state: 'open', provider: null, due: null },
+        'Card dispute: answer in the payment provider',
+      ],
+      [{ state: 'won', provider: 'Stripe', due: null }, 'Dispute won: the club keeps the money.'],
+      [
+        { state: 'lost', provider: 'Stripe', due: null },
+        'Dispute lost: the money went back to the guest’s bank. Ask your accountant whether a storno is needed.',
+      ],
+    ] as const
+    for (const [dispute, text] of cases) {
+      cleanup()
+      await openPaid({ ...online, dispute })
+      expect(screen.getByTestId('rv-money-dispute').textContent).toBe(text)
+    }
   })
 
   it('asks about a prepayment being taken, and shows it with no Record button', async () => {

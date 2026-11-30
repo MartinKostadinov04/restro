@@ -6,7 +6,8 @@
 // and public fields only (rule 3).
 //
 // A refund of a booking's prepayment (#584) is listed too: it has no table, so its row names the
-// booking (its reservation and party name) instead, and no word of it assumes a table.
+// booking (its reservation and party name) instead, and no word of it assumes a table. So is a
+// prepayment's open dispute (#656).
 
 import {
   guests,
@@ -19,7 +20,6 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
-import { foundByTable } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { withoutTipMinor } from './staff-amount'
 
@@ -99,9 +99,12 @@ export interface RefundFailedAfterStorno {
 export interface DisputeToDo {
   readonly paymentId: string
   readonly paymentNumber: string
-  readonly tableId: string
+  /** The payment's table; null for a booking's prepayment, which has none (#656). */
+  readonly tableId: string | null
   readonly name: string | null
   readonly number: string | null
+  /** The booking a prepayment's dispute is of (#656); null for a table's payment. */
+  readonly booking: RefundBooking | null
   /** The payment's amount (without the tip where the reader sees none). */
   readonly amountMinor: number | null
   readonly tipMinor: number
@@ -272,15 +275,20 @@ export async function disputesToDo(tx: ReadTx, venueId: string): Promise<readonl
       serviceDate: payments.serviceDate,
       openedAt: payments.disputeOpenedAt,
       dueAt: payments.disputeDueAt,
+      reservationId: payments.reservationId,
+      partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
     })
     .from(payments)
-    .innerJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .leftJoin(reservations, eq(reservations.id, payments.reservationId))
+    .leftJoin(guests, eq(guests.id, reservations.guestId))
     .where(and(eq(payments.venueId, venueId), eq(payments.dispute, 'open')))
     .orderBy(asc(payments.disputeDueAt), desc(payments.disputeOpenedAt), asc(payments.id))
     .limit(MAX_TODOS)
-  // Joined on their table: a prepayment's dispute (#582) is the venue's own at its provider.
-  // Nothing records it yet: `payment.observe` locks a table's payment only.
-  return rows
-    .map(foundByTable)
-    .map((row) => ({ ...row, paymentNumber: paymentNumberOf(row.paymentId) }))
+  // A table's payment names its table; a booking's prepayment (#656) its booking instead.
+  return rows.map(({ reservationId, partyLabel, ...row }) => ({
+    ...row,
+    booking: bookingOf(reservationId, partyLabel),
+    paymentNumber: paymentNumberOf(row.paymentId),
+  }))
 }

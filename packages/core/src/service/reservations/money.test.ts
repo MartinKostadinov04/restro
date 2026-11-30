@@ -3,8 +3,11 @@
 // Delete with money nobody answered for are refused until they say whether it is kept, to be given
 // back or given back, and then write the answer in the same command and Log entry; calling a party
 // off through the status door is refused while money waits for its answer; and a no-show and the
-// night's end leave the record exactly as it was. The online half (a capture marking it, a refund
-// notice giving it back) is the worker's `prepayment-money.test.ts`. Skipped without a database.
+// night's end leave the record exactly as it was. Who may send a payment link and mark "Paid in
+// cash" (whoever manages reservations, Martin 11-30 on #322), and "Record money…" on a closed
+// booking whose prepayment is still pending, which ends it (#669). The online half (a capture
+// marking it, a refund notice giving it back) is the worker's `prepayment-money.test.ts`. Skipped
+// without a database.
 import { randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -17,7 +20,7 @@ import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
 import { readTonight } from '../read'
-import { readReservationDetail } from './read'
+import { readReservationDetail, readReservationNight } from './read'
 
 // Friday nights: open 22:00, closes 05:30 (Sofia, service day 07:00), as the night's end test.
 const HOURS: ServiceHours = {
@@ -194,6 +197,7 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       returned: 'none',
       refundedMinor: 0,
       taking: false,
+      dispute: null,
     })
     expect(read.detail.history.some((line) => line.kind === 'reservation.money')).toBe(true)
   })
@@ -375,5 +379,269 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
     })
     expect((await lines(id, 'reservation.money')).at(-1)).toMatchObject({ to_state: 'given_back' })
     expect((await toAnswer())?.some((one) => one.reservationId === id)).toBe(false)
+  })
+
+  describe('while a prepayment is still pending (#583, #669)', () => {
+    /** Manages reservations, without the pay rule. */
+    let managerId: string
+    /** Holds the pay rule, without managing reservations. */
+    let rulerId: string
+    /** A closed night of its own, with its totals written at its close. */
+    const CLOSED_NIGHT = '2026-10-16'
+    const AMOUNT = 2000
+
+    beforeAll(async () => {
+      managerId = await world.addUser('member')
+      await world.addStaff(['reservations.tonight', 'reservations.manage'], managerId)
+      rulerId = await world.addUser('member')
+      await world.addStaff(['reservations.tonight', 'reservations.pay_rule'], rulerId)
+      // The venue asks a prepayment and its account takes cards: the link has something to ask.
+      await world.owner.query(
+        `insert into restro.payment_accounts
+           (tenant_id, venue_id, provider_kind, account_ref, state, checks, connected_at, source, actor, job_id)
+         values ($1, $2, 'sim-pay', $3, 'connected', '{"cardPayments":true}'::jsonb, now(), 'restro', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, `acct_${randomUUID().slice(0, 8)}`],
+      )
+      await accept({ type: 'reservation_online.set', bookingPage: true } as ServiceCommand)
+      await accept({
+        type: 'reservation_online_prepayment.set',
+        prepayment: true,
+        prepaymentMinor: AMOUNT,
+        providerMinimumMinor: 50,
+      } as ServiceCommand)
+      await world.owner.query(
+        `insert into restro.service_days
+           (tenant_id, venue_id, service_date, totals, source, actor, job_id)
+         values ($1, $2, $3, '{}'::jsonb, 'worker', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, CLOSED_NIGHT],
+      )
+    })
+
+    /**
+     * A booking whose prepayment was asked for and is not in (`prepay_state`), in `status`; a week
+     * earlier, on the closed night, where `closed` (set as the row stands: no command opens it).
+     */
+    const pending = async (status: string, prepayState = 'asked', closed = false) => {
+      const id = await book()
+      await world.owner.query(
+        `update restro.reservations
+            set status = $2, prepay_state = $3, prepay_minor = $4, prepay_currency = 'EUR',
+                service_date = service_date - $5::int,
+                starts_at = starts_at - make_interval(days => $5::int)
+          where id = $1`,
+        [id, status, prepayState, AMOUNT, closed ? 7 : 0],
+      )
+      return id
+    }
+    const prepay = async (id: string) =>
+      (
+        await world.owner.query<{
+          prepay_state: string
+          prepay_method: string | null
+          prepay_minor: string | null
+        }>(
+          'select prepay_state, prepay_method, prepay_minor from restro.reservations where id = $1',
+          [id],
+        )
+      ).rows[0]
+    const cash = (id: string) =>
+      ({
+        type: 'reservation.paid_in_cash',
+        reservationId: id,
+        amountMinor: AMOUNT,
+      }) as ServiceCommand
+    const link = (id: string) =>
+      ({
+        type: 'reservation.send_payment_link',
+        reservationId: id,
+        tokenHash: randomUUID().replaceAll('-', '').padEnd(64, '0'),
+        email: 'guest-322@example.test',
+      }) as ServiceCommand
+    const record = (id: string, over: Record<string, unknown> = {}) =>
+      ({
+        type: 'reservation.record_money',
+        reservationId: id,
+        amountMinor: AMOUNT,
+        method: 'cash',
+        ...over,
+      }) as ServiceCommand
+    const actorOf = async (id: string, kind: string, toState: string) =>
+      (
+        await world.owner.query<{ actor: string }>(
+          `select actor from restro.log_entries
+            where reservation_id = $1 and kind = $2 and to_state = $3 order by seq`,
+          [id, kind, toState],
+        )
+      ).rows.map((row) => row.actor)
+
+    it('lets whoever manages reservations send the payment link, the Log naming them', async () => {
+      const id = await pending('reserved', 'none')
+      // The pay rule alone, or tonight's floor alone, no longer reaches it (Martin 11-30, #322).
+      expect(await run(link(id), staff(rulerId))).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      expect(await run(link(id), staff(hostessId))).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      expect(await prepay(id)).toMatchObject({ prepay_state: 'none' })
+      await accept(link(id), staff(managerId))
+      expect(await prepay(id)).toMatchObject({ prepay_state: 'asked' })
+      const sent = await actorOf(id, 'reservation.prepayment', 'link_sent')
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toContain(managerId)
+    })
+
+    it('lets whoever manages reservations mark it paid in cash, and not the pay rule alone', async () => {
+      const id = await pending('reserved')
+      expect(await run(cash(id), staff(rulerId))).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      expect(await run(cash(id), staff(hostessId))).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      expect(await prepay(id)).toMatchObject({ prepay_state: 'asked', prepay_method: null })
+      await accept(cash(id), staff(managerId))
+      expect(await prepay(id)).toMatchObject({ prepay_state: 'none', prepay_method: 'cash' })
+      const marked = await actorOf(id, 'reservation.prepayment', 'cash')
+      expect(marked).toHaveLength(1)
+      expect(marked[0]).toContain(managerId)
+    })
+
+    it('keeps changing the amount the pay rule’s', async () => {
+      const id = await pending('requested')
+      expect(
+        await run(
+          {
+            type: 'reservation.prepayment_amount',
+            reservationId: id,
+            amountMinor: 1500,
+            providerMinimumMinor: 50,
+          } as ServiceCommand,
+          staff(managerId),
+        ),
+      ).toMatchObject({ status: 'refused', code: 'permission_denied' })
+    })
+
+    it('leaves the money to Paid in cash while the party is still to come', async () => {
+      // (Waiting is a walk-in's: the queue, never a booking's prepayment.)
+      for (const status of ['requested', 'reserved', 'seated']) {
+        const id = await pending(status)
+        expect(await run(record(id)), status).toMatchObject({
+          status: 'refused',
+          code: 'prepayment_pending',
+        })
+        expect(await prepay(id), status).toMatchObject({
+          prepay_state: 'asked',
+          prepay_method: null,
+        })
+      }
+    })
+
+    it('records money on a closed booking, which ends the pending prepayment (#669)', async () => {
+      const id = await pending('no_show')
+      // Still the pay rule's key: managing reservations is not enough to record money.
+      expect(await run(record(id), staff(managerId))).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      await accept(record(id, { amountMinor: 2500 }), staff(rulerId))
+      expect(await prepay(id)).toMatchObject({
+        prepay_state: 'none',
+        prepay_method: 'cash',
+        prepay_minor: '2500',
+      })
+      const logged = await lines(id, 'reservation.money')
+      expect(logged.at(-1)).toMatchObject({
+        to_state: 'recorded',
+        details: { amountMinor: 2500, method: 'cash', endedPrepayState: 'asked' },
+      })
+
+      // It no longer reads pending: its life is taken, and Record money stays offered.
+      const read = await readReservationDetail(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: staff(ownerId).actor,
+        reservationId: id,
+      })
+      if (!read.ok || read.detail === null) throw new Error('detail not read')
+      expect(read.detail.row.prepayment).toBe('taken')
+      expect(read.detail.prepayment).toMatchObject({ state: 'cash', life: 'taken' })
+      expect(read.detail.prepaymentOffers).toMatchObject({ cash: false, record: true })
+    })
+
+    it('records card or bank transfer on a cancelled or finished booking, and drops it from the filter', async () => {
+      const night = async () => {
+        const read = await readReservationNight(world.app, {
+          tenantId: world.tenantId,
+          venueId: world.venueId,
+          actor: staff(ownerId).actor,
+          now: NOW,
+          day: NIGHT,
+        })
+        if (!read.ok) throw new Error(read.code)
+        return read.night
+      }
+      const cancelled = await pending('cancelled')
+      const finished = await pending('finished')
+      const before = await night()
+      const pendingOf = (id: string) => before.rows.find((one) => one.id === id)?.prepayment
+      expect([pendingOf(cancelled), pendingOf(finished)]).toEqual(['pending', 'pending'])
+
+      const detail = await readReservationDetail(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: staff(ownerId).actor,
+        reservationId: finished,
+      })
+      if (!detail.ok || detail.detail === null) throw new Error('detail not read')
+      expect(detail.detail.prepaymentOffers).toMatchObject({ cash: false, record: true })
+
+      await accept(record(finished, { method: 'card' }))
+      await accept(record(cancelled, { method: 'bank_transfer', returned: 'kept' }))
+      expect(await prepay(finished)).toMatchObject({ prepay_state: 'none', prepay_method: 'card' })
+      expect(await prepay(cancelled)).toMatchObject({
+        prepay_state: 'none',
+        prepay_method: 'bank_transfer',
+      })
+      const after = await night()
+      expect(after.counts.prepayment).toBe(before.counts.prepayment - 2)
+      expect(after.rows.find((one) => one.id === finished)?.prepayment).toBe('taken')
+    })
+
+    it('refuses a card still holding it, closed or not', async () => {
+      for (const status of ['reserved', 'cancelled']) {
+        const id = await pending(status, 'held')
+        expect(await run(record(id)), status).toMatchObject({
+          status: 'refused',
+          code: 'prepayment_open',
+        })
+        expect(await prepay(id), status).toMatchObject({
+          prepay_state: 'held',
+          prepay_method: null,
+        })
+      }
+    })
+
+    it('re-rolls the closed night it was booked for (D144)', async () => {
+      const id = await pending('no_show', 'asked', true)
+      const totals = async () =>
+        (
+          await world.owner.query<{ totals: Record<string, number> }>(
+            'select totals from restro.service_days where venue_id = $1 and service_date = $2',
+            [world.venueId, CLOSED_NIGHT],
+          )
+        ).rows[0]?.totals
+      expect(await totals()).toEqual({})
+      await accept(record(id))
+      expect(await totals()).toMatchObject({
+        resPrepayAsked: 1,
+        resPrepayTaken: 1,
+        resPrepayMinor: AMOUNT,
+      })
+    })
   })
 })

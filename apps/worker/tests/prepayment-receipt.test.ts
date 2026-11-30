@@ -29,6 +29,10 @@ import {
 } from '@restro/core/apply'
 import {
   applyService,
+  guestLinkToken,
+  guestLinkTokenHash,
+  payGuestBooking,
+  readGuestBooking,
   requestBooking,
   type ServiceCommand,
   type ServiceContext,
@@ -331,6 +335,71 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
     })
     return booking
   }
+  /** A booking staff took by phone, its payment link sent to the address on his record (#583). */
+  async function linkSent() {
+    const created = await apply({
+      type: 'reservation.create',
+      serviceDate: night,
+      startsAt: new Date(`${night}T22:00:00Z`).toISOString(),
+      kind: 'booking',
+      status: 'reserved',
+      partySize: 3,
+      guestName: 'Иван Колев',
+      phone: somePhone(),
+      spotIds: [],
+    } as ServiceCommand)
+    const reservationId = created.details.reservationId as string
+    const [row] = await query<{ guest_id: string }>(
+      'select guest_id from restro.reservations where id = $1',
+      [reservationId],
+    )
+    await apply({ type: 'guest.save', guestId: row?.guest_id, email: EMAIL } as ServiceCommand)
+    await apply({
+      type: 'reservation.send_payment_link',
+      reservationId,
+      tokenHash: guestLinkTokenHash(guestLinkToken(LINK_KEY, reservationId)),
+      email: null,
+    } as ServiceCommand)
+    return { reservationId, token: guestLinkToken(LINK_KEY, reservationId) }
+  }
+  /** What the guest's own link shows of its prepayment, as the page reads it. */
+  const linkPrepayment = async (token: string) =>
+    (
+      await readGuestBooking(pool, {
+        tenantId,
+        venueId: demo.venueId,
+        token,
+        guestLinkKey: LINK_KEY,
+        now: new Date(),
+        prepaymentsAllowed: true,
+      })
+    )?.prepayment
+  /** The pay step of the guest's own link, ticked or not: the prepayment it asked. */
+  async function linkPay(token: string, receiptByEmail: boolean) {
+    const paid = await payGuestBooking(pool, {
+      tenantId,
+      venueId: demo.venueId,
+      token,
+      guestLinkKey: LINK_KEY,
+      actionId: randomUUID(),
+      humanToken: 'token',
+      humanCheck: async () => 'passed',
+      prepaymentsAllowed: true,
+      receiptByEmail,
+      queueJobs: async () => {},
+    })
+    if (paid.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(paid)}`)
+    return paid.details.prepaymentId as string
+  }
+  /** The `asked` entry's details of a prepayment: where the guest's wish is kept. */
+  const askedDetails = async (paymentId: string) =>
+    (
+      await query<{ details: Record<string, unknown> }>(
+        `select details from restro.log_entries
+          where payment_id = $1 and kind = 'reservation.prepayment' and to_state = 'asked'`,
+        [paymentId],
+      )
+    )[0]?.details
   /** Moves the capture back by `minutes`, as if the receipt had been pending that long. */
   const capturedAgo = (paymentId: string, minutes: number) =>
     query(
@@ -670,6 +739,22 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
       [guest?.id, booking.reservationId, `%${EMAIL}%`],
     )
     expect(left?.n).toBe('0')
+  })
+
+  it("the guest's own link asks as the booking page does: yes and no kept in the Log only (#668)", async () => {
+    await reset({ ...SALE, electronicReceipt: true })
+    for (const receiptByEmail of [true, false]) {
+      const { token } = await linkSent()
+      expect(await linkPrepayment(token)).toMatchObject({ canPay: true, receiptEmail: true })
+      const paymentId = await linkPay(token, receiptByEmail)
+      expect(await askedDetails(paymentId)).toMatchObject({ receiptEmail: receiptByEmail })
+      await addressKeptNowhere(paymentId)
+    }
+    // A till that cannot send it: the link offers no tick, and a yes sent anyway is not kept.
+    await reset(SALE)
+    const { token } = await linkSent()
+    expect(await linkPrepayment(token)).toMatchObject({ canPay: true, receiptEmail: false })
+    expect(await askedDetails(await linkPay(token, true))).toMatchObject({ receiptEmail: false })
   })
 
   it('the POS out of reach: tried again within the limit, then the till to-do, `not_reached`', async () => {

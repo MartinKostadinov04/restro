@@ -585,4 +585,66 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
     expect(result).toMatchObject({ status: 'accepted', details: { guestEmail: 'prepayment_link' } })
     expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'asked' })
   })
+
+  // After the last: it moves the provider's clock again.
+  it('records cash on a closed booking whose hold lapsed, once the hold is let go (#669)', async () => {
+    const recordCash = (reservationId: string) =>
+      applyService(
+        pool,
+        {
+          type: 'reservation.record_money',
+          reservationId,
+          amountMinor: AMOUNT_MINOR,
+          method: 'cash',
+          returned: 'kept',
+        } as ServiceCommand,
+        staff(),
+      )
+    const { reservationId, paymentId } = await held()
+    await query(
+      `update restro.payments set capture_before = now() - interval '1 minute' where id = $1`,
+      [paymentId],
+    )
+    // Still to come: the cash is "Paid in cash"'s, never Record money's.
+    expect((await recordCash(reservationId)).result).toMatchObject({
+      status: 'refused',
+      code: 'prepayment_pending',
+    })
+    const cancelled = await applyService(
+      pool,
+      { type: 'reservation.cancel', reservationId } as ServiceCommand,
+      staff(),
+    )
+    expect(cancelled.result).toMatchObject({ status: 'accepted' })
+    // Closed, but the card may still be charged until the worker lets the hold go: it waits.
+    expect((await recordCash(reservationId)).result).toMatchObject({
+      status: 'refused',
+      code: 'prepayment_busy',
+    })
+    expect(await reservation(reservationId)).toMatchObject({ prepay_method: null })
+
+    payClock.advance(8 * DAY_MS)
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await reservation(reservationId)).toMatchObject({
+      status: 'cancelled',
+      prepay_state: 'released',
+    })
+
+    const { result } = await recordCash(reservationId)
+    expect(result).toMatchObject({ status: 'accepted', details: { changed: true } })
+    // The pending prepayment is over: the money is on the record, nothing waits for the card.
+    expect(await reservation(reservationId)).toMatchObject({
+      prepay_state: 'none',
+      prepay_method: 'cash',
+      prepay_minor: String(AMOUNT_MINOR),
+    })
+    // The worker has nothing left to do with it: the hold was let go, and stays so.
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+  })
 })

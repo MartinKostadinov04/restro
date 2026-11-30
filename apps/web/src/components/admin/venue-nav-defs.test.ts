@@ -26,8 +26,8 @@ const byKey = (key: string) => {
 
 describe('who is shown which entry', () => {
   // Owner, admin, a manager and a door host hold `reservations.tonight`; a waiter and a member
-  // without it do not (D141). Everything else is shown to all and read-only where the role lacks
-  // the right, as before; hiding the Studio and Settings from staff is D157, not this.
+  // without it do not (D141). Everything else is shown to every role beyond staff, read-only where
+  // the role lacks the right; what a staff-only sign-in is shown is the next rows' (D157).
   it.each([
     ['owner, admin, manager, door host', true],
     ['waiter, member without reservations.tonight', false],
@@ -52,6 +52,26 @@ describe('who is shown which entry', () => {
   ])('modules %j → groups %j', (switched, groups) => {
     const modules = { ...switched, song_requests: false }
     expect(keysOf(true, modules).map(([key]) => key)).toEqual(groups)
+  })
+
+  // D157, #463: the sidebar lists only the screens the guard opens (`venueScreensOf`). A
+  // staff-only sign-in is shown its service screens and no Settings; no screen, no group.
+  it('a staff-only sign-in is shown Tonight and Reservations, nothing else', () => {
+    const groups = venueNavGroupsOf({
+      reservations: true,
+      modules: MODULES_BEFORE_THE_SWITCH,
+      screens: ['tonight', 'reservations'],
+    })
+    expect(groups.map((group) => [group.key, group.entries.map((entry) => entry.key)])).toEqual([
+      ['ordering', ['tonight']],
+      ['reservations', ['reservations']],
+    ])
+  })
+
+  it('a person who opens no screen is shown no group', () => {
+    expect(
+      venueNavGroupsOf({ reservations: false, modules: MODULES_BEFORE_THE_SWITCH, screens: [] }),
+    ).toEqual([])
   })
 
   it('never has more than seven entries for a venue', () => {
