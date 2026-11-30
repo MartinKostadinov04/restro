@@ -48,7 +48,7 @@ import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
-import { addMinor, sumSignedMinor } from '../money'
+import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
 import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
 import {
@@ -60,6 +60,7 @@ import {
   PAYMENT_STRANDED_KIND,
   PAYMENT_STUCK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
+  PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
@@ -857,7 +858,13 @@ export function paymentChecked() {
         return at(payment, 'isolated', true, { reason: 'check_failed', why })
       }
       if (!check.ok) return failed(check.why)
-      const amountMinor = addMinor(check.foundMinor, payment.tipMinor)
+      // The advance comes off the lines the POS closes (D181): lines voided below it leave the
+      // discount nothing to come off, and the close would not match the receipt.
+      if (check.foundMinor < payment.advanceMinor) return failed('advance_not_covered')
+      const amountMinor = addMinor(
+        subtractMinor(check.foundMinor, payment.advanceMinor),
+        payment.tipMinor,
+      )
       // A hold nobody can read: the bill must not close, and nothing here says what became of it.
       if (command.heldMinor === null) return failed(HOLD_UNREADABLE)
       // A hold that no longer covers the amount: the bill must not close (no receipt, no capture).
@@ -924,13 +931,19 @@ export function paymentClosed() {
         })
         .nullable()
         .default(null),
+      /**
+       * The prepayment discount the closed bill shows, read back after a proven close (D181,
+       * `ClosedBill.advanceMinor`): 0 for none, null where it could not be read. Where the payment
+       * took an advance off and this is not exactly it, the owners are told.
+       */
+      advanceMinor: MinorSchema.nullable().default(null),
     }),
     origins: ['worker'],
     permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_UNCONFIRMED_KIND],
+        alertKinds: [PAYMENT_UNCONFIRMED_KIND, PREPAYMENT_DEDUCTION_UNPROVEN_KIND],
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
@@ -955,6 +968,15 @@ export function paymentClosed() {
           fiscalMemoryNumber: command.fiscalMemoryNumber,
           receiptEmail: null,
         })
+        // The closed bill must carry the discount for exactly the advance (D181). It closed and is
+        // captured as held either way; a bill that does not prove it is the owners' to check.
+        if (payment.advanceMinor > 0 && command.advanceMinor !== payment.advanceMinor) {
+          await raise(stx, locked, PREPAYMENT_DEDUCTION_UNPROVEN_KIND, 'money.follow_up', {
+            ...(payment.advanceReservationId === null
+              ? {}
+              : { reservationId: payment.advanceReservationId }),
+          })
+        }
         return at(payment, 'closed', true)
       }
       const reason = command.outcome === 'unknown' ? 'close_unknown' : 'close_refused'

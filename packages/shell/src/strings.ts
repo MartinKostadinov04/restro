@@ -364,6 +364,8 @@ export interface PayingStrings {
   readonly tipLabel: string
   readonly tipOther: string
   readonly yourItems: string
+  /** The party's prepayment taken off the ticked lines (D181), shown with its amount as minus. */
+  readonly prepaidAtBooking: string
   readonly tip: string
   readonly total: string
   readonly payX: (amount: string) => string
@@ -915,6 +917,7 @@ const EN: Strings = {
       tipLabel: 'Tip: goes to the venue',
       tipOther: 'Other amount',
       yourItems: 'Selected',
+      prepaidAtBooking: 'Prepaid at booking',
       tip: 'Tip',
       total: 'Total',
       payX: (amount) => `Pay ${amount}`,
@@ -1431,6 +1434,7 @@ const BG: Strings = {
       tipLabel: 'Бакшиш: отива за заведението',
       tipOther: 'Друга сума',
       yourItems: 'Избрано',
+      prepaidAtBooking: 'Предплатено при резервацията',
       tip: 'Бакшиш',
       total: 'Общо',
       payX: (amount) => `Плати ${amount}`,

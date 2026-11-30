@@ -302,6 +302,12 @@ export const ClosedBillSchema = z.strictObject({
    * (D160 §3); absent elsewhere. One close takes every payment or none, so any one proves it.
    */
   paymentRefs: z.array(z.string().min(1).max(200)).optional(),
+  /**
+   * The booking's prepayment the bill was closed with as a discount line (D181, #682), where
+   * `advanceDiscountOnClose` is declared; absent elsewhere, and 0 on a bill closed without one.
+   * What the last check compares with the advance the close carried.
+   */
+  advanceMinor: MinorSchema.optional(),
 })
 export type ClosedBill = z.output<typeof ClosedBillSchema>
 
@@ -482,6 +488,21 @@ export function closePaymentsRefusal(
   return problem === null ? null : { code: 'amount_mismatch', detail: problem }
 }
 
+/**
+ * Why a connector refuses a close's advance before any write, or null when it may go on (D181,
+ * #682): an advance above 0 where it doesn't declare `advanceDiscountOnClose` (undeclared means
+ * not claimed, D122 §3), as a tip is refused without `recordTipOnClose`.
+ */
+export function closeAdvanceRefusal(
+  request: { readonly advanceMinor?: number | undefined },
+  advanceDiscountOnClose: boolean,
+): { readonly code: 'not_supported'; readonly detail: string } | null {
+  if ((request.advanceMinor ?? 0) > 0 && !advanceDiscountOnClose) {
+    return { code: 'not_supported', detail: 'the POS takes no prepayment off the bill from Restro' }
+  }
+  return null
+}
+
 /** Close the isolated bill with its payment (D122 §8 step 4), or its payments (D160 §3). */
 export const PayAndCloseRequestSchema = z
   .strictObject({
@@ -497,6 +518,13 @@ export const PayAndCloseRequestSchema = z
      * With several `payments`, their tips' sum: every tip goes on the one receipt (D160 §3).
      */
     tipMinor: MinorSchema,
+    /**
+     * A booking's prepayment taken off this bill (D181, #682), where `advanceDiscountOnClose` is
+     * declared: the POS closes the bill with one discount line of exactly this amount, as a waiter
+     * applies a booking's advance at the close, so the card pays the bill's own amount less it,
+     * plus the tip. Absent or 0 for none; elsewhere an advance above 0 is refused before any write.
+     */
+    advanceMinor: MinorSchema.optional(),
     /**
      * The card payments, one per guest of a group payment (D160 §3), where
      * `closeWithSeveralPayments` is declared; undeclared, two or more are refused before any

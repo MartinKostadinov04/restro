@@ -44,10 +44,11 @@ import { z } from 'zod'
 
 import { guestEventAmount, guestEventOutcome } from '../events'
 import { idSchema, newId } from '../ids'
-import { addMinor, percentOfMinor, sumSignedMinor } from '../money'
+import { addMinor, percentOfMinor, subtractMinor, sumSignedMinor } from '../money'
 import { readPayFirstSettings } from '../pay-first-settings'
 import { readPayingSettings } from '../paying-settings'
 import { DecimalQuantitySchema } from '../quantity'
+import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { orderFromRow, releaseHeldLines } from '../table-order'
 import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
@@ -71,6 +72,7 @@ import {
   reserveBillsOf,
   reserveHolds,
 } from './reservations/prepaid-credit'
+import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import { accepted, refused, type ServiceResult } from './results'
 import { readTableCapabilities } from './table-capabilities'
 
@@ -233,10 +235,18 @@ export function tipOf(tip: z.output<typeof TipSchema>, linesMinor: number): numb
   return percentOfMinor(linesMinor, tip.percent)
 }
 
-/** The hold: the POS's own amounts for the picked lines plus the tip (D127 3.2), or null below 0. */
-export function holdAmountMinor(lineAmounts: readonly number[], tipMinor: number): number | null {
+/**
+ * The hold: the POS's own amounts for the picked lines, less the advance taken off the bill (D181),
+ * plus the tip (D127 3.2); null where the lines sum below 0 or below the advance.
+ */
+export function holdAmountMinor(
+  lineAmounts: readonly number[],
+  tipMinor: number,
+  advanceMinor = 0,
+): number | null {
   const lines = signedSumMinor(lineAmounts)
-  return lines === null ? null : addMinor(lines, tipMinor)
+  if (lines === null || lines < advanceMinor) return null
+  return addMinor(subtractMinor(lines, advanceMinor), tipMinor)
 }
 
 /** The display name a payment line keeps: our item's name, else "Other item" (D75). */
@@ -546,6 +556,8 @@ interface StartCommand {
   readonly receiptEmail?: string | undefined
   /** The party's prepaid credit as the phone saw it (D180); absent is none. */
   readonly seenPrepaidMinor?: number | undefined
+  /** The phone showed the credit taken off these lines (D181); absent is not. */
+  readonly seenPrepaidDeducts?: boolean | undefined
 }
 
 /**
@@ -553,6 +565,13 @@ interface StartCommand {
  * credit that changed since is `bill_changed`, as a changed line is.
  */
 const SeenPrepaidSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional()
+
+/**
+ * The phone's knock on the deduction (D181): it showed "Prepaid at booking" taken off the picked
+ * lines, and the amount less it. A payment that would deduct where the phone showed none, or the
+ * other way round, is `bill_changed`.
+ */
+const SeenDeductsSchema = z.boolean().optional()
 
 /**
  * `share.start`: a phone starts sharing the ticked lines by amount, "The whole bill" by default
@@ -576,6 +595,7 @@ export function shareStart() {
       pick: PickSchema,
       seen: z.array(SeenLineSchema).min(1).max(200),
       seenPrepaidMinor: SeenPrepaidSchema,
+      seenPrepaidDeducts: SeenDeductsSchema,
     }),
     origins: ['guest'],
     permission: null,
@@ -600,6 +620,7 @@ export function payStart() {
       /** The knock: every picked line as the phone saw it. */
       seen: z.array(SeenLineSchema).min(1).max(200),
       seenPrepaidMinor: SeenPrepaidSchema,
+      seenPrepaidDeducts: SeenDeductsSchema,
       tip: TipSchema,
       /**
        * The guest's email for the venue's electronic receipt (D127, #186): one valid address. Kept
@@ -773,20 +794,23 @@ async function startPayment(
   if (covered.some((tableId) => (open.get(tableId) ?? 0) >= TABLE_OPEN_PAYMENTS)) {
     return refuse('table_busy')
   }
-  // A prepaid party's credit stays covered by its open lines (D180), checked after the route's
-  // locks: the parties' reservations are held for share, so no money write lands in between.
-  const reserved = await prepaidReserve(stx, command, lines)
-  if (reserved !== null) return refuse(reserved)
-
   const linesMinor = signedSumMinor(lines.map(({ line }) => line.amountMinor))
   if (linesMinor === null || linesMinor === 0) return refuse('ask_waiter_to_split')
+  const capabilities = await readTableCapabilities(stx.tx, command.tableId)
+  // A prepaid party's credit stays covered by its open lines (D180), or comes off these lines
+  // (D181), checked after the route's locks: the parties' reservations are held, so no money
+  // write lands in between.
+  const reserved = await prepaidReserve(stx, command, lines, linesMinor, capabilities)
+  if ('refusal' in reserved) return refuse(reserved.refusal)
+  const advance = reserved.advance
+  const advanceMinor = advance?.creditMinor ?? 0
+
   const tipMinor = tipOf(command.tip, linesMinor)
   // A tip given as an amount stops at the lines' own amount (100 %, as a percent tip does).
   if (command.tip.kind === 'amount' && tipMinor > linesMinor) {
     return refused(command.actionId, 'invalid_command')
   }
   // No tip where the POS can't put it on the receipt (D127): the phone was told none is possible.
-  const capabilities = await readTableCapabilities(stx.tx, command.tableId)
   if (tipMinor > 0 && !capabilities.recordTipOnClose) return refuse('tip_not_offered')
   // Sharing by amount (D160 §3, 2.8, 2.19): only where the POS declares one close with several
   // card payments (undeclared means not claimed), never where guests pay before they order.
@@ -802,10 +826,13 @@ async function startPayment(
   // with paper: never a refused Pay for a field the phone was offered.
   const receiptEmail =
     capabilities.electronicReceipt && !share ? (command.receiptEmail ?? null) : null
-  const amountMinor = addMinor(linesMinor, tipMinor)
+  // The amount held is the lines less the advance, plus the tip on the lines (D181, D127): the
+  // smallest card payment is checked on it. Nothing left to pay on a card is the waiter's.
+  const owedMinor = subtractMinor(linesMinor, advanceMinor)
+  const amountMinor = addMinor(owedMinor, tipMinor)
   // The venue's own floor here; the provider's minimum is checked when the worker prices it.
   const floor = readPayingSettings(stx.venue.settings).minCardMinor ?? 0
-  if (amountMinor < floor) return refuse('below_minimum')
+  if (amountMinor < floor || owedMinor === 0) return refuse('below_minimum')
 
   const id = newId('py')
   const currency = lines[0]?.bill.currency ?? 'EUR'
@@ -825,12 +852,17 @@ async function startPayment(
     handleHash: command.handleHash,
     actionId: command.actionId,
     tipMinor,
+    // The credit claimed with the lines (D181): one payment per reservation holds it.
+    ...(advance === null
+      ? {}
+      : { advanceMinor: advance.creditMinor, advanceReservationId: advance.reservationId }),
     receiptEmail,
     currency,
     providerKind: account.providerKind,
     ...(share
       ? {
-          sharedMinor: linesMinor,
+          // The lines less the advance: what the guests' cards share (D181, D160 2.12).
+          sharedMinor: owedMinor,
           gatheringEndsAt: new Date(startedAt + SHARE_GATHERING_MS),
         }
       : {}),
@@ -870,20 +902,37 @@ async function startPayment(
 }
 
 /**
- * The prepaid party's reserve (D180): `bill_changed` where the party's credit is not the one the
- * phone saw, `prepayment_reserved` where paying the picked lines would leave the party's open lines
- * worth less than the credit, else null. The parties are read once to know which reservations to
- * hold, held `FOR SHARE` (after every lock the route took: payment ranks before reservation), and
- * read again: a party seated or moved meanwhile changed what the phone was shown.
+ * The prepaid party's credit at a payment's start. `bill_changed` where the party's credit is not
+ * the one the phone saw, or the phone showed it taken off where it is not (or the other way round).
+ * Where the credit may come off these lines (D181: `deductionOn`, `advanceOf`, and the lines worth
+ * at least it), the payment claims it: the advance. Else `prepayment_reserved` where paying the
+ * picked lines would leave the party's open lines worth less than the credit (D180). The parties
+ * are read once to know which reservations to hold, held (after every lock the route took: payment
+ * ranks before reservation), and read again: a party seated or moved meanwhile changed what the
+ * phone was shown. They are held `FOR UPDATE` where the credit may come off, so two phones claiming
+ * one credit queue and the second sees none left; `FOR SHARE` elsewhere.
  */
 async function prepaidReserve(
   stx: ServiceTx,
   command: StartCommand,
   lines: readonly PayableLine[],
-): Promise<'bill_changed' | 'prepayment_reserved' | null> {
+  linesMinor: number,
+  capabilities: RecordedServiceCapabilities,
+): Promise<
+  | { readonly refusal: 'bill_changed' | 'prepayment_reserved' }
+  | { readonly advance: Advance | null }
+> {
+  const changed = { refusal: 'bill_changed' } as const
+  const none = { advance: null } as const
   const seen = command.seenPrepaidMinor ?? 0
+  const sawDeduct = command.seenPrepaidDeducts === true
   const peek = await partiesAt(stx.tx, command.tableId)
-  if (peek.reservationIds.length === 0) return seen === 0 ? null : 'bill_changed'
+  if (peek.reservationIds.length === 0) return seen === 0 && !sawDeduct ? none : changed
+  const mayDeduct = await deductionOn(stx.tx, {
+    venueId: stx.venueId,
+    venueSettings: stx.venue.settings,
+    capabilities,
+  })
   const fresh = stx.rows.claim('reservation', peek.reservationIds)
   if (fresh.length > 0) {
     await stx.tx
@@ -891,16 +940,23 @@ async function prepaidReserve(
       .from(reservations)
       .where(and(inArray(reservations.id, fresh), eq(reservations.venueId, stx.venueId)))
       .orderBy(reservations.id)
-      .for('share')
+      .for(mayDeduct ? 'update' : 'share')
   }
   const parties = await partiesAt(stx.tx, command.tableId)
-  if (parties.reservationIds.join() !== peek.reservationIds.join()) return 'bill_changed'
-  const { creditMinor } = await creditOf(stx.tx, stx.venueId, parties.reservationIds)
-  if (creditMinor !== seen) return 'bill_changed'
-  if (creditMinor === 0) return null
+  if (parties.reservationIds.join() !== peek.reservationIds.join()) return changed
+  const { creditMinor, credits } = await creditOf(stx.tx, stx.venueId, parties.reservationIds)
+  if (creditMinor !== seen) return changed
+  if (creditMinor === 0) return sawDeduct ? changed : none
+  // D181: the one advance comes off these lines when they are worth at least it.
+  const advance = mayDeduct ? await advanceOf(stx.tx, stx.venueId, credits) : null
+  const deducts = advance !== null && linesMinor >= advance.creditMinor
+  if (deducts !== sawDeduct) return changed
+  if (deducts) return { advance }
   const bills = await partyBills(stx.tx, { venueId: stx.venueId, sittingIds: parties.sittingIds })
   const picked = new Set(lines.map(({ line }) => line.pos))
-  return reserveHolds(creditMinor, reserveBillsOf(bills, picked)) ? null : 'prepayment_reserved'
+  return reserveHolds(creditMinor, reserveBillsOf(bills, picked))
+    ? none
+    : { refusal: 'prepayment_reserved' }
 }
 
 /** `pay.returned` and `pay.cancel` name their payment by its handle. */
@@ -1008,6 +1064,11 @@ export function paymentPrice() {
       providerMinimumMinor: MinorSchema,
       /** The connector declares `recordTipOnClose`: a tip can reach the fiscal receipt. */
       tipAllowed: z.boolean(),
+      /**
+       * The connector declares `advanceDiscountOnClose` (D181): a party's prepayment can come off
+       * the close as one discount. Absent is not.
+       */
+      advanceAllowed: z.boolean().default(false),
     }),
     origins: ['worker'],
     permission: null,
@@ -1045,6 +1106,10 @@ export function paymentPrice() {
       // Only the picked lines are compared here: the bill-level checks (a part-paid bill, a whole-bill
       // discount) are made at `pay.start` only; a bill changed since is for #111's check of the moved lines.
       if (changed || picked.length === 0) return releaseFor('bill_changed')
+      // An advance the POS can no longer take off the close (D181): nothing to hold for.
+      if (payment.advanceMinor > 0 && !command.advanceAllowed) {
+        return releaseFor('paying_not_offered')
+      }
       const floor = Math.max(
         readPayingSettings(stx.venue.settings).minCardMinor ?? 0,
         command.providerMinimumMinor,
@@ -1070,6 +1135,7 @@ export function paymentPrice() {
       const amountMinor = holdAmountMinor(
         picked.map((line) => line.posAmountMinor),
         payment.tipMinor,
+        payment.advanceMinor,
       )
       if (amountMinor === null || amountMinor < floor) return releaseFor('below_minimum')
       await stx.tx

@@ -13,6 +13,9 @@
 //   - The club's own prepayment and refund wording (D136: a lawyer's text goes here), one field per
 //     language, each saved when it is left.
 //   - Without Paying set up the switch is not offered: one line, "Set up Paying first", leads there.
+//   - "Take the prepayment off the bill when guests pay in the app" (D181, #682): off by default,
+//     offered only while the prepayment is on, Paying is set up and a POS of the venue can take a
+//     prepayment off a close; saved at once with Undo.
 //
 // The rows show only where the platform lets them (`prepaymentsAllowed`: off by default, always off
 // in production). A role without `settings.reservations` sees the values as text.
@@ -26,7 +29,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { saveOnlinePrepaymentAction } from '@/server/settings/reservations-actions'
+import {
+  saveOnlinePrepaymentAction,
+  savePrepaymentOffBillAction,
+} from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
 import { useMoney } from '@/tonight/money'
 
@@ -97,6 +103,8 @@ export function OnlinePrepaymentRows({
   const saved = view.settings.prepayment
   const [on, setOn] = useState(saved.on)
   useEffect(() => setOn(saved.on), [saved.on])
+  const [offBill, setOffBill] = useState(saved.offBill)
+  useEffect(() => setOffBill(saved.offBill), [saved.offBill])
   const savedText = saved.amountMinor === null ? '' : minorToDecimal(saved.amountMinor)
   const [amountText, setAmountText] = useState(savedText)
   const [problem, setProblem] = useState<AmountProblem | null>(null)
@@ -113,6 +121,8 @@ export function OnlinePrepaymentRows({
     if (error === 'below_minimum') return t('rs_prepay_min', { min: minimum })
     if (error === 'paying_not_set_up') return t('rs_prepay_paying_first')
     if (error === 'amount_missing') return t('rs_prepay_amount_missing')
+    if (error === 'prepayment_not_on') return t('rs_off_bill_prepay_first')
+    if (error === 'not_supported') return t('rs_off_bill_not_supported')
     return undefined
   }
   const previous = {
@@ -161,6 +171,16 @@ export function OnlinePrepaymentRows({
         undo: () => saveOnlinePrepaymentAction({ venueId: view.venueId, ...previous }),
       },
     )
+  }
+
+  function setOffBillSwitch(next: boolean) {
+    setOffBill(next)
+    run(() => savePrepaymentOffBillAction({ venueId: view.venueId, on: next }), {
+      done: t(next ? 'rs_done_off_bill_on' : 'rs_done_off_bill_off'),
+      words,
+      onFail: () => setOffBill(saved.offBill),
+      undo: () => savePrepaymentOffBillAction({ venueId: view.venueId, on: saved.offBill }),
+    })
   }
 
   function saveAmount() {
@@ -313,6 +333,23 @@ export function OnlinePrepaymentRows({
           </SettingValue>
         )}
       </SettingRow>
+      {terms.payingOn && saved.on && saved.offBillOffered ? (
+        <SettingRow label={t('rs_off_bill')} htmlFor="rs-off-bill" description={t('rs_off_bill_d')}>
+          {enabled ? (
+            <Switch
+              id="rs-off-bill"
+              checked={offBill}
+              disabled={pending}
+              onCheckedChange={setOffBillSwitch}
+              data-testid="rs-off-bill"
+            />
+          ) : (
+            <SettingValue testId="rs-off-bill-value">
+              {saved.offBill ? t('rs_on') : t('rs_off')}
+            </SettingValue>
+          )}
+        </SettingRow>
+      ) : null}
       {(
         [
           ['prepaymentWording', 'rs_prepay_wording', saved.wording],

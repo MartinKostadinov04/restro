@@ -1,0 +1,5 @@
+ALTER TABLE "restro"."payments" ADD COLUMN "advance_minor" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "restro"."payments" ADD COLUMN "advance_reservation_id" text;--> statement-breakpoint
+ALTER TABLE "restro"."payments" ADD CONSTRAINT "payments_advance_reservation_fk" FOREIGN KEY ("tenant_id","advance_reservation_id") REFERENCES "restro"."reservations"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "payments_advance_reservation_unique" ON "restro"."payments" USING btree ("advance_reservation_id") WHERE "restro"."payments"."advance_reservation_id" is not null and "restro"."payments"."state" not in ('released', 'stranded');--> statement-breakpoint
+ALTER TABLE "restro"."payments" ADD CONSTRAINT "payments_advance" CHECK ("restro"."payments"."advance_minor" >= 0 and ("restro"."payments"."advance_minor" = 0) = ("restro"."payments"."advance_reservation_id" is null) and ("restro"."payments"."advance_minor" = 0 or "restro"."payments"."kind" = 'on_bill') and ("restro"."payments"."advance_reservation_id" is null or "restro"."payments"."advance_reservation_id" ~ '^rv_[0-9A-Za-z]+$'));
