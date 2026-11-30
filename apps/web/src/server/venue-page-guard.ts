@@ -1,10 +1,12 @@
 // The guard every page of a venue calls first (#460): the session and its organisation, the venue
 // (another organisation's and a made-up id are the same 404, as row-level security hides the row),
-// then who this is (a shared device, a staff-only sign-in, the rights a screen needs, the venue's
-// modules) and `venueScreenAnswer`'s word on the screen. A layout is never the guard (lane 6 step
-// 0, S2): it does not re-render between its pages, so each page asks here itself. No `loading.tsx`
-// above a venue's page: it would stream a 200 before this can answer 404.
-import { readModules, type VenueScreen, venuePath } from '@restro/core'
+// then who this is (`venueViewerOf`: a shared device, a role at this venue and whether it is
+// staff-only, the rights a screen needs, the venue's modules) and `venueScreenAnswer`'s word on the
+// screen. A layout is never the guard (lane 6 step 0, S2): it does not re-render between its pages,
+// so each page asks here itself. No `loading.tsx` above a venue's page: it would stream a 200
+// before this can answer 404. The server actions behind a screen ask `mayOpenVenueScreen`, the
+// same rule (D157: refused, not only hidden).
+import { type VenueScreen, venuePath } from '@restro/core'
 import { notFound, redirect } from 'next/navigation'
 
 import {
@@ -15,11 +17,14 @@ import {
   type VenueQuery,
 } from '@/components/admin/workspace-tab-defs'
 
-import { reservationsOffered } from './reservations/load'
 import { requireTenant } from './session'
-import { sharedDeviceOf } from './staff/shared-device'
 import { staffLandingVenue } from './tonight/landing'
-import { type VenueViewer, venueScreenAnswer } from './venue-screen-rules'
+import {
+  opensOrganizationSettings,
+  type VenueViewer,
+  venueScreenAnswer,
+} from './venue-screen-rules'
+import { organizationViewerFor, venuePersonOf, venueViewerFor } from './venue-viewer'
 import { getVenue } from './venues'
 
 type Tenant = Awaited<ReturnType<typeof requireTenant>>
@@ -31,30 +36,6 @@ export interface VenuePageContext {
   readonly sessionId: string
   readonly venue: NonNullable<Awaited<ReturnType<typeof getVenue>>>
   readonly viewer: VenueViewer
-}
-
-/** Who is asking, at one venue of their organisation. */
-async function venueViewerOf(
-  tenant: Tenant,
-  venue: NonNullable<Awaited<ReturnType<typeof getVenue>>>,
-): Promise<VenueViewer> {
-  const venueId = venue.id
-  const scope = {
-    tenantId: tenant.organization.id,
-    userId: tenant.user.id,
-    sessionId: tenant.sessionId,
-  }
-  const [device, landing, reservations] = await Promise.all([
-    sharedDeviceOf(tenant.organization.id, tenant.sessionId),
-    staffLandingVenue({ ...scope, role: tenant.organization.role }),
-    reservationsOffered({ ...scope, venueId }),
-  ])
-  return {
-    sharedDevice: device !== null,
-    staffOnly: device === null && landing !== null,
-    reservations,
-    modules: readModules(venue.settings),
-  }
 }
 
 /**
@@ -69,7 +50,7 @@ export async function venuePageGuard(
   const tenant = await requireTenant()
   const venue = await getVenue(tenant.organization.id, venueId)
   if (!venue) notFound()
-  const viewer = await venueViewerOf(tenant, venue)
+  const viewer = await venueViewerFor(venuePersonOf(tenant), venue)
   const answer = venueScreenAnswer(screen, viewer)
   if (answer.kind === 'not-found') notFound()
   if (answer.kind === 'redirect') redirect(venuePath(venue.id, answer.to))
@@ -80,6 +61,25 @@ export async function venuePageGuard(
     venue,
     viewer,
   }
+}
+
+/**
+ * The guard every page of the organisation's Settings calls first (D157: "every Settings refuses" a
+ * staff-only sign-in). Answers the session when the person opens them, and null on a shared device:
+ * the page then draws nothing and the Settings frame says what it takes instead (RR-85). A
+ * staff-only sign-in is sent to the venue it works at, whose own address opens its first screen;
+ * with no single such venue, and for a member with no role at any venue, the 404 of no venue. A
+ * layout is never the guard, so each Settings page asks here itself.
+ */
+export async function organizationSettingsGuard(): Promise<Tenant | null> {
+  const tenant = await requireTenant()
+  const person = venuePersonOf(tenant)
+  const viewer = await organizationViewerFor(person)
+  if (opensOrganizationSettings(viewer)) return tenant
+  if (viewer.sharedDevice) return null
+  const home = viewer.staffOnlyAt.length > 0 ? await staffLandingVenue(person) : null
+  if (home === null) notFound()
+  redirect(venuePath(home))
 }
 
 /** What a screen that is not a Settings needs to resolve its address: nothing. */

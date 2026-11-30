@@ -15,6 +15,7 @@ import { logError } from '../log'
 import { canPublishMenu } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
+import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import {
   approveHeld,
@@ -50,6 +51,11 @@ async function withScope<T>(
     // holds.
     if (await onSharedDevice({ tenantId: organization.id, sessionId }))
       return onError('not_allowed')
+    // The Publish bar and the preview are the menu's (the Studio's, Design's, Venue Settings'):
+    // whoever the Studio refuses (D157: a staff-only sign-in, anyone without a role at this venue)
+    // neither previews a draft nor reaches a publish.
+    const person = venuePersonOf({ organization, user, sessionId })
+    if (!(await mayOpenVenueScreen(person, found.id, 'studio'))) return onError('not_allowed')
     const scope: PublishScope = {
       pool: getPool(),
       tenantId: organization.id,
@@ -146,8 +152,8 @@ export async function resumeAutoPublishAction(venueId: string): Promise<PublishA
 }
 
 /**
- * The draft snapshot of a menu (`menuId`, else the live one) for the preview (anyone in the
- * organisation): built in memory, nothing written.
+ * The draft snapshot of a menu (`menuId`, else the live one) for the preview (whoever opens the
+ * venue's Studio, D157): built in memory, nothing written.
  */
 export async function previewDraftAction(venueId: string, menuId?: string): Promise<PreviewResult> {
   if (menuId !== undefined && typeof menuId !== 'string') return { ok: false, error: 'failed' }

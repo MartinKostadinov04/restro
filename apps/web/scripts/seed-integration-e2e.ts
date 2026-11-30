@@ -46,6 +46,7 @@ import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Integration Club', slug: 'integration-club' }
 const VENUE = { name: 'Integration Club Sofia', slug: 'integration-club' }
@@ -227,6 +228,14 @@ async function seed(): Promise<void> {
   } finally {
     await owner.end()
   }
+  // The plain member's role at the venue, which reads and changes nothing: without a role at a
+  // venue a member opens none of its screens (D157).
+  if (!base) throw new Error('the venue was not made')
+  await readerAtVenues(
+    'seed-integration-e2e',
+    { tenantId: organizationId, userId: memberId, displayName: 'Integration Member' },
+    [base.id],
+  )
   console.log(JSON.stringify({ level: 'info', event: 'seed_integration_e2e_done', organizationId }))
 }
 

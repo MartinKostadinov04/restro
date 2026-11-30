@@ -96,6 +96,10 @@ export const COMMAND_MODULES = {
   'prepayment.settle': null,
   'prepayment.captured': null,
   'prepayment.warn': null,
+  'prepayment.stuck': null,
+  // Closing an unresolved prepayment ends money in flight: it must work with reservations off too,
+  // or the venue could be neither archived nor disconnected from its provider (#661).
+  'reservation.prepayment_close_unresolved': null,
 
   // Song requests (#521; D162 to D171): the guest's ask, his support and his withdrawal, the
   // DJ's taps on the queue and on the greetings, the door, the size of the awaiting-play set, and

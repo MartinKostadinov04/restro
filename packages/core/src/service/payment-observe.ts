@@ -22,8 +22,9 @@
 // A booking's prepayment (#584) has no table: its refunds are kept the same way, by id, with the
 // storno to-do and the alert, and its reservation's money record reads given back once they reach
 // what was taken (`recordPrepaymentRefund`). Nothing is emailed: the venue refunded, and the provider
-// tells the guest. A reading that shows a dispute on one is refused, as a card's is: disputes on a
-// prepayment are their own ticket.
+// tells the guest. Its dispute (#656) is kept as a table payment's is, on the payment's own columns:
+// when it opened and closed, the answer-by date, the retention, the Log entry and the venue group's
+// alert, raised once when it opens. The alert and the entry name its reservation, never a table.
 
 import { alerts, PAYMENT_DISPUTE_STATES, paymentHolds, payments } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
@@ -31,7 +32,12 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
-import { PAYMENT_DISPUTED_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
+import {
+  PAYMENT_DISPUTED_KIND,
+  PAYMENT_REFUNDED_KIND,
+  PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
+  PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+} from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, tablePaymentOnly } from './payment-kind'
@@ -43,10 +49,12 @@ import {
   REFUND_LIST_CAP,
   type RefundLocked,
   reconcileRefunds,
+  refundPlaceOf,
   refundTotalMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
 import { recordPrepaymentRefund } from './reservations/money'
+import { alertWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
 
 // The service path imports nothing under connectors/ (no-outbound.test.ts), so the reading's shape
@@ -207,7 +215,9 @@ interface ObserveCommand {
   readonly providerPaymentRef: string
   readonly capturedMinor: number
   readonly refunds: Parameters<typeof reconcileRefunds>[2] | null
-  readonly dispute: string | null
+  readonly dispute: (typeof PAYMENT_DISPUTE_STATES)[number] | null
+  /** The provider's answer-by date of the dispute (ISO); only a prepayment's reading keeps it. */
+  readonly disputeDueAt: string | null
   readonly check?: 'nightly' | undefined
 }
 
@@ -296,7 +306,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
 /**
  * The provider's reading of a booking's prepayment (#584): its refunds kept by id like any payment's
  * (the storno to-do and the alert with them), its refunded total, and its reservation's money record
- * (`recordPrepaymentRefund`). A dispute on one is refused: a prepayment's dispute is its own ticket.
+ * (`recordPrepaymentRefund`). Its dispute is kept as a table payment's is (#656, `observeDispute`).
  */
 async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: ObserveCommand) {
   const { payment } = locked
@@ -308,15 +318,16 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
   ) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
   }
-  if (command.dispute !== null) {
-    return refused(null, 'payment_mismatch', { reason: 'prepayment_dispute' })
-  }
   if (payment.capturedMinor === null) return refused(null, 'payment_not_captured')
   const refundedMinor =
     command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
   if (payment.capturedMinor !== command.capturedMinor || refundedMinor > payment.capturedMinor) {
     return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
   }
+  const dueAt = command.disputeDueAt === null ? null : new Date(command.disputeDueAt)
+  const sameDue =
+    (payment.disputeDueAt?.getTime() ?? null) === (dueAt?.getTime() ?? null) ||
+    command.dispute === null
   const refunds =
     command.refunds === null
       ? NO_REFUNDS
@@ -330,6 +341,8 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
         )
   if (
     payment.refundedMinor === refundedMinor &&
+    payment.dispute === command.dispute &&
+    sameDue &&
     refunds.added + refunds.failed + refunds.named + refunds.confirmed + refunds.stray === 0
   ) {
     return accepted(null, {
@@ -340,10 +353,17 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
       },
     })
   }
+  const dispute = await observeDispute(stx, locked, command.dispute, dueAt)
   if (refunds.stray > 0) await tripStrayRefund(stx, payment, refunds.strayRows)
   await stx.tx
     .update(payments)
-    .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
+    .set({
+      refundedMinor,
+      dispute: command.dispute,
+      ...dispute,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
     .where(eq(payments.id, payment.id))
   await recordPrepaymentRefund(
     stx,
@@ -356,11 +376,15 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
     refundedMinor,
     payment.refundedMinor,
   )
+  // A refund while a card payment takes this prepayment off a bill (D181): the owners are told.
+  if (refundedMinor > payment.refundedMinor) {
+    await alertWhileDeducted(stx, prepayment.reservationId, PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND)
+  }
   return accepted(null, {
     details: {
       changed: true,
       refundedMinor,
-      dispute: null,
+      dispute: command.dispute,
       refundsAdded: refunds.added,
       refundsFailed: refunds.failed,
       refundsUnmatched: refunds.unmatched,
@@ -374,11 +398,12 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
 /**
  * What a dispute reading changes on the payment (decision log 5.9–5.11): when it opened, when it
  * closed, the answer-by date, and the retention. The to-do is read from the payment's state; the
- * alert for the venue's group is raised once when a dispute opens and closes when it ends.
+ * alert for the venue's group is raised once when a dispute opens and closes when it ends. A
+ * booking's prepayment (#656) has no table: its alert and Log entry name its reservation instead.
  */
 async function observeDispute(
   stx: ServiceTx,
-  locked: Locked,
+  locked: RefundLocked,
   next: (typeof PAYMENT_DISPUTE_STATES)[number] | null,
   dueAt: Date | null,
 ): Promise<Partial<typeof payments.$inferInsert>> {
@@ -406,6 +431,7 @@ async function observeDispute(
       details: {
         paymentId: payment.id,
         tableId: payment.tableId,
+        ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
         paymentDate: payment.serviceDate,
         providerKind: payment.providerKind,
       },
@@ -413,6 +439,11 @@ async function observeDispute(
       updatedAt: sql`now()`,
     })
     await logDispute(stx, locked, 'open')
+    // A booking's prepayment whose credit a card payment holds to take off a bill (D181): the
+    // owners are told once, as for a refund.
+    if (payment.kind === 'prepayment' && payment.reservationId !== null) {
+      await alertWhileDeducted(stx, payment.reservationId, PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND)
+    }
     return { disputeOpenedAt: now, disputeClosedAt: null, disputeDueAt: dueAt }
   }
   // `won` or `lost`: the to-do leaves, and the payment is kept six months from now (M6).
@@ -431,13 +462,12 @@ async function observeDispute(
   }
 }
 
-async function logDispute(stx: ServiceTx, locked: Locked, state: string): Promise<void> {
+async function logDispute(stx: ServiceTx, locked: RefundLocked, state: string): Promise<void> {
   const { payment } = locked
   await stx.log({
     kind: 'payment.dispute',
     paymentId: payment.id,
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    ...refundPlaceOf(payment),
     toState: state,
     details: { providerKind: payment.providerKind },
   })

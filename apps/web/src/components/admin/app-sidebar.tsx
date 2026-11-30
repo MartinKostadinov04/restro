@@ -40,6 +40,8 @@ interface AppSidebarProps {
   canCreateVenue: boolean
   /** Not an owner or admin, and working at one venue (D141): no venues list to go back to (C4). */
   staffOnly: boolean
+  /** The organisation's Settings open for this person (D157); the Organisation group shows only then. */
+  organizationSettings: boolean
   user: { name: string; email: string }
 }
 
@@ -49,6 +51,7 @@ export function AppSidebar({
   activeOrganizationId,
   canCreateVenue,
   staffOnly,
+  organizationSettings,
   user,
 }: AppSidebarProps) {
   const t = useTranslations('nav')
@@ -95,29 +98,31 @@ export function AppSidebar({
           staffOnly={staffOnly}
           onNavigate={closeSheet}
         />
-        <SidebarGroup>
-          <SidebarGroupLabel>{t('organization')}</SidebarGroupLabel>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={inSettings}
-                tooltip={t('settingsOf.organization')}
-              >
-                <Link
-                  href={SETTINGS_PATH}
-                  aria-current={inSettings ? 'page' : undefined}
-                  aria-label={t('settingsOf.organization')}
-                  data-testid="nav-settings"
-                  onClick={closeSheet}
+        {organizationSettings && (
+          <SidebarGroup>
+            <SidebarGroupLabel>{t('organization')}</SidebarGroupLabel>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  asChild
+                  isActive={inSettings}
+                  tooltip={t('settingsOf.organization')}
                 >
-                  <SettingsIcon aria-hidden />
-                  <span>{t('settings')}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroup>
+                  <Link
+                    href={SETTINGS_PATH}
+                    aria-current={inSettings ? 'page' : undefined}
+                    aria-label={t('settingsOf.organization')}
+                    data-testid="nav-settings"
+                    onClick={closeSheet}
+                  >
+                    <SettingsIcon aria-hidden />
+                    <span>{t('settings')}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter>
         <OrganizationSwitcher

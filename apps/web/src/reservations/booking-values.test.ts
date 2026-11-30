@@ -48,8 +48,10 @@ const detail = (over: Partial<RvDetailView> = {}): RvDetailView => ({
     link: false,
     cash: false,
     confirmLink: false,
+    record: true,
     amountMinor: null,
     currency: 'EUR',
+    closeUnresolved: false,
   },
   ...over,
 })

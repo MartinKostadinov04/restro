@@ -541,6 +541,7 @@ export {
   MONEY_METHODS_BY_HAND,
   type MoneyAnswer,
   type MoneyToAnswer,
+  type ReservationMoneyDispute,
   type ReservationMoneyRead,
 } from './reservations/money'
 export { bookingCalendarOf, bookingPageOn } from './reservations/online'
@@ -635,9 +636,11 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
+  CLOSED_UNRESOLVED,
   hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
+  PREPAYMENT_UNRESOLVED_AFTER_MS,
   type PrepaymentStep,
   paidAnotherWay,
   prepaymentAccountOf,
@@ -645,6 +648,8 @@ export {
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentNotTaken,
+  prepaymentUnresolved,
+  prepaymentUnresolvedFrom,
 } from './reservations/prepayment'
 export {
   confirmOffersLink,
@@ -659,6 +664,7 @@ export {
   prepaymentWanted,
   prepaymentWarnAt,
   prepaymentWarnDue,
+  recordMoneyOffered,
 } from './reservations/prepayment-life'
 export {
   PREPAYMENT_RECEIPT_DUE_REASONS,

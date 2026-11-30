@@ -30,11 +30,12 @@ import type {
   SpotState,
   WaitingPartyRead,
 } from '@restro/core/service'
-
+import { providerDisplayName } from '@/connectors/notices'
 import type { RV_SPOT_STATES } from '@/reservations/spot-states'
 import type { RV_STATUSES } from '@/reservations/statuses'
 
 import { clockIn, type WhoView, whoView } from '../tonight/night-view'
+import { holdOf } from '../tonight/view'
 
 /**
  * The browser's list of states (`src/reservations/statuses.ts`) and core's are one list: a state
@@ -70,7 +71,8 @@ export interface RvCan {
   readonly tonight: boolean
   /**
    * `reservations.manage`: delete a booking somebody else took, bring one back, and put back a
-   * party the night's end marked (D138). Changing and cancelling one is `tonight`'s.
+   * party the night's end marked (D138); send a pending prepayment's payment link and mark it paid
+   * in cash (#583). Changing and cancelling one is `tonight`'s.
    */
   readonly manage: boolean
   /** `reservations.block`: keep a spot back from booking (#327). */
@@ -248,9 +250,43 @@ export interface RvDetailView {
   /** The booking's prepayment (#582): how it stands and its amounts; null where it asked none. */
   readonly prepayment: ReservationPrepaymentRead | null
   /** The money on it (#584), the sheet's Money line; null where there is none. */
-  readonly money: ReservationMoneyRead | null
+  readonly money: RvMoneyView | null
   /** The prepayment's buttons (#583), as the booking and the venue's payment account allow. */
   readonly prepaymentOffers: RvPrepaymentOffersView
+}
+
+/** The Money line (#584), its card dispute's times as text in the venue's zone (#656). */
+export interface RvMoneyView extends Omit<ReservationMoneyRead, 'dispute'> {
+  readonly dispute: RvMoneyDisputeView | null
+}
+
+/** A card dispute on the booking's online money (#656), as the sheet words it. */
+export interface RvMoneyDisputeView {
+  readonly state: NonNullable<ReservationMoneyRead['dispute']>['state']
+  /** The provider's name, null where it is not known (the sheet then says "the payment provider"). */
+  readonly provider: string | null
+  /** The provider's answer-by date in the venue's zone; null where it gave none. */
+  readonly due: { readonly date: string; readonly time: string } | null
+}
+
+/** The Money line as the browser gets it: the dispute's answer-by date in the venue's zone. */
+export function rvMoneyView(
+  money: ReservationMoneyRead | null,
+  timezone: string,
+): RvMoneyView | null {
+  if (money === null) return null
+  const { dispute, ...rest } = money
+  return {
+    ...rest,
+    dispute:
+      dispute === null
+        ? null
+        : {
+            state: dispute.state,
+            provider: providerDisplayName(dispute.providerKind),
+            due: holdOf(dispute.dueAt, timezone),
+          },
+  }
 }
 
 /** What the sheet may offer while the money is not in (#583). */
@@ -261,9 +297,13 @@ export interface RvPrepaymentOffersView {
   readonly cash: boolean
   /** Confirm says the hold lapsed and offers the link again. */
   readonly confirmLink: boolean
+  /** "Record money…": never while the card holds it; with money still wanted, only once closed. */
+  readonly record: boolean
   /** What the link asks, minor units of `currency`; null where the venue asks no prepayment. */
   readonly amountMinor: number | null
   readonly currency: string
+  /** "Close as unresolved" (#661): an owner's, 7 days past a deadline the payment never settled by. */
+  readonly closeUnresolved: boolean
 }
 
 /** Whether the venue can take a card for a booking now: the platform's gate and its account. */
@@ -354,13 +394,15 @@ export function rvDetailView(
     payRule: { rule: detail.payRule.rule, beaten: detail.payRule.beaten },
     endedByNightEnd: detail.endedByNightEnd,
     prepayment: detail.prepayment,
-    money: detail.money,
+    money: rvMoneyView(detail.money, timezone),
     prepaymentOffers: {
       link: paying.on && offers.link,
       cash: offers.cash,
       confirmLink: paying.on && offers.confirmLink,
+      record: offers.record,
       amountMinor: offers.amountMinor,
       currency: detail.prepayment?.currency ?? paying.currency,
+      closeUnresolved: offers.closeUnresolved,
     },
     history: detail.history.map((line) => ({
       seq: line.seq,

@@ -2893,10 +2893,26 @@ export const payments = restro.table(
     handleHash: text('handle_hash').notNull(),
     /** The phone's action id (idempotency); cleared at the end of the service day. */
     actionId: text('action_id'),
-    /** The total held: the POS's own line amounts plus the tip; null until priced. */
+    /**
+     * The total held: the POS's own line amounts plus the tip, less the advance taken off the bill
+     * (D181); null until priced.
+     */
     amountMinor: bigint('amount_minor', { mode: 'number' }),
     /** The tip inside the amount; 0 for none (D127). */
     tipMinor: bigint('tip_minor', { mode: 'number' }).notNull().default(0),
+    /**
+     * A booking's prepayment this payment takes off the table's bill (D181, #682): claimed with the
+     * lines, the credit of `advance_reservation_id`'s prepayment; 0 for none. The close carries it
+     * as one discount, so the card pays the lines less it, plus the tip.
+     */
+    advanceMinor: bigint('advance_minor', { mode: 'number' }).notNull().default(0),
+    /**
+     * The reservation whose prepayment `advance_minor` is (D181); null when it is 0. Same tenant (the
+     * key below). One payment holds a reservation's credit at a time
+     * (`payments_advance_reservation_unique`): a released or stranded payment, which never closed,
+     * lets it go; every other state keeps it (`unconfirmed` included, D127 3.10).
+     */
+    advanceReservationId: text('advance_reservation_id'),
     /** What was captured, once captured: never above the amount held. */
     capturedMinor: bigint('captured_minor', { mode: 'number' }),
     /**
@@ -2992,6 +3008,11 @@ export const payments = restro.table(
       foreignColumns: [reservations.tenantId, reservations.id],
     }),
     foreignKey({
+      name: 'payments_advance_reservation_fk',
+      columns: [t.tenantId, t.advanceReservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
+    }),
+    foreignKey({
       name: 'payments_song_request_fk',
       columns: [t.tenantId, t.songRequestId],
       foreignColumns: [songRequests.tenantId, songRequests.id],
@@ -3022,6 +3043,13 @@ export const payments = restro.table(
     index('payments_reservation_id_idx')
       .on(t.reservationId)
       .where(sql`${t.reservationId} is not null`),
+    // One deduction per reservation (D181, #682): the payment that claimed its credit, until it is
+    // released or stranded without a close. Two phones claiming one credit: the second fails here.
+    uniqueIndex('payments_advance_reservation_unique')
+      .on(t.advanceReservationId)
+      .where(
+        sql`${t.advanceReservationId} is not null and ${t.state} not in ('released', 'stranded')`,
+      ),
     // One song request's payments (#521): the capture at the play-mark, and every release.
     index('payments_song_request_id_idx')
       .on(t.songRequestId)
@@ -3059,6 +3087,11 @@ export const payments = restro.table(
     check(
       'payments_amounts',
       sql`${t.tipMinor} >= 0 and (${t.amountMinor} is null or ${t.amountMinor} >= ${t.tipMinor})`,
+    ),
+    // An advance is a table's bill's (D181): an on-bill payment's, with its reservation.
+    check(
+      'payments_advance',
+      sql`${t.advanceMinor} >= 0 and (${t.advanceMinor} = 0) = (${t.advanceReservationId} is null) and (${t.advanceMinor} = 0 or ${t.kind} = 'on_bill') and (${t.advanceReservationId} is null or ${t.advanceReservationId} ~ '^rv_[0-9A-Za-z]+$')`,
     ),
     check(
       'payments_captured_minor',

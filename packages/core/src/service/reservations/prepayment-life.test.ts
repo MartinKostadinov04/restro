@@ -12,6 +12,7 @@ import {
   prepaymentWanted,
   prepaymentWarnAt,
   prepaymentWarnDue,
+  recordMoneyOffered,
 } from './prepayment-life'
 
 const HOUR = 60 * 60_000
@@ -149,6 +150,27 @@ describe('what staff are offered', () => {
     expect(paidInCashOffered('held', 'requested')).toBe(false)
     expect(paidInCashOffered('taken', 'reserved')).toBe(false)
     expect(paidInCashOffered('pending', 'declined')).toBe(false)
+  })
+
+  it('offers Record money where the card holds nothing, and for money still wanted once closed (#669)', () => {
+    // Nothing asked, money in, or let go: as before.
+    for (const life of ['none', 'taken', 'released'] as const) {
+      expect(recordMoneyOffered(life, 'reserved'), life).toBe(true)
+    }
+    // A card holding it is the provider's to settle, closed or not.
+    expect(recordMoneyOffered('held', 'reserved')).toBe(false)
+    expect(recordMoneyOffered('held', 'cancelled')).toBe(false)
+    // Money still wanted: "Paid in cash" while the party is to come, Record money once closed.
+    for (const status of ['requested', 'reserved', 'waiting', 'seated']) {
+      expect(recordMoneyOffered('pending', status), status).toBe(false)
+      expect(recordMoneyOffered('lapsed', status), status).toBe(false)
+      expect(paidInCashOffered('pending', status), status).toBe(true)
+    }
+    for (const status of ['finished', 'no_show', 'cancelled', 'not_seated', 'declined']) {
+      expect(recordMoneyOffered('pending', status), status).toBe(true)
+      expect(recordMoneyOffered('lapsed', status), status).toBe(true)
+      expect(paidInCashOffered('pending', status), status).toBe(false)
+    }
   })
 
   it('has Confirm offer the link again once the hold lapsed', () => {

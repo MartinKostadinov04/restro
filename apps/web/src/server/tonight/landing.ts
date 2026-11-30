@@ -61,8 +61,8 @@ export async function staffLandingVenue(input: {
 export interface StaffLanding {
   readonly venueId: string
   /**
-   * The screen to open, or null for the venue's own address (`firstVenueScreen`: the Studio, or a
-   * shared device's first screen).
+   * The screen to open, or null for the venue's own address (`firstVenueScreen`: the Studio, a
+   * shared device's first screen, or a staff-only sign-in's, D157).
    */
   readonly tab: 'reservations' | 'tonight' | null
 }

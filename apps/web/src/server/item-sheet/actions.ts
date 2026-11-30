@@ -19,6 +19,7 @@ import { canEditMenu, canMarkSoldOut } from '../roles'
 import { requireTenant } from '../session'
 import { markSoldOutInStudio } from '../sold-out/studio'
 import { onSharedDevice } from '../staff/shared-device'
+import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import {
   keepOverride,
   loadHistory,
@@ -81,8 +82,8 @@ async function userNames(
 
 /**
  * The sheet's session, or why there is none: a shared tablet never edits the menu (D122 §7, RR-83),
- * a save needs a role that edits the menu (owners and admins, RR-70; anyone of the organisation
- * reads the sheet), and an item of another venue is not this venue's sheet (RR-72; the tenant's
+ * a save needs a role that edits the menu (owners and admins, RR-70), reading it needs the Studio
+ * (`mayOpenVenueScreen`, D157), and an item of another venue is not this venue's sheet (RR-72; the tenant's
  * rows are all the database hides).
  */
 async function session(
@@ -94,6 +95,10 @@ async function session(
   if (await onSharedDevice({ tenantId: organization.id, sessionId })) return 'not_allowed'
   const ours = await itemsOfVenue(getPool(), organization.id, ids.venueId, [ids.itemId])
   if (!ours.has(ids.itemId)) return 'not_found'
+  // The sheet is the Studio's: whoever the Studio refuses (D157: a staff-only sign-in, anyone
+  // without a role at this venue) reads nothing of it either.
+  const person = venuePersonOf({ organization, user, sessionId })
+  if (!(await mayOpenVenueScreen(person, ids.venueId, 'studio'))) return 'not_allowed'
   return {
     scope: {
       pool: getPool(),

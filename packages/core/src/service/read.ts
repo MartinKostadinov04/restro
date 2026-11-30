@@ -120,11 +120,17 @@ import {
   prepaidNotArrivedAtTables,
   prepaidPartiesAt,
 } from './reservations/prepaid-credit'
+import { advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import {
   type PrepaymentReceiptTodo,
   prepaymentReceiptTodos,
 } from './reservations/prepayment-receipt'
-import { type PrepaymentWarning, readPrepaymentWarnings } from './reservations/prepayment-warnings'
+import {
+  type AlertBooking,
+  type PrepaymentWarning,
+  readAlertBookings,
+  readPrepaymentWarnings,
+} from './reservations/prepayment-warnings'
 import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-parties'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
@@ -300,6 +306,11 @@ export interface TableStateRead {
    * Absent where nobody seated here prepaid.
    */
   readonly prepaidMinor?: number
+  /**
+   * The credit comes off the bill when the picked lines are worth at least it (D181): the venue's
+   * setting, its POS, and the party's one prepayment allow it. Only a flag (rule 3). Absent is not.
+   */
+  readonly prepaidOffBill?: true
   /**
    * *Backend*: every POS reference and POS text of the stored reading, for the forbidden-values
    * walk over what the phone is answered (rule 3). Never sent.
@@ -1067,10 +1078,21 @@ export async function readTableState(
         }
       : { state: 'off' as const, items: new Set<string>() }
     // The party's prepaid credit (D180), as `pay.start` checks it, so the phone's knock matches.
-    const prepaid =
+    const parties =
       sitting === undefined
-        ? 0
-        : (await prepaidPartiesAt(tx, { venueId: table.venueId, tableId: table.id })).creditMinor
+        ? null
+        : await prepaidPartiesAt(tx, { venueId: table.venueId, tableId: table.id })
+    const prepaid = parties?.creditMinor ?? 0
+    // Whether it comes off the bill (D181), as `pay.start` decides it.
+    const offBill =
+      parties !== null &&
+      prepaid > 0 &&
+      (await deductionOn(tx, {
+        venueId: table.venueId,
+        venueSettings: venue?.settings ?? {},
+        capabilities,
+      })) &&
+      (await advanceOf(tx, table.venueId, parties.credits)) !== null
     const offer = await payingOffer(tx, { venueId: table.venueId, paused: active.length > 0 })
     const paying = {
       ...offer,
@@ -1143,6 +1165,7 @@ export async function readTableState(
       bill: own.bill,
       group,
       ...(prepaid > 0 ? { prepaidMinor: prepaid } : {}),
+      ...(offBill ? { prepaidOffBill: true as const } : {}),
       backendValues,
     }
   })
@@ -1241,6 +1264,11 @@ export interface Tonight {
     /** The service day it was raised on: a payment question may outlive its night (#162). */
     readonly serviceDate: string
     readonly details: Record<string, unknown>
+    /**
+     * The booking a prepayment's alert is about (#657), which has no table: its party (for who
+     * works the booking book, else null) and its night. Absent for every other alert.
+     */
+    readonly booking?: AlertBooking
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
@@ -1542,6 +1570,15 @@ export async function readTonight(
 
     // The prepayments' receipts the till owes (#585): raised at capture, any night's.
     const namesParties = held.has('reservations.tonight') || grants.device === true
+    // The bookings the prepayments' alerts are about (#657): they have no table to name.
+    const alertBookings = await readAlertBookings(
+      tx,
+      venue.id,
+      openAlerts.flatMap((alert) =>
+        typeof alert.details.reservationId === 'string' ? [alert.details.reservationId] : [],
+      ),
+      namesParties,
+    )
     const prepaymentReceipts =
       namesParties || held.has('alerts.answer')
         ? (await prepaymentReceiptTodos(tx, venue.id)).map((todo) =>
@@ -1799,7 +1836,14 @@ export async function readTonight(
                 ),
               }
             : alert,
-        ),
+        )
+        .map((alert) => {
+          const booking =
+            typeof alert.details.reservationId === 'string'
+              ? alertBookings.get(alert.details.reservationId)
+              : undefined
+          return booking === undefined ? alert : { ...alert, booking }
+        }),
       landedLate: landed.flatMap((row) =>
         row.sentOrderId === null ? [] : [{ sentOrderId: row.sentOrderId, at: row.at }],
       ),

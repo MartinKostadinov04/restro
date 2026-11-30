@@ -106,6 +106,8 @@ export interface ActionRow {
   readonly dispute?: {
     readonly paymentId: string
     readonly paymentNumber: string
+    /** As `storno.booking`: the party of a booking's prepayment, else null (#656). */
+    readonly booking: string | null
     readonly amountMinor: number | null
     readonly serviceDate: string
     /** The provider's answer-by date, in the venue's zone; null where it gave none. */
@@ -206,6 +208,15 @@ export interface MoneyRow {
   readonly earlier: string | null
   /** A refused release of a card that was charged after all. */
   readonly charged: boolean
+  /**
+   * The booking a prepayment's alert is about (#657): it has no table, so the row names the party
+   * (null where it has no name or the reader may not see it) and opens the booking's night.
+   */
+  readonly booking?: {
+    readonly reservationId: string
+    readonly name: string | null
+    readonly serviceDate: string
+  }
 }
 
 /** The words a table's tile can show, in the order they win (plan §5; `payment` is red, #115). */
@@ -479,6 +490,15 @@ function moneyRowOf(
     holdAt: variant === 'question' && before !== null ? before.getTime() : null,
     earlier: alert.serviceDate === tonight ? null : alert.serviceDate,
     charged: details.code === 'already_captured',
+    ...(alert.booking === undefined
+      ? {}
+      : {
+          booking: {
+            reservationId: alert.booking.reservationId,
+            name: alert.booking.name,
+            serviceDate: alert.booking.serviceDate,
+          },
+        }),
   }
 }
 
@@ -786,13 +806,15 @@ export function buildTonightView(input: {
     rows.push({
       id: `dispute:${dispute.paymentId}`,
       kind: 'dispute',
-      tableId: dispute.tableId,
+      // A booking's prepayment has no table (#656): the row names the booking instead.
+      tableId: dispute.tableId ?? '',
       table: dispute.name ?? dispute.number ?? '',
       numbered: dispute.name === null && dispute.number !== null,
       at: (dispute.openedAt ?? input.now).toISOString(),
       dispute: {
         paymentId: dispute.paymentId,
         paymentNumber: dispute.paymentNumber,
+        booking: dispute.booking?.partyLabel ?? null,
         amountMinor: dispute.amountMinor,
         serviceDate: dispute.serviceDate,
         due: holdOf(dispute.dueAt, timezone),

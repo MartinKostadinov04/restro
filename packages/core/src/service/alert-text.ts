@@ -106,6 +106,9 @@ interface Strings {
   readonly payingPausedBody: (source: string) => string
   readonly payingUnstable: (venue: string) => string
   readonly paymentStuck: (venue: string, table: string) => string
+  readonly prepaymentCaptureFailed: (venue: string) => string
+  readonly prepaymentCaptureFailedBody: string
+  readonly prepaymentStuck: (venue: string) => string
   readonly paymentAccountLost: (venue: string) => string
   readonly paymentAccountLostBody: (reason: 'access_removed' | 'account_restricted') => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
@@ -118,6 +121,18 @@ interface Strings {
    */
   readonly refundRouteOff: (venue: string) => string
   readonly refundRouteOffBody: (provider: string, refund: RefundWords | null) => string
+  /**
+   * A bill closed with a party's prepayment taken off (D181) does not show that discount for
+   * exactly the prepayment: the owners check the receipt. No amount in the text.
+   */
+  readonly deductionUnproven: (venue: string, table: string) => string
+  readonly deductionUnprovenBody: (source: string) => string
+  /** A booking's prepayment refunded in the provider while a card payment takes it off a bill. */
+  readonly refundedWhileDeducted: (venue: string, table: string) => string
+  readonly refundedWhileDeductedBody: (provider: string) => string
+  /** A card dispute on a booking's prepayment while a card payment takes it off a bill (#656). */
+  readonly disputedWhileDeducted: (venue: string, table: string) => string
+  readonly disputedWhileDeductedBody: (provider: string) => string
   /** A refund the provider shows (#222): the group is told, with no amount. */
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
   /** The same about a booking's prepayment (#584), which has no table: no word assumes one. */
@@ -127,6 +142,11 @@ interface Strings {
   readonly refundOutsideBody: (refund: RefundWords) => string
   /** A card dispute (#222): the table and the payment's day, with no amount. */
   readonly paymentDisputed: (table: string, date: string) => string
+  /**
+   * The same about a booking's prepayment (#656), which has no table and no evidence page: the
+   * booking's night, where to answer, and that the booking shows by when.
+   */
+  readonly prepaymentDisputed: (date: string, provider: string) => string
   /** `{provider}` where the provider's name is not known. */
   readonly providerNone: string
   /** A calendar day (`YYYY-MM-DD`) as the language writes it. */
@@ -199,6 +219,9 @@ const EN: Strings = {
     `The payment provider is not answering. Ordering goes on; take payments in ${source}.`,
   payingUnstable: (venue) => `${venue}: card payments in the app are unstable`,
   paymentStuck: (venue, table) => `${venue}: a card payment is not moving on (${table})`,
+  prepaymentCaptureFailed: (venue) => `${venue}: a booking’s prepayment couldn’t be taken`,
+  prepaymentCaptureFailedBody: 'Nothing was charged, and the card hold was released.',
+  prepaymentStuck: (venue) => `${venue}: a booking’s prepayment is not moving on`,
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -209,6 +232,18 @@ const EN: Strings = {
         ? 'A refund carrying Restro’s mark was made that Restro did not send.'
         : `A ${refund.amount} refund carrying Restro’s mark was made${refund.time === null ? '' : ` at ${refund.time}`} that Restro did not send.`
     } Restro’s team switches refunds from Restro back on after checking. Meanwhile, refund in ${provider}’s dashboard.`,
+  deductionUnproven: (venue, table) =>
+    `${venue}: the prepayment taken off the bill does not show on it (${table})`,
+  deductionUnprovenBody: (source) =>
+    `The card was charged the bill less the booking’s prepayment. Check in ${source} that the receipt shows the prepayment taken off once, for its whole amount.`,
+  refundedWhileDeducted: (venue, table) =>
+    `${venue}: a prepayment taken off a bill was refunded (${table})`,
+  refundedWhileDeductedBody: (provider) =>
+    `The booking’s prepayment was refunded in ${provider} while a card payment took it off the table’s bill. The party may get it back twice. Check both.`,
+  disputedWhileDeducted: (venue, table) =>
+    `${venue}: card dispute on a prepayment taken off a bill (${table})`,
+  disputedWhileDeductedBody: (provider) =>
+    `The guest’s bank opened a card dispute on the booking’s prepayment while a card payment took it off the table’s bill. The party may get it back twice. Answer the dispute in ${provider} and check the bill.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -230,6 +265,8 @@ const EN: Strings = {
     }If nobody at the venue made it, tell Restro.`,
   paymentDisputed: (table, date) =>
     `${table}: card dispute on a payment of ${date}. A manager sees the evidence in Restro.`,
+  prepaymentDisputed: (date, provider) =>
+    `Card dispute on a booking’s prepayment for ${date}. Answer it in ${provider}; the booking in Restro shows by when.`,
   providerNone: 'the payment provider',
   day: (date) => dayWords(date, 'en-GB'),
   reminder: (title) => `Reminder: ${title}`,
@@ -298,16 +335,31 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
-  refundAlarm: (venue) => `${venue}: много възстановявания тази вечер`,
+  prepaymentCaptureFailed: (venue) => `${venue}: предплащане по резервация не можа да бъде взето`,
+  prepaymentCaptureFailedBody: 'Нищо не е таксувано, а задържането по картата е освободено.',
+  prepaymentStuck: (venue) => `${venue}: предплащане по резервация не продължава`,
+  refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
-    'Възстановяванията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
-  refundRouteOff: (venue) => `${venue}: възстановяванията от Restro са спрени`,
+    'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
+  refundRouteOff: (venue) => `${venue}: връщанията от Restro са спрени`,
   refundRouteOffBody: (provider, refund) =>
     `${
       refund === null
         ? 'Направено е връщане с отметката на Restro, което Restro не е изпратил.'
         : `Направено е връщане на ${refund.amount} с отметката на Restro${refund.time === null ? '' : ` в ${refund.time}`}, което Restro не е изпратил.`
     } Екипът на Restro включва отново връщанията от Restro след проверка. Дотогава връщайте през таблото на ${provider}.`,
+  deductionUnproven: (venue, table) =>
+    `${venue}: предплащането, приспаднато от сметката, не се вижда в нея (${table})`,
+  deductionUnprovenBody: (source) =>
+    `От картата е взета сметката без предплащането по резервацията. Проверете в ${source}, че бележката показва предплащането приспаднато веднъж, в пълния му размер.`,
+  refundedWhileDeducted: (venue, table) =>
+    `${venue}: върнато е предплащане, приспаднато от сметка (${table})`,
+  refundedWhileDeductedBody: (provider) =>
+    `Предплащането по резервацията е върнато в ${provider}, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Проверете и двете.`,
+  disputedWhileDeducted: (venue, table) =>
+    `${venue}: спор по картово плащане на предплащане, приспаднато от сметка (${table})`,
+  disputedWhileDeductedBody: (provider) =>
+    `Банката на госта откри спор по картово плащане на предплащането по резервацията, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Отговорете на спора в ${provider} и проверете сметката.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -329,6 +381,8 @@ const BG: Strings = {
     }Ако никой в обекта не го е направил, кажете на Restro.`,
   paymentDisputed: (table, date) =>
     `${table}: спор по картово плащане от ${date}. Мениджър вижда доказателствата в Restro.`,
+  prepaymentDisputed: (date, provider) =>
+    `Спор по картово плащане на предплащане по резервация за ${date}. Отговорете в ${provider}; резервацията в Restro показва до кога.`,
   providerNone: 'доставчика на плащания',
   day: (date) => dayWords(date, 'bg-BG'),
   reminder: (title) => `Напомняне: ${title}`,
@@ -431,6 +485,15 @@ function refundWordsOf(
 }
 
 /**
+ * True where the alert is about a booking's prepayment, which has no table (#584, #657): its
+ * details name the reservation, or the Log, which keeps no details, says so (`booking`).
+ */
+function aboutBooking(alert: AlertWords, context: MessageContext): boolean {
+  if (context.tableLabel !== null) return false
+  return typeof alert.details.reservationId === 'string' || alert.details.booking === true
+}
+
+/**
  * The words of one alert at one step of its delivery, for one receiver. Left out, the receiver is
  * anyone but an owner's push: the words with no amount (Tonight's Log reads them so).
  */
@@ -493,6 +556,13 @@ export function alertMessage(
     case 'payment_stranded':
       return { title: words.paymentStranded(table), body: words.paymentStrandedBody(source) }
     case 'payment_capture_failed':
+      // A booking's prepayment has no table and no bill (#657): its words name the booking.
+      if (aboutBooking(alert, context)) {
+        return {
+          title: words.prepaymentCaptureFailed(venueName),
+          body: words.prepaymentCaptureFailedBody,
+        }
+      }
       return {
         title: words.paymentCaptureFailed(venueName, table),
         body: words.paymentCaptureFailedBody(source),
@@ -520,6 +590,7 @@ export function alertMessage(
       }
     }
     case 'payment_stuck':
+      if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
     case 'paying_unstable':
       return { title: words.payingUnstable(venueName), body: '' }
@@ -533,22 +604,40 @@ export function alertMessage(
         }
       }
       // A booking's prepayment has no table (#584): its words name the booking, never a table.
-      if (typeof alert.details.reservationId === 'string' && context.tableLabel === null) {
+      if (aboutBooking(alert, context)) {
         return { title: words.prepaymentRefunded(provider, source), body: '' }
       }
       return { title: words.paymentRefunded(table, provider, source), body: '' }
     }
-    case 'payment_disputed':
-      return {
-        title: words.paymentDisputed(table, words.day(asText(alert.details.paymentDate) ?? '')),
-        body: '',
+    case 'payment_disputed': {
+      const day = words.day(asText(alert.details.paymentDate) ?? '')
+      // A booking's prepayment has no table (#656): its words name the booking, never a table.
+      if (typeof alert.details.reservationId === 'string' && context.tableLabel === null) {
+        return { title: words.prepaymentDisputed(day, provider), body: '' }
       }
+      return { title: words.paymentDisputed(table, day), body: '' }
+    }
     case 'payment_account_lost':
       return {
         title: words.paymentAccountLost(venueName),
         body: words.paymentAccountLostBody(
           alert.details.reason === 'account_restricted' ? 'account_restricted' : 'access_removed',
         ),
+      }
+    case 'prepayment_deduction_unproven':
+      return {
+        title: words.deductionUnproven(venueName, table),
+        body: words.deductionUnprovenBody(source),
+      }
+    case 'prepayment_refunded_while_deducted':
+      return {
+        title: words.refundedWhileDeducted(venueName, table),
+        body: words.refundedWhileDeductedBody(provider),
+      }
+    case 'prepayment_disputed_while_deducted':
+      return {
+        title: words.disputedWhileDeducted(venueName, table),
+        body: words.disputedWhileDeductedBody(provider),
       }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }

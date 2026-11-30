@@ -18,6 +18,7 @@ import {
   type LocalizedText,
   localeToBcp47,
   percentOfMinor,
+  subtractMinor,
   sumSignedMinor,
 } from '@restro/core'
 
@@ -188,6 +189,11 @@ export function reconcilePicks(picks: Picks, bill: TableBillView): Picks {
 export interface PayTotals {
   /** The ticked lines' amounts. */
   readonly itemsMinor: number
+  /**
+   * "Prepaid at booking": the party's prepayment taken off these lines (D181), 0 for none. The tip
+   * is still of the lines; the total is the lines less it, plus the tip.
+   */
+  readonly prepaidMinor: number
   /** The tip, 0 for none. */
   readonly tipMinor: number
   readonly totalMinor: number
@@ -197,14 +203,33 @@ export interface PayTotals {
   readonly tipValid: boolean
 }
 
+/** What of the bill says whether the party's prepayment comes off (D181): the host's flag. */
+export type PrepaidOnBill = Pick<TableBillView, 'prepaidMinor' | 'prepaidOffBill'>
+
+/**
+ * The party's prepayment taken off lines worth `itemsMinor` (D181), minor units: all of it where
+ * the host says it comes off this bill and the lines are worth at least it, else 0 (the server
+ * decides the same way at `pay.start`, and refuses `bill_changed` where the phone showed otherwise).
+ */
+export function prepaidOffOf(bill: PrepaidOnBill | null | undefined, itemsMinor: number): number {
+  const prepaid = bill?.prepaidMinor ?? 0
+  return bill?.prepaidOffBill === true && prepaid > 0 && itemsMinor >= prepaid ? prepaid : 0
+}
+
 /**
  * Adds up the ticked lines and the tip. The tip is of the ticked lines only (D127). Where no tip is
  * offered (`tipsOffered` false: the POS cannot record one), the tip is none, whatever was chosen
- * before the flag changed.
+ * before the flag changed. Where the party's prepayment comes off the bill (`bill`, D181), it is
+ * taken off the lines before the tip is added.
  */
-export function choosePay(picks: Picks, chosen: TipChoice, tipsOffered: boolean): PayTotals {
+export function choosePay(
+  picks: Picks,
+  chosen: TipChoice,
+  tipsOffered: boolean,
+  bill?: PrepaidOnBill | null,
+): PayTotals {
   const itemsMinor = sumSignedMinor([...picks.values()].map((line) => line.amountMinor))
-  return payTotalsOf(itemsMinor, chosen, tipsOffered)
+  return payTotalsOf(itemsMinor, chosen, tipsOffered, prepaidOffOf(bill, itemsMinor))
 }
 
 /**
@@ -215,6 +240,8 @@ export function payTotalsOf(
   itemsMinor: number,
   chosen: TipChoice,
   tipsOffered: boolean,
+  /** The prepayment taken off the lines (`prepaidOffOf`), 0 for none; never above them. */
+  prepaidMinor = 0,
 ): PayTotals {
   const tip = tipsOffered ? chosen : NO_TIP
   const base = Math.max(itemsMinor, 0)
@@ -230,8 +257,9 @@ export function payTotalsOf(
         : (presets.find((preset) => preset.percent === tip.percent)?.tipMinor ?? 0)
   return {
     itemsMinor,
+    prepaidMinor,
     tipMinor,
-    totalMinor: addMinor(base, tipMinor),
+    totalMinor: addMinor(subtractMinor(base, Math.min(prepaidMinor, base)), tipMinor),
     presets,
     tipValid: tipMinor <= base,
   }
@@ -307,12 +335,14 @@ export function payBlock(
   if (paying.state === 'paused') return 'cards_paused'
   if (!bill.complete) return 'not_up_to_date'
   if (picks.size === 0) return onlyBeingPaid(bill) ? 'being_paid' : 'nothing_picked'
-  const totals = choosePay(picks, tip, tipsOffered)
+  const totals = choosePay(picks, tip, tipsOffered, bill)
   // A ticked set the POS's own discount brings to zero or below: there is nothing to charge a card.
   if (totals.itemsMinor <= 0) return 'nothing_owed'
   if (!totals.tipValid) return 'tip_too_big'
-  // The smallest card payment is measured on what is held: the lines plus the tip (D127).
+  // The smallest card payment is measured on what is held: the lines less the prepayment taken off
+  // (D181), plus the tip (D127). Lines the prepayment covers whole leave nothing for a card.
   if (totals.totalMinor < paying.minCardMinor) return 'below_minimum'
+  if (totals.prepaidMinor > 0 && totals.prepaidMinor >= totals.itemsMinor) return 'below_minimum'
   if (receiptEmailOf(receiptEmail, offersReceiptEmail(paying)).kind === 'invalid') {
     return 'bad_email'
   }

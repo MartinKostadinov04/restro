@@ -147,3 +147,47 @@ describe('one pass of the payment recovery', () => {
     }
   })
 })
+
+describe("one pass over a booking's prepayment (#582, #661)", () => {
+  const prepayment = (partial: Partial<RecoveryRow>) => row({ kind: 'prepayment', ...partial })
+
+  it("tells Restro's team about one still cancelling 10 minutes after its last change", () => {
+    const cancelling = { state: 'cancelling', idleMs: PAYMENT_STALE_MS }
+    expect(recoveryActions(prepayment({ ...cancelling, changedMs: PAYMENT_STUCK_MS - 1 }))).toEqual(
+      ['prepare'],
+    )
+    expect(recoveryActions(prepayment({ ...cancelling, changedMs: PAYMENT_STUCK_MS }))).toEqual([
+      'prepare',
+      'stuck',
+    ])
+    // A refused release is read back later, and the team told past the same bound.
+    const refused = { state: 'cancelling', releaseRefused: true }
+    expect(recoveryActions(prepayment({ ...refused, changedMs: PAYMENT_STUCK_MS - 1 }))).toEqual([
+      'read_back_later',
+    ])
+    expect(recoveryActions(prepayment({ ...refused, changedMs: PAYMENT_STUCK_MS }))).toEqual([
+      'read_back_later',
+      'stuck',
+    ])
+  })
+
+  it("tells Restro's team about a held one whose capture is overdue past the bound", () => {
+    const held = { state: 'held', prepaymentAnswered: true, idleMs: PAYMENT_STALE_MS }
+    expect(recoveryActions(prepayment({ ...held, overdueMs: null }))).toEqual(['prepare'])
+    expect(recoveryActions(prepayment({ ...held, overdueMs: PAYMENT_STUCK_MS - 1 }))).toEqual([
+      'prepare',
+    ])
+    expect(recoveryActions(prepayment({ ...held, overdueMs: PAYMENT_STUCK_MS }))).toEqual([
+      'prepare',
+      'stuck',
+    ])
+    // Past its hold's deadline it is read back, and the team told past the bound.
+    expect(
+      recoveryActions(prepayment({ ...held, captureDue: true, overdueMs: PAYMENT_STUCK_MS })),
+    ).toEqual(['check', 'stuck'])
+    // A request nobody answered yet, its deadline still ahead: nothing to do and nothing stuck.
+    expect(
+      recoveryActions(prepayment({ state: 'held', idleMs: 86_400_000, overdueMs: null })),
+    ).toEqual([])
+  })
+})

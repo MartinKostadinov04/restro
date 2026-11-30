@@ -61,6 +61,11 @@ export interface RecordedServiceCapabilities {
    * #585): else the till to-do is the only path, and the booking page offers no emailed receipt.
    */
   readonly prepaymentReceipt: boolean
+  /**
+   * The close takes a booking's prepayment off the bill as a discount line (D181, #682): else the
+   * venue cannot turn the deduction on, and a prepaid party's credit stays reserved (D180).
+   */
+  readonly advanceDiscountOnClose: boolean
 }
 
 /** Nothing declared: the cautious answer. */
@@ -75,6 +80,7 @@ export const NO_RECORDED_SERVICE_CAPABILITIES: RecordedServiceCapabilities = Obj
   electronicReceiptFile: false,
   closeWithSeveralPayments: false,
   prepaymentReceipt: false,
+  advanceDiscountOnClose: false,
 })
 
 function snakeCase(name: string): string {
@@ -106,5 +112,6 @@ export function readServiceCapabilities(config: unknown): RecordedServiceCapabil
     electronicReceiptFile: stored.electronic_receipt_file === true,
     closeWithSeveralPayments: stored.close_with_several_payments === true,
     prepaymentReceipt: stored.prepayment_receipt === true,
+    advanceDiscountOnClose: stored.advance_discount_on_close === true,
   }
 }

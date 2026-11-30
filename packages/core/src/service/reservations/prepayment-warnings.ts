@@ -4,7 +4,54 @@
 // never writes: the row goes away by itself once somebody answers, the card is let go, or the hold
 // runs out (the list then reads "No longer paid" instead).
 import { guests, logEntries, payments, type ReadTx, reservations } from '@restro/db'
-import { and, asc, eq, exists, gt, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, gt, inArray, isNull, sql } from 'drizzle-orm'
+
+/** The booking a prepayment's alert is about (#657), as Tonight's row names it. */
+export interface AlertBooking {
+  readonly reservationId: string
+  /** The party's name; null where it has none, or the reader may not see names. */
+  readonly name: string | null
+  /** The night the booking is for (`YYYY-MM-DD`): the row opens that night's reservations. */
+  readonly serviceDate: string
+}
+
+/**
+ * The bookings of these reservation ids at the venue, by id: what a prepayment's alert names on
+ * Tonight (#657), its party and night. `names` false leaves the name out (a role that does not work
+ * the booking book sees the money, never who).
+ */
+export async function readAlertBookings(
+  tx: ReadTx,
+  venueId: string,
+  reservationIds: readonly string[],
+  names: boolean,
+): Promise<ReadonlyMap<string, AlertBooking>> {
+  const found = new Map<string, AlertBooking>()
+  if (reservationIds.length === 0) return found
+  const rows = await tx
+    .select({
+      reservationId: reservations.id,
+      partyLabel: reservations.partyLabel,
+      guestName: guests.name,
+      serviceDate: reservations.serviceDate,
+    })
+    .from(reservations)
+    .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .where(
+      and(
+        eq(reservations.venueId, venueId),
+        inArray(reservations.id, [...new Set(reservationIds)]),
+      ),
+    )
+  for (const row of rows) {
+    found.set(row.reservationId, {
+      reservationId: row.reservationId,
+      name: names ? (row.partyLabel ?? row.guestName) : null,
+      serviceDate: row.serviceDate,
+    })
+  }
+  return found
+}
 
 /** One warning: whose hold ends, and when. Every night ahead, not tonight's only. */
 export interface PrepaymentWarning {

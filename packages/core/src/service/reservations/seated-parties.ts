@@ -91,7 +91,7 @@ export async function seatedPartiesAtTables(
     const list = byTable.get(row.tableId) ?? []
     if (list.some((party) => party.reservationId === row.reservationId)) continue
     const money = await readMoney(tx, { id: row.reservationId, ...row })
-    const credit = prepaidCreditMinor(money, deductedMinorOf(row.reservationId))
+    const credit = prepaidCreditMinor(money, await deductedMinorOf(tx, row.reservationId))
     list.push({
       reservationId: row.reservationId,
       name: row.partyLabel ?? row.guestName,

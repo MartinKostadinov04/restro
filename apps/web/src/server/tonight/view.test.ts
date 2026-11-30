@@ -329,6 +329,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             tableId: 'tb_000000000000000000003',
             name: null,
             number: '3',
+            booking: null,
             amountMinor: 4600,
             tipMinor: 0,
             currency: 'EUR',
@@ -361,6 +362,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
     expect(rows[1]?.dispute).toEqual({
       paymentId: 'py_9',
       paymentNumber: 'KQ7MD',
+      booking: null,
       amountMinor: 4600,
       serviceDate: '2026-10-25',
       due: { date: '2026-11-04', time: '11:00' },
@@ -1013,6 +1015,28 @@ describe('the money rows of "Needs you" (#115)', () => {
       }),
     )
     expect(older.rows[0]?.money?.earlier).toBe('2026-10-25')
+  })
+
+  it("names a booking's prepayment not taken by its party and night, never a table (#657)", () => {
+    const booking = { reservationId: 'rv_1', name: 'Maria', serviceDate: '2026-11-07' }
+    const v = view(
+      tonight({
+        alerts: [
+          {
+            ...payAlert('al_pp', 'payment_capture_failed', {
+              tableId: null,
+              reservationId: 'rv_1',
+              amountMinor: 2000,
+            }),
+            booking,
+          },
+        ],
+      }),
+    )
+    expect(v.rows[0]?.money?.booking).toEqual(booking)
+    // A table's own failed capture carries no booking.
+    const table = view(tonight({ alerts: [payAlert('al_f', 'payment_capture_failed')] }))
+    expect(table.rows[0]?.money?.booking).toBeUndefined()
   })
 
   it("turns a table's tile red while a question waits, and only then", () => {

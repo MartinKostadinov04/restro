@@ -12,7 +12,12 @@
 // capture lands ("being taken"), and a part refund shows on the line. A role without
 // `reservations.pay_rule` reads the line and one line saying who may; on a shared device the button
 // is there and the PIN sheet names the person (D141). Tonight's "Needs you" opens the same dialog,
-// answer only, for a cancelled or deleted booking whose money nobody answered for.
+// answer only, for a cancelled or deleted booking whose money nobody answered for. On a closed
+// booking whose prepayment is still pending, "Record money…" is offered and ends it (#669).
+//
+// A card dispute on money taken online (#656) shows under the line: while open, where and by when
+// the venue answers it (Restro doesn't answer disputes); then won or lost. It changes nothing of the
+// record: what became of the money stays the person's to say.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useState } from 'react'
@@ -31,6 +36,7 @@ import { Input } from '@/components/ui/input'
 import { WRAPS } from '@/lib/wrapping'
 import { recordReservationMoneyAction } from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
+import { useDateText } from '@/tonight/day-picker'
 import { useMoney } from '@/tonight/money'
 
 import type { MoneyAnswer, PartyName } from './booking-actions'
@@ -151,7 +157,31 @@ function MoneyLine({ money }: { money: MoneyRead }) {
           {t('mn_to_give_back')}
         </p>
       ) : null}
+      {money.dispute === null ? null : <DisputeLine dispute={money.dispute} />}
     </>
+  )
+}
+
+/** A card dispute on the money (#656): where and by when to answer it, then won or lost. */
+function DisputeLine({ dispute }: { dispute: NonNullable<MoneyRead['dispute']> }) {
+  const t = useTranslations('reservations')
+  const dateText = useDateText()
+  const provider = dispute.provider ?? t('mn_provider_none')
+  const text =
+    dispute.state === 'won'
+      ? t('mn_dispute_won')
+      : dispute.state === 'lost'
+        ? t('mn_dispute_lost')
+        : dispute.due === null
+          ? t('mn_dispute_open_no_date', { provider })
+          : t('mn_dispute_open', { provider, date: dateText(dispute.due.date) })
+  return (
+    <p
+      className={`[overflow-wrap:anywhere] ${dispute.state === 'open' ? 'font-medium' : 'text-muted-foreground'}`}
+      data-testid="rv-money-dispute"
+    >
+      {text}
+    </p>
   )
 }
 
@@ -444,8 +474,10 @@ export function MoneySection({
   const money = detail.money
   // On a shared device the button is drawn and the PIN sheet names the person (D141).
   const may = (frame.can.payRule || frame.device) && onRecord !== undefined
-  // An online prepayment still asked or held is the provider's to settle: its amount is not known.
-  const settling = detail.prepayment?.state === 'asked' || detail.prepayment?.state === 'held'
+  // A card still holding the money is the provider's to settle, and money still wanted is recorded
+  // through "Paid in cash" while the party is to come; once the booking is closed it is recorded
+  // here, which ends the pending prepayment (#669). The booking's read decides (`record`).
+  const settling = !detail.prepaymentOffers.record
   // A role that may not, on a booking with no money, has nothing to read here.
   if (money === null && !may) return null
   if (money === null && settling) return null
