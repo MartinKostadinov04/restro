@@ -550,8 +550,9 @@ export async function readFloorPlan(
       { day, from: night.from, to: night.to, passed, turnMinutes: settings?.turnMinutes ?? null },
     )
 
-    // Which of the spots' tables are open for phones: said on the spot's sheet (ticket #329), and
-    // never part of what the spot reads as (walk P21, #419).
+    // Which of the spots' tables are open for phones, said on the spot's sheet (ticket #329), and
+    // which have an order on them: only that makes a spot nothing holds read Busy (#446); merely
+    // open never does (walk P21, #419).
     const tableFacts = passed
       ? new Map<string, { readonly open: boolean; readonly hasOrder: boolean }>()
       : await openTables(

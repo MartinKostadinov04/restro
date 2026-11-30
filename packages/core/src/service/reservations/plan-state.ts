@@ -11,13 +11,13 @@
 // them. A spot never reads free because a bill went away, and a spot never reads taken because one
 // is open.
 //
-// **Open for phones is not occupied** (walk P21, #419), with one exception (#446). Tonight's "Open all" opens every table in
+// **Open for phones is not occupied** (walk P21, #419). Tonight's "Open all" opens every table in
 // the house, so a state drawn from it called the whole room busy and sent staff to a plan in which
-// nothing meant anything. A spot reads busy only because a party is sitting at it, which is a
-// reservation row — a booking marked present, or a walk-in sat down — and nothing else. A table
-// opened for guests who walked up with no one put on the book reads Free here; the hostess sees
-// those guests on Tonight, and seating onto them is the door's same-company question (D122).
-// The exception: a spot nothing holds reads Busy when its table's open sitting has something on
+// nothing meant anything. A spot reads Sitting only because a party is at it, which is a
+// reservation row — a booking marked present, or a walk-in sat down. A table merely opened for
+// guests who walked up with no one put on the book reads Free here; the hostess sees those guests
+// on Tonight, and seating onto them is the door's same-company question (D122).
+// The one exception (#446, Martin's choice B): a spot nothing holds reads Busy when its table's open sitting has something on
 // it, a sent order or lines in the bag — the very fact the door's same-company question asks. P21
 // was about a table merely open; a table with an order on it is in use whatever the book says, and
 // a hostess who read Free there would seat a party onto it. A hold always wins over it, a night
