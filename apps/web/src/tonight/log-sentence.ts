@@ -168,7 +168,7 @@ export const MONEY_SENTENCES: Readonly<Record<string, string>> = {
   refunded_all: 'lg_rv_money_refunded_all',
   refund_undone: 'lg_rv_money_refund_undone',
   none: 'lg_rv_money_none',
-  deducted_at_till: 'lg_rv_money_deducted_at_till',
+  deducted_at_pos: 'lg_rv_money_deducted_at_pos',
 }
 
 /** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
@@ -349,9 +349,9 @@ export const SENTENCES = {
       { who: c.who(l.by), source: c.source },
     ),
   // The money on a reservation (#584): recorded by hand, kept, to be given back or given back.
-  // "Deducted at the till" (D180) names who said it.
+  // "Deducted in the POS" (D180) names who said it.
   'reservation.money': (l, c) =>
-    l.reservationStatus === 'deducted_at_till'
+    l.reservationStatus === 'deducted_at_pos'
       ? c.say('lg_rv_money_deducted_by', { who: c.who(l.by), source: c.source })
       : c.say(
           (l.reservationStatus === null ? undefined : MONEY_SENTENCES[l.reservationStatus]) ??

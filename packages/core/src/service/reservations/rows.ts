@@ -169,7 +169,7 @@ export const RESERVATION_REFUSALS = [
    */
   'money_refunded',
   /**
-   * "Deducted at the till" (D180) is for a party seated tonight: this one is not (any more), so
+   * "Deducted in the POS" (D180) is for a party seated tonight: this one is not (any more), so
    * there is no bill to deduct its prepayment on.
    */
   'party_not_seated',

@@ -926,18 +926,18 @@ export async function recordReservationMoneyAction(input: unknown): Promise<RvWr
 }
 
 /**
- * "Deducted at the till" on Tonight's table sheet (D180): the waiter says the seated party's
- * prepayment came off its bill at the till. Only a Log entry naming who said it; the app's reserve
+ * "Deducted in the POS" on Tonight's table sheet (D180): the waiter says the seated party's
+ * prepayment came off its bill in the POS. Only a Log entry naming who said it; the app's reserve
  * on the party's bill stays until the bill is gone or the sitting ends. `reservations.tonight`, and
  * four digits on a shared device.
  */
-export async function deductedAtTillAction(input: unknown): Promise<RvWriteResult> {
+export async function deductedAtPosAction(input: unknown): Promise<RvWriteResult> {
   const parsed = Booked.safeParse(input)
   if (!parsed.success) return invalidWrite()
   const { venueId: id, reservationId, pin: typed } = parsed.data
   return performReservationWrite(
     { venueId: id, ...withPin(typed) },
-    { type: 'reservation.deducted_at_till', reservationId },
+    { type: 'reservation.deducted_at_pos', reservationId },
   )
 }
 

@@ -2,7 +2,7 @@
 // party prepaid 200.00 and sits on two linked tables: no payment from a phone may leave the party's
 // open lines, on both tables, worth less than the credit, one line at a time included; the phone
 // sees the credit's amount and nothing that names the party; a credit that changed since the phone
-// looked is `bill_changed`; Tonight's "Deducted at the till" writes the Log with who said it and
+// looked is `bill_changed`; Tonight's "Deducted in the POS" writes the Log with who said it and
 // leaves the reserve standing; another venue can neither log a deduction on this party nor lend
 // this table its credit; and a prepaid booking whose table is open without Arrived is flagged.
 // Skipped without a database.
@@ -121,7 +121,7 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
               lines: amounts.map((amountMinor, index) => ({
                 pos: `${pos}-${index + 1}`,
                 itemPos: null,
-                posName: `till name ${name} ${index + 1}`,
+                posName: `POS name ${name} ${index + 1}`,
                 quantity: '1',
                 amountMinor,
                 enteredBy: 'staff',
@@ -349,17 +349,18 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
     expect(await pay([30_000], 20_000)).toMatchObject({ status: 'accepted' })
   })
 
-  it('logs "Deducted at the till" with who said it, and the reserve stays', async () => {
+  it('logs "Deducted in the POS" with who said it, and the reserve stays', async () => {
     const party = await seated(['C1', 'C2'], 20_000)
     await record('C1', [30_000, 20_000])
     await record('C2', [4_000])
     await codeOn('C1')
 
-    expect(await run({ type: 'reservation.deducted_at_till', reservationId: party })).toMatchObject(
-      { status: 'accepted', details: { amountMinor: 20_000, currency: 'EUR' } },
-    )
+    expect(await run({ type: 'reservation.deducted_at_pos', reservationId: party })).toMatchObject({
+      status: 'accepted',
+      details: { amountMinor: 20_000, currency: 'EUR' },
+    })
     expect((await moneyLog(party)).at(-1)).toMatchObject({
-      to_state: 'deducted_at_till',
+      to_state: 'deducted_at_pos',
       actor: `user:${ownerId}`,
       details: { amountMinor: 20_000 },
     })
@@ -370,12 +371,12 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
   it('refuses a deduction for a party not seated or with no money', async () => {
     const waiting = await booked(['C3'], 20_000)
     expect(
-      await run({ type: 'reservation.deducted_at_till', reservationId: waiting }),
+      await run({ type: 'reservation.deducted_at_pos', reservationId: waiting }),
     ).toMatchObject({ status: 'refused', code: 'party_not_seated' })
     const unpaid = await seated(['C1'], null)
-    expect(
-      await run({ type: 'reservation.deducted_at_till', reservationId: unpaid }),
-    ).toMatchObject({ status: 'refused', code: 'money_missing' })
+    expect(await run({ type: 'reservation.deducted_at_pos', reservationId: unpaid })).toMatchObject(
+      { status: 'refused', code: 'money_missing' },
+    )
     expect(await moneyLog(unpaid)).toEqual([])
   })
 
@@ -391,7 +392,7 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
 
     expect(
       await run(
-        { type: 'reservation.deducted_at_till', reservationId: party } as ServiceCommand,
+        { type: 'reservation.deducted_at_pos', reservationId: party } as ServiceCommand,
         staff(other.id),
       ),
     ).toMatchObject({ status: 'refused', code: 'reservation_missing' })

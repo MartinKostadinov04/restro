@@ -29,7 +29,7 @@ export interface SeatedParty {
   readonly partySize: number | null
   /**
    * The party's prepaid credit (D180, #585): money taken online or recorded by hand that the club
-   * still holds, for the waiter to deduct at the till on the table's final receipt; null where
+   * still holds, for the waiter to deduct in the POS on the table's final receipt; null where
    * there is none (no money, or it was given back).
    */
   readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null

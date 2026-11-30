@@ -495,7 +495,7 @@ describe('the sold-out lines', () => {
 
 describe("a prepaid party's deduction in the POS (D180)", () => {
   it('names who said the prepayment came off the bill, and the POS, in both languages', () => {
-    const deducted = line('reservation.money', { reservationStatus: 'deducted_at_till' })
+    const deducted = line('reservation.money', { reservationStatus: 'deducted_at_pos' })
     const en = context('en', new Set())
     expect(logSentence(deducted, en)).toBe(`Maria deducted the prepayment in ${en.source}`)
     const bg = context('bg', new Set())

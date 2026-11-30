@@ -263,7 +263,7 @@ export interface TableTile {
     readonly size: number | null
     /**
      * The party's prepaid credit (D180, #585): money taken online or recorded by hand that the club
-     * still holds; the till deducts it from the bill. Null for none.
+     * still holds; the waiter deducts it in the POS. Null for none.
      */
     readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
   }[]

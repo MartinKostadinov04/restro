@@ -2689,7 +2689,7 @@
     "lg_rv_money_refunded_all": "Пари: доставчикът на плащания ги е върнал изцяло",
     "lg_rv_money_refund_undone": "Пари: едно връщане не е минало",
     "lg_rv_money_none": "Пари: отговорът е отменен",
-    "lg_rv_money_deducted_at_till": "Предплащането е приспаднато в POS системата",
+    "lg_rv_money_deducted_at_pos": "Предплащането е приспаднато в POS системата",
     "lg_rv_money_deducted_by": "{who} приспадна предплащането в {source}",
     "lg_rv_money_other": "Парите са променени",
     "lg_rv_prepay_link_sent": "Връзката за плащане е изпратена на госта",

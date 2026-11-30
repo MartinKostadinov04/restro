@@ -2689,7 +2689,7 @@
     "lg_rv_money_refunded_all": "Money: the payment provider gave it all back",
     "lg_rv_money_refund_undone": "Money: a refund didn’t go through",
     "lg_rv_money_none": "Money: the answer was taken back",
-    "lg_rv_money_deducted_at_till": "Prepayment deducted in the POS",
+    "lg_rv_money_deducted_at_pos": "Prepayment deducted in the POS",
     "lg_rv_money_deducted_by": "{who} deducted the prepayment in {source}",
     "lg_rv_money_other": "Money changed",
     "lg_rv_prepay_link_sent": "Payment link sent to the guest",

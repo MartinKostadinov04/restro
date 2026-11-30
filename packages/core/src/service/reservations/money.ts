@@ -72,12 +72,12 @@ export const RecordMoneySchema = z
   )
 export type RecordMoneyCommand = z.output<typeof RecordMoneySchema>
 
-/** `reservation.deducted_at_till`'s input: the seated party whose prepayment the waiter deducted. */
-export const DeductedAtTillSchema = z.strictObject({
-  type: z.literal('reservation.deducted_at_till'),
+/** `reservation.deducted_at_pos`'s input: the seated party whose prepayment the waiter deducted. */
+export const DeductedAtPosSchema = z.strictObject({
+  type: z.literal('reservation.deducted_at_pos'),
   reservationId: idSchema('rv'),
 })
-export type DeductedAtTillCommand = z.output<typeof DeductedAtTillSchema>
+export type DeductedAtPosCommand = z.output<typeof DeductedAtPosSchema>
 
 /** The record's fields as a reservation row holds them. */
 type MoneyFields = Pick<
@@ -170,8 +170,8 @@ export function moneyHeldMinor(
 export const NOTHING_DEDUCTED_MINOR = 0
 
 /**
- * What was deducted of a party's prepayment at the till, minor units. D181's seam: until the
- * automatic deduction is built nothing is deducted by us. "Deducted at the till" on Tonight only
+ * What was deducted of a party's prepayment in the POS, minor units. D181's seam: until the
+ * automatic deduction is built nothing is deducted by us. "Deducted in the POS" on Tonight only
  * writes the Log (D180) and lifts nothing, so it is not read here.
  */
 export function deductedMinorOf(_reservationId: string): number {
@@ -387,17 +387,17 @@ export async function recordMoney(
 }
 
 /**
- * "Deducted at the till" on Tonight (`reservation.deducted_at_till`, D180): the waiter says the
- * party's prepayment was taken off its bill at the till. It only writes a `reservation.money` Log
- * entry (`deducted_at_till`), naming the staff member through the command's actor, with the credit
+ * "Deducted in the POS" on Tonight (`reservation.deducted_at_pos`, D180): the waiter says the
+ * party's prepayment was taken off its bill in the POS. It only writes a `reservation.money` Log
+ * entry (`deducted_at_pos`), naming the staff member through the command's actor, with the credit
  * it was said of. It lifts nothing: the reserve that keeps the credit covered ends only when the
  * party's bill is gone or its sitting ends, and what was deducted is D181's to store. Refused
  * `reservation_missing` for a line not in this venue's book, `kind_not_allowed` on a block,
  * `party_not_seated` where the party is not seated, and `money_missing` where it holds no credit.
  */
-export async function deductedAtTill(
+export async function deductedAtPos(
   stx: ServiceTx,
-  command: DeductedAtTillCommand,
+  command: DeductedAtPosCommand,
 ): Promise<ServiceResult> {
   const reservation = await lockReservation(stx, command.reservationId)
   if (reservation === null || reservation.deletedAt !== null) return refuse('reservation_missing')
@@ -406,7 +406,7 @@ export async function deductedAtTill(
   const money = await readMoney(stx.tx, reservation)
   const creditMinor = prepaidCreditMinor(money, deductedMinorOf(reservation.id))
   if (money === null || creditMinor === 0) return refuse('money_missing')
-  await logMoney(stx, reservation, 'deducted_at_till', {
+  await logMoney(stx, reservation, 'deducted_at_pos', {
     amountMinor: creditMinor,
     currency: money.currency,
     method: money.method,

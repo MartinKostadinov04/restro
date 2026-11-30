@@ -47,7 +47,7 @@ import {
 } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { WRAPS } from '@/lib/wrapping'
-import { deductedAtTillAction } from '@/server/reservations/actions'
+import { deductedAtPosAction } from '@/server/reservations/actions'
 import {
   cancelShareAction,
   closeTableAction,
@@ -146,7 +146,7 @@ export function TableSheet({
           <dt className="[overflow-wrap:anywhere]" data-testid="sh-party">
             {partyLine(party)}
           </dt>
-          {/* What the party prepaid (#585, D180): the till deducts it; Restro never changes the bill. */}
+          {/* What the party prepaid (#585, D180): the waiter deducts it in the POS; Restro never changes the bill. */}
           {party.prepaid == null ? null : (
             <dd className="text-muted-foreground [overflow-wrap:anywhere]" data-testid="sh-prepaid">
               {t('sh_prepaid', {
@@ -155,7 +155,7 @@ export function TableSheet({
               })}
             </dd>
           )}
-          {/* "Deducted at the till" (D180): a Log entry naming who said it, nothing lifted. */}
+          {/* "Deducted in the POS" (D180): a Log entry naming who said it, nothing lifted. */}
           {party.prepaid == null ? null : (
             <dd>
               <Button
@@ -177,7 +177,7 @@ export function TableSheet({
                         }
                       : {}),
                     act: (pin) =>
-                      deductedAtTillAction({
+                      deductedAtPosAction({
                         venueId: view.venueId,
                         reservationId: party.id,
                         ...(pin === undefined ? {} : { pin }),

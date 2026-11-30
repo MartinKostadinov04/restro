@@ -219,9 +219,9 @@ export type RvCommand =
       readonly method?: 'cash' | 'card' | 'bank_transfer'
       readonly returned?: 'none' | 'kept' | 'to_give_back' | 'given_back'
     }
-  /** "Deducted at the till" on Tonight (D180): only a Log entry; the reserve is not lifted. */
+  /** "Deducted in the POS" on Tonight (D180): only a Log entry; the reserve is not lifted. */
   | {
-      readonly type: 'reservation.deducted_at_till'
+      readonly type: 'reservation.deducted_at_pos'
       readonly reservationId: string
     }
   | {

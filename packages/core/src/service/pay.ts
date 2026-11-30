@@ -114,7 +114,7 @@ export const PAY_REFUSALS = [
   'share_not_offered',
   /**
    * The party prepaid (D180): this payment would leave its open lines, over every table it holds,
-   * worth less than its credit. The waiter brings the bill and deducts it at the till.
+   * worth less than its credit. The waiter brings the bill and deducts it in the POS.
    */
   'prepayment_reserved',
 ] as const

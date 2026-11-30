@@ -68,8 +68,8 @@ import { addClosedDate, ClosedDateSchema, removeClosedDate } from './closed-date
 import { cancelReservationByGuest } from './guest-link'
 import { eraseGuest, saveGuest, setGuestPrivateNote } from './guests'
 import {
-  DeductedAtTillSchema,
-  deductedAtTill,
+  DeductedAtPosSchema,
+  deductedAtPos,
   MoneyAnswerSchema,
   RecordMoneySchema,
   recordMoney,
@@ -642,15 +642,15 @@ export const RESERVATION_COMMANDS = {
     idempotency: 'by_nature',
     handle: recordMoney,
   }),
-  // "Deducted at the till" on Tonight (D180): whoever works tonight's floor says the party's
+  // "Deducted in the POS" on Tonight (D180): whoever works tonight's floor says the party's
   // prepayment came off its bill. Only a Log entry; on a shared device, four digits name the hand
   // (it touches money, D141's line, so no tap fall maps it).
-  'reservation.deducted_at_till': defineCommand({
-    schema: DeductedAtTillSchema,
+  'reservation.deducted_at_pos': defineCommand({
+    schema: DeductedAtPosSchema,
     origins: ['staff'],
     permission: 'reservations.tonight',
     idempotency: 'by_nature',
-    handle: deductedAtTill,
+    handle: deductedAtPos,
   }),
   // The worker's steps: the provider's hold, its reading, the capture and the release.
   'prepayment.hold_created': defineCommand({
