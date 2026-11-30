@@ -6,12 +6,12 @@
 // pace limit and how long a waiter call waits. Every control saves at once with Undo; the labels say
 // "order". Writes go through `settings.ordering_set`. Last, the venue's legal details with its
 // privacy notice link, the form Settings › Paying draws too (#288): the location check and ordering
-// from the phone turn on only once it is filled in.
-import { decimalToMinor, MoneyError, minorToDecimal, venuePath } from '@restro/core'
+// from the phone turn on only once it is filled in. First, under the lede, the "For guests" card
+// (#462): the guest services of this module, call a waiter, the bill, ordering and paying.
+import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { ChevronDownIcon, PencilIcon } from 'lucide-react'
-import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -46,7 +46,14 @@ function mapLink(lat: number, lng: number): string {
   return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`
 }
 
-export function OrderingPanel({ view }: { view: OrderingView }) {
+export function OrderingPanel({
+  view,
+  guests,
+}: {
+  view: OrderingView
+  /** The "For guests" card (#462), drawn under the lede: Ordering's own switches come first. */
+  guests?: ReactNode
+}) {
   const t = useTranslations('ownerSettings')
   const money = useMoney()
   const runner = useSettingsRun(view.email)
@@ -146,6 +153,8 @@ export function OrderingPanel({ view }: { view: OrderingView }) {
       {view.orderingOn && !view.privacyNotice ? (
         <PrivacyLine state="ordering" href={privacyLink} testId="ord-privacy-ordering" />
       ) : null}
+
+      {guests}
 
       <div className="grid grid-cols-1 divide-y rounded-lg border bg-card">
         <Row label={t('st_cap')} htmlFor="ord-cap">
@@ -332,10 +341,8 @@ export function OrderingPanel({ view }: { view: OrderingView }) {
               <MinutesValue minutes={settings.callLapseMinutes} />
             )}
           </Row>
-          <p className="p-3 text-sm text-muted-foreground">
-            <Link href={venuePath(view.venueId, 'studio')} className="underline underline-offset-2">
-              {t('st_call_where')}
-            </Link>
+          <p className="p-3 text-sm text-muted-foreground" data-testid="ord-call-where">
+            {t('st_call_where')}
           </p>
         </CollapsibleContent>
       </Collapsible>

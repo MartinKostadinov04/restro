@@ -90,7 +90,8 @@ The baseline rows are D107's, copied from the acceptance walk (`docs/deliverable
 | Save the design as a style of my own (My styles) | 4 plus typing (Design, Style ›, "Save as a style…", the name, Save); it does not wait for Done | same | Studio | `design/my-styles.tsx` |
 | Copy a style from My styles (another venue's design, or a saved one) into this draft | 4 (Design, Style ›, the tile, Done); the colours, the logo and the body font stay this venue's | 4 | Studio | `design/my-styles.tsx` |
 | Update a saved style with the current design, or delete it (Undo in the toast) | 2 once the Style is open ("…" on the tile, then "Update with this design" or "Delete style") | same | Studio | `design/my-styles.tsx` |
-| Switch a guest feature | 2: switch, then Save | 2 | Structure (the Guest functions card under it) | `composer/guest-features-panel.tsx` |
+| Switch a guest service (call a waiter and its kinds, the bill, ordering, paying; saves at once, Undo on the toast, #462) | 2 (Ordering › Settings, the switch; the kinds are 1 more) | 2 | Settings › Ordering, the "For guests" card | `settings/guest-features-card.tsx` |
+| Switch the menu's filters | 2: switch, then Save | 2 | Structure (the Menu filters card under it) | `composer/menu-filters-card.tsx` |
 | Add a menu | 2 plus typing (3 from Structure, via Manage menus) | same | Settings › General | `components/admin/menus-card.tsx` |
 | Set a menu live | 2 | 2 | Settings › General | `components/admin/menus-card.tsx` |
 | Restore a menu | 2 (open the bin, then Restore) | 2 | Settings › General | `components/admin/menus-card.tsx` |

@@ -71,12 +71,12 @@ const TILL_WAITING: ReadonlySet<string> = new Set([
 /** Messages that still say "Something went wrong", on screens outside lane 5 (Studio, Tables, Design). */
 const WRONG_WAITING: ReadonlySet<string> = new Set([
   'en composer.errors.failed',
-  'en composer.guestFeatures.errors.failed',
+  'en composer.menuFilters.errors.failed',
   'en tables.errors.failed',
   'en design.errors.failed',
   'en design.myStyles.errors.failed',
   'bg composer.errors.failed',
-  'bg composer.guestFeatures.errors.failed',
+  'bg composer.menuFilters.errors.failed',
   'bg tables.errors.failed',
   'bg design.errors.failed',
   'bg design.myStyles.errors.failed',
