@@ -18,23 +18,14 @@
 // - ordering on where the venue's source cannot take orders onto a bill: a hand-made venue has no
 //   bill. The integration layer answers that (`venueTakesOrdersOntoBill`), never a POS's name.
 
-import {
-  type DbPool,
-  publishPointers,
-  reservationSettings,
-  reservations,
-  sentOrders,
-  sittings,
-  snapshots,
-  venues,
-  withTenant,
-} from '@restro/db'
+import { type DbPool, publishPointers, snapshots, venues, withTenant } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { and, eq, gte, inArray, isNull, ne } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { venueTakesOrdersOntoBill } from '../connectors/till-venues'
 import { idSchema } from '../ids'
+import { bookingPageTakesRequests, bookingsToCome, tonightsWorkOpen } from '../module-switch-checks'
 import {
   MODULES_SETTINGS_KEY,
   readModules,
@@ -250,68 +241,4 @@ async function liveMenuOffersService(tx: WriteTx, venueId: string): Promise<bool
     if (!parsed.success) return true
     return parsed.data.features !== undefined && offersService(parsed.data.features)
   })
-}
-
-/** A sent order's states that still wait for the POS or for staff: neither added nor not sent. */
-const AWAITING_ANSWER = ['waiting', 'sending', 'checking', 'awaiting_approval', 'unconfirmed']
-
-/**
- * Whether the night still has work only Tonight's screens can finish: a table open (a sitting not
- * ended) or a sent order not answered. Switching Ordering off would refuse the commands that close
- * them.
- */
-async function tonightsWorkOpen(tx: WriteTx, venueId: string): Promise<boolean> {
-  const [sitting] = await tx
-    .select({ id: sittings.id })
-    .from(sittings)
-    .where(and(eq(sittings.venueId, venueId), isNull(sittings.endedAt)))
-    .limit(1)
-  if (sitting !== undefined) return true
-  const [sent] = await tx
-    .select({ id: sentOrders.id })
-    .from(sentOrders)
-    .where(and(eq(sentOrders.venueId, venueId), inArray(sentOrders.state, AWAITING_ANSWER)))
-    .limit(1)
-  return sent !== undefined
-}
-
-/** The part of the stored online settings this reads. */
-const BookingPageSchema = z.object({ bookingPage: z.unknown() }).partial()
-
-/**
- * Whether the venue's booking page takes requests: the reservation settings' `online.bookingPage`.
- * Read as `bookingPage === true` whatever else the object holds, the cautious answer: a page that
- * might be on is turned off first (the switch on the Reservations screen rewrites it whole).
- */
-async function bookingPageTakesRequests(tx: WriteTx, venueId: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ online: reservationSettings.online })
-    .from(reservationSettings)
-    .where(eq(reservationSettings.venueId, venueId))
-  const parsed = BookingPageSchema.safeParse(row?.online)
-  return parsed.success && parsed.data.bookingPage === true
-}
-
-/** The statuses of a party still to come or still here: not ended, not declined. */
-const STILL_TO_COME = ['requested', 'reserved', 'waiting', 'seated'] as const
-
-/**
- * Whether the venue has a party (a booking or a walk-in, not a block) on tonight's service day or
- * a later one that has not ended, and was not taken out of the book.
- */
-async function bookingsToCome(tx: WriteTx, venueId: string, today: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: reservations.id })
-    .from(reservations)
-    .where(
-      and(
-        eq(reservations.venueId, venueId),
-        gte(reservations.serviceDate, today),
-        ne(reservations.kind, 'block'),
-        inArray(reservations.status, [...STILL_TO_COME]),
-        isNull(reservations.deletedAt),
-      ),
-    )
-    .limit(1)
-  return row !== undefined
 }
