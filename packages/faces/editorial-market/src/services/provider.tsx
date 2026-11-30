@@ -177,6 +177,11 @@ export interface Services {
   readonly notesAndOptions: boolean
   /** The last refusal's words, or null. */
   readonly notice: string | null
+  /**
+   * A Send over the phone limit (`over_phone_limit`, D118) pauses the table, and its refusal line
+   * already says so: while it shows, the bag draws no second "paused" line (lane 3 S10).
+   */
+  readonly noticeIsPhoneLimit: boolean
   readonly dismissNotice: () => void
   /**
    * A tap the host refused for the location check while it draws no prompt of its own (DA-22):
@@ -499,8 +504,13 @@ function ActiveServices({
   const [payFirstRefused, setPayFirstRefused] = useState<string | null>(null)
 
   /* --- commands on the order ------------------------------------------------------------ */
-  const [notice, setNotice] = useState<string | null>(null)
-  const dismissNotice = useCallback(() => setNotice(null), [])
+  const [notice, setNoticeText] = useState<string | null>(null)
+  const [noticeIsPhoneLimit, setNoticeIsPhoneLimit] = useState(false)
+  const setNotice = useCallback((text: string | null, phoneLimit = false) => {
+    setNoticeText(text)
+    setNoticeIsPhoneLimit(text !== null && phoneLimit)
+  }, [])
+  const dismissNotice = useCallback(() => setNotice(null), [setNotice])
   // A tap the check refused while the host asks nothing (DA-22). It goes the moment the host does
   // ask, or the phone holds a pass: then the sheet or the order itself answers.
   const [locationBlocked, setLocationBlocked] = useState(false)
@@ -606,11 +616,12 @@ function ActiveServices({
                 minCard:
                   minCardMinor === null ? null : payMoney(minCardMinor, view.currency, view.locale),
               }),
+          code === 'over_phone_limit',
         )
       }
       return result
     },
-    [run, words, items, minCardMinor, view.currency, view.locale],
+    [run, words, items, minCardMinor, view.currency, view.locale, setNotice],
   )
 
   const add = useCallback<Services['add']>(
@@ -771,6 +782,7 @@ function ActiveServices({
       order,
       notesAndOptions: state.ordering?.notesAndOptions === true,
       notice,
+      noticeIsPhoneLimit,
       dismissNotice,
       locationBlocked,
       add,
@@ -817,6 +829,7 @@ function ActiveServices({
       items,
       order,
       notice,
+      noticeIsPhoneLimit,
       dismissNotice,
       locationBlocked,
       add,

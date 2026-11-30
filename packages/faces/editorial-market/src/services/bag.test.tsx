@@ -838,6 +838,43 @@ describe('Send: no local success (test 3)', () => {
     ).toBe(false)
   })
 
+  it('says the phone limit once, not beside the pause line it caused (D118, lane 3 S10)', async () => {
+    const host = orderHost({
+      order: orderOf([orderLine(hummus)]),
+      ordering: { state: 'on', notesAndOptions: true },
+    })
+    const page = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () =>
+      host.of('order.send')[0]?.answer({ status: 'rejected', code: 'over_phone_limit' }),
+    )
+    // The host pauses the table with the trip: the sheet draws what its state says.
+    page.update({ ordering: { state: 'paused', notesAndOptions: true } })
+    await act(async () => {})
+    expect(sheet.textContent).toContain(W.refusals.over_phone_limit)
+    expect(sheet.textContent).not.toContain(W.orderingPaused)
+    expect(sheet.querySelector('[data-slot="ordering.paused"]')).toBeNull()
+  })
+
+  it('keeps the pause line when another refusal is the last one shown', async () => {
+    const host = orderHost({
+      order: orderOf([orderLine(hummus)]),
+      ordering: { state: 'on', notesAndOptions: true },
+    })
+    const page = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () =>
+      host.of('order.send')[0]?.answer({ status: 'rejected', code: 'ordering_paused' }),
+    )
+    page.update({ ordering: { state: 'paused', notesAndOptions: true } })
+    await act(async () => {})
+    expect(sheet.querySelector('[data-slot="ordering.paused"]')?.textContent).toBe(W.orderingPaused)
+  })
+
   it('greys Send again, and sends nothing, once ordering is back (D120)', async () => {
     const host = orderHost({
       order: orderOf([orderLine(hummus)]),
