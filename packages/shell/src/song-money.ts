@@ -1,0 +1,78 @@
+// What the guest reads about the money of a song request (#523; D163, decision log rows 1.18 and
+// 1.22). Pure: one view in, one of `SongMoneyStrings`' lines out.
+//
+// The rule this file exists to keep: **a release is not a refund.** The hold was never a charge, so
+// a request that did not play owes the guest nothing back and he is told that nothing was charged.
+// The bill's refund words are for money that did leave the card (`paidRefundSending`, `paidRefunded`,
+// `paidRefundFailed`); nothing here may borrow them, and `song-money.test.ts` holds the two apart.
+//
+// The reason codes are read as plain text, not as a type: the shell never imports the service layer
+// (dependency-cruiser's `pure-layers-no-io`), so the vocabulary is restated here and an unknown code
+// falls back to "not played · nothing was charged" — the safest thing to say about money nobody took.
+// SR-4 (#524) owns the song screen and places these lines; this file owns which line is true.
+
+import type { SongMoneyStrings, Strings } from './strings'
+
+/** Which of the money lines is true for a request. */
+export type SongMoneyOutcome = keyof SongMoneyStrings
+
+/** Every outcome, for a test or a preview that wants to show them all. */
+export const SONG_MONEY_OUTCOMES = [
+  'held',
+  'charged',
+  'notPlayed',
+  'withdrawn',
+  'notInTime',
+  'nightEnded',
+  'notCompleted',
+] as const satisfies readonly SongMoneyOutcome[]
+
+/**
+ * What the guest's own support looks like from the outside: the request's status, the state of his
+ * payment and the reason one of them carries. All three are the strings the guest API hands the
+ * page; a free request (no payment) has `moneyState: null` and is never about money at all.
+ */
+export interface SongMoneyView {
+  /** The request's status (`waiting`, `with_dj`, `played`, `released`, `swept`, …). */
+  readonly status: string
+  /** This guest's payment state (`held`, `captured`, `released`, …); null on a free request. */
+  readonly moneyState: string | null
+  /** The payment's reason where it has one, else the request's; null while nothing has ended. */
+  readonly reason: string | null
+}
+
+/** The release reasons that say the hold never stood, so there was never anything to take. */
+const NEVER_STOOD = [
+  'card_not_completed',
+  'hold_refused',
+  'hold_expired',
+  'hold_unknown',
+  'paying_unavailable',
+  'capture_refused',
+]
+
+/** Which line is true for this view. Pure; never throws, so a new code can never blank the screen. */
+export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
+  if (view.moneyState === 'captured') return 'charged'
+  if (view.moneyState === 'released' || view.status === 'released' || view.status === 'swept') {
+    const reason = view.reason ?? ''
+    if (NEVER_STOOD.includes(reason)) return 'notCompleted'
+    if (reason === 'not_played_in_time') return 'notInTime'
+    if (reason === 'night_ended') return 'nightEnded'
+    if (reason === 'guest_withdrew') return 'withdrawn'
+    // An unknown or missing reason falls back on what the request itself says: the night's sweep
+    // where it was swept, and otherwise the safest true sentence - nothing was charged.
+    if (view.status === 'swept') return 'nightEnded'
+    if (view.status === 'withdrawn') return 'withdrawn'
+    return 'notPlayed'
+  }
+  if (view.status === 'played') return 'charged'
+  if (view.status === 'withdrawn') return 'withdrawn'
+  if (view.status === 'not_played' || view.status === 'refused') return 'notPlayed'
+  return 'held'
+}
+
+/** The words themselves, in the guest's language. */
+export function songMoneyWord(strings: Strings, view: SongMoneyView): string {
+  return strings.services.songMoney[songMoneyOutcome(view)]
+}

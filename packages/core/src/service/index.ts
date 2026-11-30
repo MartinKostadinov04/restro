@@ -395,9 +395,12 @@ export {
 export {
   foundByTable,
   isPrepayment,
+  isSongPayment,
   isTablePaymentKind,
   type Prepayment,
   prepaymentOf,
+  type SongPayment,
+  songPaymentOf,
   type TablePayment,
   type TablePaymentKind,
   tablePaymentOf,
@@ -795,6 +798,25 @@ export {
   SHARED_DEVICE_IDLE_SECONDS,
 } from './shared-device'
 export { SITTING_END_REASONS, type SittingEndReason } from './sittings'
+// Song requests (#521, #523; D162 to D171): what the worker needs to drive one supporter's hold.
+export {
+  SONG_FORM_MS,
+  SONG_RECONCILE_BEFORE_MS,
+  type SongCancellingReason,
+  type SongHoldReading,
+  songHoldReconcileAt,
+  songHoldReconcileDue,
+  songReleaseReason,
+} from './songs/money'
+export {
+  MARK_UNDO_MS,
+  SONG_HOLD_REASONS,
+  SONG_MONEY_REASONS,
+  type SongMoneyReason,
+  type SongReason,
+  songCaptureMinor,
+  songPaymentStep,
+} from './songs/rows'
 export { MAX_REVEALED_PINS } from './staff'
 export {
   type DeviceView,
