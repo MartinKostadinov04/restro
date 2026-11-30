@@ -22,8 +22,6 @@ export async function generateMetadata() {
 // linked again when that is still free.
 export default async function SettingsDeletedVenuesPage() {
   const tenant = await organizationSettingsGuard()
-  // A shared device: the Settings frame says what it takes instead (RR-85).
-  if (tenant === null) return null
   const { organization } = tenant
   if (!canDeleteVenue(organization.role)) redirect(settingsSectionPath(SETTINGS_SECTIONS[0]))
   const t = await getTranslations('settings')

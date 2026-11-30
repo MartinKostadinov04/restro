@@ -6,6 +6,7 @@ import { AdminFrameProvider } from '@/components/admin/admin-frame'
 import { AppSidebar } from '@/components/admin/app-sidebar'
 import { VenueBottomBar } from '@/components/admin/venue-bottom-bar'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
+import { reservationsOfferedAt } from '@/server/reservations/load'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
@@ -55,10 +56,15 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const person = venuePersonOf({ organization, user, sessionId })
   const everyVenue = await reachesEveryVenue(person)
   const [venues, landing] = await Promise.all([
-    listVenues(organization.id).then((all) =>
-      Promise.all(
+    listVenues(organization.id).then(async (all) => {
+      // One read of who works tonight's reservations at which venue, not one per venue (#467).
+      const offered = await reservationsOfferedAt({
+        ...person,
+        venueIds: all.map((venue) => venue.id),
+      })
+      return Promise.all(
         all.map(async (venue) => {
-          const viewer = await venueViewerOf(person, venue, null, everyVenue)
+          const viewer = await venueViewerOf(person, venue, null, everyVenue, offered)
           return {
             id: venue.id,
             name: venue.name,
@@ -69,8 +75,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             screens: venueScreensOf(viewer),
           }
         }),
-      ),
-    ),
+      )
+    }),
     staffLandingVenue(person),
   ])
   const staffOnly = landing !== null

@@ -73,3 +73,14 @@ describe('every page of the organisation’s Settings calls its guard (D157)', (
     expect(source).not.toMatch(/requireTenant\(/)
   })
 })
+
+describe('a shared device is sent to its venue, never left on the organisation’s pages (#467)', () => {
+  const sendsToItsVenue = /redirect\(venuePath\(device\.venueId\)\)/
+
+  it.each([
+    ['venues/page.tsx', '(admin)/venues/page.tsx'],
+    ['settings/layout.tsx', '(admin)/settings/layout.tsx'],
+  ])('%s', (_name, file) => {
+    expect(readFileSync(join(APP, file), 'utf8')).toMatch(sendsToItsVenue)
+  })
+})

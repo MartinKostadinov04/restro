@@ -697,6 +697,7 @@ export {
   readReservationAccess,
   readReservationDetail,
   readReservationNight,
+  readReservationsOfferedAt,
   reservationDayOf,
 } from './reservations/read'
 export {

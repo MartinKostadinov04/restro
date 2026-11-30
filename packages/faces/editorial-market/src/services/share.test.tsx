@@ -159,6 +159,29 @@ describe('taking a part', () => {
     })
   })
 
+  it('starts the guest’s own tip at zero: nothing chosen, no tip in the part, none sent (D160 2.6)', async () => {
+    const host = fakeHost({ ...base(), share: shareView() })
+    const { sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Your part' }))
+    fireEvent.change(sheet.querySelector('[data-slot="share.amount"]') as HTMLInputElement, {
+      target: { value: '40' },
+    })
+    // The tip row is offered, and none of its choices is on.
+    const presets = Array.from(sheet.querySelectorAll('[data-slot="pay.tip.preset"]'))
+    expect(presets.length).toBeGreaterThan(0)
+    for (const preset of presets) expect(preset.getAttribute('aria-pressed')).toBe('false')
+    // The part is the amount alone: the tip line reads zero and Pay asks for the amount only.
+    const sums = Array.from(sheet.querySelectorAll('.ro-sum')).map((row) => row.textContent)
+    expect(sums).toContain('Tip€0.00')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Pay €40.00' }))
+    await waitFor(() => expect(host.of('share.hold')).toHaveLength(1))
+    expect(host.of('share.hold')[0]?.command).toMatchObject({
+      part: { kind: 'amount', minor: 4_000 },
+      tipPercent: null,
+      tipMinor: null,
+    })
+  })
+
   it('"The rest" is a tap, not a number: the field stays empty and the part is the rest', async () => {
     const host = fakeHost({ ...base(), share: shareView() })
     const { sheet } = openPay(host)
