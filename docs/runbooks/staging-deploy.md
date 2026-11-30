@@ -55,7 +55,7 @@ GitHub → the repository → **Settings** → **Environments**. If there is no 
 
 In that environment, first set **Deployment protection rules** → tick **Required reviewers** → add
 yourself. That is what makes every migration run wait for your approval. Then **Add environment
-secret**, five times:
+secret**, five times (a sixth, `STAGING_DATABASE_BACKUP_PASSWORD`, switches on the backup role, #339):
 
 | Secret | Where the value comes from |
 | --- | --- |
@@ -64,6 +64,7 @@ secret**, five times:
 | `STAGING_DATABASE_URL_OWNER` | the same string for the **owner** role. Only the migration itself uses it |
 | `STAGING_DATABASE_APP_PASSWORD` | a fresh 32-character password you generate (Supabase runbook §5) and keep in your password manager as "Restro staging app role" |
 | `STAGING_DATABASE_PURGE_PASSWORD` | a second one, the same way, for the purge role (D83). Save it as "Restro staging purge role" |
+| `STAGING_DATABASE_BACKUP_PASSWORD` | optional, a third one the same way, for the backup role (D143). While it is unset, the migrate run creates no `restro_backup`. Save it as "Restro staging backup role" |
 
 Both connection strings must end with `sslrootcert=/home/runner/work/_temp/supabase-ca.crt` — the
 runbook's §6 explains why; the certificate is written to that path on the runner.
