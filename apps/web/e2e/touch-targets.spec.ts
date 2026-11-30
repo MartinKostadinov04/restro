@@ -511,7 +511,14 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
     // Studio, More, and at least one place for a service screen of a module that is on.
     await expectFloor(page, 'the bottom bar', 2, '[data-testid="venue-bottom-bar"]')
     await page.getByTestId('venue-bar-more').click()
-    await expectFloor(page, 'More open', 2, '[role="menu"]')
+    // The menu's rows are links in a column, which the probe would take for links inside a
+    // sentence; their height is measured directly.
+    const rows = page.getByRole('menuitem')
+    await expect(rows.first()).toBeVisible()
+    for (const row of await rows.all()) {
+      const box = await row.boundingBox()
+      expect(box?.height ?? 0, 'a row of More').toBeGreaterThanOrEqual(FLOOR)
+    }
     await page.keyboard.press('Escape')
 
     // The selection bar lifts above the bar, never over it.
