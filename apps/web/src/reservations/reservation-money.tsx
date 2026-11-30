@@ -14,6 +14,10 @@
 // is there and the PIN sheet names the person (D141). Tonight's "Needs you" opens the same dialog,
 // answer only, for a cancelled or deleted booking whose money nobody answered for. On a closed
 // booking whose prepayment is still pending, "Record money…" is offered and ends it (#669).
+//
+// A card dispute on money taken online (#656) shows under the line: while open, where and by when
+// the venue answers it (Restro doesn't answer disputes); then won or lost. It changes nothing of the
+// record: what became of the money stays the person's to say.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useState } from 'react'
@@ -32,6 +36,7 @@ import { Input } from '@/components/ui/input'
 import { WRAPS } from '@/lib/wrapping'
 import { recordReservationMoneyAction } from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
+import { useDateText } from '@/tonight/day-picker'
 import { useMoney } from '@/tonight/money'
 
 import type { MoneyAnswer, PartyName } from './booking-actions'
@@ -152,7 +157,31 @@ function MoneyLine({ money }: { money: MoneyRead }) {
           {t('mn_to_give_back')}
         </p>
       ) : null}
+      {money.dispute === null ? null : <DisputeLine dispute={money.dispute} />}
     </>
+  )
+}
+
+/** A card dispute on the money (#656): where and by when to answer it, then won or lost. */
+function DisputeLine({ dispute }: { dispute: NonNullable<MoneyRead['dispute']> }) {
+  const t = useTranslations('reservations')
+  const dateText = useDateText()
+  const provider = dispute.provider ?? t('mn_provider_none')
+  const text =
+    dispute.state === 'won'
+      ? t('mn_dispute_won')
+      : dispute.state === 'lost'
+        ? t('mn_dispute_lost')
+        : dispute.due === null
+          ? t('mn_dispute_open_no_date', { provider })
+          : t('mn_dispute_open', { provider, date: dateText(dispute.due.date) })
+  return (
+    <p
+      className={`[overflow-wrap:anywhere] ${dispute.state === 'open' ? 'font-medium' : 'text-muted-foreground'}`}
+      data-testid="rv-money-dispute"
+    >
+      {text}
+    </p>
   )
 }
 

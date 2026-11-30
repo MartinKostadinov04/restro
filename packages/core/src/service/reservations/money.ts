@@ -27,11 +27,15 @@
 // - **What the provider gave back stands:** online money whose refunds reach what was taken reads
 //   given back, and no hand changes that (`money_refunded`); a part refund shows on the line.
 // - **A no-show and the night's end never touch it** (story 23): neither writes a `prepay_` column.
+// - **A card dispute shows on it** (#656): where the guest's bank disputes the online money, the
+//   line reads the dispute as `payment.observe` recorded it on the payment (open with the provider's
+//   answer-by date, won or lost). It changes nothing of the record: the venue answers the dispute in
+//   its provider's dashboard, and what became of the money stays staff's to say.
 //
 // The record is never deleted (CLAUDE.md's never-list): an answer replaces the one before, and the
 // Log keeps every one.
 
-import { guests, payments, type ReadTx, reservations } from '@restro/db'
+import { guests, PAYMENT_DISPUTE_STATES, payments, type ReadTx, reservations } from '@restro/db'
 import { and, asc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -113,6 +117,17 @@ export interface ReservationMoneyRead {
    * club's money already (D136: once due, it is taken whatever the booking becomes).
    */
   readonly taking: boolean
+  /** A card dispute on online money (#656), as the provider last read it; null where none. */
+  readonly dispute: ReservationMoneyDispute | null
+}
+
+/** A card dispute on a booking's prepayment (#656): where it stands, and by when to answer it. */
+export interface ReservationMoneyDispute {
+  readonly state: (typeof PAYMENT_DISPUTE_STATES)[number]
+  /** The provider's answer-by date; null where it gave none. */
+  readonly dueAt: Date | null
+  /** The provider the venue answers it in (its kind, never an id of it). */
+  readonly providerKind: string
 }
 
 /**
@@ -135,6 +150,9 @@ export async function readMoney(
               state: payments.state,
               reason: payments.reason,
               refundedMinor: payments.refundedMinor,
+              dispute: payments.dispute,
+              disputeDueAt: payments.disputeDueAt,
+              providerKind: payments.providerKind,
             })
             .from(payments)
             .where(and(eq(payments.id, row.prepayPaymentId), eq(payments.kind, 'prepayment')))
@@ -145,11 +163,13 @@ export async function readMoney(
     returned: row.prepayReturn as ReservationMoneyRead['returned'],
   }
   if (row.prepayMethod !== null) {
+    const online = row.prepayMethod === 'online'
     return {
       ...base,
       method: row.prepayMethod as ReservationMoneyRead['method'],
-      refundedMinor: row.prepayMethod === 'online' ? (payment?.refundedMinor ?? 0) : 0,
+      refundedMinor: online ? (payment?.refundedMinor ?? 0) : 0,
       taking: false,
+      dispute: online && payment !== undefined ? disputeOf(payment) : null,
     }
   }
   if (
@@ -161,7 +181,19 @@ export async function readMoney(
   ) {
     return null
   }
-  return { ...base, method: 'online', refundedMinor: 0, taking: true }
+  return { ...base, method: 'online', refundedMinor: 0, taking: true, dispute: null }
+}
+
+/** The dispute a prepayment's row records, or null where the guest's bank opened none. */
+function disputeOf(payment: {
+  readonly dispute: string | null
+  readonly disputeDueAt: Date | null
+  readonly providerKind: string
+}): ReservationMoneyDispute | null {
+  const state = PAYMENT_DISPUTE_STATES.find((one) => one === payment.dispute)
+  return state === undefined
+    ? null
+    : { state, dueAt: payment.disputeDueAt, providerKind: payment.providerKind }
 }
 
 /** What of the money is still with the club: the amount less what the provider gave back. */
@@ -324,7 +356,8 @@ async function prepaymentLifeNow(
  * reads "Prepayment pending" or "Card hold ended" and leaves the prepayment filter.
  *
  * The night is not opened: the money outlives its night (a sum given back a week later is written
- * then), and no column a night counts moves.
+ * then). Its counts are touched, since a pending prepayment ending moves what a closed night's
+ * totals count (#669).
  */
 export async function recordMoney(
   stx: ServiceTx,
