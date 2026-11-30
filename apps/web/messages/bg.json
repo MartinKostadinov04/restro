@@ -416,7 +416,8 @@
   },
   "noOrganization": {
     "title": "Още няма организация",
-    "description": "{email} не е член на никоя организация. Поискайте покана от екипа на Restro."
+    "description": "{email} не е член на никоя организация. Поискайте покана от екипа на Restro.",
+    "descriptionWithContact": "{email} не е член на никоя организация. Поискайте покана от екипа на Restro: <contact>{address}</contact>."
   },
   "language": {
     "label": "Език",
