@@ -8,6 +8,11 @@
 //   pnpm exec node scripts/codemods/537-sent-order.mjs          (apply)
 //   pnpm exec node scripts/codemods/537-sent-order.mjs --check  (list the files it would change)
 //
+// On another branch, after rebasing onto a staging that holds #537, run it with `--names`: then
+// it renames only code (identifiers, the `.ro-round` selector and the few seed values below) and
+// leaves comments, strings and screen text as they are, so it cannot reword a sentence it was
+// never checked against. Like the full run, a second `--names` run changes nothing.
+//
 // What it never touches: `Math.round`, SQL `round(`, "round" as a shape (a round table, the
 // `round` corners value, an icon's round stroke ends), "round trip", "the other way round", a
 // review "round" (screen round, round 2), and every stored or published value (Log kinds, event
@@ -24,6 +29,8 @@ const ROOTS = [
   'apps/worker/',
 ]
 const check = process.argv.includes('--check')
+/** Code only: identifiers and values, no prose (see the header). */
+const namesOnly = process.argv.includes('--names')
 
 /** Files whose every "round" is a shape or a counter of something else: left alone. */
 const SKIP_FILES = new Set([
@@ -217,7 +224,7 @@ function rewrite(file, source) {
     ]) {
       if (seenComments.has(range.pos)) continue
       seenComments.add(range.pos)
-      add(range.pos, range.end, prose(source.slice(range.pos, range.end), file))
+      if (!namesOnly) add(range.pos, range.end, prose(source.slice(range.pos, range.end), file))
     }
   }
   const visit = (node) => {
@@ -247,7 +254,7 @@ function rewrite(file, source) {
       const start = node.getStart(sf)
       const raw = source.slice(start, node.end)
       add(start, node.end, string(raw, file))
-    } else if (ts.isJsxText(node)) {
+    } else if (ts.isJsxText(node) && !namesOnly) {
       add(node.pos, node.end, prose(source.slice(node.pos, node.end), file))
     }
     ts.forEachChild(node, visit)
@@ -269,6 +276,7 @@ function string(raw, file) {
   let out = raw
   for (const [from, to] of FILE_STRINGS[file] ?? []) out = out.replace(from, to)
   for (const [from, to] of Object.entries(named)) out = out.split(from).join(to)
+  if (namesOnly) return out.replace(/ro-round/g, 'ro-sent-order')
   if (/\s/.test(out.slice(1, -1)) || out.includes('ro-round')) out = prose(out, file)
   else if (/^[`'"][A-Za-z0-9]+[`'"]$/.test(out) && !SIM_VALUES.has(out.slice(1, -1)))
     // A test title naming an identifier (`describe('roundKey')`).
