@@ -5,7 +5,8 @@
 //
 // Never refused, whatever the switch:
 // - null: the menu's and the venue's own commands (table codes, staff and roles, the floor reading),
-//   and those shared by modules (alerts, push, the payment account);
+//   and those shared by modules (alerts, push, the payment account, and `settings.ordering_set`,
+//   the one writer of the venue's hours and closed nights, which Reservations reads too);
 // - the money already moving: a payment's, a share's and a prepayment's own steps, its refunds and
 //   their follow-up, a captured prepayment's receipt, and a guest's return from or cancel of a payment already
 //   started. Switching off deletes nothing, and money in
@@ -72,7 +73,7 @@ export const COMMAND_MODULES = {
   ...allIn(SENT_ORDER_COMMANDS, 'ordering'),
   'receipt.brought': 'ordering',
   'receipt.unbrought': 'ordering',
-  'settings.ordering_set': 'ordering',
+  'settings.ordering_set': null,
   'settings.alerts_set': 'ordering',
   'settings.paying_set': 'ordering',
   'pay_first.set': 'ordering',

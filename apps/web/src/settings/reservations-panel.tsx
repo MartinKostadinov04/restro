@@ -116,15 +116,19 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
         <h2 className="text-xl font-semibold tracking-tight">{t('rs_title')}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           {t.rich('rs_hours', {
-            hours: (chunks) => (
-              <Link
-                href={venuePath(view.venueId, 'ordering-settings')}
-                className="tap-area underline underline-offset-2"
-                data-testid="rs-hours-link"
-              >
-                {chunks}
-              </Link>
-            ),
+            // Hours follows the module that is on (D155, #461): Ordering's Settings, or this one's.
+            hours: (chunks) =>
+              view.hoursScreen === null ? (
+                chunks
+              ) : (
+                <Link
+                  href={venuePath(view.venueId, view.hoursScreen)}
+                  className="tap-area underline underline-offset-2"
+                  data-testid="rs-hours-link"
+                >
+                  {chunks}
+                </Link>
+              ),
           })}
         </p>
       </div>

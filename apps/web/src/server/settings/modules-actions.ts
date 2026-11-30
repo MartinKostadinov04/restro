@@ -2,14 +2,17 @@
 
 // Venue › Settings › Modules (D155, #461): one module switched on or off. The action checks who is
 // asking (`requireTenant`: the organisation is the person's, never the request's), that they are
-// its owner (`canSwitchModules`) on their own sign-in (not a shared device), checks its input with
-// Zod, and writes through core/apply (rule 1): `setModules`, which refuses what would leave a
-// guest's service or a booking behind and answers in the codes the card words.
+// its owner (`canSwitchModules`) on their own sign-in (not a shared device) made in the last 15
+// minutes (D122 §7: `sign_in_again` otherwise), checks its input with Zod, and writes through
+// core/apply (rule 1): `setModules`, which merges the one module under the venue's lock, refuses
+// what would leave a guest's service, the night's tables or a booking behind, and answers in the
+// codes the card words.
 import { idSchema, type VenueModules } from '@restro/core'
-import { ModulesError, readModulesView, setModules } from '@restro/core/apply'
+import { ModulesError, setModules } from '@restro/core/apply'
 import { z } from 'zod'
 
 import { getPool } from '@/server/db'
+import { signInTooOld } from '@/server/fresh-sign-in'
 import { logError } from '@/server/log'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canSwitchModules } from '@/server/roles'
@@ -33,9 +36,12 @@ export type SwitchModuleResult =
       readonly error:
         | 'invalid'
         | 'forbidden'
+        | 'sign_in_again'
         | 'failed'
         | 'venue_missing'
         | 'guest_features_on'
+        | 'tables_open'
+        | 'booking_page_on'
         | 'bookings_to_come'
         | 'no_bill'
     }
@@ -46,16 +52,17 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, module, on } = parsed.data
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, sessionId, signedInAt } = await requireTenant()
     if (!canSwitchModules(organization.role)) return { ok: false, error: 'forbidden' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'forbidden' }
     }
-    const view = await readModulesView(getPool(), organization.id, venueId)
-    if (view === null) return { ok: false, error: 'venue_missing' }
+    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
+    // Only the one module: the writer merges it with the row it locks, so two people switching
+    // different modules at once both keep their change.
     const modules = await setModules(getPool(), organization.id, {
       venueId,
-      modules: { ...view.modules, [module]: on },
+      modules: { [module]: on },
     })
     revalidateVenueScreens(venueId)
     return { ok: true, modules }
@@ -65,6 +72,8 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
     if (error instanceof ModulesError) {
       switch (error.code) {
         case 'guest_features_on':
+        case 'tables_open':
+        case 'booking_page_on':
         case 'bookings_to_come':
         case 'no_bill':
           return { ok: false, error: error.code }

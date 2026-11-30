@@ -254,4 +254,17 @@ describe('venuePageGuard: the venue’s own switch (D155, #461)', () => {
     expect(await answerOf('reservations')).toBe('open')
     expect(await answerOf('studio')).toBe('open')
   })
+
+  it('opens no module’s Settings, and so no Hours, with neither module on', async () => {
+    visit(VISITORS.owner)
+    vi.mocked(getVenue).mockResolvedValue({
+      id: VENUE,
+      name: 'Club',
+      slug: 'club',
+      settings: { modules: { ordering: false, reservations: false, song_requests: false } },
+    } as unknown as Awaited<ReturnType<typeof getVenue>>)
+    for (const screen of ['ordering-settings', 'reservations-settings', 'tonight', 'reservations'])
+      expect(await answerOf(screen as VenueScreen), screen).toBe('404')
+    expect(await answerOf('settings')).toBe('open')
+  })
 })

@@ -70,6 +70,8 @@ export async function openSettingsScreen(
     roles: held.includes('settings.roles'),
     alerts: held.includes('settings.alerts'),
     paying: !access.sharedDevice && payingHere,
+    // Where Hours is shown follows the modules that are on (D155, #461).
+    modules: context.viewer.modules,
   }
   // One address per screen (C9): an unoffered section lands on its module's first, an unknown one
   // on this screen's first, with the address saying so (lane 5 S26).
@@ -111,6 +113,7 @@ export function VenueSettingsScreen({
               <VenueSettingsGeneral
                 tenantId={organization.id}
                 role={organization.role}
+                email={user.email}
                 venue={venue}
                 hasTill={hasTill}
               />

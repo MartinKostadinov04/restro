@@ -3267,6 +3267,8 @@
     "md_off": "{module} is off.",
     "md_read_only": "Only the organisation's owner switches modules.",
     "md_guest_features_on": "Turn the guest features off and publish first.",
+    "md_tables_open": "Tables are still open tonight. Close them first.",
+    "md_booking_page_on": "Turn the booking page off first.",
     "md_bookings_to_come": "There are reservations for nights to come.",
     "md_no_bill": "This venue cannot take orders onto a bill.",
     "err": {

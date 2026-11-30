@@ -21,11 +21,14 @@ import { VenueSettings } from './venue-settings'
 export async function VenueSettingsGeneral({
   tenantId,
   role,
+  email,
   venue,
   hasTill,
 }: {
   tenantId: string
   role: string
+  /** The signed-in person's email: the Modules card asks for the password again with it. */
+  email: string
   venue: Venue
   hasTill: boolean
 }) {
@@ -66,6 +69,7 @@ export async function VenueSettingsGeneral({
       {modules === null ? null : (
         <ModulesCard
           venueId={venue.id}
+          email={email}
           modules={modules.modules}
           takesOrders={modules.takesOrders}
           canSwitch={canSwitchModules(role)}

@@ -18,6 +18,8 @@ import { useSettingsRun } from '@/settings/use-settings-run'
 /** The card's sentence for each refusal the action can answer. */
 const REFUSALS: Readonly<Record<string, string>> = {
   guest_features_on: 'md_guest_features_on',
+  tables_open: 'md_tables_open',
+  booking_page_on: 'md_booking_page_on',
   bookings_to_come: 'md_bookings_to_come',
   no_bill: 'md_no_bill',
   forbidden: 'err.permission_denied',
@@ -26,11 +28,14 @@ const REFUSALS: Readonly<Record<string, string>> = {
 
 export function ModulesCard({
   venueId,
+  email,
   modules,
   takesOrders,
   canSwitch,
 }: {
   venueId: string
+  /** The signed-in person's email, for the password asked again after 15 minutes (D122 §7). */
+  email: string
   /** The venue's modules as saved (`readModules`). */
   modules: VenueModules
   /** The venue's source can take orders onto a bill; a hand-made venue's cannot. */
@@ -39,9 +44,8 @@ export function ModulesCard({
   canSwitch: boolean
 }) {
   const t = useTranslations('ownerSettings')
-  // This action never asks for the password again (it answers no `sign_in_again`), so the runner's
-  // dialog is not drawn and needs no address.
-  const { pending, run } = useSettingsRun('')
+  // A switch older than 15 minutes since the password asks for it again, then switches (D122 §7).
+  const { pending, run, dialog } = useSettingsRun(email)
   const [shown, show] = useOptimistic(modules)
   const id = useId()
 
@@ -107,6 +111,7 @@ export function ModulesCard({
           {t('md_read_only')}
         </p>
       )}
+      {dialog}
     </FormSection>
   )
 }

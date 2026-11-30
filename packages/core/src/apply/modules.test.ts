@@ -48,7 +48,7 @@ describe('readModules (no database needed)', () => {
   it('refuses malformed input before reaching the database', async () => {
     for (const input of [
       { venueId: 'vn_nope', modules: ALL_ON },
-      { venueId: newId('vn'), modules: { ordering: true } },
+      { venueId: newId('vn'), modules: { ordering: 'yes' } },
       { venueId: newId('vn'), modules: ALL_ON, extra: 1 },
     ]) {
       await expect(setModules({} as DbPool, newId('tn'), input as never)).rejects.toMatchObject({
@@ -243,6 +243,39 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     await booking('2026-11-15', 'block')
     expect(await save(off, now)).toEqual(off)
     expect(readModules(await settingsOf())).toEqual(off)
+  })
+
+  it('refuses reservations off while the booking page takes requests', async () => {
+    expect(await save(ALL_ON)).toEqual(ALL_ON)
+    await owner.query(
+      `insert into restro.reservation_settings
+         (tenant_id, venue_id, turn_minutes, online, source, actor, job_id)
+       values ($1, $2, 120, '{"bookingPage": true}', 'staff', 'system', 'test-seed')`,
+      [tenant, venueId],
+    )
+    const off = { ...ALL_ON, reservations: false }
+    await expect(save(off)).rejects.toMatchObject({ code: 'booking_page_on' })
+    expect(readModules(await settingsOf())).toEqual(ALL_ON)
+    await owner.query(
+      `update restro.reservation_settings set online = online || '{"bookingPage": false}'
+        where venue_id = $1`,
+      [venueId],
+    )
+    expect(await save(off)).toEqual(off)
+  })
+
+  it('sets only the modules named; the rest keep their stored value', async () => {
+    expect(await save(ALL_ON)).toEqual(ALL_ON)
+    expect(await setModules(app, tenant, { venueId, modules: { reservations: false } })).toEqual({
+      ...ALL_ON,
+      reservations: false,
+    })
+    expect(await setModules(app, tenant, { venueId, modules: { song_requests: true } })).toEqual({
+      ...ALL_ON,
+      reservations: false,
+      song_requests: true,
+    })
+    expect(await save(ALL_ON)).toEqual(ALL_ON)
   })
 
   it("refuses an unknown venue and never writes another tenant's venue", async () => {

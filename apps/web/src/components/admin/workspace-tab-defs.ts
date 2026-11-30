@@ -149,7 +149,10 @@ export type SettingsSectionValue = (typeof SETTINGS_SECTION_DEFS)[number]['value
  */
 export type SettingsModule = 'venue' | 'ordering' | 'reservations'
 
-/** Each section's module: the sidebar has one "Settings" per module, and the row shows its own. */
+/**
+ * Each section's module: the sidebar has one "Settings" per module, and the row shows its own.
+ * Hours is Ordering's here; with Ordering off it follows the module that is on (`moduleOfSection`).
+ */
 export const SETTINGS_MODULE_OF: Readonly<Record<SettingsSectionValue, SettingsModule>> = {
   general: 'venue',
   staff: 'venue',
@@ -169,6 +172,48 @@ export const FIRST_SECTION_OF: Readonly<Record<SettingsModule, SettingsSectionVa
   reservations: 'reservations',
 }
 
+/**
+ * The module whose Settings shows Hours (D155, #461; Martin 11-30, "follows the module"): Ordering's
+ * while Ordering is on (D156 as built); with only Reservations on, Reservations', as its first
+ * section, since the booking page and the plan read the venue's hours too; with neither on, no
+ * module's: Hours is not shown.
+ */
+export function hoursModuleOf(
+  modules: Pick<VenueModules, 'ordering' | 'reservations'>,
+): SettingsModule | null {
+  if (modules.ordering) return 'ordering'
+  return modules.reservations ? 'reservations' : null
+}
+
+/** The module a section belongs to at this venue: Hours follows the module that is on. */
+export function moduleOfSection(
+  section: SettingsSectionValue,
+  rights: SettingsRights = NO_SETTINGS_RIGHTS,
+): SettingsModule | null {
+  return section === 'hours'
+    ? hoursModuleOf(rights.modules ?? MODULES_BEFORE_THE_SWITCH)
+    : SETTINGS_MODULE_OF[section]
+}
+
+/** The section a module's "Settings" opens: Hours first wherever it is shown. */
+export function firstSectionOf(
+  module: SettingsModule,
+  rights: SettingsRights = NO_SETTINGS_RIGHTS,
+): SettingsSectionValue {
+  return moduleOfSection('hours', rights) === module ? 'hours' : FIRST_SECTION_OF[module]
+}
+
+/**
+ * Where the venue's Hours are, or null when neither module is on: the screen, and its query (none,
+ * Hours being its module's first section).
+ */
+export function hoursScreenOf(
+  modules: Pick<VenueModules, 'ordering' | 'reservations'>,
+): SettingsVenueScreen | null {
+  const module = hoursModuleOf(modules)
+  return module === null ? null : SETTINGS_SCREEN_OF[module]
+}
+
 /** The section shown when `?section=` is absent or unknown (an unoffered one opens its module's first). */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionValue = 'general'
 
@@ -183,6 +228,11 @@ export interface SettingsRights {
    * read-only without `settings.connect_payments`. Never at a venue no POS serves.
    */
   readonly paying?: boolean
+  /**
+   * The venue's modules (D155): where Hours is shown, and which module's sections are offered.
+   * Left out, as before the switch.
+   */
+  readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'>
 }
 
 /** No rights: what the Settings tab assumes until the page has read them. */
@@ -197,8 +247,12 @@ export function settingsSectionsOf(
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
   module?: SettingsModule,
 ): readonly SettingsSectionValue[] {
+  const modules = rights.modules ?? MODULES_BEFORE_THE_SWITCH
   return SETTINGS_SECTION_DEFS.map((section) => section.value).filter((value) => {
-    if (module !== undefined && SETTINGS_MODULE_OF[value] !== module) return false
+    const home = moduleOfSection(value, rights)
+    // Hours with neither module on, and a section of a module that is off, are not offered.
+    if (home === null || (home !== 'venue' && !modules[home])) return false
+    if (module !== undefined && home !== module) return false
     if (value === 'publish') return hasTill
     if (value === 'staff') return rights.roles
     if (value === 'alerts') return rights.alerts
@@ -221,9 +275,10 @@ export function settingsSectionOf(
   const sections = settingsSectionsOf(hasTill, rights)
   const offered = sections.find((section) => section === requested)
   if (offered !== undefined) return offered
-  return isSettingsSection(requested)
-    ? FIRST_SECTION_OF[SETTINGS_MODULE_OF[requested]]
-    : DEFAULT_SETTINGS_SECTION
+  if (!isSettingsSection(requested)) return DEFAULT_SETTINGS_SECTION
+  const home = moduleOfSection(requested, rights)
+  const first = home === null ? DEFAULT_SETTINGS_SECTION : firstSectionOf(home, rights)
+  return sections.includes(first) ? first : DEFAULT_SETTINGS_SECTION
 }
 
 function isSettingsSection(value: unknown): value is SettingsSectionValue {
@@ -324,7 +379,7 @@ export function settingsSectionAt(
   requested: unknown,
   offer: SettingsOffer,
 ): SettingsSectionValue {
-  if (!isSettingsSection(requested)) return FIRST_SECTION_OF[module]
+  if (!isSettingsSection(requested)) return firstSectionOf(module, offer.rights)
   return settingsSectionOf(requested, offer.hasTill, offer.rights)
 }
 
@@ -332,9 +387,11 @@ export function settingsSectionAt(
 function settingsQueryOf(
   section: SettingsSectionValue,
   connection: string | undefined,
+  rights: SettingsRights = NO_SETTINGS_RIGHTS,
 ): VenuePathQuery {
+  const home = moduleOfSection(section, rights) ?? 'venue'
   return {
-    section: section === FIRST_SECTION_OF[SETTINGS_MODULE_OF[section]] ? undefined : section,
+    section: section === firstSectionOf(home, rights) ? undefined : section,
     // The payment provider's return and refresh addresses (#116) are Paying's alone.
     connection: section === 'paying' ? connection : undefined,
   }
@@ -361,8 +418,8 @@ export function canonicalScreenAddress(
   if (module === null) return plainScreenAddress(screen, query)
   const section = settingsSectionAt(module, oneOf(query, 'section'), offer)
   return {
-    screen: SETTINGS_SCREEN_OF[SETTINGS_MODULE_OF[section]],
-    query: settingsQueryOf(section, oneOf(query, 'connection')),
+    screen: SETTINGS_SCREEN_OF[moduleOfSection(section, offer.rights) ?? 'venue'],
+    query: settingsQueryOf(section, oneOf(query, 'connection'), offer.rights),
   }
 }
 

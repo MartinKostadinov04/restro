@@ -19,6 +19,7 @@ vi.mock('sonner', () => ({
 }))
 
 const VENUE = 'vn_0000000000000000000001'
+const EMAIL = 'owner@example.com'
 const ON = { ordering: true, reservations: true, song_requests: false }
 const OFF = { ordering: false, reservations: false, song_requests: false }
 
@@ -33,7 +34,7 @@ beforeEach(() => vi.clearAllMocks())
 
 describe('ModulesCard', () => {
   it('draws a switch per module as saved, song requests off until built', () => {
-    renderWithIntl(<ModulesCard venueId={VENUE} modules={ON} takesOrders canSwitch />)
+    renderWithIntl(<ModulesCard venueId={VENUE} email={EMAIL} modules={ON} takesOrders canSwitch />)
     expect(screen.getByRole('heading', { name: 'Modules' })).toBeTruthy()
     expect(switchOf('ordering').getAttribute('aria-checked')).toBe('true')
     expect(switchOf('reservations').getAttribute('aria-checked')).toBe('true')
@@ -46,7 +47,9 @@ describe('ModulesCard', () => {
 
   it('switches a module on and offers Undo, which switches it back', async () => {
     vi.mocked(switchModuleAction).mockResolvedValue({ ok: true, modules: ON })
-    renderWithIntl(<ModulesCard venueId={VENUE} modules={OFF} takesOrders canSwitch />)
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={OFF} takesOrders canSwitch />,
+    )
     await userEvent.click(switchOf('reservations'))
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
     expect(switchModuleAction).toHaveBeenCalledWith({
@@ -69,12 +72,16 @@ describe('ModulesCard', () => {
 
   it.each([
     ['ordering', 'guest_features_on', 'Turn the guest features off and publish first.'],
+    ['ordering', 'tables_open', 'Tables are still open tonight. Close them first.'],
+    ['reservations', 'booking_page_on', 'Turn the booking page off first.'],
     ['reservations', 'bookings_to_come', 'There are reservations for nights to come.'],
     ['ordering', 'no_bill', 'This venue cannot take orders onto a bill.'],
   ] as const)('words the %s refusal %s as the fix', async (module, error, sentence) => {
     vi.mocked(switchModuleAction).mockResolvedValue({ ok: false, error })
     const saved = error === 'no_bill' ? { ...ON, ordering: false } : ON
-    renderWithIntl(<ModulesCard venueId={VENUE} modules={saved} takesOrders canSwitch />)
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={saved} takesOrders canSwitch />,
+    )
     await userEvent.click(switchOf(module))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(sentence)
@@ -82,7 +89,9 @@ describe('ModulesCard', () => {
   })
 
   it('shows the switches read-only, and says who switches, to anyone but the owner', () => {
-    renderWithIntl(<ModulesCard venueId={VENUE} modules={ON} takesOrders canSwitch={false} />)
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={ON} takesOrders canSwitch={false} />,
+    )
     expect(switchOf('ordering').hasAttribute('disabled')).toBe(true)
     expect(switchOf('reservations').hasAttribute('disabled')).toBe(true)
     expect(screen.getByTestId('modules-read-only').textContent).toBe(
@@ -91,7 +100,9 @@ describe('ModulesCard', () => {
   })
 
   it('keeps a hand-made venue’s Ordering off and says why', () => {
-    renderWithIntl(<ModulesCard venueId={VENUE} modules={OFF} takesOrders={false} canSwitch />)
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={OFF} takesOrders={false} canSwitch />,
+    )
     expect(switchOf('ordering').hasAttribute('disabled')).toBe(true)
     expect(within(row('ordering')).getByTestId('modules-reason').textContent).toBe(
       'This venue cannot take orders onto a bill.',
@@ -100,9 +111,12 @@ describe('ModulesCard', () => {
   })
 
   it('reads in Bulgarian, the longest name included', () => {
-    renderWithIntl(<ModulesCard venueId={VENUE} modules={OFF} takesOrders canSwitch />, {
-      locale: 'bg',
-    })
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={OFF} takesOrders canSwitch />,
+      {
+        locale: 'bg',
+      },
+    )
     expect(screen.getByRole('heading', { name: 'Модули' })).toBeTruthy()
     expect(screen.getByText('Заявки за песни')).toBeTruthy()
     expect(screen.getByText('Поръчки на масата и Тази вечер')).toBeTruthy()

@@ -8,6 +8,9 @@ import { renderWithIntl } from '@/test-utils'
 import {
   canonicalScreenAddress,
   FIRST_SECTION_OF,
+  firstSectionOf,
+  hoursModuleOf,
+  hoursScreenOf,
   legacyVenueAddress,
   NO_SETTINGS_RIGHTS,
   SETTINGS_MODULE_OF,
@@ -296,6 +299,49 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
       '/venues/vn_1/tonight',
     )
   })
+})
+
+describe('Hours follows the module that is on (D155, #461)', () => {
+  const offer = (ordering: boolean, reservations: boolean) => ({
+    hasTill: true,
+    rights: { ...everything.rights, modules: { ordering, reservations } },
+  })
+
+  it('names the screen that shows Hours: Ordering’s, else Reservations’, else none', () => {
+    expect(hoursModuleOf({ ordering: true, reservations: true })).toBe('ordering')
+    expect(hoursModuleOf({ ordering: true, reservations: false })).toBe('ordering')
+    expect(hoursScreenOf({ ordering: false, reservations: true })).toBe('reservations-settings')
+    expect(hoursScreenOf({ ordering: false, reservations: false })).toBeNull()
+  })
+
+  it('makes Hours the first of Reservations’ sections with Ordering off', () => {
+    const { rights } = offer(false, true)
+    expect(settingsSectionsOf(true, rights, 'reservations')).toEqual(['hours', 'reservations'])
+    expect(settingsSectionsOf(true, rights, 'ordering')).toEqual([])
+    expect(firstSectionOf('reservations', rights)).toBe('hours')
+    // Unchanged with Ordering on.
+    expect(settingsSectionsOf(true, offer(true, true).rights, 'reservations')).toEqual([
+      'reservations',
+    ])
+  })
+
+  it.each([
+    // [ordering, reservations, screen, query, where it is sent (null: left as it is)]
+    [true, true, 'ordering-settings', '', null],
+    [true, true, 'reservations-settings', 'section=hours', '/venues/vn_1/ordering/settings'],
+    [false, true, 'reservations-settings', '', null],
+    [false, true, 'reservations-settings', 'section=hours', '/venues/vn_1/reservations/settings'],
+    [false, true, 'reservations-settings', 'section=reservations', null],
+    // With neither module on, Hours is not shown: the venue's own Settings opens instead.
+    [false, false, 'settings', 'section=hours', '/venues/vn_1/settings'],
+  ] as const)(
+    'ordering %s, reservations %s: %s?%s → %s',
+    (ordering, reservations, screen, query, to) => {
+      expect(
+        screenAddressRedirect('vn_1', screen, parse(query), offer(ordering, reservations)),
+      ).toBe(to)
+    },
+  )
 })
 
 describe('legacyVenueAddress: an old ?tab= link leads to the screen it meant (#460)', () => {

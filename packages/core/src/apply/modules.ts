@@ -9,6 +9,10 @@
 // switch from leaving something behind that nobody can reach (K12):
 // - ordering off while the guest features or the live menu still offer ordering, the bill, paying
 //   or a waiter call: guests would keep a service whose screens are gone;
+// - ordering off while a table is open or a sent order waits for its answer: Tonight's screens and
+//   commands would be gone with the night's work still on them;
+// - reservations off while the booking page takes requests: guests would fill in a form that is
+//   then refused;
 // - reservations off while bookings are to come (tonight's included): they would vanish from the
 //   screens with guests still coming;
 // - ordering on where the venue's source cannot take orders onto a bill: a hand-made venue has no
@@ -17,7 +21,10 @@
 import {
   type DbPool,
   publishPointers,
+  reservationSettings,
   reservations,
+  sentOrders,
+  sittings,
   snapshots,
   venues,
   withTenant,
@@ -51,6 +58,13 @@ export type ModulesErrorCode =
    * offer ordering, the bill, paying or a waiter call: turn them off and publish first.
    */
   | 'guest_features_on'
+  /**
+   * Ordering was being switched off while a table is open or a sent order waits for its answer:
+   * close them first.
+   */
+  | 'tables_open'
+  /** Reservations were being switched off while the booking page takes requests: turn it off first. */
+  | 'booking_page_on'
   /** Reservations were being switched off while bookings are to come (tonight's or later). */
   | 'bookings_to_come'
   /**
@@ -72,7 +86,11 @@ export class ModulesError extends Error {
 
 const InputSchema = z.strictObject({
   venueId: idSchema('vn'),
-  modules: VenueModulesSchema,
+  /**
+   * The modules to set; one left out keeps its stored value. Merged with the row read under the
+   * lock, so two people switching different modules at once both keep their change.
+   */
+  modules: VenueModulesSchema.partial(),
   /** The moment "to come" is counted from (tests); now by default. */
   now: z.date().optional(),
 })
@@ -81,9 +99,9 @@ const InputSchema = z.strictObject({
 export type SetModulesInput = z.input<typeof InputSchema>
 
 /**
- * Saves the venue's modules and returns what now applies. Other keys of `venues.settings` are left
- * alone. Idempotent: saving what is stored writes it again and refuses nothing (only a module that
- * changes is checked).
+ * Saves the venue's modules (those named; the rest keep their stored value) and returns what now
+ * applies. Other keys of `venues.settings` are left alone. Idempotent: saving what is stored writes
+ * it again and refuses nothing (only a module that changes is checked).
  */
 export async function setModules(
   pool: DbPool,
@@ -92,7 +110,7 @@ export async function setModules(
 ): Promise<VenueModules> {
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) throw new ModulesError('invalid_input', z.prettifyError(parsed.error))
-  const { venueId, modules } = parsed.data
+  const { venueId } = parsed.data
   const now = parsed.data.now ?? new Date()
 
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -107,6 +125,7 @@ export async function setModules(
     }
     const venue = locked.venue
     const previous = readModules(venue.settings)
+    const modules: VenueModules = { ...previous, ...parsed.data.modules }
 
     if (previous.ordering && !modules.ordering) {
       if (
@@ -118,8 +137,17 @@ export async function setModules(
           'turn the guest features off and publish before switching ordering off',
         )
       }
+      if (await tonightsWorkOpen(tx, venueId)) {
+        throw new ModulesError('tables_open', 'close the open tables before switching ordering off')
+      }
     }
     if (previous.reservations && !modules.reservations) {
+      if (await bookingPageTakesRequests(tx, venueId)) {
+        throw new ModulesError(
+          'booking_page_on',
+          'turn the booking page off before switching reservations off',
+        )
+      }
       const today = serviceDate(now, venue.timezone, venue.serviceDayEndsAt)
       if (await bookingsToCome(tx, venueId, today)) {
         throw new ModulesError('bookings_to_come', 'the venue has reservations for nights to come')
@@ -222,6 +250,46 @@ async function liveMenuOffersService(tx: WriteTx, venueId: string): Promise<bool
     if (!parsed.success) return true
     return parsed.data.features !== undefined && offersService(parsed.data.features)
   })
+}
+
+/** A sent order's states that still wait for the POS or for staff: neither added nor not sent. */
+const AWAITING_ANSWER = ['waiting', 'sending', 'checking', 'awaiting_approval', 'unconfirmed']
+
+/**
+ * Whether the night still has work only Tonight's screens can finish: a table open (a sitting not
+ * ended) or a sent order not answered. Switching Ordering off would refuse the commands that close
+ * them.
+ */
+async function tonightsWorkOpen(tx: WriteTx, venueId: string): Promise<boolean> {
+  const [sitting] = await tx
+    .select({ id: sittings.id })
+    .from(sittings)
+    .where(and(eq(sittings.venueId, venueId), isNull(sittings.endedAt)))
+    .limit(1)
+  if (sitting !== undefined) return true
+  const [sent] = await tx
+    .select({ id: sentOrders.id })
+    .from(sentOrders)
+    .where(and(eq(sentOrders.venueId, venueId), inArray(sentOrders.state, AWAITING_ANSWER)))
+    .limit(1)
+  return sent !== undefined
+}
+
+/** The part of the stored online settings this reads. */
+const BookingPageSchema = z.object({ bookingPage: z.unknown() }).partial()
+
+/**
+ * Whether the venue's booking page takes requests: the reservation settings' `online.bookingPage`.
+ * Read as `bookingPage === true` whatever else the object holds, the cautious answer: a page that
+ * might be on is turned off first (the switch on the Reservations screen rewrites it whole).
+ */
+async function bookingPageTakesRequests(tx: WriteTx, venueId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ online: reservationSettings.online })
+    .from(reservationSettings)
+    .where(eq(reservationSettings.venueId, venueId))
+  const parsed = BookingPageSchema.safeParse(row?.online)
+  return parsed.success && parsed.data.bookingPage === true
 }
 
 /** The statuses of a party still to come or still here: not ended, not declined. */
