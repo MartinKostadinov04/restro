@@ -76,6 +76,7 @@ import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { readerAtVenues } from './lib/seed-venue-role'
 
 const BID = 77
 const PLACES = [
@@ -141,7 +142,10 @@ async function restoreAreas(owner: pg.Pool, venueId: string): Promise<void> {
 }
 
 /** `areas-restore`: only that, for the test's `afterAll` (the test's own page may be gone by then). */
-/** The plain member of the demo organisation the tab is read as (S25): an account, no venue role. */
+/**
+ * The plain member of the demo organisation the tab is read as (S25): an account and a role at the
+ * venue that reads and changes nothing (D157).
+ */
 const MEMBER = { email: 'tables-member@demo-club.test', name: 'Tables Member' }
 
 /**
@@ -153,7 +157,7 @@ const MEMBER = { email: 'tables-member@demo-club.test', name: 'Tables Member' }
 async function member(): Promise<void> {
   assertDevEnvironment(process.env)
   const { password } = readAdminCredentials(process.env)
-  const { tenantId } = await demo()
+  const { tenantId, venueId } = await demo()
   const auth = createAuth({ scripts: true })
   const context = await auth.$context
   const hash = await context.password.hash(password)
@@ -188,6 +192,9 @@ async function member(): Promise<void> {
   } else if (membership.role !== 'member') {
     await db.update(authMember).set({ role: 'member' }).where(eq(authMember.id, membership.id))
   }
+  // A role at the venue, which reads and changes nothing: without a role at a venue a member opens
+  // none of its screens (D157).
+  await readerAtVenues('seed-tables-e2e', { tenantId, userId, displayName: MEMBER.name }, [venueId])
   console.log(JSON.stringify({ member: MEMBER.email }))
 }
 

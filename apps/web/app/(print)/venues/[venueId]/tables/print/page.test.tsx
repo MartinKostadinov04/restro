@@ -33,6 +33,25 @@ vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn(async 
 vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn(async () => null) }))
 vi.mock('@/server/assets', () => ({ getAssetStore: vi.fn() }))
 vi.mock('@/server/db', () => ({ getPool: vi.fn(() => ({})) }))
+// Who opens the page at the venue (D157): someone with a role there, not staff-only, so a person who
+// is not an owner or admin is a manager at the venue; a shared device is still a shared device.
+vi.mock('@/server/venue-viewer', async (original) => {
+  const actual = await original<typeof import('@/server/venue-viewer')>()
+  const { readModules } = await import('@restro/core')
+  const devices = await import('@/server/staff/shared-device')
+  return {
+    ...actual,
+    venueViewerFor: vi.fn(
+      async (person: { tenantId: string; sessionId: string }, venue: { settings?: unknown }) => ({
+        sharedDevice: (await devices.sharedDeviceOf(person.tenantId, person.sessionId)) !== null,
+        venueRole: true,
+        staffOnly: false,
+        reservations: true,
+        modules: readModules(venue.settings),
+      }),
+    ),
+  }
+})
 vi.mock('@/server/design/service', () => ({ loadVenueLogo: vi.fn(async () => null) }))
 vi.mock('@/server/env', () => ({ defaultQrBaseUrl: vi.fn(() => 'http://localhost:3000') }))
 vi.mock('@/server/reveal', () => ({

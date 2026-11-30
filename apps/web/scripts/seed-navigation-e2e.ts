@@ -1,6 +1,7 @@
 // Fixtures for the navigation end-to-end test (CF-09a, D74). Run by the test itself (`seed`):
 //
-//   seed   an organisation "Navigation Club" with an owner, a plain member and three venues (Aurora
+//   seed   an organisation "Navigation Club" with an owner, a plain member (a role that
+//          reads at each of them, D157) and three venues (Aurora
 //          Bar, Boulevard Club, zenith Lounge: the last one in lower case, to see the sidebar sort by
 //          name and not by letter case). Idempotent: what an earlier run made (the venue the test
 //          creates from the sidebar, with its menu and jobs) is removed first, so the organisation
@@ -18,6 +19,7 @@ import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Navigation Club', slug: 'navigation-club' }
 const OWNER_EMAIL = 'navigation-owner@demo-club.test'
@@ -56,6 +58,9 @@ async function ensureUser(
 
 /** Every table that holds an organisation's menus, children before parents. */
 const TENANT_TABLES = [
+  // The plain member's roles at the venues, before the venues they belong to.
+  'staff_assignments',
+  'venue_roles',
   'publish_pointers',
   'item_first_published',
   'snapshots',
@@ -126,10 +131,19 @@ async function seed(): Promise<void> {
 
   await clearOrganization(organizationId)
   const pool = getPool()
+  const made: string[] = []
   for (const venue of VENUES) {
-    const made = await provisionVenue(pool, organizationId, venue)
-    await provisionMenu(pool, organizationId, made.id)
+    const { id } = await provisionVenue(pool, organizationId, venue)
+    await provisionMenu(pool, organizationId, id)
+    made.push(id)
   }
+  // The plain member's role at each venue, which reads and changes nothing: without a role at a
+  // venue a member opens none of its screens and the sidebar does not list it (D157).
+  await readerAtVenues(
+    'seed-navigation-e2e',
+    { tenantId: organizationId, userId: memberId, displayName: 'Navigation Member' },
+    made,
+  )
   console.log(JSON.stringify({ level: 'info', event: 'seed_navigation_e2e_done', organizationId }))
 }
 
