@@ -218,6 +218,24 @@ export const TABLE_ACCESS = {
   guests: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   guest_private_notes: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
 
+  // Song requests (migration 0068; D162 to D174; ticket #521): written only by `applyService`,
+  // never deleted by the app. A withdrawal, a refusal, a release and the night's sweep are each a
+  // status on the request, never a deleted row, so the app needs no DELETE here either. The purge
+  // role erases a venue's rows with the venue and the night's rows when their retention ends.
+  song_prices: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  song_settings: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  song_nights: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  song_requests: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  song_supports: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  song_awaiting: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  song_cooldowns: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // Restro's own record of the music service's tracks (D173): platform-level, no tenant and no
+  // venue, because a song is the same song everywhere. Written by the music search's own narrow
+  // module (SR-2, #522), pinned by dependency-cruiser as the notice route is, not by a grant; the
+  // app never deletes one, and the purge role drops a song nothing refers to once D174's retention
+  // runs out. The second system table it may delete from.
+  songs: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+
   // The guest events (migration 0045; D142; ticket #335): what a guest's phone did, append-only
   // and free of personal data. Written only by `recordEvents()` in `@restro/core/events`, so the
   // app role has no UPDATE and no DELETE; the purge erases a venue's rows when their retention

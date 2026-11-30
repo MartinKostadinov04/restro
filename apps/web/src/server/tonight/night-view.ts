@@ -492,6 +492,12 @@ export interface LogLineView {
    * held or freed, a plan or a guest record kept, removed or erased. Null for every other kind.
    */
   readonly reservationStatus: string | null
+  /**
+   * A song-request entry's own code (#521): what the request, its greeting, its money, the door or
+   * the settings became. The DJ's reason for not playing a request is in the entry's details and
+   * belongs to his own screen, not to this line. Null for every other kind.
+   */
+  readonly songStatus: string | null
   /** A waiter call entry's kinds (#180): the one asked for, or all of a call that ended. */
   readonly callKinds: readonly string[]
   /** The Undo of "Handled" (RR-58): a `waiter_call.done` line that opens the call again. */
@@ -544,6 +550,18 @@ export interface LogView {
  * listed, archived or erased — and the Log's sentence picks the word for it. Nothing else of the
  * entry reaches the screen: a guest's name and number are never in the Log (D140).
  */
+/** The song-request kinds whose `to_state` is the line's own code (#521). */
+const SONG_KINDS = new Set<string>([
+  'song_request.asked',
+  'song_request.supported',
+  'song_request.status',
+  'song_request.greeting',
+  'song_request.money',
+  'songs.door',
+  'songs.night_end',
+  'song_settings.changed',
+])
+
 const RESERVATION_KINDS = new Set<string>([
   'reservation.created',
   'reservation.changed',
@@ -664,6 +682,7 @@ export function logLineView(
     openBills: line.openBills,
     endedEarly: line.kind === 'night.closed' && line.reason === 'ended_early',
     reservationStatus: RESERVATION_KINDS.has(line.kind) ? line.toState : null,
+    songStatus: SONG_KINDS.has(line.kind) ? line.toState : null,
     callKinds: line.callKinds,
     callUndone: line.kind === 'waiter_call.done' && line.toState === 'open',
     ...(line.kind === 'receipt.brought'
