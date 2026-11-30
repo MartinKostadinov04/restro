@@ -18,15 +18,14 @@ export async function generateMetadata() {
 }
 
 export default async function VenuePage({ params, searchParams }: PageProps<'/venues/[venueId]'>) {
-  const { venueId } = await params
   // Where an old Hours link leads follows the venue's modules (D155, #461). Both reads are the
   // request's cached ones the guard makes again; a venue not found is the guard's 404 below.
   const tenant = await requireTenant()
-  const found = await getVenue(tenant.organization.id, venueId)
+  const found = await getVenue(tenant.organization.id, (await params).venueId)
   const target = legacyVenueAddress(
     await searchParams,
     found === null ? undefined : readModules(found.settings),
   )
-  const { venue } = await venuePageGuard(venueId, target.screen)
+  const { venue } = await venuePageGuard((await params).venueId, target.screen)
   redirect(venuePath(venue.id, target.screen, target.query))
 }
