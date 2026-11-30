@@ -80,6 +80,8 @@ export {
   type GuestLinkStage,
   type GuestPayReply,
   GuestPayReplySchema,
+  type GuestPayRequest,
+  GuestPayRequestSchema,
   guestLinkPrepaymentAmount,
   guestLinkRefusalOf,
 } from './booking'

@@ -46,6 +46,7 @@ import {
   prepaymentLife,
   prepaymentWarnDue,
 } from './prepayment-life'
+import { prepaymentReceiptWanted, RECEIPT_EMAIL_DETAIL } from './prepayment-receipt'
 import { lockGuest, lockReservation, type Reservation, readSettings, refuse } from './rows'
 
 /** A token hash (sha256, hex): what a guest's link is known by, never the token. */
@@ -250,6 +251,11 @@ export const GuestPaySchema = z.strictObject({
   tokenHash: TokenHashSchema,
   /** The hash of this page's new payment handle: its card form's key (D127 2.2). */
   handleHash: TokenHashSchema,
+  /**
+   * The guest ticked "Email me the receipt" on the pay step (#668): kept only where the venue can
+   * send a prepayment's receipt (`prepaymentReceiptWanted`), as a boolean in the `asked` entry.
+   */
+  receiptByEmail: z.boolean().optional(),
 })
 export type GuestPayCommand = z.output<typeof GuestPaySchema>
 
@@ -347,9 +353,12 @@ export async function payReservationByGuest(
     .update(reservations)
     .set({ prepayPaymentId: paymentId, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(reservations.id, reservation.id))
+  // The guest's wish for the receipt by email, as the booking page's (#585, #668): a yes/no in
+  // this entry only; the address is read from his record when the receipt is issued.
   await logPrepayment(stx, reservation, paymentId, 'asked', {
     amountMinor,
     currency: reservation.prepayCurrency,
+    [RECEIPT_EMAIL_DETAIL]: await prepaymentReceiptWanted(stx, command.receiptByEmail === true),
   })
   stx.owePaymentStep(paymentId)
   return accepted(command.actionId, {
