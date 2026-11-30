@@ -98,6 +98,10 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: erased before the money, by `deleteDuePayments` or by `purgeService` above it',
   // `reservations`, erased by the venue purge only (`VENUE_SERVICE_CHILD_TABLES`, then `VENUE_SERVICE_TABLES`).
   'payments.payments_reservation_fk': 'children first: erased before the reservation it names',
+  // The prepayment a party's bill was credited with (#682, migration 0069, D181). Its writer only
+  // ever links a reservation of the payment's own venue, so it goes with its neighbour above.
+  'payments.payments_advance_reservation_fk':
+    'children first: erased before the reservation it names',
   'reservation_spots.reservation_spots_reservation_fk':
     'children first: erased before the reservation it names',
   // `sent_orders`, erased by `purgeService` at the sent order's `retain_until`.

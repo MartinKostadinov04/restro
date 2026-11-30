@@ -345,10 +345,11 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
   async function requestFor(venue: string, song: string) {
     const id = newId('sq')
     await query(
+      // A free request: it needs no price row and no payment, and the song row is what it names.
       `insert into restro.song_requests
          (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, status,
-          amount_minor, currency, source, actor, job_id)
-       values ($1, $2, $3, $4, 'song', $5, $6, 'waiting', 500, 'EUR', $7, $8, $9)`,
+          is_free, amount_minor, currency, source, actor, job_id)
+       values ($1, $2, $3, $4, 'song', $5, $6, 'waiting', true, 0, 'EUR', $7, $8, $9)`,
       [
         id,
         tenantId,
