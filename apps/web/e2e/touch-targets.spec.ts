@@ -498,6 +498,83 @@ async function walkTonight(page: Page, where: string) {
   }
 }
 
+// The phone's bottom bar (#464): each place and More hold the floor; the menu More opens too; the
+// Studio's selection bar sits above the bar (K9); and what takes focus is not left under the bar
+// (WCAG 2.4.11, focus not obscured). On a laptop there is no bar.
+test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear of it (#464)', async ({
+  browser,
+}) => {
+  const context = await browser.newContext(phone)
+  const page = await context.newPage()
+  try {
+    await openComposer(page)
+    const bar = page.getByTestId('venue-bottom-bar')
+    await expect(bar).toBeVisible()
+    // Studio, More, and at least one place for a service screen of a module that is on.
+    await expectFloor(page, 'the bottom bar', 2, '[data-testid="venue-bottom-bar"]')
+    await page.getByTestId('venue-bar-more').click()
+    // The menu's rows are links in a column, which the probe would take for links inside a
+    // sentence; their height is measured directly.
+    const rows = page.getByRole('menuitem')
+    await expect(rows.first()).toBeVisible()
+    // The menu opens with a zoom: a row measured half-way is smaller than it will be.
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter(
+            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+          )
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    )
+    for (const row of await rows.all()) {
+      const box = await row.boundingBox()
+      expect(box?.height ?? 0, 'a row of More').toBeGreaterThanOrEqual(FLOOR)
+    }
+    await page.keyboard.press('Escape')
+
+    // The selection bar lifts above the bar, never over it.
+    await page.getByTestId('item-row').first().getByRole('checkbox').click()
+    const selection = await page.getByTestId('selection-bar').boundingBox()
+    const barBox = await bar.boundingBox()
+    if (selection === null || barBox === null) throw new Error('a bar is not drawn')
+    expect(
+      selection.y + selection.height,
+      'selection bar ends above the bottom bar',
+    ).toBeLessThanOrEqual(barBox.y)
+    await page.getByTestId('clear-selection').click()
+
+    // Nothing is left under the bar: the page ends with a spacer as tall as the bar, and what takes
+    // focus is scrolled clear of it (`scroll-padding-bottom`, WCAG 2.4.11).
+    const { spacer, padding } = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight)
+      const gap = document.querySelector('[data-venue-bottom-bar]')?.previousElementSibling
+      return {
+        spacer: gap?.getBoundingClientRect().height ?? 0,
+        padding: Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
+      }
+    })
+    expect(spacer, 'the spacer under the page').toBeGreaterThanOrEqual(barBox.height - 1)
+    expect(padding, 'scroll padding keeps focus clear of the bar').toBeGreaterThanOrEqual(
+      barBox.height - 1,
+    )
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+})
+
+test('the bottom bar is not drawn on a laptop (#464)', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  try {
+    await openComposer(page)
+    await expect(page.getByTestId('venue-bottom-bar')).toBeHidden()
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+})
+
 test('Tonight: every control has a 44 px hit area on a phone', async ({ browser }) => {
   const context = await browser.newContext(phone)
   const page = await context.newPage()

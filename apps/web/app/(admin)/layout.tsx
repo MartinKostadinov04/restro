@@ -1,9 +1,10 @@
 import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
-import type { ReactNode } from 'react'
+import { type ReactNode, Suspense } from 'react'
 
 import { AdminFrameProvider } from '@/components/admin/admin-frame'
 import { AppSidebar } from '@/components/admin/app-sidebar'
+import { VenueBottomBar } from '@/components/admin/venue-bottom-bar'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
@@ -92,7 +93,14 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           organizationSettings={organizationSettings}
           user={{ name: user.name, email: user.email }}
         />
-        <SidebarInset className="min-w-0">{children}</SidebarInset>
+        <SidebarInset className="min-w-0">
+          {children}
+          {/* Below 768 px, the venue's places at the foot of the page (#464); a shared device keeps
+              its own row of screens instead. */}
+          <Suspense fallback={null}>
+            <VenueBottomBar venues={venues.map(({ id, screens }) => ({ id, screens }))} />
+          </Suspense>
+        </SidebarInset>
       </SidebarProvider>
     </AdminFrameProvider>
   )

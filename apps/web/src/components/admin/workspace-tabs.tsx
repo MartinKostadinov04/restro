@@ -4,14 +4,9 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useOptimistic, useTransition } from 'react'
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
+
+import { ScrollingTabList } from './scrolling-tab-list'
 
 import {
   firstSectionOf,
@@ -65,7 +60,12 @@ export function useUrlTab<V extends string>(
   return [current, select] as const
 }
 
-/** A tab bar (large screens) and a select (small screens) drawn from one list, and the panels. */
+/**
+ * A row of views drawn from one list, and the panels. The row is the same at every width: on a
+ * phone it scrolls sideways inside itself, with its last label cut off and a fade at the edge, and
+ * keeps the open view in sight (ScrollingTabList, #464, K8) — no dropdown, so every view is one tap
+ * away and visible.
+ */
 export function UrlTabs<V extends string>({
   defs,
   current,
@@ -73,8 +73,6 @@ export function UrlTabs<V extends string>({
   contents,
   label,
   listClassName,
-  selectClassName = 'w-full lg:hidden',
-  oneRow = false,
 }: {
   defs: readonly (WorkspaceTabDef & { readonly value: V })[]
   current: V
@@ -82,54 +80,20 @@ export function UrlTabs<V extends string>({
   contents: Partial<Record<V, ReactNode>>
   label: string
   listClassName?: string
-  /** The select's classes: the width it hides from must be the width `listClassName` shows from. */
-  selectClassName?: string
-  /**
-   * A list short enough for the narrowest screen — a shared device's Tonight and Reservations
-   * (#326, D141). The row is then drawn at every width and there is no select at all, so the tab
-   * a hostess needs at the door is one tap, in portrait as in landscape.
-   */
-  oneRow?: boolean
 }) {
   const t = useTranslations()
   return (
     <Tabs value={current} onValueChange={select} activationMode="manual">
       {/* One tab is no choice: a device whose role is off the door has Tonight alone (D141). */}
       {defs.length > 1 ? (
-        <>
-          {/* Whatever the list, the row scrolls inside itself rather than pushing the page. */}
-          <TabsList
-            className={
-              listClassName ??
-              (oneRow
-                ? 'inline-flex max-w-full overflow-x-auto overflow-y-hidden'
-                : 'hidden max-w-full overflow-x-auto overflow-y-hidden lg:inline-flex')
-            }
-            aria-label={label}
-          >
-            {defs.map(({ value, labelKey, icon: Icon }) => (
-              <TabsTrigger key={value} value={value}>
-                <Icon aria-hidden />
-                {t(labelKey)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          {oneRow ? null : (
-            <Select value={current} onValueChange={select}>
-              <SelectTrigger className={selectClassName} aria-label={label}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {defs.map(({ value, labelKey, icon: Icon }) => (
-                  <SelectItem key={value} value={value}>
-                    <Icon aria-hidden />
-                    {t(labelKey)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </>
+        <ScrollingTabList current={current} className={listClassName} aria-label={label}>
+          {defs.map(({ value, labelKey, icon: Icon }) => (
+            <TabsTrigger key={value} value={value}>
+              <Icon aria-hidden />
+              {t(labelKey)}
+            </TabsTrigger>
+          ))}
+        </ScrollingTabList>
       ) : null}
       {defs.map(({ value }) => (
         <TabsContent key={value} value={value} className="pt-2">
@@ -180,11 +144,6 @@ export function SettingsSections({
       select={select}
       contents={contents}
       label={t('switchSection')}
-      // A module's few sections fit one row beside the sidebar from lg (D156). If a longer label
-      // still tips it, the row starts at its first tab (a centred row that overflows cuts its
-      // start off) and scrolls inside itself with no visible bar, which would take the tabs'
-      // height (lane 5 S3, N1).
-      listClassName="hidden max-w-full justify-start overflow-x-auto overflow-y-hidden [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto lg:inline-flex [&::-webkit-scrollbar]:hidden *:min-h-8"
     />
   )
 }

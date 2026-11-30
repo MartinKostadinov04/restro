@@ -61,9 +61,6 @@ export function DeviceScreenRow({
       select={select}
       contents={{ [open]: children }}
       label={t('switchTab')}
-      // Tonight and the night's list fit a 390 px phone: no chooser between them at any width
-      // (RR-85, #326).
-      oneRow
     />
   )
 }
