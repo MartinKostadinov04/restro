@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."reservations" ADD COLUMN "ended_by_night" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "restro"."reservations" ADD CONSTRAINT "reservations_ended_by_night" CHECK (not "restro"."reservations"."ended_by_night" or "restro"."reservations"."status" in ('finished', 'no_show', 'not_seated', 'declined'));

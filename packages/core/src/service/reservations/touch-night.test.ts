@@ -3,7 +3,8 @@
 // rows a count covers. A writer that forgets would leave a closed night's counts stale with no
 // error anywhere, so the source is checked: each `update(reservations)` or `insert(reservations)`
 // is followed within a few lines by `touchNight(`, or says in a `counts-unaffected` comment why
-// none of the counted columns (kind, status, party size, deleted_at) can have moved.
+// none of the counted columns (kind, status, party size, deleted_at, the times, ended_by_night,
+// and the money record: prepay_state, prepay_minor, prepay_method) can have moved.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 

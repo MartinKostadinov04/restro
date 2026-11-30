@@ -272,7 +272,6 @@ export async function askPrepayment(
     providerKind: account.providerKind,
     ...stx.provenance,
   })
-  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({
@@ -284,6 +283,8 @@ export async function askPrepayment(
       updatedAt: sql`now()`,
     })
     .where(eq(reservations.id, booking.reservationId))
+  // The prepayment is counted by its night (#360, D144).
+  stx.touchNight(booking.serviceDate)
   await logPrepayment(
     stx,
     { id: booking.reservationId, guestId: booking.guestId },
@@ -548,11 +549,12 @@ export async function setPrepaymentAmount(
   if (reservation.prepayMinor === command.amountMinor) {
     return accepted(null, { details: { ...details, changed: false } })
   }
-  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({ prepayMinor: command.amountMinor, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(reservations.id, reservation.id))
+  // The prepayment is counted by its night (#360, D144).
+  stx.touchNight(reservation.serviceDate)
   await logPrepayment(stx, reservation, payment.id, 'amount', {
     amountMinor: command.amountMinor,
     fromMinor: reservation.prepayMinor,
@@ -657,11 +659,12 @@ async function markReservation(
   if (reservation.prepayPaymentId !== payment.id || reservation.prepayState === prepayState) {
     return false
   }
-  // counts-unaffected: only the prepayment's own columns move, which no night counts (D144).
   await stx.tx
     .update(reservations)
     .set({ prepayState, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(reservations.id, reservation.id))
+  // The prepayment is counted by its night (#360, D144).
+  stx.touchNight(reservation.serviceDate)
   return true
 }
 

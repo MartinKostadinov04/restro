@@ -478,6 +478,18 @@ describe('the reservation group of the end of the night (#408, D144)', () => {
     resCoversBooked: 18,
     resCoversSeated: 14,
     noShowRate: 25,
+    // The door's rest (#360): no screen reads it yet, the view passes it through.
+    door: {
+      resBlocks: 0,
+      resPrepayAsked: 0,
+      resPrepayTaken: 0,
+      resPrepayMinor: null,
+      resSatSeconds: null,
+      resLateSeconds: null,
+      resWaitedSeconds: null,
+      resBookedAheadSeconds: null,
+      resCancelLeadSeconds: null,
+    },
   }
   const words = en.tonight as unknown as Record<string, string>
   const say = (key: string) => words[key] ?? key
@@ -503,6 +515,17 @@ describe('the reservation group of the end of the night (#408, D144)', () => {
       resCoversBooked: 0,
       resCoversSeated: 0,
       noShowRate: null,
+      door: {
+        resBlocks: 0,
+        resPrepayAsked: 0,
+        resPrepayTaken: 0,
+        resPrepayMinor: null,
+        resSatSeconds: null,
+        resLateSeconds: null,
+        resWaitedSeconds: null,
+        resBookedAheadSeconds: null,
+        resCancelLeadSeconds: null,
+      },
     }
     const view = nightView(night({ reservations: zeros }), 'Europe/Sofia')
     expect(view.reservations).toEqual(zeros)

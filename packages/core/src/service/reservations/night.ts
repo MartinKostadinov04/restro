@@ -119,6 +119,7 @@ export async function sweepNightLines(
         status: to,
         queueKey: null,
         endedAt: sql`now()`,
+        endedByNight: true,
         ...stx.provenance,
         updatedAt: sql`now()`,
       })

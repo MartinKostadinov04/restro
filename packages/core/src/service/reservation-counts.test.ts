@@ -290,6 +290,19 @@ describe.skipIf(!hasDatabase)('the door on the end of the night (as the restro_a
       resCoversBooked: 0,
       resCoversSeated: 0,
       noShowRate: null,
+      // The door's rest (#360): counts are zero, medians have nothing to measure, and a role with
+      // night.view alone never gets the prepayment's money.
+      door: {
+        resBlocks: 0,
+        resPrepayAsked: 0,
+        resPrepayTaken: 0,
+        resPrepayMinor: null,
+        resSatSeconds: null,
+        resLateSeconds: null,
+        resWaitedSeconds: null,
+        resBookedAheadSeconds: null,
+        resCancelLeadSeconds: null,
+      },
     })
   })
 
