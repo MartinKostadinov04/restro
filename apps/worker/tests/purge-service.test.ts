@@ -22,7 +22,12 @@ import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { purgeProviderNotices, purgeService, purgeVenue } from '../src/jobs/purge'
+import {
+  PAYMENT_NAMING_TABLES,
+  purgeProviderNotices,
+  purgeService,
+  purgeVenue,
+} from '../src/jobs/purge'
 import { closeServiceDays, dueServiceDays } from '../src/jobs/service-day'
 import {
   allowSlowSetup,
@@ -932,5 +937,48 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     // The venue's song settings are the venue's, not the night's: no run of the service step
     // touches the catalogue either, which belongs to no venue.
     expect(await exists('songs', gone.song)).toBe(true)
+  })
+
+  it('clears every table that names a payment before the money goes, and no other (D67)', async () => {
+    // Read out of Postgres, not written down twice: every foreign key that points at `payments`.
+    const naming = (
+      await query<{ table: string }>(
+        `select distinct c.conrelid::regclass::text as table
+           from pg_constraint c
+          where c.contype = 'f' and c.confrelid = 'restro.payments'::regclass`,
+      )
+    )
+      .map((row) => row.table.replace(/^restro\./, ''))
+      .sort()
+    expect(naming).toEqual([...PAYMENT_NAMING_TABLES].sort())
+    // After a run of the retention step, no table that names a payment still holds a due one: a
+    // new table with a key into `payments` and no step of its own fails here, rather than aborting
+    // every organisation's purge in the night.
+    await purgeService({ purgePool }, { tenantId, now: NOW })
+    for (const table of naming) {
+      const [left] = await query<{ n: number }>(
+        `select count(*)::int as n from restro.${table}
+          where payment_id in (select id from restro.payments p
+                                where p.retain_until is not null and p.retain_until <= $1
+                                  and p.settled_at is not null and p.state <> 'unconfirmed'
+                                  and (p.dispute is null or p.dispute <> 'open'))`,
+        [NOW],
+      )
+      expect(left, table).toMatchObject({ n: 0 })
+    }
+  })
+
+  it("lets a supporter's row go with his payment, before his request is 18 months old (#521)", async () => {
+    const { venueId: v } = await venueWithTable('Boundary Bar')
+    // The night is not yet past the record cutoff, so the request itself stays; the payment
+    // settled a moment over 18 months ago, so the money is due. Erasing it with the supporter's
+    // row still naming it would abort the whole run.
+    const edge = await songNight(v, RECORD_KEPT, UNTIL_DUE)
+    const result = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(result.counts).toMatchObject({ song_supports: 1 })
+    expect(await exists('payments', edge.payment)).toBe(false)
+    expect(await exists('song_supports', edge.request, 'song_request_id')).toBe(false)
+    // The request is the night's row and keeps its own date: it goes at its own 18 months.
+    expect(await exists('song_requests', edge.request)).toBe(true)
   })
 })
