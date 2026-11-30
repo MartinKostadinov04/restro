@@ -3,7 +3,9 @@
 // button for the allergen sheet), the custom fields and the choices the dish offers. The choices
 // are listed, not selected, unless the guest can order the dish (the venue switched ordering on,
 // the host bound its services and the dish has ordering controls): then they are chosen here, with
-// a note, a quantity and "Add to bag" (services/dish-order.tsx).
+// a note, a quantity and "Add to bag" (services/dish-order.tsx), in a bar at the foot of the page.
+// Without ordering the page has no bar at its foot: the title already shows the item's name and
+// price, and a bar that only repeats them gives the guest nothing to press (#448).
 
 import type { ViewItem } from '@restro/shell'
 import { Fragment, useState } from 'react'
@@ -97,12 +99,6 @@ function DishBody({
           ))
         )}
       </div>
-      {!ordering && item.price !== null ? (
-        <div className="rm-detail-bar">
-          <Text value={item.name} page={locale} />
-          <strong>{item.price.text}</strong>
-        </div>
-      ) : null}
     </div>
   )
 }

@@ -589,24 +589,6 @@
 .rm-detail-allergens { color: var(--rm-muted) }
 .rm-detail-copy { padding-bottom: 110px }
 .rm-overlay-panel.is-detail .rm-detail-copy:first-child { padding-top: 72px }
-.rm-detail-bar { position: sticky }
-.rm-detail-bar { bottom: 0 }
-.rm-detail-bar { display: flex }
-.rm-detail-bar { justify-content: space-between }
-.rm-detail-bar { gap: 16px }
-.rm-detail-bar { align-items: center }
-.rm-detail-bar { min-height: 64px }
-.rm-detail-bar { padding: 12px 20px calc(12px + env(safe-area-inset-bottom)) }
-.rm-detail-bar { background: var(--rm-text) }
-.rm-detail-bar { color: var(--rm-bg) }
-.rm-detail-bar { font-size: 13px }
-.rm-detail-bar { font-weight: 800 }
-.rm-detail-bar { text-transform: uppercase }
-.rm-detail-bar { letter-spacing: 0.04em }
-.rm-detail-bar span { min-width: 0 }
-.rm-detail-bar span { overflow-wrap: anywhere }
-.rm-detail-bar strong { font-size: 17px }
-.rm-detail-bar strong { white-space: nowrap }
 @media (prefers-reduced-motion: reduce) .rm-overlay, .rm-overlay-panel, .rm img, .rm-item { animation: none !important }
 @media (prefers-reduced-motion: reduce) .rm-overlay, .rm-overlay-panel, .rm img, .rm-item { transition: none !important }
 @media (prefers-reduced-motion: reduce) .rm-overlay, .rm-overlay-panel, .rm img, .rm-item { transform: none !important }
@@ -807,8 +789,8 @@
 .rm[data-photos-frame="bleed"] .rm-detail { flex-direction: column }
 .rm[data-photos-frame="bleed"] .rm-detail-copy { flex: 1 0 auto }
 .rm[data-photos-frame="bleed"] .rm-detail-copy:first-child { padding-top: 72px }
-.rm[data-sheets-sheets="panel"] .rm-overlay-panel:not(.is-detail), .rm[data-sheets-sheets="panel"] .rm-footer, .rm[data-sheets-sheets="panel"] .rm-detail-bar { --rm-bg: var(--rm-text) }
-.rm[data-sheets-sheets="panel"] .rm-overlay-panel:not(.is-detail), .rm[data-sheets-sheets="panel"] .rm-footer, .rm[data-sheets-sheets="panel"] .rm-detail-bar { --rm-text: var(--rm-surface) }
+.rm[data-sheets-sheets="panel"] .rm-overlay-panel:not(.is-detail), .rm[data-sheets-sheets="panel"] .rm-footer { --rm-bg: var(--rm-text) }
+.rm[data-sheets-sheets="panel"] .rm-overlay-panel:not(.is-detail), .rm[data-sheets-sheets="panel"] .rm-footer { --rm-text: var(--rm-surface) }
 .rm[data-header-band="panel"] .rm-titleblock > p, .rm[data-header-band="panel"] .rm-language button:not([aria-pressed="true"]), .rm[data-sheets-sheets="panel"] .rm-footer > p, .rm[data-sheets-sheets="panel"] .rm-overlay-intro { color: var(--rm-muted) }
 .rm[data-sheets-sheets="panel"] .rm-allergen-sheet li:not(.is-present) { opacity: 1 }
 .rm[data-sheets-sheets="panel"] .rm-allergen-sheet li:not(.is-present) { color: var(--rm-muted) }
@@ -855,7 +837,6 @@
 .rm[data-dish-kind="sheet"] .rm-overlay-panel.is-dish .rm-detail-copy { flex: 1 0 auto }
 .rm[data-dish-kind="sheet"] .rm-overlay-panel.is-dish .rm-detail-photo img { max-height: 40dvh }
 .rm[data-dish-kind="sheet"] .rm-overlay-panel.is-dish .rm-detail-photo img { border-radius: 0px }
-.rm[data-dish-kind="sheet"] .rm-detail-bar { border-top: 1px solid var(--rm-border) }
 .rm { --ro-btn: clamp(32px, 8.6vw, 38px) }
 .rm { --ro-bar: clamp(46px, 12.4vw, 52px) }
 .rm { --ro-icon: clamp(16px, 4.4vw, 18px) }

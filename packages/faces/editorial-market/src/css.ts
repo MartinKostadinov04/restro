@@ -1342,30 +1342,6 @@ ${NAME_FIT_CSS}
 .rm-overlay-panel.is-detail .rm-detail-copy:first-child {
   padding-top: 72px;
 }
-.rm-detail-bar {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  align-items: center;
-  min-height: 64px;
-  padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
-  background: var(--rm-text);
-  color: var(--rm-bg);
-  font-size: calc(13px * var(--rm-type));
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.rm-detail-bar span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.rm-detail-bar strong {
-  font-size: calc(17px * var(--rm-type));
-  white-space: nowrap;
-}
 @media (prefers-reduced-motion: reduce) {
   .rm-overlay,
   .rm-overlay-panel,
@@ -2067,7 +2043,8 @@ ${NAME_FIT_CSS}
 .rm[data-photos-shape="portrait"] .rm-detail-photo img {
   height: auto;
 }
-/* A page with little on it keeps the name and price bar at the bottom of the screen. */
+/* A page with little on it fills the screen, so the order bar of an item that can be ordered sits at
+   its foot. */
 .rm[data-photos-frame="bleed"] .rm-overlay-panel.is-detail,
 .rm[data-dish-photo="small"] .rm-overlay-panel.is-detail {
   display: flex;
@@ -2124,20 +2101,17 @@ ${NAME_FIT_CSS}
 }
 /* Sheets and the footer. As with the header's band: the same rules, another pair in the two tokens. */
 .rm[data-sheets-sheets="panel"] .rm-overlay-panel:not(.is-detail),
-.rm[data-sheets-sheets="panel"] .rm-footer,
-.rm[data-sheets-sheets="panel"] .rm-detail-bar {
+.rm[data-sheets-sheets="panel"] .rm-footer {
   --rm-bg: var(--rm-ink);
   --rm-text: var(--rm-panel);
 }
 .rm[data-sheets-sheets="page"] .rm-overlay-panel:not(.is-detail),
-.rm[data-sheets-sheets="page"] .rm-footer,
-.rm[data-sheets-sheets="page"] .rm-detail-bar {
+.rm[data-sheets-sheets="page"] .rm-footer {
   --rm-bg: var(--rm-ink);
   --rm-text: var(--rm-page);
 }
 /* A band in the page's own colour needs an edge to read as one. */
-.rm[data-sheets-sheets="page"] .rm-footer,
-.rm[data-sheets-sheets="page"] .rm-detail-bar {
+.rm[data-sheets-sheets="page"] .rm-footer {
   border-top: 1px solid var(--rm-border);
 }
 /* On the page's or the panel's colour the quiet text is the venue's own muted colour, the one the
@@ -2287,9 +2261,6 @@ ${NAME_FIT_CSS}
 .rm[data-dish-kind="sheet"] .rm-overlay-panel.is-dish .rm-detail-photo img {
   max-height: 40dvh;
   border-radius: var(--rm-photo-corners);
-}
-.rm[data-dish-kind="sheet"] .rm-detail-bar {
-  border-top: 1px solid var(--rm-border);
 }
 .rm[data-dish-kind="sheet"][data-dish-photo="small"] .rm-detail {
   position: relative;
