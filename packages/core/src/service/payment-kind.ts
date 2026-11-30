@@ -1,10 +1,11 @@
-// The two shapes a payment row has (#582; D136 12.1). A table's payment (`on_bill`, `pay_first`)
-// pays a table's bill: it has its table and its sitting, and no reservation. A prepayment pays a
-// reservation from the booking page: it has its reservation, and no table, no sitting and no POS
-// step. The database holds this both ways (`payments_table_or_reservation`), and every reader goes
+// The three shapes a payment row has (#582, #523; D136 12.1, D163). A table's payment (`on_bill`,
+// `pay_first`) pays a table's bill: it has its table and its sitting, and nothing else. A
+// prepayment pays a reservation from the booking page: it has its reservation. One guest's support
+// of a song request has its request. Neither of the last two has a table, a sitting or a POS step.
+// The database holds all three ways (`payments_table_or_reservation`), and every reader goes
 // through these guards rather than through a null: a reader of tables asks `tablePaymentOf` (null
-// for a prepayment, which it then leaves out on purpose), a reader of reservations asks
-// `prepaymentOf`.
+// for a prepayment and for a song's payment, which it then leaves out on purpose), a reader of
+// reservations asks `prepaymentOf`, a reader of song requests asks `songPaymentOf`.
 
 import { payments, TABLE_PAYMENT_KINDS } from '@restro/db'
 import { inArray } from 'drizzle-orm'
@@ -32,17 +33,49 @@ export type Prepayment<T extends Shape & Pick<Row, 'reservationId'> = Row> = T &
   readonly reservationId: string
 }
 
+/**
+ * One guest's support of a song request (#521, #523; D163): its request is set, and it has no
+ * table, no sitting and no reservation. Like a prepayment it never enters the bill's route.
+ */
+export type SongPayment<T extends Shape & Pick<Row, 'songRequestId'> = Row> = T & {
+  readonly kind: 'song_request'
+  readonly tableId: null
+  readonly sittingId: null
+  readonly songRequestId: string
+}
+
 /** True for a reservation's prepayment. */
 export function isPrepayment(row: Pick<Row, 'kind'>): boolean {
   return row.kind === 'prepayment'
 }
 
+/** True for one guest's support of a song request (#523). */
+export function isSongPayment(row: Pick<Row, 'kind'>): boolean {
+  return row.kind === 'song_request'
+}
+
 /**
- * The row as a table's payment, or null for a prepayment. A table's kind without its table or
- * sitting cannot be stored (the check), so meeting one throws rather than being read as either.
+ * The row as a song request's payment, or null for any other kind (#523). The database holds the
+ * shape both ways (`payments_table_or_reservation`), so a row of this kind without its request, or
+ * with a table, cannot be stored and meeting one throws.
+ */
+export function songPaymentOf<T extends Shape & Pick<Row, 'songRequestId'>>(
+  row: T,
+): SongPayment<T> | null {
+  if (row.kind !== 'song_request') return null
+  if (row.songRequestId === null || row.tableId !== null || row.sittingId !== null) {
+    throw new Error('a song payment without its request, or with a table')
+  }
+  return row as SongPayment<T>
+}
+
+/**
+ * The row as a table's payment, or null for a prepayment or a song request's payment. A table's
+ * kind without its table or sitting cannot be stored (the check), so meeting one throws rather than
+ * being read as either.
  */
 export function tablePaymentOf<T extends Shape>(row: T): TablePayment<T> | null {
-  if (row.kind === 'prepayment') return null
+  if (row.kind === 'prepayment' || row.kind === 'song_request') return null
   if (!(TABLE_PAYMENT_KINDS as readonly string[]).includes(row.kind)) {
     throw new Error(`a payment of an unknown kind: ${row.kind}`)
   }
@@ -58,7 +91,7 @@ export function tablePaymentOf<T extends Shape>(row: T): TablePayment<T> | null 
  */
 export function tablePaymentOnly<T extends Shape>(row: T): TablePayment<T> {
   const table = tablePaymentOf(row)
-  if (table === null) throw new Error('a prepayment where only a table payment can be')
+  if (table === null) throw new Error('a payment with no table where only a table payment can be')
   return table
 }
 

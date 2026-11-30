@@ -27,6 +27,11 @@
 //   finds a warning already raised and writes nothing. A captured one whose receipt still has
 //   neither a number nor a to-do `PREPAYMENT_RECEIPT_REACH_MS` after the capture (#585) is
 //   prepared again: that run issues it, or hands it to the till (`not_reached`).
+// - takes one supporter's song-request hold on (#523, `./song-holds.ts`): it has no table either,
+//   so none of the table's rules is its, and it is never reported stuck. A held one is prepared
+//   once its request is settled or its play-mark's undo window has passed (`songStepDue`: the
+//   command's own step was lost), and **read back before the provider's authorisation deadline**
+//   (`songReconcileDue`), which is the one deadline no tap of the DJ's can wait for.
 // The queues hold one waiting job per payment, so a payment already queued is not queued twice.
 // One worker runs for the pilot: "a close is sent once" holds within one process (the close's
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
@@ -36,10 +41,12 @@ import { JOB_NAMES, prepareJob, providerRef } from '@restro/core'
 import {
   applyService,
   isFinalPaymentState,
+  MARK_UNDO_MS,
   PAYMENT_UNCONFIRMED_REASONS,
   PREPAYMENT_RECEIPT_REACH_MS,
   PREPAYMENT_WARN_BEFORE_MS,
   RECEIPT_EMAIL_KEPT_MS,
+  SONG_RECONCILE_BEFORE_MS,
 } from '@restro/core/service'
 import {
   authOrganization,
@@ -97,6 +104,36 @@ export interface RecoveryRow {
    * prepayment has a step to take. Left out for a table's payment.
    */
   readonly prepaymentAnswered?: boolean
+  /**
+   * A song request's hold has a step to take (#523): the supporter took his support back, or the
+   * request is settled one way or another — the play-mark past its undo window included. Left out
+   * for every other kind.
+   */
+  readonly songStepDue?: boolean
+  /**
+   * A song request's standing hold is near the provider's own authorisation deadline (#523,
+   * `SONG_RECONCILE_BEFORE_MS`): it is read back before it runs out, so a hold the provider has
+   * dropped is never left in Restro's record as money still frozen.
+   */
+  readonly songReconcileDue?: boolean
+}
+
+/**
+ * What a pass does about one supporter's song-request hold (#523). Pure. It has no table, so none
+ * of the table's rules is its, and it is never reported stuck: that alert is the table payment's.
+ */
+function songHoldActions(row: RecoveryRow): readonly RecoveryAction[] {
+  const stale = row.idleMs >= PAYMENT_STALE_MS
+  if (row.state === 'awaiting_guest') return stale ? ['check'] : []
+  if (row.state === 'cancelling' && (row.releaseRefused || row.holdUnread)) {
+    return ['read_back_later']
+  }
+  if (row.state === 'held') {
+    // The provider's deadline first: it is the one thing no tap of anyone's can wait for.
+    if (row.songReconcileDue === true) return ['check']
+    return row.songStepDue === true && stale ? ['prepare'] : []
+  }
+  return (row.state === 'priced' || row.state === 'cancelling') && stale ? ['prepare'] : []
 }
 
 /** What a pass does about a payment. */
@@ -119,6 +156,7 @@ function prepaymentActions(row: RecoveryRow): readonly RecoveryAction[] {
 /** What a pass does about one payment (pure: the clock tests drive it). */
 export function recoveryActions(row: RecoveryRow): readonly RecoveryAction[] {
   if (row.kind === 'prepayment') return prepaymentActions(row)
+  if (row.kind === 'song_request') return songHoldActions(row)
   if (row.state === 'awaiting_guest') return row.idleMs >= PAYMENT_STALE_MS ? ['check'] : []
   if (row.state === 'cancelling' && row.releaseRefused) return ['read_back_later']
   if (row.state === 'cancelling' && row.holdUnread) {
@@ -228,6 +266,23 @@ export async function recoverPayments(
             from restro.reservations r
             where r.id = ${payments.reservationId}
               and (r.status <> 'requested' or r.deleted_at is not null))`,
+            // A song request's hold with a step to take (#523): its supporter took his support
+            // back, or the request is settled - a play-mark past the DJ's undo window included.
+            // `songPaymentStep` decides again under the locks; this only says "look at it".
+            songStepDue: sql<boolean>`${payments.kind} = 'song_request' and exists (select 1
+            from restro.song_requests r
+            left join restro.song_supports s
+              on s.song_request_id = r.id and s.payment_id = ${payments.id}
+            where r.id = ${payments.songRequestId}
+              and (s.withdrawn_at is not null
+                or (r.status = 'played'
+                  and r.marked_at <= now() - make_interval(secs => ${MARK_UNDO_MS / 1000}))
+                or r.status not in ('waiting', 'with_dj', 'played')))`,
+            // The same hold within `SONG_RECONCILE_BEFORE_MS` of the provider's own authorisation
+            // deadline: read back before it runs out (#523).
+            songReconcileDue: sql<boolean>`${payments.kind} = 'song_request'
+            and ${payments.captureBefore} is not null
+            and ${payments.captureBefore} - make_interval(secs => ${SONG_RECONCILE_BEFORE_MS / 1000}) <= now()`,
             // A held prepayment within 48 hours of its own deadline, its request unanswered and no
             // warning raised yet (#583): `prepayment.warn` decides again under its locks.
             warnDue: sql<boolean>`${payments.kind} = 'prepayment' and ${payments.state} = 'held'
@@ -308,6 +363,8 @@ export async function recoverPayments(
             releaseRefused: row.releaseRefused === true,
             holdUnread: row.holdUnread === true,
             prepaymentAnswered: row.prepaymentAnswered === true,
+            songStepDue: row.songStepDue === true,
+            songReconcileDue: row.songReconcileDue === true,
           })
           for (const action of actions) {
             if (action === 'check') {

@@ -151,6 +151,40 @@ export const SONG_REASONS = [
 /** One reason a request did not play. */
 export type SongReason = (typeof SONG_REASONS)[number]
 
+/**
+ * Why a *hold* ended, where the request itself says nothing (ticket #523). These are the provider's
+ * own endings, and they are kept apart from `SONG_REASONS` on purpose: those eight answer "why did
+ * the song not play", which is what the DJ's screen and the guest's message read; these five answer
+ * "why is this card no longer held", which only the money's own Log entry reads. Every one of them
+ * is still a release and never a refund (decision log row 1.18).
+ */
+export const SONG_HOLD_REASONS = [
+  /** The provider would not authorise the card at all: nothing was ever held. */
+  'hold_refused',
+  /** The provider no longer holds it: its own authorisation deadline ran out (D127). */
+  'hold_expired',
+  /** Our hold call had no answer: whatever it made was found and let go (D127 3.9). */
+  'hold_unknown',
+  /** The guest never finished the card form, so no hold was completed. */
+  'card_not_completed',
+  /** The venue's payment account cannot take a payment now (D125). */
+  'paying_unavailable',
+  /**
+   * The song played, the capture was refused, and the hold was let go: the venue lost the sale and
+   * the guest was never charged. D163 puts that loss on the venue on purpose.
+   */
+  'capture_refused',
+] as const
+
+/**
+ * Every reason a song payment can be released with: why the song did not play, or why the hold
+ * itself ended. A capture has no reason — it has an amount.
+ */
+export const SONG_MONEY_REASONS = [...SONG_REASONS, ...SONG_HOLD_REASONS] as const
+
+/** One reason a song payment was released. */
+export type SongMoneyReason = (typeof SONG_MONEY_REASONS)[number]
+
 /** The reasons the DJ himself taps: D167's four, with no platform reason among them. */
 export const SONG_DJ_REASONS = [
   'not_my_set',

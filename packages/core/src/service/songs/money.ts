@@ -12,9 +12,26 @@
 // to give back. The Log says `released`, and the refund kinds of the paying side are never written
 // by a song command.
 //
-// The provider call itself is SR-3's, outside any transaction (rule 7, D127). These two commands
-// only write down what it answered, as compare-and-sets on the payment's state, so a job whose
-// answer was lost can run again and change nothing (`by_state`).
+// The provider calls themselves are the worker's, outside any transaction (rule 7, D127). Every
+// command here only writes down what the provider answered, as compare-and-sets on the payment's
+// state, so a job whose answer was lost can run again and change nothing (`by_state`).
+//
+// **Ticket #523 added the rest of the hold's life to this file on purpose**, rather than beside it:
+// the guardrail that keeps the capture road single (`capture-paths.test.ts`) reads this folder file
+// by file and allows the word `captured` in this one alone. Keeping the hold's creation, its
+// reading and its ending here keeps that guardrail literally true instead of widening it, and keeps
+// every write of a song's money under one lock helper (`lockSongPayment`).
+//
+//   priced          the worker makes the provider's hold (`createHold`) → `songs.hold_created`, and
+//                   the guest's card form waits; refused or unanswered, the hold ends before it
+//                   began (`songs.hold_unknown`, or a release with the provider's own reason)
+//   awaiting_guest  the reading (`songs.hold_checked`): a hold for exactly the price → `held`; the
+//                   provider's own cancel, or the form's time running out → released
+//   held            `songPaymentStep` decides: the play-mark captures, everything else releases.
+//                   Before the provider's authorisation deadline the hold is read back, so a hold
+//                   the provider has dropped is never mistaken for money still frozen
+//   cancelling      a hold that may stand with nobody to ask (`hold_unknown`): found, let go,
+//                   released
 
 import { payments, songSupports } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
@@ -25,12 +42,29 @@ import { accepted, refused, type ServiceResult } from '../results'
 import {
   lockRequestOnItsNight,
   refuse,
-  type SongReason,
+  SONG_MONEY_REASONS,
+  type SongMoneyReason,
   type SongRequest,
   type SongSupport,
   songCaptureMinor,
   songPaymentStep,
 } from './rows'
+
+/**
+ * How long the guest has at the card form before his hold is let go (D127, as a booking's
+ * prepayment counts it). A song request is one tap in a dark room, so the window is the same ten
+ * minutes rather than a shorter one invented here.
+ */
+export const SONG_FORM_MS = 10 * 60_000
+
+/**
+ * How long before the provider's own authorisation deadline a standing hold is read back
+ * (ticket #523). An authorisation expires; the money is then no longer frozen, whatever Restro's
+ * row says. Reading it back an hour early leaves room for a failed read and its retries, and is far
+ * inside every documented hold lifetime (the provider's `holdDays`, 7 for the one provider Restro
+ * has: `packages/payments/stripe/src/provider.ts`).
+ */
+export const SONG_RECONCILE_BEFORE_MS = 60 * 60_000
 
 /** What the worker read back from the provider after taking the money. */
 export interface CaptureSongHoldRequest {
@@ -42,7 +76,7 @@ export interface CaptureSongHoldRequest {
 /** What the worker read back after letting a hold go. */
 export interface ReleaseSongHoldRequest {
   readonly paymentId: string
-  readonly reason: SongReason
+  readonly reason: SongMoneyReason
 }
 
 /** The states a song payment may still be taken from: our hold stands, or may still stand. */
@@ -128,6 +162,280 @@ export async function releaseSongHold(
     },
   })
   return accepted(null, { details: { state: 'released' } })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hold itself: made, read, and ended before it began
+
+/**
+ * What a provider may say one payment is doing (`ProviderPayment['status']`). It lives here, with
+ * the one function allowed to write a capture down, so that the word stays in this file alone: the
+ * command's schema reads this list rather than repeating it (`capture-paths.test.ts`).
+ */
+export const SONG_HOLD_READING_STATUSES = [
+  'awaiting_guest',
+  'held',
+  'captured',
+  'released',
+  'failed',
+] as const
+
+/** The provider's reading of one song payment (`ProviderPayment`, restated field by field). */
+export interface SongHoldReading {
+  readonly ref: string
+  readonly status: (typeof SONG_HOLD_READING_STATUSES)[number]
+  readonly needsGuestAction: boolean
+  readonly currency: string
+  readonly amountMinor: number
+  readonly heldMinor: number
+  readonly capturedMinor: number
+  readonly captureBefore: string | null
+  readonly threeDs: string | null
+  readonly authorisationCode: string | null
+}
+
+/** The hold the worker made at the provider, and the values the guest's card form needs. */
+export interface SongHoldCreatedRequest {
+  readonly paymentId: string
+  readonly providerPaymentRef: string
+  readonly formValues: Readonly<Record<string, string>>
+}
+
+/** What the provider says about this payment now. */
+export interface SongHoldCheckedRequest {
+  readonly paymentId: string
+  readonly reading: SongHoldReading
+}
+
+/** A hold whose own call had no answer: it may stand, so it is found and let go. */
+export interface SongHoldUnknownRequest {
+  readonly paymentId: string
+}
+
+/**
+ * When a standing hold must be read back from the provider: `SONG_RECONCILE_BEFORE_MS` before the
+ * provider's own authorisation deadline. Null where the provider named no deadline, which is the
+ * only honest answer — Restro never invents one. Pure.
+ */
+export function songHoldReconcileAt(payment: { readonly captureBefore: Date | null }): Date | null {
+  if (payment.captureBefore === null) return null
+  return new Date(payment.captureBefore.getTime() - SONG_RECONCILE_BEFORE_MS)
+}
+
+/**
+ * True when a standing hold is to be read back now: its deadline is near enough, or already past.
+ * A hold with no named deadline is never due by the clock — the night's sweep ends it instead. Pure.
+ */
+export function songHoldReconcileDue(
+  payment: { readonly captureBefore: Date | null },
+  now: Date,
+): boolean {
+  const at = songHoldReconcileAt(payment)
+  return at !== null && now.getTime() >= at.getTime()
+}
+
+/**
+ * The reason a release is written with. The hold's own ending wins where the payment already
+ * carries one (`cancelling` after an unanswered call), then the guest's withdrawal, then the
+ * request's own reason — which every path that settles a request sets (`door.ts`, `queue.ts`). A
+ * request still open with nothing to say means the hold is ending for the provider's sake alone,
+ * and `fallback` names which. Pure.
+ */
+export function songReleaseReason(
+  payment: { readonly reason: string | null },
+  request: Pick<SongRequest, 'reason'>,
+  support: Pick<SongSupport, 'withdrawnAt'>,
+  fallback: SongMoneyReason,
+): SongMoneyReason {
+  const known = (code: string | null): SongMoneyReason | null =>
+    code !== null && (SONG_MONEY_REASONS as readonly string[]).includes(code)
+      ? (code as SongMoneyReason)
+      : null
+  return (
+    known(payment.reason) ??
+    (support.withdrawnAt !== null ? 'guest_withdrew' : null) ??
+    known(request.reason) ??
+    fallback
+  )
+}
+
+/**
+ * `songs.hold_created`: the provider's hold is made and the guest's card form may open. A payment
+ * already carrying another provider payment is a mismatch rather than an overwrite: two holds on
+ * one supporter's money is exactly what must never be written down as one.
+ */
+export async function songHoldCreated(
+  stx: ServiceTx,
+  command: SongHoldCreatedRequest,
+): Promise<ServiceResult> {
+  const locked = await lockSongPayment(stx, command.paymentId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { payment, request } = locked
+  if (
+    payment.providerPaymentRef !== null &&
+    payment.providerPaymentRef !== command.providerPaymentRef
+  ) {
+    return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+  }
+  if (payment.state === 'priced') {
+    const ends = new Date((await stx.dbNow()).getTime() + SONG_FORM_MS)
+    await stx.tx
+      .update(payments)
+      .set({
+        state: 'awaiting_guest',
+        providerPaymentRef: command.providerPaymentRef,
+        formValues: command.formValues,
+        confirmBy: ends,
+        sessionEndsAt: ends,
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(payments.id, payment.id))
+    await stx.log({
+      kind: 'song_request.money',
+      songRequestId: request.id,
+      paymentId: payment.id,
+      fromState: 'priced',
+      toState: 'awaiting_guest',
+      details: { amountMinor: payment.amountMinor ?? 0, currency: payment.currency },
+    })
+    return accepted(null, { details: { state: 'awaiting_guest', changed: true } })
+  }
+  // A hold whose call had no answer was marked `cancelling` before this answer arrived: the
+  // reference is still written down, so the release can find what to let go.
+  if (payment.state === 'cancelling' && payment.providerPaymentRef === null) {
+    await stx.tx
+      .update(payments)
+      .set({
+        providerPaymentRef: command.providerPaymentRef,
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(payments.id, payment.id))
+    return accepted(null, { details: { state: 'cancelling', changed: true } })
+  }
+  return accepted(null, { details: { state: payment.state, changed: false } })
+}
+
+/**
+ * `songs.hold_checked`: what the provider says about this payment now.
+ *
+ * - **Money the provider says it took** goes to `captureSongHold` and nowhere else, so even a
+ *   capture Restro did not ask for is written down only where the play-mark allows it. Refused, the
+ *   answer says `capture_not_due` and the worker raises it: money moved that no play-mark justifies.
+ * - **At the card form**: a hold for exactly the price, in the right currency, becomes `held` and
+ *   records the provider's authorisation deadline, which is what the reconciliation later reads.
+ *   A payment the provider dropped, or a form whose time has run out, releases.
+ * - **Held**: a hold the provider no longer holds is released `hold_expired` — and it is released
+ *   only on a reading that shows it gone, never on a release Restro merely asked for (the ticket's
+ *   "never confuse a pending release with money already back").
+ */
+export async function songHoldChecked(
+  stx: ServiceTx,
+  command: SongHoldCheckedRequest,
+): Promise<ServiceResult> {
+  const locked = await lockSongPayment(stx, command.paymentId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { payment, request } = locked
+  const read = command.reading
+  if (payment.providerPaymentRef !== null && payment.providerPaymentRef !== read.ref) {
+    return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+  }
+  if (read.status === 'captured') {
+    // The one road to a capture, taken even for a capture nobody here asked for.
+    return await captureSongHold(stx, {
+      paymentId: payment.id,
+      capturedMinor: read.capturedMinor,
+    })
+  }
+  const gone = read.status === 'released' || read.status === 'failed'
+  if (payment.state === 'held') {
+    if (!gone) return accepted(null, { details: { state: 'held', changed: false } })
+    return await releaseSongHold(stx, { paymentId: payment.id, reason: 'hold_expired' })
+  }
+  if (payment.state !== 'awaiting_guest') {
+    return accepted(null, { details: { state: payment.state, changed: false } })
+  }
+  if (
+    read.status === 'held' &&
+    read.heldMinor === payment.amountMinor &&
+    read.amountMinor === payment.amountMinor &&
+    read.currency === payment.currency
+  ) {
+    await stx.tx
+      .update(payments)
+      .set({
+        state: 'held',
+        formValues: null,
+        captureBefore: read.captureBefore === null ? null : new Date(read.captureBefore),
+        threeDsResult: read.threeDs,
+        authorisationCode: read.authorisationCode,
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(payments.id, payment.id))
+    await stx.log({
+      kind: 'song_request.money',
+      songRequestId: request.id,
+      paymentId: payment.id,
+      fromState: 'awaiting_guest',
+      toState: 'held',
+      details: {
+        amountMinor: payment.amountMinor ?? 0,
+        currency: payment.currency,
+        captureBefore: read.captureBefore,
+      },
+    })
+    return accepted(null, {
+      details: { state: 'held', changed: true, captureBefore: read.captureBefore },
+    })
+  }
+  if (gone) {
+    return await releaseSongHold(stx, { paymentId: payment.id, reason: 'card_not_completed' })
+  }
+  const now = (await stx.dbNow()).getTime()
+  if (payment.sessionEndsAt !== null && now >= payment.sessionEndsAt.getTime()) {
+    return await releaseSongHold(stx, { paymentId: payment.id, reason: 'card_not_completed' })
+  }
+  return accepted(null, { details: { state: 'awaiting_guest', changed: false } })
+}
+
+/**
+ * `songs.hold_unknown`: the hold's own call had no answer, so a hold may stand at the provider with
+ * nothing in Restro pointing at it. The payment is marked `cancelling`, which is a durable
+ * instruction to find it and let it go — the request itself may still be waiting happily, and
+ * `songPaymentStep` would say `wait` forever without this.
+ */
+export async function songHoldUnknown(
+  stx: ServiceTx,
+  command: SongHoldUnknownRequest,
+): Promise<ServiceResult> {
+  const locked = await lockSongPayment(stx, command.paymentId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { payment, request } = locked
+  if (payment.state !== 'priced' && payment.state !== 'awaiting_guest') {
+    return accepted(null, { details: { state: payment.state, changed: false } })
+  }
+  await stx.tx
+    .update(payments)
+    .set({
+      state: 'cancelling',
+      reason: 'hold_unknown' satisfies SongMoneyReason,
+      formValues: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(payments.id, payment.id))
+  await stx.log({
+    kind: 'song_request.money',
+    songRequestId: request.id,
+    paymentId: payment.id,
+    fromState: payment.state,
+    toState: 'cancelling',
+    reason: 'hold_unknown',
+    details: { amountMinor: payment.amountMinor ?? 0, currency: payment.currency },
+  })
+  return accepted(null, { details: { state: 'cancelling', changed: true } })
 }
 
 // ---------------------------------------------------------------------------------------------
