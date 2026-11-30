@@ -183,7 +183,7 @@ export function TableCard({
             {row.qrSvg !== null ? (
               <button
                 type="button"
-                className="block size-16 overflow-hidden rounded-md border bg-white focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                className="block size-16 overflow-hidden rounded-md border bg-white focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
                 aria-label={t('row.enlarge', { table: shown })}
                 onClick={() => setEnlarged(true)}
                 data-testid="qr-thumb"

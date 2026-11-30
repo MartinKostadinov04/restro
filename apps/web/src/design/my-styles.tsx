@@ -235,7 +235,7 @@ export function MyStyles({
                 data-testid="design-my-style-tile"
                 data-style-id={entry.kind === 'saved' ? entry.style.id : undefined}
                 data-venue-id={entry.kind === 'venue' ? entry.venue.venueId : undefined}
-                className="grid cursor-pointer gap-2 rounded-md border p-2 has-checked:border-primary has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-70"
+                className="grid cursor-pointer gap-2 rounded-md border p-2 has-checked:border-primary has-focus-visible:ring-[3px] has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-70"
               >
                 <div className="relative h-32 overflow-hidden rounded-sm bg-muted/40">
                   {specimen !== null && draft.state === 'ready' ? (

@@ -114,7 +114,7 @@ function Tile({ tile, view, onOpen }: { tile: TableTile; view: TonightView; onOp
       disabled={busy}
       className={cn(
         className,
-        'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60',
+        'outline-none focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60',
       )}
       onClick={onOpen}
     >
