@@ -604,7 +604,9 @@ export async function fillAwaitingSet(
   const room = settings.awaitingSetSize - held
   if (room <= 0) return 0
   const waiting = (await waitingRequests(stx, night.serviceDate)).filter(
-    (request) => request.greetingState === null || request.greetingState === 'approved',
+    // Only a greeting still waiting for his eyes keeps a request out: a refused one leaves its song
+    // standing (D169: "refusing a greeting keeps the song"), and the song takes its place.
+    (request) => request.greetingState !== 'waiting',
   )
   const entering = waiting.slice(0, room)
   if (entering.length === 0) return 0

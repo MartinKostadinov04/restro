@@ -4,13 +4,13 @@
 // screen the person does not open is neither on the bar nor under More, and the page decides again.
 //
 // The bar holds the service screens of the modules that are on, in D141's landing order
-// (Reservations, then Tonight; a song requests queue joins them when it is built), then the Studio:
+// (Reservations, then Tonight, then the DJ's song requests, #526), then the Studio:
 // four at most before More. More lists only what the bar lacks (Tables & QR, Design and every
 // Settings; the plan's K7, K17). The Studio's slot is not fixed: it follows however many service
 // screens the venue has on (K19). Fewer than two destinations is no bar at all (K10), because one
 // is nothing to choose between.
 import type { VenueScreen } from '@restro/core'
-import { PaletteIcon } from 'lucide-react'
+import { MusicIcon, PaletteIcon } from 'lucide-react'
 
 import { VENUE_NAV_GROUPS, type VenueNavEntry } from './venue-nav-defs'
 
@@ -18,7 +18,12 @@ import { VENUE_NAV_GROUPS, type VenueNavEntry } from './venue-nav-defs'
 export const MAX_BEFORE_MORE = 4
 
 /** The screens the bar offers first, in landing order and then the Studio. */
-export const BAR_SCREEN_ORDER: readonly VenueScreen[] = ['reservations', 'tonight', 'studio']
+export const BAR_SCREEN_ORDER: readonly VenueScreen[] = [
+  'reservations',
+  'tonight',
+  'songs',
+  'studio',
+]
 
 /** Where More lists what the bar lacks: the menu's screens, then each module's Settings. */
 const MORE_SCREEN_ORDER: readonly VenueScreen[] = [
@@ -40,9 +45,22 @@ const DESIGN_ENTRY: VenueNavEntry = {
   screen: 'design',
 }
 
+/**
+ * The DJ's song requests (#526) are not a sidebar entry either: the sidebar's seven entries
+ * (D161's plan, held by `venue-nav-defs.test.ts`) stay as they are, and the screen is reached from
+ * Tonight, from this bar on a phone, and as the first screen of a DJ-only sign-in.
+ */
+const SONGS_ENTRY: VenueNavEntry = {
+  key: 'songs',
+  labelKey: 'nav.songs',
+  icon: MusicIcon,
+  screen: 'songs',
+}
+
 const ENTRIES: readonly VenueNavEntry[] = [
   ...VENUE_NAV_GROUPS.flatMap((group) => group.entries),
   DESIGN_ENTRY,
+  SONGS_ENTRY,
 ]
 
 function entriesOf(screens: readonly VenueScreen[]): VenueNavEntry[] {
