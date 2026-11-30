@@ -455,14 +455,16 @@ export const GuestLinkBookingSchema = z.strictObject({
   /** True once its night has started (the venue's service day): a change is a call to the club. */
   nightStarted: z.boolean(),
   /**
-   * The prepayment the club asks while it reads "Prepayment pending" (#583): its amount, and
-   * whether the guest may pay it here now; null where none is asked or the card holds it.
+   * The prepayment the club asks while it reads "Prepayment pending" (#583): its amount, whether
+   * the guest may pay it here now, and whether the venue can email its receipt (#668: the pay step
+   * offers the tick, as the booking page does); null where none is asked or the card holds it.
    */
   prepayment: z
     .strictObject({
       amountMinor: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
       currency: z.enum(CURRENCIES),
       canPay: z.boolean(),
+      receiptEmail: z.boolean(),
     })
     .nullable(),
 })
@@ -478,6 +480,17 @@ export const GuestCancelRequestSchema = z.strictObject({
 })
 
 export type GuestCancelRequest = z.output<typeof GuestCancelRequestSchema>
+
+/**
+ * `POST /api/booking/link/<token>/pay` (#583): the Cancel's body, and whether the guest ticked
+ * "Email me the receipt" where the pay step offers it (#668); false for none. A page published
+ * before #668 sends none.
+ */
+export const GuestPayRequestSchema = GuestCancelRequestSchema.extend({
+  receiptByEmail: z.boolean().default(false),
+})
+
+export type GuestPayRequest = z.output<typeof GuestPayRequestSchema>
 
 /** Why the link could not do what was asked, as the page words it. */
 export const GUEST_LINK_REFUSALS = [
@@ -549,9 +562,10 @@ export interface GuestLinkBinding {
   readonly retry: () => void
   /**
    * Starts paying the prepayment the club asks (#583): the host opens the booking page's own card
-   * form once the server has made the payment. Absent where the host offers no pay step.
+   * form once the server has made the payment. `receiptByEmail`: the guest ticked "Email me the
+   * receipt", where the pay step offers it (#668). Absent where the host offers no pay step.
    */
-  readonly pay?: () => void
+  readonly pay?: (receiptByEmail: boolean) => void
   /** True while the pay step is on its way. */
   readonly paying?: boolean
   /** The last pay step did not start. */
