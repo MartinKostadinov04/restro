@@ -19,7 +19,9 @@
 // write's is, so the tests that need time to have passed move the row's own timestamp rather than
 // the context's clock, which those commands never read.
 //
-// The sweep closes the night's door, so it runs in the last test of the file.
+// The sweep closes the night's door, so it runs in the last test of the file, and the module's own
+// switch (D155, #461) is tested after it: a venue with song requests off refuses them before the
+// door is even read.
 //
 // Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
@@ -28,6 +30,7 @@ import { withTenant } from '@restro/db'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -109,6 +112,12 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
   beforeAll(async () => {
     world = await openServiceWorld('songs')
     ownerId = await world.addUser('owner')
+    // Song requests are a module, and a venue starts with it off (D155, #461): the venue switches
+    // it on through its one writer before any song command of this file can be accepted.
+    await setModules(world.app, world.tenantId, {
+      venueId: world.venueId,
+      modules: { song_requests: true },
+    })
     // The DJ's own account: his one key and nothing else, which is what keeps him off the bills.
     djId = await world.addUser('staff')
     await world.addStaff(['songs.queue'], djId)
@@ -414,5 +423,36 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       [ids],
     )
     expect(captured).toMatchObject({ n: 0 })
+  })
+
+  it('refuses every song command of a venue that has the module off (D155, #461)', async () => {
+    await setModules(world.app, world.tenantId, {
+      venueId: world.venueId,
+      modules: { song_requests: false },
+    })
+    // The guest's ask and the DJ's tap, both refused before the door or the queue is read: a saved
+    // link or a screen left open cannot work a module the venue switched off.
+    expect(
+      await run(
+        {
+          type: 'song_request.ask',
+          actionId: randomUUID(),
+          sessionHash: sessionOf('after-the-switch'),
+          songId: songs.get('End'),
+          handleHash: handleOf('after-the-switch'),
+        },
+        guest(),
+      ),
+    ).toMatchObject({ status: 'refused', code: 'module_off' })
+    expect(await run({ type: 'songs.open_door' }, person(ownerId))).toMatchObject({
+      status: 'refused',
+      code: 'module_off',
+    })
+    // The worker's own ticks are never refused by a switch: they finish what the night started.
+    expect(
+      await run({ type: 'songs.release_expired', serviceDate: night }, worker()),
+    ).toMatchObject({
+      status: 'accepted',
+    })
   })
 })
