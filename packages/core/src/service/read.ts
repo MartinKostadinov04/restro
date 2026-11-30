@@ -103,6 +103,7 @@ import {
 } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptToBring, receiptsToBring } from './receipt-rows'
+import { advanceLineRefunds } from './refund-advance'
 import {
   byCodeUnits,
   groupHasUnreadTable,
@@ -610,10 +611,20 @@ async function sittingBills(
             ),
           )
           .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
-  // A group payment's line has one row per card (#546): "refunded" once every card is confirmed.
+  // A line of a bill that used a party's prepayment (D181, #683): the part that went back to the
+  // booking's prepayment is a row of the prepayment, read with the bill's own.
+  const advanceRows = await advanceLineRefunds(tx, [
+    ...new Set(paidRows.map((row) => row.paymentId)),
+  ])
+  const lineRows = [
+    ...refundRows.map((row) => ({ ...row, billPaymentId: row.paymentId })),
+    ...advanceRows,
+  ]
+  // A group payment's line has one row per card (#546), a line that used the prepayment one per
+  // payment: "refunded" once every one is confirmed.
   const refundOf = (paymentId: string, position: number): LineRefundState | null =>
     lineRefundStanding(
-      refundRows.filter((r) => r.paymentId === paymentId && r.position === position),
+      lineRows.filter((r) => r.billPaymentId === paymentId && r.position === position),
     )?.state ?? null
   const read = new Map<string, SittingBill>()
   for (const table of input.tables) {

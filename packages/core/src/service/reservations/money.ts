@@ -35,8 +35,15 @@
 // The record is never deleted (CLAUDE.md's never-list): an answer replaces the one before, and the
 // Log keeps every one.
 
-import { guests, PAYMENT_DISPUTE_STATES, payments, type ReadTx, reservations } from '@restro/db'
-import { and, asc, eq, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm'
+import {
+  guests,
+  PAYMENT_DISPUTE_STATES,
+  paymentRefunds,
+  payments,
+  type ReadTx,
+  reservations,
+} from '@restro/db'
+import { and, asc, eq, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
@@ -221,6 +228,12 @@ export const ADVANCE_FREEING_STATES = ['released', 'stranded'] as const
  * advance of the payment that claimed it, while that payment holds it (claimed with the lines, or
  * closed). A released or stranded payment never closed and lowers nothing. "Deducted in the POS"
  * on Tonight only writes the Log (D180) and lifts nothing, so it is not read here.
+ *
+ * Less what Restro gave back to the prepayment for that bill's not-served lines (#683), once the
+ * provider's reading confirmed it: that money is in the prepayment's refunded amount from the same
+ * reading, so it leaves what was deducted exactly when it enters what was refunded, and the credit
+ * (`prepaidCreditMinor`: held less deducted) never subtracts it twice. A part still being sent is in
+ * neither. Never below nothing.
  */
 export async function deductedMinorOf(
   tx: Pick<ReadTx, 'select'>,
@@ -235,7 +248,28 @@ export async function deductedMinorOf(
         notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
       ),
     )
-  return rows.reduce((sum, row) => addMinor(sum, row.advanceMinor), NOTHING_DEDUCTED_MINOR)
+  const advanceMinor = rows.reduce(
+    (sum, row) => addMinor(sum, row.advanceMinor),
+    NOTHING_DEDUCTED_MINOR,
+  )
+  if (advanceMinor === NOTHING_DEDUCTED_MINOR) return NOTHING_DEDUCTED_MINOR
+  const [back] = await tx
+    .select({ total: sql<string>`coalesce(sum(${paymentRefunds.amountMinor}), 0)` })
+    .from(paymentRefunds)
+    .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .where(
+      and(
+        eq(payments.kind, 'prepayment'),
+        eq(payments.reservationId, reservationId),
+        eq(paymentRefunds.origin, 'line'),
+        isNotNull(paymentRefunds.confirmedAt),
+        isNull(paymentRefunds.failedAt),
+      ),
+    )
+  const givenBackMinor = Number(back?.total ?? 0)
+  return givenBackMinor >= advanceMinor
+    ? NOTHING_DEDUCTED_MINOR
+    : subtractMinor(advanceMinor, givenBackMinor)
 }
 
 /**
@@ -500,6 +534,13 @@ export async function deductedAtPos(
  * `payment.observe` (story 25): the money record reads given back once the refunds reach what was
  * taken, and the Log says what was refunded either way. Called under the prepayment's lock, which
  * ranks before the reservation's. Emails nothing: the provider tells the guest.
+ *
+ * Restro's own refund of a not-served line's part on a bill that took this prepayment off (D181,
+ * #683; `line_refund`) is read the same way: what went back to the guest is the record's refunded
+ * amount, and lines that give back the whole of it read given back, because all of it was. It
+ * stays a line's refund (D136's whole-payment refund stays in the dashboard): the Log's reason says
+ * which. What it gave back also leaves what was deducted (`deductedMinorOf`), so the credit never
+ * counts it twice.
  */
 export async function recordPrepaymentRefund(
   stx: ServiceTx,
@@ -511,6 +552,7 @@ export async function recordPrepaymentRefund(
   },
   refundedMinor: number,
   beforeMinor: number,
+  reason: 'provider_refund' | 'line_refund' = 'provider_refund',
 ): Promise<void> {
   if (refundedMinor === beforeMinor) return
   const reservation = await lockReservation(stx, payment.reservationId)
@@ -545,7 +587,7 @@ export async function recordPrepaymentRefund(
       currency: payment.currency,
       fromReturned: reservation.prepayReturn,
     },
-    'provider_refund',
+    reason,
   )
 }
 
