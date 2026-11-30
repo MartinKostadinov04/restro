@@ -1338,6 +1338,11 @@ ${NAME_FIT_CSS}
 .rm-detail-copy {
   padding-bottom: 110px;
 }
+/* The 110 px above is room for the order bar at the dish page's foot. A page without one (ordering
+   off, or an item that cannot be ordered) ends at the base's own 52 px (#448). */
+.rm-detail-copy:not(:has(.ro-dish)) {
+  padding-bottom: 52px;
+}
 /* A dish page with no photo starts under the back button, never behind it (P14). */
 .rm-overlay-panel.is-detail .rm-detail-copy:first-child {
   padding-top: 72px;
@@ -2043,8 +2048,8 @@ ${NAME_FIT_CSS}
 .rm[data-photos-shape="portrait"] .rm-detail-photo img {
   height: auto;
 }
-/* A page with little on it fills the screen, so the order bar of an item that can be ordered sits at
-   its foot. */
+/* A page with little on it fills the screen: the order bar of an item that can be ordered sits at
+   its foot, and a page without one ends in the page's own colour. */
 .rm[data-photos-frame="bleed"] .rm-overlay-panel.is-detail,
 .rm[data-dish-photo="small"] .rm-overlay-panel.is-detail {
   display: flex;

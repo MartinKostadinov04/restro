@@ -6,10 +6,11 @@
 // of the dish page (D130), the tall sheet and the full page.
 
 import type { DesignValues, ViewModel } from '@restro/shell'
-import { BASIC_DESIGN_VALUES, designView, withDesign } from '@restro/shell/testing'
+import { BASIC_DESIGN_VALUES, designView, resolvedCss, withDesign } from '@restro/shell/testing'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { EDITORIAL_CSS } from './css'
 import { EditorialMarketFace } from './face'
 import { EDITORIAL_MARKET_MANIFEST } from './manifest'
 import { drawFace, itemNamed, orderHost, orderingFixture, resetPage } from './services/test-kit'
@@ -55,6 +56,8 @@ for (const kind of ['sheet', 'page'] as const) {
       expect(page.querySelector('.rm-detail-bar')).toBeNull()
       expect(page.querySelector('.ro-dish-bar')).toBeNull()
       expect(within(page).queryByRole('button', { name: /Add to bag/ })).toBeNull()
+      // With no order bar in it, the copy ends at the base's own space, not the bar's room.
+      expect(page.querySelector('.rm-detail-copy .ro-dish')).toBeNull()
     })
 
     it('draws the order bar with ordering on: the quantity and Add to bag with the price', () => {
@@ -65,6 +68,14 @@ for (const kind of ['sheet', 'page'] as const) {
       const add = within(bar).getByRole('button', { name: /Add to bag/ })
       expect(add.textContent).toContain(price)
       expect(page.querySelector('.rm-detail-bar')).toBeNull()
+      // The order bar keeps its room at the foot.
+      expect(page.querySelector('.rm-detail-copy .ro-dish')).not.toBeNull()
     })
   })
 }
+
+it('ends a dish page without an order bar at 52 px and keeps 110 px for one (#448)', () => {
+  const lines = resolvedCss(EDITORIAL_CSS, '.rm', {}, [])
+  expect(lines).toContain('.rm-detail-copy { padding-bottom: 110px }')
+  expect(lines).toContain('.rm-detail-copy:not(:has(.ro-dish)) { padding-bottom: 52px }')
+})
