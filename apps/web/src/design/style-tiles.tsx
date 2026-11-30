@@ -163,7 +163,7 @@ export function StyleTiles({
               key={style.id}
               data-testid="design-style-tile"
               data-style={id}
-              className="grid cursor-pointer gap-2 rounded-md border p-2 has-checked:border-primary has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-70"
+              className="grid cursor-pointer gap-2 rounded-md border p-2 has-checked:border-primary has-focus-visible:ring-[3px] has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-70"
             >
               <div className="relative h-32 overflow-hidden rounded-sm bg-muted/40">
                 {specimen !== null && draft.state === 'ready' ? (

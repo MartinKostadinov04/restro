@@ -157,7 +157,7 @@ export function TagForm({
               />
               <span
                 className={cn(
-                  'inline-flex h-8 min-w-12 cursor-pointer items-center justify-center rounded-full border px-3 text-xs font-medium peer-checked:ring-2 peer-checked:ring-ring peer-checked:ring-offset-2 peer-checked:ring-offset-background peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50',
+                  'inline-flex h-8 min-w-12 cursor-pointer items-center justify-center rounded-full border px-3 text-xs font-medium peer-checked:ring-2 peer-checked:ring-ring peer-checked:ring-offset-2 peer-checked:ring-offset-background peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring',
                   TAG_COLOR_CLASSES[option],
                 )}
               >

@@ -119,7 +119,7 @@ export function ItemRow({
               <div
                 {...drag.dragHandleProps}
                 aria-label={t('actions.dragItem', { name })}
-                className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md phone:size-11 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none active:cursor-grabbing"
+                className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md phone:size-11 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
               >
                 <GripVerticalIcon className="size-4" aria-hidden />
               </div>
@@ -145,7 +145,7 @@ export function ItemRow({
                 <button
                   type="button"
                   onClick={() => openItem(itemId)}
-                  className="tap-area min-w-0 rounded-sm text-left text-sm font-medium hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className="tap-area min-w-0 rounded-sm text-left text-sm font-medium hover:underline focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
                   data-testid="item-open"
                 >
                   <span className="block truncate">{name}</span>

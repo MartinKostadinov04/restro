@@ -274,7 +274,7 @@ export function ItemSheetMediaTab({
             onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
             className={cn(
-              'flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed p-5 text-center text-sm transition-colors focus-within:ring-[3px] focus-within:ring-ring/50',
+              'flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed p-5 text-center text-sm transition-colors focus-within:ring-[3px] focus-within:ring-ring',
               dragging ? 'border-primary bg-primary/5' : 'bg-muted/30 hover:bg-muted/50',
               (uploading || busy) && 'pointer-events-none opacity-60',
             )}
