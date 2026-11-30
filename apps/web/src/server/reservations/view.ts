@@ -70,7 +70,8 @@ export interface RvCan {
   readonly tonight: boolean
   /**
    * `reservations.manage`: delete a booking somebody else took, bring one back, and put back a
-   * party the night's end marked (D138). Changing and cancelling one is `tonight`'s.
+   * party the night's end marked (D138); send a pending prepayment's payment link and mark it paid
+   * in cash (#583). Changing and cancelling one is `tonight`'s.
    */
   readonly manage: boolean
   /** `reservations.block`: keep a spot back from booking (#327). */
@@ -261,6 +262,8 @@ export interface RvPrepaymentOffersView {
   readonly cash: boolean
   /** Confirm says the hold lapsed and offers the link again. */
   readonly confirmLink: boolean
+  /** "Record money…": never while the card holds it; with money still wanted, only once closed. */
+  readonly record: boolean
   /** What the link asks, minor units of `currency`; null where the venue asks no prepayment. */
   readonly amountMinor: number | null
   readonly currency: string
@@ -359,6 +362,7 @@ export function rvDetailView(
       link: paying.on && offers.link,
       cash: offers.cash,
       confirmLink: paying.on && offers.confirmLink,
+      record: offers.record,
       amountMinor: offers.amountMinor,
       currency: detail.prepayment?.currency ?? paying.currency,
     },

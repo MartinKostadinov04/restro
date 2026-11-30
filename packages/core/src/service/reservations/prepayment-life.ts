@@ -18,6 +18,8 @@
 // The 48-hour warning stands at `captureBefore − 48 h`: a to-do for whoever answers the request,
 // raised once per hold by the worker (`prepayment.warn`), never repeated.
 
+import { END_STATUSES } from './status'
+
 /** Where a booking's prepayment stands, for staff. */
 export type PrepaymentLife = 'none' | 'pending' | 'held' | 'taken' | 'released' | 'lapsed'
 
@@ -118,6 +120,17 @@ export function paidInCashOffered(life: PrepaymentLife, status: string): boolean
   return (
     PAYABLE.includes(status) && (life === 'pending' || life === 'lapsed' || life === 'released')
   )
+}
+
+/**
+ * True when "Record money…" may be offered (#584, #669): never while the guest's card holds the
+ * money (the provider settles it), and while the money is still wanted only once the booking is
+ * closed (`END_STATUSES`: finished, no-show, cancelled, not seated, declined), where "Paid in cash"
+ * is no longer offered. Recording it there ends the pending prepayment.
+ */
+export function recordMoneyOffered(life: PrepaymentLife, status: string): boolean {
+  if (life === 'held') return false
+  return !prepaymentWanted(life) || (END_STATUSES as readonly string[]).includes(status)
 }
 
 /** True when Confirm offers to send the payment link again: the hold ran out before the answer. */

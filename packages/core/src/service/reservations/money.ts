@@ -7,7 +7,9 @@
 // - **By hand:** "Record money…" (`reservation.record_money`), the pay rule's own key
 //   (`reservations.pay_rule`, Manager-class, which a venue may give a hostess): an amount and how it
 //   came, and later whether it was given back. Money that came online is the provider's to state:
-//   its amount and method are not typed over (`money_online`), only what became of it.
+//   its amount and method are not typed over (`money_online`), only what became of it. On a closed
+//   booking whose prepayment is still pending (#669), the money recorded ends the pending
+//   prepayment, as "Paid in cash" does while the party is still to come (#583).
 // - **Online:** the booking's prepayment marks it by itself when it is taken (`recordCaptured` in
 //   `prepayment.ts`), and a refund the venue made in its provider's dashboard marks it given back
 //   (`recordPrepaymentRefund`, from `payment.observe`). Nothing is emailed: the venue refunded, and
@@ -39,7 +41,12 @@ import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
-import { type PrepaymentLife, prepaymentLife, prepaymentWanted } from './prepayment-life'
+import {
+  type PrepaymentLife,
+  prepaymentLife,
+  prepaymentWanted,
+  recordMoneyOffered,
+} from './prepayment-life'
 import { lockReservation, type Reservation, refuse } from './rows'
 
 /** How money recorded by hand came: the closed list less `online`, which only the provider marks. */
@@ -265,7 +272,8 @@ export async function answerMoney(
 /**
  * Where the booking's prepayment stands now, as #583's prepayment life reads it (one definition):
  * the reservation's `prepay_` columns, its payment's state, reason and capture deadline, and the
- * database's clock. A plain read of the payment under the reservation's lock.
+ * database's clock. A plain read of the payment under the reservation's lock; `unsettled` says its
+ * payment is not final yet (the worker may still move it).
  */
 async function prepaymentLifeNow(
   stx: ServiceTx,
@@ -274,7 +282,7 @@ async function prepaymentLifeNow(
     readonly prepayMethod: string | null
     readonly prepayPaymentId: string | null
   },
-): Promise<PrepaymentLife> {
+): Promise<{ readonly life: PrepaymentLife; readonly unsettled: boolean }> {
   const [payment] =
     reservation.prepayPaymentId === null
       ? []
@@ -283,10 +291,11 @@ async function prepaymentLifeNow(
             state: payments.state,
             reason: payments.reason,
             captureBefore: payments.captureBefore,
+            settledAt: payments.settledAt,
           })
           .from(payments)
           .where(and(eq(payments.id, reservation.prepayPaymentId), eq(payments.kind, 'prepayment')))
-  return prepaymentLife(
+  const life = prepaymentLife(
     {
       prepayState: reservation.prepayState,
       prepayMethod: reservation.prepayMethod,
@@ -294,18 +303,25 @@ async function prepaymentLifeNow(
     },
     await stx.dbNow(),
   )
+  return { life, unsettled: payment !== undefined && payment.settledAt === null }
 }
 
 /**
  * "Record money…" (`reservation.record_money`): fills the record in by hand, or says what became of
  * the money. An amount comes with how it came. Refused `kind_not_allowed` on a block,
- * `prepayment_pending` while the prepayment is pending (asked, or its hold lapsed: cash is then
- * recorded only through "Paid in cash", #583), `prepayment_open` while the guest's card holds it
- * (its amount is the provider's to settle), `money_online` for an amount or method typed over money
- * that came online, `money_missing` for an answer about money nobody recorded, and `money_refunded`
- * for an answer other than given back on online money the provider gave back whole. On a booking
- * taken out of the book only the answer may change (a sum to be given back is still given back
- * later): an amount typed there is refused `reservation_missing`.
+ * `prepayment_pending` while the prepayment is pending (asked, or its hold lapsed) and the party is
+ * still to come (cash is then recorded through "Paid in cash", #583), `prepayment_open` while the
+ * guest's card holds it (its amount is the provider's to settle), `prepayment_busy` on a closed
+ * booking whose pending prepayment the worker has not let go yet (a lapsed hold the check has not
+ * read, a card form still open, a release under way), `money_online` for an amount or method typed
+ * over money that came online, `money_missing` for an answer about money nobody recorded, and
+ * `money_refunded` for an answer other than given back on online money the provider gave back
+ * whole. On a booking taken out of the book only the answer may change (a sum to be given back is
+ * still given back later): an amount typed there is refused `reservation_missing`.
+ *
+ * On a closed booking (an end status) whose prepayment is still pending, the money recorded ends it
+ * (#669): `prepay_state` goes back to none, as "Paid in cash" leaves it, so the booking no longer
+ * reads "Prepayment pending" or "Card hold ended" and leaves the prepayment filter.
  *
  * The night is not opened: the money outlives its night (a sum given back a week later is written
  * then), and no column a night counts moves.
@@ -319,10 +335,16 @@ export async function recordMoney(
   if (reservation === null) return refuse('reservation_missing')
   if (reservation.deletedAt !== null && typed) return refuse('reservation_missing')
   if (reservation.kind === 'block') return refuse('kind_not_allowed')
-  const life = await prepaymentLifeNow(stx, reservation)
-  // Cash for money asked and not in goes through "Paid in cash" (#583), never here.
-  if (prepaymentWanted(life)) return refuse('prepayment_pending')
-  if (life === 'held') return refuse('prepayment_open')
+  const { life, unsettled } = await prepaymentLifeNow(stx, reservation)
+  // Money asked and not in goes through "Paid in cash" (#583) while the party is still to come; on
+  // a closed booking, where that is no longer offered, it is recorded here (#669).
+  if (!recordMoneyOffered(life, reservation.status)) {
+    return refuse(life === 'held' ? 'prepayment_open' : 'prepayment_pending')
+  }
+  // Recording it ends the pending prepayment. Never beside a payment the worker may still move:
+  // money on the record lets a hold go (`paidAnotherWay`), and the next tap finds it settled.
+  const ending = prepaymentWanted(life)
+  if (ending && unsettled) return refuse('prepayment_busy')
   if (typed && reservation.prepayMethod === 'online') return refuse('money_online')
   if (!typed && reservation.prepayMethod === null) return refuse('money_missing')
   // What the provider gave back whole is its to state (story 25): no hand reads it otherwise.
@@ -365,6 +387,8 @@ export async function recordMoney(
       prepayCurrency: currency,
       prepayMethod: method,
       prepayReturn: returned,
+      // The pending prepayment ends, as "Paid in cash" ends it: nothing waits for the guest's card.
+      ...(ending ? { prepayState: 'none' } : {}),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
@@ -382,6 +406,7 @@ export async function recordMoney(
     fromMinor: reservation.prepayMinor,
     fromMethod: reservation.prepayMethod,
     fromReturned: reservation.prepayReturn,
+    ...(ending ? { endedPrepayState: reservation.prepayState } : {}),
   })
   return accepted(null, { details: { ...details, changed: true } })
 }
