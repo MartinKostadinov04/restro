@@ -56,6 +56,9 @@ export function ModulesCard({
 
   function change(module: SwitchedModule, on: boolean) {
     const name = t(`md_${module}`)
+    // Ordering switched off where the source has no bill cannot come back on (`no_bill`): no Undo
+    // is offered that the server would refuse.
+    const undoable = !(module === 'ordering' && !on && !takesOrders)
     run(
       async () => {
         show({ ...shown, [module]: on })
@@ -63,7 +66,7 @@ export function ModulesCard({
       },
       {
         done: t(on ? 'md_on' : 'md_off', { module: name }),
-        undo: () => switchModuleAction({ venueId, module, on: !on }),
+        ...(undoable ? { undo: () => switchModuleAction({ venueId, module, on: !on }) } : {}),
         words,
       },
     )

@@ -110,6 +110,21 @@ describe('ModulesCard', () => {
     expect(switchOf('reservations').hasAttribute('disabled')).toBe(false)
   })
 
+  it('offers no Undo when a hand-made venue’s Ordering goes off: it cannot come back on', async () => {
+    vi.mocked(switchModuleAction).mockResolvedValue({
+      ok: true,
+      modules: { ...ON, ordering: false },
+    })
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={ON} takesOrders={false} canSwitch />,
+    )
+    await userEvent.click(switchOf('ordering'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const [message, options] = vi.mocked(toast.success).mock.calls[0] ?? []
+    expect(message).toBe('Ordering is off.')
+    expect((options as { action?: unknown } | undefined)?.action).toBeUndefined()
+  })
+
   it('reads in Bulgarian, the longest name included', () => {
     renderWithIntl(
       <ModulesCard venueId={VENUE} email={EMAIL} modules={OFF} takesOrders canSwitch />,
