@@ -417,6 +417,7 @@ export {
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
   EDITABLE_DEFAULT_ROLE_KINDS,
+  holdsSongRightsOnly,
   holdsStaffRightsOnly,
   isEditableDefaultKind,
   isPermission,
@@ -808,6 +809,15 @@ export {
   songHoldReconcileDue,
   songReleaseReason,
 } from './songs/money'
+export {
+  MAX_QUEUE_ROWS,
+  readSongAccess,
+  readSongQueue,
+  type SongAccess,
+  type SongQueueRead,
+  type SongQueueRequest,
+  type SongReadRefusal,
+} from './songs/read'
 export {
   MARK_UNDO_MS,
   SONG_HOLD_REASONS,

@@ -18,6 +18,7 @@ export const VENUE_SCREEN_PATHS = {
   'ordering-settings': 'ordering/settings',
   reservations: 'reservations',
   'reservations-settings': 'reservations/settings',
+  songs: 'songs',
   settings: 'settings',
 } as const
 

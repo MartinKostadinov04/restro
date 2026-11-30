@@ -13,6 +13,8 @@ const OWNER: VenueViewer = {
   venueRole: true,
   staffOnly: false,
   reservations: true,
+  songs: false,
+  songsOnly: false,
   modules: MODULES_BEFORE_THE_SWITCH,
 }
 const modules = (on: Partial<VenueModules>): VenueModules => ({
@@ -62,6 +64,26 @@ describe('what the bar shows', () => {
       'settings-ordering',
       'settings-venue',
     ])
+  })
+
+  it('the DJ’s song requests sit after Tonight and before the Studio (#526)', () => {
+    const songs = {
+      ...OWNER,
+      songs: true,
+      modules: modules({ ordering: true, song_requests: true }),
+    }
+    expect(shown({ ...songs, reservations: false })?.bar).toEqual(['tonight', 'songs', 'studio'])
+    expect(shown({ ...songs, modules: { ...songs.modules, reservations: true } })?.bar).toEqual([
+      'reservations',
+      'tonight',
+      'songs',
+      'studio',
+    ])
+  })
+
+  it('a role without the song queue has no song requests on the bar', () => {
+    const on = modules({ ordering: true, song_requests: true })
+    expect(shown({ ...OWNER, modules: on })?.bar).toEqual(['tonight', 'studio'])
   })
 
   it('a role without reservations.tonight has no Reservations on the bar (D141)', () => {
@@ -125,6 +147,18 @@ describe('who is shown a bar', () => {
       bar: ['reservations', 'tonight'],
       more: [],
     })
+  })
+
+  it('a DJ-only sign-in opens one screen, so it has no bar (#526)', () => {
+    const dj = {
+      ...OWNER,
+      reservations: false,
+      songs: true,
+      songsOnly: true,
+      modules: modules({ song_requests: true }),
+    }
+    expect(venueScreensOf(dj)).toEqual(['songs'])
+    expect(shown(dj)).toBeNull()
   })
 
   it('no role at the venue: no bar', () => {

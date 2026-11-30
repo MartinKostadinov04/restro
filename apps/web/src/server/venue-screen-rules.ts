@@ -14,6 +14,9 @@
 // - A staff-only sign-in (D157: at this venue, Staff's rights or fewer) opens its service screens,
 //   Tonight and Reservations, and nothing else: the Studio, Design, Tables & QR and every Settings
 //   send it to its first screen.
+// - Song requests is for a role holding `songs.queue`, on a device too (D171, #526). A DJ-only
+//   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
+//   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill.
 // - Everyone else opens every screen; what they may change on it is each screen's rights (the
 //   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
 //
@@ -31,6 +34,7 @@ export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = 
   'ordering-settings': 'ordering',
   reservations: 'reservations',
   'reservations-settings': 'reservations',
+  songs: 'song_requests',
   settings: null,
 }
 
@@ -51,6 +55,13 @@ export interface VenueViewer {
   readonly staffOnly: boolean
   /** `reservations.tonight` at this venue (D141). */
   readonly reservations: boolean
+  /** `songs.queue` at this venue (D171): the DJ's screen is theirs. */
+  readonly songs: boolean
+  /**
+   * A DJ-only sign-in at this venue (`holdsSongRightsOnly`): the song queue and the pause its door
+   * reuses, and nothing beyond. It opens the DJ's screen and no other.
+   */
+  readonly songsOnly: boolean
   /** The venue's modules (D155): `readModules(venue.settings)`. */
   readonly modules: VenueModules
 }
@@ -65,7 +76,7 @@ const OPEN: VenueScreenAnswer = { kind: 'open' }
 const NOT_FOUND: VenueScreenAnswer = { kind: 'not-found' }
 
 /** The service screens: all a shared device opens (D122 §7), all a staff-only sign-in does (D157). */
-const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations'])
+const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations', 'songs'])
 
 /** The order the screens are listed in (`venueScreensOf`): the sidebar's. */
 const SCREEN_ORDER: readonly VenueScreen[] = [
@@ -77,6 +88,7 @@ const SCREEN_ORDER: readonly VenueScreen[] = [
   'ordering-settings',
   'reservations',
   'reservations-settings',
+  'songs',
   'settings',
 ]
 
@@ -85,6 +97,9 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   const module = SCREEN_MODULE[screen]
   if (module !== null && !viewer.modules[module]) return false
   if (screen === 'reservations' && !viewer.reservations) return false
+  if (screen === 'songs' && !viewer.songs) return false
+  // A DJ's sign-in is the booth's: that one screen, never a bill (D171, #526).
+  if (viewer.songsOnly) return screen === 'songs' && viewer.venueRole
   if (viewer.sharedDevice) return viewer.venueRole && SERVICE_SCREENS.has(screen)
   if (!viewer.venueRole) return false
   if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
@@ -104,6 +119,7 @@ export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
  * `venueScreenAnswer` gives the 404.
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
+  if (viewer.songsOnly) return 'songs'
   if (viewer.sharedDevice) {
     return !viewer.modules.ordering && viewer.modules.reservations && viewer.reservations
       ? 'reservations'
