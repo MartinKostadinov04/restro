@@ -4,7 +4,7 @@
 // else as decimal text. In: every JSON number is read back as its exact source text, never a
 // float, and the money module turns that text into minor units.
 
-import { minorToDecimal } from '@restro/core'
+import { signedMinorToDecimal } from '@restro/core'
 
 /** The money fields of the wire, in either direction. */
 const MONEY_KEYS: ReadonlySet<string> = new Set(['price', 'amount', 'total', 'paid'])
@@ -23,9 +23,12 @@ const NUMBER_SHAPED = /^[1-9]\d{0,14}$/
 // `JSON.rawJSON` is in Node 24 (V8 13.6) but not yet in TypeScript's ES2023 library.
 const rawJSON = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON
 
-/** Money in minor units as JSON number text: 1250 → "12.5", 1200 → "12", 5 → "0.05". */
+/**
+ * Money in minor units as JSON number text: 1250 → "12.5", 1200 → "12", 5 → "0.05". Signed, for
+ * the POS's own amounts: a discount row is below 0 (-2000 → "-20", D181).
+ */
 export function moneyNumberText(minor: number): string {
-  return minorToDecimal(minor).replace(/\.?0+$/, '')
+  return signedMinorToDecimal(minor).replace(/\.?0+$/, '')
 }
 
 export interface RenderOptions {
@@ -39,7 +42,9 @@ export function renderWireJson(value: unknown, options: RenderOptions): string {
 
 function shape(value: unknown, key: string | null, options: RenderOptions): unknown {
   if (key !== null && MONEY_KEYS.has(key) && typeof value === 'number') {
-    return options.pricesAsJsonFloats ? rawJSON(moneyNumberText(value)) : minorToDecimal(value)
+    return options.pricesAsJsonFloats
+      ? rawJSON(moneyNumberText(value))
+      : signedMinorToDecimal(value)
   }
   if (key !== null && ID_KEYS.has(key)) {
     if (typeof value === 'string') return idOut(value)

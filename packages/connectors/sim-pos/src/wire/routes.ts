@@ -60,6 +60,7 @@ const CloseBody = z.strictObject({
   payments: z.array(PaymentBody).max(20),
   note: z.string().max(200).nullish(),
   receiptEmail: z.email().nullish(),
+  advance: z.strictObject({ article: Id, amount: Amount }).nullish(),
 })
 const SaleBody = z.strictObject({
   table: Id.nullish(),
@@ -161,6 +162,10 @@ export function route(method: string, url: URL, body: unknown): Route {
         payments: b.payments.map(paymentIn),
         note: b.note ?? null,
         receiptEmail: b.receiptEmail ?? null,
+        advance:
+          b.advance === null || b.advance === undefined
+            ? null
+            : { article: b.advance.article, amountMinor: b.advance.amount },
       }))
     }
     if (first === 'sales' && id === undefined) {

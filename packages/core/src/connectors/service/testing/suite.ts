@@ -26,6 +26,7 @@ import {
   tableFailedPartCheck,
 } from './checks-read'
 import {
+  advanceOnCloseCheck,
   closedBillCheck,
   electronicReceiptCheck,
   emptyTableCheck,
@@ -196,6 +197,23 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
       check(
         'one bill closes with three card payments on one receipt, all or nothing, each reference read back',
         severalPaymentsCheck,
+        harness,
+      )
+    }
+    if (!harness.connector.capabilities.advanceDiscountOnClose) {
+      check(
+        'a close with an advance is refused not_supported before any write (advanceDiscountOnClose undeclared)',
+        advanceOnCloseCheck,
+        harness,
+      )
+    } else if (harness.waiter.closedBill === undefined) {
+      it.todo(
+        'a close with an advance carries one discount line of the advance (the harness cannot show a closed bill)',
+      )
+    } else {
+      check(
+        'a close with an advance carries one discount line of exactly the advance, read back on the closed bill',
+        advanceOnCloseCheck,
         harness,
       )
     }

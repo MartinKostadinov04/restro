@@ -577,6 +577,90 @@ export const tipOnCloseCheck: Check<WriteHarness> = async (harness) => {
   return [...problems, ...(await closedWithTipProblems(harness, setUp))]
 }
 
+/**
+ * A booking's prepayment taken off the bill on close (D181, #682), on a bill isolated as the
+ * payment route does it:
+ *   - `advanceDiscountOnClose` is declared only with `readClosedBills`: the last check reads the
+ *     closed bill back to confirm the discount;
+ *   - where it is declared, a close carrying an advance is done, the closed bill (as the waiter
+ *     sees it) holds the isolated lines plus one discount line of exactly minus the advance, its
+ *     total the lines less the advance, and the connector's own read of the closed bill reports
+ *     exactly that advance;
+ *   - undeclared, an advance above 0 is refused `not_supported` and nothing reaches the POS.
+ */
+export const advanceOnCloseCheck: Check<WriteHarness> = async (harness) => {
+  const connector: ServiceConnector = harness.connector
+  const caps = connector.capabilities
+  if (caps.advanceDiscountOnClose && !caps.readClosedBills) {
+    return ['advanceDiscountOnClose is declared without readClosedBills']
+  }
+  const setUp = await tipSetUp(harness)
+  if (typeof setUp === 'string') return [setUp]
+  // An advance below the lines: half of them, rounded down, at least 1.
+  const advanceMinor = Math.max(1, Math.floor(setUp.linesMinor / 2))
+  const callsBefore = harness.pos.calls().length
+  const outcome = await connector.payAndClose(kitContext(harness), {
+    isolated: setUp.handle,
+    amountMinor: setUp.linesMinor > advanceMinor ? subtractMinor(setUp.linesMinor, advanceMinor) : 0,
+    tipMinor: 0,
+    advanceMinor,
+    paymentType: null,
+    ref: 'kit-close-advance',
+  })
+  const problems = outcomeProblems(CloseOutcomeSchema, 'the close outcome', outcome)
+
+  if (!caps.advanceDiscountOnClose) {
+    if (outcome.kind !== 'refused' || outcome.refusal.code !== 'not_supported') {
+      problems.push(
+        `advanceDiscountOnClose is not declared, but a close with an advance came back ${describe(outcome)}, not not_supported`,
+      )
+    }
+    const wrote = harness.pos
+      .calls()
+      .slice(callsBefore)
+      .filter((call) => call.write)
+    for (const call of wrote) problems.push(`a refused advance still wrote to the POS: ${call.name}`)
+    return problems
+  }
+
+  if (outcome.kind !== 'done') {
+    return [...problems, `the close with an advance came back ${describe(outcome)}`]
+  }
+  const closedBill = harness.waiter.closedBill
+  if (closedBill === undefined) {
+    return [
+      ...problems,
+      'advanceDiscountOnClose is declared, but the harness cannot show a closed bill',
+    ]
+  }
+  const closed = await closedBill.call(harness.waiter, setUp.handle.ref)
+  if (closed === null) return [...problems, 'the bill with the advance did not close']
+  const wanted = subtractMinor(setUp.linesMinor, advanceMinor)
+  if (closed.totalMinor !== wanted) {
+    problems.push(
+      `the closed bill's total is ${closed.totalMinor}, not its lines less the advance (${wanted})`,
+    )
+  }
+  const extra = extraLines(closed.lines, setUp.isolatedLines)
+  if (extra.length !== 1 || extra[0]?.amountMinor !== -advanceMinor) {
+    const landed = extra.length === 0 ? 'nothing' : extra.map(lineKey).join(', ')
+    problems.push(`the advance landed as ${landed}, not one line of -${advanceMinor}`)
+  }
+  if (connector.readClosedBill === undefined) {
+    return [...problems, 'advanceDiscountOnClose is declared, but readClosedBill is missing']
+  }
+  const read = await connector.readClosedBill(kitContext(harness), setUp.handle)
+  if (!read.complete || read.value === null) {
+    return [...problems, 'the closed bill with the advance did not read back']
+  }
+  if (read.value.advanceMinor !== advanceMinor) {
+    problems.push(
+      `the closed bill reads back an advance of ${String(read.value.advanceMinor)}, not ${advanceMinor}`,
+    )
+  }
+  return problems
+}
+
 /** The guest's address the kit gives: a made-up one on a reserved test domain. */
 export const KIT_RECEIPT_EMAIL = 'kit-guest@example.test'
 

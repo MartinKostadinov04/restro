@@ -82,6 +82,13 @@ export interface SimSwitches {
    * closed with its receipt, at any hour. No POS has confirmed it.
    */
   readonly prepaymentSale: boolean
+  /**
+   * Q84, as M4 of the 11-25 prepayment receipt research sharpens it (D181). On, with
+   * `prepaymentSale`: a close may carry a booking's advance, and the POS puts it on the bill as one
+   * row of the part-payment article at minus the advance before it takes the payment, so the
+   * final receipt shows the advance already paid (Н-18 чл. 26а). No POS has confirmed it.
+   */
+  readonly prepaymentDiscountOnClose: boolean
   /** Q28. On: one call reads every open bill of the login's tables. */
   readonly readAllOpenBillsInOneCall: boolean
   /** Q28. Per login: calls in flight at once, and calls in any second. Beyond either: busy. */
@@ -129,6 +136,7 @@ export const CAUTIOUS: SimSwitches = Object.freeze({
   severalPaymentsPerClose: false,
   tipAsLine: false,
   prepaymentSale: false,
+  prepaymentDiscountOnClose: false,
   readAllOpenBillsInOneCall: false,
   rateLimit: Object.freeze({ concurrent: 1, perSecond: 5 }),
   trainingMode: false,
@@ -164,6 +172,9 @@ export function switchesOf(
   }
   if (switches.electronicReceiptFile && !switches.electronicReceipt) {
     throw new Error('electronicReceiptFile needs electronicReceipt: the file is the receipt')
+  }
+  if (switches.prepaymentDiscountOnClose && !switches.prepaymentSale) {
+    throw new Error('prepaymentDiscountOnClose needs prepaymentSale: the advance is one the POS sold')
   }
   if (switches.movePartialQuantity && !switches.moveLines && switches.billsPerTable === 'one') {
     throw new Error('movePartialQuantity needs a way to move rows (moveLines or several bills)')
@@ -212,6 +223,17 @@ export function capabilitiesOf(switches: SimSwitches): ServiceCapabilities {
     // The sale answers its receipt number only with `receiptNumberOnClose`: a prepayment's
     // receipt needs the number. The connector also needs the part-payment article to claim it.
     prepaymentReceipt: switches.prepaymentSale && switches.receiptNumberOnClose,
+    // The advance is taken off only a bill whose advance the POS sold itself (D181), and the last
+    // check reads the closed bill back to see it: closed bills must be readable. A discount row
+    // would wait at the bar with approval on, like a tip row (Q14): not claimed then. The
+    // connector also needs the part-payment article to claim it.
+    advanceDiscountOnClose:
+      switches.prepaymentDiscountOnClose &&
+      switches.prepaymentSale &&
+      switches.receiptNumberOnClose &&
+      switches.readClosedBills &&
+      switches.closeWithPaymentType &&
+      !switches.approvalAtBar,
     // No switch and no question for these two: not claimed (D124 §2 can't be checked here).
     itemAvailability: false,
     billOpeningTime: false,
