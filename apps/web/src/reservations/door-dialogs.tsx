@@ -7,7 +7,7 @@
 // it is not the usual do/keep dialog: both answers are buttons of the same weight, each with the
 // consequence written under it in one line. Nothing is pre-selected and nothing is a default —
 // closing the dialog seats nobody. The write refuses `same_guests_unanswered` if this question is
-// ever got round, so the screen cannot decide it by accident either (#329).
+// ever got around, so the screen cannot decide it by accident either (#329).
 //
 // **The count** is the ticket's "Add a thing": one field, then the write. It is asked after the
 // guests are already sitting, never at the door.
@@ -60,7 +60,7 @@ function Answer({
 
 /**
  * "There is already a phone order at this table. Is it the same party?" — asked when a party is
- * seated onto a table with an order on it in its current sitting: a round its phones sent, or
+ * seated onto a table with an order on it in its current sitting: a sent order its phones placed, or
  * lines in their unsent bag (#419). The question
  * is about the order on the table, not about the people at the door. Yes keeps the sitting, its order and the phones that are on it; no sends the
  * "New guests" the floor already has, which ends the sitting and empties the order.

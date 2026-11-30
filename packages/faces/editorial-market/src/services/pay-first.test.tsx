@@ -403,7 +403,7 @@ describe('their payment, in the sheet the guest is in', () => {
     expect(within(sheet).getByRole('button', { name: 'Back to the bill' })).toBeTruthy()
   })
 
-  it('draws r_pay_first_unpaid for a pay-first round that reached the till, never as a failed bill payment', () => {
+  it('draws r_pay_first_unpaid for a pay-first sent order that reached the till, never as a failed bill payment', () => {
     const host = payFirstHost({}, held())
     host.set({
       payment: paymentOf({

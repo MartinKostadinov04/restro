@@ -1,9 +1,9 @@
 // The table bill sheet (`#tab`). It draws what the host has and nothing else (D72): the table's bill
 // as the POS reads it (`state.tableBill`: its own lines and amounts, a line in a payment that is not
-// final greyed "Being paid", "Left to pay", and how old the reading is), the rounds of the host's
+// final greyed "Being paid", "Left to pay", and how old the reading is), the sent orders of the host's
 // own record when it has one (`state.bill`: the guests' and the waiter's, with the host's status for
-// each line), the lines already paid in the app, and Pay. The face never adds a round of its own (a
-// round the guest just sent appears here when the host's state has it), and a guest round that the
+// each line), the lines already paid in the app, and Pay. The face never adds a sent order of its own (a
+// sent order the guest just sent appears here when the host's state has it), and a guest sent order that the
 // state lists twice is drawn once.
 //
 // A table in a linked group (#319, D160 §1) draws the group's bill: every member table's lines under
@@ -24,7 +24,7 @@ import {
 import { useEffect, useState } from 'react'
 
 import { Text } from '../parts'
-import { distinctRounds, keyed } from './bill'
+import { distinctSentOrders, keyed } from './bill'
 import { CallWaiter, PaidInApp } from './pay-sheet'
 import { useServicesRequired } from './provider'
 
@@ -113,7 +113,7 @@ function GroupTable({
   const empty = table.parts.every((part) => part.lines.length === 0)
   return (
     <section
-      className="ro-round"
+      className="ro-sent-order"
       data-slot="bill.group.table"
       data-own={table.own ? '' : undefined}
       data-updating={table.complete ? undefined : ''}
@@ -139,29 +139,30 @@ export function BillSheet() {
   const o = useServicesRequired()
   const { words, state, locale, features } = o
   const w = words.paying
-  const rounds = distinctRounds(state.bill)
+  const sentOrders = distinctSentOrders(state.bill)
   const bill = state.bill
   const table = state.tableBill ?? null
   // A linked group's bill, drawn by table in place of this table's lines alone (#319); it shows
   // even before this table's own bill is read.
-  const group = distinctRounds(state.bill).length > 0 ? undefined : (state.tableGroup ?? undefined)
+  const group =
+    distinctSentOrders(state.bill).length > 0 ? undefined : (state.tableGroup ?? undefined)
   // The POS's own amounts are signed: a waiter's discount line is negative (#293, DA-8).
   const money = (minor: number) => paySignedMoney(minor, table?.currency ?? 'EUR', locale)
   const paidLines = table?.paidLines ?? []
-  // A round that is not on the bill as last read: still in flight, or taken by the POS after the
-  // reading was made (P15). Compared with when the round settled, not when Send was tapped: a
-  // round that waited for approval and settled after the reading is not on this bill yet.
+  // A sent order that is not on the bill as last read: still in flight, or taken by the POS after the
+  // reading was made (P15). Compared with when the sent order settled, not when Send was tapped: a
+  // sent order that waited for approval and settled after the reading is not on this bill yet.
   const readAt = table?.readAt
-  const roundPending = (state.sentOrders ?? []).some((sent) => {
+  const sentOrderPending = (state.sentOrders ?? []).some((sent) => {
     if (sent.unpaid === true) return false
     if (sent.state === 'sending' || sent.state === 'awaiting_approval') return true
     if (sent.state !== 'added' || readAt === undefined) return false
     return (sent.settledAt ?? sent.sentAt) > readAt
   })
-  // The POS's own lines are the bill where the host has no record of rounds (the guest page's host
-  // has none); where it has, the rounds are the same lines with their status and who ordered them.
+  // The POS's own lines are the bill where the host has no record of sent orders (the guest page's host
+  // has none); where it has, the sent orders are the same lines with their status and who ordered them.
   const tableLines =
-    rounds.length > 0
+    sentOrders.length > 0
       ? []
       : (table?.parts.flatMap((part) => part.lines.map((line) => ({ part, line }))) ?? [])
   // What the table owes, as the host states it; nothing when the bill is empty or settled.
@@ -201,7 +202,7 @@ export function BillSheet() {
   }
   const empty =
     group === undefined
-      ? tableLines.length === 0 && rounds.length === 0 && paidLines.length === 0
+      ? tableLines.length === 0 && sentOrders.length === 0 && paidLines.length === 0
       : group.tables.every(
           (member) =>
             member.paidLines.length === 0 && member.parts.every((part) => part.lines.length === 0),
@@ -209,18 +210,18 @@ export function BillSheet() {
   return (
     <div className="ro-sheet" data-design-part="bill">
       <p className="rm-overlay-intro">{words.tabIntro}</p>
-      {table === null || rounds.length > 0 ? null : (
+      {table === null || sentOrders.length > 0 ? null : (
         <>
-          {roundPending ? (
-            // A round the guests sent that the last reading of the bill does not hold yet: the
-            // freshness line would present a total without it as current (P15). The round is never
+          {sentOrderPending ? (
+            // A sent order the guests sent that the last reading of the bill does not hold yet: the
+            // freshness line would present a total without it as current (P15). The sent order is never
             // added to the total here (D72); the line goes once a reading includes it.
             <p className="ro-allergy" data-slot="bill.pending">
-              {w.roundPending}
+              {w.sentOrderPending}
             </p>
           ) : null}
           {/* A failed reading keeps its warning, with the pending line beside it, never instead. */}
-          {roundPending && table.complete ? null : (
+          {sentOrderPending && table.complete ? null : (
             <ReadingAge
               key={`${table.readAgoSeconds}:${table.readAt ?? ''}`}
               seconds={table.readAgoSeconds}
@@ -274,18 +275,18 @@ export function BillSheet() {
           )}
         </>
       )}
-      {rounds.length === 0 || bill === null ? null : (
+      {sentOrders.length === 0 || bill === null ? null : (
         <>
-          {rounds.map((round, index) => (
-            <section key={round.id} className="ro-round" data-source={round.origin}>
+          {sentOrders.map((sentOrder, index) => (
+            <section key={sentOrder.id} className="ro-sent-order" data-source={sentOrder.origin}>
               <header>
                 <span>
-                  {words.round} {index + 1} · {round.time}
+                  {words.sentOrder} {index + 1} · {sentOrder.time}
                 </span>
-                <em>{round.origin === 'guest' ? words.fromApp : words.fromWaiter}</em>
+                <em>{sentOrder.origin === 'guest' ? words.fromApp : words.fromWaiter}</em>
               </header>
               <ul data-design-part="bill.lines">
-                {round.lines.map((line) => (
+                {sentOrder.lines.map((line) => (
                   <li key={line.id} data-status={line.status}>
                     <span className="ro-qty">{line.qty}×</span>
                     <span className="ro-tabname">

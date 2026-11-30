@@ -110,7 +110,7 @@ export interface ServiceStrings {
   readonly tab: string
   readonly tabIntro: string
   readonly emptyTab: string
-  readonly round: string
+  readonly sentOrder: string
   readonly fromApp: string
   readonly fromWaiter: string
   readonly lineStatus: { readonly [S in BillLineStatus]: string }
@@ -234,7 +234,7 @@ export interface ServiceStrings {
   /** A sent order in flight, on the other phones. */
   readonly beingSent: string
   readonly sentAdded: string
-  /** A pay-first round on the POS whose card was not charged ("No receipt", Martin 10-29). */
+  /** A pay-first sent order on the POS whose card was not charged ("No receipt", Martin 10-29). */
   readonly sentUnpaid: string
   /** Only where the POS approves orders at the bar. */
   readonly sentAwaitingApproval: string
@@ -253,7 +253,7 @@ export interface ServiceStrings {
   // Send's guards (#78, D117, D122 §4).
   /** The duplicate check: "Same as 4 minutes ago. Send another?" (closes after 60 s). */
   readonly duplicateAsk: (minutes: number) => string
-  /** Sends the same round again, as a new action. */
+  /** Sends the same sent order again, as a new action. */
   readonly sendAnother: string
   /** Closes the duplicate check: back to the order. */
   readonly duplicateCancel: string
@@ -334,8 +334,8 @@ export interface PayingStrings {
   readonly billTitle: string
   readonly updated: (seconds: number) => string
   readonly stale: (seconds: number) => string
-  /** Above the bill while a round the guests sent has not reached it yet (P15). */
-  readonly roundPending: string
+  /** Above the bill while a sent order the guests sent has not reached it yet (P15). */
+  readonly sentOrderPending: string
   readonly beingPaid: string
   readonly leftToPay: string
   /**
@@ -733,7 +733,7 @@ const EN: Strings = {
     tab: 'Your table’s bill',
     tabIntro: 'Everything ordered at this table, from the app and from the waiter.',
     emptyTab: 'Nothing has been ordered yet.',
-    round: 'Order',
+    sentOrder: 'Order',
     fromApp: 'From the app',
     fromWaiter: 'From the waiter',
     lineStatus: {
@@ -896,7 +896,7 @@ const EN: Strings = {
       billTitle: 'Your table’s bill',
       updated: (seconds) => `Updated ${seconds} s ago`,
       stale: (seconds) => `Not up to date · updated ${seconds} s ago`,
-      roundPending: 'The latest order is still reaching your bill',
+      sentOrderPending: 'The latest order is still reaching your bill',
       beingPaid: 'Being paid',
       leftToPay: 'Left to pay',
       groupTitle: 'Your group’s bill',
@@ -980,7 +980,7 @@ const EN: Strings = {
         // release it has not worded yet (the lead drafts them): the calm general ones, true
         // wherever a payment was released.
         // Martin 10-29: the guest's own cancel, the pay-first release reasons, paying switched
-        // off, and a pay-first round that reached the till and ended "No receipt".
+        // off, and a pay-first sent order that reached the till and ended "No receipt".
         cancelled: 'Payment cancelled. Nothing was charged.',
         enter_refused: 'We couldn’t send this order. Nothing was charged. Please call a waiter.',
         item_unavailable:
@@ -1244,7 +1244,7 @@ const BG: Strings = {
     tab: 'Сметката на масата',
     tabIntro: 'Всичко поръчано на тази маса — от приложението и от сервитьора.',
     emptyTab: 'Все още няма поръчки.',
-    round: 'Поръчка',
+    sentOrder: 'Поръчка',
     fromApp: 'От приложението',
     fromWaiter: 'От сервитьора',
     lineStatus: {
@@ -1411,7 +1411,7 @@ const BG: Strings = {
       billTitle: 'Сметката на масата',
       updated: (seconds) => `Обновено преди ${seconds} сек.`,
       stale: (seconds) => `Не е актуална · обновена преди ${seconds} сек.`,
-      roundPending: 'Последната поръчка още влиза в сметката',
+      sentOrderPending: 'Последната поръчка още влиза в сметката',
       beingPaid: 'Плаща се',
       leftToPay: 'За плащане',
       groupTitle: 'Сметката на групата',
@@ -1497,7 +1497,7 @@ const BG: Strings = {
           'Плащането не беше завършено. Картата ви не е таксувана. Ако банката е запазила сума, тя ще бъде освободена.',
         expired: 'Времето изтече. Картата ви не е таксувана.',
         // Martin 10-29: the guest's own cancel, the pay-first release reasons, paying switched
-        // off, and a pay-first round that reached the till and ended "No receipt".
+        // off, and a pay-first sent order that reached the till and ended "No receipt".
         cancelled: 'Плащането е отменено. Картата ви не е таксувана.',
         enter_refused:
           'Не успяхме да изпратим поръчката. Картата ви не е таксувана. Моля, повикайте сервитьор.',

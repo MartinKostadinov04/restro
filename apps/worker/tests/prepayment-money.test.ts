@@ -540,7 +540,7 @@ describe.skipIf(!hasDatabase)('the money record of a booking paid online (#584)'
   })
 
   it('asks the same whichever lands first, a staff cancel or the capture at the same moment', async () => {
-    for (let round = 0; round < 3; round += 1) {
+    for (let sentOrder = 0; sentOrder < 3; sentOrder += 1) {
       const { reservationId, paymentId } = await heldBooking()
       await apply({ type: 'reservation.confirm', reservationId } as ServiceCommand)
       // Without an answer the cancel is refused, the capture landed or not.
@@ -554,7 +554,7 @@ describe.skipIf(!hasDatabase)('the money record of a booking paid online (#584)'
         prepay_return: 'none',
       })
     }
-    for (let round = 0; round < 3; round += 1) {
+    for (let sentOrder = 0; sentOrder < 3; sentOrder += 1) {
       const { reservationId, paymentId } = await heldBooking()
       await apply({ type: 'reservation.confirm', reservationId } as ServiceCommand)
       // With one, the answer stands, and the capture still marks the record online.

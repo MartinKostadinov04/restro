@@ -1,7 +1,7 @@
 // The pure side of ticket #325: part 2's stored values and their defaults, the closed dates' shape,
 // and what the three new commands are (settings-class, a fresh sign-in, built). The writes
 // themselves are the integration tests' (`apply.test.ts`), save one: two closed dates added at
-// once both stay (C7 of the 11-18 screen round), which only a database can show and is skipped
+// once both stay (C7 of the 11-18 screen review), which only a database can show and is skipped
 // without one.
 import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'

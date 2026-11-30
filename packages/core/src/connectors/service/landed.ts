@@ -1,12 +1,12 @@
 // "Did it land?" (D115, #77): after a write that answered `unknown`, the worker reads the table back
-// and asks whether the round it sent is on the bill. The answer is one of three:
-// - `landed`: the round is there, and nothing else makes that doubtful;
-// - `absent`: the round is not there yet, and nothing else changed the bill;
-// - `ambiguous`: something else changed the bill too, so Restro can't tell its round from staff's.
+// and asks whether the sent order it placed is on the bill. The answer is one of three:
+// - `landed`: the sent order is there, and nothing else makes that doubtful;
+// - `absent`: the sent order is not there yet, and nothing else changed the bill;
+// - `ambiguous`: something else changed the bill too, so Restro can't tell its sent order from staff's.
 //   The sent order becomes Unconfirmed at once: never Added on a guess (D116).
 //
 // The rules (what makes a line Restro's, per what the POS declares) are `matchLanded`'s, on plain
-// text, so the later reading that finds an Unconfirmed round (#135, `service/late-landing.ts`)
+// text, so the later reading that finds an Unconfirmed sent order (#135, `service/late-landing.ts`)
 // applies the very same ones. This file hands it the connector's `TableBills`, and keeps what the
 // match needs of the reading before for that later reading (`landingBasisOf`).
 //
@@ -35,9 +35,9 @@ export interface SentLineShape {
 export type LandedVerdict =
   | {
       readonly kind: 'landed'
-      /** The POS bill the round joined, where the lines say. */
+      /** The POS bill the sent order joined, where the lines say. */
       readonly bill: PosRef | null
-      /** The POS lines that are the round. */
+      /** The POS lines that are the sent order. */
       readonly lines: readonly PosRef[]
     }
   | { readonly kind: 'absent' }
@@ -75,7 +75,7 @@ function sentLines(sent: readonly SentLineShape[]): SentLine[] {
 }
 
 /**
- * Compares the table before the write with the table now and says whether the round `sent`, sent
+ * Compares the table before the write with the table now and says whether the sent order `sent`, sent
  * with reference `ref`, is on it.
  */
 export function checkLanded(input: {

@@ -484,7 +484,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     await handleAll(waiting)
   })
 
-  it('goes on from where its cap stopped it, and round to the start', async () => {
+  it('goes on from where its cap stopped it, and around to the start', async () => {
     const limits = { page: 2, perRun: 3 }
     const state = newNoticeRunState()
     const waiting = await waitingNotices(5)
@@ -496,7 +496,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     expect(await run(state, limits)).toMatchObject({ waiting: 3, recorded: 0 })
     expect(await run(state, limits)).toMatchObject({ waiting: 2, recorded: 1 })
     expect(await handled(newer)).toBe(true)
-    // Run 3 goes round to the start: the first three again, within its cap.
+    // Run 3 goes back to the start: the first three again, within its cap.
     expect(await run(state, limits)).toMatchObject({ waiting: 3, recorded: 0 })
     expect(state.resumeAfter).toBeGreaterThan(0)
     await handleAll(waiting)

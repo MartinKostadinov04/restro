@@ -1,4 +1,4 @@
-// Whether a spot's name fits on its tile (#492, R5 of the 11-18 screen round).
+// Whether a spot's name fits on its tile (#492, R5 of the 11-18 screen review).
 //
 // A name the tile cuts is worse than none: spot «15» cut to «1…» reads as spot 1. So a tile shows
 // the whole name or no name (its shape, surface and state symbol still say what it is, and the

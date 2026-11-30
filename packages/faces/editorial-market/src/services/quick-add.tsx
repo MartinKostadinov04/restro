@@ -3,7 +3,7 @@
 // opens its page instead of adding, where the POS's ticket takes choices (#78); where it does not,
 // the card says "Order this from your waiter" in its place. A plain dish goes onto the table's
 // order, and the button then turns into a counter that edits that line. The Order page's Add
-// control (D130) is a round "+" or a small pill with the word "Add"; both are the same button.
+// control (D130) is a sent order "+" or a small pill with the word "Add"; both are the same button.
 
 import { needsChoices, type ViewItem } from '@restro/shell'
 

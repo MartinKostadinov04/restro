@@ -1,13 +1,13 @@
 // The Send job (#77; D115, D116, D120) on Postgres through its real code, against a real simulator
-// server over HTTP: a waiting sent order goes to the POS as one round and is Added; a round that
-// lands and then hangs is read back and found (Added), never sent again; a waiter's identical round
+// server over HTTP: a waiting sent order goes to the POS as one sent order and is Added; a sent order that
+// lands and then hangs is read back and found (Added), never sent again; a waiter's identical sent order
 // slipping in makes it one Restro can't tell (Unconfirmed: the table pauses and one alert is
 // raised); the POS's "no" is Not sent with the lines back; a POS that can't be read is Not sent
 // before anything is written; an item with no POS link never reaches the POS. The demo bar runs
 // the pilot profile: no reference read back, no "who entered it", and only a waiter opens a POS
 // bill (a Send to an empty table is Not sent, `needs_first_item`).
 //
-// A model-based property (fc.commands) runs guests' Sends, waiters' rounds, the simulator's faults
+// A model-based property (fc.commands) runs guests' Sends, waiters' sent orders, the simulator's faults
 // and the job in any order: no sent order ever reaches the POS twice, and none loses a line (each
 // ends Added and on the bill, Not sent with its lines back on the table's order, or Unconfirmed
 // with an alert for the staff).
@@ -326,7 +326,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       )
     )[0]?.lines.filter((line) => line.removedAt === null) ?? []
 
-  it('sends a waiting order as one round and settles it Added', async () => {
+  it('sends a waiting order as one sent order and settles it Added', async () => {
     firstItem()
     const id = await waiting([
       { itemId: itemA, qty: 1, unitMinor: 1050 },
@@ -349,7 +349,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     expect(slot?.holder).toBeNull()
   })
 
-  it('reads back a round that landed and then hung, finds it Added, and never sends it again', async () => {
+  it('reads back a sent order that landed and then hung, finds it Added, and never sends it again', async () => {
     firstItem()
     const id = await waiting([{ itemId: itemA, qty: 2, unitMinor: 1050 }])
     sim.host.engine.faults.add({ on: 'addRows', fault: { kind: 'landsThenHangs' } })
@@ -363,7 +363,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     expect(addCalls()).toBe(1)
   })
 
-  it("is Unconfirmed when a waiter's identical round slips in: the table pauses, one alert", async () => {
+  it("is Unconfirmed when a waiter's identical sent order slips in: the table pauses, one alert", async () => {
     firstItem()
     const id = await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
     const behind = await waiting([{ itemId: itemB, qty: 1, unitMinor: 1100 }])
@@ -610,11 +610,11 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     sim.host.engine.faults.clear()
   })
 
-  it('settles a round it cannot find within its checking lease, however slow each read', async () => {
+  it('settles a sent order it cannot find within its checking lease, however slow each read', async () => {
     firstItem()
     const id = await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
     // The real timings, every read as slow as it may be (its wait for a turn, then its timeout),
-    // and a round whose answer never comes and which never lands.
+    // and a sent order whose answer never comes and which never lands.
     let checkingFrom: number | null = null
     const outcomes = await sendTableOrders(
       env(),
@@ -679,7 +679,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
 
     it.each([
       [
-        'after the round landed, before its answer was written',
+        'after the sent order landed, before its answer was written',
         'sending',
         1,
         () => ({
@@ -696,7 +696,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
         }),
       ],
       [
-        'in the read-back of a round that landed and hung',
+        'in the read-back of a sent order that landed and hung',
         'checking',
         1,
         () => {
@@ -709,7 +709,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
         },
       ],
       [
-        'in the read-back of a round that never landed',
+        'in the read-back of a sent order that never landed',
         'checking',
         0,
         () => {
@@ -764,7 +764,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
   })
 
   // Repair-review, RR-24 (D116: Not sent = "it never went out"): the connector's own read before
-  // the round fails, so nothing was written and the connector says so in its reason.
+  // the sent order fails, so nothing was written and the connector says so in its reason.
   it('a read inside the add that fails before anything is written: Not sent, the lines back', async () => {
     sim.host.engine.faults.clear()
     firstItem()
@@ -846,7 +846,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       expect((await orderLines()).map((line) => [line.itemId, line.qty])).toEqual([[itemA, 1]])
     })
 
-    it('on the round itself: Not sent, the round not on the POS, no pause, no breaker count', async () => {
+    it('on the sent order itself: Not sent, the sent order not on the POS, no pause, no breaker count', async () => {
       firstItem()
       const id = await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
       const breakers = new ConnectionBreakers(() => 0.5)
@@ -861,7 +861,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       expect(await query('select kind from restro.alerts where subject_id = $1', [id])).toEqual([])
     })
 
-    it('on the read before the round: Not sent, no pause, no breaker count', async () => {
+    it('on the read before the sent order: Not sent, no pause, no breaker count', async () => {
       firstItem()
       const id = await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
       const breakers = new ConnectionBreakers(() => 0.5)
@@ -891,11 +891,11 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       breakers: new ConnectionBreakers(() => 0.5),
       timings: SERVICE_TIMINGS,
     })
-    /** Three rounds on table 1 while the tick reads it as fast as it may. */
+    /** Three sent orders on table 1 while the tick reads it as fast as it may. */
     async function chainAndTick(connectorFor?: typeof serviceConnectorFor) {
       sim.host.engine = buildEngine(loadScenarioFile('demo-bar'), { clock: REAL_TIME })
       sim.host.engine.waiter.addRound(POS_TABLE, [{ article: FIRST }])
-      for (let round = 0; round < 3; round++) {
+      for (let sentOrder = 0; sentOrder < 3; sentOrder++) {
         await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
       }
       const budgets = new InstanceBudgets()
@@ -934,7 +934,9 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       }
     }
 
-    it('stays inside five a second, and every round is Added', { timeout: 60_000 }, async () => {
+    it('stays inside five a second, and every sent order is Added', {
+      timeout: 60_000,
+    }, async () => {
       const paced = await chainAndTick()
       expect(paced.chain.map((outcome) => outcome.kind === 'settled' && outcome.state)).toEqual([
         'added',
@@ -953,7 +955,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
         callsPerSecond: 1_000,
       }))
       expect(unpaced.limited).toBeGreaterThan(0)
-      // Even so: nothing lost, nothing Unconfirmed, a busy round is Not sent.
+      // Even so: nothing lost, nothing Unconfirmed, a busy sent order is Not sent.
       expect(
         unpaced.chain.every(
           (outcome) => outcome.kind === 'settled' && outcome.state !== 'unconfirmed',
@@ -1037,7 +1039,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     })
   })
 
-  // RR-28 (D116): after Added a reading of the table is queued, so every phone sees the round.
+  // RR-28 (D116): after Added a reading of the table is queued, so every phone sees the sent order.
   describe('a reading after Added', () => {
     const queued: { name: string; data: object; options?: object }[] = []
     const queue = {
@@ -1058,14 +1060,14 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       queued.length = 0
     })
 
-    it('is queued after a round answered Added', async () => {
+    it('is queued after a sent order answered Added', async () => {
       firstItem()
       await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
       expect(await send()).toMatchObject([{ state: 'added' }])
       expect(readings()).toEqual([reading()])
     })
 
-    it('is queued after a round found Added on the read-back', async () => {
+    it('is queued after a sent order found Added on the read-back', async () => {
       firstItem()
       await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
       sim.host.engine.faults.add({ on: 'addRows', fault: { kind: 'landsThenHangs' } })
@@ -1185,7 +1187,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
         { tenantId, venueId: demo.venueId, tableId: first.tableId },
         {
           ...shared,
-          // The round lands and the answer is lost: the run reads back, and waits there.
+          // The sent order lands and the answer is lost: the run reads back, and waits there.
           connectorFor: (integration, policy) => {
             const real = connectorFor(integration, policy)
             return {
@@ -1222,8 +1224,8 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     })
 
     // On the simulator's default limit (one call at a time, five a second). A table read is two
-    // calls and a round three, so two tables' calls taking turns use the second up: the round's
-    // own read was answered "busy", the round's outcome unknown, and ordering paused. With one
+    // calls and a sent order three, so two tables' calls taking turns use the second up: the sent order's
+    // own read was answered "busy", the sent order's outcome unknown, and ordering paused. With one
     // chain at a time per login each table is what it was when the queue ran one at a time.
     it.each([1, ROUTE_RUNS_AT_ONCE])(
       'many tables at %d at once on a strict POS: every order Added, none Unconfirmed',
@@ -1331,7 +1333,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       expect([...most.values()]).toEqual([1, 1])
     })
 
-    it('two runs on one table: one round at a time, each order on the POS once', async () => {
+    it('two runs on one table: one sent order at a time, each order on the POS once', async () => {
       sim.host.engine.faults.clear()
       const first = await openTable('1')
       const orders = [
@@ -1372,8 +1374,8 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
   })
 
   // RR-33, the lead's ruling 10-30: indistinguishable on this profile, Added is accepted; spec #64 line 164 is read with line 165's match.
-  // The round never lands; a waiter enters the same round during the read-back.
-  it("a waiter's identical round alone in the read-back window is Added", async () => {
+  // The sent order never lands; a waiter enters the same sent order during the read-back.
+  it("a waiter's identical sent order alone in the read-back window is Added", async () => {
     sim.host.engine.faults.clear()
     firstItem()
     const id = await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
@@ -1398,7 +1400,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       [FIRST, 1000],
       [ARTICLE_A, 1000],
     ])
-    // Nothing tells this round from Restro's on this profile: it is matched as Restro's.
+    // Nothing tells this sent order from Restro's on this profile: it is matched as Restro's.
     expect(outcomes).toEqual([{ kind: 'settled', sentOrderId: id, state: 'added', reason: null }])
   })
 
@@ -1478,8 +1480,8 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       toString = () => `guest sends ${this.qty}`
     }
 
-    /** A waiter puts a round on the table (opening its POS bill when none is open). */
-    class WaiterRound implements fc.AsyncCommand<Model, Real> {
+    /** A waiter puts a sent order on the table (opening its POS bill when none is open). */
+    class WaiterSentOrder implements fc.AsyncCommand<Model, Real> {
       constructor(readonly article: string) {}
       check = () => true
       async run() {
@@ -1515,7 +1517,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     const commands = fc.commands(
       [
         fc.integer({ min: 1, max: 3 }).map((qty) => new GuestSends(qty)),
-        fc.constantFrom(FIRST, ...ARTICLES).map((article) => new WaiterRound(article)),
+        fc.constantFrom(FIRST, ...ARTICLES).map((article) => new WaiterSentOrder(article)),
         fc
           .constantFrom<SimFault>(
             { kind: 'landsThenHangs' },
@@ -1578,7 +1580,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
           const restro = new Set(
             state.logins.filter((login) => login.kind === 'api').map((login) => login.id),
           )
-          const rounds = state.bills
+          const sentOrders = state.bills
             .filter((bill) => bill.table === POS_TABLE)
             .flatMap((bill) => bill.rows)
             .filter((row) => restro.has(row.by))
@@ -1588,7 +1590,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
           for (const order of real.orders) {
             // Never sent twice: at most one row of Restro's carries the order's article.
             expect(
-              rounds.filter((article) => article === order.article).length,
+              sentOrders.filter((article) => article === order.article).length,
             ).toBeLessThanOrEqual(1)
             const row = await sentOrder(order.id)
             const itemId = itemOf.get(order.article) as string

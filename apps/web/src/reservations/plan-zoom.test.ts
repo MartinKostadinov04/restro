@@ -1,4 +1,4 @@
-// The plan's whole view and its opening zoom (S17 of the 11-18 screen round; #493, #494). "Whole
+// The plan's whole view and its opening zoom (S17 of the 11-18 screen review; #493, #494). "Whole
 // plan" frames the plan's real bounds on both sides of the frame, centred; on a phone the plan
 // opens at the zoom where its median spot is a 44 px target (Restro's floor, D123), on its first
 // spot. Pure arithmetic, so unit tests; the drawn result at 390 px is

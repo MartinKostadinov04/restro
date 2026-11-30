@@ -477,6 +477,9 @@ const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
   // moves.
   (line, added) => added && /\.ro-orderline|\.ro-line-head|\.ro-line-foot/.test(line),
   (line, added) => !added && line.startsWith('.rm .ro-line-side {'),
+  // A sent order on the bill is `.ro-sent-order` (#537, the glossary's word): the same rules under the
+  // new selector, so each line of the old one goes and its twin comes.
+  (line, added) => (added ? /\.ro-sent-order\b/ : /\.ro-round\b/).test(line),
   // The confirmation's note states its size in pixels: 0.9 of the page's 16 px (no departure in look).
   (line) => /\.ro-confirm-note/.test(line) && property(line) === 'font-size',
   // The Privacy link of the location consent is drawn as a link in the sheet's writing (#173, D121).
@@ -536,18 +539,18 @@ const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
   // notice that carries its own controls (#295, DA-22). Service lines: no browsing look moves.
   (line, added) => added && line.startsWith('.rm .ro-topline {'),
   (line, added) => added && line.startsWith('.rm .ro-barbox'),
-  // The scrim behind a sheet and a dish darkens the menu on both screens (R3, 11-18 round).
+  // The scrim behind a sheet and a dish darkens the menu on both screens (R3, 11-18 review).
   (line) =>
     /^\.rm-overlay(?::has\(\.is-detail\))? \{ background: color-mix\(in srgb, var\(--rm-(?:text|d-background)\) (?:72|40)%, transparent\) \}$/.test(
       line,
     ),
   // The arrow after a name is drawn by its own span after the last letter, in room the name keeps
-  // free, and nudges only under a real hover (S11, 11-18 round): exactly these lines.
+  // free, and nudges only under a real hover (S11, 11-18 review): exactly these lines.
   (line, added) => (added ? ARROW_ADDED : ARROW_REMOVED).includes(line),
-  // Two columns hold the items without a photo too, one column each (S7, 11-18 round): exactly
+  // Two columns hold the items without a photo too, one column each (S7, 11-18 review): exactly
   // these lines.
   (line, added) => (added ? TEXT_CARD_ADDED : TEXT_CARD_REMOVED).includes(line),
-  // A name keeps its words whole, its size stepping down on a narrow line (S7, 11-18 round):
+  // A name keeps its words whole, its size stepping down on a narrow line (S7, 11-18 review):
   // exactly these lines.
   (line, added) => (added ? NAME_FIT_ADDED : NAME_FIT_REMOVED).includes(line),
 ]

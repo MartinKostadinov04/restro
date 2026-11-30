@@ -141,7 +141,7 @@ function hostileState(payload: string, view: ReturnType<typeof hostileView>): Se
       revision: 1,
       total: { minor: 700, currency: 'EUR', text: '€7.00' },
       updatedAt: '',
-      rounds: [
+      sentOrders: [
         {
           id: 'r1',
           origin: 'guest',

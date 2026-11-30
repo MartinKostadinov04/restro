@@ -539,7 +539,7 @@ describe.skipIf(!hasDatabase)('the pay rule a party carries (as the restro_app r
       rule: 'pay_first',
       beaten: [{ spot: 'D1', rule: 'on_bill' }],
     })
-    // A table that pays first beats the party the same way round.
+    // A table that pays first beats the party the same way around.
     await accept({
       type: 'pay_first.set',
       change: { table: tableOf('D1'), value: true },
