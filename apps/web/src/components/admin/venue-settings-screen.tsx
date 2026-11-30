@@ -9,6 +9,7 @@ import {
   SettingsSectionSkeleton,
   VersioningSection,
 } from '@/publish/settings-sections'
+import { canManageIntegration } from '@/server/roles'
 import { loadSettingsAccess, type SettingsAccess } from '@/server/settings/access'
 import { payingOffered } from '@/server/settings/paying-offer'
 import { keepScreenAddress, type VenuePageContext } from '@/server/venue-page-guard'
@@ -130,6 +131,7 @@ export function VenueSettingsScreen({
                 hasPos={hasTill}
                 canChange={held.includes('settings.guards')}
                 canEditLegal={held.includes('settings.connect_payments')}
+                canEditGuests={canManageIntegration(organization.role)}
                 email={user.email}
               />
             </Suspense>
@@ -145,6 +147,7 @@ export function VenueSettingsScreen({
                 hasPos={hasTill}
                 canChange={held.includes('settings.guards')}
                 canEditLegal={held.includes('settings.connect_payments')}
+                canEditGuests={canManageIntegration(organization.role)}
                 email={user.email}
               />
             </Suspense>

@@ -1,5 +1,5 @@
 // The Studio's two subtabs (D92, D129), declared once like the workspace tabs: Structure (the menu's
-// sections and items, and the Guest functions card) and Design (the venue's design, a page of its
+// sections and items, and the Menu filters card) and Design (the venue's design, a page of its
 // own). The Studio is at `/venues/<id>/studio`; the old `sub=design` leads to the Design page.
 import { LayoutListIcon, PaletteIcon } from 'lucide-react'
 

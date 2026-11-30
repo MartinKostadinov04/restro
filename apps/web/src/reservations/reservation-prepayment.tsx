@@ -13,7 +13,9 @@
 // ran out at its deadline, that the card is no longer held. Its two buttons sit here: **Send
 // payment link**, the primary one ("Choose then act": the guest's email, then Send), which emails
 // the guest his own booking link to pay on, and **Paid in cash**, a confirmation naming the amount.
-// Both need `reservations.pay_rule`; a role without it sees no buttons and one line.
+// Both need `reservations.manage` (Martin 11-30 on #322), each logged under the person's name; a
+// role without it sees no buttons and one line. The amount stays `reservations.pay_rule`'s, so a
+// role with manage and not the pay rule sees the two buttons and reads the amount as text.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
@@ -411,8 +413,10 @@ export function PrepaymentSection({
         : prepayment.life === 'pending'
           ? 'pp_pending'
           : STATE_WORDS[prepayment.state]
-  // On a shared device the controls are drawn and the PIN sheet names the person (D141).
+  // On a shared device the controls are drawn and the PIN sheet names the person (D141). The
+  // amount is the pay rule's; the payment link and "Paid in cash" are the booking book's (#322).
   const mayPay = frame.can.payRule || frame.device
+  const mayPending = frame.can.manage || frame.device
   const may = mayPay && onAmount !== undefined
   const party: PartyName = detail.row.name ?? t('no_name')
   const pending = offersLink || offersCash
@@ -459,7 +463,7 @@ export function PrepaymentSection({
           {t(words, { amount })}
         </p>
       )}
-      {pending && mayPay ? (
+      {pending && mayPending ? (
         <div className="flex min-w-0 flex-wrap gap-2">
           {offersLink ? (
             <Button
@@ -486,7 +490,7 @@ export function PrepaymentSection({
           ) : null}
         </div>
       ) : null}
-      {pending && !mayPay ? (
+      {pending && !mayPending ? (
         <p className="text-muted-foreground" data-testid="rv-prepay-pending-cant">
           {t('pp_cant_pending')}
         </p>
@@ -556,7 +560,7 @@ export function PrepaymentSection({
           <FieldError id={`rv-prepay-problem-${detail.row.id}`}>{problem}</FieldError>
         </div>
       ) : null}
-      {open && onAmount !== undefined && !may && !pending ? (
+      {open && onAmount !== undefined && !may && !(pending && !mayPending) ? (
         <p className="text-muted-foreground" data-testid="rv-prepay-cant">
           {t('pp_cant')}
         </p>

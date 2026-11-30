@@ -66,6 +66,8 @@ services:
       # The key of a guest's own booking link (#579): the same value as the worker's. 32 to 256
       # characters without spaces; blank means booking requests are taken but carry no link.
       GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
+      # The support address the "No organisation yet" page names (#474, #684): optional; blank hides it.
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
     volumes:
       - restro-data:/data
     depends_on:
@@ -129,6 +131,17 @@ services:
       # guest pages' address. The worker refuses GUEST_LINK_KEY without PUBLIC_BASE_URL.
       GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # The database backup (#339, D143). Blank DATABASE_URL_BACKUP means no backup job. The URL is
+      # the backup role's, ending in the same sslmode/sslrootcert suffix as DATABASE_URL; the
+      # others name the dumps' own R2 bucket and key (BACKUP_STORE is `r2`; the endpoint may stay
+      # blank for the EU default).
+      DATABASE_URL_BACKUP: ${DATABASE_URL_BACKUP:-}
+      BACKUP_STORE: ${BACKUP_STORE:-}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_BACKUP_BUCKET: ${R2_BACKUP_BUCKET:-}
+      R2_BACKUP_ACCESS_KEY_ID: ${R2_BACKUP_ACCESS_KEY_ID:-}
+      R2_BACKUP_SECRET_ACCESS_KEY: ${R2_BACKUP_SECRET_ACCESS_KEY:-}
+      R2_BACKUP_ENDPOINT: ${R2_BACKUP_ENDPOINT:-}
     volumes:
       - restro-data:/data
     healthcheck:

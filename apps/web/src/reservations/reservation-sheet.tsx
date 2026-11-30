@@ -559,10 +559,11 @@ export function ReservationSheet({
   const nightClosedIt = detail != null && writable && detail.endedByNightEnd
   const mayPutBack = nightClosedIt && mayManage
   // The money still wanted (#583): Send payment link is the primary action (in the Prepayment
-  // section), so the footer's own buttons step back. The write's permission decides on the server.
-  const mayPay = frame.can.payRule || frame.device
+  // section), so the footer's own buttons step back. It is the booking book's (`manage`, #322);
+  // the write's permission decides on the server.
+  const mayLink = frame.can.manage || frame.device
   const linkFirst =
-    detail != null && writable && mayPay && onSendPaymentLink !== undefined
+    detail != null && writable && mayLink && onSendPaymentLink !== undefined
       ? detail.prepaymentOffers.link
       : false
   const sendLink =
@@ -863,7 +864,7 @@ export function ReservationSheet({
         detail={detail}
         busy={busy}
         onClose={() => setAsking(null)}
-        {...(sendLink !== undefined && mayPay ? { onSendLink: () => setAsking('link') } : {})}
+        {...(sendLink !== undefined && mayLink ? { onSendLink: () => setAsking('link') } : {})}
         onConfirm={(spotIds, refusal) =>
           onConfirm(detail.row.id, party, spotIds, refusal, () => {
             setAsking(null)

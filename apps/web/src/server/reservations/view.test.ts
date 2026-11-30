@@ -162,7 +162,13 @@ describe('one reservation’s sheet', () => {
     endedByNightEnd: false,
     prepayment: null,
     money: null,
-    prepaymentOffers: { link: true, cash: false, confirmLink: true, amountMinor: 2000 },
+    prepaymentOffers: {
+      link: true,
+      cash: false,
+      confirmLink: true,
+      record: false,
+      amountMinor: 2000,
+    },
     history: [
       {
         seq: 1,
@@ -223,6 +229,7 @@ describe('one reservation’s sheet', () => {
       link: true,
       cash: false,
       confirmLink: true,
+      record: false,
       amountMinor: 2000,
       currency: 'BGN',
     })

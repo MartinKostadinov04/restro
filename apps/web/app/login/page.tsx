@@ -13,7 +13,9 @@ export async function generateMetadata() {
 }
 
 export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
-  const next = safeNextPath((await searchParams).next)
+  // A sign-in with nowhere to return to opens the home page, which opens inside a venue (D158).
+  const asked = (await searchParams).next
+  const next = asked === undefined ? '/' : safeNextPath(asked)
   // Already signed in (a real check, not just a cookie): nothing to do here.
   if (await getAccess()) redirect(next)
 
