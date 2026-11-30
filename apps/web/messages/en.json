@@ -3231,7 +3231,7 @@
     "pp_cash_done": "{amount} paid in cash · {party}",
     "pp_cash_pin": "Paid in cash for {party}",
     "pp_cash_changed": "The amount is now {amount}: check it and try again.",
-    "pp_cant_pending": "Only someone who sets the pay rule sends a payment link or records cash.",
+    "pp_cant_pending": "Only someone who manages reservations sends a payment link or records cash.",
     "pr_pin": "Set {party}’s pay rule",
     "pr_follows": "The rule follows them.",
     "pr_new_guests": "New guests — the club’s rule."
@@ -3435,7 +3435,7 @@
       },
       "reservations": {
         "tonight": "Work tonight's reservations: arrivals, walk-ins, the waiting list; take, change, copy and cancel bookings; confirm or decline online requests",
-        "manage": "Manage reservations: delete someone else's, bring back, put back what the night's end marked",
+        "manage": "Manage reservations: delete someone else's, bring back, put back what the night's end marked; send a payment link and mark a prepayment paid in cash",
         "pay_rule": "Set a reservation's pay rule",
         "block": "Block and unblock spots",
         "edit_past": "Write a night that has passed",

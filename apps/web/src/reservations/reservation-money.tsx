@@ -12,7 +12,8 @@
 // capture lands ("being taken"), and a part refund shows on the line. A role without
 // `reservations.pay_rule` reads the line and one line saying who may; on a shared device the button
 // is there and the PIN sheet names the person (D141). Tonight's "Needs you" opens the same dialog,
-// answer only, for a cancelled or deleted booking whose money nobody answered for.
+// answer only, for a cancelled or deleted booking whose money nobody answered for. On a closed
+// booking whose prepayment is still pending, "Record money…" is offered and ends it (#669).
 //
 // A card dispute on money taken online (#656) shows under the line: while open, where and by when
 // the venue answers it (Restro doesn't answer disputes); then won or lost. It changes nothing of the
@@ -473,8 +474,10 @@ export function MoneySection({
   const money = detail.money
   // On a shared device the button is drawn and the PIN sheet names the person (D141).
   const may = (frame.can.payRule || frame.device) && onRecord !== undefined
-  // An online prepayment still asked or held is the provider's to settle: its amount is not known.
-  const settling = detail.prepayment?.state === 'asked' || detail.prepayment?.state === 'held'
+  // A card still holding the money is the provider's to settle, and money still wanted is recorded
+  // through "Paid in cash" while the party is to come; once the booking is closed it is recorded
+  // here, which ends the pending prepayment (#669). The booking's read decides (`record`).
+  const settling = !detail.prepaymentOffers.record
   // A role that may not, on a booking with no money, has nothing to read here.
   if (money === null && !may) return null
   if (money === null && settling) return null
