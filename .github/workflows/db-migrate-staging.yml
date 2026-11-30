@@ -17,6 +17,10 @@ on:
         description: 'Set restro_purge to STAGING_DATABASE_PURGE_PASSWORD (only after changing that secret)'
         type: boolean
         default: false
+      rotate_backup_password:
+        description: 'Set restro_backup to STAGING_DATABASE_BACKUP_PASSWORD (only after changing that secret)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,8 +68,11 @@ jobs:
           DATABASE_URL_OWNER: ${{ secrets.STAGING_DATABASE_URL_OWNER }}
           DATABASE_APP_PASSWORD: ${{ secrets.STAGING_DATABASE_APP_PASSWORD }}
           DATABASE_PURGE_PASSWORD: ${{ secrets.STAGING_DATABASE_PURGE_PASSWORD }}
+          # Optional (#339, D143): while the secret is unset, db:roles creates no restro_backup.
+          DATABASE_BACKUP_PASSWORD: ${{ secrets.STAGING_DATABASE_BACKUP_PASSWORD }}
           DATABASE_APP_PASSWORD_ROTATE: ${{ inputs.rotate_app_password && '1' || '' }}
           DATABASE_PURGE_PASSWORD_ROTATE: ${{ inputs.rotate_purge_password && '1' || '' }}
+          DATABASE_BACKUP_PASSWORD_ROTATE: ${{ inputs.rotate_backup_password && '1' || '' }}
 
       # The app role logs in through the pooler and sees no tenant's rows without a tenant set.
       - name: Log in as restro_app through the pooler

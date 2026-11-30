@@ -117,6 +117,12 @@ worker and never the web app.
 | `PUBLIC_BASE_URL` | ✓ | ✓ | | `<staging address>`: the address in that link, and on the web app the table QR codes' default. The worker refuses `GUEST_LINK_KEY` without it |
 | `STRIPE_NOTICE_SECRET` | ✓ | | | the signing secret of the test-mode endpoint (§8); can be blank at the first deploy |
 | `STRIPE_SECRET_KEY` | | ✓ | | the `rk_test_…` key |
+| `DATABASE_URL_BACKUP` | | ✓ | | the backup role's (`restro_backup`) string, built like `DATABASE_URL` and ending the same `sslmode=verify-full&sslrootcert=/tmp/supabase-ca.crt`; blank means no backup job (#339, D143) |
+| `BACKUP_STORE` | | ✓ | | `r2` |
+| `R2_ACCOUNT_ID` | | ✓ | | the Cloudflare account id (names the account, grants nothing) |
+| `R2_BACKUP_BUCKET` | | ✓ | | the name of the dumps' own private bucket |
+| `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY` | | ✓ | | the dumps' own key, scoped to that bucket only |
+| `R2_BACKUP_ENDPOINT` | | ✓ | | blank (the default is the EU endpoint) |
 | `SIM_POS_CONTROL_TOKEN` | | | ✓ | a fresh random value |
 
 Optional, and left blank on staging unless the lead says otherwise: `VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
@@ -221,7 +227,7 @@ Only Restro's team switches refunds from Restro back on after a stop, never an o
 ## 10. Not in this runbook
 
 Production (its host is open, D172), Sentry, Resend, the Telegram bot, the public R2 bucket, the
-CDN domain and the database backups (`DATABASE_URL_BACKUP` stays unset on staging).
+CDN domain. The database backups are switched on with the `DATABASE_URL_BACKUP` rows of the §5 table (#339); while that one is blank the worker runs no backup job.
 
 ## 11. The demo club on staging (#700)
 
