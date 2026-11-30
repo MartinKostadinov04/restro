@@ -589,6 +589,83 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)).toBe(true)
   })
 
+  it('keeps a line ordered at the table after the share started out of the share’s lines and total (#539 story 23)', async () => {
+    const id = await shared()
+    const sharedLines = await query<{ pos_line_ref: string; quantity: string }>(
+      'select pos_line_ref, quantity from restro.payment_lines where payment_id = $1 order by position',
+      [id],
+    )
+    expect(sharedLines).toHaveLength(1)
+    const before = await lines()
+    expect(before).toHaveLength(1)
+
+    // A guest orders one more at the table: it lands on the POS bill and is read.
+    sim.host.engine.waiter.addRound(POS_TABLE, [{ article: '2005', quantity: '1' }])
+    await read()
+    const after = await lines()
+    expect(after).toHaveLength(2)
+    const later = after.filter((line) => !before.some((old) => old.id === line.id))
+    expect(later).toHaveLength(1)
+    // The new line is free to be paid afterwards; the shared one stays being paid.
+    expect(later[0]?.beingPaid).toBe(false)
+    expect(after.find((line) => line.id === before[0]?.id)?.beingPaid).toBe(true)
+
+    // The share still names the lines it was started with, and its total did not move.
+    expect(
+      await query<{ pos_line_ref: string; quantity: string }>(
+        'select pos_line_ref, quantity from restro.payment_lines where payment_id = $1 order by position',
+        [id],
+      ),
+    ).toEqual(sharedLines)
+    expect(await stored(id)).toMatchObject({ state: 'awaiting_guest', shared_minor: '10000' })
+    expect(await seen()).toMatchObject({ state: 'awaiting_guest', sharedMinor: 10_000 })
+    // The share is still checked against the bill (a part is held), and a later line is no
+    // change to what it covers: it neither ends the share nor adds to what is left.
+    await holding(id, 4_000)
+    expect(await seen()).toMatchObject({
+      state: 'awaiting_guest',
+      sharedMinor: 10_000,
+      heldMinor: 4_000,
+    })
+    expect(await askHold(id, 6_001)).toMatchObject({
+      result: { status: 'rejected', code: 'above_share' },
+    })
+  })
+
+  it('reads the lines of a group payment "Being paid" on a second phone at the table, and only those (#539 story 24)', async () => {
+    // Two lines on the bill; the share takes the first one only.
+    await reset(SEVERAL, 2)
+    const shown = await lines()
+    expect(shown).toHaveLength(2)
+    const [first, second] = shown
+    if (first === undefined || second === undefined) throw new Error('no lines')
+    expect(shown.every((line) => !line.beingPaid)).toBe(true)
+    const started = await guest({
+      type: 'share.start',
+      pick: { kind: 'lines', lines: [{ lineId: first.id, quantity: first.quantity }] },
+      seen: shown.map((l) => ({ lineId: l.id, quantity: l.quantity, amountMinor: l.amountMinor })),
+    })
+    if (!started.ok || started.result.status !== 'accepted') {
+      throw new Error(`sharing was refused: ${JSON.stringify(started)}`)
+    }
+
+    // A second phone of the table: it started nothing and holds no part, so it has no handle.
+    const answer = await guestState(pool, { code, view: 'bill', limiter: LOOSE })
+    if (!answer.ok || answer.answer.unchanged) throw new Error('no state')
+    const seenLines = answer.answer.bill?.parts.flatMap((part) => part.lines) ?? []
+    expect(seenLines.find((line) => line.id === first.id)?.beingPaid).toBe(true)
+    expect(seenLines.find((line) => line.id === second.id)?.beingPaid).toBe(false)
+    // The second phone cannot pay the shared line again.
+    const again = await guest({
+      type: 'pay.start',
+      pick: { kind: 'lines', lines: [{ lineId: first.id, quantity: first.quantity }] },
+      seen: [{ lineId: first.id, quantity: first.quantity, amountMinor: first.amountMinor }],
+      tipPercent: null,
+      tipMinor: null,
+    })
+    expect(again).toMatchObject({ ok: true, result: { status: 'rejected' } })
+  })
+
   it('refuses a part above €100, one below €0.50, and one leaving a €0.30 rest', async () => {
     const id = await shared()
     for (const [part, problem] of [

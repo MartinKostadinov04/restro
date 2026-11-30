@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 
 import {
   type SettingsSectionDef,
-  settingsSectionOf,
+  settingsSectionAtPath,
   settingsSectionPath,
   visibleSettingsSections,
 } from './settings-sections'
@@ -19,7 +19,7 @@ import {
 /** `isOwner`: the sections that are for owners only (Deleted venues, D76) are drawn too. */
 export function SettingsNav({ isOwner = false }: { readonly isOwner?: boolean }) {
   const t = useTranslations()
-  const open: SettingsSectionDef | undefined = settingsSectionOf(usePathname())
+  const open: SettingsSectionDef | undefined = settingsSectionAtPath(usePathname())
   const sections = visibleSettingsSections(isOwner)
 
   return (

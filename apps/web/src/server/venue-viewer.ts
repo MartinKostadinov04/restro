@@ -89,13 +89,15 @@ async function songRightsOf(
 /**
  * Who `person` is at `venue`. `deviceVenueId` is the venue this session is a shared device of, or
  * null for a person's own sign-in; `everyVenue` is `reachesEveryVenue(person)`, read once per
- * request by a caller that asks for several venues.
+ * request by a caller that asks for several venues, which also reads `reservationsOfferedAt` once
+ * for all of them and passes its answer as `offeredReservations` (#467).
  */
 export async function venueViewerOf(
   person: VenuePerson,
   venue: { readonly id: string; readonly settings?: unknown },
   deviceVenueId: string | null,
   everyVenue: boolean,
+  offeredReservations?: ReadonlySet<string>,
 ): Promise<VenueViewer> {
   const modules = readModules(venue.settings)
   const [role, reservations, songs] = await Promise.all([
@@ -103,7 +105,9 @@ export async function venueViewerOf(
     deviceVenueId !== null
       ? { venueRole: deviceVenueId === venue.id, staffOnly: false }
       : venueRoleOf(person, venue.id, everyVenue),
-    reservationsOffered({ ...person, venueId: venue.id }),
+    offeredReservations === undefined
+      ? reservationsOffered({ ...person, venueId: venue.id })
+      : offeredReservations.has(venue.id),
     songRightsOf(person, venue.id, modules.song_requests),
   ])
   return {

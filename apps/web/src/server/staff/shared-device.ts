@@ -9,21 +9,6 @@ import { cache } from 'react'
 
 import { getPool } from '../db'
 
-/** True when the session is a shared device of the organisation that has not been revoked. */
-export async function onSharedDevice(input: {
-  readonly tenantId: string
-  readonly sessionId: string
-}): Promise<boolean> {
-  const rows = await withTenant(getPool(), input.tenantId, (tx) =>
-    tx
-      .select({ id: sharedDevices.id })
-      .from(sharedDevices)
-      .where(and(eq(sharedDevices.sessionId, input.sessionId), isNull(sharedDevices.revokedAt)))
-      .limit(1),
-  )
-  return rows.length > 0
-}
-
 /**
  * The shared device this session is, with its venue and the name the owner gave it, or null for a
  * person's own sign-in. Read once per request (`cache`): the admin frame draws the device's top bar
@@ -44,3 +29,14 @@ export const sharedDeviceOf = cache(
     return rows[0] ?? null
   },
 )
+
+/**
+ * True when the session is a shared device of the organisation that has not been revoked. Answered
+ * from `sharedDeviceOf`, so the several asks of one request are one read (C10).
+ */
+export async function onSharedDevice(input: {
+  readonly tenantId: string
+  readonly sessionId: string
+}): Promise<boolean> {
+  return (await sharedDeviceOf(input.tenantId, input.sessionId)) !== null
+}
