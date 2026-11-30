@@ -35,7 +35,7 @@ export interface VenueBarVenue {
 }
 
 const ITEM =
-  'relative before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:bg-primary before:opacity-0 aria-[current=page]:before:opacity-100 flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs font-medium leading-tight text-muted-foreground outline-none transition-colors focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:text-primary data-[state=open]:text-foreground [&_svg]:size-5 [&_svg]:shrink-0'
+  'relative before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:bg-primary before:opacity-0 aria-[current=page]:before:opacity-100 flex min-h-14 min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs font-medium leading-tight text-muted-foreground outline-none transition-colors focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:text-primary data-[state=open]:text-foreground [&_svg]:size-5 [&_svg]:shrink-0'
 
 function BarLink({
   venueId,
@@ -54,7 +54,7 @@ function BarLink({
       href={venuePath(venueId, entry.screen)}
       className={ITEM}
       aria-current={open ? 'page' : undefined}
-      data-nav={entry.key}
+      data-bar={entry.key}
       onClick={(event) => {
         // A modified or middle click opens another browser tab: this one stays put.
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
@@ -88,7 +88,7 @@ function MoreMenu({
       <DropdownMenuTrigger
         className={ITEM}
         aria-current={open ? 'page' : undefined}
-        data-nav="more"
+        data-bar="more"
         data-testid="venue-bar-more"
       >
         <EllipsisIcon aria-hidden />
@@ -103,12 +103,12 @@ function MoreMenu({
               {entry.screen === 'design' ? (
                 // A whole page load, as from the Studio's own views (composer-subtabs.tsx): the
                 // browser's warning about unsaved edits fires for it.
-                <a href={designPagePath(venueId, menu)} data-nav={entry.key}>
+                <a href={designPagePath(venueId, menu)} data-bar={entry.key}>
                   <entry.icon aria-hidden />
                   {name}
                 </a>
               ) : (
-                <Link href={venuePath(venueId, entry.screen)} data-nav={entry.key}>
+                <Link href={venuePath(venueId, entry.screen)} data-bar={entry.key}>
                   <entry.icon aria-hidden />
                   {name}
                 </Link>
@@ -142,7 +142,6 @@ export function VenueBottomBar({ venues }: { venues: readonly VenueBarVenue[] })
     pending !== null
       ? bar.more.some((entry) => entry.key === pending)
       : bar.more.some((entry) => entry.screen === screen)
-  const count = bar.bar.length + (bar.more.length > 0 ? 1 : 0)
 
   return (
     <>
@@ -154,10 +153,7 @@ export function VenueBottomBar({ venues }: { venues: readonly VenueBarVenue[] })
         data-venue-bottom-bar
         className="fixed inset-x-0 bottom-0 z-30 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        <div
-          className="mx-auto grid max-w-lg"
-          style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
-        >
+        <div className="mx-auto flex max-w-lg">
           {bar.bar.map((entry) => (
             <BarLink
               key={entry.key}
