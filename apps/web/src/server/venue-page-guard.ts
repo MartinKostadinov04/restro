@@ -1,10 +1,12 @@
 // The guard every page of a venue calls first (#460): the session and its organisation, the venue
 // (another organisation's and a made-up id are the same 404, as row-level security hides the row),
-// then who this is (a shared device, a staff-only sign-in, the rights a screen needs, the venue's
-// modules) and `venueScreenAnswer`'s word on the screen. A layout is never the guard (lane 6 step
-// 0, S2): it does not re-render between its pages, so each page asks here itself. No `loading.tsx`
-// above a venue's page: it would stream a 200 before this can answer 404.
-import { readModules, type VenueScreen, venuePath } from '@restro/core'
+// then who this is (`venueViewerOf`: a shared device, a role at this venue and whether it is
+// staff-only, the rights a screen needs, the venue's modules) and `venueScreenAnswer`'s word on the
+// screen. A layout is never the guard (lane 6 step 0, S2): it does not re-render between its pages,
+// so each page asks here itself. No `loading.tsx` above a venue's page: it would stream a 200
+// before this can answer 404. The server actions behind a screen ask `mayOpenVenueScreen`, the
+// same rule (D157: refused, not only hidden).
+import { type VenueScreen, venuePath } from '@restro/core'
 import { notFound, redirect } from 'next/navigation'
 
 import {
@@ -15,11 +17,9 @@ import {
   type VenueQuery,
 } from '@/components/admin/workspace-tab-defs'
 
-import { reservationsOffered } from './reservations/load'
 import { requireTenant } from './session'
-import { sharedDeviceOf } from './staff/shared-device'
-import { staffLandingVenue } from './tonight/landing'
 import { type VenueViewer, venueScreenAnswer } from './venue-screen-rules'
+import { venuePersonOf, venueViewerFor } from './venue-viewer'
 import { getVenue } from './venues'
 
 type Tenant = Awaited<ReturnType<typeof requireTenant>>
@@ -31,30 +31,6 @@ export interface VenuePageContext {
   readonly sessionId: string
   readonly venue: NonNullable<Awaited<ReturnType<typeof getVenue>>>
   readonly viewer: VenueViewer
-}
-
-/** Who is asking, at one venue of their organisation. */
-async function venueViewerOf(
-  tenant: Tenant,
-  venue: NonNullable<Awaited<ReturnType<typeof getVenue>>>,
-): Promise<VenueViewer> {
-  const venueId = venue.id
-  const scope = {
-    tenantId: tenant.organization.id,
-    userId: tenant.user.id,
-    sessionId: tenant.sessionId,
-  }
-  const [device, landing, reservations] = await Promise.all([
-    sharedDeviceOf(tenant.organization.id, tenant.sessionId),
-    staffLandingVenue({ ...scope, role: tenant.organization.role }),
-    reservationsOffered({ ...scope, venueId }),
-  ])
-  return {
-    sharedDevice: device !== null,
-    staffOnly: device === null && landing !== null,
-    reservations,
-    modules: readModules(venue.settings),
-  }
 }
 
 /**
@@ -69,7 +45,7 @@ export async function venuePageGuard(
   const tenant = await requireTenant()
   const venue = await getVenue(tenant.organization.id, venueId)
   if (!venue) notFound()
-  const viewer = await venueViewerOf(tenant, venue)
+  const viewer = await venueViewerFor(venuePersonOf(tenant), venue)
   const answer = venueScreenAnswer(screen, viewer)
   if (answer.kind === 'not-found') notFound()
   if (answer.kind === 'redirect') redirect(venuePath(venue.id, answer.to))

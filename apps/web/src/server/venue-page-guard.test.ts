@@ -1,16 +1,25 @@
-// The one table of who opens which venue address (#460, plan K1): every screen × every kind of
-// visitor, through the guard every venue page calls. `venue-pages.test.ts` checks that
+// The one table of who opens which venue address (#460, plan K1; #463, D157): every screen × every
+// kind of visitor, through the guard every venue page calls. `venue-pages.test.ts` checks that
 // each page calls it with its screen; this checks what the guard answers.
 import { MODULES_BEFORE_THE_SWITCH, VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission, readVenueAccess } from '@restro/core/service'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationsOffered } from '@/server/reservations/load'
+import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
-import { staffLandingVenue } from '@/server/tonight/landing'
+import { isOperator } from '@/server/staff/service'
 import { getVenue } from '@/server/venues'
 
 import { venuePageGuard } from './venue-page-guard'
-import { firstVenueScreen, venueScreenAnswer } from './venue-screen-rules'
+import {
+  firstVenueScreen,
+  opensVenueScreen,
+  type VenueViewer,
+  venueScreenAnswer,
+  venueScreensOf,
+} from './venue-screen-rules'
+import { mayOpenVenueScreen } from './venue-viewer'
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -20,117 +29,140 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`)
   },
 }))
-vi.mock('@/server/session', () => ({
-  requireTenant: vi.fn(async () => ({
-    organization: { id: 'org_ours', role: 'owner', name: 'Ours' },
-    user: { id: 'us_1', email: 'owner@example.com', name: 'Owner' },
-    sessionId: 'se_1',
-  })),
-}))
+vi.mock('@/server/session', () => ({ requireTenant: vi.fn() }))
+vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/venues', () => ({ getVenue: vi.fn() }))
 vi.mock('@/server/staff/shared-device', () => ({ sharedDeviceOf: vi.fn() }))
+vi.mock('@/server/staff/service', () => ({ isOperator: vi.fn() }))
 vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn() }))
-vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn() }))
+vi.mock('@restro/core/service', async (original) => ({
+  ...(await original<typeof import('@restro/core/service')>()),
+  readVenueAccess: vi.fn(),
+}))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 
+const STAFF = DEFAULT_ROLE_PERMISSIONS.staff
+const MANAGER = DEFAULT_ROLE_PERMISSIONS.manager
+const without = (held: readonly Permission[], gone: Permission) => held.filter((p) => p !== gone)
+
 /** A kind of visitor, as the guard's reads see them. */
 interface Visitor {
+  /** `auth_member.role` in the organisation. */
+  readonly role: 'owner' | 'admin' | 'member'
   /** The venue is another organisation's (row-level security hides it) or does not exist. */
   readonly otherTenant?: boolean
   readonly device?: boolean
-  readonly staffOnly?: boolean
+  /** On Restro's admin team. */
+  readonly operator?: boolean
+  /** What the person's role at this venue holds (`readVenueAccess`); none without one. */
+  readonly held?: readonly Permission[]
   /** Holds `reservations.tonight` at the venue. */
   readonly reservations: boolean
 }
 
 const VISITORS = {
-  owner: { reservations: true },
-  'other tenant': { otherTenant: true, reservations: true },
-  'shared device': { device: true, reservations: true },
-  'shared device without reservations.tonight': { device: true, reservations: false },
-  'staff-only': { staffOnly: true, reservations: true },
-  'no reservations.tonight': { reservations: false },
+  owner: { role: 'owner', reservations: true },
+  admin: { role: 'admin', reservations: true },
+  'other tenant': { role: 'owner', otherTenant: true, reservations: true },
+  manager: { role: 'member', held: MANAGER, reservations: true },
+  'manager without reservations.tonight': {
+    role: 'member',
+    held: without(MANAGER, 'reservations.tonight'),
+    reservations: false,
+  },
+  // D157: a waiter or door host on their own phone holds Staff's rights or fewer here.
+  'staff-only': { role: 'member', held: STAFF, reservations: true },
+  'staff-only without reservations.tonight': {
+    role: 'member',
+    held: without(STAFF, 'reservations.tonight'),
+    reservations: false,
+  },
+  'staff-only door host (reservations.tonight alone)': {
+    role: 'member',
+    held: ['reservations.tonight'],
+    reservations: true,
+  },
+  // D157, S4: a member of the organisation without a role at this venue.
+  'no role at the venue': { role: 'member', held: [], reservations: false },
+  // Restro's admin team keeps today's reach: it manages roles at any venue (D122 §7).
+  'Restro team': { role: 'member', operator: true, held: [], reservations: false },
+  'shared device': { role: 'owner', device: true, reservations: true },
+  'shared device without reservations.tonight': { role: 'owner', device: true, reservations: false },
 } as const satisfies Record<string, Visitor>
 
 type Expected = 'open' | '404' | `redirect ${VenueScreen}`
 
+const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
+  studio: 'open',
+  design: 'open',
+  tables: 'open',
+  'tables-print': 'open',
+  tonight: 'open',
+  'ordering-settings': 'open',
+  reservations: 'open',
+  'reservations-settings': 'open',
+  settings: 'open',
+}
+
+const EVERY_SCREEN_404: Readonly<Record<VenueScreen, Expected>> = {
+  studio: '404',
+  design: '404',
+  tables: '404',
+  'tables-print': '404',
+  tonight: '404',
+  'ordering-settings': '404',
+  reservations: '404',
+  'reservations-settings': '404',
+  settings: '404',
+}
+
+/** Only the service screens open; every other sends the visitor to `to` (D122 §7, D157). */
+const serviceOnly = (
+  to: VenueScreen,
+  reservations: Expected = 'open',
+): Readonly<Record<VenueScreen, Expected>> => ({
+  studio: `redirect ${to}`,
+  design: `redirect ${to}`,
+  tables: `redirect ${to}`,
+  'tables-print': `redirect ${to}`,
+  tonight: 'open',
+  'ordering-settings': `redirect ${to}`,
+  reservations,
+  'reservations-settings': `redirect ${to}`,
+  settings: `redirect ${to}`,
+})
+
 /** What each visitor gets at each address; a row per visitor, a column per screen. */
 const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen, Expected>>>> = {
-  owner: {
-    studio: 'open',
-    design: 'open',
-    tables: 'open',
-    'tables-print': 'open',
-    tonight: 'open',
-    'ordering-settings': 'open',
-    reservations: 'open',
-    'reservations-settings': 'open',
-    settings: 'open',
-  },
-  'other tenant': {
-    studio: '404',
-    design: '404',
-    tables: '404',
-    'tables-print': '404',
-    tonight: '404',
-    'ordering-settings': '404',
-    reservations: '404',
-    'reservations-settings': '404',
-    settings: '404',
-  },
-  // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
-  'shared device': {
-    studio: 'redirect tonight',
-    design: 'redirect tonight',
-    tables: 'redirect tonight',
-    'tables-print': 'redirect tonight',
-    tonight: 'open',
-    'ordering-settings': 'redirect tonight',
-    reservations: 'open',
-    'reservations-settings': 'redirect tonight',
-    settings: 'redirect tonight',
-  },
-  'shared device without reservations.tonight': {
-    studio: 'redirect tonight',
-    design: 'redirect tonight',
-    tables: 'redirect tonight',
-    'tables-print': 'redirect tonight',
-    tonight: 'open',
-    'ordering-settings': 'redirect tonight',
-    reservations: 'redirect tonight',
-    'reservations-settings': 'redirect tonight',
-    settings: 'redirect tonight',
-  },
-  // Today a staff-only sign-in opens what a member opens; D157 (#463) closes the Studio and every
-  // Settings to them, and changes this row.
-  'staff-only': {
-    studio: 'open',
-    design: 'open',
-    tables: 'open',
-    'tables-print': 'open',
-    tonight: 'open',
-    'ordering-settings': 'open',
-    reservations: 'open',
-    'reservations-settings': 'open',
-    settings: 'open',
-  },
+  // An owner's and an admin's reach is unchanged by D157: every screen.
+  owner: EVERY_SCREEN_OPEN,
+  admin: EVERY_SCREEN_OPEN,
+  'other tenant': EVERY_SCREEN_404,
+  // More than Staff's rights: every screen, read-only where the role lacks the right (D157 leaves
+  // whether a manager needs the Studio to each role's rights).
+  manager: EVERY_SCREEN_OPEN,
   // Reservations' list is for whoever works the night's reservations (D141); its Settings are
-  // every role's, read-only without `settings.reservations` (#325).
-  'no reservations.tonight': {
-    studio: 'open',
-    design: 'open',
-    tables: 'open',
-    'tables-print': 'open',
-    tonight: 'open',
-    'ordering-settings': 'open',
-    reservations: 'redirect studio',
-    'reservations-settings': 'open',
-    settings: 'open',
-  },
+  // every role's at the venue, read-only without `settings.reservations` (#325).
+  'manager without reservations.tonight': { ...EVERY_SCREEN_OPEN, reservations: 'redirect studio' },
+  // D157: Tonight and Reservations, nothing else; a refused screen goes to D141's first screen.
+  'staff-only': serviceOnly('reservations'),
+  'staff-only without reservations.tonight': serviceOnly('tonight', 'redirect tonight'),
+  'staff-only door host (reservations.tonight alone)': serviceOnly('reservations'),
+  // D157, S4: no screen without a role at the venue, the 404 of no venue.
+  'no role at the venue': EVERY_SCREEN_404,
+  'Restro team': EVERY_SCREEN_OPEN,
+  // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
+  'shared device': serviceOnly('tonight'),
+  'shared device without reservations.tonight': serviceOnly('tonight', 'redirect tonight'),
 }
 
 function visit(visitor: Visitor) {
+  vi.mocked(requireTenant).mockResolvedValue({
+    organization: { id: 'org_ours', role: visitor.role, name: 'Ours' },
+    user: { id: 'us_1', email: 'person@example.com', name: 'Person' },
+    sessionId: 'se_1',
+  } as unknown as Awaited<ReturnType<typeof requireTenant>>)
   vi.mocked(getVenue).mockResolvedValue(
     visitor.otherTenant === true
       ? null
@@ -141,9 +173,12 @@ function visit(visitor: Visitor) {
       ? ({ name: 'Bar tablet', venueId: VENUE } as Awaited<ReturnType<typeof sharedDeviceOf>>)
       : null,
   )
-  vi.mocked(staffLandingVenue).mockResolvedValue(
-    visitor.staffOnly === true || visitor.device === true ? VENUE : null,
-  )
+  vi.mocked(isOperator).mockResolvedValue(visitor.operator === true)
+  vi.mocked(readVenueAccess).mockResolvedValue({
+    ok: true,
+    permissions: visitor.held ?? [],
+    device: false,
+  })
   vi.mocked(reservationsOffered).mockResolvedValue(visitor.reservations)
 }
 
@@ -194,16 +229,41 @@ describe('venuePageGuard: every venue address × every visitor', () => {
     expect(context.venue.id).toBe(VENUE)
     expect(context.viewer).toEqual({
       sharedDevice: false,
+      venueRole: true,
       staffOnly: false,
       reservations: true,
       modules: MODULES_BEFORE_THE_SWITCH,
     })
   })
+
+  it('asks an owner’s or admin’s rights at no venue: they hold every one (D122 §7)', async () => {
+    visit(VISITORS.admin)
+    await answerOf('settings')
+    expect(readVenueAccess).not.toHaveBeenCalled()
+  })
+
+  it('reads a member’s role at this venue, as the member', async () => {
+    visit(VISITORS['staff-only'])
+    await answerOf('studio')
+    expect(readVenueAccess).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: 'org_ours',
+      venueId: VENUE,
+      actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
+    })
+  })
+
+  it('reads a refused access read as no role', async () => {
+    visit(VISITORS.manager)
+    vi.mocked(readVenueAccess).mockResolvedValue({ ok: false, code: 'venue_archived' })
+    expect(await answerOf('studio')).toBe('404')
+    expect(await answerOf('tonight')).toBe('404')
+  })
 })
 
 describe('venueScreenAnswer: an off module (D155)', () => {
-  const viewer = {
+  const viewer: VenueViewer = {
     sharedDevice: false,
+    venueRole: true,
     staffOnly: false,
     reservations: true,
     modules: MODULES_BEFORE_THE_SWITCH,
@@ -266,5 +326,117 @@ describe('venuePageGuard: the venue’s own switch (D155, #461)', () => {
     for (const screen of ['ordering-settings', 'reservations-settings', 'tonight', 'reservations'])
       expect(await answerOf(screen as VenueScreen), screen).toBe('404')
     expect(await answerOf('settings')).toBe('open')
+  })
+})
+
+describe('venueScreenAnswer: a staff-only sign-in (D157)', () => {
+  const staff: VenueViewer = {
+    sharedDevice: false,
+    venueRole: true,
+    staffOnly: true,
+    reservations: true,
+    modules: MODULES_BEFORE_THE_SWITCH,
+  }
+  const modules = (ordering: boolean, reservations: boolean) => ({
+    ...MODULES_BEFORE_THE_SWITCH,
+    ordering,
+    reservations,
+  })
+
+  it('lands as D141 says: Reservations where they work them, else Tonight', () => {
+    expect(firstVenueScreen(staff)).toBe('reservations')
+    expect(firstVenueScreen({ ...staff, reservations: false })).toBe('tonight')
+    expect(firstVenueScreen({ ...staff, modules: modules(true, false) })).toBe('tonight')
+  })
+
+  it('goes to Tonight from the Studio when Reservations is off', () => {
+    expect(venueScreenAnswer('studio', { ...staff, modules: modules(true, false) })).toEqual({
+      kind: 'redirect',
+      to: 'tonight',
+    })
+  })
+
+  it('goes to Reservations from the Studio when Ordering is off', () => {
+    expect(venueScreenAnswer('settings', { ...staff, modules: modules(false, true) })).toEqual({
+      kind: 'redirect',
+      to: 'reservations',
+    })
+  })
+
+  it('gets the 404, never a loop, with no service screen left', () => {
+    const none = [
+      { ...staff, modules: modules(false, false) },
+      { ...staff, reservations: false, modules: modules(false, true) },
+    ]
+    for (const viewer of none) {
+      expect(venueScreensOf(viewer)).toEqual([])
+      for (const screen of VENUE_SCREENS)
+        expect(venueScreenAnswer(screen, viewer), screen).toEqual({ kind: 'not-found' })
+    }
+  })
+
+  it('is never staff-only without a role: no role opens nothing at all', () => {
+    const noRole = { ...staff, venueRole: false, staffOnly: false }
+    expect(venueScreensOf(noRole)).toEqual([])
+    expect(venueScreenAnswer('tonight', noRole)).toEqual({ kind: 'not-found' })
+  })
+})
+
+describe('venueScreensOf: what the sidebar lists is what the guard opens', () => {
+  it('lists, for every visitor, exactly the screens the guard answers open', () => {
+    const viewers: VenueViewer[] = []
+    for (const sharedDevice of [false, true])
+      for (const venueRole of [false, true])
+        for (const staffOnly of [false, true])
+          for (const reservations of [false, true])
+            for (const ordering of [false, true])
+              for (const reservationsOn of [false, true])
+                viewers.push({
+                  sharedDevice,
+                  venueRole,
+                  staffOnly,
+                  reservations,
+                  modules: {
+                    ...MODULES_BEFORE_THE_SWITCH,
+                    ordering,
+                    reservations: reservationsOn,
+                  },
+                })
+    for (const viewer of viewers) {
+      const listed = venueScreensOf(viewer)
+      for (const screen of VENUE_SCREENS) {
+        const open = venueScreenAnswer(screen, viewer).kind === 'open'
+        expect(listed.includes(screen), `${screen} ${JSON.stringify(viewer)}`).toBe(open)
+        expect(opensVenueScreen(screen, viewer)).toBe(open)
+      }
+    }
+  })
+})
+
+describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen (D157)', () => {
+  const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
+
+  it.each([
+    ['owner', true],
+    ['admin', true],
+    ['manager', true],
+    ['Restro team', true],
+    ['staff-only', false],
+    ['staff-only door host (reservations.tonight alone)', false],
+    ['no role at the venue', false],
+    ['shared device', false],
+    ['other tenant', false],
+  ] as const)('%s: the Studio %s', async (name, opens) => {
+    const visitor: Visitor = VISITORS[name]
+    visit(visitor)
+    expect(await mayOpenVenueScreen({ ...person, role: visitor.role }, VENUE, 'studio')).toBe(opens)
+  })
+
+  it('a staff-only sign-in still opens its service screens', async () => {
+    visit(VISITORS['staff-only'])
+    const staff = { ...person, role: 'member' }
+    expect(await mayOpenVenueScreen(staff, VENUE, 'tonight')).toBe(true)
+    expect(await mayOpenVenueScreen(staff, VENUE, 'reservations')).toBe(true)
+    expect(await mayOpenVenueScreen(staff, VENUE, 'settings')).toBe(false)
   })
 })

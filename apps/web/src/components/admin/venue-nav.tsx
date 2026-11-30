@@ -59,6 +59,12 @@ export interface VenueOption {
    * before the switch (`readModules`). The page checks again.
    */
   modules?: VenueModules
+  /**
+   * The screens the person opens at this venue, by the page guard's rule (`venueScreensOf`, D157):
+   * the sidebar lists only these. Absent, the entries follow `reservations` and `modules` alone.
+   * The page checks again.
+   */
+  screens?: readonly VenueScreen[]
 }
 
 const VENUE_PATH = /^\/venues\/([^/]+)/
@@ -304,6 +310,7 @@ function VenueGroups({ venue, screen, onNavigate }: VenueGroupsProps) {
   return venueNavGroupsOf({
     reservations: venue.reservations === true,
     modules: venue.modules ?? MODULES_BEFORE_THE_SWITCH,
+    ...(venue.screens === undefined ? {} : { screens: venue.screens }),
   }).map((group, index) => (
     <SidebarGroup key={group.key} data-testid={`venue-nav-group-${group.key}`}>
       {/* Collapsed to icons the labels go: a rule keeps the groups, and their Settings, apart. */}

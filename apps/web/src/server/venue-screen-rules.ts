@@ -1,18 +1,24 @@
-// Who opens which screen of a venue (#460), as one pure rule the page guard applies
-// (`venue-page-guard.ts`) and a table of tests holds down. The sidebar hides what this refuses, but
-// hiding is a convenience: a typed address gets this answer (D157 "refused, not only hidden").
+// Who opens which screen of a venue (#460, #463), as one pure rule the page guard applies
+// (`venue-page-guard.ts`), the sidebar draws from (`venueScreensOf`) and a table of tests holds
+// down. The sidebar hides what this refuses, but hiding is a convenience: a typed address gets this
+// answer (D157 "refused, not only hidden").
 //
-// Today's rules, unchanged by the move to path addresses:
-// - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
-//   account works them (D141, #326). Every other screen sends it to Tonight.
-// - Reservations is for a role holding `reservations.tonight` (D141); without it the screen sends
-//   the person to their first screen. Reservations' Settings stay open to every role, read-only
-//   without `settings.reservations` (#325).
-// - A staff-only sign-in opens what a member opens: closing the Studio and every Settings to them
-//   is D157's own ticket (#463), which changes this rule and its row of the table.
 // - An off module refuses its screens with the same 404 as no venue (D155, #461): the venue's
-//   switch is `venues.settings.modules`, read by core's `readModules`. A shared device whose
-//   modules are both off has no screen left, and gets that 404 too.
+//   switch is `venues.settings.modules`, read by core's `readModules`.
+// - Reservations is for a role holding `reservations.tonight` (D141), on a device too.
+// - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
+//   account works them (D141, #326).
+// - A person opens a venue's screens only with a role there (D157, step 0's S4): an owner or admin
+//   of the organisation and Restro's team at every venue, anyone else through a role at this venue
+//   holding at least one right. Without one, every screen is the same 404 as no venue.
+// - A staff-only sign-in (D157: at this venue, Staff's rights or fewer) opens its service screens,
+//   Tonight and Reservations, and nothing else: the Studio, Design, Tables & QR and every Settings
+//   send it to its first screen.
+// - Everyone else opens every screen; what they may change on it is each screen's rights (the
+//   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
+//
+// A refused screen sends the person to their first screen (`firstVenueScreen`) when that one opens,
+// and answers the 404 when it does not either, so a person left with no screen never loops.
 import type { VenueModule, VenueModules, VenueScreen } from '@restro/core'
 
 /** The module a screen belongs to, or null for the menu's screens and the venue's own. */
@@ -32,7 +38,15 @@ export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = 
 export interface VenueViewer {
   /** This session is a shared device of the venue's organisation (D122 §7). */
   readonly sharedDevice: boolean
-  /** A staff-only sign-in: not an owner or admin, working this one venue (D141). */
+  /**
+   * A role at this venue (D157, S4): an owner or admin of the organisation, Restro's team, or a
+   * live assignment here whose role holds at least one right.
+   */
+  readonly venueRole: boolean
+  /**
+   * A staff-only sign-in at this venue (D157): what the person holds here is Staff's rights or
+   * fewer (`holdsStaffRightsOnly`). Never an owner, an admin or Restro's team.
+   */
   readonly staffOnly: boolean
   /** `reservations.tonight` at this venue (D141). */
   readonly reservations: boolean
@@ -49,32 +63,65 @@ export type VenueScreenAnswer =
 const OPEN: VenueScreenAnswer = { kind: 'open' }
 const NOT_FOUND: VenueScreenAnswer = { kind: 'not-found' }
 
-/** The screens a shared device opens, at most (D122 §7). */
-const DEVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations'])
+/** The service screens: all a shared device opens (D122 §7), all a staff-only sign-in does (D157). */
+const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations'])
+
+/** The order the screens are listed in (`venueScreensOf`): the sidebar's. */
+const SCREEN_ORDER: readonly VenueScreen[] = [
+  'studio',
+  'design',
+  'tables',
+  'tables-print',
+  'tonight',
+  'ordering-settings',
+  'reservations',
+  'reservations-settings',
+  'settings',
+]
+
+/** True when the person opens `screen` of the venue; a refused screen's answer is `venueScreenAnswer`'s. */
+export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): boolean {
+  const module = SCREEN_MODULE[screen]
+  if (module !== null && !viewer.modules[module]) return false
+  if (screen === 'reservations' && !viewer.reservations) return false
+  if (viewer.sharedDevice) return SERVICE_SCREENS.has(screen)
+  if (!viewer.venueRole) return false
+  if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
+  return true
+}
+
+/** Every screen of the venue the person opens, in the sidebar's order; none without a role there. */
+export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
+  return SCREEN_ORDER.filter((screen) => opensVenueScreen(screen, viewer))
+}
 
 /**
- * The screen a person's own address of the venue opens, and where a refused screen sends them: a
- * shared device's is Tonight, or Reservations where Ordering is off and its account works them;
- * anyone else's the Studio. A staff-only sign-in arriving from the venues list lands where D141
- * says (`staffLanding`); this is only the venue's own address.
+ * The screen a person's own address of the venue opens, and where a refused screen sends them. A
+ * shared device's is Tonight, or Reservations where Ordering is off and its account works them; a
+ * staff-only sign-in's follows D141's landing order, Reservations where they work them, else
+ * Tonight; anyone else's the Studio. It may itself be refused (a module off, no role here): then
+ * `venueScreenAnswer` gives the 404.
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
-  if (!viewer.sharedDevice) return 'studio'
-  if (!viewer.modules.ordering && viewer.modules.reservations && viewer.reservations) {
-    return 'reservations'
+  if (viewer.sharedDevice) {
+    return !viewer.modules.ordering && viewer.modules.reservations && viewer.reservations
+      ? 'reservations'
+      : 'tonight'
   }
-  return 'tonight'
+  if (viewer.staffOnly) {
+    return viewer.modules.reservations && viewer.reservations ? 'reservations' : 'tonight'
+  }
+  return 'studio'
 }
 
 /** The answer to one request for one screen of a venue the person's organisation has. */
 export function venueScreenAnswer(screen: VenueScreen, viewer: VenueViewer): VenueScreenAnswer {
+  // An off module's screen is not there at all, for anyone (D155).
   const module = SCREEN_MODULE[screen]
   if (module !== null && !viewer.modules[module]) return NOT_FOUND
-  if (viewer.sharedDevice && !DEVICE_SCREENS.has(screen)) {
-    return { kind: 'redirect', to: firstVenueScreen(viewer) }
-  }
-  if (screen === 'reservations' && !viewer.reservations) {
-    return { kind: 'redirect', to: firstVenueScreen(viewer) }
-  }
-  return OPEN
+  if (opensVenueScreen(screen, viewer)) return OPEN
+  const first = firstVenueScreen(viewer)
+  return first !== screen && opensVenueScreen(first, viewer)
+    ? { kind: 'redirect', to: first }
+    : NOT_FOUND
 }

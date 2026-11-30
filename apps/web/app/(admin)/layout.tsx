@@ -1,4 +1,3 @@
-import { readModules } from '@restro/core'
 import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
 import type { ReactNode } from 'react'
@@ -6,11 +5,12 @@ import type { ReactNode } from 'react'
 import { AdminFrameProvider } from '@/components/admin/admin-frame'
 import { AppSidebar } from '@/components/admin/app-sidebar'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
-import { reservationsOffered } from '@/server/reservations/load'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { staffLandingVenue } from '@/server/tonight/landing'
+import { venueScreensOf } from '@/server/venue-screen-rules'
+import { reachesEveryVenue, venuePersonOf, venueViewerOf } from '@/server/venue-viewer'
 import { listVenues } from '@/server/venues'
 
 // Staff install the panel like an app from here (D120, RR-86). Set on this layout, never on the
@@ -22,9 +22,9 @@ export const metadata: Metadata = {
 
 // The frame of every signed-in admin page. Pages still check the session themselves: a layout
 // does not re-render when the person moves between its pages, so this is not the guard, and what
-// it reads for the sidebar (who works which venue's reservations) is a convenience the page asks
-// again. The venue's sidebar is drawn here, not by a venue layout, because this is where the
-// sidebar is; a change of rights shows after a reload.
+// it reads for the sidebar (the screens each venue opens to this person, by the guard's own rule,
+// D157) is a convenience the page asks again. The venue's sidebar is drawn here, not by a venue
+// layout, because this is where the sidebar is; a change of rights shows after a reload.
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const { user, organization, organizations, sessionId } = await requireTenant()
   const device = await sharedDeviceOf(organization.id, sessionId)
@@ -46,19 +46,24 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     )
   }
 
-  const scope = { tenantId: organization.id, userId: user.id, sessionId }
+  const person = venuePersonOf({ organization, user, sessionId })
+  const everyVenue = await reachesEveryVenue(person)
   const [venues, landing] = await Promise.all([
     listVenues(organization.id).then((all) =>
       Promise.all(
-        all.map(async ({ id, name, settings }) => ({
-          id,
-          name,
-          reservations: await reservationsOffered({ ...scope, venueId: id }),
-          modules: readModules(settings),
-        })),
+        all.map(async (venue) => {
+          const viewer = await venueViewerOf(person, venue, false, everyVenue)
+          return {
+            id: venue.id,
+            name: venue.name,
+            reservations: viewer.reservations,
+            modules: viewer.modules,
+            screens: venueScreensOf(viewer),
+          }
+        }),
       ),
     ),
-    staffLandingVenue({ ...scope, role: organization.role }),
+    staffLandingVenue(person),
   ])
   const staffOnly = landing !== null
 
@@ -66,7 +71,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     <AdminFrameProvider value={{ device: null, staffOnly }}>
       <SidebarProvider defaultOpen={defaultOpen}>
         <AppSidebar
-          venues={venues}
+          // A venue where the person opens no screen (no role there, D157) is not listed: its
+          // address would answer the 404 of no venue.
+          venues={venues.filter((venue) => venue.screens.length > 0)}
           organizations={organizations.map(({ id, name }) => ({ id, name }))}
           activeOrganizationId={organization.id}
           // Owners and admins add venues (the action checks the role again).

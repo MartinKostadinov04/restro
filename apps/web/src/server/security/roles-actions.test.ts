@@ -46,10 +46,9 @@ const label = (entry: Attack) =>
  * matrix.
  */
 export const MEMBER_MAY_AT_THE_PIN: ReadonlySet<string> = new Set([
-  // Reads of the draft.
-  'loadItemSheetAction',
-  'loadItemHistoryAction',
-  'previewDraftAction',
+  // The reads of the draft are the Studio's, and a plain member without a role at the venue does
+  // not open it (D157, #463): the sweep below holds them refused; venue-screens.test.ts has the
+  // role matrix.
   // Tonight's staff need the bill (RR-71 below seeds a reading).
   'tableBillAction',
   // On one's own session.
@@ -69,9 +68,10 @@ const ASKS_THE_WORKER: ReadonlySet<string> = new Set([
   'revealPinAction',
 ])
 
-/** The answers of a refusal on the item sheet and the night reads. */
+/** The answers of a refusal on the item sheet (null; its history an empty page) and the night reads. */
 function refused(answer: unknown): boolean {
   if (answer === null || answer === undefined) return true
+  if (JSON.stringify(answer) === JSON.stringify({ entries: [], nextBefore: null })) return true
   return (answer as { ok?: unknown }).ok === false
 }
 
