@@ -33,9 +33,11 @@
 //   cancelling      a hold that may stand with nobody to ask (`hold_unknown`): found, let go,
 //                   released
 
-import { payments, songSupports } from '@restro/db'
+import { alerts, payments, songSupports } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
 
+import { newId } from '../../ids'
+import { PAYMENT_STUCK_KIND } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -103,10 +105,17 @@ export async function captureSongHold(
   }
   if (!CAPTURABLE_STATES.includes(payment.state)) return refuse('hold_settled')
   if (songPaymentStep(request, support, await stx.dbNow()) !== 'capture') {
+    // Money the provider says it took where no play-mark allows it. The refusal rolls this
+    // handler's writes back, so the alert is carried over it (`keepOnRefusal`).
+    stx.keepOnRefusal(() => tellRestro(stx, payment, request.id, 'capture_not_due'))
     return refuse('capture_not_due')
   }
   const due = songCaptureMinor(request, support)
-  if (command.capturedMinor <= 0 || command.capturedMinor > due) {
+  if (command.capturedMinor > due) {
+    stx.keepOnRefusal(() => tellRestro(stx, payment, request.id, 'captured_above_due'))
+    return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+  }
+  if (command.capturedMinor <= 0) {
     return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
   }
 
@@ -207,9 +216,36 @@ export interface SongHoldCheckedRequest {
   readonly reading: SongHoldReading
 }
 
-/** A hold whose own call had no answer: it may stand, so it is found and let go. */
+/**
+ * Why a hold that may still stand is handed to the release, and the states it may be handed from.
+ *
+ * - `hold_unknown`: the hold's own call had no answer (D127 3.9), so a hold may stand at the
+ *   provider with nothing in Restro pointing at it.
+ * - `capture_refused`: the song played, the provider refused the capture, and its reading still
+ *   shows the hold standing (#523). The venue lost the sale and the guest was never charged - but
+ *   the card must not stay frozen for the provider's whole authorisation lifetime, so the hold is
+ *   only *asked* to end here and is settled `released` by the worker's release on a reading that
+ *   shows it gone. A pending release is never written down as money already back.
+ */
+const CANCELLING_FROM = {
+  hold_unknown: ['priced', 'awaiting_guest'],
+  capture_refused: ['held'],
+} as const satisfies Readonly<Record<string, readonly string[]>>
+
+/** Why a hold is handed to the release without being settled. */
+export type SongCancellingReason = keyof typeof CANCELLING_FROM
+
+/** The two reasons, for the command's schema: whatever `CANCELLING_FROM` knows, and nothing else. */
+export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
+  SongCancellingReason,
+  ...SongCancellingReason[],
+]
+
+/** A hold that may still stand at the provider: it is found and let go. */
 export interface SongHoldUnknownRequest {
   readonly paymentId: string
+  /** Default `hold_unknown`, which is the only reason the hold's own call can have. */
+  readonly reason?: SongCancellingReason
 }
 
 /**
@@ -401,10 +437,15 @@ export async function songHoldChecked(
 }
 
 /**
- * `songs.hold_unknown`: the hold's own call had no answer, so a hold may stand at the provider with
- * nothing in Restro pointing at it. The payment is marked `cancelling`, which is a durable
- * instruction to find it and let it go — the request itself may still be waiting happily, and
- * `songPaymentStep` would say `wait` forever without this.
+ * `songs.hold_unknown`: a hold that may still stand at the provider is handed to the release. The
+ * payment is marked `cancelling`, which is a durable instruction to find it and let it go — the
+ * request itself may still be waiting happily, and `songPaymentStep` would say `wait` forever
+ * without this. `CANCELLING_FROM` says which states each reason may be handed from, and the reason
+ * is what the release is later written with (`songReleaseReason` reads the payment's first).
+ *
+ * This is the only way a hold is given up without a reading, and `cancelling` is not a settled
+ * state: nothing here says the money is back. The release says that, and only on a reading that
+ * shows the hold gone.
  */
 export async function songHoldUnknown(
   stx: ServiceTx,
@@ -413,14 +454,15 @@ export async function songHoldUnknown(
   const locked = await lockSongPayment(stx, command.paymentId)
   if ('refusal' in locked) return refuse(locked.refusal)
   const { payment, request } = locked
-  if (payment.state !== 'priced' && payment.state !== 'awaiting_guest') {
+  const reason: SongCancellingReason = command.reason ?? 'hold_unknown'
+  if (!(CANCELLING_FROM[reason] as readonly string[]).includes(payment.state)) {
     return accepted(null, { details: { state: payment.state, changed: false } })
   }
   await stx.tx
     .update(payments)
     .set({
       state: 'cancelling',
-      reason: 'hold_unknown' satisfies SongMoneyReason,
+      reason: reason satisfies SongMoneyReason,
       formValues: null,
       ...stx.provenance,
       updatedAt: sql`now()`,
@@ -432,10 +474,55 @@ export async function songHoldUnknown(
     paymentId: payment.id,
     fromState: payment.state,
     toState: 'cancelling',
-    reason: 'hold_unknown',
+    reason,
     details: { amountMinor: payment.amountMinor ?? 0, currency: payment.currency },
   })
-  return accepted(null, { details: { state: 'cancelling', changed: true } })
+  return accepted(null, { details: { state: 'cancelling', changed: true, reason } })
+}
+
+/**
+ * Tells Restro's team, once, that the provider moved a song supporter's money where no play-mark
+ * allows it — taken with nothing marked played (`capture_not_due`), or more than the play-mark
+ * makes due (`captured_above_due`). The payment is left exactly where it was, so the recovery reads
+ * it again on every pass: without this suppression that would be the same signal over and over, and
+ * a line in the worker's log on each pass is not something anybody sees.
+ *
+ * It is `payment_stuck`, the team's existing kind for a payment a person has to look at (#112),
+ * rather than a kind of its own: nothing about this needs its own routing or its own words, and the
+ * code in the details says which of the two happened. Counts and codes only, never an amount.
+ */
+async function tellRestro(
+  stx: ServiceTx,
+  payment: typeof payments.$inferSelect,
+  songRequestId: string,
+  code: 'capture_not_due' | 'captured_above_due',
+): Promise<void> {
+  const open = await stx.tx
+    .select({ id: alerts.id, doneAt: alerts.doneAt })
+    .from(alerts)
+    .where(and(eq(alerts.kind, PAYMENT_STUCK_KIND), eq(alerts.subjectId, payment.id)))
+  if (open.some((row) => row.doneAt === null)) return
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: PAYMENT_STUCK_KIND,
+    audience: 'restro',
+    subjectId: payment.id,
+    permission: null,
+    details: { paymentId: payment.id, songRequestId, state: payment.state, code },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    paymentId: payment.id,
+    songRequestId,
+    reason: PAYMENT_STUCK_KIND,
+    details: { alertId: id, code },
+  })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -456,6 +543,10 @@ async function lockSongPayment(
     }
   | { readonly refusal: 'payment_missing' | 'request_missing' | 'support_payment_missing' }
 > {
+  // The team's alert about this payment, claimed before the payment itself because `alert` ranks
+  // first (`lock-order.ts`). Only the capture's refusal reads it; claiming it here is what lets it,
+  // since a nested command cannot claim a row the outer one has already locked past.
+  stx.rows.claim('alert', [`${PAYMENT_STUCK_KIND}:${paymentId}`])
   stx.rows.claim('payment', [paymentId])
   const [payment] = await stx.tx
     .select()

@@ -16,6 +16,9 @@
 // 4. **Three releases**: the DJ's "didn't play", the ninety minutes (the night tick's own pass) and
 //    the night's end. A release is a release and never a refund (row 1.18): the Log says `released`
 //    with its own reason, no refund row is written and no refund step is ever taken.
+// 5. **A pending release is never a release**: a capture the provider refused while it goes on
+//    holding the money gives the hold up (`cancelling`) and is written `released` only once the
+//    provider has answered the release. Restro's record never says a card is free while it is not.
 import { randomUUID } from 'node:crypto'
 
 import { newId, type PaymentJob, providerRef, type VenueId } from '@restro/core'
@@ -175,6 +178,13 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       `select kind, from_state, to_state, reason from restro.log_entries
          where payment_id = $1 order by seq`,
       [id],
+    )
+
+  /** The alerts raised about one payment: the team's, with the code that raised them. */
+  const alertsOf = async (paymentId: string) =>
+    await query<{ kind: string; audience: string; done_at: Date | null; details: object }>(
+      'select kind, audience, done_at, details from restro.alerts where subject_id = $1',
+      [paymentId],
     )
 
   /** One song in our own catalogue (SR-2 writes these; here they are seeded). */
@@ -403,6 +413,71 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect(row).toMatchObject({ state: 'held', captured_minor: null })
     const captures = (await moneyLog(paymentId)).filter((entry) => entry.to_state === 'captured')
     expect(captures).toEqual([])
+
+    // Restro's team is told, once. The payment stays `held`, so every later pass reads the same
+    // money again: the alert is raised on the first and suppressed on every one after it.
+    const raised = await alertsOf(paymentId)
+    expect(raised).toEqual([
+      expect.objectContaining({ kind: 'payment_stuck', audience: 'restro', done_at: null }),
+    ])
+    expect(raised[0]?.details).toMatchObject({ code: 'capture_not_due', paymentId })
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'held',
+    })
+    expect(await alertsOf(paymentId)).toHaveLength(1)
+  })
+
+  it('gives the hold up when the capture is refused, and settles it only on the release', async () => {
+    const { requestId, paymentId, ref } = await held('Capture refused')
+    await markedPlayed(requestId)
+    // The provider says no to the capture and goes on holding the guest's money; its release
+    // cannot be reached either, so this run ends where the record truthfully stands.
+    engine.fault('capture', { kind: 'refuse' })
+    engine.fault('release', { kind: 'timeout_before' })
+    await expect(preparePayment(env(), target(paymentId), deps())).rejects.toThrow()
+
+    // Given up, not settled: the card is still held at the provider, so nothing may say released.
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'cancelling',
+      reason: 'capture_refused',
+      captured_minor: null,
+    })
+    expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([
+      expect.objectContaining({ ref, status: 'held' }),
+    ])
+    for (const entry of await moneyLog(paymentId)) {
+      expect(entry.to_state).not.toBe('released')
+    }
+    // The release was asked for and did not land, under its own step rows.
+    expect((await steps(paymentId)).filter((step) => step.startsWith('release'))).toEqual([
+      'release:attempting',
+      'release:unknown',
+    ])
+
+    // The provider answers the next release: only now is the money written down as let go.
+    engine.clearFaults()
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'released',
+      reason: 'capture_refused',
+      captured_minor: null,
+    })
+    expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([
+      expect.objectContaining({ ref, status: 'released' }),
+    ])
+    const after = await steps(paymentId)
+    expect(after.filter((step) => step.startsWith('release')).at(-1)).toBe('release:done')
+    // A release and never a refund (row 1.18), and nothing was captured on the way.
+    expect(after.some((step) => step.startsWith('refund'))).toBe(false)
+    const entries = await moneyLog(paymentId)
+    expect(entries.some((entry) => entry.to_state === 'captured')).toBe(false)
+    expect(entries.at(-1)).toMatchObject({ to_state: 'released', reason: 'capture_refused' })
+    // Nothing anomalous happened: the capture was refused by the provider, not written wrongly.
+    expect(await alertsOf(paymentId)).toEqual([])
   })
 
   it("reads a held authorisation back before the provider's deadline, with a stubbed clock", async () => {

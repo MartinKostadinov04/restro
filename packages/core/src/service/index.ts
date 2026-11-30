@@ -796,6 +796,7 @@ export { SITTING_END_REASONS, type SittingEndReason } from './sittings'
 export {
   SONG_FORM_MS,
   SONG_RECONCILE_BEFORE_MS,
+  type SongCancellingReason,
   type SongHoldReading,
   songHoldReconcileAt,
   songHoldReconcileDue,

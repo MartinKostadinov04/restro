@@ -12,7 +12,9 @@
 //                   neither yet is read back before the provider's own authorisation deadline
 //                   (`songHoldReconcileDue`), so a hold the provider has dropped is never left
 //                   standing in Restro's record as money still frozen
-//   cancelling      a hold whose own call had no answer: found (`findByPaymentId`), let go, released
+//   cancelling      a hold nobody could settle from its own answer - the hold call went
+//                   unanswered, or a capture was refused with the hold still standing: found
+//                   (`findByPaymentId`), let go, and released on a reading that shows it gone
 //
 // **Every supporter is captured on his own** (decision log row 1.10a): one payment row, one job,
 // one `payment_steps` trail, one Log entry. Nothing here promises one atomic capture across the
@@ -40,6 +42,7 @@ import {
   MARK_UNDO_MS,
   type PAYMENT_STEP_NAMES,
   SONG_FORM_MS,
+  type SongCancellingReason,
   type SongMoneyReason,
   songCaptureMinor,
   songHoldReconcileAt,
@@ -183,16 +186,12 @@ function releaseReason(found: Read): SongMoneyReason {
 
 /** Records that this supporter's money was taken, as the provider answered or reads it. */
 async function recordTaken(kit: SongHoldKit, paymentId: string, capturedMinor: number) {
-  const taken = await kit.apply({ type: 'songs.capture_hold', paymentId, capturedMinor })
-  if (taken.code !== null) {
-    // The one road to a capture refused the write: money moved that no play-mark justifies, or an
-    // amount above what the guest agreed to. Never written down as if it were right (#521).
-    kit.log.error(
-      { paymentId, code: taken.code, capturedMinor },
-      'a song request’s money was taken where the play-mark does not allow it',
-    )
-  }
-  return taken
+  // The one road to a capture may refuse the write: money moved that no play-mark justifies, or an
+  // amount above what the guest agreed to. It is never written down as if it were right (#521), and
+  // the command itself tells Restro's team once (`tellRestro` in `core/service/songs/money.ts`).
+  // Nothing is logged here on top of that: the payment stays where it is, so every recovery pass
+  // comes back through here, and a line on each pass is noise rather than a signal.
+  return await kit.apply({ type: 'songs.capture_hold', paymentId, capturedMinor })
 }
 
 /** `priced`: the hold, asked for once (D127 3.15). */
@@ -265,8 +264,12 @@ async function hold(kit: SongHoldKit, { payment }: Read): Promise<void> {
 
 /**
  * `held`, taken: the amount the play-mark makes due, never above what the card holds. A capture
- * refused with the hold still standing lets the hold go: the song played, the venue lost the sale,
- * and the guest was never charged (D163's generous floor, read the other way around).
+ * refused with the hold still standing gives the hold up: the song played, the venue lost the sale,
+ * and the guest was never charged (D163's generous floor, read the other way around). It is given
+ * up and not settled - the payment is marked `cancelling`, the release asks the provider, and
+ * `released` is written only on a reading that shows the hold gone. Writing `released` here would
+ * say the card is free while it stays frozen for the provider's whole authorisation lifetime,
+ * which is the one thing this file must never do.
  */
 async function capture(kit: SongHoldKit, found: Read): Promise<void> {
   const { payment, request, support } = found
@@ -321,10 +324,12 @@ async function capture(kit: SongHoldKit, found: Read): Promise<void> {
     return
   }
   if (held && !again) {
+    // Given up, not settled: the prepare loop reads `cancelling` next and runs the release, which
+    // asks the provider and writes `released` only on a reading that shows the hold gone.
     await kit.apply({
-      type: 'songs.release_hold',
+      type: 'songs.hold_unknown',
       paymentId: payment.id,
-      reason: 'capture_refused' satisfies SongMoneyReason,
+      reason: 'capture_refused' satisfies SongCancellingReason,
     })
     return
   }

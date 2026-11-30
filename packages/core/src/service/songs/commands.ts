@@ -44,6 +44,7 @@ import {
 import {
   captureSongHold,
   releaseSongHold,
+  SONG_CANCELLING_REASONS,
   SONG_HOLD_READING_STATUSES,
   songHoldChecked,
   songHoldCreated,
@@ -350,8 +351,15 @@ export const SONG_COMMANDS = {
     idempotency: 'by_state',
     handle: songHoldChecked,
   }),
+  // A hold that may still stand at the provider, handed to the release: the hold's own call had no
+  // answer, or a capture was refused with the hold still standing (#523). Either way the payment is
+  // only marked `cancelling`; the release settles it on a reading.
   'songs.hold_unknown': defineCommand({
-    schema: z.strictObject({ type: z.literal('songs.hold_unknown'), paymentId }),
+    schema: z.strictObject({
+      type: z.literal('songs.hold_unknown'),
+      paymentId,
+      reason: z.enum(SONG_CANCELLING_REASONS).optional(),
+    }),
     origins: ['worker'],
     permission: null,
     idempotency: 'by_state',

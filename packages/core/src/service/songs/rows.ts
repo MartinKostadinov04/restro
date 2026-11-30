@@ -33,6 +33,7 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
 
+import { subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
 import { refused, type ServiceResult } from '../results'
 
@@ -480,7 +481,10 @@ export function songCaptureMinor(
   support: Pick<SongSupport, 'amountMinor' | 'greetingMinor'>,
 ): number {
   if (request.greetingState !== 'refused') return support.amountMinor
-  return support.amountMinor - support.greetingMinor
+  // Rule 8: minor units are subtracted through the money module, which refuses a difference that
+  // would be negative. The table's own check already keeps a greeting inside its hold
+  // (`song_supports_greeting_minor`), so this throws only where that check was bypassed.
+  return subtractMinor(support.amountMinor, support.greetingMinor)
 }
 
 /** Owes the worker a step on every payment of this request that is not settled yet. */
