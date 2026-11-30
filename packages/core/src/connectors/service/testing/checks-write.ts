@@ -71,7 +71,7 @@ function outcomeProblems(
 }
 
 /**
- * Sets a table up, sends one round, and compares what happened with the platform's rule for the
+ * Sets a table up, places one sent order, and compares what happened with the platform's rule for the
  * declared capabilities: joined the right POS bill, opened one, or refused `needs_first_item`.
  */
 async function targetCheck(
@@ -106,26 +106,26 @@ async function targetCheck(
     return problems
   }
   if (outcome.kind !== 'done')
-    return [...problems, `expected the round added, got ${describe(outcome)}`]
+    return [...problems, `expected the sent order added, got ${describe(outcome)}`]
   if (expected.kind === 'join') {
     if (outcome.result.opened)
-      problems.push('the round opened a new POS bill instead of joining one')
+      problems.push('the sent order opened a new POS bill instead of joining one')
     if (outcome.result.bill !== null && outcome.result.bill.pos !== expected.bill.pos) {
-      problems.push(`the round joined ${outcome.result.bill.pos}, not ${expected.bill.pos}`)
+      problems.push(`the sent order joined ${outcome.result.bill.pos}, not ${expected.bill.pos}`)
     }
     if (
       lineCount(after, expected.bill) !==
       lineCount(before, expected.bill) + request.lines.length
     ) {
-      problems.push(`the round's lines are not on ${expected.bill.pos}`)
+      problems.push(`the sent order's lines are not on ${expected.bill.pos}`)
     }
     for (const bill of before.bills) {
       if (bill.ref.pos !== expected.bill.pos && lineCount(after, bill.ref) !== bill.lines.length) {
-        problems.push(`the round touched ${bill.ref.pos} as well`)
+        problems.push(`the sent order touched ${bill.ref.pos} as well`)
       }
     }
   } else {
-    if (!outcome.result.opened) problems.push('the round did not say it opened a POS bill')
+    if (!outcome.result.opened) problems.push('the sent order did not say it opened a POS bill')
     if (after.bills.length !== before.bills.length + 1) problems.push('no new POS bill appeared')
     for (const bill of before.bills) {
       if (lineCount(after, bill.ref) !== bill.lines.length) {
@@ -144,7 +144,7 @@ function describe(outcome: WriteOutcome<unknown>): string {
 export const emptyTableCheck: Check<WriteHarness> = (harness) =>
   targetCheck(harness, async () => ({}))
 
-/** Two POS bills of tonight opened by Restro: the round joins the oldest (D115). */
+/** Two POS bills of tonight opened by Restro: the sent order joins the oldest (D115). */
 export const oldestBillCheck: Check<WriteHarness> = (harness) =>
   targetCheck(harness, async (table) => {
     const now = kitContext(harness).now().getTime()
@@ -202,7 +202,7 @@ export const closedBillCheck: Check<WriteHarness> = async (harness) => {
   )
   const problems = outcomeProblems(AddOutcomeSchema, 'the add outcome', outcome)
   if (outcome.kind !== 'refused')
-    return [...problems, `a round onto a closed bill came back ${outcome.kind}`]
+    return [...problems, `a sent order onto a closed bill came back ${outcome.kind}`]
   if (!['bill_closed', 'bill_locked'].includes(outcome.refusal.code)) {
     problems.push(`a closed bill was refused as ${outcome.refusal.code}`)
   }
@@ -212,7 +212,7 @@ export const closedBillCheck: Check<WriteHarness> = async (harness) => {
 }
 
 /**
- * Writes hang while reads answer: the round reaches the POS, answers `unknown` within the write
+ * Writes hang while reads answer: the sent order reaches the POS, answers `unknown` within the write
  * timeout, never `refused`, and is written exactly once, also through the read-back window after
  * it answered (D115: read back, never sent twice).
  */
@@ -227,9 +227,9 @@ export const writeTimeoutCheck: Check<WriteHarness> = async (harness) => {
   const { value, ms } = await timed(() => harness.connector.addLines(kitContext(harness), request))
   const problems = outcomeProblems(AddOutcomeSchema, 'the add outcome', value)
   if (value.kind !== 'unknown')
-    problems.push(`a stalled round answered ${describe(value)}, not unknown`)
+    problems.push(`a stalled sent order answered ${describe(value)}, not unknown`)
   if (ms > KIT_TIMINGS.writeTimeoutMs + KIT_MARGIN_MS) {
-    problems.push(`a stalled round took ${Math.round(ms)} ms: it ignores the write timeout`)
+    problems.push(`a stalled sent order took ${Math.round(ms)} ms: it ignores the write timeout`)
   }
   await new Promise((resolve) => setTimeout(resolve, KIT_TIMINGS.readBackWindowMs))
   const writes = harness.pos
@@ -237,10 +237,10 @@ export const writeTimeoutCheck: Check<WriteHarness> = async (harness) => {
     .slice(callsBefore)
     .filter((call) => call.write)
   if (writes.length === 0) {
-    problems.push('the stalled round never reached the POS: no write was attempted')
+    problems.push('the stalled sent order never reached the POS: no write was attempted')
   } else if (writes.length > 1) {
     problems.push(
-      `a stalled round was written ${writes.length} times: ${writes.map((w) => w.name).join(', ')}`,
+      `a stalled sent order was written ${writes.length} times: ${writes.map((w) => w.name).join(', ')}`,
     )
   }
   return problems
@@ -272,7 +272,7 @@ interface PaymentSetUp {
   readonly line: BillLine
 }
 
-/** The payment route set up: a bill with one line, then Restro's round of two of one item. */
+/** The payment route set up: a bill with one line, then Restro's sent order of two of one item. */
 async function paymentSetUp(harness: WriteHarness): Promise<PaymentSetUp | string> {
   await harness.pos.reset()
   const ctx = kitContext(harness)
@@ -282,7 +282,7 @@ async function paymentSetUp(harness: WriteHarness): Promise<PaymentSetUp | strin
   const request = await addRequest(harness, table)
   const add = await harness.connector.addLines(ctx, request)
   if (add.kind !== 'done')
-    return `setting up the payment route: the round came back ${describe(add)}`
+    return `setting up the payment route: the sent order came back ${describe(add)}`
   const before = await readComplete(harness, table)
   if (typeof before === 'string') return before
   const item = request.lines[0]?.item
@@ -293,7 +293,7 @@ async function paymentSetUp(harness: WriteHarness): Promise<PaymentSetUp | strin
     )
     if (line !== undefined) return { table, before, bill, line }
   }
-  return "setting up the payment route: the round's line is not on the table"
+  return "setting up the payment route: the sent order's line is not on the table"
 }
 
 /** Reads the real table, and the payment table where the route moves lines there. */
@@ -974,9 +974,9 @@ async function closedWithTipProblems(harness: WriteHarness, setUp: TipSetUp): Pr
 }
 
 /**
- * Pay-first (D127, #113), where `firstItemsOpenBill` is declared: a round on an empty payment
+ * Pay-first (D127, #113), where `firstItemsOpenBill` is declared: a sent order on an empty payment
  * table (an empty table where the POS has none) opens a bill, names it, and a reading of the
- * table then finds that bill holding the round.
+ * table then finds that bill holding the sent order.
  */
 export const newBillReferenceCheck: Check<WriteHarness> = async (harness) => {
   if (!harness.connector.capabilities.firstItemsOpenBill) return []
@@ -988,18 +988,18 @@ export const newBillReferenceCheck: Check<WriteHarness> = async (harness) => {
   const request = await addRequest(harness, table)
   const outcome = await harness.connector.addLines(kitContext(harness), request)
   const problems = outcomeProblems(AddOutcomeSchema, 'the add outcome', outcome)
-  if (outcome.kind !== 'done') return [...problems, `the round came back ${describe(outcome)}`]
-  if (!outcome.result.opened) problems.push('the round did not say it opened a POS bill')
+  if (outcome.kind !== 'done') return [...problems, `the sent order came back ${describe(outcome)}`]
+  if (!outcome.result.opened) problems.push('the sent order did not say it opened a POS bill')
   const ref = outcome.result.bill
-  if (ref === null) return [...problems, 'the round opened a POS bill but did not name it']
+  if (ref === null) return [...problems, 'the sent order opened a POS bill but did not name it']
   const after = await readComplete(harness, table)
   if (typeof after === 'string') return [...problems, after]
   const found = findBill(after, ref)
   if (found === undefined) {
-    problems.push(`a reading of the table does not find ${ref.pos}, the bill the round named`)
+    problems.push(`a reading of the table does not find ${ref.pos}, the bill the sent order named`)
   } else if (found.lines.length !== request.lines.length) {
     problems.push(
-      `${ref.pos} holds ${found.lines.length} lines, not the round's ${request.lines.length}`,
+      `${ref.pos} holds ${found.lines.length} lines, not the sent order's ${request.lines.length}`,
     )
   }
   return problems

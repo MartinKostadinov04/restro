@@ -50,7 +50,7 @@ async function answer(
   await stx.rows.tableOrder(found.tableId)
   const sent = (await stx.rows.sentOrders([command.sentOrderId])).get(command.sentOrderId)
   if (sent === undefined) return refused(null, 'sent_order_missing')
-  // A pay-first round is answered through its payment (`payment.answer`, #113).
+  // A pay-first sent order is answered through its payment (`payment.answer`, #113).
   if (sent.kind === 'pay_first') return refused(null, 'sent_order_settled', { state: sent.state })
 
   if (sent.state !== 'unconfirmed') {

@@ -5,7 +5,7 @@
 //   1. a fresh organisation with a venue on the simulated POS (`demo-bar`, over HTTP), its floor
 //      read, table 1 with an open sitting and a code the test gets, the location check off (paying
 //      is never located) and a connected account on the simulated provider (`@restro/sim-pay`);
-//   2. a waiter's round on the POS (one 2001, two 2002), read onto the table's bill;
+//   2. a waiter's sent order on the POS (one 2001, two 2002), read onto the table's bill;
 //   3. a worker on the same queue with only the table reading and the payment jobs, so a guest's
 //      Pay is priced and held, and the bill is read again when a phone asks;
 //   4. it prints one JSON line `pay_harness_ready` with the table's code, then reads commands on
@@ -22,7 +22,7 @@
 // form is the guest. Sandbox keys only; the provider refuses a live key outside production.
 //
 // With `PAY_HARNESS_MODE=pay-first` (apps/web/e2e/guest-pay-first.spec.ts, #113) the POS runs the
-// `pay-first` scenario (its first items open a bill that names itself), table 1 has no round, and
+// `pay-first` scenario (its first items open a bill that names itself), table 1 has no sent order, and
 // step 2 publishes a menu of one item, the POS's Aperol Spritz, paid first: its id is in the ready
 // line.
 //
@@ -33,7 +33,7 @@
 //
 // With `PAY_HARNESS_MODE=group` (apps/web/e2e/guest-pay-group.spec.ts, #542) a party is booked on
 // tables 1 and 2 and marked present, as the hostess would, so the two are one linked group; each
-// table has a waiter's round (table 2: one 2001), both read, and table 2's code is in the ready
+// table has a waiter's sent order (table 2: one 2001), both read, and table 2's code is in the ready
 // line too (`code2`).
 //
 // It refuses a database that is not on this machine, and the simulated provider refuses
@@ -246,7 +246,7 @@ async function main(): Promise<void> {
     )
   }
 
-  // 2. The waiter's round, read onto the bill; for pay-first, the menu with its one item.
+  // 2. The waiter's sent order, read onto the bill; for pay-first, the menu with its one item.
   let itemId: string | null = null
   if (PAY_FIRST || PAGE) {
     itemId = await publishPayFirstMenu(pool, { tenantId, venueId, integrationId })

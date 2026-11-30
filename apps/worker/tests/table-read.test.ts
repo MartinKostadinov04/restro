@@ -1,5 +1,5 @@
 // The table reading job (#74) on Postgres through its real code, against a real simulator server
-// over HTTP (`createSimServer`): a waiter's round shows on the table's bill under our ids; the
+// over HTTP (`createSimServer`): a waiter's sent order shows on the table's bill under our ids; the
 // sitting ends when the waiter closes the bill; a table opened before its first item is not
 // ended; a table is read at most once in the gap and an instance within its budget; a `sim`
 // instance is refused in production; and (rule 6) no fault plan that makes a reading partial ends
@@ -154,9 +154,9 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
       }>('select read_at, complete, bills from restro.bill_readings where table_id = $1', [tableId])
     )[0]
 
-  it("records the waiter's round under our ids, and ends the sitting when the waiter closes the bill", async () => {
+  it("records the waiter's sent order under our ids, and ends the sitting when the waiter closes the bill", async () => {
     const sittingId = await freshSitting()
-    const round = sim.host.engine.waiter.addRound(POS_TABLE, [
+    const sentOrder = sim.host.engine.waiter.addRound(POS_TABLE, [
       { article: '2001' },
       { article: '2002', quantity: '2' },
     ])
@@ -179,7 +179,7 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
       ),
     ).toBe(ids)
 
-    sim.host.engine.waiter.closeBill(round.bill, 'cash')
+    sim.host.engine.waiter.closeBill(sentOrder.bill, 'cash')
     expect(await read()).toMatchObject({ kind: 'recorded', complete: true, ended: true })
     expect(await sittingOf(sittingId)).toMatchObject({ end_reason: 'bill_closed' })
     expect((await readingRow())?.bills).toEqual([])
@@ -285,7 +285,7 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
 
   it('no fault plan that makes a reading partial ends the sitting or changes the bill shown (rule 6)', async () => {
     // Every plan: the faults that cut a read short, on any read or any call, from the bill list
-    // or the first bill's rows on, after the waiter closed the bill, added a round or did nothing.
+    // or the first bill's rows on, after the waiter closed the bill, added a sent order or did nothing.
     const faults = [
       { kind: 'fail' },
       { kind: 'dropItem' },
@@ -302,11 +302,11 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
     let partials = 0
     for (const plan of plans) {
       const sittingId = await freshSitting()
-      const round = sim.host.engine.waiter.addRound(POS_TABLE, [{ article: '2001' }])
+      const sentOrder = sim.host.engine.waiter.addRound(POS_TABLE, [{ article: '2001' }])
       expect(await read()).toMatchObject({ complete: true, ended: false })
       const good = await readingRow()
 
-      if (plan.waiter === 'closed') sim.host.engine.waiter.closeBill(round.bill, 'cash')
+      if (plan.waiter === 'closed') sim.host.engine.waiter.closeBill(sentOrder.bill, 'cash')
       if (plan.waiter === 'added') sim.host.engine.waiter.addRound(POS_TABLE, [{ article: '2003' }])
       sim.host.engine.faults.add({
         on: plan.on,

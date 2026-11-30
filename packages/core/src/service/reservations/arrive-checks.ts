@@ -68,10 +68,10 @@ export interface TableLabel {
 /** One table of the spots being tapped, as the door sees it. */
 export interface DoorTable extends TableLabel {
   readonly tableId: string
-  /** Its codes are already open (#329). On its own that asks nothing: see `roundSent`. */
+  /** Its codes are already open (#329). On its own that asks nothing: see `sentOrderSent`. */
   readonly open: boolean
   /**
-   * Something is ordered on this table in its current sitting: a round its phones sent, or lines
+   * Something is ordered on this table in its current sitting: a sent order its phones placed, or lines
    * in the guests' unsent bag. This, and not `open`, is what makes the door ask "is it the same
    * party?" (walk P24, #419): the question is about the order already on the table, which starting
    * over would throw away. A table opened for phones that nobody has ordered from is opened fresh
@@ -79,7 +79,7 @@ export interface DoorTable extends TableLabel {
    */
   readonly hasOrder: boolean
   /**
-   * Something is already on that table — lines in its round, or a round already sent. The hostess
+   * Something is already on that table — lines in its sent order, or a sent order already sent. The hostess
    * is told so before she seats anybody, and decides; nothing here forbids it (D134).
    */
   readonly bill: boolean
@@ -209,7 +209,7 @@ export async function readArrivalChecks(
 
     // The spots this advice is about: the ones tapped, else the party's own. A party is read only
     // within the venue the reader opened: an id from another venue of the organization gives
-    // nothing back (X1 of the 11-18 screen round; RLS keeps the organization, this keeps the venue).
+    // nothing back (X1 of the 11-18 screen review; RLS keeps the organization, this keeps the venue).
     const asked = input.spotIds ?? []
     const spotIds =
       asked.length > 0 || input.reservationId === undefined

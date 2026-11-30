@@ -84,6 +84,22 @@ export const LOG_KIND_GROUP = {
   // A group payment's holds, one line per guest's card (#543): the payment's own steps say what the
   // table sees, and the guest screens' ticket words the holds where staff need them.
   'payment.hold': null,
+  // Song requests (#521; D162 to D171). Every one of them is shown: a venue that takes money for a
+  // song has to be able to read what was asked, what each supporter paid and how it ended.
+  //
+  // Only the money line itself goes under *money*, as a reservation's does (its prepayment and its
+  // money are there, while the booking being made is not). The rest is under *orders*, which is
+  // where the asking and the DJ's own work belong — his taps are the night's work, like a waiter's.
+  // The door is under *pauses*, with the ordering pause it reuses (D171: the door is not a
+  // permission of its own either), and the settings and prices under *settings*.
+  'song_request.asked': 'orders',
+  'song_request.supported': 'orders',
+  'song_request.status': 'orders',
+  'song_request.greeting': 'orders',
+  'song_request.money': 'money',
+  'songs.door': 'pauses',
+  'songs.night_end': 'orders',
+  'song_settings.changed': 'settings',
 } as const satisfies Record<LogKind, LogGroup | null>
 
 /** The kinds the venue sees, in `LOG_KINDS` order. */

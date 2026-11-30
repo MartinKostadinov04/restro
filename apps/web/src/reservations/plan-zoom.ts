@@ -15,7 +15,7 @@
 //
 // The scale is drawn as the room's **width** (`roomStyle`), not as a CSS `scale()`: a spot's name,
 // its border and its symbol stay their own size at any zoom, so a spot drawn 44 px wide shows its
-// name in 12 px type instead of a sliver of a 100 px letter (S7 of the 11-18 screen round).
+// name in 12 px type instead of a sliver of a 100 px letter (S7 of the 11-18 screen review).
 //
 // "Whole plan" (`fitView`) is the plan's real bounds — the room, or in the editor the spots
 // themselves — drawn as large as the frame holds them on both sides, centred (#494). It is where a

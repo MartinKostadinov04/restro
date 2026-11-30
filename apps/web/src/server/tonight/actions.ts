@@ -737,7 +737,7 @@ export async function doneAlertAction(input: unknown): Promise<TonightResult> {
 
 /**
  * A manager's or owner's answer to a payment question (#115): "Receipt printed" / "No receipt", or
- * for a pay-first round "On the till" / "Not on the till". The answer moves the payment on, so the
+ * for a pay-first sent order "On the till" / "Not on the till". The answer moves the payment on, so the
  * worker is queued at once (`paymentWorkerJob`, #113) and does not wait for the recovery tick.
  */
 export async function answerPaymentAction(input: unknown): Promise<TonightResult> {
@@ -791,7 +791,7 @@ export async function subscribePushAction(input: unknown): Promise<TonightResult
     return INVALID
   }
   const { endpoint, p256dh, auth } = parsed.data
-  // The device's account, never the person it remembers after a PIN (screen round 11-18, C1):
+  // The device's account, never the person it remembers after a PIN (screen review 11-18, C1):
   // core takes a push address only from an account, so that person would turn the alerts off.
   return perform(
     parsed.data,

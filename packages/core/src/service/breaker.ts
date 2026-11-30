@@ -1,4 +1,4 @@
-// The connection breaker (D120, D122 §6; the ordering check's round 2 §4; ticket #79): one pure
+// The connection breaker (D120, D122 §6; the ordering check's review 2 §4; ticket #79): one pure
 // function with an injected clock and random source, one state per POS connection (the POS
 // instance's login). The worker feeds it what happens on the connection and does what it answers;
 // a connection pause is a `pauses` row of scope `connection`, and when every connection of a venue
@@ -29,7 +29,7 @@ import { SERVICE_TIMINGS } from '../timings'
 const SECOND = 1000
 const MINUTE = 60 * SECOND
 
-/** The breaker's numbers (D120, D122 §6, round 2 §4). */
+/** The breaker's numbers (D120, D122 §6, review 2 §4). */
 export const BREAKER = Object.freeze({
   /** No call succeeded for this long, with at least `tripMinAttempts` in it: pause. */
   tripWindowMs: 60 * SECOND,

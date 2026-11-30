@@ -6,7 +6,7 @@
 // back's step carries the lines it moves, and only that step. The route itself runs in the worker's
 // tests (apps/worker/tests/payment-route*.test.ts). Database part skipped without one.
 // A property test edits the isolated bill as a waiter might (a line voided, moved back, repriced,
-// its quantity changed, a round added) and checks the last check against the bill alone: it passes
+// its quantity changed, a sent order added) and checks the last check against the bill alone: it passes
 // only the lines the guest confirmed, less the voided ones, and never asks for more than them. A
 // second one (#112, F10) states each night's outcome from what the waiter did, not from the check's
 // own counting: a line back on the real table at another price, another bill on the payment table,
@@ -241,7 +241,7 @@ describe('the last check', () => {
         fc.boolean(),
         (picked, added, bill, partialCapture) => {
           // Each confirmed line's amount is its own (a multiple of 10, unique by position): a
-          // repriced one ends in 1, an added round in 5, nothing on the real table's noise in 7.
+          // repriced one ends in 1, an added sent order in 5, nothing on the real table's noise in 7.
           const confirmed = picked.map(([quantity, cents], index) => ({
             pos: `L${index}`,
             quantity,
@@ -787,7 +787,7 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
           [id],
         )
       ).rows.map((row) => row.open)
-    // An earlier question answered (a pay-first round's entry, #113): a fresh one is asked.
+    // An earlier question answered (a pay-first sent order's entry, #113): a fresh one is asked.
     const answered = await payment('checked')
     await earlier(answered, true)
     expect((await closeUnknown(answered)).result).toMatchObject({

@@ -392,7 +392,7 @@ export function PaySheet() {
       alive.current = false
     }
   }, [])
-  // A fresh bill clears only the ticks of lines that changed or went; a friend's round clears none.
+  // A fresh bill clears only the ticks of lines that changed or went; a friend's sent order clears none.
   // Not while this phone has a payment: the server marks that payment's own lines `beingPaid`,
   // which would empty the ticks "Pay again" goes back to (D127 2.1).
   useEffect(() => {
@@ -571,7 +571,7 @@ export function PaySheet() {
       <section
         // biome-ignore lint/suspicious/noArrayIndexKey: a member table carries no id (rule 3)
         key={index}
-        className="ro-round"
+        className="ro-sent-order"
         data-slot="pay.group.table"
         data-own={table.own ? '' : undefined}
         data-updating={table.complete ? undefined : ''}

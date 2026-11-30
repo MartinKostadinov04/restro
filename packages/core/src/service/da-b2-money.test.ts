@@ -1,5 +1,5 @@
 // DA-B2 (designer audit, money), fixed by #293: a refused pay-first part no longer refuses the
-// Send's on-the-bill lines (DA-1, Martin 11-01). A Send splits into its on-the-bill round and a
+// Send's on-the-bill lines (DA-1, Martin 11-01). A Send splits into its on-the-sent order on the bill and a
 // `pay_first` payment with its own waiting sent order; where the pay-first part cannot be taken —
 // below the venue's smallest card payment, or with the table's open payments already spent — the
 // bill lines still go, the pay-first lines stay free on the order, and the answer carries the pay
@@ -230,7 +230,7 @@ describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro
         status: 'accepted',
         details: { payFirstRefused: 'below_minimum' },
       })
-      // The beer went on the bill; no pay-first round was made and no payment started.
+      // The beer went on the bill; no pay-first sent order was made and no payment started.
       expect(await sentOrdersOfSitting()).toEqual(['on_bill'])
       expect(result.status === 'accepted' ? result.details.paymentId : 'none').toBeUndefined()
       // The gin stays on the order, free for a later Send: nothing holds it.

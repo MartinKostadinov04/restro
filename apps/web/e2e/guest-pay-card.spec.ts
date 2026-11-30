@@ -21,7 +21,7 @@
 //
 // The other half is the pay harness in its Stripe mode (apps/worker/src/e2e/pay-harness.ts,
 // PAY_HARNESS_PROVIDER=stripe, PAY_HARNESS_PAGE=1, PAY_HARNESS_DESIGN=<a Style's record>): a venue on the
-// simulated POS with a waiter's round on table 1 and a menu drawn by that template, connected to
+// simulated POS with a waiter's sent order on table 1 and a menu drawn by that template, connected to
 // that account. Cloudflare's Turnstile script is stubbed in the page, as in the Send specs. No key
 // is read or printed here: the spec only passes the environment on.
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'

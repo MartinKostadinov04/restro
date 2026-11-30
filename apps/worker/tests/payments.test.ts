@@ -218,7 +218,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
       code,
       await hashTableCode(code),
     ])
-    // A waiter's round on the POS, read onto the table's bill.
+    // A waiter's sent order on the POS, read onto the table's bill.
     sim.host.engine.waiter.addRound(POS_TABLE, [
       { article: '2001' },
       { article: '2002', quantity: '2' },
