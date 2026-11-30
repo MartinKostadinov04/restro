@@ -1,0 +1,56 @@
+{
+  "about": "The MVP's first deliberate fix, in a recording: a song whose title contains `podcast` inside a longer word (Podcasting) is kept, and so is a band whose name contains one of the words (Coldplay against the `cold` of nothing — the substring trap the MVP's comment names). A real spoken format in the same answer still goes.",
+  "source": "Built from the response shapes on https://developers.google.com/youtube/v3/docs/videos/list, trimmed to the `fields` mask this package sends. Not a capture of a live call.",
+  "calls": [
+    {
+      "endpoint": "search",
+      "expect": { "type": "video" },
+      "body": {
+        "items": [
+          { "id": { "videoId": "bbbbbbbbbb1" } },
+          { "id": { "videoId": "bbbbbbbbbb2" } },
+          { "id": { "videoId": "bbbbbbbbbb3" } }
+        ]
+      }
+    },
+    {
+      "endpoint": "videos",
+      "expect": { "id": "bbbbbbbbbb1,bbbbbbbbbb2,bbbbbbbbbb3" },
+      "body": {
+        "items": [
+          {
+            "id": "bbbbbbbbbb1",
+            "snippet": {
+              "title": "Podcasting Blues - The Signals (Official Audio)",
+              "channelTitle": "The Signals",
+              "categoryId": "10",
+              "liveBroadcastContent": "none",
+              "thumbnails": { "high": { "url": "https://i.ytimg.com/vi/bbbbbbbbbb1/hqdefault.jpg" } }
+            },
+            "contentDetails": { "duration": "PT3M12S" }
+          },
+          {
+            "id": "bbbbbbbbbb2",
+            "snippet": {
+              "title": "Coldplay - Clocks (Official Video)",
+              "channelTitle": "ColdplayVEVO",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT5M7S" }
+          },
+          {
+            "id": "bbbbbbbbbb3",
+            "snippet": {
+              "title": "Podcast - how Clocks was written",
+              "channelTitle": "Song Stories",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT41M2S" }
+          }
+        ]
+      }
+    }
+  ]
+}

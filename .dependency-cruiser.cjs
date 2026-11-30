@@ -42,6 +42,18 @@ const CONNECTOR_PACKAGES = [
 const PAYMENT_PACKAGES = ['^packages/payments/', '^@restro/(sim-pay|stripe)(/|$)']
 
 /**
+ * The music search's provider packages (D182, #522): those under packages/music/. Deliberately
+ * NOT in CONNECTOR_PACKAGES and NOT in PAYMENT_PACKAGES, and `connectors-only-from-worker`,
+ * `web-no-connectors` and `payments-only-from-worker` must not be stretched to reach them
+ * (D182 point 3). Those rules exist for two reasons that do not apply here: a POS write is a
+ * waiter's action with a venue's real bill behind it, and a payment moves money. A music search
+ * reads a public catalogue and writes nothing, and a guest is waiting for the answer, so it runs
+ * server-side in the web app rather than in the worker. The rule that keeps it in its place is
+ * `music-only-from-web-music-and-worker` below.
+ */
+const MUSIC_PACKAGES = ['^packages/music/', '^@restro/youtube(/|$)']
+
+/**
  * A payment provider's own libraries, server SDK and browser card form alike (D126, D127). The web
  * app reaches them only through its connector folders (apps/web/src/connectors/<kind>/).
  */
@@ -244,6 +256,21 @@ module.exports = {
         "apps/web may import a payment provider's libraries (stripe, @stripe/*) only in apps/web/src/connectors/<kind>/.",
       from: { path: '^apps/web/', pathNot: '^apps/web/src/connectors/[^/]+/' },
       to: { path: PROVIDER_LIBRARIES },
+    },
+    // The music search (D182, #522). Shaped like `web-provider-only-through-connectors` above:
+    // two importers by path and everything else refused. `apps/web/src/music/` is the server-only
+    // folder that holds the server action and reads the key; `apps/worker/` is D174's refresh job,
+    // the one music call that is nobody's keystroke. Refused by this one rule: every other path
+    // under apps/web (a guest page, a face's preview, a screen), packages/shell, packages/faces/*,
+    // packages/core, packages/db, a connector package and a payment provider package. A face never
+    // learns there is a provider at all; it is handed songs.
+    {
+      name: 'music-only-from-web-music-and-worker',
+      severity: 'error',
+      comment:
+        'Only apps/web/src/music/ and apps/worker/ may import a music provider package (anything under packages/music/); a music package may import itself. Not a connector and not a payment provider (D182): never add it to CONNECTOR_PACKAGES or PAYMENT_PACKAGES instead.',
+      from: { pathNot: ['^apps/web/src/music/', '^apps/worker/', '^packages/music/'] },
+      to: { path: MUSIC_PACKAGES },
     },
     {
       name: 'notice-route-records-only',

@@ -1,0 +1,89 @@
+{
+  "about": "One guest's search: five results, of which one is a song, one is the same recording under another release, one is a podcast episode sitting in the Music category, one is a live broadcast, and one is blocked in the guest's country.",
+  "source": "Built from the response shapes on https://developers.google.com/youtube/v3/docs/search/list and https://developers.google.com/youtube/v3/docs/videos/list, trimmed to the `fields` masks this package sends. Not a capture of a live call: #522 forbids a key and nothing here has ever reached the service.",
+  "calls": [
+    {
+      "endpoint": "search",
+      "expect": {
+        "type": "video",
+        "videoCategoryId": "10",
+        "topicId": "/m/04rlf",
+        "maxResults": "25",
+        "fields": "nextPageToken,items(id/videoId)"
+      },
+      "body": {
+        "nextPageToken": "CBkQAA",
+        "items": [
+          { "id": { "videoId": "yKNxeF4KMsY" } },
+          { "id": { "videoId": "dvgZkm1xWPE" } },
+          { "id": { "videoId": "bzSTpdcs-EI" } },
+          { "id": { "videoId": "qrO4YZeyl0I" } },
+          { "id": { "videoId": "ZbZSe6N_BXs" } }
+        ]
+      }
+    },
+    {
+      "endpoint": "videos",
+      "expect": {
+        "part": "snippet,contentDetails",
+        "id": "yKNxeF4KMsY,dvgZkm1xWPE,bzSTpdcs-EI,qrO4YZeyl0I,ZbZSe6N_BXs"
+      },
+      "body": {
+        "items": [
+          {
+            "id": "yKNxeF4KMsY",
+            "snippet": {
+              "title": "Coldplay - Yellow (Official Video)",
+              "channelTitle": "Coldplay",
+              "categoryId": "10",
+              "liveBroadcastContent": "none",
+              "thumbnails": { "high": { "url": "https://i.ytimg.com/vi/yKNxeF4KMsY/hqdefault.jpg" } }
+            },
+            "contentDetails": { "duration": "PT4M32S" }
+          },
+          {
+            "id": "dvgZkm1xWPE",
+            "snippet": {
+              "title": "Coldplay - Yellow [Official Audio] HD",
+              "channelTitle": "Coldplay",
+              "categoryId": "10",
+              "liveBroadcastContent": "none",
+              "thumbnails": { "medium": { "url": "https://i.ytimg.com/vi/dvgZkm1xWPE/mqdefault.jpg" } }
+            },
+            "contentDetails": { "duration": "PT4M29S" }
+          },
+          {
+            "id": "bzSTpdcs-EI",
+            "snippet": {
+              "title": "The Yellow Podcast - Episode 412",
+              "channelTitle": "Yellow Talks",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT58M11S" }
+          },
+          {
+            "id": "qrO4YZeyl0I",
+            "snippet": {
+              "title": "Coldplay - Yellow (Live)",
+              "channelTitle": "Coldplay",
+              "categoryId": "10",
+              "liveBroadcastContent": "live"
+            },
+            "contentDetails": { "duration": "PT0S" }
+          },
+          {
+            "id": "ZbZSe6N_BXs",
+            "snippet": {
+              "title": "Галена - Ех, че си стока (Official Video)",
+              "channelTitle": "Galena Official",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT3M48S", "regionRestriction": { "blocked": ["BG"] } }
+          }
+        ]
+      }
+    }
+  ]
+}

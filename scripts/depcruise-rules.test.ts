@@ -514,6 +514,57 @@ describe('paying: the worker calls the provider, the web only through its connec
   })
 })
 
+describe('the music search: its own layer, two importers (D182)', () => {
+  const music: Files = {
+    ...base,
+    'packages/music/youtube/src/index.ts': 'export const music = 1',
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'packages/payments/sim-pay/src/index.ts': 'export const simPay = 1',
+  }
+
+  it('rejects the music package from every other path of the web app, the pure layers, core, db, a connector and a payment provider', async () => {
+    const lines = await expectRules(
+      {
+        ...music,
+        // Every other path under apps/web, the guest page and a screen included.
+        'apps/web/src/guest/song.tsx': "import '@restro/youtube'",
+        'apps/web/src/tonight/queue.ts': "import '../../../../packages/music/youtube/src/index'",
+        'apps/web/app/api/songs/route.ts': "import '@restro/youtube'",
+        // Refused by name in D182 point 4.
+        'packages/shell/src/song.ts': "import '@restro/youtube'",
+        'packages/faces/some-face/src/song.ts': "import '@restro/youtube'",
+        'packages/core/src/service/songs.ts': "import '@restro/youtube'",
+        'packages/db/src/songs.ts': "import '@restro/youtube'",
+        'packages/barsy/src/songs.ts': "import '@restro/youtube'",
+        'packages/payments/sim-pay/src/songs.ts': "import '@restro/youtube'",
+      },
+      [
+        'music-only-from-web-music-and-worker',
+        // The pure layers also break their own rule by importing anything with I/O; the music
+        // rule is the one this case is about, and both firing is correct.
+        'pure-layers-no-data-or-apps',
+        'faces-only-react-and-shell',
+      ],
+    )
+    expect(
+      lines.filter((line) => line.startsWith('music-only-from-web-music-and-worker')),
+    ).toHaveLength(9)
+  })
+
+  it("allows the web app's music folder, the worker and the package itself", async () => {
+    await expectRules(
+      {
+        ...music,
+        'apps/web/src/music/search.ts':
+          "import '@restro/youtube'\nimport '../../../../packages/music/youtube/src/index'",
+        'apps/worker/src/jobs/song-refresh.ts': "import '@restro/youtube'",
+        'packages/music/youtube/src/search.ts': "import './index'",
+      },
+      [],
+    )
+  })
+})
+
 describe('sealed credentials: only the worker opens them (D55)', () => {
   const seal: Files = {
     'packages/core/src/seal/index.ts': 'export const seal = 1',
