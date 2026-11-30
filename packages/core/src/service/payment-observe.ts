@@ -47,6 +47,7 @@ import {
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
 import { recordPrepaymentRefund } from './reservations/money'
+import { alertRefundWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
 
 // The service path imports nothing under connectors/ (no-outbound.test.ts), so the reading's shape
@@ -356,6 +357,10 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
     refundedMinor,
     payment.refundedMinor,
   )
+  // A refund while a card payment takes this prepayment off a bill (D181): the owners are told.
+  if (refundedMinor > payment.refundedMinor) {
+    await alertRefundWhileDeducted(stx, prepayment.reservationId)
+  }
   return accepted(null, {
     details: {
       changed: true,

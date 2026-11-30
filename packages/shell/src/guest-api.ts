@@ -385,6 +385,8 @@ export const GuestTableStateSchema = z.strictObject({
       paidLines: PaidLinesSchema,
       /** The party's prepaid credit (D180): only the amount, never whose. Absent is none. */
       prepaidMinor: minor.nonnegative().optional(),
+      /** The prepayment comes off the bill when the picked lines cover it (D181). Absent is not. */
+      prepaidOffBill: z.literal(true).optional(),
     })
     .nullable(),
   /**

@@ -13,7 +13,8 @@
 //   (rule 8: a whole number, never a float; the venue's currency stays the venue's, so none is
 //   stored beside it);
 // - the club's prepayment wording and refund wording, which the page shows before a guest pays. One
-//   text per language, because a club's page speaks every language the venue has.
+//   text per language, because a club's page speaks every language the venue has;
+// - and, from D181 (#682), whether the prepayment comes off the bill when guests pay in the app.
 
 import { z } from 'zod'
 
@@ -56,6 +57,12 @@ export const OnlineSettingsSchema = z.strictObject({
   prepaymentWording: Wording.default({}),
   /** The club's own refund wording, per language. */
   refundWording: Wording.default({}),
+  /**
+   * "Take the prepayment off the bill when guests pay in the app" (D181, #682): a party's
+   * prepayment comes off the table's bill as one discount on the close. Off by default; on only
+   * where the venue asks for a prepayment and its POS declares `advanceDiscountOnClose`.
+   */
+  prepaymentOffBill: z.boolean().default(false),
 })
 
 /** The part-2 values of a venue. */

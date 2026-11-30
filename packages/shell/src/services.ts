@@ -278,6 +278,12 @@ const oneTip = { message: 'set either tipMinor or tipPercent, not both', path: [
  */
 const SeenPrepaidSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional()
 
+/**
+ * Whether the phone showed the party's prepayment taken off the picked lines (D181,
+ * `prepaidOffOf`): the host adds it beside `prepaidMinor`, never the face. Absent is not.
+ */
+const SeenDeductsSchema = z.boolean().optional()
+
 /** `pay.start`: whole lines of the bill (a line's whole quantity) or the whole bill (D127). */
 export const PayStartSchema = z
   .strictObject({
@@ -288,6 +294,7 @@ export const PayStartSchema = z
     ...TipFields,
     receiptEmail: ReceiptEmailSchema.optional(),
     prepaidMinor: SeenPrepaidSchema,
+    prepaidDeducts: SeenDeductsSchema,
   })
   .refine((command) => command.tipMinor === null || command.tipPercent === null, oneTip)
 
@@ -303,6 +310,7 @@ export const ShareStartSchema = z.strictObject({
   pick: PickSchema,
   seen: SeenSchema,
   prepaidMinor: SeenPrepaidSchema,
+  prepaidDeducts: SeenDeductsSchema,
 })
 
 /**
@@ -566,6 +574,11 @@ export interface TableBillView {
    * would leave less is refused `prepayment_reserved`. Only the amount, never whose. Absent is none.
    */
   readonly prepaidMinor?: number
+  /**
+   * The prepayment comes off the bill instead (D181): ticked lines worth at least it show "Prepaid
+   * at booking" taken off, and the card pays the rest plus the tip (`prepaidOffOf`). Absent is not.
+   */
+  readonly prepaidOffBill?: true
 }
 
 /** One member table of a linked group's bill, under its own heading. Nothing names a person. */

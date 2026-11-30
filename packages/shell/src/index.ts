@@ -284,6 +284,8 @@ export {
   paySignedMoney,
   payStartCommand,
   payTotalsOf,
+  type PrepaidOnBill,
+  prepaidOffOf,
   pickTable,
   pickWhole,
   receiptEmailOf,

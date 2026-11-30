@@ -109,6 +109,10 @@ import {
   setPrepaymentAmount,
 } from './prepayment'
 import {
+  PrepaymentOffBillSchema,
+  setPrepaymentOffBill,
+} from './prepayment-deduction'
+import {
   GuestPaySchema,
   PaidInCashSchema,
   PrepaymentWarnSchema,
@@ -623,6 +627,16 @@ export const RESERVATION_COMMANDS = {
     venueLock: 'update',
     idempotency: 'by_nature',
     handle: setOnlinePrepayment,
+  }),
+  // Taking the prepayment off the bill when guests pay in the app (D181, #682): the same class.
+  'reservation_prepayment_off_bill.set': defineCommand({
+    schema: PrepaymentOffBillSchema,
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: setPrepaymentOffBill,
   }),
   // The amount Confirm takes, on the reservation's sheet: money on a reservation, the pay rule's
   // own key (Manager-class, which a venue may give a hostess).

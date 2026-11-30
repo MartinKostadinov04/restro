@@ -118,6 +118,15 @@ interface Strings {
    */
   readonly refundRouteOff: (venue: string) => string
   readonly refundRouteOffBody: (provider: string, refund: RefundWords | null) => string
+  /**
+   * A bill closed with a party's prepayment taken off (D181) does not show that discount for
+   * exactly the prepayment: the owners check the receipt. No amount in the text.
+   */
+  readonly deductionUnproven: (venue: string, table: string) => string
+  readonly deductionUnprovenBody: (source: string) => string
+  /** A booking's prepayment refunded in the provider while a card payment takes it off a bill. */
+  readonly refundedWhileDeducted: (venue: string, table: string) => string
+  readonly refundedWhileDeductedBody: (provider: string) => string
   /** A refund the provider shows (#222): the group is told, with no amount. */
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
   /** The same about a booking's prepayment (#584), which has no table: no word assumes one. */
@@ -209,6 +218,14 @@ const EN: Strings = {
         ? 'A refund carrying Restro’s mark was made that Restro did not send.'
         : `A ${refund.amount} refund carrying Restro’s mark was made${refund.time === null ? '' : ` at ${refund.time}`} that Restro did not send.`
     } Restro’s team switches refunds from Restro back on after checking. Meanwhile, refund in ${provider}’s dashboard.`,
+  deductionUnproven: (venue, table) =>
+    `${venue}: the prepayment taken off the bill does not show on it (${table})`,
+  deductionUnprovenBody: (source) =>
+    `The card was charged the bill less the booking’s prepayment. Check in ${source} that the receipt shows the prepayment taken off once, for its whole amount.`,
+  refundedWhileDeducted: (venue, table) =>
+    `${venue}: a prepayment taken off a bill was refunded (${table})`,
+  refundedWhileDeductedBody: (provider) =>
+    `The booking’s prepayment was refunded in ${provider} while a card payment took it off the table’s bill. The party may get it back twice. Check both.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -298,16 +315,24 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
-  refundAlarm: (venue) => `${venue}: много възстановявания тази вечер`,
+  refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
-    'Възстановяванията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
-  refundRouteOff: (venue) => `${venue}: възстановяванията от Restro са спрени`,
+    'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
+  refundRouteOff: (venue) => `${venue}: връщанията от Restro са спрени`,
   refundRouteOffBody: (provider, refund) =>
     `${
       refund === null
         ? 'Направено е връщане с отметката на Restro, което Restro не е изпратил.'
         : `Направено е връщане на ${refund.amount} с отметката на Restro${refund.time === null ? '' : ` в ${refund.time}`}, което Restro не е изпратил.`
     } Екипът на Restro включва отново връщанията от Restro след проверка. Дотогава връщайте през таблото на ${provider}.`,
+  deductionUnproven: (venue, table) =>
+    `${venue}: предплащането, приспаднато от сметката, не се вижда в нея (${table})`,
+  deductionUnprovenBody: (source) =>
+    `От картата е взета сметката без предплащането по резервацията. Проверете в ${source}, че бележката показва предплащането приспаднато веднъж, в пълния му размер.`,
+  refundedWhileDeducted: (venue, table) =>
+    `${venue}: върнато е предплащане, приспаднато от сметка (${table})`,
+  refundedWhileDeductedBody: (provider) =>
+    `Предплащането по резервацията е върнато в ${provider}, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Проверете и двете.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -549,6 +574,16 @@ export function alertMessage(
         body: words.paymentAccountLostBody(
           alert.details.reason === 'account_restricted' ? 'account_restricted' : 'access_removed',
         ),
+      }
+    case 'prepayment_deduction_unproven':
+      return {
+        title: words.deductionUnproven(venueName, table),
+        body: words.deductionUnprovenBody(source),
+      }
+    case 'prepayment_refunded_while_deducted':
+      return {
+        title: words.refundedWhileDeducted(venueName, table),
+        body: words.refundedWhileDeductedBody(provider),
       }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }

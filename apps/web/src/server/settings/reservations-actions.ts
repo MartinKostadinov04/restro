@@ -59,6 +59,9 @@ const OnlinePrepayment = z.strictObject({
   refundWording: Wording.optional(),
 })
 
+/** "Take the prepayment off the bill when guests pay in the app" (D181, #682). */
+const PrepaymentOffBill = z.strictObject({ venueId, on: z.boolean() })
+
 /**
  * Runs one command at the venue and refreshes the page on success; `booking` queues the venue's
  * booking file in the same transaction.
@@ -141,6 +144,27 @@ export async function saveOnlineGuestsAction(input: unknown): Promise<SettingsRe
   const { venueId: venue, ...change } = parsed.data
   if (change.guestMay === undefined && change.autoConfirm === undefined) return INVALID
   return runAt(venue, { type: 'reservation_online_guests.set', ...change }, true)
+}
+
+/**
+ * Switches "Take the prepayment off the bill when guests pay in the app" (D181, #682): the command
+ * refuses it on where the venue asks for no prepayment, has no payment account, or no POS of the
+ * venue can take a prepayment off a close. Only where the platform's prepayment gate is open, as
+ * the prepayment itself. Undo is the screen sending the previous value again.
+ */
+export async function savePrepaymentOffBillAction(input: unknown): Promise<SettingsResult> {
+  const parsed = PrepaymentOffBill.safeParse(input)
+  if (!parsed.success) return INVALID
+  return inSettingsScope(parsed.data.venueId, async (scope) => {
+    // After the venue is checked: who may not reach it learns nothing of the platform's gate.
+    if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
+    const result = await runSettingsCommand(scope, {
+      type: 'reservation_prepayment_off_bill.set',
+      on: parsed.data.on,
+    })
+    if (result.ok) revalidateVenueScreens(scope.venueId)
+    return result
+  })
 }
 
 /**
