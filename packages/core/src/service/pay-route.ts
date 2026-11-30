@@ -180,6 +180,12 @@ export async function lockRoute(
       readonly paymentTableId: string | null
     }) => readonly LeaseKey[]
     readonly alertKinds?: readonly string[]
+    /**
+     * Other payments whose alerts of these kinds are locked with this payment's, in one sorted
+     * claim before either payment row (#704): the refund of a line that may close the alert of
+     * the bill or of the prepayment, whichever of the two is locked.
+     */
+    readonly alertsAlsoOf?: readonly string[]
   } = {},
 ): Promise<Locked | ServiceResult> {
   // The table never changes on a payment; the payment table only under the payment's lock, so a
@@ -204,17 +210,24 @@ export async function lockRoute(
   const kinds = touches.alertKinds ?? []
   const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
   if (kinds.length > 0) {
+    const subjects = [...new Set([id, ...(touches.alertsAlsoOf ?? [])])]
     stx.rows.claim(
       'alert',
-      kinds.map((kind) => `${kind}:${id}`),
+      subjects.flatMap((subject) => kinds.map((kind) => `${kind}:${subject}`)),
     )
     const rows = await stx.tx
-      .select({ id: alerts.id, kind: alerts.kind, doneAt: alerts.doneAt })
+      .select({
+        id: alerts.id,
+        kind: alerts.kind,
+        doneAt: alerts.doneAt,
+        subjectId: alerts.subjectId,
+      })
       .from(alerts)
-      .where(and(inArray(alerts.kind, [...kinds]), eq(alerts.subjectId, id)))
-      .orderBy(alerts.kind)
+      .where(and(inArray(alerts.kind, [...kinds]), inArray(alerts.subjectId, subjects)))
+      .orderBy(alerts.kind, alerts.subjectId)
       .for('update')
     for (const row of rows) {
+      if (row.subjectId !== id) continue
       if (!open.has(row.kind) || row.doneAt === null) open.set(row.kind, row)
     }
   }
