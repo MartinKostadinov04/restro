@@ -89,6 +89,25 @@ ENTRYPOINT ["/bin/sh", "/usr/local/bin/restro-start"]
 
 # --- Target: the worker ----------------------------------------------------------------------
 FROM runtime AS worker
+# The backup job (#320, #339) runs `pg_dump`, which must be the database's major version (17,
+# docs/architecture/stack.md) or newer; Debian bookworm's own repository ships 15. So this target
+# only (never web or sim-pos) installs postgresql-client-17 from the PostgreSQL project's apt
+# repository. The signing key is fetched over HTTPS and its fingerprint is checked against the one
+# the project publishes (https://www.postgresql.org/download/linux/debian/) before it is trusted.
+# curl and gnupg are needed only for that, and are removed again; ca-certificates stays.
+ARG PGDG_KEY_FINGERPRINT=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \
+ && [ "$(gpg --show-keys --with-colons /tmp/pgdg.asc | sed -n 's/^fpr:::::::::\([0-9A-F]*\):$/\1/p' | head -n 1)" = "$PGDG_KEY_FINGERPRINT" ] \
+    || { echo "The PostgreSQL apt signing key's fingerprint is not the expected one." >&2; exit 1; } \
+ && gpg --dearmor -o /usr/share/keyrings/postgresql.gpg /tmp/pgdg.asc \
+ && . /etc/os-release \
+ && echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-17 \
+ && apt-get purge -y --auto-remove curl gnupg \
+ && rm -rf /var/lib/apt/lists/* /tmp/pgdg.asc
 # No NODE_ENV here: NODE_ENV=production makes the worker refuse every simulated POS, which staging
 # runs. The deployment's environment label (BARSY_ENV) says staging or production instead, and
 # switches the logs to JSON (apps/worker/src/config.ts).
