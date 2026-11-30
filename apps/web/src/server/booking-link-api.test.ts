@@ -119,6 +119,14 @@ describe('GET /api/booking/link/<token>', () => {
     })
   })
 
+  it("carries a pending prepayment's amount, its pay step and the receipt tick's offer (#668)", async () => {
+    const prepayment = { amountMinor: 2000, currency: 'EUR', canPay: true, receiptEmail: true }
+    core.readGuestBooking.mockResolvedValue({ ...CORE_BOOKING, prepayment })
+    const response = await handleGuestLinkRead(read(), TOKEN, deps())
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ...WIRE_BOOKING, prepayment })
+  })
+
   it('gives an unknown, a malformed and an expired token the same 404', async () => {
     core.readGuestBooking.mockResolvedValue(null)
     const bodies: unknown[] = []
@@ -284,8 +292,37 @@ describe('POST /api/booking/link/<token>/pay (#583)', () => {
         humanToken: 'turnstile-token',
         humanCheck,
         prepaymentsAllowed: true,
+        // A page published before #668 sends no tick: no receipt by email.
+        receiptByEmail: false,
       }),
     )
+  })
+
+  it("passes the guest's receipt-by-email tick on, yes and no (#668)", async () => {
+    core.payGuestBooking.mockResolvedValue({
+      status: 'accepted',
+      actionId: ACTION,
+      ref: null,
+      details: { prepaymentId: newId('py') },
+      prepaymentHandle: HANDLE,
+    })
+    for (const receiptByEmail of [true, false]) {
+      core.payGuestBooking.mockClear()
+      const response = await handleGuestLinkPay(post({ ...FORM, receiptByEmail }), TOKEN, {
+        ...deps(),
+        prepaymentsAllowed: true,
+      })
+      expect(response.status).toBe(200)
+      expect(core.payGuestBooking).toHaveBeenCalledWith(
+        pool,
+        expect.objectContaining({ receiptByEmail }),
+      )
+    }
+    // Anything but a yes/no is a body of the wrong shape.
+    core.payGuestBooking.mockClear()
+    const wrong = await handleGuestLinkPay(post({ ...FORM, receiptByEmail: 'yes' }), TOKEN, deps())
+    expect(wrong.status).toBe(400)
+    expect(core.payGuestBooking).not.toHaveBeenCalled()
   })
 
   it('answers a gone link with the 404, a failed check with 403, a settled one with 409', async () => {
