@@ -71,6 +71,11 @@ export function openOwnerPool(): pg.Pool {
 
 /** Tenant tables emptied by `cleanUp`, children before parents (foreign keys). */
 const TABLES_CHILDREN_FIRST = [
+  // The song-request tables that name a payment or a request (migration 0068, #521) go before the
+  // paying tables below: a supporter's row holds the payment that is his hold.
+  'song_supports',
+  'song_awaiting',
+  'song_cooldowns',
   // The paying tables (migration 0030) first, before the service tables they refer to and before
   // the reservations a prepayment names (0064, #582).
   'payment_refunds',
@@ -80,6 +85,12 @@ const TABLES_CHILDREN_FIRST = [
   'payment_lines',
   'payments',
   'payment_accounts',
+  // The rest of the song tables (0068): a request names the price row that priced it, and a
+  // payment names the request, so these wait until the paying tables above have gone.
+  'song_requests',
+  'song_nights',
+  'song_settings',
+  'song_prices',
   // The reservation tables (migration 0046): they refer to the staff members, the plans and the
   // venues the lists below empty.
   'guest_private_notes',

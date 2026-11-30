@@ -1337,34 +1337,34 @@
 .rm .ro-waiter-ref { letter-spacing: 0.08em }
 .rm .ro-waiter-ref { line-height: 1.1 }
 .rm .ro-sent { margin-top: 8px }
-.rm .ro-round { margin-top: 22px }
-.rm .ro-round { padding: 16px }
-.rm .ro-round { border-radius: var(--rm-radius) }
-.rm .ro-round { background: color-mix(in srgb, currentColor 7%, transparent) }
-.rm .ro-round header { display: flex }
-.rm .ro-round header { justify-content: space-between }
-.rm .ro-round header { gap: 10px }
-.rm .ro-round header { font-size: 12px }
-.rm .ro-round header { font-weight: 850 }
-.rm .ro-round header { letter-spacing: 0.06em }
-.rm .ro-round header { text-transform: uppercase }
-.rm .ro-round em { padding: 3px 9px }
-.rm .ro-round em { border: 1px solid color-mix(in srgb, currentColor 30%, transparent) }
-.rm .ro-round em { border-radius: 999px }
-.rm .ro-round em { font-style: normal }
-.rm .ro-round[data-source="guest"] em { border-color: transparent }
-.rm .ro-round[data-source="guest"] em { background: var(--rm-accent) }
-.rm .ro-round[data-source="guest"] em { color: var(--rm-on-accent) }
-.rm .ro-round ul { margin: 10px 0 0 }
-.rm .ro-round ul { padding: 0 }
-.rm .ro-round ul { list-style: none }
-.rm .ro-round li { display: grid }
-.rm .ro-round li { grid-template-columns: auto minmax(0, 1fr) auto auto }
-.rm .ro-round li { gap: 10px }
-.rm .ro-round li { align-items: center }
-.rm .ro-round li { padding: 10px 0 }
-.rm .ro-round li { font-size: 14px }
-.rm .ro-round li[data-status="cancelled"] .ro-tabname { text-decoration: line-through }
+.rm .ro-sent-order { margin-top: 22px }
+.rm .ro-sent-order { padding: 16px }
+.rm .ro-sent-order { border-radius: var(--rm-radius) }
+.rm .ro-sent-order { background: color-mix(in srgb, currentColor 7%, transparent) }
+.rm .ro-sent-order header { display: flex }
+.rm .ro-sent-order header { justify-content: space-between }
+.rm .ro-sent-order header { gap: 10px }
+.rm .ro-sent-order header { font-size: 12px }
+.rm .ro-sent-order header { font-weight: 850 }
+.rm .ro-sent-order header { letter-spacing: 0.06em }
+.rm .ro-sent-order header { text-transform: uppercase }
+.rm .ro-sent-order em { padding: 3px 9px }
+.rm .ro-sent-order em { border: 1px solid color-mix(in srgb, currentColor 30%, transparent) }
+.rm .ro-sent-order em { border-radius: 999px }
+.rm .ro-sent-order em { font-style: normal }
+.rm .ro-sent-order[data-source="guest"] em { border-color: transparent }
+.rm .ro-sent-order[data-source="guest"] em { background: var(--rm-accent) }
+.rm .ro-sent-order[data-source="guest"] em { color: var(--rm-on-accent) }
+.rm .ro-sent-order ul { margin: 10px 0 0 }
+.rm .ro-sent-order ul { padding: 0 }
+.rm .ro-sent-order ul { list-style: none }
+.rm .ro-sent-order li { display: grid }
+.rm .ro-sent-order li { grid-template-columns: auto minmax(0, 1fr) auto auto }
+.rm .ro-sent-order li { gap: 10px }
+.rm .ro-sent-order li { align-items: center }
+.rm .ro-sent-order li { padding: 10px 0 }
+.rm .ro-sent-order li { font-size: 14px }
+.rm .ro-sent-order li[data-status="cancelled"] .ro-tabname { text-decoration: line-through }
 .rm .ro-tabname { display: grid }
 .rm .ro-tabname { overflow-wrap: anywhere }
 .rm .ro-tabname small { font-size: 12px }
@@ -1567,9 +1567,9 @@
 .rm[data-bill-rows="zebra"] .ro-lines li { border-bottom: 0 }
 .rm[data-bill-rows="zebra"] .ro-lines li { border-radius: calc(var(--rm-radius) * 0.5) }
 .rm[data-bill-rows="zebra"] .ro-lines li:nth-child(odd) { background: color-mix(in srgb, currentColor 5%, transparent) }
-.rm[data-bill-rows="zebra"] .ro-round li { padding-inline: 8px }
-.rm[data-bill-rows="zebra"] .ro-round li { border-radius: calc(var(--rm-radius) * 0.5) }
-.rm[data-bill-rows="zebra"] .ro-round li:nth-child(even) { background: color-mix(in srgb, currentColor 6%, transparent) }
+.rm[data-bill-rows="zebra"] .ro-sent-order li { padding-inline: 8px }
+.rm[data-bill-rows="zebra"] .ro-sent-order li { border-radius: calc(var(--rm-radius) * 0.5) }
+.rm[data-bill-rows="zebra"] .ro-sent-order li:nth-child(even) { background: color-mix(in srgb, currentColor 6%, transparent) }
 .rm[data-bill-lines="compact"] .ro-lines li { padding-block: 10px }
 .rm[data-bill-lines="compact"] .ro-line-main { display: flex }
 .rm[data-bill-lines="compact"] .ro-line-main { flex-wrap: wrap }
@@ -1580,7 +1580,7 @@
 .rm[data-bill-lines="compact"] .ro-tabname { display: block }
 .rm[data-bill-lines="compact"] .ro-tabname small { display: inline }
 .rm[data-bill-lines="compact"] .ro-tabname small { margin-left: 6px }
-.rm[data-bill-lines="compact"] .ro-round li { padding-block: 6px }
+.rm[data-bill-lines="compact"] .ro-sent-order li { padding-block: 6px }
 .rm[data-order-order-bar="docked"] .ro-bagbar { gap: 0 }
 .rm[data-order-order-bar="docked"] .ro-bagbar { padding: 0 }
 .rm[data-order-order-bar="docked"] .ro-bagbar { justify-content: stretch }

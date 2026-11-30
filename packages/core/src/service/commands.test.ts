@@ -86,6 +86,20 @@ describe('the service commands', () => {
       // #545: "Cancel sharing" lets held cards go and charges nothing, so it is as quick as
       // closing the table beside it (Martin 11-24, decision log 2.16; the lead, no PIN).
       'share.cancel',
+      // #521, D167 and D168: the DJ's own taps on the queue are taps of the same shape — this
+      // played, this did not, read the greeting out or do not, open or close the door, the set
+      // holds this many. They name no person, move no money by themselves (the worker takes it a
+      // minute later, on the mark he already made) and are undoable, so the shared DJ device runs
+      // them without a PIN. The venue's song settings and its prices are settings-class, so a PIN
+      // can never reach them at all.
+      'songs.approve_greeting',
+      'songs.close_door',
+      'songs.mark_not_played',
+      'songs.mark_played',
+      'songs.open_door',
+      'songs.refuse_greeting',
+      'songs.set_awaiting_size',
+      'songs.undo_mark',
       'table.close',
       'table.new_guests',
       'table.open',

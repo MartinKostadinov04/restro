@@ -39,7 +39,7 @@ const SEAL_KEYS = e2eSealEnvironment()
 const REVEAL_SERVICE_TOKEN = 'e2e-only-reveal-token-not-used-anywhere-else-0123456789'
 // The worker's health port, which also serves the reveal endpoint; it moves with E2E_PORT.
 const WORKER_PORT = PORT + 2
-// The simulated POS the Send's test adds rounds to (#77; never a real one); it moves with E2E_PORT.
+// The simulated POS the Send's test adds sent orders to (#77; never a real one); it moves with E2E_PORT.
 const SIM_PORT = PORT + 3
 // The site the booking page's embed test frames it from (#581, D178): the spec serves a page on this
 // port, and only `127.0.0.1` on it is allowed (`localhost` on the same port is another site, which

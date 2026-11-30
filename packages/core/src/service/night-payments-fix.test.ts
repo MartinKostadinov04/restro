@@ -159,7 +159,7 @@ describe.skipIf(!hasDatabase)(
         state: 'unconfirmed',
         reason: 'receipt_printed',
       })
-      // Asked twice (a pay-first round): each alert gets the answer that followed it.
+      // Asked twice (a pay-first sent order): each alert gets the answer that followed it.
       const twice = await addPayment('twice', {
         tableIndex: 3,
         state: 'captured',

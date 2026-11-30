@@ -37,7 +37,7 @@ import { SERVICES_CSS } from './services-css'
 import {
   billLine,
   billOf,
-  billRound,
+  billSentOrder,
   drawFace,
   type FakeHost,
   fakeHost,
@@ -166,7 +166,7 @@ const SCREENS: Record<string, { host: (view: ViewModel) => FakeHost; open: () =>
         ordering: { state: 'on', tips: true },
         bill: billOf(
           [
-            billRound(
+            billSentOrder(
               'g1',
               'guest',
               [
@@ -175,7 +175,7 @@ const SCREENS: Record<string, { host: (view: ViewModel) => FakeHost; open: () =>
               ],
               'a1',
             ),
-            billRound('w1', 'staff', [billLine('w1-1', 'House wine', 1, 1250, 'served')]),
+            billSentOrder('w1', 'staff', [billLine('w1-1', 'House wine', 1, 1250, 'served')]),
           ],
           3650,
         ),
@@ -336,7 +336,7 @@ describe('Bill, Rows and Lines (D130)', () => {
       bill: { rows: 'ruled', lines: 'detailed' },
     } as DesignValues)
     expect(zebra.css).toContain('.ro-lines li:nth-child(odd)')
-    expect(zebra.css).toContain('.ro-round li:nth-child(even)')
+    expect(zebra.css).toContain('.ro-sent-order li:nth-child(even)')
     expect(ruled.css).not.toContain('.ro-lines li:nth-child(odd)')
     expect(ruled.css).toContain('.ro-lines li { border-bottom: 1px solid')
     // The lines and the amounts are the same texts in both.
@@ -366,7 +366,7 @@ describe('Bill, Rows and Lines (D130)', () => {
         option,
       ).toBe(true)
     }
-    // The options of a round's line sit at the 12 px floor in the detailed look too.
+    // The options of a sent order's line sit at the 12 px floor in the detailed look too.
     expect(detailed.css).toContain('.rm .ro-tabname small { font-size: 12px }')
   })
 

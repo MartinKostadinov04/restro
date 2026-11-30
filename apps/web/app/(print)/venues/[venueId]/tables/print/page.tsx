@@ -23,7 +23,7 @@ import { CARDS_PER_SHEET, chunkCards, PRINT_CSS, PrintSheets } from '@/tables/pr
 
 /**
  * The tab's title names what the sheet holds, so "Save as PDF" offers a file named after it
- * ("QR codes · <venue> · Restro") instead of "Restro" (screen round 11-18, R4).
+ * ("QR codes · <venue> · Restro") instead of "Restro" (screen review 11-18, R4).
  */
 export async function generateMetadata({
   params,

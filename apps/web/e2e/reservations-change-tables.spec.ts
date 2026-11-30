@@ -10,7 +10,7 @@
 //
 // The fixture is scripts/seed-tonight-e2e.ts `book book-change-tables` (scripts/e2e/reservations-
 // night.ts), after `night empty`: Маса 7, Маса 9, Сепаре 1 and Бар 13 have Tables 1–4. Иванова sits
-// at Маса 7 with a round on Table 1's bill; Петров sits at Сепаре 1 (Table 3, no bill); Table 4 is
+// at Маса 7 with a sent order on Table 1's bill; Петров sits at Сепаре 1 (Table 3, no bill); Table 4 is
 // open with a bill and nobody holds Бар 13; Маса 9's Table 2 is closed. Колев holds Бар 12 вляво
 // from an hour on, which is in the way of Димитров (booked later, no spot). Маса 8 is blocked for
 // repair. The admin is read in English.
@@ -142,7 +142,7 @@ test('a move closes the old table’s codes, opens the new one’s, and says the
   await sheet.getByTestId('rv-ct-save').click()
 
   await expect(toast(page, 'Tables changed.')).toBeVisible()
-  // Restro moves no bill (D110): the round stays on Table 1 until staff move it at the till.
+  // Restro moves no bill (D110): the sent order stays on Table 1 until staff move it at the till.
   await expect(toast(page, 'The bill stays on Маса 7. Move it at the POS.')).toBeVisible()
   await expect(changing(page)).toHaveCount(0)
 
@@ -159,7 +159,7 @@ test('an added spot opens its code, and with no bill left behind there is no bil
 
   await expect(toast(page, 'Tables changed.')).toBeVisible()
   await expect(toast(page, 'The bill stays')).toHaveCount(0)
-  // Table 1 opens again for her, as a new sitting: the round left on it was the till's to move.
+  // Table 1 opens again for her, as a new sitting: the sent order left on it was the till's to move.
   expect(await readTile(page, 'Table 1')).toBe('open')
   expect(await readTile(page, 'Table 2')).toBe('open')
 })
@@ -167,7 +167,7 @@ test('an added spot opens its code, and with no bill left behind there is no bil
 test('a table still open with a bill gets the door’s question before anything is written', async () => {
   const { page } = owner
   const sheet = await changeTablesOf(page, 'Иванова')
-  // Бар 13's Table 4 was opened by a waiter and has a round on it; nobody holds the spot.
+  // Бар 13's Table 4 was opened by a waiter and has a sent order on it; nobody holds the spot.
   await tap(sheet, 'Бар 13')
   await sheet.getByTestId('rv-ct-save').click()
 

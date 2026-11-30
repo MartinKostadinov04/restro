@@ -270,11 +270,11 @@ export interface GuestTableState {
     }[]
     /** Seconds since it was sent. */
     readonly sentAgoSeconds: number
-    /** Seconds since the round settled (the POS took it, or it ended); null while in flight. */
+    /** Seconds since the sent order settled (the POS took it, or it ended); null while in flight. */
     readonly settledAgoSeconds: number | null
     /** When it was sent on the venue's clock ("19:42"), for "Show this to your waiter". */
     readonly sentClock: string
-    /** A pay-first round that is on the POS but whose card was not charged ("No receipt", #114). */
+    /** A pay-first sent order that is on the POS but whose card was not charged ("No receipt", #114). */
     readonly unpaid?: true
   }[]
   /**
@@ -306,6 +306,11 @@ export interface GuestTableState {
     readonly parts: readonly GuestBillPart[]
     /** The lines paid in the app in this sitting (D127 1.2): never who paid. */
     readonly paidLines: readonly GuestPaidLine[]
+    /**
+     * The party's prepaid credit (D180), minor units: paying in the app leaves at least this much
+     * of the party's open lines for the waiter's bill. Only the amount (rule 3). Absent is none.
+     */
+    readonly prepaidMinor?: number
   } | null
   /**
    * The linked group's bill where the table is in one (#319, D160 §1): every member table's lines
@@ -629,7 +634,7 @@ export function projectGuestState(
   const sentOrders = (sees ? read.sentOrders : []).flatMap((sent) => {
     const state = SENT_ORDER_STATES[sent.state]
     if (state === undefined) return []
-    // A pay-first round not on the bill (#113): waiting for its payment, Not sent or unconfirmed,
+    // A pay-first sent order not on the bill (#113): waiting for its payment, Not sent or unconfirmed,
     // the payment's own screen speaks for it, never a word of a sent order's.
     if (sent.kind === 'pay_first' && PAY_FIRST_UNSHOWN.includes(sent.state)) return []
     const ended = sent.state !== 'awaiting_approval' && pastEndedWindow(sent)
@@ -757,6 +762,7 @@ export function projectGuestState(
             owedMinor: bill.owedMinor,
             parts: partsOf(bill),
             paidLines: paidLinesOf(bill),
+            ...(read.prepaidMinor === undefined ? {} : { prepaidMinor: read.prepaidMinor }),
           },
     group: !sees || read.group === null ? null : groupBillOf(read.group),
   }
@@ -1269,12 +1275,14 @@ const PAY_LIMITS: ReadonlySet<GuestLimitName> = new Set(['payGap', 'pays'])
 /**
  * The Pay refusals the guest fixes on the phone and sends again at once, so they give back the
  * 15 s `payGap`: the bill moved under the phone (a line changed, or another phone is paying it),
- * or the pick is below the venue's smallest card payment. Every other refusal keeps the gap.
+ * the pick is below the venue's smallest card payment, or it would leave less than the party
+ * prepaid (D180: fewer lines can still go). Every other refusal keeps the gap.
  */
 const PAY_GAP_GIVEN_BACK: ReadonlySet<string> = new Set<(typeof PAY_REFUSALS)[number]>([
   'bill_changed',
   'being_paid',
   'below_minimum',
+  'prepayment_reserved',
 ])
 
 /** Whether a Send also carries on-the-bill lines, which can go without its pay-first part. */
@@ -1794,7 +1802,7 @@ async function payAct(
   let payTakenAt: number | null = null
   // A Pay that starts no payment for a reason the guest can fix (Turnstile, or one of
   // PAY_GAP_GIVEN_BACK) gives back its 15 s `payGap`, as a refused Send does (RR-26, D122 §4; screen
-  // round 11-18, C2), so the guest retries at once. Any other refusal keeps the gap: a stale or
+  // review 11-18, C2), so the guest retries at once. Any other refusal keeps the gap: a stale or
   // crafted Pay sent again and again waits like a real one (#502's review). `pays` (5 in 10 minutes)
   // stays spent either way: it is the ceiling on Turnstile checks and engine writes a phone can
   // cause. A Pay refused for the phone's own open payment keeps both, and a request that throws
@@ -1855,6 +1863,7 @@ async function payAct(
             handleHash: hashPaymentHandle(handle),
             pick: input.command.pick,
             seen: input.command.seen,
+            ...seenPrepaidOf(input),
           }
         : type === 'share.hold'
           ? {
@@ -1944,6 +1953,16 @@ async function payAct(
   }
 }
 
+/**
+ * The party's prepaid credit as the phone was shown it (D180): the shell's `prepaidMinor`, the
+ * engine's `seenPrepaidMinor`. Absent is none; the engine's schema checks the value.
+ */
+function seenPrepaidOf(input: GuestActInput): { readonly seenPrepaidMinor?: unknown } {
+  return input.command.prepaidMinor === undefined
+    ? {}
+    : { seenPrepaidMinor: input.command.prepaidMinor }
+}
+
 /** A `pay.start`'s command for the engine, with its fresh handle's hash. */
 function payStartCommand(
   input: GuestActInput,
@@ -1960,6 +1979,7 @@ function payStartCommand(
     handleHash: hashPaymentHandle(handle),
     pick: input.command.pick,
     seen: input.command.seen,
+    ...seenPrepaidOf(input),
     tip: tipOfCommand(input.command),
     // The guest's email for the venue's electronic receipt (D127, #186): the engine's schema
     // checks it, and refuses it where the connector declares no electronic receipt.
@@ -1972,7 +1992,7 @@ function payStartCommand(
 /** What the paying phone sees of its payment (the shell's `GuestPaymentAnswer`). */
 export interface GuestPaymentView {
   readonly id: string
-  /** `pay_first`: the payment of a round paid at Send; `bill`: lines of the table's bill. */
+  /** `pay_first`: the payment of a sent order paid at Send; `bill`: lines of the table's bill. */
   readonly mode: 'bill' | 'pay_first'
   /** The short number the guest shows the waiter on the Paid screen (`paymentNumberOf`). */
   readonly number: string
@@ -2028,7 +2048,7 @@ const WORKER_STEP: Readonly<Record<string, 'prepare'>> = {
   held: 'prepare',
   queued: 'prepare',
   isolated: 'prepare',
-  // A pay-first round on the payment table (#113), after its entry or a manager's "On the till".
+  // A pay-first sent order on the payment table (#113), after its entry or a manager's "On the till".
   entered: 'prepare',
   checked: 'prepare',
   closed: 'prepare',
@@ -2552,7 +2572,7 @@ export async function reportGuestEvents(
   const now = Date.now()
   // Each event is filed under the service day of its own time, and under the open sitting only when
   // it happened in it: a tap held over 07:00, or from before the table was opened, is not tonight's
-  // or this sitting's (screen round 11-18, C5).
+  // or this sitting's (screen review 11-18, C5).
   const groups = new Map<
     string,
     { serviceDate: string; inSitting: boolean; batch: GuestEventInput[] }
@@ -2572,7 +2592,7 @@ export async function reportGuestEvents(
         event = { kind: 'language.chosen', locale: report.locale, at }
         break
       default:
-        // A new kind of event fails the build here until it is filed (screen round 11-18, C5).
+        // A new kind of event fails the build here until it is filed (screen review 11-18, C5).
         report satisfies never
         continue
     }

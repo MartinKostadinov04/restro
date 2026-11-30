@@ -186,7 +186,7 @@ export interface MoneyRow {
   readonly variant: MoneyVariant
   readonly alertId: string
   readonly paymentId: string
-  /** Which question a `question` variant asks (a pay-first round asks about the till). */
+  /** Which question a `question` variant asks (a pay-first sent order asks about the till). */
   readonly question: 'close' | 'till' | 'lines_not_back' | null
   /** The amount the row shows: without the tip for staff (decision log 3.4). */
   readonly amountMinor: number | null
@@ -196,7 +196,7 @@ export interface MoneyRow {
    * `amountMinor`.
    */
   readonly chargeMinor: number | null
-  /** A pay-first round's order reference. */
+  /** A pay-first sent order's order reference. */
   readonly reference: string | null
   /** Until when the card's hold lasts, in the venue's zone; null when not known. */
   readonly holdUntil: { readonly date: string; readonly time: string } | null
@@ -261,8 +261,22 @@ export interface TableTile {
     readonly id: string
     readonly name: string | null
     readonly size: number | null
-    /** What the party prepaid online (#585): the till deducts it from the bill. Null for none. */
+    /**
+     * The party's prepaid credit (D180, #585): money taken online or recorded by hand that the club
+     * still holds; the waiter deducts it in the POS. Null for none.
+     */
     readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
+  }[]
+  /**
+   * Prepaid bookings holding this open table that nobody marked Arrived (D180): the sheet asks for
+   * Arrived, because the app reserves a party's prepayment only once it is seated. Empty for none,
+   * and for a role that does not work tonight's reservations.
+   */
+  readonly prepaidNotArrived?: readonly {
+    readonly id: string
+    readonly name: string | null
+    readonly amountMinor: number
+    readonly currency: string
   }[]
 }
 
@@ -895,6 +909,14 @@ export function buildTonightView(input: {
             name: party.name,
             size: party.partySize,
             prepaid: party.prepaid ?? null,
+          }))
+        : [],
+      prepaidNotArrived: open
+        ? (table.prepaidNotArrived ?? []).map((party) => ({
+            id: party.reservationId,
+            name: party.name,
+            amountMinor: party.amountMinor,
+            currency: party.currency,
           }))
         : [],
       ...(sharing === undefined ? {} : { share: sharing }),

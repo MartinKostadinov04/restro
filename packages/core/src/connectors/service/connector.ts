@@ -81,7 +81,7 @@ export interface ServiceReader {
 /** The whole interface: the reads and the waiter-action writes. */
 export interface ServiceConnector extends ServiceReader {
   /**
-   * Add a round to the table's bill: the bill `chooseTargetBill` picks, or a new one where
+   * Add a sent order to the table's bill: the bill `chooseTargetBill` picks, or a new one where
    * allowed. A new one is named in the result where `firstItemsOpenBill` is declared (pay-first).
    */
   addLines(ctx: ServiceContext, request: AddLinesRequest): Promise<WriteOutcome<AddLinesResult>>

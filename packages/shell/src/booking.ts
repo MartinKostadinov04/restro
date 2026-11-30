@@ -357,7 +357,7 @@ export function bookingViewOf(file: BookingFile, locale: Locale, now: Date): Boo
   }
 }
 
-/** Rounds a per-cent figure to two places, so the markup carries short numbers. */
+/** Sent orders a per-cent figure to two places, so the markup carries short numbers. */
 const percent = (part: number, whole: number) => Math.round((part / whole) * 10_000) / 100
 
 /**

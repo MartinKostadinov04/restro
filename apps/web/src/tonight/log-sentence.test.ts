@@ -71,6 +71,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   openBills: null,
   endedEarly: false,
   reservationStatus: null,
+  songStatus: null,
   callKinds: [],
   callUndone: false,
   ...fields,
@@ -310,7 +311,7 @@ describe("the Log's sentences", () => {
     )
   })
 
-  it("words a pay-first round's answers as the till's, never as a receipt's (#115)", () => {
+  it("words a pay-first sent order's answers as the till's, never as a receipt's (#115)", () => {
     const none = context('en', new Set())
     expect(logSentence(line('payment.answered', { paymentAnswer: 'on_till' }), none)).toBe(
       'Payment for Table 7: On the till',
@@ -413,7 +414,7 @@ describe('the sentences of refunds, stornos and disputes (#222)', () => {
   })
 })
 
-describe('the screen round lines (S15, S20)', () => {
+describe('the screen review lines (S15, S20)', () => {
   const en = context('en', new Set())
   const bgSay = context('bg', new Set())
 
@@ -490,5 +491,16 @@ describe('the sold-out lines', () => {
     )
     // A line from before the view carried items reads as it always did.
     expect(logSentence(line('sold_out.marked'), en)).toBe('Marked sold out tonight')
+  })
+})
+
+describe("a prepaid party's deduction in the POS (D180)", () => {
+  it('names who said the prepayment came off the bill, and the POS, in both languages', () => {
+    const deducted = line('reservation.money', { reservationStatus: 'deducted_at_pos' })
+    const en = context('en', new Set())
+    expect(logSentence(deducted, en)).toBe(`Maria deducted the prepayment in ${en.source}`)
+    const bg = context('bg', new Set())
+    expect(logSentence(deducted, bg)).toContain('Maria')
+    expect(logSentence(deducted, bg)).toContain(bg.source)
   })
 })

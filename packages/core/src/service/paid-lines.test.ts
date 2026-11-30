@@ -438,7 +438,7 @@ describe.skipIf(!hasDatabase)('paid lines are what the POS closed (as the restro
     expect(sums(await payerAnswer())).toBe(1_200)
   })
 
-  it('shows a pay-first round the POS took whole, and the payer’s confirmation lines match', async () => {
+  it('shows a pay-first sent order the POS took whole, and the payer’s confirmation lines match', async () => {
     const { id, amountMinor } = await seed('pay_first', 'entered', [
       { pos: null, quantity: '2', amountMinor: 1_600, name: GIN },
     ])

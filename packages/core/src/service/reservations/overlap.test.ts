@@ -97,7 +97,7 @@ describe('overlaps', () => {
     expect(overlaps(next, first)).toBe(false)
   })
 
-  it('is true for a shared moment, either way round', () => {
+  it('is true for a shared moment, either way around', () => {
     const first: Stretch = { from: at(20), to: at(21, 30) }
     const inside: Stretch = { from: at(21), to: at(22) }
     expect(overlaps(first, inside)).toBe(true)

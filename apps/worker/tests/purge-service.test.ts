@@ -22,7 +22,12 @@ import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { purgeProviderNotices, purgeService, purgeVenue } from '../src/jobs/purge'
+import {
+  PAYMENT_NAMING_TABLES,
+  purgeProviderNotices,
+  purgeService,
+  purgeVenue,
+} from '../src/jobs/purge'
 import { closeServiceDays, dueServiceDays } from '../src/jobs/service-day'
 import {
   allowSlowSetup,
@@ -303,6 +308,75 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       [tenantId, venue, id],
     )
     return id
+  }
+
+  /**
+   * One night of song requests (#521): the night row, the price it was asked at, a request the DJ
+   * marked played, the supporter whose hold paid for it with his payment, the night's
+   * awaiting-play row and the cooldown of the song he asked for. `until` is the payment's
+   * `retain_until`.
+   */
+  async function songNight(venue: string, day: string, until: string) {
+    const song = newId('sg')
+    const price = newId('pl')
+    const request = newId('sq')
+    const payment = newId('py')
+    const hash = () => createHash('sha256').update(randomUUID()).digest('hex')
+    await query(
+      `insert into restro.songs
+         (id, provider_kind, provider_ref, title, artist, source, actor, job_id)
+       values ($1, 'sim-music', $2, 'Edno na sto', 'Test', $3, $4, $5)`,
+      [song, randomUUID(), ...SEED],
+    )
+    await query(
+      `insert into restro.song_nights
+         (tenant_id, venue_id, service_date, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [tenantId, venue, day, ...SEED],
+    )
+    await query(
+      `insert into restro.song_prices
+         (id, tenant_id, venue_id, request_minor, currency, ended_at, source, actor, job_id)
+       values ($1, $2, $3, 500, 'EUR', now(), $4, $5, $6)`,
+      [price, tenantId, venue, ...SEED],
+    )
+    await query(
+      `insert into restro.song_requests
+         (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, status,
+          amount_minor, currency, price_id, marked_at, marked_by, settled_at,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 'song', $5, $6, 'played', 500, 'EUR', $7, now(), 'staff:dj', now(),
+               $8, $9, $10)`,
+      [request, tenantId, venue, day, song, hash(), price, ...SEED],
+    )
+    await query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, song_request_id, service_date, kind, state, handle_hash,
+          amount_minor, currency, provider_kind, settled_at, retain_until, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'song_request', 'captured', $6, 500, 'EUR', 'sim-pay',
+               $7::timestamptz - interval '18 months', $7, $8, $9, $10)`,
+      [payment, tenantId, venue, request, day, hash(), until, ...SEED],
+    )
+    await query(
+      `insert into restro.song_supports
+         (tenant_id, venue_id, song_request_id, guest_session_hash, payment_id, amount_minor,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 500, $6, $7, $8)`,
+      [tenantId, venue, request, hash(), payment, ...SEED],
+    )
+    await query(
+      `insert into restro.song_awaiting
+         (tenant_id, venue_id, service_date, song_request_id, entered_no, source, actor, job_id)
+       values ($1, $2, $3, $4, 1, $5, $6, $7)`,
+      [tenantId, venue, day, request, ...SEED],
+    )
+    await query(
+      `insert into restro.song_cooldowns
+         (tenant_id, venue_id, service_date, song_id, last_request_id, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [tenantId, venue, day, song, request, ...SEED],
+    )
+    return { song, price, request, payment }
   }
 
   beforeAll(async () => {
@@ -741,6 +815,8 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
          retain_until = now() - interval '1 second' where id = $1`,
       [paid, OLD_DAY],
     )
+    // A night of song requests of the same venue, its payment past its 18 months as well.
+    await songNight(v, OLD_DAY, UNTIL_DUE)
     await waiterCall(v, t, s, OLD_DAY)
     await alert(v, OLD_DAY)
     await pause(v, OLD_DAY, false)
@@ -802,6 +878,13 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       'shared_devices',
       'bill_readings',
       'locks',
+      'song_awaiting',
+      'song_cooldowns',
+      'song_supports',
+      'song_requests',
+      'song_nights',
+      'song_prices',
+      'song_settings',
     ]) {
       expect(await query(`select 1 from restro.${table} where venue_id = $1`, [v]), table).toEqual(
         [],
@@ -811,5 +894,91 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(
       await query(`select 1 from restro.staff_members where retain_until = $1`, [UNTIL_KEPT]),
     ).not.toEqual([])
+  })
+
+  it('erases a night of song requests on its date, the supporter before his payment (#521)', async () => {
+    const { venueId: v } = await venueWithTable('Song Bar')
+    // Past the record cutoff: everything of that night goes, and the supporter's row must go
+    // before his payment or the payment's own 18 months could not be served at all.
+    const gone = await songNight(v, RECORD_DUE, UNTIL_DUE)
+    // Older than 31 days but not yet 18 months: the night's working rows go, the request and the
+    // money stay. A `retain_until` in the future keeps the payment whatever the request's date.
+    const kept = await songNight(v, RECORD_KEPT, UNTIL_KEPT)
+    // Inside the 31 days: nothing of it goes.
+    const fresh = await songNight(v, NIGHT_KEPT, UNTIL_KEPT)
+
+    const result = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(result.counts).toMatchObject({
+      song_awaiting: 2,
+      song_cooldowns: 2,
+      song_supports: 1,
+      song_requests: 1,
+      song_nights: 1,
+      song_prices: 1,
+    })
+
+    expect(await exists('song_requests', gone.request)).toBe(false)
+    expect(await exists('song_supports', gone.request, 'song_request_id')).toBe(false)
+    expect(await exists('payments', gone.payment)).toBe(false)
+    expect(await exists('song_nights', RECORD_DUE, 'service_date')).toBe(false)
+    expect(await exists('song_prices', gone.price)).toBe(false)
+
+    expect(await exists('song_requests', kept.request)).toBe(true)
+    expect(await exists('song_supports', kept.request, 'song_request_id')).toBe(true)
+    expect(await exists('payments', kept.payment)).toBe(true)
+    expect(await exists('song_prices', kept.price)).toBe(true)
+    // Its awaiting-play row and its cooldown were the night's, and that night is long over.
+    expect(await exists('song_awaiting', kept.request, 'song_request_id')).toBe(false)
+    expect(await exists('song_cooldowns', kept.request, 'last_request_id')).toBe(false)
+
+    expect(await exists('song_awaiting', fresh.request, 'song_request_id')).toBe(true)
+    expect(await exists('song_cooldowns', fresh.request, 'last_request_id')).toBe(true)
+    expect(await exists('song_requests', fresh.request)).toBe(true)
+    // The venue's song settings are the venue's, not the night's: no run of the service step
+    // touches the catalogue either, which belongs to no venue.
+    expect(await exists('songs', gone.song)).toBe(true)
+  })
+
+  it('clears every table that names a payment before the money goes, and no other (D67)', async () => {
+    // Read out of Postgres, not written down twice: every foreign key that points at `payments`.
+    const naming = (
+      await query<{ table: string }>(
+        `select distinct c.conrelid::regclass::text as table
+           from pg_constraint c
+          where c.contype = 'f' and c.confrelid = 'restro.payments'::regclass`,
+      )
+    )
+      .map((row) => row.table.replace(/^restro\./, ''))
+      .sort()
+    expect(naming).toEqual([...PAYMENT_NAMING_TABLES].sort())
+    // After a run of the retention step, no table that names a payment still holds a due one: a
+    // new table with a key into `payments` and no step of its own fails here, rather than aborting
+    // every organisation's purge in the night.
+    await purgeService({ purgePool }, { tenantId, now: NOW })
+    for (const table of naming) {
+      const [left] = await query<{ n: number }>(
+        `select count(*)::int as n from restro.${table}
+          where payment_id in (select id from restro.payments p
+                                where p.retain_until is not null and p.retain_until <= $1
+                                  and p.settled_at is not null and p.state <> 'unconfirmed'
+                                  and (p.dispute is null or p.dispute <> 'open'))`,
+        [NOW],
+      )
+      expect(left, table).toMatchObject({ n: 0 })
+    }
+  })
+
+  it("lets a supporter's row go with his payment, before his request is 18 months old (#521)", async () => {
+    const { venueId: v } = await venueWithTable('Boundary Bar')
+    // The night is not yet past the record cutoff, so the request itself stays; the payment
+    // settled a moment over 18 months ago, so the money is due. Erasing it with the supporter's
+    // row still naming it would abort the whole run.
+    const edge = await songNight(v, RECORD_KEPT, UNTIL_DUE)
+    const result = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(result.counts).toMatchObject({ song_supports: 1 })
+    expect(await exists('payments', edge.payment)).toBe(false)
+    expect(await exists('song_supports', edge.request, 'song_request_id')).toBe(false)
+    // The request is the night's row and keeps its own date: it goes at its own 18 months.
+    expect(await exists('song_requests', edge.request)).toBe(true)
   })
 })

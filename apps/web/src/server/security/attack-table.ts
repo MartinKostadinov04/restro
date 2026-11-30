@@ -1571,6 +1571,14 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'deductedAtPosAction',
+    how: "a deduction in the POS logged on the victim's party",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.deductedAtPosAction({ venueId: x.id, reservationId: x.reservation })
+    },
+  },
+  {
     action: 'undoArrivalAction',
     call: (v) => {
       const x = v.venues[0]
@@ -2849,6 +2857,14 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         amountMinor: 100,
+      }),
+  },
+  {
+    action: 'deductedAtPosAction',
+    call: (v, a) =>
+      nightBook.deductedAtPosAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
       }),
   },
   {

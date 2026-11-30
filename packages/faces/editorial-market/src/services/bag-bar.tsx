@@ -35,7 +35,7 @@ export function ConnectionLine() {
  * The slim line at the top of the menu while this phone has a payment that has not settled and its
  * sheet is closed (#293, DA-24; Martin 11-06): a closed browser or a redirect return brings the
  * guest back to the menu with the payment still going, and nothing on the page said so. A tap opens
- * the screen the payment is on, which is the bag for a pay-first round and the pay sheet for the
+ * the screen the payment is on, which is the bag for a pay-first sent order and the pay sheet for the
  * bill's lines. It states no outcome of its own (D72): the payment's own screen does that.
  */
 export function PaymentProgress() {

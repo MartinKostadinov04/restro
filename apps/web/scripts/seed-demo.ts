@@ -1,7 +1,7 @@
 // `pnpm db:seed:demo`: the demo club of Martin's acceptance walk, set up in one command — a venue
 // on the simulated POS with the real club's floor plan ported from its earlier prototype, a
 // Bulgarian club menu, a design, the settings and guest features ordering and paying need, the
-// staff to switch between, and a night already in progress (open tables, bills, rounds in the bag,
+// staff to switch between, and a night already in progress (open tables, bills, sent orders in the bag,
 // waiter calls, bookings in every state, a waiting list, a blocked booth), with the snapshot
 // published so the guest page serves.
 //

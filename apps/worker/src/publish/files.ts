@@ -219,7 +219,7 @@ async function writeVenueIndex(
 }
 
 /** How often the pointer is read again when it moved while the files were written. */
-const MAX_ROUNDS = 4
+const MAX_SENT_ORDERS = 4
 
 /**
  * Writes the snapshot file (if missing) and `current.json` (if missing or different) for the
@@ -236,7 +236,7 @@ export async function writePublishFiles(
   scope: PublishScope,
 ): Promise<PublishFilesResult> {
   const written: string[] = []
-  for (let round = 0; round < MAX_ROUNDS; round++) {
+  for (let sentOrder = 0; sentOrder < MAX_SENT_ORDERS; sentOrder++) {
     // A deleted or unpublished venue has no files: withdraw before anything is written (D76, D86).
     const deletedBefore = await withdrawnCodeOf(deps, scope)
     if (deletedBefore !== null) return withdrawVenueIndex(deps, scope, deletedBefore)

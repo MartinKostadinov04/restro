@@ -239,7 +239,7 @@ export const GuestTableStateSchema = z.strictObject({
     paidTogether: z.literal(true).optional(),
     notesAndOptions: z.boolean(),
     /**
-     * Pay-first at this table (#113): `on` where the POS opens a bill with a first round, pay-first
+     * Pay-first at this table (#113): `on` where the POS opens a bill with a first sent order, pay-first
      * applies here and paying is on; `paused` while paying is paused; else `off`. No ids.
      */
     payFirst: z.enum(['on', 'paused', 'off']),
@@ -346,11 +346,11 @@ export const GuestTableStateSchema = z.strictObject({
           )
           .max(SERVICE_LIMITS.lines),
         sentAgoSeconds: seconds,
-        /** Seconds since the POS took the round or it ended; null while it is in flight (P15). */
+        /** Seconds since the POS took the sent order or it ended; null while it is in flight (P15). */
         settledAgoSeconds: seconds.nullable().optional(),
         /** When it was sent on the venue's clock ("19:42"), never the phone's. */
         sentClock: z.string().regex(/^\d{2}:\d{2}$/),
-        /** A pay-first round on the POS whose card was not charged ("No receipt", #114). */
+        /** A pay-first sent order on the POS whose card was not charged ("No receipt", #114). */
         unpaid: z.literal(true).optional(),
       }),
     )
@@ -383,6 +383,8 @@ export const GuestTableStateSchema = z.strictObject({
       parts: BillPartsSchema,
       /** The lines paid in the app in this sitting (D127 1.2): never who paid. */
       paidLines: PaidLinesSchema,
+      /** The party's prepaid credit (D180): only the amount, never whose. Absent is none. */
+      prepaidMinor: minor.nonnegative().optional(),
     })
     .nullable(),
   /**
@@ -595,7 +597,7 @@ export const GUEST_PAYMENT_STATES = PAYMENT_STATES
  */
 export const GuestPaymentAnswerSchema = z.strictObject({
   id: idSchema('py'),
-  /** `pay_first`: a round paid at Send; `bill`: lines of the table's bill. */
+  /** `pay_first`: a sent order paid at Send; `bill`: lines of the table's bill. */
   mode: z.enum(['bill', 'pay_first']),
   /** The short number the guest shows the waiter (five letters), the same for the same payment. */
   number: z.string().regex(/^[A-Z0-9]{5}$/),

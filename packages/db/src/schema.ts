@@ -2165,6 +2165,12 @@ export const logEntries = restro.table(
      * in the Log, before or after an erasure.
      */
     guestId: text('guest_id'),
+    /**
+     * The song request an entry is about (`sq_`; #521): every song-request entry names it, so a
+     * night can be read either way round — by night, or by request. Never the guest's session, his
+     * name or a greeting's words.
+     */
+    songRequestId: text('song_request_id'),
     fromState: text('from_state'),
     toState: text('to_state'),
     reason: text('reason'),
@@ -2186,10 +2192,14 @@ export const logEntries = restro.table(
     index('log_entries_reservation_id_idx')
       .on(t.reservationId, t.seq)
       .where(sql`${t.reservationId} is not null`),
+    // One song request's own entries, newest first (#521): asked, marked, released, swept.
+    index('log_entries_song_request_id_idx')
+      .on(t.songRequestId, t.seq)
+      .where(sql`${t.songRequestId} is not null`),
     check('log_entries_kind', sql`${t.kind} ~ ${NAME_PATTERN}`),
     check(
       'log_entries_ids',
-      sql`(${t.sentOrderId} is null or ${t.sentOrderId} ~ '^so_[0-9A-Za-z]+$') and (${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$') and (${t.tableId} is null or ${t.tableId} ~ '^tb_[0-9A-Za-z]+$') and (${t.sittingId} is null or ${t.sittingId} ~ '^st_[0-9A-Za-z]+$') and (${t.reservationId} is null or ${t.reservationId} ~ '^rv_[0-9A-Za-z]+$') and (${t.guestId} is null or ${t.guestId} ~ '^gu_[0-9A-Za-z]+$')`,
+      sql`(${t.sentOrderId} is null or ${t.sentOrderId} ~ '^so_[0-9A-Za-z]+$') and (${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$') and (${t.tableId} is null or ${t.tableId} ~ '^tb_[0-9A-Za-z]+$') and (${t.sittingId} is null or ${t.sittingId} ~ '^st_[0-9A-Za-z]+$') and (${t.reservationId} is null or ${t.reservationId} ~ '^rv_[0-9A-Za-z]+$') and (${t.guestId} is null or ${t.guestId} ~ '^gu_[0-9A-Za-z]+$') and (${t.songRequestId} is null or ${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$')`,
     ),
     check('log_entries_via', sql`${t.via} is null or ${t.via} in ${VIA_VALUES}`),
     check('log_entries_details_object', sql`jsonb_typeof(${t.details}) = 'object'`),
@@ -2826,11 +2836,12 @@ const PAYMENT_STEP_LINE_INVALID = sql.raw(
 )
 
 /**
- * The kinds of payment (D136 12.1, #582): lines of a table's bill paid by card (`on_bill`), a
- * pay-first order paid before it reaches the POS (`pay_first`), and a reservation's prepayment
- * (`prepayment`), which has no table, no sitting and no POS step and carries its reservation.
+ * The kinds of payment (D136 12.1, #582; D163, #521): lines of a table's bill paid by card
+ * (`on_bill`), a pay-first order paid before it reaches the POS (`pay_first`), a reservation's
+ * prepayment (`prepayment`), and one guest's support of a song request (`song_request`). The last
+ * two have no table, no sitting and no POS step, and each carries the row it is for.
  */
-export const PAYMENT_KINDS = ['on_bill', 'pay_first', 'prepayment'] as const
+export const PAYMENT_KINDS = ['on_bill', 'pay_first', 'prepayment', 'song_request'] as const
 
 /** The kinds of payment that pay a table's bill: each has a table and a sitting. */
 export const TABLE_PAYMENT_KINDS = ['on_bill', 'pay_first'] as const
@@ -2863,6 +2874,12 @@ export const payments = restro.table(
      * key below).
      */
     reservationId: text('reservation_id'),
+    /**
+     * The song request this payment supports (D163, #521); null for every other kind. One request
+     * has one payment per supporter, each the full one price (D166), so several payments point at
+     * one request and the row that says which guest's it is lives in `song_supports`.
+     */
+    songRequestId: text('song_request_id'),
     /** The table's bar at the start, whose queue it joins; null = the venue's queue (D124 §1). */
     barId: text('bar_id'),
     /** A pay-first payment's sent order. */
@@ -2975,6 +2992,11 @@ export const payments = restro.table(
       foreignColumns: [reservations.tenantId, reservations.id],
     }),
     foreignKey({
+      name: 'payments_song_request_fk',
+      columns: [t.tenantId, t.songRequestId],
+      foreignColumns: [songRequests.tenantId, songRequests.id],
+    }),
+    foreignKey({
       name: 'payments_bar_fk',
       columns: [t.tenantId, t.barId],
       foreignColumns: [bars.tenantId, bars.id],
@@ -3000,6 +3022,10 @@ export const payments = restro.table(
     index('payments_reservation_id_idx')
       .on(t.reservationId)
       .where(sql`${t.reservationId} is not null`),
+    // One song request's payments (#521): the capture at the play-mark, and every release.
+    index('payments_song_request_id_idx')
+      .on(t.songRequestId)
+      .where(sql`${t.songRequestId} is not null`),
     index('payments_retain_until_idx').on(t.retainUntil),
     // "Bring the receipt" on Tonight and the end of night: the receipts not marked Brought (#200).
     index('payments_receipt_open_idx')
@@ -3007,15 +3033,20 @@ export const payments = restro.table(
       .where(sql`${t.receiptToBringAt} is not null and ${t.receiptBroughtAt} is null`),
     check('payments_id_format', sql`${t.id} ~ '^py_[0-9A-Za-z]+$'`),
     check('payments_kind', sql`${t.kind} in ${sqlWords(PAYMENT_KINDS)}`),
-    // A table's payment has its table and sitting and no reservation; a prepayment has its
-    // reservation and no table or sitting (#582, D136 12.1).
+    // A table's payment has its table and sitting and neither a reservation nor a song request; a
+    // prepayment has its reservation alone; a song request's support has its request alone (#582,
+    // D136 12.1; #521, D163).
     check(
       'payments_table_or_reservation',
-      sql`case when ${t.kind} = 'prepayment' then ${t.reservationId} is not null and ${t.tableId} is null and ${t.sittingId} is null else ${t.reservationId} is null and ${t.tableId} is not null and ${t.sittingId} is not null end`,
+      sql`case when ${t.kind} = 'prepayment' then ${t.reservationId} is not null and ${t.songRequestId} is null and ${t.tableId} is null and ${t.sittingId} is null when ${t.kind} = 'song_request' then ${t.songRequestId} is not null and ${t.reservationId} is null and ${t.tableId} is null and ${t.sittingId} is null else ${t.reservationId} is null and ${t.songRequestId} is null and ${t.tableId} is not null and ${t.sittingId} is not null end`,
     ),
     check(
       'payments_reservation_id_format',
       sql`${t.reservationId} is null or ${t.reservationId} ~ '^rv_[0-9A-Za-z]+$'`,
+    ),
+    check(
+      'payments_song_request_id_format',
+      sql`${t.songRequestId} is null or ${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$'`,
     ),
     check('payments_state', sql`${t.state} in ${sqlWords(PAYMENT_STATES)}`),
     check(
@@ -4370,5 +4401,621 @@ export const reservationNights = restro.table(
       sql`${t.openBillsAtClose} is null or ${t.openBillsAtClose} >= 0`,
     ),
     ...provenanceChecks('reservation_nights', t),
+  ],
+)
+// --- Song requests ----------------------------------------------------------------------------
+// A guest pays to have a song played, and the DJ decides (spec #520; D162 to D174). Service data
+// with no layer (D122 §9), written by `applyService` and by nothing else, except `songs` below.
+// A request carries no table and never will (D170): it is scoped to the venue, the service day and
+// the guest's own session (D165), whose cookie value is only ever stored as its sha-256.
+
+/**
+ * One song as Restro's own record of it (`sg_`, D173): the third kind of row rule 1 covers — a
+ * cache of an outside system's own objects, like `provider_notices`. Platform-wide, with no tenant
+ * and no venue, because a song is the same song at every venue; row-level security does not apply
+ * and the purge role reaches it through `withSystemPurge` (D83).
+ *
+ * Written by the music search's own narrow module and by nothing else (D173 §3), which SR-2 (#522)
+ * adds: at this migration the table exists and no code writes it, so the write-target guard lists
+ * it among the service tables and not among `applyService`'s targets. Every write takes what the
+ * service answered, first sight and refresh alike; expiry is the purge job's, never the writer's
+ * (D174).
+ *
+ * Nothing here is a Restro judgement about a song: no popularity, no count, no venue's opinion.
+ * Those live on the requests.
+ */
+export const songs = restro.table(
+  'songs',
+  {
+    id: text('id').primaryKey(),
+    /** The music service this came from, as a provider kind (one service in release 1). */
+    providerKind: text('provider_kind').notNull(),
+    /** *Backend*: the service's own id of the track. */
+    providerRef: text('provider_ref').notNull(),
+    title: text('title').notNull(),
+    artist: text('artist').notNull(),
+    albumTitle: text('album_title'),
+    /** The track's length as the service gives it, in milliseconds. */
+    durationMs: integer('duration_ms'),
+    /** The cover the service serves, as an absolute https address; shown with its attribution. */
+    artworkUrl: text('artwork_url'),
+    /** The service's own short preview, where it has one. */
+    previewUrl: text('preview_url'),
+    /** The recording's ISRC, where the service gives one. */
+    isrc: text('isrc'),
+    /** Whether the service marks the recording explicit; null when it says nothing. */
+    explicit: boolean('explicit'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The last write that took the service's answer: what D174's refresh and the purge compare. */
+    refreshedAt: timestamp('refreshed_at', { withTimezone: true }).notNull().defaultNow(),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    // One row per track of one service: the key every write conflicts on (D173 §3).
+    unique('songs_provider_ref_unique').on(t.providerKind, t.providerRef),
+    index('songs_refreshed_at_idx').on(t.refreshedAt),
+    check('songs_id_format', sql`${t.id} ~ '^sg_[0-9A-Za-z]+$'`),
+    check('songs_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
+    check('songs_provider_ref', sql`${t.providerRef} ~ ${PROVIDER_REF_PATTERN}`),
+    check('songs_title', sql`length(btrim(${t.title})) between 1 and 300`),
+    check('songs_artist', sql`length(btrim(${t.artist})) between 1 and 300`),
+    check(
+      'songs_album_title',
+      sql`${t.albumTitle} is null or length(btrim(${t.albumTitle})) between 1 and 300`,
+    ),
+    check(
+      'songs_duration_ms',
+      sql`${t.durationMs} is null or ${t.durationMs} between 1 and 86400000`,
+    ),
+    check(
+      'songs_urls',
+      sql`(${t.artworkUrl} is null or ${t.artworkUrl} ~ '^https://[^[:space:]]{3,2000}$') and (${t.previewUrl} is null or ${t.previewUrl} ~ '^https://[^[:space:]]{3,2000}$')`,
+    ),
+    check('songs_isrc', sql`${t.isrc} is null or ${t.isrc} ~ '^[A-Z]{2}[0-9A-Z]{3}[0-9]{7}$'`),
+    ...provenanceChecks('songs', t),
+  ],
+)
+
+/**
+ * A venue's prices for song requests (`pl_`), as a list with one row rather than a column on the
+ * settings (D162 point 4; decision log row 1.10a point 3): a price change mid-night must not
+ * re-price the requests already waiting, so each price is its own row, each request names the row
+ * that priced it, and an old row is never rewritten. The current row is the one with no `ended_at`.
+ *
+ * Three prices, because D169 gives greetings their own: a plain request, a greeting tied to one, and
+ * a free-standing greeting. A greeting price is null while that kind is off.
+ */
+export const songPrices = restro.table(
+  'song_prices',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    /** What one song request costs, in the currency's minor units (rule 8). */
+    requestMinor: bigint('request_minor', { mode: 'number' }).notNull(),
+    /** A greeting read with the song (D169); null while tied greetings are off. */
+    tiedGreetingMinor: bigint('tied_greeting_minor', { mode: 'number' }),
+    /** A greeting on its own, with no song (D169); null while they are off. */
+    freeGreetingMinor: bigint('free_greeting_minor', { mode: 'number' }),
+    /** ISO 4217, upper case: the venue's. */
+    currency: text('currency').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When a later row replaced it; null on the venue's current prices. */
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('song_prices_tenant_id_id_unique').on(t.tenantId, t.id),
+    venueFk('song_prices', t),
+    // One current row per venue: what a new request reads.
+    uniqueIndex('song_prices_current_unique')
+      .on(t.tenantId, t.venueId)
+      .where(sql`${t.endedAt} is null`),
+    index('song_prices_venue_started_idx').on(t.venueId, t.startedAt.desc()),
+    check('song_prices_id_format', sql`${t.id} ~ '^pl_[0-9A-Za-z]+$'`),
+    check('song_prices_currency', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    // Money is whole minor units and above zero (rule 8); a free request is the setting's own
+    // switch (D162), never a price of nothing.
+    check('song_prices_request_minor', sql`${t.requestMinor} > 0`),
+    check(
+      'song_prices_greeting_minor',
+      sql`(${t.tiedGreetingMinor} is null or ${t.tiedGreetingMinor} > 0) and (${t.freeGreetingMinor} is null or ${t.freeGreetingMinor} > 0)`,
+    ),
+    check(
+      'song_prices_ended_after_started',
+      sql`${t.endedAt} is null or ${t.endedAt} >= ${t.startedAt}`,
+    ),
+    ...provenanceChecks('song_prices', t),
+  ],
+)
+
+/**
+ * A venue's settings for song requests (D171): one row per venue, created with the defaults by the
+ * first command that needs them, as `reservation_settings` is. The prices are deliberately not here
+ * (`song_prices` above). The owner's screen is SR-9 (#529); the commands here read these.
+ *
+ * What is not a setting, and so has no column: who may open and close requests (the roles that
+ * already hold the ordering pause, D168), any blocked artist, title word or genre (D167, which
+ * struck them as undeliverable), and an intake cap (D168: there is none).
+ */
+export const songSettings = restro.table(
+  'song_settings',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    /** Whether the venue runs song requests at all (D171: off until the venue turns it on). */
+    requestsOn: boolean('requests_on').notNull().default(false),
+    /** Whether a guest may ask without paying; queued behind every paid one (D162; D171: off). */
+    freeRequestsOn: boolean('free_requests_on').notNull().default(false),
+    /** How many requests sit with the DJ at once (D164; D171: 3). The DJ changes it too. */
+    awaitingSetSize: integer('awaiting_set_size').notNull().default(3),
+    /** Requests stop this long before the planned end of the night (D168; D171: 30). */
+    autoStopMinutes: integer('auto_stop_minutes').notNull().default(30),
+    /** The same song may not be asked again within this many minutes (D168; D171: 30). */
+    sameSongMinutes: integer('same_song_minutes').notNull().default(30),
+    /** How long a held request may sit unplayed before it is released (D163; D171: 90). */
+    releaseMinutes: integer('release_minutes').notNull().default(90),
+    /** Whether a greeting may be tied to a song request (D169; D171: off). */
+    tiedGreetingsOn: boolean('tied_greetings_on').notNull().default(false),
+    /** Whether a greeting may be asked on its own (D169; D171: off). */
+    freeStandingGreetingsOn: boolean('free_standing_greetings_on').notNull().default(false),
+    /** Whether a guest's name may show at all; each guest still chooses his own (D162; D171: on). */
+    showGuestNames: boolean('show_guest_names').notNull().default(true),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'song_settings_pkey', columns: [t.tenantId, t.venueId] }),
+    venueFk('song_settings', t),
+    check('song_settings_awaiting_set_size', sql`${t.awaitingSetSize} between 1 and 20`),
+    check('song_settings_auto_stop_minutes', sql`${t.autoStopMinutes} between 0 and 240`),
+    check('song_settings_same_song_minutes', sql`${t.sameSongMinutes} between 0 and 1440`),
+    check('song_settings_release_minutes', sql`${t.releaseMinutes} between 5 and 720`),
+    ...provenanceChecks('song_settings', t),
+  ],
+)
+
+/**
+ * The venue's intake state for one night (D168): whether the door is open to new requests, who
+ * opened or closed it, and when the night's end released what was still held. One row per venue per
+ * service day, for the same reason `reservation_nights` is its own table: the door closes while the
+ * night is still going, so this is not a column on `service_days`.
+ *
+ * The DJ's door is over the automatic stop (D168): `auto_stopped_at` records that the stop fired,
+ * and the DJ may open the door again afterwards.
+ */
+export const songNights = restro.table(
+  'song_nights',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    serviceDate: date('service_date', { mode: 'string' }).notNull(),
+    /** Whether new requests are taken right now (D168). Requests closed is where a night starts. */
+    requestsOpen: boolean('requests_open').notNull().default(false),
+    openedAt: timestamp('opened_at', { withTimezone: true }),
+    /** Who last opened or closed the door (the service actor's text); null for the automatic stop. */
+    doorBy: text('door_by'),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** When the automatic stop closed the door (D171's `auto_stop_minutes`). */
+    autoStoppedAt: timestamp('auto_stopped_at', { withTimezone: true }),
+    /** When the night's end released every request still held (decision log row 1.13). */
+    sweptAt: timestamp('swept_at', { withTimezone: true }),
+    /** How many requests the sweep released: what the night's report shows (SR-10). */
+    sweptCount: integer('swept_count'),
+    /** How many requests entered the awaiting-play set tonight: `song_awaiting`'s next number. */
+    awaitingEntered: integer('awaiting_entered').notNull().default(0),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'song_nights_pkey', columns: [t.tenantId, t.venueId, t.serviceDate] }),
+    venueFk('song_nights', t),
+    check(
+      'song_nights_door_by',
+      sql`${t.doorBy} is null or ${t.doorBy} ~ ${SERVICE_ACTOR_PATTERN}`,
+    ),
+    check('song_nights_open_pair', sql`not ${t.requestsOpen} or ${t.openedAt} is not null`),
+    check('song_nights_swept_pair', sql`(${t.sweptCount} is null) = (${t.sweptAt} is null)`),
+    check('song_nights_swept_count', sql`${t.sweptCount} is null or ${t.sweptCount} >= 0`),
+    check('song_nights_awaiting_entered', sql`${t.awaitingEntered} >= 0`),
+    ...provenanceChecks('song_nights', t),
+  ],
+)
+
+/** What a request is: a song to play, or a greeting on its own with no song (D169). */
+export const SONG_REQUEST_KINDS = ['song', 'greeting'] as const
+
+/**
+ * Where a request stands (decision log rows 1.12, 1.15, 1.18, 1.20, 1.22):
+ * - `waiting` — in the queue, below the awaiting-play set; popularity may still move it up (D166).
+ * - `with_dj` — in the awaiting-play set, which has no order inside it (D164).
+ * - `played` — the DJ marked it played: the one path that captures the money (D163).
+ * - `not_played` — the DJ marked it not played; the money is released, never captured.
+ * - `withdrawn` — the guest took it back while it was still waiting (D166).
+ * - `refused` — the DJ refused it in one tap, with a reason from the fixed list (D167).
+ * - `released` — it sat held longer than the venue's release time (D163). Never a refund.
+ * - `swept` — the night ended with it still held, and the end released it (row 1.13).
+ */
+export const SONG_REQUEST_STATUSES = [
+  'waiting',
+  'with_dj',
+  'played',
+  'not_played',
+  'withdrawn',
+  'refused',
+  'released',
+  'swept',
+] as const
+
+/** The statuses a request is finished in: its money is captured or let go, and nothing moves it. */
+export const SONG_REQUEST_FINAL_STATUSES = [
+  'played',
+  'not_played',
+  'withdrawn',
+  'refused',
+  'released',
+  'swept',
+] as const
+
+/** Where a greeting stands (D169): approve or refuse, and no revision loop. */
+export const SONG_GREETING_STATES = ['waiting', 'approved', 'refused'] as const
+
+/**
+ * One song request (`sq_`, D162 to D170): what was asked for, what it costs, where it stands and
+ * what the DJ did with it. One live request per song per night at a venue; a second guest asking
+ * for the same song supports this one (D166) and gets his own `song_supports` row and his own
+ * `payments` row against it (row 1.10a point 5) — never a bigger number on one row.
+ *
+ * It carries **no table and no sitting** (D170): the guest's session knows the table, and the
+ * request deliberately never does. The guest is his session's sha-256 and nothing else (D165): no
+ * profile, no e-mail address, no phone, no device. `guest_session_hash` and `guest_name` are the
+ * guest who asked; each later supporter's own are on his support row.
+ *
+ * `amount_minor` is what one supporter pays and is stored on every request always, free ones
+ * included, with the `song_prices` row that priced it (row 1.10a points 1 and 4): a price change
+ * mid-night never re-prices this row. Order is `(priority, asked_at)` computed on read, never a
+ * stored position (point 2); `supporters` is the count D166 orders by, kept here because the
+ * ordering read needs it and each command that changes it holds the request's lock.
+ */
+export const songRequests = restro.table(
+  'song_requests',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    serviceDate: date('service_date', { mode: 'string' }).notNull(),
+    kind: text('kind').notNull(),
+    /** The song asked for; null on a free-standing greeting, which has none (D169). */
+    songId: text('song_id'),
+    /** The sha-256 of the asking guest's session cookie; the cookie is never stored (D165). */
+    guestSessionHash: text('guest_session_hash').notNull(),
+    /** The name that guest chose to show, or null for none (D162). Never a name he didn't give. */
+    guestName: text('guest_name'),
+    /** The greeting to read out, tied or free-standing; null when there is none (D169). */
+    greetingText: text('greeting_text'),
+    /** `SONG_GREETING_STATES` while there is a greeting; null when there is none. */
+    greetingState: text('greeting_state'),
+    /** Who approved or refused the greeting (the service actor's text). */
+    greetingBy: text('greeting_by'),
+    greetingAt: timestamp('greeting_at', { withTimezone: true }),
+    status: text('status').notNull().default('waiting'),
+    /** The phone's action id (idempotency); cleared at the end of the service day. */
+    actionId: text('action_id'),
+    /** Whether it was asked without paying (D162): queued behind every paid request. */
+    isFree: boolean('is_free').notNull().default(false),
+    /** What one supporter pays, in minor units; 0 on a free request (rule 8). */
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    /** ISO 4217, upper case: the price row's. */
+    currency: text('currency').notNull(),
+    /** The `song_prices` row that priced it (row 1.10a point 4); null on a free request. */
+    priceId: text('price_id'),
+    /** How many distinct guests have asked for this song: what D166 orders by, earliest ask first. */
+    supporters: integer('supporters').notNull().default(1),
+    askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When the venue's release time runs out on a held request (D163); null once it is final. */
+    releaseBy: timestamp('release_by', { withTimezone: true }),
+    /** When the DJ marked it played or not played (D168); the undo window counts from here. */
+    markedAt: timestamp('marked_at', { withTimezone: true }),
+    /** Who marked it (the service actor's text). */
+    markedBy: text('marked_by'),
+    /** Why it is not played, withdrawn, refused, released or swept: a code from core's list. */
+    reason: text('reason'),
+    /** When it reached a final status. */
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('song_requests_tenant_id_id_unique').on(t.tenantId, t.id),
+    unique('song_requests_tenant_id_action_id_unique').on(t.tenantId, t.actionId),
+    venueFk('song_requests', t),
+    foreignKey({
+      name: 'song_requests_song_fk',
+      columns: [t.songId],
+      foreignColumns: [songs.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'song_requests_price_fk',
+      columns: [t.tenantId, t.priceId],
+      foreignColumns: [songPrices.tenantId, songPrices.id],
+    }),
+    // One live request per song per night: a later ask for the same song supports it (D166). Once
+    // it is settled and the cooldown has passed, the song may be asked for again.
+    uniqueIndex('song_requests_live_song_unique')
+      .on(t.tenantId, t.venueId, t.serviceDate, t.songId)
+      .where(sql`${t.songId} is not null and ${t.settledAt} is null`),
+    // The night's queue, read in order and filtered by status.
+    index('song_requests_night_idx').on(t.venueId, t.serviceDate, t.askedAt),
+    // The requests this guest asked for himself (his supports are his own rows).
+    index('song_requests_session_idx').on(t.tenantId, t.guestSessionHash, t.askedAt.desc()),
+    // The release sweep: the held requests whose time is running out (D163).
+    index('song_requests_release_by_idx').on(t.releaseBy).where(sql`${t.releaseBy} is not null`),
+    check('song_requests_id_format', sql`${t.id} ~ '^sq_[0-9A-Za-z]+$'`),
+    check(
+      'song_requests_song_id_format',
+      sql`${t.songId} is null or ${t.songId} ~ '^sg_[0-9A-Za-z]+$'`,
+    ),
+    check(
+      'song_requests_price_id_format',
+      sql`${t.priceId} is null or ${t.priceId} ~ '^pl_[0-9A-Za-z]+$'`,
+    ),
+    check('song_requests_kind', sql`${t.kind} in ${sqlWords(SONG_REQUEST_KINDS)}`),
+    check('song_requests_status', sql`${t.status} in ${sqlWords(SONG_REQUEST_STATUSES)}`),
+    // A song request names its song; a free-standing greeting has no song and does have a text.
+    check(
+      'song_requests_song_or_greeting',
+      sql`case when ${t.kind} = 'song' then ${t.songId} is not null else ${t.songId} is null and ${t.greetingText} is not null end`,
+    ),
+    // A greeting has a state exactly while it has a text, and an answered one says who and when.
+    check(
+      'song_requests_greeting_state',
+      sql`(${t.greetingText} is null) = (${t.greetingState} is null) and (${t.greetingState} is null or ${t.greetingState} in ${sqlWords(SONG_GREETING_STATES)})`,
+    ),
+    check(
+      'song_requests_greeting_text',
+      sql`${t.greetingText} is null or length(btrim(${t.greetingText})) between 1 and 200`,
+    ),
+    check(
+      'song_requests_greeting_answered',
+      sql`(${t.greetingAt} is null) = (${t.greetingBy} is null) and (${t.greetingState} is null or ${t.greetingState} = 'waiting' or ${t.greetingAt} is not null)`,
+    ),
+    check(
+      'song_requests_greeting_by',
+      sql`${t.greetingBy} is null or ${t.greetingBy} ~ ${SERVICE_ACTOR_PATTERN}`,
+    ),
+    check(
+      'song_requests_guest_name',
+      sql`${t.guestName} is null or length(btrim(${t.guestName})) between 1 and 40`,
+    ),
+    check('song_requests_guest_session_hash', sql`${t.guestSessionHash} ~ '^[0-9a-f]{64}$'`),
+    check('song_requests_action_id', sql`${t.actionId} is null or ${t.actionId} ~ ${NAME_PATTERN}`),
+    check('song_requests_currency', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    // A free request costs nothing and names no price row; a paid one costs something and names one.
+    check(
+      'song_requests_amount',
+      sql`case when ${t.isFree} then ${t.amountMinor} = 0 and ${t.priceId} is null else ${t.amountMinor} > 0 and ${t.priceId} is not null end`,
+    ),
+    check('song_requests_supporters', sql`${t.supporters} >= 1`),
+    check(
+      'song_requests_marked_pair',
+      sql`(${t.markedAt} is null) = (${t.markedBy} is null) and (${t.status} not in ('played', 'not_played') or ${t.markedAt} is not null)`,
+    ),
+    check(
+      'song_requests_marked_by',
+      sql`${t.markedBy} is null or ${t.markedBy} ~ ${SERVICE_ACTOR_PATTERN}`,
+    ),
+    check('song_requests_reason', sql`${t.reason} is null or ${t.reason} ~ ${NAME_PATTERN}`),
+    // A played request is never given a reason: there is nothing to explain.
+    check(
+      'song_requests_played_has_no_reason',
+      sql`${t.status} <> 'played' or ${t.reason} is null`,
+    ),
+    check(
+      'song_requests_settled',
+      sql`(${t.settledAt} is not null) = (${t.status} in ${sqlWords(SONG_REQUEST_FINAL_STATUSES)})`,
+    ),
+    ...provenanceChecks('song_requests', t),
+  ],
+)
+
+/**
+ * One guest's support of one request (D166; decision log row 1.5 and row 1.10a point 5): the row
+ * that says this session asked for this song and what it paid. The guest who asked first has one
+ * too, so a request's supporters are exactly its support rows and `supporters` is their count.
+ *
+ * Each row carries **its own payment** (`payments`, kind `song_request`), because every supporter
+ * pays the full one price and a refusal releases every one of them separately. A free request's
+ * rows have no payment. Each supporter chooses for himself whether his name shows (D162), so the
+ * name is here and not only on the request.
+ *
+ * This is the one row a supporter's own phone reads: his session's sha-256 is the whole of his
+ * identity, and nothing joins one session to another, to a table or to a person.
+ */
+export const songSupports = restro.table(
+  'song_supports',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    songRequestId: text('song_request_id').notNull(),
+    /** The sha-256 of this guest's session cookie; the cookie itself is never stored (D165). */
+    guestSessionHash: text('guest_session_hash').notNull(),
+    /** The name this guest chose to show, or null for none (D162). */
+    guestName: text('guest_name'),
+    /** This guest's payment; null only on a free request, which has none (D162). */
+    paymentId: text('payment_id'),
+    /** Whether this support was free: the switch that says whether it has a payment. */
+    isFree: boolean('is_free').notNull().default(false),
+    /**
+     * What this guest pays, in minor units; 0 when free (rule 8). The request's one price, plus the
+     * tied greeting's own price where this guest is the one who added a greeting (D169).
+     */
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    /**
+     * The part of `amount_minor` that pays for a tied greeting (D169: a greeting has its own price,
+     * separate from the request's). 0 on every other support. "Refusing a greeting keeps the song.
+     * Only the greeting's money is released" — so a refused greeting is not a release of this whole
+     * hold: the capture takes `amount_minor - greeting_minor` and the rest of the hold goes back.
+     * Keeping the two parts apart on the row is what makes that a fact rather than a recomputation.
+     */
+    greetingMinor: bigint('greeting_minor', { mode: 'number' }).notNull().default(0),
+    supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When this guest took his own support back (D166), leaving the others' standing. */
+    withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'song_supports_pkey',
+      columns: [t.tenantId, t.songRequestId, t.guestSessionHash],
+    }),
+    venueFk('song_supports', t),
+    foreignKey({
+      name: 'song_supports_request_fk',
+      columns: [t.tenantId, t.songRequestId],
+      foreignColumns: [songRequests.tenantId, songRequests.id],
+    }),
+    foreignKey({
+      name: 'song_supports_payment_fk',
+      columns: [t.tenantId, t.paymentId],
+      foreignColumns: [payments.tenantId, payments.id],
+    }),
+    // One payment supports one request once.
+    uniqueIndex('song_supports_payment_unique')
+      .on(t.tenantId, t.paymentId)
+      .where(sql`${t.paymentId} is not null`),
+    // This guest's own requests and supports: the only read his phone ever makes (D165).
+    index('song_supports_session_idx').on(t.tenantId, t.guestSessionHash, t.supportedAt.desc()),
+    check('song_supports_request_id_format', sql`${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$'`),
+    check(
+      'song_supports_payment_id_format',
+      sql`${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$'`,
+    ),
+    check('song_supports_guest_session_hash', sql`${t.guestSessionHash} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'song_supports_guest_name',
+      sql`${t.guestName} is null or length(btrim(${t.guestName})) between 1 and 40`,
+    ),
+    // A free support has no payment and costs nothing; a paid one has its own payment row.
+    check(
+      'song_supports_payment',
+      sql`case when ${t.isFree} then ${t.paymentId} is null and ${t.amountMinor} = 0 else ${t.paymentId} is not null and ${t.amountMinor} > 0 end`,
+    ),
+    // The greeting's share is a part of what this guest pays, never more than it and never negative.
+    check(
+      'song_supports_greeting_minor',
+      sql`${t.greetingMinor} >= 0 and ${t.greetingMinor} <= ${t.amountMinor}`,
+    ),
+    check(
+      'song_supports_withdrawn_after_supported',
+      sql`${t.withdrawnAt} is null or ${t.withdrawnAt} >= ${t.supportedAt}`,
+    ),
+    ...provenanceChecks('song_supports', t),
+  ],
+)
+
+/**
+ * The awaiting-play set: the requests sitting with the DJ right now (D164), as their own rows with
+ * the order they entered it. The set itself has **no order inside it** — the DJ chooses freely
+ * within it (row 1.20) and a guest is told only "with the DJ now" (D165) — so `entered_no` is the
+ * record of how the night filled, never a position shown to anyone.
+ *
+ * A row leaves the set when its request is marked, withdrawn, refused, released or swept; the set
+ * then fills itself from the queue (row 1.7: the working set fills itself, with no accept step).
+ */
+export const songAwaiting = restro.table(
+  'song_awaiting',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    serviceDate: date('service_date', { mode: 'string' }).notNull(),
+    songRequestId: text('song_request_id').notNull(),
+    /** The n-th request to enter the set this night, from 1: a record, never a place shown. */
+    enteredNo: integer('entered_no').notNull(),
+    enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When it left the set; null while it is still with the DJ. */
+    leftAt: timestamp('left_at', { withTimezone: true }),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    primaryKey({ name: 'song_awaiting_pkey', columns: [t.tenantId, t.songRequestId] }),
+    venueFk('song_awaiting', t),
+    foreignKey({
+      name: 'song_awaiting_request_fk',
+      columns: [t.tenantId, t.songRequestId],
+      foreignColumns: [songRequests.tenantId, songRequests.id],
+    }),
+    // The night filled the set in one order, and each place in that order is used once.
+    unique('song_awaiting_entered_no_unique').on(t.tenantId, t.venueId, t.serviceDate, t.enteredNo),
+    // What is with the DJ now: the DJ's screen, and the answer a waiting guest's phone gets.
+    index('song_awaiting_open_idx').on(t.venueId, t.serviceDate).where(sql`${t.leftAt} is null`),
+    check('song_awaiting_request_id_format', sql`${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$'`),
+    check('song_awaiting_entered_no', sql`${t.enteredNo} >= 1`),
+    check(
+      'song_awaiting_left_after_entered',
+      sql`${t.leftAt} is null or ${t.leftAt} >= ${t.enteredAt}`,
+    ),
+    ...provenanceChecks('song_awaiting', t),
+  ],
+)
+
+/**
+ * The same-song cooldown (D168; D171's `same_song_minutes`): one row per song per venue per night,
+ * written when the DJ marks it played. "Already played tonight" can only ever mean "played through
+ * Restro" — we cannot see the DJ's own software (decision log, round 2) — so this table is the whole
+ * of what the cooldown knows, and the DJ's eyes are the rest.
+ */
+export const songCooldowns = restro.table(
+  'song_cooldowns',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    serviceDate: date('service_date', { mode: 'string' }).notNull(),
+    songId: text('song_id').notNull(),
+    /** When it was last marked played: the cooldown counts from here. */
+    lastPlayedAt: timestamp('last_played_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The request last marked played; each later play of the song rewrites the row. */
+    lastRequestId: text('last_request_id').notNull(),
+    /** How many times it has been played tonight. */
+    playedCount: integer('played_count').notNull().default(1),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'song_cooldowns_pkey',
+      columns: [t.tenantId, t.venueId, t.serviceDate, t.songId],
+    }),
+    venueFk('song_cooldowns', t),
+    foreignKey({
+      name: 'song_cooldowns_song_fk',
+      columns: [t.songId],
+      foreignColumns: [songs.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'song_cooldowns_request_fk',
+      columns: [t.tenantId, t.lastRequestId],
+      foreignColumns: [songRequests.tenantId, songRequests.id],
+    }),
+    check('song_cooldowns_song_id_format', sql`${t.songId} ~ '^sg_[0-9A-Za-z]+$'`),
+    check('song_cooldowns_request_id_format', sql`${t.lastRequestId} ~ '^sq_[0-9A-Za-z]+$'`),
+    check('song_cooldowns_played_count', sql`${t.playedCount} >= 1`),
+    ...provenanceChecks('song_cooldowns', t),
   ],
 )

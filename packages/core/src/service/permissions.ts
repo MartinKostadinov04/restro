@@ -73,6 +73,21 @@ export const PERMISSIONS = [
    * behind it (D141).
    */
   'settings.guests',
+  // Song requests (D162 to D171; ticket #521). Two keys, and no third: opening and closing the
+  // door to new requests is deliberately not one, because D171 reuses the roles that already hold
+  // `ordering.pause` for it. As with the reservation keys, neither is a job title: a venue gives
+  // `songs.queue` to the role its DJ signs in with, and that role holds nothing else, so a DJ
+  // account can read the queue and never a bill.
+  /**
+   * The request queue: the play-marks and their undo, the one-tap refusals, approving and refusing
+   * a greeting, and the size of the awaiting-play set (D164, D167, D168).
+   */
+  'songs.queue',
+  /**
+   * The venue's song-request settings and its prices (D171, D162). Settings-class on purpose: the
+   * price is money, so a PIN on a shared device never reaches it.
+   */
+  'settings.songs',
 ] as const
 
 /** One venue permission. */
@@ -144,6 +159,14 @@ const RESERVATION_PERMISSIONS: readonly Permission[] = [
 ]
 
 /**
+ * The two song-request permissions (D171; ticket #521). The door is not among them on purpose:
+ * D171 gives it to whoever already holds `ordering.pause`, so no new key stands for it. A manager
+ * holds the queue by default, and the price stays the owner's; a venue that wants it otherwise
+ * ticks its own on the role itself (#366).
+ */
+export const SONG_PERMISSIONS: readonly Permission[] = ['songs.queue', 'settings.songs']
+
+/**
  * What staff hold: tables, pauses, alerts, sold out, the night's first sections (design §5) and
  * tonight's reservations — the arrivals, walk-ins and waiting list of whoever is on the floor.
  *
@@ -178,6 +201,8 @@ const MANAGER_PERMISSIONS: readonly Permission[] = grantedPermissions([
   'night.view_full',
   'money.follow_up',
   ...RESERVATION_PERMISSIONS,
+  // #521: a manager works the request queue; the prices stay the owner's (`settings.songs`).
+  'songs.queue',
 ])
 
 /**

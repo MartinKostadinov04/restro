@@ -5,7 +5,7 @@
 // Now the toast says the party is seated, and the line about the table comes from what the write
 // reported (`tablesOpen`), beside the line for a role that may not open tables.
 //
-// One toast per door write, naming the party, with its Undo (the screen round's S21): the table's
+// One toast per door write, naming the party, with its Undo (the screen review's S21): the table's
 // line is part of the seating's own sentence, never a second toast, and a walk-in seated from the
 // plan gets an Undo too.
 //

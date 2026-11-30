@@ -72,7 +72,7 @@ export const GUEST_REFUSAL_CODES = [
   'order_from_waiter',
   /** Send (#78): the table has no POS bill and only a waiter opens one. */
   'needs_first_item',
-  /** Send (#78): the same round went in the last 15 minutes (`subjectId` names it); ask first. */
+  /** Send (#78): the same sent order went in the last 15 minutes (`subjectId` names it); ask first. */
   'duplicate_order',
   /** Send (#78): past the venue's pace; the table pauses for "ask your waiter". */
   'guard_tripped',
@@ -116,6 +116,11 @@ export const GUEST_REFUSAL_CODES = [
    * not close one bill with several card payments, or guests here pay before they order.
    */
   'share_not_offered',
+  /**
+   * Pay or Split the amount (D180): the party prepaid, and paying this would leave its open lines
+   * worth less than what it prepaid. The waiter brings the bill and deducts the prepayment.
+   */
+  'prepayment_reserved',
   /** Split the amount: the share is no longer taking parts (covered, or let go). */
   'share_over',
   /** Split the amount: the part asked for is above what is left of the shared amount. */
@@ -191,12 +196,12 @@ export const PAY_ENDS = [
   'no_receipt',
   'expired',
   'cancelled',
-  /** Pay-first (#113): the round could not be entered, or an item ran out. */
+  /** Pay-first (#113): the sent order could not be entered, or an item ran out. */
   'enter_refused',
   'item_unavailable',
   /** Released after the pricing: below the venue's smallest card payment (words carry the amount). */
   'below_minimum',
-  /** Pay-first: the round reached the till and the manager ended it "No receipt" (Martin 10-29). */
+  /** Pay-first: the sent order reached the till and the manager ended it "No receipt" (Martin 10-29). */
   'pay_first_unpaid',
   /** Paying was switched off at the venue while the payment waited. */
   'paying_off',

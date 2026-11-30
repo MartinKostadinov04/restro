@@ -116,6 +116,11 @@ import { type MoneyToAnswer, moneyToAnswer } from './reservations/money'
 import { payRuleAtTable, payRulesAtTables } from './reservations/pay-rule'
 import { compareSpotNames } from './reservations/plan-state'
 import {
+  type PrepaidNotArrived,
+  prepaidNotArrivedAtTables,
+  prepaidPartiesAt,
+} from './reservations/prepaid-credit'
+import {
   type PrepaymentReceiptTodo,
   prepaymentReceiptTodos,
 } from './reservations/prepayment-receipt'
@@ -210,8 +215,8 @@ export interface TableStateRead {
     readonly createdAt: Date
     readonly settledAt: Date | null
     /**
-     * A pay-first round on the POS whose payment a manager ended "No receipt" (#113, #114): the
-     * round is ordered and the card was not charged, so the phone says "Ordered, not paid".
+     * A pay-first sent order on the POS whose payment a manager ended "No receipt" (#113, #114): the
+     * sent order is ordered and the card was not charged, so the phone says "Ordered, not paid".
      */
     readonly unpaid: boolean
     /** What was sent: our item and option ids and the quantity, never the stored names. */
@@ -288,6 +293,13 @@ export interface TableStateRead {
    * its bill. Null where the table is closed or in no group; then the bill reads as it always did.
    */
   readonly group: GroupRead | null
+  /**
+   * The prepaid credit of the party seated here (D180): what it prepaid and the club still holds,
+   * minor units. Paying in the app leaves at least this much of the party's open lines for the
+   * waiter's bill (`prepayment_reserved`). Only the amount: no name and no reservation (rule 3).
+   * Absent where nobody seated here prepaid.
+   */
+  readonly prepaidMinor?: number
   /**
    * *Backend*: every POS reference and POS text of the stored reading, for the forbidden-values
    * walk over what the phone is answered (rule 3). Never sent.
@@ -1054,6 +1066,11 @@ export async function readTableState(
           }),
         }
       : { state: 'off' as const, items: new Set<string>() }
+    // The party's prepaid credit (D180), as `pay.start` checks it, so the phone's knock matches.
+    const prepaid =
+      sitting === undefined
+        ? 0
+        : (await prepaidPartiesAt(tx, { venueId: table.venueId, tableId: table.id })).creditMinor
     const offer = await payingOffer(tx, { venueId: table.venueId, paused: active.length > 0 })
     const paying = {
       ...offer,
@@ -1125,6 +1142,7 @@ export async function readTableState(
       reading,
       bill: own.bill,
       group,
+      ...(prepaid > 0 ? { prepaidMinor: prepaid } : {}),
       backendValues,
     }
   })
@@ -1160,6 +1178,12 @@ export interface TonightTable {
    * sees the table and no name.
    */
   readonly parties: readonly SeatedParty[]
+  /**
+   * Prepaid bookings of the night holding this open table that nobody marked Arrived (D180): the
+   * party may be sitting here without its prepayment reserved, so the sheet asks for Arrived.
+   * Empty or absent where there is none, and for an actor without `reservations.tonight`.
+   */
+  readonly prepaidNotArrived?: readonly PrepaidNotArrived[]
 }
 
 /** An active pause as Tonight lists it: where it applies and who started it. */
@@ -1416,6 +1440,9 @@ export async function readTonight(
     const tonightParties = held.has('reservations.tonight')
       ? await seatedPartiesAtTables(tx, { venueId: venue.id })
       : new Map<string, SeatedParty[]>()
+    const tonightNotArrived = held.has('reservations.tonight')
+      ? await prepaidNotArrivedAtTables(tx, { venueId: venue.id, serviceDate: day })
+      : new Map<string, PrepaidNotArrived[]>()
     // Menus holding an orderable item paid first: an item's own mode makes the line true too.
     const payFirstMenus = await menusWithPayFirstItem(tx, {
       venueId: venue.id,
@@ -1744,6 +1771,7 @@ export async function readTonight(
                 )
               })(),
         parties: row.sittingId === null ? [] : (tonightParties.get(row.id) ?? []),
+        prepaidNotArrived: row.sittingId === null ? [] : (tonightNotArrived.get(row.id) ?? []),
       })),
       sentOrders: sent,
       alerts: openAlerts

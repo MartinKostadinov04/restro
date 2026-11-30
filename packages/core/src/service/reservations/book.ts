@@ -708,7 +708,7 @@ export async function editReservation(
   const wanted = command.spotIds ?? heldIds
   const spotsChanged = command.spotIds !== undefined && !sameSet(wanted, heldIds)
   // A party at its table moves through Change tables, never through this form (C6 of the 11-18
-  // screen round): that move is judged by who is on the spot now, not by the booking rule, and it
+  // screen review): that move is judged by who is on the spot now, not by the booking rule, and it
   // opens the new table's code (D137, #331). Here neither would happen.
   if (spotsChanged && reservation.status === 'seated') return refuse('seated_use_change_tables')
   const moved =
@@ -932,7 +932,7 @@ export async function deleteReservation(
 /**
  * Puts a reservation back into the book. The spots claimed again are the ones the delete freed —
  * released at the delete's own instant, never a spot an earlier edit or arrival let go (C4 of the
- * 11-18 screen round). They are claimed again because the night moved on while it was out: a party
+ * 11-18 screen review). They are claimed again because the night moved on while it was out: a party
  * whose table was given away comes back without it rather than on top of somebody, and the answer
  * says which spots it came back with.
  */

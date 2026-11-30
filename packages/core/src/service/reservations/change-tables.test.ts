@@ -278,7 +278,7 @@ describe.skipIf(!hasDatabase)('changing tables (as the restro_app role)', () => 
       return state !== null && 'movedAway' in state && state.movedAway === true
     }
 
-    /** A party at `from` with a round on its bill, moved to `to`. */
+    /** A party at `from` with a sent order on its bill, moved to `to`. */
     const movedWithBill = async (from: string, to: string) => {
       const id = await seated([from])
       const sittingId = await openSittingOf(from)
@@ -416,7 +416,7 @@ describe.skipIf(!hasDatabase)('changing tables (as the restro_app role)', () => 
     expect(await openSittingOf('C4')).toBeNull()
   })
 
-  it('asks the same-party question for a table whose phones sent a round, as the arrival does', async () => {
+  it('asks the same-party question for a table whose phones placed a sent order, as the arrival does', async () => {
     const id = await seated(['C1'])
     await accept({ type: 'table.open', tableId: tableOf('C2') })
     await world.addSentOrder({
