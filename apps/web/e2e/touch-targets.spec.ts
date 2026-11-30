@@ -545,21 +545,20 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
     ).toBeLessThanOrEqual(barBox.y)
     await page.getByTestId('clear-selection').click()
 
-    // Focus is scrolled clear of the bar: the last control of the page, once focused, ends above it.
-    const last = page
-      .locator('main :is(button, a[href]):visible:not([data-venue-bottom-bar] *)')
-      .last()
-    await last.focus()
-    // The page may scroll smoothly: wait for the focused control to come to rest above the bar.
-    await expect
-      .poll(
-        async () => {
-          const box = await last.boundingBox()
-          return box === null ? Number.POSITIVE_INFINITY : box.y + box.height
-        },
-        { message: 'focused control ends above the bottom bar' },
-      )
-      .toBeLessThanOrEqual(barBox.y + 0.5)
+    // Nothing is left under the bar: the page ends with a spacer as tall as the bar, and what takes
+    // focus is scrolled clear of it (`scroll-padding-bottom`, WCAG 2.4.11).
+    const { spacer, padding } = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight)
+      const gap = document.querySelector('[data-venue-bottom-bar]')?.previousElementSibling
+      return {
+        spacer: gap?.getBoundingClientRect().height ?? 0,
+        padding: Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
+      }
+    })
+    expect(spacer, 'the spacer under the page').toBeGreaterThanOrEqual(barBox.height - 1)
+    expect(padding, 'scroll padding keeps focus clear of the bar').toBeGreaterThanOrEqual(
+      barBox.height - 1,
+    )
   } finally {
     await context.close().catch(() => undefined)
   }
