@@ -463,6 +463,31 @@ describe('the refund and dispute alerts (#222)', () => {
       }
     }
   })
+
+  it('words a booking’s prepayment dispute without a table, and with no amount (#656)', () => {
+    const prepayment = {
+      kind: 'payment_disputed',
+      details: {
+        paymentId: 'py_1',
+        reservationId: 'rv_1',
+        tableId: null,
+        paymentDate: '2026-12-05',
+        providerKind: 'stripe',
+        amountMinor: 4600,
+      },
+    }
+    const noTable = (locale: AlertLocale) => ({ ...context(locale), tableLabel: null })
+    expect(alertMessage(prepayment, { ...noTable('en'), provider: 'Stripe' }, 'new').title).toBe(
+      'Card dispute on a booking’s prepayment for 5 Dec 2026. Answer it in Stripe; the booking in Restro shows by when.',
+    )
+    expect(alertMessage(prepayment, { ...noTable('bg'), provider: 'Stripe' }, 'new').title).toBe(
+      'Спор по картово плащане на предплащане по резервация за 05.12.2026. Отговорете в Stripe; резервацията в Restro показва до кога.',
+    )
+    for (const locale of ['en', 'bg'] as const) {
+      const message = alertMessage(prepayment, noTable(locale), 'new')
+      expect(message.title).not.toMatch(/Table|Маса|4600|46\.00/)
+    }
+  })
 })
 
 describe('a refund outside Restro reaches the owners (#503)', () => {

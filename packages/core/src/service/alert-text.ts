@@ -130,6 +130,11 @@ interface Strings {
   readonly refundOutsideBody: (refund: RefundWords) => string
   /** A card dispute (#222): the table and the payment's day, with no amount. */
   readonly paymentDisputed: (table: string, date: string) => string
+  /**
+   * The same about a booking's prepayment (#656), which has no table and no evidence page: the
+   * booking's night, where to answer, and that the booking shows by when.
+   */
+  readonly prepaymentDisputed: (date: string, provider: string) => string
   /** `{provider}` where the provider's name is not known. */
   readonly providerNone: string
   /** A calendar day (`YYYY-MM-DD`) as the language writes it. */
@@ -236,6 +241,8 @@ const EN: Strings = {
     }If nobody at the venue made it, tell Restro.`,
   paymentDisputed: (table, date) =>
     `${table}: card dispute on a payment of ${date}. A manager sees the evidence in Restro.`,
+  prepaymentDisputed: (date, provider) =>
+    `Card dispute on a booking’s prepayment for ${date}. Answer it in ${provider}; the booking in Restro shows by when.`,
   providerNone: 'the payment provider',
   day: (date) => dayWords(date, 'en-GB'),
   reminder: (title) => `Reminder: ${title}`,
@@ -338,6 +345,8 @@ const BG: Strings = {
     }Ако никой в обекта не го е направил, кажете на Restro.`,
   paymentDisputed: (table, date) =>
     `${table}: спор по картово плащане от ${date}. Мениджър вижда доказателствата в Restro.`,
+  prepaymentDisputed: (date, provider) =>
+    `Спор по картово плащане на предплащане по резервация за ${date}. Отговорете в ${provider}; резервацията в Restro показва до кога.`,
   providerNone: 'доставчика на плащания',
   day: (date) => dayWords(date, 'bg-BG'),
   reminder: (title) => `Напомняне: ${title}`,
@@ -564,11 +573,14 @@ export function alertMessage(
       }
       return { title: words.paymentRefunded(table, provider, source), body: '' }
     }
-    case 'payment_disputed':
-      return {
-        title: words.paymentDisputed(table, words.day(asText(alert.details.paymentDate) ?? '')),
-        body: '',
+    case 'payment_disputed': {
+      const day = words.day(asText(alert.details.paymentDate) ?? '')
+      // A booking's prepayment has no table (#656): its words name the booking, never a table.
+      if (typeof alert.details.reservationId === 'string' && context.tableLabel === null) {
+        return { title: words.prepaymentDisputed(day, provider), body: '' }
       }
+      return { title: words.paymentDisputed(table, day), body: '' }
+    }
     case 'payment_account_lost':
       return {
         title: words.paymentAccountLost(venueName),

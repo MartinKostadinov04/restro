@@ -538,6 +538,7 @@ export {
   MONEY_METHODS_BY_HAND,
   type MoneyAnswer,
   type MoneyToAnswer,
+  type ReservationMoneyDispute,
   type ReservationMoneyRead,
 } from './reservations/money'
 export { bookingCalendarOf, bookingPageOn } from './reservations/online'

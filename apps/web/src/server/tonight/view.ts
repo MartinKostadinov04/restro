@@ -106,6 +106,8 @@ export interface ActionRow {
   readonly dispute?: {
     readonly paymentId: string
     readonly paymentNumber: string
+    /** As `storno.booking`: the party of a booking's prepayment, else null (#656). */
+    readonly booking: string | null
     readonly amountMinor: number | null
     readonly serviceDate: string
     /** The provider's answer-by date, in the venue's zone; null where it gave none. */
@@ -804,13 +806,15 @@ export function buildTonightView(input: {
     rows.push({
       id: `dispute:${dispute.paymentId}`,
       kind: 'dispute',
-      tableId: dispute.tableId,
+      // A booking's prepayment has no table (#656): the row names the booking instead.
+      tableId: dispute.tableId ?? '',
       table: dispute.name ?? dispute.number ?? '',
       numbered: dispute.name === null && dispute.number !== null,
       at: (dispute.openedAt ?? input.now).toISOString(),
       dispute: {
         paymentId: dispute.paymentId,
         paymentNumber: dispute.paymentNumber,
+        booking: dispute.booking?.partyLabel ?? null,
         amountMinor: dispute.amountMinor,
         serviceDate: dispute.serviceDate,
         due: holdOf(dispute.dueAt, timezone),
