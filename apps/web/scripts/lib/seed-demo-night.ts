@@ -113,12 +113,16 @@ export async function seedDemoPeople(
   return { staff, skipped }
 }
 
-/** The night itself. */
+/**
+ * The night itself. `recordBills: false` leaves the simulator's bills to the worker, which reads
+ * every open table's bill itself (staging, where the worker syncs): the seed then writes none.
+ */
 export async function seedDemoNight(
   pool: DbPool,
   tenantId: string,
   club: SeededDemoClub,
   scope: Scope,
+  options: { readonly recordBills: boolean } = { recordBills: true },
 ): Promise<SeededDemoNight> {
   const skipped: string[] = []
   const [venue] = await withTenant(pool, tenantId, (tx) =>
@@ -149,7 +153,7 @@ export async function seedDemoNight(
   // stays open, and a reading replaces the bills it reads — so they run every time. An addition to the order and a
   // waiter call are not: each would be a second addition to the order and a second call on the floor.
   const opened = await openTables(scope, club, skipped)
-  const bills = await recordBills(pool, tenantId, club, now, skipped)
+  const bills = options.recordBills ? await recordBills(pool, tenantId, club, now, skipped) : 0
   const additions = set ? 0 : await addOrderAdditions(pool, tenantId, club, skipped)
   const calls = set ? 0 : await callWaiters(pool, tenantId, club, skipped)
   const book = set
