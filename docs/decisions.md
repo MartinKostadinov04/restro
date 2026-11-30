@@ -186,7 +186,8 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D179](decisions/D179.md) | Three branch lines: dev branches into `staging`, which Martin walks and promotes to `main`, which is production | firm; refines D172 (staging builds from `staging`) |
 | [D180](decisions/D180.md) | A prepaid party's credit is reserved: the app never lets the party pay away the part already paid | firm (Martin 11-28); refines D127 and D137 |
 | [D181](decisions/D181.md) | Where the venue chooses and its POS can, the app takes a party's prepayment off the bill | firm (Martin 11-28); refines D175, D127 3.2 and D148; needs D180 |
-| [D183](decisions/D183.md) | Staging keeps the address Coolify generates; the move to a subdomain of Martin's domain is dropped | firm (Martin 11-30); refines D172 (its Address point); whether the address survives a redeploy is unknown |
+| [D183](decisions/D183.md) | Staging keeps the address Coolify generates; the move to a subdomain of Martin's domain is dropped | firm (Martin 11-30); refines D172 (its Address point); address superseded by D184 |
+| [D184](decisions/D184.md) | Staging's address is https://restro.leventdev.com | firm (Martin 11-30); supersedes D183's address; refines D172 (Address) |
 
 ## Not repeated here
 `CLAUDE.md` holds the nine rules, the import boundaries, the testing rules and the report format; `docs/agents/lead.md` the lead workflow; `docs/open-items.md` the open questions and tasks. Proposals (P…), engineering notes, research facts and acceptance runs stay in `docs/tracker.md`.
