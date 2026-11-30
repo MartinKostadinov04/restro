@@ -116,7 +116,7 @@ export const JOB_NAMES = {
   serviceDayTick: 'service-day-tick',
   /**
    * Send a table's waiting sent orders to its POS, one at a time (#77, D115): take the table's
-   * slot, read the bill, add the round once, and when the answer is unknown read it back for a
+   * slot, read the bill, add the sent order once, and when the answer is unknown read it back for a
    * minute. The guest API queues it after an accepted Send; the sweep queues it for a table with a
    * waiting sent order and no slot holder. One waiting and one running per table
    * (`ONE_RUN_PER_GROUP_JOBS`): a Send while one runs waits behind it.
@@ -560,7 +560,7 @@ export function jobStartAfter<N extends ProducedJobName>(
  * queues that were active at its monitor's last count (`queue.singletons_active`, written about
  * once a minute and cached by each worker for a minute more). A job whose key ran at that count was
  * skipped for up to two minutes after its run had ended, and after every restart: a table's next
- * round, a payment's next step, a menu's next publish. `short` keeps the one waiting job per key
+ * sent order, a payment's next step, a menu's next publish. `short` keeps the one waiting job per key
  * and is never in that list; the group keeps the one run. What `stately` kept and `short` does
  * not: one job per key in `retry`; several failed runs of a key can wait for their retry.
  */

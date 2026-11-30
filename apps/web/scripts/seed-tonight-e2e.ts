@@ -15,7 +15,7 @@
 //                     whose prepayment is still wanted, or `book-prepay-receipt` (#585), with a
 //                     prepayment taken whose receipt the till owes (scripts/e2e/reservations-night.ts).
 //   call <table>      a guest at the open table (its number) calls a waiter, as the phone's tap does.
-//   round <table>     the phones at the open table (its number) have sent a round, as Send leaves it:
+//   sent-order <table>     the phones at the open table (its number) have placed a sent order, as Send leaves it:
 //                     the one thing that makes the door ask "is it the same party?" (#419).
 //   device <email>    marks the newest session of the account a shared device of the venue, as the
 //                     owner's "mark this device" would.
@@ -892,8 +892,8 @@ async function call(number: string): Promise<void> {
   }
 }
 
-/** A round sent from the phones of an open table: a sent order of its current sitting. */
-async function round(number: string): Promise<void> {
+/** A sent order placed from the phones of an open table: a sent order of its current sitting. */
+async function sentOrder(number: string): Promise<void> {
   const { tenantId, venueId } = await target()
   const owner = ownerPool()
   try {
@@ -1026,15 +1026,15 @@ const run =
         ? book(argument)
         : step === 'call' && argument !== undefined
           ? call(argument)
-          : step === 'round' && argument !== undefined
-            ? round(argument)
+          : step === 'sent-order' && argument !== undefined
+            ? sentOrder(argument)
             : step === 'device' && argument !== undefined
               ? device(argument)
               : step === 'idle'
                 ? idle()
                 : Promise.reject(
                     new Error(
-                      'seed | night <name> | book <scene> | call <table> | round <table> | device <email> | idle',
+                      'seed | night <name> | book <scene> | call <table> | sent-order <table> | device <email> | idle',
                     ),
                   )
 run

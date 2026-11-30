@@ -2102,7 +2102,7 @@ describe('the idle back-off (P25)', () => {
     expect(h.nextWait()).toBe(2_000)
   })
 
-  it('never slows while a round is on its way to the POS', async () => {
+  it('never slows while a sent order is on its way to the POS', async () => {
     let n = 0
     const h = harness(() => {
       n += 1

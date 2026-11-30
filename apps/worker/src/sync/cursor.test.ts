@@ -35,7 +35,7 @@ describe('the incremental cursor', () => {
       '2026-03-29 02:05:00',
     )
     // Fall back: 04:00 -> 03:00 on 2026-10-25. A run at 01:30 UTC (03:30 local, second time) looks
-    // back to 00:25 UTC = 03:25 local the first time round: the instants are real, so the filter
+    // back to 00:25 UTC = 03:25 local the first time around: the instants are real, so the filter
     // is never later than the true cursor.
     expect(lastUpdateFilter(new Date('2026-10-25T01:30:00Z'), 'Europe/Sofia')).toBe(
       '2026-10-25 03:25:00',

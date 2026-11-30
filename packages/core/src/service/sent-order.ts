@@ -83,7 +83,7 @@ function slotOf(table: string): { readonly scope: 'order_slot'; readonly key: st
 
 /**
  * The waiting sent orders of a table, oldest first (not locked). On the bill only: a pay-first
- * round goes with its payment (#113), never through the table's slot.
+ * sent order goes with its payment (#113), never through the table's slot.
  */
 async function waitingOf(stx: ServiceTx, table: string): Promise<string[]> {
   const rows = await stx.tx
@@ -316,7 +316,7 @@ export async function settleWaiting(stx: ServiceTx, tableIds: readonly string[])
       and(
         inArray(sentOrders.tableId, [...tableIds]),
         eq(sentOrders.state, 'waiting'),
-        // A pay-first round waits for its payment, which the pause stops at the queue (#113).
+        // A pay-first sent order waits for its payment, which the pause stops at the queue (#113).
         eq(sentOrders.kind, 'on_bill'),
       ),
     )

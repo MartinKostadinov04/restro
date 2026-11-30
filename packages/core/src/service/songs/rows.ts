@@ -4,10 +4,10 @@
 // **The night's row is the first lock of every song command** (`lockSongNight`), and that is what
 // makes the rest of this folder simple: two song writes of the same night can never run at the same
 // time, so the awaiting-play set can be refilled at the end of any command without a second
-// transaction having moved the queue underneath it. It also puts the lock order the right way round
+// transaction having moved the queue underneath it. It also puts the lock order the right way around
 // for the fill itself, which needs the night's row (its `awaiting_entered` counter) *and* the
 // requests it promotes. `lock-order.ts` therefore ranks `song_night` before `song_request`, the
-// opposite way round from reservations, where no command touches the whole night's list.
+// opposite way around from reservations, where no command touches the whole night's list.
 //
 // A command that is given a request's id and not a night reads the request unlocked first, to learn
 // which night it is on (`nightOfRequest`), then takes the night and the request in that order.

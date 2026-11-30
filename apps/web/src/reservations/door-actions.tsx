@@ -8,7 +8,7 @@
 //   • Seat a walk-in — two taps on the plan: the free spot, then the button;
 //   • Guests — the count, asked from the sheet after they are sitting, never at the door;
 //   • Free — the spots go back to the plan and the codes of their Tables close, so no phone puts
-//     another round on a bill the party has left. Secondary, under "…": freeing is the end of a
+//     another sent order on a bill the party has left. Secondary, under "…": freeing is the end of a
 //     night, not its default. Its Undo is the party claiming the same spots again, which opens the
 //     codes again — a new sitting, since the one its guests left was ended by the freeing.
 //
@@ -181,7 +181,7 @@ export function useDoorActions({
         // write reports it made, and says so in its own words (S21: every door write offers its
         // Undo). A walk-in whose write reported no line offers none rather than guess. The party
         // goes back to the spots it held before; where one was taken since, it comes back without
-        // them and she reads it in one line (C5 of the 11-18 screen round).
+        // them and she reads it in one line (C5 of the 11-18 screen review).
         again: (details) => {
           const made = details.reservationId
           const id = reservationId ?? (typeof made === 'string' ? made : null)

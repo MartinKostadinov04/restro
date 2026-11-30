@@ -1,5 +1,5 @@
 // The wrong-PIN guard (D122 §7; design §5; #72): five wrong PINs in five minutes make the device
-// wait 1, 5, 15, then 60 minutes; only time forgets wrong PINs and trips (screen round 11-18, X1);
+// wait 1, 5, 15, then 60 minutes; only time forgets wrong PINs and trips (screen review 11-18, X1);
 // each device counts alone, under one ceiling for the organisation.
 import { describe, expect, it } from 'vitest'
 

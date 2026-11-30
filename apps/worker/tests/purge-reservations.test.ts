@@ -73,7 +73,7 @@ const VENUE_TABLE_CLOSURE = `
     union
     select e.child, e.parent from edges e join reach r on e.parent = r.child
   )
-  -- The venues table comes back round the cycle (a venue names its live menu), and is the subject
+  -- The venues table comes back around the cycle (a venue names its live menu), and is the subject
   -- of the purge rather than a table hanging off it: purgeVenue's last statement erases that row.
   select distinct child as name from reach where child <> 'venues'
   union

@@ -177,7 +177,7 @@ export function leadingHold(
 /**
  * The order spots are listed in: the way a hostess counts them — each run of digits compares as a
  * whole number (2 before 10, and «25.1» as 25, then 1), letters as the venue's words — so 1, 2, 10,
- * 11, 101, and named spots after the numbered ones (S5 of the 11-18 screen round). Done here
+ * 11, 101, and named spots after the numbered ones (S5 of the 11-18 screen review). Done here
  * rather than in SQL, whose text order puts 101 before 11. The collation is Bulgarian because the
  * names are the venue's own words; numbers sort the same in any language.
  */

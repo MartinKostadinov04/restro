@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { GUEST_POLL_MS, projectGuestState } from './guest'
 import {
-  billIsRound,
+  billIsSentOrder,
   payFirstCheck,
   payFirstStateOf,
   payFirstTableNote,
@@ -49,8 +49,8 @@ describe('whether paying on the bill is offered (#114)', () => {
 })
 
 describe('the pay-first check before the close (#113)', () => {
-  // The round: a gin (article 2002) for 8 EUR and a tonic (2003) for 4 EUR.
-  const round = [
+  // The sent order: a gin (article 2002) for 8 EUR and a tonic (2003) for 4 EUR.
+  const sentOrder = [
     { item: '2002', quantity: '1', amountMinor: 800 },
     { item: '2003', quantity: '1', amountMinor: 400 },
   ]
@@ -66,20 +66,20 @@ describe('the pay-first check before the close (#113)', () => {
     { item: '2002', amountMinor: 800 },
     { item: '2003', amountMinor: 400 },
   ]
-  const base = { round, tipMinor: 100, partialCapture: true, heldMinor: 1_300 }
+  const base = { sentOrder, tipMinor: 100, partialCapture: true, heldMinor: 1_300 }
   const why = (input: Parameters<typeof payFirstCheck>[0]) => {
     const check = payFirstCheck(input)
     return check.ok ? 'ok' : check.why
   }
 
-  it('closes no round the POS prices at nothing, whatever is held', () => {
+  it('closes no sent order the POS prices at nothing, whatever is held', () => {
     const free = [{ item: '2002', quantity: '1', amountMinor: 0 }]
-    expect(why({ ...base, round: free, bill: bill([{ item: '2002', amountMinor: 0 }]) })).toBe(
+    expect(why({ ...base, sentOrder: free, bill: bill([{ item: '2002', amountMinor: 0 }]) })).toBe(
       'no_lines',
     )
   })
 
-  it("closes for the hold when the bill is the round's lines at their prices", () => {
+  it("closes for the hold when the bill is the sent order's lines at their prices", () => {
     expect(payFirstCheck({ ...base, bill: bill(asEntered) })).toEqual({
       ok: true,
       amountMinor: 1_300,
@@ -121,7 +121,7 @@ describe('the pay-first check before the close (#113)', () => {
     ).toBe('partial_not_supported')
   })
 
-  it("never takes someone else's bill for the round", () => {
+  it("never takes someone else's bill for the sent order", () => {
     // A waiter's bill on the payment table: another item, or the same item for more, or more of it.
     expect(why({ ...base, bill: bill([{ item: '3001', amountMinor: 500 }]) })).toBe('not_the_round')
     expect(why({ ...base, bill: bill([...asEntered, { item: '2002', amountMinor: 800 }]) })).toBe(
@@ -132,7 +132,7 @@ describe('the pay-first check before the close (#113)', () => {
       'not_the_round',
     )
     expect(why({ ...base, bill: bill([{ item: null, amountMinor: 100 }]) })).toBe('not_the_round')
-    expect(why({ ...base, round: null, bill: bill(asEntered) })).toBe('round_unknown')
+    expect(why({ ...base, sentOrder: null, bill: bill(asEntered) })).toBe('round_unknown')
   })
 
   it('never closes a bill that is not one whole, unpaid bill, nor without the hold', () => {
@@ -146,15 +146,23 @@ describe('the pay-first check before the close (#113)', () => {
   })
 })
 
-describe('telling the round from another bill (#113)', () => {
-  const round = [{ item: '2002', quantity: '2', amountMinor: 2_200 }]
+describe('telling the sent order from another bill (#113)', () => {
+  const sentOrder = [{ item: '2002', quantity: '2', amountMinor: 2_200 }]
 
   it('allows fewer of a line and a lower amount, never more or another item', () => {
-    expect(billIsRound(round, [{ item: '2002', quantity: '2.000', amountMinor: 2_200 }])).toBe(true)
-    expect(billIsRound(round, [{ item: '2002', quantity: '1', amountMinor: 1_100 }])).toBe(true)
-    expect(billIsRound(round, [{ item: '2002', quantity: '3', amountMinor: 2_200 }])).toBe(false)
-    expect(billIsRound(round, [{ item: '2003', quantity: '2', amountMinor: 2_200 }])).toBe(false)
-    expect(billIsRound(round, [])).toBe(false)
+    expect(
+      billIsSentOrder(sentOrder, [{ item: '2002', quantity: '2.000', amountMinor: 2_200 }]),
+    ).toBe(true)
+    expect(billIsSentOrder(sentOrder, [{ item: '2002', quantity: '1', amountMinor: 1_100 }])).toBe(
+      true,
+    )
+    expect(billIsSentOrder(sentOrder, [{ item: '2002', quantity: '3', amountMinor: 2_200 }])).toBe(
+      false,
+    )
+    expect(billIsSentOrder(sentOrder, [{ item: '2003', quantity: '2', amountMinor: 2_200 }])).toBe(
+      false,
+    )
+    expect(billIsSentOrder(sentOrder, [])).toBe(false)
   })
 })
 
@@ -165,7 +173,7 @@ describe('the note naming the guest table (#113)', () => {
   })
 })
 
-describe("what the phone hears of a pay-first round's sent order (#113)", () => {
+describe('what the phone hears of a pay-first sent order (#113)', () => {
   const now = new Date('2026-10-28T22:00:00Z')
   const sent = (kind: string, state: string) => ({
     id: `so_${kind}_${state}`,
@@ -260,7 +268,7 @@ describe("what the phone hears of a pay-first round's sent order (#113)", () => 
     expect(fresh.next).toBe(GUEST_POLL_MS.fast)
   })
 
-  it('tells a round on the POS whose payment ended "No receipt" apart: ordered, not paid (#114)', () => {
+  it('tells a sent order on the POS whose payment ended "No receipt" apart: ordered, not paid (#114)', () => {
     const withUnpaid = {
       ...read,
       sentOrders: [

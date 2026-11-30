@@ -10,7 +10,7 @@
 // (#108), and registers no sync job (one warning in the log). `seal-table-codes` (#70) needs only
 // the public key; WORKER_POS_SYNC=off keeps the sync jobs out while the keys are set. The table
 // readings (#74) run beside the floor reading when BILL_ID_KEY is set (one warning in the log
-// when it is not). The Send jobs (#77) add guests' rounds to a POS as a waiter would; WORKER_SEND
+// when it is not). The Send jobs (#77) add guests' sent orders to a POS as a waiter would; WORKER_SEND
 // switches them (unset, they follow WORKER_POS_SYNC), and they need no sealing key. The closing-hour
 // tick (#82) needs nothing but the database. The connection probe (#79) runs wherever a POS is
 // read or written to: a breaker that pauses must probe to lift; the pre-opening check (#82) runs

@@ -6,7 +6,7 @@
 // The order is the order a night runs in, not the order of the status list: who is still to come,
 // who is waiting, who is in, then how the evening ended for them.
 //
-// The "Waiting" filter is the one that reads the other way round (#330): it is the queue, and the
+// The "Waiting" filter is the one that reads the other way around (#330): it is the queue, and the
 // queue's order is its meaning, so `waitingQueue` puts the party that has waited longest at the
 // top. It is the same rows under the same filter, in the order core read the queue in — never a
 // second list.

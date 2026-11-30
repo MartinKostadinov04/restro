@@ -373,7 +373,7 @@ export async function closeTable(
 
 /**
  * Whether anyone but staff has been at this open sitting since the token's entry: lines in its
- * cart, a round already rung at the POS (`hadBillLines`), a sent order or a payment of it, or a Log
+ * cart, a sent order already rung at the POS (`hadBillLines`), a sent order or a payment of it, or a Log
  * entry for it from another job. Opening a table and a bare scan of its code leave none of these.
  * The caller holds the sitting and its order row.
  */

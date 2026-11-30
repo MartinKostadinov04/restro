@@ -17,7 +17,7 @@
 //
 // The waiting list is here too and nowhere else (#330; D137): it is this same list under its
 // "Waiting" filter, in the queue's own order — oldest first, said in one line, because every other
-// filter reads the other way round — with how long each party has waited and its number to ring.
+// filter reads the other way around — with how long each party has waited and its number to ring.
 // "Give a spot" on a waiting row opens the plan for one tap, and that tap seats the party through
 // the arrival path of #329. "Add a party" is the list's own door and the only way onto it by hand —
 // a booking with no spot yet is a booking (#328), never a waiting line. Cancelling and taking one

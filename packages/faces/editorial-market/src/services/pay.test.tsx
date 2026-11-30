@@ -288,7 +288,7 @@ describe('Pay', () => {
     await waitFor(() => expect(host.of('pay.start')).toHaveLength(1))
   })
 
-  it("keeps a friend's new round from clearing a tick, and clears one whose line changed", () => {
+  it("keeps a friend's new sent order from clearing a tick, and clears one whose line changed", () => {
     const host = fakeHost(base())
     const { page, sheet } = openPay(host)
     fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))
@@ -478,7 +478,7 @@ describe("this phone's payment", () => {
     }
   })
 
-  it('words a pay-first round ended "No receipt" as ordered and not charged, and a bill payment as not completed', () => {
+  it('words a pay-first sent order ended "No receipt" as ordered and not charged, and a bill payment as not completed', () => {
     const first = fakeHost({
       ...base(),
       payment: paymentOf({
@@ -1009,7 +1009,7 @@ describe('a payment that has not settled while its sheet is closed (#293, DA-24)
     expect(line()).toBeNull()
   })
 
-  it('opens the bag for a pay-first round, where that payment’s screens live', () => {
+  it('opens the bag for a pay-first sent order, where that payment’s screens live', () => {
     const host = fakeHost({
       order: orderOf(),
       ordering: { state: 'on', notesAndOptions: true, payFirst: 'on' },
@@ -1037,7 +1037,7 @@ describe('a payment that has not settled while its sheet is closed (#293, DA-24)
   })
 })
 
-describe('the 11-18 screen round (lane 3 S1, S14)', () => {
+describe('the 11-18 screen review (lane 3 S1, S14)', () => {
   it('says there is nothing to pay on an empty bill, with the way back to the menu, never "Pay €0.00"', async () => {
     const host = fakeHost({ ...base(), tableBill: tableBillOf([]) })
     const { sheet } = openPay(host)

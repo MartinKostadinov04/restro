@@ -36,7 +36,7 @@ export function chooseTargetBill(input: TargetBillInput): TargetBill {
 
   const joinable = input.bills.filter((bill) => {
     if (bill.paymentInFlight || excluded.has(bill.ref.pos)) return false
-    // Undeclared, the POS can't be trusted to accept a round on a waiter's bill: a bill whose
+    // Undeclared, the POS can't be trusted to accept a sent order on a waiter's bill: a bill whose
     // opener the POS doesn't say is not taken for Restro's.
     if (!capabilities.addToStaffOpenedBill && bill.openedByRestro !== true) return false
     if (capabilities.billOpeningTime) {

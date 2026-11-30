@@ -326,7 +326,7 @@ describe.skipIf(!hasDatabase)('the Undo window of Tonight (as the restro_app rol
       await closeEverything()
     })
 
-    it('counts a round rung at the POS, a payment and a guest call as use', async () => {
+    it('counts a sent order rung at the POS, a payment and a guest call as use', async () => {
       const sittingOf = async (index: number) =>
         (
           await world.owner.query<{ id: string }>(
@@ -336,7 +336,7 @@ describe.skipIf(!hasDatabase)('the Undo window of Tonight (as the restro_app rol
         ).rows[0]?.id as string
       const opened = await accepted({ type: 'tables.open_all' })
 
-      // A round already rung at the POS.
+      // A sent order already rung at the POS.
       await world.owner.query('update restro.sittings set had_bill_lines = true where id = $1', [
         await sittingOf(0),
       ])

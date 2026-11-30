@@ -12,7 +12,7 @@
 // window, is read back and never sent again; two runs of one payment at once (a job pg-boss ran
 // again while its first run went on) move the lines once and close the bill once. In the model a
 // waiter also acts at the POS's own front end right before any call (voids, moves a line away,
-// adds a round, closes in cash, on the real table or the payment table); the provider drops the
+// adds a sent order, closes in cash, on the real table or the payment table); the provider drops the
 // hold (cancelled, run out) or sends notices (held again, a stale failed, captured, a refund),
 // stored and handled by the real notice job beside the route, now, late or twice; and a manager
 // answers each close the POS did not confirm through `payment.answer`, as the till shows it. Two
@@ -339,7 +339,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
   beforeEach(() => reset())
 
-  /** A fresh night: a new till with table 1's round, nothing in flight, a new sitting. */
+  /** A fresh night: a new till with table 1's sent order, nothing in flight, a new sitting. */
   async function reset(lateLandingMs = LATE_LANDING_MS) {
     forgetGuestCodes()
     LOOSE.clear()
@@ -784,7 +784,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     // RR-15, RR-22 (D127): the third proof of a close, where the connector reads closed bills.
     describe('an unknown close, on a POS that reads closed bills', () => {
       const TIP_ITEM = '2999'
-      /** A till with these switches, table 1's round on it, and a connector that matches. */
+      /** A till with these switches, table 1's sent order on it, and a connector that matches. */
       async function till(switches: Partial<SimSwitches>, seam: Partial<ServiceConnector> = {}) {
         const scenario = loadScenarioFile('demo-bar')
         const all = {
@@ -1083,7 +1083,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
     it('the move back after a failed check, before it lands: released', async () => {
       const id = await held(1)
-      slipRoundOntoPaymentTable()
+      slipSentOrderOntoPaymentTable()
       fault({ on: 'moveRows', from: 2, fault: { kind: 'hang' } })
       const { row } = await drive(id)
       expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
@@ -1093,8 +1093,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     })
   })
 
-  /** A waiter puts a round on the payment's bill on its payment table, after the move. */
-  function slipRoundOntoPaymentTable() {
+  /** A waiter puts a sent order on the payment's bill on its payment table, after the move. */
+  function slipSentOrderOntoPaymentTable() {
     let done = false
     beforeCall = (method, args) => {
       if (method !== 'readIsolated' || done) return
@@ -1106,7 +1106,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
   it('stops a payment whose bill changed at the last check, and puts its lines back', async () => {
     const id = await held(1)
-    slipRoundOntoPaymentTable()
+    slipSentOrderOntoPaymentTable()
     const { row } = await drive(id)
     expect(row).toMatchObject({ state: 'released', reason: 'check_failed', payment_table_id: null })
     expect(await steps(id)).not.toContain('payAndClose:attempting')
@@ -1119,7 +1119,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
   it('releases the hold after a failed check, past a server error, with a new key', async () => {
     const id = await held(1)
-    slipRoundOntoPaymentTable()
+    slipSentOrderOntoPaymentTable()
     engine.fault('release', { kind: 'server_error' })
     const { row } = await drive(id)
     expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
@@ -1153,7 +1153,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
   it('strands lines the POS would not move back, and tells staff', async () => {
     const id = await held(1)
-    slipRoundOntoPaymentTable()
+    slipSentOrderOntoPaymentTable()
     // A waiter keeps the bill: tried again for the read-back window, then stranded.
     fault({ on: 'moveRows', from: 2, times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
     const { row } = await drive(id)
@@ -1456,7 +1456,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       async (outcome) => {
         const id = await held(1)
         // The bill changes at the last check: the route puts the lines back.
-        slipRoundOntoPaymentTable()
+        slipSentOrderOntoPaymentTable()
         await killAfter(id, 'undoIsolate', outcome)
         await recoverAfterDowntime(id)
         const { row } = await drive(id)
@@ -2160,7 +2160,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       sim.host.engine.waiter.addRound(table, [{ article: '2003' }])
     }
     const { row } = await drive(id)
-    // The waiter's round stays where the waiter put it; the guest's table has only its own lines.
+    // The waiter's sent order stays where the waiter put it; the guest's table has only its own lines.
     expect(rowsOn(POS_TABLE).filter((article) => article === '2003')).toEqual([])
     expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(['2003', '2003'])
     expect(calls('closeBill')).toBe(0)
@@ -2331,7 +2331,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           }
           fault(...night.pos)
           if (night.provider !== null) engine.fault(night.provider[0], night.provider[1])
-          // A waiter's round onto the payment's bill after the move, before the last check.
+          // A waiter's sent order onto the payment's bill after the move, before the last check.
           const slip: Happening[] = night.slip
             ? [
                 {
@@ -2357,11 +2357,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             }
           }
           // Two answers at most: the second when the items are not back on the table.
-          for (let round = 0; round < 4; round += 1) {
+          for (let sentOrder = 0; sentOrder < 4; sentOrder += 1) {
             for (const id of ids) await drive(id)
-            if (round === 0) await played.rest()
+            if (sentOrder === 0) await played.rest()
             await played.settled()
-            if (round === 3) break
+            if (sentOrder === 3) break
             for (const id of ids) await answerAsTheTillShows(id, played, night.tapsAgain)
             if (night.lag > 0) await passAll(ids, night.lag)
           }
@@ -2433,7 +2433,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
                 lag: 0,
               },
             ],
-            // The same, with a waiter's identical round on the real table before the close: the
+            // The same, with a waiter's identical sent order on the real table before the close: the
             // twin line is no proof that the payment's line is back.
             [
               {

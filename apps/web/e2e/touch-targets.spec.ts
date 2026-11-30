@@ -16,7 +16,7 @@ import {
 // with the guest template in its preview, Settings -> Integrations, Staff and Ordering, the QR links
 // guide, and Venue › Reservations (the night's list, a reservation's sheet, Guests, and the spot
 // pickers Change tables and Give a spot on the list a phone opens them on: S17 of the 11-18 screen
-// round) on a 390 px phone, and Tonight on a phone and the bar tablet, and checks
+// sent order) on a 390 px phone, and Tonight on a phone and the bar tablet, and checks
 // every control on them, so the floor cannot slip back unseen. A control may look smaller than 44 px
 // if its hit area is extended around it (the `tap-area` utility in globals.css), so the check is
 // not on the element's box: it asks the browser what is under the pointer at the edges of a
@@ -519,7 +519,7 @@ test('Tonight: every control has a 44 px hit area on the bar tablet', async ({ b
   }
 })
 
-// The screen round's 44 px rows for Reservations: the night's list (its row actions and "…"), a
+// The screen review's 44 px rows for Reservations: the night's list (its row actions and "…"), a
 // reservation's sheet, and Guests with a row's "…" open. Scoped to the tab itself: the venue's
 // header and navigation are checked with their own screens. The night is written before the test,
 // in its own hook: seeding it inside the test spent most of the test's two minutes.
@@ -589,7 +589,7 @@ test.describe('Venue › Reservations', () => {
     }
   })
 
-  // The spot pickers a phone opens on their list (S17 of the 11-18 screen round): Change tables and
+  // The spot pickers a phone opens on their list (S17 of the 11-18 screen review): Change tables and
   // Give a spot, each row a 44 px target. On the night the hook wrote: Иванова booked on Маса 7.
   test('Change tables and Give a spot on the list have 44 px hit areas on a phone', async ({
     browser,
@@ -647,7 +647,7 @@ test.describe('Venue › Reservations', () => {
 })
 
 // The Publish bar is on every venue screen, and its buttons share the floor with the rest (S11 of
-// the 11-18 screen round, #488): "Open the guest page" was 37 px tall on a laptop because the bar
+// the 11-18 screen review, #488): "Open the guest page" was 37 px tall on a laptop because the bar
 // drew its own wrapping class over the shared one. The boxes are measured as drawn, so a disabled
 // button counts too, and the hit-area probe covers the rest of the bar.
 test('the Publish bar: every button is at least 44 px tall on a laptop too (#488)', async ({

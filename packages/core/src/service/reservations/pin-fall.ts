@@ -176,7 +176,7 @@ export function pinFallActionOf(type: string, payload: unknown): PinFallAction |
   >
   switch (type) {
     // Calling a party off through the status door is the Cancel button's act, and so its line
-    // (S20 of the 11-18 screen round): with cancelling open to whoever works tonight (D135 13.18),
+    // (S20 of the 11-18 screen review): with cancelling open to whoever works tonight (D135 13.18),
     // the PIN is what keeps it named on a shared device. Every other move is a tap — and so is a
     // waiting walk-in leaving the queue, which only the line itself can tell (`pinFallActionAt`).
     case 'reservation.set_status':

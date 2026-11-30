@@ -350,7 +350,7 @@ describe('doneButtonText', () => {
   })
 })
 
-describe("a pay-first round's question (#113, #115)", () => {
+describe("a pay-first sent order's question (#113, #115)", () => {
   it('asks whether the order is on its payment table, not about a receipt', () => {
     const alert = { kind: 'payment_unconfirmed', details: { question: 'till', reference: 'K8R' } }
     expect(alertMessage(alert, context('en'), 'new').body).toBe(

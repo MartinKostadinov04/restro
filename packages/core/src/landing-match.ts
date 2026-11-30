@@ -1,4 +1,4 @@
-// "Is this round on the bill?", on plain text (D115, D116; #77, #135). The rules live here once, for
+// "Is this sent order on the bill?", on plain text (D115, D116; #77, #135). The rules live here once, for
 // the two places that ask:
 // - the worker's read-back right after a write that timed out (`connectors/service/landed.ts`,
 //   which hands it the connector's `TableBills`);
@@ -13,7 +13,7 @@
 //   the before-read count;
 // - neither: only lines that appeared after the before-read count, and only when nothing else
 //   changed the bill in between (no line gone or changed, no bill closed, no other new line). A
-//   waiter's identical round in that window makes it `ambiguous`, never `landed`.
+//   waiter's identical sent order in that window makes it `ambiguous`, never `landed`.
 //
 // Pure: no I/O. Quantities are compared as decimal text, never as floats (rule 8).
 
@@ -61,7 +61,7 @@ const PosIdSchema = z.string().min(1).max(200)
 
 /**
  * What a sent order keeps of the reading before its write, for a later reading to be matched
- * against it after the worker has gone (`sent_orders.landing_basis`, #135): the round as the POS
+ * against it after the worker has gone (`sent_orders.landing_basis`, #135): the sent order as the POS
  * takes it, what the POS declares, and only the part of each line the match compares. *Backend*:
  * it holds POS ids and never leaves the database.
  */
@@ -85,9 +85,9 @@ export type LandingBasis = z.output<typeof LandingBasisSchema>
 export type MatchVerdict =
   | {
       readonly kind: 'landed'
-      /** The POS bill the round joined, where the lines say. */
+      /** The POS bill the sent order joined, where the lines say. */
       readonly bill: string | null
-      /** The POS lines that are the round. */
+      /** The POS lines that are the sent order. */
       readonly lines: readonly string[]
     }
   | { readonly kind: 'absent' }
@@ -125,7 +125,7 @@ function billOf(lines: readonly MatchLine[]): string | null {
 }
 
 /**
- * Compares the table before the write with the table now and says whether the round `sent`, sent
+ * Compares the table before the write with the table now and says whether the sent order `sent`, sent
  * with reference `ref`, is on it.
  */
 export function matchLanded(input: {
@@ -150,7 +150,10 @@ export function matchLanded(input: {
     const keys = ours.map((placed) => lineKey(placed.item, placed.quantity))
     return sameMultiset(keys, sentKeys)
       ? landed(ours)
-      : { kind: 'ambiguous', reason: 'the lines with our reference are not the round we sent' }
+      : {
+          kind: 'ambiguous',
+          reason: 'the lines with our reference are not the sent order we placed',
+        }
   }
 
   const earlier = new Map(before.map((placed) => [placed.line, placed]))
@@ -162,10 +165,10 @@ export function matchLanded(input: {
     const keys = ours.map((placed) => lineKey(placed.item, placed.quantity))
     return sameMultiset(keys, sentKeys)
       ? landed(ours)
-      : { kind: 'ambiguous', reason: "Restro's new lines are not the round we sent" }
+      : { kind: 'ambiguous', reason: "Restro's new lines are not the sent order we placed" }
   }
 
-  // Nothing tells Restro's lines from staff's: the bill must be as it was, plus our round.
+  // Nothing tells Restro's lines from staff's: the bill must be as it was, plus our sent order.
   const current = new Map(now.map((placed) => [placed.line, placed]))
   for (const [pos, was] of earlier) {
     const is = current.get(pos)

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-// The walk's findings on the guest's phone at a table (#420): P15 (a round the guests sent that is
+// The walk's findings on the guest's phone at a table (#420): P15 (a sent order the guests sent that is
 // not on the bill yet is not shown as a fresh total), P22 (staff moved the party: the bill stayed
 // at this table, no amount), and a table closed for phones: the menu read-only, with no Add and no
 // waiter button, and the closed sentence printed once (S10, lane 3 S17, S19). No local success
-// (D72): nothing here adds a round to a total.
+// (D72): nothing here adds a sent order to a total.
 
 import { stringsFor } from '@restro/shell'
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
@@ -40,7 +40,7 @@ const openBill = () => {
   return screen.getByRole('dialog', { name: 'Your table’s bill' })
 }
 
-describe('P15: a round on its way to the bill', () => {
+describe('P15: a sent order on its way to the bill', () => {
   const NOW = Date.now()
   const bill = (readAt: number) => ({ ...tableBillOf(), readAt })
   const own = (readAt: number, sentAt: number) =>
@@ -54,16 +54,16 @@ describe('P15: a round on its way to the bill', () => {
     drawFace(own(NOW - 6000, NOW - 2000))
     const sheet = openBill()
     expect(sheet.querySelector('[data-slot="bill.pending"]')?.textContent).toBe(
-      W.paying.roundPending,
+      W.paying.sentOrderPending,
     )
     expect(sheet.querySelector('[data-slot="bill.updated"]')).toBeNull()
-    // The total is the host's; the round is not added to it here.
+    // The total is the host's; the sent order is not added to it here.
     expect(sheet.querySelector('[data-slot="bill.owed"]')?.textContent).toBe(
       `${W.paying.leftToPay}€22.50`,
     )
   })
 
-  it('compares the reading with when the round settled, not when Send was tapped', () => {
+  it('compares the reading with when the sent order settled, not when Send was tapped', () => {
     // Sent 5 minutes ago, waited for approval, taken by the POS 1 minute ago; read 3 minutes ago.
     drawFace(
       fakeHost({
@@ -80,7 +80,7 @@ describe('P15: a round on its way to the bill', () => {
     expect(openBill().querySelector('[data-slot="bill.pending"]')).not.toBeNull()
   })
 
-  it('shows while a round is still in flight, and keeps the not-up-to-date warning beside it', () => {
+  it('shows while a sent order is still in flight, and keeps the not-up-to-date warning beside it', () => {
     drawFace(
       fakeHost({
         tableBill: { ...bill(NOW - 5000), complete: false },
@@ -97,7 +97,7 @@ describe('P15: a round on its way to the bill', () => {
     expect(sheet.querySelector('[data-slot="bill.updated"]')).not.toBeNull()
   })
 
-  it('goes once a reading after the round holds it', () => {
+  it('goes once a reading after the sent order holds it', () => {
     drawFace(own(NOW - 1000, NOW - 8000))
     const sheet = openBill()
     expect(sheet.querySelector('[data-slot="bill.pending"]')).toBeNull()
@@ -105,7 +105,7 @@ describe('P15: a round on its way to the bill', () => {
   })
 
   it('has the Bulgarian words', () => {
-    expect(BG.paying.roundPending).toBe('Последната поръчка още влиза в сметката')
+    expect(BG.paying.sentOrderPending).toBe('Последната поръчка още влиза в сметката')
   })
 })
 

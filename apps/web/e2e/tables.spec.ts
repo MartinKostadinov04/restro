@@ -40,7 +40,7 @@ const MEMBER_EMAIL = 'tables-member@demo-club.test'
 //      a hidden table out, is named after the venue, and fits a phone's screen;
 //   7. downloads, turning a code off, and the picture in both languages and themes;
 //   8. a plain member reads the areas and tables but is told the codes are for owners and admins
-//      (no codes, no "create", no print sheet), on the tab and on the print page (screen round
+//      (no codes, no "create", no print sheet), on the tab and on the print page (screen review
 //      11-18, S25).
 //
 // The worker does not run here: `seed-tables-e2e.ts worker` takes the queued jobs and runs the
@@ -416,7 +416,7 @@ test('a name given in the tab reaches the guest page, shown as it is', async () 
 })
 
 test('an area is renamed and moved; a table is hidden (its file goes), shown again and moved', async () => {
-  // A rename, a reload, area and table moves, a hide, five worker rounds, a print sheet in a second
+  // A rename, a reload, area and table moves, a hide, five worker sent orders, a print sheet in a second
   // page: well over the default 30 s on a two-core runner that also runs `next dev`, the worker and
   // the simulator.
   test.setTimeout(180_000)

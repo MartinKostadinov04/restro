@@ -18,7 +18,7 @@
 //   - it is hand-made and placed nowhere yet (no till link, no placement in any menu), and the
 //     venue is hand-made: once a venue places it, it belongs to that venue's menu and leaves the
 //     others' Unsorted. A POS venue never lists it: its items come from its POS only (D87, D89),
-//     so a hand-made item must not reach its menu through Unsorted (screen round 11-18, S14).
+//     so a hand-made item must not reach its menu through Unsorted (screen review 11-18, S14).
 
 import { type DbPool, withTenant } from '@restro/db'
 import { sql } from 'drizzle-orm'

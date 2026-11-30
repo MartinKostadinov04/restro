@@ -1,11 +1,11 @@
 // Pay-first items (#113) on Postgres through the worker's real code, against a real simulator
-// server over HTTP and the simulated card provider. A guest's Send of a pay-first round is held at
-// the provider, entered on a free payment table as one round that opens its own bill (the
+// server over HTTP and the simulated card provider. A guest's Send of a pay-first sent order is held at
+// the provider, entered on a free payment table as one sent order that opens its own bill (the
 // `pay-first` scenario: the first items open a bill that names itself, notes reach the ticket),
 // checked against what the guest agreed, closed and captured; the payment table is free again
 // once it reads empty. Where the POS can't open such a bill (Demo Bar's pilot profile) the Send is
 // refused before anything is held. The fault scripts time out the entry and the close, before and
-// after they land: once the round may be on the POS nothing is released on its own, so each ends
+// after they land: once the sent order may be on the POS nothing is released on its own, so each ends
 // captured or unconfirmed for a manager. While a waiter has the payment tables the payment waits
 // in the queue, with nothing entered. A POS total above the hold is never charged; one below is
 // captured as the POS has it.
@@ -532,9 +532,9 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       )
     ).result
 
-  it('pays a round at Send: entered on a payment table, checked, closed and captured', async () => {
+  it('pays a sent order at Send: entered on a payment table, checked, closed and captured', async () => {
     const id = await held()
-    // The pay-first lines wait on the order, held for the payment, until the round is entered.
+    // The pay-first lines wait on the order, held for the payment, until the sent order is entered.
     expect(await orderLines()).toEqual([[2, id]])
     const row = await drive(id)
     expect(row).toMatchObject({
@@ -553,13 +553,13 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       'capture:attempting',
       'capture:done',
     ])
-    // One round on one payment table, its first line naming the guest's table; the bill closed.
+    // One sent order on one payment table, its first line naming the guest's table; the bill closed.
     const bills = paymentBills()
     expect(bills).toHaveLength(1)
     expect(bills[0]?.state).toBe('closed')
     expect(bills[0]?.rows).toEqual([[ARTICLE, expect.anything(), expect.stringMatching(/1$/)]])
     expect(calls('addRows')).toBe(1)
-    // The round is on the POS: its sent order is Added with the bill it opened, its lines gone.
+    // The sent order is on the POS: its sent order is Added with the bill it opened, its lines gone.
     expect(await sentOrderOf(id)).toMatchObject({
       state: 'added',
       pos_bill_ref: expect.any(String),
@@ -570,7 +570,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     ])
   })
 
-  it("enters the round without the table's name where the guest's note leaves no room, and says so", async () => {
+  it("enters the sent order without the table's name where the guest's note leaves no room, and says so", async () => {
     const note = 'x'.repeat(200)
     const id = await held(POS_PRICE, note)
     logged.length = 0
@@ -605,7 +605,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   })
 
   // RR-18: the provider won't show the hold. A bounded number of tries, then what any failed check
-  // of an entered round does: a manager is asked, the hold neither charged nor released.
+  // of an entered sent order does: a manager is asked, the hold neither charged nor released.
   it('a hold the provider stops showing: unconfirmed for a manager, never charged or released', async () => {
     const id = await held()
     await query(`update restro.payment_accounts set account_ref = $1 where venue_id = $2`, [
@@ -629,7 +629,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     expect(Number(tries?.count)).toBe(HOLD_READ_TRIES)
   })
 
-  it('waits while a waiter has the payment tables, and enters the round once one is free', async () => {
+  it('waits while a waiter has the payment tables, and enters the sent order once one is free', async () => {
     const id = await held()
     // A waiter's own bills on both payment tables: nothing is entered beside them.
     for (const table of PAYMENT_TABLES)
@@ -647,7 +647,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     expect(calls('addRows')).toBe(1)
   })
 
-  describe('a timeout after the round may be on the POS: captured or unconfirmed, never released', () => {
+  describe('a timeout after the sent order may be on the POS: captured or unconfirmed, never released', () => {
     it('the entry, landing and then hanging: read back on the payment table and captured', async () => {
       const id = await held()
       fault({ on: 'addRows', fault: { kind: 'landsThenHangs' } })
@@ -672,18 +672,18 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
 
       // No close was attempted: "No receipt" is not the question.
       expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'refused' })
-      // A manager finds no round at the till: the hold is released and the sent order Not sent.
+      // A manager finds no sent order at the till: the hold is released and the sent order Not sent.
       expect(await answer(id, 'not_on_till')).toMatchObject({ status: 'accepted' })
       expect(await drive(id)).toMatchObject({ state: 'released', payment_table_id: null })
       expect(await sentOrderOf(id)).toMatchObject({ state: 'not_sent' })
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
     })
 
-    it('the entry unknown, then "on the till": checked, closed and captured on the round there', async () => {
+    it('the entry unknown, then "on the till": checked, closed and captured on the sent order there', async () => {
       const id = await held()
       fault({ on: 'addRows', fault: { kind: 'hang' } })
       expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
-      // The round reached the till after all (a waiter put it on the payment table).
+      // The sent order reached the till after all (a waiter put it on the payment table).
       sim.host.engine.waiter.addRound(await paymentPlace(id), [{ article: ARTICLE, quantity: '2' }])
       expect(await answer(id, 'on_till')).toMatchObject({ status: 'accepted' })
       expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
@@ -733,7 +733,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       }
     })
 
-    it("a waiter's bill on the payment table after an unknown entry is not the round: never closed or charged", async () => {
+    it("a waiter's bill on the payment table after an unknown entry is not the sent order: never closed or charged", async () => {
       const id = await held()
       fault({ on: 'addRows', fault: { kind: 'hang' } })
       await drive(id, 1)
@@ -745,7 +745,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
     })
 
-    it('two runs at once enter the round once (#113)', async () => {
+    it('two runs at once enter the sent order once (#113)', async () => {
       const id = await held()
       fault({ on: 'addRows', fault: { kind: 'landsThenHangs' } })
       const run = () =>
@@ -770,7 +770,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
       expect(calls('closeBill')).toBe(1)
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
-      // "Receipt printed": the round was closed at the till, so the hold is captured.
+      // "Receipt printed": the sent order was closed at the till, so the hold is captured.
       expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
       expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
     })

@@ -44,7 +44,7 @@ const BARE_NUMBER = /^\d+(?:[.,/]\d+)*$/
 export const isBareSpotNumber = (name: string): boolean => BARE_NUMBER.test(name)
 
 /**
- * The spots a party holds, as a row says them (the screen round's S1): a name that is only a number
+ * The spots a party holds, as a row says them (the screen review's S1): a name that is only a number
  * gets the word "spot" before it — «място 9», «места 9, 10» — so "5 guests · 9" never reads as two
  * counts. A name that already says what it is ("Бар 1 · стол 1", "Маса 7") is left as the venue
  * wrote it (D134: spot names are the venue's). Null for a party holding none. The function is

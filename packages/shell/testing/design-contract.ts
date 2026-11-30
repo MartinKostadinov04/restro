@@ -48,7 +48,7 @@ export type DrawnOptions = Readonly<Record<string, readonly string[]>>
 
 /** One design the never-list runs on. */
 export interface DesignCase {
-  /** `style:editorial`, or `general.corners=round`. */
+  /** `style:editorial`, or `general.corners=sent order`. */
   readonly id: string
   readonly values: DesignValues
 }

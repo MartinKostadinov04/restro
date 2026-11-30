@@ -7,7 +7,7 @@
 // The permissions are D141's eight, no more:
 // - `reservations.tonight` — the hostess's taps: arrivals, the waiting list, the plan's spots,
 //   **taking** a booking (create, copy), **working** any booking whoever took it (edit, cancel:
-//   D135 13.18, S20 of the 11-18 screen round), **answering** an online request (confirm,
+//   D135 13.18, S20 of the 11-18 screen review), **answering** an online request (confirm,
 //   decline: #578) and taking out one she made herself (#328);
 // - `reservations.manage` — the manager's acts on the booking book (D135: "stays the manager's"):
 //   take out another's, restore, and put back what the night's end closed; being the wider key,
