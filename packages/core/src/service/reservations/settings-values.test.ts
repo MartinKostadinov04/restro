@@ -33,6 +33,7 @@ describe("part 2's values", () => {
       prepaymentMinor: null,
       prepaymentWording: {},
       refundWording: {},
+      prepaymentOffBill: false,
     })
   })
 
@@ -69,12 +70,16 @@ describe("part 2's values", () => {
     const literal = /ALTER COLUMN "online" SET DEFAULT '(\{.*?\})'::jsonb/.exec(sql)?.[1]
     expect(literal, 'the migration sets the default of `online`').toBeDefined()
     // The column's default is #325's object: every key it holds is one of the schema's, and a key
-    // added since (#577's `bookingPage`) reads as its own default, so a row made by the database
-    // means exactly what a row made by the settings command means.
+    // added since (#577's `bookingPage`, #682's `prepaymentOffBill`) reads as its own default, so a
+    // row made by the database means exactly what a row made by the settings command means.
     const stored = JSON.parse(literal as string)
     expect(OnlineSettingsSchema.safeParse(stored).success).toBe(true)
     expect(readOnlineSettings(stored)).toEqual(DEFAULT_ONLINE_SETTINGS)
-    expect(DEFAULT_ONLINE_SETTINGS).toEqual({ ...stored, bookingPage: false })
+    expect(DEFAULT_ONLINE_SETTINGS).toEqual({
+      ...stored,
+      bookingPage: false,
+      prepaymentOffBill: false,
+    })
   })
 })
 
