@@ -141,6 +141,20 @@ export const ServerEnvSchema = z.object({
         })
         .optional(),
     ),
+  /**
+   * The address a signed-in person who belongs to no organisation is told to write to for an
+   * invite (#474): the "No organisation yet" page shows it as a mail link. Unset or empty means the
+   * page names no contact. A value that is not an e-mail address stops the app at start-up, so a
+   * typo is not shown to people as a contact.
+   */
+  SUPPORT_EMAIL: z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim()
+      return trimmed === undefined || trimmed === '' ? undefined : trimmed
+    })
+    .pipe(z.email().optional()),
   /** The bearer token the reveal endpoint expects (the worker's REVEAL_SERVICE_TOKEN). */
   REVEAL_SERVICE_TOKEN: z
     .string()
