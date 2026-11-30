@@ -8,7 +8,7 @@
 // - `payBlock` says why Pay is greyed.
 // - `payStartCommand` builds the `pay.start` the face sends, each ticked line as the phone saw it.
 // - `reconcilePicks` keeps the ticks across a fresh bill and clears only those of lines that changed
-//   or went (a friend's new round never clears one, D127).
+//   or went (a friend's new sent order never clears one, D127).
 // - `payScreen` turns the paying phone's payment into the one screen to draw.
 
 import {
@@ -167,7 +167,7 @@ export function pickTable(picks: Picks, bill: TableBillView, table: GroupTableVi
 /**
  * Keeps the ticks across a fresh bill (a face does not call it while this phone has a payment: the
  * server marks that payment's own lines `beingPaid`, which would empty the ticks "Pay again" keeps) and clears those of lines that changed (another quantity or
- * amount than the guest ticked), went, or are now in a payment. A friend's new round changes none.
+ * amount than the guest ticked), went, or are now in a payment. A friend's new sent order changes none.
  */
 export function reconcilePicks(picks: Picks, bill: TableBillView): Picks {
   const free = new Map(freeLines(bill).map((line) => [line.id, line]))
@@ -430,7 +430,7 @@ export function billTotal(
     const readAt = table.complete ? table.serverReadAt : undefined
     if (!(readAt !== undefined && readAt > paidAt)) return { kind: 'settling' }
   }
-  if (state.bill !== null && state.bill.rounds.length > 0) {
+  if (state.bill !== null && state.bill.sentOrders.length > 0) {
     return { kind: 'text', text: state.bill.total.text }
   }
   if (table !== null && table.owedMinor > 0) {
@@ -488,7 +488,7 @@ const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
   bill_changed: { end: 'check_failed', again: true },
   check_failed: { end: 'check_failed', again: true },
   isolate_refused: { end: 'isolate_refused', again: false },
-  // The round is certainly not on the till, its lines back in the bag (D116): it can go again.
+  // The sent order is certainly not on the till, its lines back in the bag (D116): it can go again.
   not_on_till: { end: 'no_receipt', again: true },
   no_receipt: { end: 'no_receipt', again: false },
   expired: { end: 'expired', again: true },
@@ -522,7 +522,7 @@ export function payScreen(payment: PaymentView): PayScreen {
     case 'capture_failed':
       return { kind: 'checking' }
     case 'released': {
-      // A pay-first round that reached the till and was ended "No receipt" is ordered and unpaid:
+      // A pay-first sent order that reached the till and was ended "No receipt" is ordered and unpaid:
       // its own words, never "The payment wasn't completed" (Martin 10-29).
       if (payment.mode === 'pay_first' && payment.reason === 'no_receipt') {
         return { kind: 'ended', end: 'pay_first_unpaid', again: false }

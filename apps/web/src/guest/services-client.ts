@@ -1016,7 +1016,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   }
 
   /**
-   * A round of this table is on its way to the POS, a share of its bill is on (its parts move under
+   * A sent order of this table is on its way to the POS, a share of its bill is on (its parts move under
    * an unchanged version), or this phone's edit or payment is out.
    */
   function busy(): boolean {
@@ -1256,7 +1256,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       retired = true
       return settle(answer('rejected', 'code_retired'))
     }
-    // A refusal below 500 is an answer (D121: offline means no answer; screen round 11-18, C3): the
+    // A refusal below 500 is an answer (D121: offline means no answer; screen review 11-18, C3): the
     // phone is not offline, and Send and Pay stay open.
     if (response.status === 429) {
       answered()

@@ -402,8 +402,8 @@ export function isFinalHold(state: string): boolean {
 }
 
 /**
- * A pay-first payment that ended before its round reached the POS (#113): its lines are free on the
- * order again, and its sent order, still waiting, is Not sent. Once the round was entered or may
+ * A pay-first payment that ended before its sent order reached the POS (#113): its lines are free on the
+ * order again, and its sent order, still waiting, is Not sent. Once the sent order was entered or may
  * have been, the sent order and the lines stay as the route left them.
  */
 export async function endPayFirstBeforePos(
@@ -1329,12 +1329,12 @@ export function paymentSettle() {
       if (payment.state !== command.from) return at(command, payment, payment.state, false)
       const reason = payment.reason ?? command.reason
       // `stranded` comes only from `payment.undone`, which keeps the same rule itself;
-      // `not_on_till` is a manager's answer that a pay-first round is not on the till (#113).
+      // `not_on_till` is a manager's answer that a pay-first sent order is not on the till (#113).
       const answered = reason === 'no_receipt' || reason === 'stranded' || reason === 'not_on_till'
       if (!answered && (await closeAttempted(stx, payment.id))) {
         return refused(null, 'close_attempted')
       }
-      // A pay-first round entered on the POS, or that may have been: never released on its own.
+      // A pay-first sent order entered on the POS, or that may have been: never released on its own.
       if (!answered && (await enterAttempted(stx, payment.id))) {
         return refused(null, 'enter_attempted')
       }
@@ -1392,7 +1392,7 @@ export const PAYMENT_STEP_NAMES = [
   'undoIsolate',
   'payAndClose',
   'capture',
-  // Pay-first (#113): the round entered on a payment table.
+  // Pay-first (#113): the sent order entered on a payment table.
   'addLines',
   // The venue's electronic receipt (#186): the POS issued it, or Restro sent the POS's file.
   // Its answer is a code (`pos_sent`, `file_sent`, `not_issued`, `send_failed`), never an address.
@@ -1405,7 +1405,7 @@ export const PAYMENT_STEP_NAMES = [
 const ONCE_STEPS: readonly string[] = ['payAndClose', 'addLines', 'issueReceipt']
 
 /**
- * True once a pay-first payment's round may be on the POS (#113): its `addLines` landed, or its
+ * True once a pay-first payment's sent order may be on the POS (#113): its `addLines` landed, or its
  * outcome is not known. A refused `addLines` wrote nothing.
  */
 export async function enterAttempted(stx: ServiceTx, id: string): Promise<boolean> {

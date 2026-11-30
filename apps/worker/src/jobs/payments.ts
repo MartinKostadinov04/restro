@@ -41,7 +41,7 @@
 //   again with a new key (`not_landed`); a read that tells nothing, again with the same key; a
 //   hold the read shows gone fails the capture (`capture_failed`, the owners are told).
 // - Pay-first (#113): a `pay_first` payment's lines are not on the POS. It is priced from what the
-//   guest saw at Send, and once queued its round is entered on the free payment table
+//   guest saw at Send, and once queued its sent order is entered on the free payment table
 //   (`addLines`, a note naming the guest's table where notes reach the ticket). An entry whose
 //   outcome stays unknown after the read-back window is `unconfirmed`, never sent again. After
 //   it is entered, the check reads the payment table's bill only (`payment.pay_first_checked`),
@@ -97,7 +97,7 @@ import {
   alertLocale,
   applyService,
   BUDGET_WAIT_MS,
-  billIsRound,
+  billIsSentOrder,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
@@ -106,13 +106,13 @@ import {
   type PAYMENT_STEP_NAMES,
   PAYMENT_UNCONFIRMED_REASONS,
   PAYMENT_WRITE_PAUSE_MS,
+  type PayFirstLine,
   type PaymentStepLines,
   PaymentStepLinesSchema,
   payFirstTableNote,
   prepaymentReceiptAsk,
   quantityKey,
   READ_BACK_EVERY_MS,
-  type RoundLine,
   type ServiceOptions,
   SHARE_CAPTURE_TRIES,
   sentOrderLinesOf,
@@ -630,7 +630,7 @@ async function price(
   let advanceAllowed = false
   if (pos !== null) {
     if (pos.paused) throw new PaymentStepRetry('the connection is paused')
-    // A pay-first round is not on the POS yet: priced at Send, it is never read here (#113).
+    // A pay-first sent order is not on the POS yet: priced at Send, it is never read here (#113).
     // Every table it covers (#542: a linked group's), each read fresh.
     if (payment.kind === 'on_bill')
       lines = await sourceLines(await sourcesOf(env, target, payment, pos))
@@ -770,7 +770,7 @@ async function cancel(
       from: 'cancelling',
       reason: 'cancelled',
     })
-  // A pay-first round that may be on the POS is never released on its own (D127 3.13): without a
+  // A pay-first sent order that may be on the POS is never released on its own (D127 3.13): without a
   // manager's answer the cancel is turned into a question, before the provider is called.
   if (
     payment.kind === 'pay_first' &&
@@ -901,7 +901,7 @@ async function cancel(
 }
 
 /**
- * True once a pay-first payment's round may be on the POS: an `addLines` left with no answer yet,
+ * True once a pay-first payment's sent order may be on the POS: an `addLines` left with no answer yet,
  * or one that landed or whose outcome is unknown (as core's `enterAttempted`).
  */
 async function entryAttempted(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
@@ -1591,7 +1591,7 @@ type Entry = {
 }
 
 /**
- * A pay-first payment `queued` with a table (#113): enter its round on the payment table
+ * A pay-first payment `queued` with a table (#113): enter its sent order on the payment table
  * (`addLines`), then `payment.entered`. Only the payment table is written, which the payment
  * holds: the real table's turn is not taken.
  */
@@ -1620,8 +1620,8 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
 
 /**
  * The entry, or `later` while one whose outcome is unknown may still land. After an earlier call,
- * the payment table's one bill is that call, landed, only when its lines are the round's
- * (`billIsRound`): a waiter's bill there is not the round. An earlier call not seen there past the
+ * the payment table's one bill is that call, landed, only when its lines are the sent order's
+ * (`billIsSentOrder`): a waiter's bill there is not the sent order. An earlier call not seen there past the
  * read-back window is unknown (it may land later, C52): never sent again, a manager is asked. A
  * first call is sent only to an empty payment table.
  */
@@ -1633,16 +1633,16 @@ async function enter(
   paymentTable: PosRef,
 ): Promise<Entry | 'later'> {
   const lines = await enterLinesOf(env, target, payment, pos)
-  const round = lines === null ? null : await roundOf(env, target, lines.items)
+  const sentOrder = lines === null ? null : await sentOrderOf(env, target, lines.items)
   const landed = (bills: TableBills): Entry | null => {
     const [bill] = bills.bills
-    if (bills.bills.length !== 1 || bill === undefined || round === null) return null
+    if (bills.bills.length !== 1 || bill === undefined || sentOrder === null) return null
     const read = bill.lines.map((line) => ({
       item: line.item?.pos ?? null,
       quantity: line.quantity,
       amountMinor: line.amountMinor,
     }))
-    return billIsRound(round, read)
+    return billIsSentOrder(sentOrder, read)
       ? { outcome: 'entered', billRef: bill.ref.pos, code: null }
       : null
   }
@@ -1661,10 +1661,10 @@ async function enter(
     return { outcome: 'refused', billRef: null, code: 'payment_table_busy' }
   if (lines === null) return { outcome: 'refused', billRef: null, code: 'item_not_on_pos' }
   if (lines.tableNoteDropped) {
-    // Staff find the round on the payment table without the guest's table named (no guest text).
+    // Staff find the sent order on the payment table without the guest's table named (no guest text).
     env.log.warn(
       { paymentId: payment.id },
-      'the table note fits on no line: the round goes without it',
+      'the table note fits on no line: the sent order goes without it',
     )
   }
   const { timezone, dayEndsAt } = lines.venue
@@ -1689,14 +1689,14 @@ async function enter(
 }
 
 /**
- * The round as it was entered: each line's POS item (`items`, in the sent order's order), with the
+ * The sent order as it was entered: each line's POS item (`items`, in the sent order's order), with the
  * quantity and the amount the payment keeps for it. Null where the two don't line up.
  */
-async function roundOf(
+async function sentOrderOf(
   env: PaymentEnvironment,
   target: PaymentJob,
   items: readonly string[],
-): Promise<RoundLine[] | null> {
+): Promise<PayFirstLine[] | null> {
   const lines = await withTenant(env.pool, target.tenantId, (tx) =>
     tx
       .select({ quantity: paymentLines.quantity, amountMinor: paymentLines.posAmountMinor })
@@ -1713,7 +1713,7 @@ async function roundOf(
 }
 
 /**
- * The round's lines as the POS takes them, from the payment's sent order: its items' POS links,
+ * The sent order's lines as the POS takes them, from the payment's sent order: its items' POS links,
  * and the guest's table as a note on the first line where notes reach the ticket. Null where an
  * item has no POS link (nothing is sent).
  */
@@ -1799,7 +1799,7 @@ async function enterLinesOf(
 const NOTE_MAX = 200
 
 /**
- * The round's lines with the guest's table ("for Table 7") on the first line it fits on, before
+ * The sent order's lines with the guest's table ("for Table 7") on the first line it fits on, before
  * the guest's own note; never cutting the guest's text. Where it fits on no line, it is left out.
  */
 export function withTableNote(lines: readonly OrderLine[], forTable: string): OrderLine[] {
@@ -1844,8 +1844,9 @@ async function closeProofOf(
   const read = await closedBillOf(env, target, payment, deps)
   if (read === null) return null
   const proof = closeProof(read.bill, {
-    // What Restro puts on a POS line: a round's id, a pay-first round's or a tip's reference.
-    refs: new Set([...read.rounds, `${payment.id}-enter`, `${payment.id}-close`]),
+    // What Restro puts on a POS line: a sent order's id, a pay-first sent order's or a tip's
+    // reference.
+    refs: new Set([...read.sentOrders, `${payment.id}-enter`, `${payment.id}-close`]),
     amountMinor,
   })
   return proof === null ? null : { ...proof, advanceMinor: read.bill?.advanceMinor ?? null }
@@ -1877,33 +1878,37 @@ async function closedBillOf(
   target: PaymentJob,
   payment: PaymentRow,
   deps: PaymentJobDeps,
-): Promise<{ readonly bill: ClosedBill | null; readonly rounds: readonly string[] } | null> {
+): Promise<{ readonly bill: ClosedBill | null; readonly sentOrders: readonly string[] } | null> {
   try {
     const found = await placeOf(env, target, payment.tableId)
     if (found === null) return null
     if (found.integration.kind === 'sim') assertSimAllowed(deps.sim)
     const offered = (deps.connectorFor ?? serviceConnectorFor)(found.integration, deps.sim)
     if (!offered.capabilities.readClosedBills) return null
-    const { attempt, rounds } = await withTenant(env.pool, target.tenantId, async (tx) => ({
-      attempt: (
-        await tx
-          .select({ answer: paymentSteps.answer })
-          .from(paymentSteps)
-          .where(
-            and(
-              eq(paymentSteps.paymentId, target.paymentId),
-              eq(paymentSteps.step, 'payAndClose'),
-              eq(paymentSteps.outcome, 'attempting'),
-            ),
-          )
-          .orderBy(desc(paymentSteps.seq))
-          .limit(1)
-      )[0],
-      rounds: await tx
-        .select({ id: sentOrders.id })
-        .from(sentOrders)
-        .where(eq(sentOrders.sittingId, payment.sittingId)),
-    }))
+    const { attempt, sittingSentOrders } = await withTenant(
+      env.pool,
+      target.tenantId,
+      async (tx) => ({
+        attempt: (
+          await tx
+            .select({ answer: paymentSteps.answer })
+            .from(paymentSteps)
+            .where(
+              and(
+                eq(paymentSteps.paymentId, target.paymentId),
+                eq(paymentSteps.step, 'payAndClose'),
+                eq(paymentSteps.outcome, 'attempting'),
+              ),
+            )
+            .orderBy(desc(paymentSteps.seq))
+            .limit(1)
+        )[0],
+        sittingSentOrders: await tx
+          .select({ id: sentOrders.id })
+          .from(sentOrders)
+          .where(eq(sentOrders.sittingId, payment.sittingId)),
+      }),
+    )
     if (attempt?.answer === null || attempt?.answer === undefined) return null
     const pos = await posOf(env, target, payment, deps)
     const read = pos?.connector.readClosedBill
@@ -1918,7 +1923,10 @@ async function closedBillOf(
     if (answer.kind !== 'answered') return null
     const parsed = readingSchema(ClosedBillSchema.nullable()).safeParse(answer.value)
     if (!parsed.success || !parsed.data.complete) return null
-    return { bill: parsed.data.value, rounds: rounds.map((round) => round.id) }
+    return {
+      bill: parsed.data.value,
+      sentOrders: sittingSentOrders.map((sentOrder) => sentOrder.id),
+    }
   } catch (error) {
     env.log.warn({ paymentId: payment.id, err: error }, 'the closed bills could not be read')
     return null
@@ -2022,7 +2030,7 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
   // read counts towards the POS's calls per second.)
   const found = sumSignedMinor([payment.tipMinor, ...lines.map((line) => line.amountMinor)])
   const short = payment.amountMinor === null || found < payment.amountMinor
-  // A pay-first round was never on the real table: only the payment table's bill is checked.
+  // A pay-first sent order was never on the real table: only the payment table's bill is checked.
   const onBill = payment.kind === 'on_bill'
   // Every table the payment's lines came from (#542: a linked group's). One that can't be read (no
   // POS place on this connection any more) concludes nothing (rule 6): its lines are not voided,
@@ -2078,9 +2086,9 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
             amountMinor: line.amountMinor,
           })),
         }
-  // A pay-first check names each bill line's POS item, and the round's, to tell the round from
+  // A pay-first check names each bill line's POS item, and the sent order's, to tell the sent order from
   // someone else's bill (kept in the backend, rule 3).
-  const roundItems =
+  const sentOrderItems =
     onBill || isolated === null
       ? null
       : ((await enterLinesOf(env, target, payment, pos))?.items ?? null)
@@ -2095,7 +2103,7 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
       })
     : await route(env, target, {
         type: 'payment.pay_first_checked',
-        // Another bill than the one the entry opened is not the round: the check fails.
+        // Another bill than the one the entry opened is not the sent order: the check fails.
         bill:
           reading === null ||
           (first !== undefined && !(await enteredBill(env, target, payment, first.ref)))
@@ -2108,7 +2116,7 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
                   amountMinor: line.amountMinor,
                 })),
               },
-        items: roundItems,
+        items: sentOrderItems,
         partialCapture,
         heldMinor,
       })
@@ -2703,7 +2711,7 @@ async function recordedLines(
 /**
  * True when a fresh read of the real table shows every line moved back by its POS reference,
  * with at least the quantity and the amount moved (#153). Never by item, quantity or amount alone:
- * a waiter's identical round, or the rest of a line split for the payment, would read as back.
+ * a waiter's identical sent order, or the rest of a line split for the payment, would read as back.
  */
 async function backOnTable(pos: PaymentPos, moved: PaymentStepLines): Promise<boolean> {
   return backOnTables([{ tableId: '', pos }], moved)
@@ -3395,7 +3403,7 @@ function routeStep(payment: RouteState): RouteStep | null {
   if (state === 'isolated' || state === 'entered' || state === 'checked') return checkAndClose
   if (state === 'closed') return captureStep
   if (state === 'unconfirmed' && reason === 'receipt_printed') return captureStep
-  // A pay-first round has no lines to put back: "No receipt" cancels it (`cancelling`).
+  // A pay-first sent order has no lines to put back: "No receipt" cancels it (`cancelling`).
   if (state === 'unconfirmed' && reason === 'no_receipt' && payment.kind === 'on_bill') {
     return undoStep
   }

@@ -107,7 +107,7 @@ describe('answering a payment question', () => {
     )
   })
 
-  it('queues the worker for a pay-first round the manager says is on the till', async () => {
+  it('queues the worker for a pay-first sent order the manager says is on the till', async () => {
     runTableCommand.mockResolvedValueOnce({
       ok: true,
       details: { paymentId: PAYMENT, state: 'entered', changed: true, answer: 'on_till' },

@@ -305,7 +305,7 @@ export {
   BILL_LINE_STATUSES,
   type BillLineStatus,
   type BillLineView,
-  type BillRoundView,
+  type BillSentOrderView,
   type BillView,
   type CommandResult,
   EMPTY_SERVICE_STATE,

@@ -9,7 +9,7 @@
 //
 // Early seating with the hour the door offers, the open-bill warning and the refusal that names the
 // party on the spot need a night this fixture does not write (a booking later tonight on a Table, a
-// round on a bill); they are pinned on Postgres instead, in packages/core door.test.ts.
+// sent order on a bill); they are pinned on Postgres instead, in packages/core door.test.ts.
 //
 // The fixture is scripts/seed-tonight-e2e.ts `book` (scripts/e2e/reservations-night.ts): Маса 7 is
 // the one spot of the plan with a Table of its own (Table 1), held by Иванова's booking that is
@@ -129,7 +129,7 @@ test.afterAll(async () => {
   await owner?.context.close()
 })
 
-// The screen round's S16 (WCAG 1.4.10, reflow): at a phone's width the night's row stacks — the
+// The screen review's S16 (WCAG 1.4.10, reflow): at a phone's width the night's row stacks — the
 // name and the party, the state under them, the row's action full width below — so a name is never
 // squeezed to a letter a line and nothing pushes the page sideways.
 for (const width of [320, 390]) {
@@ -180,8 +180,8 @@ test('a table nobody holds later opens from its sheet, with no question in the w
 
 test('the same-party question waits for the hostess, and writes nothing until she answers', async () => {
   const { page } = owner
-  // The phones at the table sent a round: that order is what the question is about (#419).
-  seed('round', '1')
+  // The phones at the table placed a sent order: that order is what the question is about (#419).
+  seed('sent-order', '1')
   await openPlan(page)
   const seven = await openSpot(page, 'Маса 7')
   await seven.getByTestId('rv-spot-arrive').click()
@@ -247,7 +247,7 @@ test('freeing the table closes its codes, and its Undo gives them back', async (
   const seven = await openSpot(page, 'Маса 7')
   await expect(seven.getByTestId('rv-spot-state')).toContainText('Sitting')
   await seven.getByTestId('rv-spot-free').click()
-  // Their round is on the table, so the door says so before it frees it (the open-bill warning),
+  // Their sent order is on the table, so the door says so before it frees it (the open-bill warning),
   // and the warning names the table it is about: this club numbers its tables, and a hostess at
   // 79 of them cannot act on "some table has an open bill" (#558).
   await expect(page.getByTestId('rv-free-bill')).toContainText(`${TABLE} still has an open bill.`)
@@ -276,7 +276,7 @@ test('“New guests” is reached only as the answer to that question', async ()
   expect(await readTile(page, TABLE)).toBe('closed')
   await openForPhones(page, TABLE)
   await expect(tile(page, TABLE)).toHaveAttribute('data-state', 'open')
-  seed('round', '1')
+  seed('sent-order', '1')
 
   // People walk up to the same table: the question comes again, and this time she starts over.
   await openPlan(page)

@@ -17,7 +17,7 @@
 //   empty (`payment.table_freed`): the lock has no deadline, nothing takes it over.
 // - The worker moves the lines (`isolateLines`) and puts them back (`undoIsolate`) only while it
 //   holds the real table's write turn (`payment.turn`, the table's `order_slot`), so no send adds a
-//   round to the bill meanwhile.
+//   sent order to the bill meanwhile.
 // - The last check (`payment.checked`): the isolated bill shows exactly the confirmed lines and
 //   amounts, still open; anything else stops the payment (`check_failed`), which the worker undoes.
 //   A lower amount only when a fresh read of the real table shows the missing line was voided.
@@ -121,15 +121,15 @@ export const PAYMENT_LONG_WAIT_MS = 10_000
 
 /**
  * The staff's answers to an unconfirmed payment. To a close (#111): "Receipt printed" or "No
- * receipt". To a pay-first round whose entry is not known or whose check failed (#113), where no
- * close was attempted: the round is on the till (`on_till`: checked again, then closed and
+ * receipt". To a pay-first sent order whose entry is not known or whose check failed (#113), where no
+ * close was attempted: the sent order is on the till (`on_till`: checked again, then closed and
  * captured as usual) or it is not (`not_on_till`: the hold is released). Staff words come with the
  * Tonight screen (#115).
  */
 export const PAYMENT_ANSWERS = ['receipt_printed', 'no_receipt', 'on_till', 'not_on_till'] as const
-/** The answers a manager gives about a pay-first round, before any close (#113). */
+/** The answers a manager gives about a pay-first sent order, before any close (#113). */
 const ENTRY_ANSWERS: readonly string[] = ['on_till', 'not_on_till']
-/** The unconfirmed reasons of a pay-first round before any close (#113). */
+/** The unconfirmed reasons of a pay-first sent order before any close (#113). */
 const ENTRY_REASONS: readonly (string | null)[] = ['enter_unknown', 'entered_check_failed']
 /** The questions a manager answers: the close, then whether the items are back (#153). */
 export const PAYMENT_QUESTIONS = ['close', 'lines_not_back'] as const
@@ -137,7 +137,7 @@ export const PAYMENT_QUESTIONS = ['close', 'lines_not_back'] as const
 /**
  * Why a close is unconfirmed, waiting for an answer: the POS didn't answer, or refused after the
  * close was attempted; or, after "No receipt", the lines were not proven back on the table (#153).
- * A pay-first round (#113): its entry's outcome is not known, or its bill failed the check.
+ * A pay-first sent order (#113): its entry's outcome is not known, or its bill failed the check.
  */
 export const PAYMENT_UNCONFIRMED_REASONS = [
   'close_unknown',
@@ -307,7 +307,7 @@ export async function raise(
   const earlier = locked.alerts.get(kind)
   if (earlier !== undefined && (!again || earlier.doneAt === null)) return
   const { payment } = locked
-  // A pay-first round's order, as staff know it by its short reference (Tonight's meta line).
+  // A pay-first sent order's order, as staff know it by its short reference (Tonight's meta line).
   const reference = await referenceOf(stx, payment.sentOrderId)
   await stx.tx.insert(alerts).values({
     id: newId('al'),
@@ -341,7 +341,7 @@ export async function raise(
   })
 }
 
-/** The reference of a payment's sent order (a pay-first round), or null. */
+/** The reference of a payment's sent order (a pay-first sent order), or null. */
 async function referenceOf(stx: ServiceTx, sentOrderId: string | null): Promise<string | null> {
   if (sentOrderId === null) return null
   const [order] = await stx.tx
@@ -728,7 +728,7 @@ export function lastCheck(input: {
       missing.push(line)
     }
   }
-  // A line on the isolated bill that the guest didn't confirm (a round slipped in, a change).
+  // A line on the isolated bill that the guest didn't confirm (a sent order slipped in, a change).
   if ([...wanted.values()].some((left) => left > 0)) return { ok: false, why: 'extra_line' }
   // Signed, as at `pay.start`: a discount line is negative (rule 8).
   const foundMinor = sumSignedMinor(found.map((index) => input.confirmed[index]?.amountMinor ?? 0))
@@ -981,7 +981,7 @@ export function paymentClosed() {
       }
       const reason = command.outcome === 'unknown' ? 'close_unknown' : 'close_refused'
       await move(stx, locked, 'unconfirmed', { reason }, { code: command.code })
-      // Asked again where an earlier question was answered: a pay-first round's entry (#113).
+      // Asked again where an earlier question was answered: a pay-first sent order's entry (#113).
       await raise(stx, locked, PAYMENT_UNCONFIRMED_KIND, 'money.follow_up', {}, true)
       return at(payment, 'unconfirmed', true)
     },
@@ -1146,7 +1146,7 @@ export function paymentAnswer() {
           if (command.answer === 'no_receipt') return at(payment, payment.state, false)
           return refused(null, 'payment_answered', { answer: 'no_receipt' })
         }
-        // A pay-first round moved on by this same answer (a second tap, a second manager): the
+        // A pay-first sent order moved on by this same answer (a second tap, a second manager): the
         // same answer again changes nothing.
         if (
           payment.kind === 'pay_first' &&
@@ -1161,7 +1161,7 @@ export function paymentAnswer() {
       if (!(UNCONFIRMED_REASONS as readonly (string | null)[]).includes(payment.reason)) {
         return refused(null, 'payment_answered', { answer: payment.reason })
       }
-      // A pay-first round before any close is answered on the till (#113); a close, by its
+      // A pay-first sent order before any close is answered on the till (#113); a close, by its
       // receipt. "Receipt printed" needs a close that was attempted: none, no bill was closed.
       const entry = payment.kind === 'pay_first' && ENTRY_REASONS.includes(payment.reason)
       if (entry !== ENTRY_ANSWERS.includes(command.answer)) {
@@ -1172,7 +1172,7 @@ export function paymentAnswer() {
       }
       let state = payment.state
       if (command.answer === 'on_till') {
-        // The round is on the payment table: checked again, then closed and captured as usual.
+        // The sent order is on the payment table: checked again, then closed and captured as usual.
         state = 'entered'
         await move(stx, locked, state, { reason: null })
         await settlePayFirstSentOrder(stx, payment, command.answer)
@@ -1182,8 +1182,8 @@ export function paymentAnswer() {
         await move(stx, locked, state, { reason: 'not_on_till' })
         await settlePayFirstSentOrder(stx, payment, command.answer)
       } else if (payment.kind === 'pay_first') {
-        // A pay-first round has no real table to go back to (#113): "No receipt" releases the
-        // hold, and staff deal with the round on the payment table; "Receipt printed" captures.
+        // A pay-first sent order has no real table to go back to (#113): "No receipt" releases the
+        // hold, and staff deal with the sent order on the payment table; "Receipt printed" captures.
         if (command.answer === 'no_receipt') {
           state = 'cancelling'
           await move(stx, locked, state, { reason: 'no_receipt' })

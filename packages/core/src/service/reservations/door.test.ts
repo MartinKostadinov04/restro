@@ -253,8 +253,8 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
     expect(await reservationOf(id)).toMatchObject({ status: 'seated', ended_at: null })
   })
 
-  /** A round sent from the open table's phones, as the guest page's Send leaves it. */
-  const sendRound = async (tableId: string) => {
+  /** A sent order placed from the open table's phones, as the guest page's Send leaves it. */
+  const sendSentOrder = async (tableId: string) => {
     const sittingId = await openSittingOf(tableId)
     if (sittingId === null) throw new Error('the table is not open')
     await world.addSentOrder({
@@ -268,9 +268,9 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
   }
 
   it('refuses to seat anybody while the same-party question is unanswered', async () => {
-    // A waiter opened the table and its phones sent a round before the hostess brought the party.
+    // A waiter opened the table and its phones placed a sent order before the hostess brought the party.
     await accept({ type: 'table.open', tableId: tableOf('D2') })
-    await sendRound(tableOf('D2'))
+    await sendSentOrder(tableOf('D2'))
     const was = await openSittingOf(tableOf('D2'))
     const id = await book(['D2'])
     expect(await run({ type: 'reservation.arrive', reservationId: id })).toMatchObject({
@@ -291,7 +291,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
   })
 
   it('starts a table with nothing on it fresh, without asking (walk P24, #419)', async () => {
-    // "Open all" opened it, and no phone has ordered anything: no bag, no round, nothing to lose.
+    // "Open all" opened it, and no phone has ordered anything: no bag, no sent order, nothing to lose.
     await accept({ type: 'table.open', tableId: tableOf('D2') })
     const was = await openSittingOf(tableOf('D2'))
     const read = await readArrivalChecks(world.app, {
@@ -415,7 +415,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
     // one or the other, and the plan's own read falls back the same way). Reading the name alone
     // left the hostess with „ все още има отворена сметка.“ — a table she could not find (#558).
     await accept({ type: 'table.open', tableId: tableOf('D2') })
-    await sendRound(tableOf('D2'))
+    await sendSentOrder(tableOf('D2'))
     const read = await readArrivalChecks(world.app, {
       tenantId: world.tenantId,
       venueId: world.venueId,
@@ -457,7 +457,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
     expect(
       await accept({ type: 'reservation.arrive', reservationId: id, sameGuests: false }),
     ).toMatchObject({ status: 'seated', renewed: tableOf('D3'), kept: '' })
-    // A new sitting: the old order is behind it, and a round the waiter rang stays on the bill.
+    // A new sitting: the old order is behind it, and a sent order the waiter rang stays on the bill.
     const now = await openSittingOf(tableOf('D3'))
     expect(now).not.toBeNull()
     expect(now).not.toBe(was)
@@ -855,7 +855,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
       expect(JSON.stringify(read.checks)).not.toContain('pos')
     })
 
-    it('says a table carries a bill after its round, so she is told before she seats anybody', async () => {
+    it('says a table carries a bill after its sent order, so she is told before she seats anybody', async () => {
       await accept({ type: 'table.open', tableId: tableOf('D2') })
       const sittingId = await openSittingOf(tableOf('D2'))
       if (sittingId === null) throw new Error('the table did not open')
@@ -874,12 +874,12 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
       ])
 
       // The warning never forbids it (D134): she may seat a party onto that very table, so long
-      // as she answers for what is on it — the same guests, so their round stands.
+      // as she answers for what is on it — the same guests, so their sent order stands.
       const id = await book(['D2'])
       await accept({ type: 'reservation.arrive', reservationId: id, sameGuests: true })
 
       // Freeing their table closes its codes, and the bill goes with the sitting: the next party's
-      // first round would start one of its own, so there is nothing left to warn her about.
+      // first sent order would start one of its own, so there is nothing left to warn her about.
       await accept({ type: 'reservation.release_spots', reservationId: id })
       const closed = await advice({ spotIds: [spotId('D2')] })
       if (!closed.ok) throw new Error(closed.code)

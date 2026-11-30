@@ -227,7 +227,7 @@ export function RunHistory({
   const moment = useMoment(timeZone)
   const [open, setOpen] = useState(false)
   // A table read is not a menu sync: summed up on the venue's card it would sit under "Not synced
-  // yet" as if it were one (screen round 2026-11-18, S4). It stays in the list.
+  // yet" as if it were one (screen review 2026-11-18, S4). It stays in the list.
   const last =
     summary === 'menu' ? runs.find((run) => !TABLE_RUN_KINDS.includes(run.kind)) : runs[0]
 

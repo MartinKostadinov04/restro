@@ -350,7 +350,7 @@ export interface DemoBill {
   readonly rows: readonly {
     readonly article: string
     readonly quantity: number
-    /** A waiter at the POS, or a round that came through Restro from a phone. */
+    /** A waiter at the POS, or a sent order that came through Restro from a phone. */
     readonly by: 'staff' | 'restro'
   }[]
 }
@@ -362,7 +362,7 @@ export interface DemoBill {
  * reading is one row per table, and the newer one wins — so nothing here outlives the first sync.
  *
  * Table 9 is the part-paid one (the POS says a little under half of it is settled) and table 45
- * carries a round Restro sent from a phone beside the waiter's own rows.
+ * carries a sent order Restro placed from a phone beside the waiter's own rows.
  */
 export const DEMO_BILLS: readonly DemoBill[] = [
   {
@@ -396,8 +396,8 @@ export const DEMO_BILLS: readonly DemoBill[] = [
   },
 ]
 
-/** A round a phone added and nobody has sent yet: the table, and what is in the bag. */
-export interface DemoRound {
+/** What a phone added to the order and nobody has sent yet: the table, and what is in the bag. */
+export interface DemoOrderAddition {
   readonly table: string
   readonly lines: readonly {
     readonly article: string
@@ -409,11 +409,11 @@ export interface DemoRound {
 }
 
 /**
- * The unsent rounds: two tables with something in the bag, so Tonight shows a table with guests
+ * The unsent additions to the order: two tables with something in the bag, so Tonight shows a table with guests
  * ordering and the guest page opens on an order in progress. Written as guest commands with the
  * table's code hash, the way a phone's would be.
  */
-export const DEMO_ROUNDS: readonly DemoRound[] = [
+export const DEMO_ORDER_ADDITIONS: readonly DemoOrderAddition[] = [
   {
     table: '22',
     lines: [

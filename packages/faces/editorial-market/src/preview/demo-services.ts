@@ -5,9 +5,9 @@
 // `ServiceBinding`.
 //
 // It behaves like a host would, slowly enough to see every state:
-//   - an `order.send` is accepted after about 800 ms and becomes a guest round of the bill; its lines
+//   - an `order.send` is accepted after about 800 ms and becomes a guest sent order of the bill; its lines
 //     go received, preparing, served on a timer. A repeat of the same `actionId` gets the first answer.
-//   - one staff round is on the bill from the start;
+//   - one staff sent order is on the bill from the start;
 //   - a waiter request is sent, then "on the way" a moment later; a cancel cancels it;
 //   - the bill is also the table's bill for paying (`tableBill`); `pay.start` of ticked lines starts a
 //     payment that waits for the card (the demo's form is a button in the form slot, no provider),
@@ -20,7 +20,7 @@
 import {
   type BillLineStatus,
   type BillLineView,
-  type BillRoundView,
+  type BillSentOrderView,
   type BillView,
   type CommandResult,
   type GuestCommand,
@@ -59,7 +59,7 @@ export const DEMO_DELAYS = {
   capture: 1400,
 } as const
 
-/** One line of a round, with the minor units behind its total. */
+/** One line of a sent order, with the minor units behind its total. */
 interface Line {
   readonly id: string
   readonly name: ViewText
@@ -69,7 +69,7 @@ interface Line {
   readonly status: BillLineStatus
 }
 
-interface Round {
+interface SentOrder {
   readonly id: string
   readonly origin: 'guest' | 'staff'
   readonly time: string
@@ -85,7 +85,7 @@ interface DemoOrder {
 
 interface Store {
   readonly revision: number
-  readonly rounds: readonly Round[]
+  readonly sentOrders: readonly SentOrder[]
   readonly requests: readonly RequestView[]
   readonly payment: PaymentView | null
   readonly order: DemoOrder
@@ -99,14 +99,14 @@ const clock = (locale: string) =>
     hour12: false,
   })
 
-/** The staff round the table starts with: water, wine and bread. */
+/** The staff sent order the table starts with: water, wine and bread. */
 function startingStore(view: ViewModel): Store {
   const bulgarian = view.locale === 'bg_BG'
   const text = (en: string, bg: string): ViewText => ({
     text: bulgarian ? bg : en,
     lang: view.locale,
   })
-  const staff: Round = {
+  const staff: SentOrder = {
     id: 'demo-staff-1',
     origin: 'staff',
     time: '19:42',
@@ -140,7 +140,7 @@ function startingStore(view: ViewModel): Store {
   }
   return {
     revision: 1,
-    rounds: [staff],
+    sentOrders: [staff],
     requests: [],
     payment: null,
     order: { lines: [], removed: [] },
@@ -163,9 +163,10 @@ const DEMO_UNDO_SECONDS = 10
 const lineTotal = (line: Line) => (line.status === 'cancelled' ? 0 : line.totalMinor)
 const sum = (amounts: readonly number[]) =>
   amounts.reduce((total, amount) => addMinor(total, amount), 0)
-const billMinor = (rounds: readonly Round[]) => sum(rounds.flatMap((r) => r.lines.map(lineTotal)))
-const mineMinor = (rounds: readonly Round[]) =>
-  billMinor(rounds.filter((round) => round.origin === 'guest'))
+const billMinor = (sentOrders: readonly SentOrder[]) =>
+  sum(sentOrders.flatMap((r) => r.lines.map(lineTotal)))
+const mineMinor = (sentOrders: readonly SentOrder[]) =>
+  billMinor(sentOrders.filter((sentOrder) => sentOrder.origin === 'guest'))
 
 /** The demo store as the state a face draws. */
 function stateOf(store: Store, view: ViewModel): ServiceState {
@@ -178,20 +179,20 @@ function stateOf(store: Store, view: ViewModel): ServiceState {
     status: line.status,
     options: line.options,
   })
-  const rounds: BillRoundView[] = store.rounds.map((round) => ({
-    id: round.id,
-    origin: round.origin,
-    time: round.time,
-    actionId: round.actionId,
-    lines: round.lines.map(lineView),
+  const sentOrders: BillSentOrderView[] = store.sentOrders.map((sentOrder) => ({
+    id: sentOrder.id,
+    origin: sentOrder.origin,
+    time: sentOrder.time,
+    actionId: sentOrder.actionId,
+    lines: sentOrder.lines.map(lineView),
   }))
   const bill: BillView | null =
-    rounds.length === 0
+    sentOrders.length === 0
       ? null
       : {
           revision: store.revision,
-          rounds,
-          total: money(billMinor(store.rounds)),
+          sentOrders,
+          total: money(billMinor(store.sentOrders)),
           updatedAt: '',
         }
   return {
@@ -223,8 +224,8 @@ function stateOf(store: Store, view: ViewModel): ServiceState {
 
 /** The demo bill as the table's bill for paying: the POS-like lines with their own amounts. */
 function tableBillOf(store: Store, view: ViewModel): TableBillView | null {
-  const lines = store.rounds.flatMap((round) =>
-    round.lines
+  const lines = store.sentOrders.flatMap((sentOrder) =>
+    sentOrder.lines
       .filter((line) => line.status !== 'cancelled')
       .map((line) => ({
         id: line.id,
@@ -298,13 +299,13 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
   }, [])
 
   const setLineStatus = useCallback(
-    (roundId: string, status: BillLineStatus) =>
+    (sentOrderId: string, status: BillLineStatus) =>
       commit((now) => ({
         ...now,
-        rounds: now.rounds.map((round) =>
-          round.id === roundId && round.origin === 'guest'
-            ? { ...round, lines: round.lines.map((line) => ({ ...line, status })) }
-            : round,
+        sentOrders: now.sentOrders.map((sentOrder) =>
+          sentOrder.id === sentOrderId && sentOrder.origin === 'guest'
+            ? { ...sentOrder, lines: sentOrder.lines.map((line) => ({ ...line, status })) }
+            : sentOrder,
         ),
       })),
     [commit],
@@ -369,9 +370,9 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
               ),
             )
           }
-          const roundId = nextId('demo-round')
+          const sentOrderId = nextId('demo-sent-order')
           const lines: Line[] = resolved.lines.map((entry, index) => ({
-            id: `${roundId}-${index}`,
+            id: `${sentOrderId}-${index}`,
             name: entry.item?.name ?? say('Item', 'Артикул'),
             options: entry.options.map((option) => option.name),
             qty: entry.line.qty,
@@ -381,10 +382,10 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
           const sentId = nextId('so-demo')
           commit((current) => ({
             ...current,
-            rounds: [
-              ...current.rounds,
+            sentOrders: [
+              ...current.sentOrders,
               {
-                id: roundId,
+                id: sentOrderId,
                 origin: 'guest',
                 time: clock(now.locale),
                 actionId: command.actionId,
@@ -427,8 +428,8 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
               ),
             })),
           )
-          later(DEMO_DELAYS.preparing, () => setLineStatus(roundId, 'preparing'))
-          later(DEMO_DELAYS.served, () => setLineStatus(roundId, 'served'))
+          later(DEMO_DELAYS.preparing, () => setLineStatus(sentOrderId, 'preparing'))
+          later(DEMO_DELAYS.served, () => setLineStatus(sentOrderId, 'served'))
           return answer(command, 'accepted')
         }
 
@@ -547,8 +548,8 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
         case 'pay.start': {
           await wait(DEMO_DELAYS.pay)
           const picked = new Set(command.seen.map((line) => line.lineId))
-          const lines = storeRef.current.rounds
-            .flatMap((round) => round.lines)
+          const lines = storeRef.current.sentOrders
+            .flatMap((sentOrder) => sentOrder.lines)
             .filter((line) => picked.has(line.id))
           if (lines.length === 0 || storeRef.current.payment !== null) {
             return answer(
@@ -648,9 +649,9 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
             commit((state) => ({
               ...state,
               payment: state.payment === null ? null : { ...state.payment, state: 'captured' },
-              rounds: state.rounds.map((round) => ({
-                ...round,
-                lines: round.lines.filter((line) => !paidLines.current.has(line.id)),
+              sentOrders: state.sentOrders.map((sentOrder) => ({
+                ...sentOrder,
+                lines: sentOrder.lines.filter((line) => !paidLines.current.has(line.id)),
               })),
             }))
           })

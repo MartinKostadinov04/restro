@@ -1,10 +1,10 @@
 // The Send and "did it land" (#77, D115, D116), on a production build, against the simulated POS
 // (never a real one): a guest on Demo Bar's table 1 adds a Negroni and taps Send; the real worker
-// adds the round to the simulator as a waiter would. Two of the simulator's faults:
+// adds the sent order to the simulator as a waiter would. Two of the simulator's faults:
 //
-//   - the round lands but the answer never comes: the worker reads the bill back, finds the round,
+//   - the sent order lands but the answer never comes: the worker reads the bill back, finds the sent order,
 //     and the phone shows Added; the POS bill holds the Negroni once (never sent twice);
-//   - the same, while a waiter puts the very same round on: reading back cannot tell the two
+//   - the same, while a waiter puts the very same sent order on: reading back cannot tell the two
 //     apart, so the Send ends Unconfirmed and the phone says to show its reference to a waiter.
 //
 // Both run on the renderer in both Styles (guest-faces.ts).
@@ -14,8 +14,8 @@
 // sitting, no pause). Cloudflare's Turnstile script is stubbed in the page; the server checks its
 // token with Cloudflare's published test secret (playwright.config.ts).
 //
-// Run it once per fresh database, as CI does. It can't be repeated: each run sends four rounds from
-// table 1, and D118's pace allows 6 rounds per table per 15 minutes, so a second local run inside
+// Run it once per fresh database, as CI does. It can't be repeated: each run sends four sent orders from
+// table 1, and D118's pace allows 6 sent orders per table per 15 minutes, so a second local run inside
 // that window is refused and fails like a flake. Wait out the window or reseed to run it again.
 import { devices, expect, type Page, test } from '@playwright/test'
 
@@ -89,7 +89,7 @@ const sentOrder = (page: Page) => page.locator('[data-sent-order]')
 
 for (const style of ORDER_STYLES) {
   test.describe(`in ${style}`, () => {
-    test('a round that lands but whose answer never comes is found on the bill: Added', async ({
+    test('a sent order that lands but whose answer never comes is found on the bill: Added', async ({
       page,
     }) => {
       test.setTimeout(120_000)
@@ -106,7 +106,7 @@ for (const style of ORDER_STYLES) {
       expect(await articlesOnTable()).toEqual(['2003', NEGRONI])
     })
 
-    test('a round a waiter doubles while the answer never comes ends Unconfirmed', async ({
+    test('a sent order a waiter doubles while the answer never comes ends Unconfirmed', async ({
       page,
     }) => {
       test.setTimeout(120_000)

@@ -49,7 +49,7 @@ import { spotLabelFit } from './spot-label-fit'
 /** The box the plan is drawn inside, as the read side measured it. */
 export type PlanBox = RvPlanView['extent']
 
-/** How our own component rounds each of the folder's corner treatments. */
+/** How our own component sent orders each of the folder's corner treatments. */
 const CORNER_CLASS: Record<SpotCorner, string> = {
   square: 'rounded-none',
   soft: 'rounded-xl',

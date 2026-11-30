@@ -348,8 +348,8 @@ export type AddLinesRequest = z.output<typeof AddLinesRequestSchema>
 /** Which POS bill the lines went onto, where the POS says. */
 export const AddLinesResultSchema = z.strictObject({
   /**
-   * Null only where the POS doesn't say. Where `firstItemsOpenBill` is declared, a round that
-   * opened a bill always names it: pay-first finds its round by it (D127, #113; the kit checks).
+   * Null only where the POS doesn't say. Where `firstItemsOpenBill` is declared, a sent order that
+   * opened a bill always names it: pay-first finds its sent order by it (D127, #113; the kit checks).
    */
   bill: PosRefSchema.nullable(),
   opened: z.boolean(),

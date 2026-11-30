@@ -20,7 +20,7 @@
 //
 // Before a sitting party's save, the door's own advice is read (`arrivalChecksAction`) for the
 // tables being added, and the door's own questions are asked: the same-party question where a
-// table has an order on it (a sent round or the guests' bag), the open-bill warning where one still carries a bill (#329).
+// table has an order on it (a sent order or the guests' bag), the open-bill warning where one still carries a bill (#329).
 import type { PayRule } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useMemo, useState } from 'react'
@@ -238,7 +238,7 @@ export function ChangeTablesSheet({
             ...answer,
             ...(pin === undefined ? {} : { pin }),
           }),
-        // The Undo is the same change the other way round; a table it opens again starts a new
+        // The Undo is the same change the other way around; a table it opens again starts a new
         // sitting, since the one its guests left was ended by this save.
         again: {
           label: t('p_undo'),

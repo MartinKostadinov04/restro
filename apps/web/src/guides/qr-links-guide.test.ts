@@ -75,7 +75,7 @@ describe('docs/guides/qr-links.md', () => {
     }
   })
 
-  // R3 (screen round 2026-11-18, lane 5): the card is read-only ("Codes lead to"), so the guide
+  // R3 (screen review 2026-11-18, lane 5): the card is read-only ("Codes lead to"), so the guide
   // names no control the card lacks, and no developer step (a computer's network address).
   it('describes only the controls the card has, and no developer step', () => {
     for (const gone of [

@@ -158,7 +158,7 @@ export function BookingForm({
   const ids = useId()
   const editing = mode.kind === 'edit' ? mode.detail : null
   // A seated party's spots are the tables it sits at: they move with "Change tables", which takes
-  // the tables' codes along, never from this form (C6 of the 11-18 screen round).
+  // the tables' codes along, never from this form (C6 of the 11-18 screen review).
   const seated = editing?.row.status === 'seated'
 
   const [start] = useState<BookingValues>(() =>
