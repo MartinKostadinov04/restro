@@ -589,7 +589,7 @@
 .rm-detail-allergens { font-size: 14px }
 .rm-detail-allergens { color: var(--rm-muted) }
 .rm-detail-copy { padding-bottom: 110px }
-.rm-detail-copy:not(:has(.ro-dish)) { padding-bottom: 52px }
+.rm-detail-copy:not(.has-order-bar) { padding-bottom: 52px }
 .rm-overlay-panel.is-detail .rm-detail-copy:first-child { padding-top: 72px }
 @media (prefers-reduced-motion: reduce) .rm-overlay, .rm-overlay-panel, .rm img, .rm-item { animation: none !important }
 @media (prefers-reduced-motion: reduce) .rm-overlay, .rm-overlay-panel, .rm img, .rm-item { transition: none !important }

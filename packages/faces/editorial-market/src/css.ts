@@ -1339,8 +1339,8 @@ ${NAME_FIT_CSS}
   padding-bottom: 110px;
 }
 /* The 110 px above is room for the order bar at the dish page's foot. A page without one (ordering
-   off, or an item that cannot be ordered) ends at the base's own 52 px (#448). */
-.rm-detail-copy:not(:has(.ro-dish)) {
+   off, or an item that cannot be ordered) ends at the base's own 52 px. */
+.rm-detail-copy:not(.has-order-bar) {
   padding-bottom: 52px;
 }
 /* A dish page with no photo starts under the back button, never behind it (P14). */

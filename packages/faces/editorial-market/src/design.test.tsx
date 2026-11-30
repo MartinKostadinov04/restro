@@ -550,7 +550,7 @@ const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
   // With ordering off the dish page has no bar at its foot repeating the name and price of its title
   // (#448): the bar's rules go, and a page with no order bar ends at the base's own 52 px.
   (line, added) => !added && /^\.rm-detail-bar(?: span| strong)? \{/.test(line),
-  (line, added) => added && line === '.rm-detail-copy:not(:has(.ro-dish)) { padding-bottom: 52px }',
+  (line, added) => added && line === '.rm-detail-copy:not(.has-order-bar) { padding-bottom: 52px }',
   // Two columns hold the items without a photo too, one column each (S7, 11-18 review): exactly
   // these lines.
   (line, added) => (added ? TEXT_CARD_ADDED : TEXT_CARD_REMOVED).includes(line),

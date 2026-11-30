@@ -46,7 +46,7 @@ function DishBody({
           />
         </div>
       ) : null}
-      <div className="rm-detail-copy">
+      <div className={ordering ? 'rm-detail-copy has-order-bar' : 'rm-detail-copy'}>
         <div className="rm-detail-title">
           <Text as="h2" value={item.name} page={locale} />
           {item.price !== null ? <strong>{item.price.text}</strong> : null}

@@ -57,7 +57,7 @@ for (const kind of ['sheet', 'page'] as const) {
       expect(page.querySelector('.ro-dish-bar')).toBeNull()
       expect(within(page).queryByRole('button', { name: /Add to bag/ })).toBeNull()
       // With no order bar in it, the copy ends at the base's own space, not the bar's room.
-      expect(page.querySelector('.rm-detail-copy .ro-dish')).toBeNull()
+      expect(page.querySelector('.rm-detail-copy.has-order-bar')).toBeNull()
     })
 
     it('draws the order bar with ordering on: the quantity and Add to bag with the price', () => {
@@ -69,7 +69,7 @@ for (const kind of ['sheet', 'page'] as const) {
       expect(add.textContent).toContain(price)
       expect(page.querySelector('.rm-detail-bar')).toBeNull()
       // The order bar keeps its room at the foot.
-      expect(page.querySelector('.rm-detail-copy .ro-dish')).not.toBeNull()
+      expect(page.querySelector('.rm-detail-copy.has-order-bar .ro-dish-bar')).not.toBeNull()
     })
   })
 }
@@ -77,5 +77,5 @@ for (const kind of ['sheet', 'page'] as const) {
 it('ends a dish page without an order bar at 52 px and keeps 110 px for one (#448)', () => {
   const lines = resolvedCss(EDITORIAL_CSS, '.rm', {}, [])
   expect(lines).toContain('.rm-detail-copy { padding-bottom: 110px }')
-  expect(lines).toContain('.rm-detail-copy:not(:has(.ro-dish)) { padding-bottom: 52px }')
+  expect(lines).toContain('.rm-detail-copy:not(.has-order-bar) { padding-bottom: 52px }')
 })
