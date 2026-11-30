@@ -119,6 +119,7 @@ const dispute: ActionRow = {
   dispute: {
     paymentId: 'py_9',
     paymentNumber: 'KQ7MD',
+    booking: null,
     amountMinor: 4600,
     serviceDate: '2026-10-25',
     due: { date: '2026-11-04', time: '11:00' },
@@ -329,6 +330,32 @@ describe('the dispute row', () => {
   it('has no button for a waiter on their own phone', () => {
     draw(dispute, waiter)
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('names the booking of a prepayment’s dispute, with its date and no evidence button (#656)', () => {
+    const prepayment: ActionRow = {
+      ...dispute,
+      tableId: '',
+      table: '',
+      numbered: false,
+      dispute: { ...(dispute.dispute as NonNullable<ActionRow['dispute']>), booking: 'Мария' },
+    }
+    for (const view of [manager, tablet]) {
+      const { unmount } = renderWithIntl(
+        <RunProvider>
+          <ul>
+            <ActionRowItem row={prepayment} view={view} primary={false} ago="" />
+          </ul>
+        </RunProvider>,
+      )
+      expect(
+        screen.getByText(/Prepayment of .*46\.00.* for Мария’s reservation, night of 25 October\./),
+      ).toBeTruthy()
+      expect(screen.getByText(/Answer in Stripe by 4 November/)).toBeTruthy()
+      expect(screen.queryByText(/Table/)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'See the evidence' })).toBeNull()
+      unmount()
+    }
   })
 })
 
