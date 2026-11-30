@@ -108,7 +108,7 @@ async function othersOf(
  * Matches these candidates with a complete reading and records the ones that landed late. Returns
  * the ids it recorded. Where the sent order can't be told from another's, nothing is written:
  * - a line another sent order of the sitting already holds is not this one's (a later identical
- *   round that was confirmed must not be taken for the Unconfirmed one);
+ *   sent order that was confirmed must not be taken for the Unconfirmed one);
  * - where the POS marks no line of Restro's (`ownLineReference` off), a sent order that reached
  *   the POS after this one was sent leaves its lines indistinguishable, so this one is left;
  * - two candidates that would take the same lines both stay unmatched.

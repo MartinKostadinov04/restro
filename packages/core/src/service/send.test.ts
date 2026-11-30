@@ -169,7 +169,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
     tableId = world.tables[0] as string
     await world.owner.query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
-      // The pace is #78's to test (send-guards.test.ts): these tests send many rounds on one table.
+      // The pace is #78's to test (send-guards.test.ts): these tests send many sent orders on one table.
       [
         world.venueId,
         JSON.stringify({
@@ -252,7 +252,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
 
   // Repair-review, hot spot 1 (D117: one shared bag, the server locks): many phones Send one bag
   // in the same second, one taps twice, and a friend adds a drink meanwhile. The bag's lines are
-  // sent exactly once, and the added line is in the bag or in the round, never lost or doubled.
+  // sent exactly once, and the added line is in the bag or in the sent order, never lost or doubled.
   it('sends the lines of one bag exactly once when many phones Send at once', async () => {
     for (let night = 0; night < 8; night += 1) {
       // A different quantity each night, so the duplicate guard (send-guards) stays out of it.

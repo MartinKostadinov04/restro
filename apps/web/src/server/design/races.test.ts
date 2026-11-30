@@ -75,7 +75,7 @@ describe.skipIf(!hasDatabase)('the Design page’s server side under races (as r
   })
 
   it('answers two saves of one name at once with one ok and name_taken, never failed', async () => {
-    for (let round = 0; round < 4; round += 1) {
+    for (let sentOrder = 0; sentOrder < 4; sentOrder += 1) {
       await owner.query('delete from restro.design_styles where tenant_id = $1', [tenant])
       const answers = await Promise.all(
         ['Night', 'night', ' NIGHT ', 'Night'].map((name) =>

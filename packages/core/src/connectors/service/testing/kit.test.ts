@@ -245,7 +245,7 @@ describe('the kit catches a connector that is wrong', () => {
     )
   })
 
-  it('a round on a staff bill where the capability is not declared', async () => {
+  it('a sent order on a staff bill where the capability is not declared', async () => {
     const harness = toyHarness((pos) => {
       const base = toyConnector(pos, { ...TOY_CAPABILITIES, addToStaffOpenedBill: false })
       return {
@@ -263,7 +263,7 @@ describe('the kit catches a connector that is wrong', () => {
     expect(problems).toContain('no new POS bill appeared')
   })
 
-  it('a round sent again after a timeout', async () => {
+  it('a sent order placed again after a timeout', async () => {
     const harness = variant((pos) => ({
       async addLines(ctx) {
         for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -279,17 +279,17 @@ describe('the kit catches a connector that is wrong', () => {
       },
     }))
     const problems = await writeTimeoutCheck(harness)
-    expect(problems).toContain('a stalled round was written 2 times: bills.add, bills.add')
+    expect(problems).toContain('a stalled sent order was written 2 times: bills.add, bills.add')
   })
 
-  it('a round that gives up before it reaches the POS', async () => {
+  it('a sent order that gives up before it reaches the POS', async () => {
     const harness = variant(() => ({
       async addLines() {
         return { kind: 'unknown', reason: 'never sent' }
       },
     }))
     expect(await writeTimeoutCheck(harness)).toContain(
-      'the stalled round never reached the POS: no write was attempted',
+      'the stalled sent order never reached the POS: no write was attempted',
     )
   })
 
@@ -476,7 +476,7 @@ describe('the kit catches a connector that is wrong', () => {
       TIP_ON_CLOSE,
     )
     const problems = await tipOnCloseCheck(harness)
-    // Restro's round of two of art#2 at 12.00, isolated whole.
+    // Restro's sent order of two of art#2 at 12.00, isolated whole.
     expect(problems).toContain(
       `the closed bill's total is 2400, not its lines plus the tip (${2400 + KIT_TIP_MINOR})`,
     )
@@ -515,7 +515,7 @@ describe('the kit catches a connector that is wrong', () => {
     )
   })
 
-  it('a round that opens a bill without naming it, where first items open a bill', async () => {
+  it('a sent order that opens a bill without naming it, where first items open a bill', async () => {
     const harness = variant((_pos, base) => ({
       async addLines(ctx, request) {
         const outcome = await base.addLines(ctx, request)
@@ -525,7 +525,7 @@ describe('the kit catches a connector that is wrong', () => {
       },
     }))
     expect(await newBillReferenceCheck(harness)).toContain(
-      'the round opened a POS bill but did not name it',
+      'the sent order opened a POS bill but did not name it',
     )
   })
 
@@ -533,8 +533,8 @@ describe('the kit catches a connector that is wrong', () => {
     const connector = { ...toyConnector(new ToyPos()), updatePrice() {} }
     const problems = waiterActionProblems(
       connector as unknown as ServiceConnector,
-      { addRound: () => {}, setPrice: () => {} },
-      { addRound: ['add_round'], ghost: ['open_bill'], setPrice: ['change_price' as never] },
+      { addSentOrder: () => {}, setPrice: () => {} },
+      { addSentOrder: ['add_round'], ghost: ['open_bill'], setPrice: ['change_price' as never] },
     )
     expect(problems).toStrictEqual([
       'ghost is declared as a waiter action but the write module has no such export',

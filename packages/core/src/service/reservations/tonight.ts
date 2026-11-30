@@ -65,7 +65,7 @@ export async function setReservationStatus(
   // Seating has a command of its own because it opens a table; there is no second seat path here.
   if (command.status === 'seated') return refuse('invalid_command')
   // The codes close before the party is locked: a sitting's rank comes long before a
-  // reservation's, so the other way round would throw `LockOrderError` (`lock-order.ts`).
+  // reservation's, so the other way around would throw `LockOrderError` (`lock-order.ts`).
   const closing = await closeTablesForEnding(stx, command.reservationId, command.status)
   if (!closing.ok) return refused(null, closing.code, closing.details)
   const open = await openReservation(stx, command.reservationId)
@@ -95,7 +95,7 @@ export async function setReservationStatus(
     if (unanswered !== null) return unanswered
   }
   // Calling a booking off is the Cancel button's act whichever door it comes through: whoever works
-  // tonight's reservations may (D135 13.18, S20 of the 11-18 screen round), and on a shared device
+  // tonight's reservations may (D135 13.18, S20 of the 11-18 screen review), and on a shared device
   // it takes the PIN, because a move to Cancelled is the venue's `cancel` line, not a tap
   // (`pinFallActionOf`).
   const freed = isEndStatus(to) ? await releaseHeldSpots(stx, reservation.id) : []
@@ -338,7 +338,7 @@ export async function reorderWaitingList(
   const after = await neighbourKey(stx, command.afterId ?? null)
   const before = await neighbourKey(stx, command.beforeId ?? null)
   if (after === 'missing' || before === 'missing') return refuse('reservation_missing')
-  // The two neighbours as the queue has them: a pair named the wrong way round is a mistake on the
+  // The two neighbours as the queue has them: a pair named the wrong way around is a mistake on the
   // caller's side, not a key to invent, so it is refused rather than squeezed in somewhere.
   if (after !== null && before !== null && !(after < before)) return refuse('invalid_command')
   const queueKey = sortKeyBetween(after, before)
@@ -471,7 +471,7 @@ export async function saveBlock(stx: ServiceTx, command: BlockSaveCommand): Prom
  * A block still on outlives the night it was made on (D137: "on until removed"), so lifting it is
  * work on tonight's floor, and the night whose writability is checked is tonight's — not the
  * block's own first night, which has passed and would refuse `night_passed` for ever (C3 of the
- * 11-18 screen round). A block whose dates ran out on a past night is that night's record and
+ * 11-18 screen review). A block whose dates ran out on a past night is that night's record and
  * stays as the past is kept (D135).
  */
 export async function removeBlock(

@@ -186,7 +186,7 @@ export interface MoneyRow {
   readonly variant: MoneyVariant
   readonly alertId: string
   readonly paymentId: string
-  /** Which question a `question` variant asks (a pay-first round asks about the till). */
+  /** Which question a `question` variant asks (a pay-first sent order asks about the till). */
   readonly question: 'close' | 'till' | 'lines_not_back' | null
   /** The amount the row shows: without the tip for staff (decision log 3.4). */
   readonly amountMinor: number | null
@@ -196,7 +196,7 @@ export interface MoneyRow {
    * `amountMinor`.
    */
   readonly chargeMinor: number | null
-  /** A pay-first round's order reference. */
+  /** A pay-first sent order's order reference. */
   readonly reference: string | null
   /** Until when the card's hold lasts, in the venue's zone; null when not known. */
   readonly holdUntil: { readonly date: string; readonly time: string } | null

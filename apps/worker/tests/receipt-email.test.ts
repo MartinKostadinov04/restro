@@ -223,7 +223,7 @@ describe.skipIf(!hasDatabase).each([
 
   beforeEach(() => reset())
 
-  /** A fresh night: a new till with table 1's round, nothing in flight, a new sitting. */
+  /** A fresh night: a new till with table 1's sent order, nothing in flight, a new sitting. */
   async function reset() {
     forgetGuestCodes()
     LOOSE.clear()

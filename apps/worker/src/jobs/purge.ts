@@ -111,14 +111,25 @@ import type { Job } from 'pg-boss'
 import type { z } from 'zod'
 
 import { tillVenueLinks } from '../connectors'
+import { summarizeError } from '../errors'
 import { writeOrganizationIndex } from '../publish/organization-index'
 import { type RunReport, trackedRun } from '../sync/run'
+// `withoutSecrets` is the backup job's, and exported for this: the two jobs that belong to no
+// venue tell the same team chat, and neither may put a connection string in a message.
+import { withoutSecrets } from './db-backup'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
 export interface PurgeJobDeps {
   /** Connection string of the purge role (DATABASE_URL_PURGE). */
   readonly purgeDatabaseUrl: string
   readonly publishStore: PublishStore
+  /**
+   * Tells the Restro team's Telegram chat that a purge run failed, as a failed database dump does
+   * (`db-backup.ts`): a purge belongs to no venue, so there is no alert row to raise and no
+   * bartender who could act on one. Null where no bot and team chat are set, and then a failure is
+   * only in the log and in `job_runs`.
+   */
+  readonly notify?: ((text: string) => Promise<void>) | null
 }
 
 /** Rows deleted per table in one purge; what the purge log records. */
@@ -307,7 +318,7 @@ async function deleteRows(tx: PurgeTx, table: string, where: SQL): Promise<reado
  * Every service row of a venue (#84, D83: a venue purge erases all of them), children before the
  * rows they name: the paying, the night's rows, the Log, the readings and locks, sent orders,
  * sittings, the closed days, the venue's roles, assignments and shared devices, then the
- * reservations side. The organisation's staff members are not the venue's and stay (the staff step
+ * reservations side and the song requests (#521). The organisation's staff members are not the venue's and stay (the staff step
  * lets them go).
  *
  * The reservations block (#361, D140): the holds a reservation has on a spot go first
@@ -318,12 +329,23 @@ async function deleteRows(tx: PurgeTx, table: string, where: SQL): Promise<reado
  * step: a spot names a table.
  */
 const VENUE_SERVICE_TABLES = [
+  // Song requests (#521, migration 0068): a supporter's row names his payment, so it goes before
+  // the paying tables; the request itself is named by a payment, so it waits until after them.
+  'song_supports',
+  'song_awaiting',
+  'song_cooldowns',
   'payment_refunds',
   'payment_steps',
   'payment_holds',
   'payment_lines',
   'payments',
   'payment_accounts',
+  // The rest of the song rows, once the payments that name a request have gone: the requests, the
+  // nights they belong to, the venue's settings and every price row that priced one.
+  'song_requests',
+  'song_nights',
+  'song_settings',
+  'song_prices',
   'sent_order_notes',
   'table_orders',
   'waiter_calls',
@@ -403,6 +425,24 @@ export function venueTablesNotAccountedFor(tables: readonly string[]): readonly 
   ])
   return [...new Set(tables.filter((table) => !known.has(table)))].sort()
 }
+
+/**
+ * Every table that holds a foreign key into `payments`, and must therefore be clear of a payment
+ * before it can go at its own 18 months (#112, #521). Four of them are the payment's own rows,
+ * erased by `deleteDuePayments` below. `song_supports` is not: it is one supporter of a song
+ * request, and it names the payment that was his hold, so it goes with the money rather than with
+ * the request (`purgeService`). A table added tomorrow with a key into `payments` and no step that
+ * clears it would abort the whole retention transaction and erase nothing at all, for every
+ * organisation, until someone noticed; tests/purge-service.test.ts reads the keys out of Postgres
+ * and fails on one this list does not name (a guardrail only tightens, D67).
+ */
+export const PAYMENT_NAMING_TABLES: readonly string[] = [
+  'payment_refunds',
+  'payment_steps',
+  'payment_holds',
+  'payment_lines',
+  'song_supports',
+]
 
 /**
  * A payment past its retention (#112): settled 18 months ago (`retain_until`), and neither waiting
@@ -1099,6 +1139,12 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *     and steps, first, so the sent orders and sittings they name may go in the same run. One
  *     waiting for a manager's answer or with an open dispute is kept.
  *
+ * The song requests (#521) go by the same two classes: the night's working set after 31 days (the
+ * awaiting-play set, the cooldowns), one supporter's row and his request after 18 months, with the
+ * record Log entries that name it. His row goes before the payments, because it names the payment
+ * that was his hold; the request goes after them, because a payment names its request. The venue's
+ * song settings stay: they are the venue's, not the night's, and go with the venue.
+ *
  * Then the archived staff members past their `retain_until` that no `record` entry names any
  * more, with their assignments, and the push subscriptions revoked 31 days ago (by the account or
  * by the push service's 404/410; #83). An alert's delivery state is in its `details` and goes with
@@ -1118,6 +1164,41 @@ export async function purgeService(
     for (const venue of venueRows) {
       const { night, record } = serviceRetentionCutoffs(now, venue.timezone, venue.dayEndsAt)
       const ofVenue = sql`venue_id = ${venue.id}`
+      // Song requests, the part that goes before the payments (#521). The awaiting-play set and
+      // the cooldown that kept a song from being asked twice are the night's working rows and say
+      // nothing once the night is over, so they go with the other night rows. One supporter's row
+      // waits for the record cutoff, as the Log entries about his request do, and must go before
+      // the payments below: it names the payment that was his hold.
+      count(
+        counts,
+        'song_awaiting',
+        await deleteRows(tx, 'song_awaiting', sql`${ofVenue} and service_date < ${night}`),
+      )
+      count(
+        counts,
+        'song_cooldowns',
+        await deleteRows(tx, 'song_cooldowns', sql`${ofVenue} and service_date < ${night}`),
+      )
+      // A supporter's row goes when his request is past the cutoff, and also when his payment is
+      // itself due: the money's own 18 months are counted from the moment it settled, which can
+      // fall before the service day 18 months back, and a hold whose payment may go while its row
+      // still names it would stop the money's retention dead. The bare column names in
+      // `paymentDue` belong to the payments in the subquery, as they do in the lock deletion of
+      // `deleteDuePayments`.
+      count(
+        counts,
+        'song_supports',
+        await deleteRows(
+          tx,
+          'song_supports',
+          sql`${ofVenue} and (song_request_id in (select r.id from restro.song_requests r
+                                                   where r.venue_id = ${venue.id}
+                                                     and r.service_date < ${record})
+                           or payment_id in (select id from restro.payments
+                                              where venue_id = ${venue.id}
+                                                and ${paymentDue(now)}))`,
+        ),
+      )
       await deleteDuePayments(tx, venue.id, now, counts)
       // The sent orders due: past their date, named by no payment, and not the original of a
       // kept duplicate (the kept rows are closed over `duplicate_of`).
@@ -1218,6 +1299,50 @@ export async function purgeService(
               and not exists (select 1 from restro.payments s where s.sitting_id = sittings.id)`,
         ),
       )
+      // The song requests past the record cutoff, now that the payments that named them have gone
+      // and nothing of the night still holds them, then the nights no request belongs to any more
+      // and the price rows no request was priced by. A request a payment still names is kept, as a
+      // sitting is: the money's own 18 months decide, and they are never shorter.
+      count(
+        counts,
+        'song_requests',
+        await deleteRows(
+          tx,
+          'song_requests',
+          sql`${ofVenue} and service_date < ${record}
+              and not exists (select 1 from restro.song_supports s
+                               where s.song_request_id = song_requests.id)
+              and not exists (select 1 from restro.song_awaiting a
+                               where a.song_request_id = song_requests.id)
+              and not exists (select 1 from restro.song_cooldowns c
+                               where c.last_request_id = song_requests.id)
+              and not exists (select 1 from restro.payments p
+                               where p.song_request_id = song_requests.id)`,
+        ),
+      )
+      count(
+        counts,
+        'song_nights',
+        await deleteRows(
+          tx,
+          'song_nights',
+          sql`${ofVenue} and service_date < ${record}
+              and not exists (select 1 from restro.song_requests r
+                               where r.venue_id = ${venue.id}
+                                 and r.service_date = song_nights.service_date)`,
+        ),
+      )
+      count(
+        counts,
+        'song_prices',
+        await deleteRows(
+          tx,
+          'song_prices',
+          sql`${ofVenue} and ended_at is not null
+              and not exists (select 1 from restro.song_requests r
+                               where r.price_id = song_prices.id)`,
+        ),
+      )
     }
     // Archived staff members, once no record entry names them (as its actor or in its details).
     const archivedAndFree = sql`archived_at is not null and retain_until is not null
@@ -1299,6 +1424,32 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
   const openPurgePool = () =>
     createPool(deps.purgeDatabaseUrl, { max: 1, applicationName: 'restro-worker-purge' })
 
+  /**
+   * Tells the team that a purge run failed, then lets the error through. A refusal the purge
+   * cannot answer — a foreign key no step clears, a row a grant does not reach — aborts its
+   * transaction and erases nothing, and D83 gives that work to no one else: nobody would notice
+   * from the outside, because nothing erased looks exactly like nothing due. The run is already
+   * written down as failed with its reason (`trackedRun`) and pg-boss retries it; this is the part
+   * that reaches a person. The connection string never goes in the message.
+   */
+  const tellTheTeam = async (log: WorkerContext['log'], what: string, error: unknown) => {
+    const text = withoutSecrets(
+      `The purge (${what}) failed at ${new Date().toISOString()}. ${summarizeError(error)}. ` +
+        'Nothing of that transaction was erased; the run is in job_runs as failed.',
+      deps.purgeDatabaseUrl,
+    )
+    const notify = deps.notify ?? null
+    if (notify === null) {
+      log.error({ err: error }, `the team could not be told the purge failed: ${text}`)
+      return
+    }
+    try {
+      await notify(text)
+    } catch (notifyError) {
+      log.error({ err: notifyError }, `the team could not be told the purge failed: ${text}`)
+    }
+  }
+
   const purgeOne = defineJob<PurgeVenueJob>({
     name: JOB_NAMES.purgeVenue,
     options: {
@@ -1343,6 +1494,9 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
             },
           )
         }
+      } catch (error) {
+        await tellTheTeam(context.log, 'a venue', error)
+        throw error
       } finally {
         await purgePool.end()
       }
@@ -1365,11 +1519,13 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
     },
     async handler(_jobs, context: WorkerContext) {
       const now = context.now()
-      const organizations = await withSystem(context.pool, (tx) =>
-        tx.select({ id: authOrganization.id }).from(authOrganization),
-      )
       const purgePool = openPurgePool()
       try {
+        // Inside the try: a tick that cannot even read the organisations has failed, and a failure
+        // nobody is told about is the one thing a purge must never be (D83).
+        const organizations = await withSystem(context.pool, (tx) =>
+          tx.select({ id: authOrganization.id }).from(authOrganization),
+        )
         // Platform-level, no organisation: its own step, so a failure here never stops the
         // organisations' runs.
         try {
@@ -1433,6 +1589,9 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
             },
           )
         }
+      } catch (error) {
+        await tellTheTeam(context.log, 'the daily tick', error)
+        throw error
       } finally {
         await purgePool.end()
       }

@@ -38,14 +38,14 @@ const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('butto
 const dialog = (name: string) => screen.getByRole('dialog', { name })
 
 describe('the demo host', () => {
-  it('starts with a table: one waiter round, a total, and the "Preview" marker on the sheet', () => {
+  it('starts with a table: one waiter sent order, a total, and the "Preview" marker on the sheet', () => {
     render(<Demo />)
     click('Your table’s bill')
     const sheet = dialog('Your table’s bill')
     expect(sheet.querySelector('.ro-preview')?.textContent).toBe('Preview')
-    const rounds = sheet.querySelectorAll('.ro-round')
-    expect(rounds).toHaveLength(1)
-    expect(rounds[0]?.getAttribute('data-source')).toBe('staff')
+    const sentOrders = sheet.querySelectorAll('.ro-sent-order')
+    expect(sentOrders).toHaveLength(1)
+    expect(sentOrders[0]?.getAttribute('data-source')).toBe('staff')
     expect(sheet.textContent).toContain('Still water 750 ml')
     expect(sheet.textContent).toContain('2×Glass of house wine')
     expect(sheet.querySelector('.ro-sum.is-big')?.textContent).toBe('Table total€22.30') // 4,50 + 14,00 + 3,80
@@ -81,7 +81,7 @@ describe('the demo host', () => {
     expect(bag.querySelector('[data-removed-line]')).toBeNull()
   })
 
-  it('keeps the table’s order, accepts a Send after about 800 ms and adds it as one guest round, which moves from received to served', async () => {
+  it('keeps the table’s order, accepts a Send after about 800 ms and adds it as one guest sent order, which moves from received to served', async () => {
     render(<Demo />)
     click('Add Hummus')
     await later(0)
@@ -106,17 +106,20 @@ describe('the demo host', () => {
     click('Your table’s bill')
 
     const bill = dialog('Your table’s bill')
-    const rounds = [...bill.querySelectorAll('.ro-round')]
-    expect(rounds.map((round) => round.getAttribute('data-source'))).toEqual(['staff', 'guest'])
-    expect(rounds[1]?.textContent).toContain('Hummus')
-    expect(rounds[1]?.textContent).toContain('Mojito')
-    expect(within(rounds[1] as HTMLElement).getAllByText('Received')).toHaveLength(2)
+    const sentOrders = [...bill.querySelectorAll('.ro-sent-order')]
+    expect(sentOrders.map((sentOrder) => sentOrder.getAttribute('data-source'))).toEqual([
+      'staff',
+      'guest',
+    ])
+    expect(sentOrders[1]?.textContent).toContain('Hummus')
+    expect(sentOrders[1]?.textContent).toContain('Mojito')
+    expect(within(sentOrders[1] as HTMLElement).getAllByText('Received')).toHaveLength(2)
     expect(bill.querySelector('.ro-sum.is-big')?.textContent).toBe('Table total€39.30') // 22,30 + 17,00
 
     await later(DEMO_DELAYS.preparing)
-    expect(within(rounds[1] as HTMLElement).getAllByText('Preparing')).toHaveLength(2)
+    expect(within(sentOrders[1] as HTMLElement).getAllByText('Preparing')).toHaveLength(2)
     await later(DEMO_DELAYS.served - DEMO_DELAYS.preparing)
-    expect(within(rounds[1] as HTMLElement).getAllByText('Served')).toHaveLength(2)
+    expect(within(sentOrders[1] as HTMLElement).getAllByText('Served')).toHaveLength(2)
   })
 
   it('rejects an order with something that is no longer for sale', async () => {
@@ -141,9 +144,9 @@ describe('the demo host', () => {
     const answer = await pending
     expect(answer.status).toBe('rejected')
     expect(answer.message?.text).toContain('no longer available')
-    expect(result.current.state.bill?.rounds.filter((round) => round.origin === 'guest')).toEqual(
-      [],
-    )
+    expect(
+      result.current.state.bill?.sentOrders.filter((sentOrder) => sentOrder.origin === 'guest'),
+    ).toEqual([])
   })
 
   it('answers a repeat of an action with the first answer, and adds nothing twice (idempotency)', async () => {
@@ -159,8 +162,8 @@ describe('the demo host', () => {
     expect(await first).toBe(await second)
     const third = await result.current.dispatch(command) // and after
     expect(third).toBe(await first)
-    const rounds = result.current.state.bill?.rounds ?? []
-    expect(rounds.filter((round) => round.origin === 'guest')).toHaveLength(1)
+    const sentOrders = result.current.state.bill?.sentOrders ?? []
+    expect(sentOrders.filter((sentOrder) => sentOrder.origin === 'guest')).toHaveLength(1)
     expect(result.current.state.bill?.total.minor).toBe(2230 + 2000)
     expect(result.current.state.preview).toBe(true)
   })

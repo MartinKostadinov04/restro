@@ -1,5 +1,5 @@
 // A late answer re-writes the closed night's order numbers (#659; D144). `sent_order.answer` (and
-// `payment.answer` for a pay-first round) can settle a sent order of a night that already has its
+// `payment.answer` for a pay-first sent order) can settle a sent order of a night that already has its
 // `service_days` row: Unconfirmed is a settled state, so the close lets the night go with one. D144
 // says a night that is written again is written whole, so the answer re-writes what the night says
 // about its sent orders, in the command's own transaction, after the command's row locks, under the

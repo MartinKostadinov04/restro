@@ -38,9 +38,9 @@ export function Overlay({
   readonly closeLabel: string
   readonly onClose: () => void
   readonly children: ReactNode
-  /** The dish page: full screen, a round back button over the photo. */
+  /** The dish page: full screen, a sent order back button over the photo. */
   readonly detail?: boolean
-  /** The dish as a sheet (the Dish page's kind): the sheets' panel, tall, a round close button over its photo. */
+  /** The dish as a sheet (the Dish page's kind): the sheets' panel, tall, a sent order close button over its photo. */
   readonly dish?: boolean
   /** The dialog is on its way out (the exit animation is playing). */
   readonly leaving?: boolean

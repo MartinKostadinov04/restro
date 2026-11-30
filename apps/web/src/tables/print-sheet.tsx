@@ -5,7 +5,7 @@
 // print stylesheet (`@page` A4, a page break after every sheet), and the browser's "Print / Save as
 // PDF" turns it into the file. The A4 page (210 × 296 mm, two across, three down) is the print
 // layout only: on a screen a sheet is at most A4 wide and its cards flow to the window, so a phone
-// never scrolls sideways (WCAG 1.4.10; screen round 11-18, S22). The cards are always black on
+// never scrolls sideways (WCAG 1.4.10; screen review 11-18, S22). The cards are always black on
 // white (a code must scan whatever the admin's theme is) and always in both languages (it is
 // printed matter, not interface).
 import bg from '../../messages/bg.json'

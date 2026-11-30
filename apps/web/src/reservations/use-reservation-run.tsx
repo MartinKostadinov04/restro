@@ -57,7 +57,7 @@ export interface RvAgain {
 
 /**
  * The line said when a write that gives a party its spots back could not (C5 of the 11-18 screen
- * round, review of #479), chosen by the refusal the core kept (`spotsWhy`): "someone else took
+ * sent order, review of #479), chosen by the refusal the core kept (`spotsWhy`): "someone else took
  * them" only for `spot_taken`; any other reason (a spot taken off the plan) is named as it is.
  * Null when the spots came back.
  */

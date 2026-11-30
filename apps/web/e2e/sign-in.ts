@@ -1,7 +1,7 @@
 // The one way a spec signs a person in through the login form (#617).
 //
 // Every spec used to carry its own copy of a retry loop: fill the form, give the page eight
-// seconds to leave /login, and on any failure sleep a flat ten seconds and go round again. It
+// seconds to leave /login, and on any failure sleep a flat ten seconds and go around again. It
 // could not tell a refused sign-in from a slow one, so a slow one that did succeed sent the second
 // turn to a page with no form and the `fill` waited out the whole hook budget. This helper asks the
 // one question that matters, "what did the sign-in answer?", and bounds every wait, so a sign-in

@@ -13,8 +13,8 @@
 //    go) and the lines stay on the order;
 // 4. the guards (`send-guards.ts`, #78): what the POS can't take goes through the waiter (a note or
 //    options that don't reach the ticket: `order_from_waiter`; a table with no POS bill where
-//    first items don't open one: `needs_first_item`); the same round in the last 15 minutes asks
-//    first (`duplicate_order`, until a new action confirms it); and a round over the venue's cap
+//    first items don't open one: `needs_first_item`); the same sent order in the last 15 minutes asks
+//    first (`duplicate_order`, until a new action confirms it); and a sent order over the venue's cap
 //    or past its pace refuses (`guard_tripped`) and pauses the table for "ask your waiter";
 // 5. the lines leave the order, a `waiting` sent order is written with a short reference a waiter
 //    reads (K7Q), each line's note is kept apart (`sent_order_notes`), and the table is touched.
@@ -67,7 +67,7 @@ import { readTableCapabilities } from './table-capabilities'
 /**
  * The pay-first refusals that take the pay part alone and leave the Send's bill lines to go (#293,
  * DA-1): the phone's own payment limits (`rate_limited`), the venue's smallest card payment
- * and the table's three open payments (`table_busy`, #517). Every other refusal is about the round
+ * and the table's three open payments (`table_busy`, #517). Every other refusal is about the sent order
  * itself or about paying here, and refuses the whole Send.
  */
 const PAY_FIRST_PART_ONLY: ReadonlySet<string> = new Set([

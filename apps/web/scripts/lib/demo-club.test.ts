@@ -1,6 +1,6 @@
 // The demo club described against the two files it has to agree with: the ported paper plan and
 // the simulated POS scenario. Pure: no database, no HTTP, no simulator. Every name the night
-// mentions (an open table, a bill, a round, a call, a party, the blocked booth) must exist on both
+// mentions (an open table, a bill, a sent order, a call, a party, the blocked booth) must exist on both
 // sides, or the seed would write a club whose screens point at nothing — which is the one failure
 // Martin would meet as an empty screen rather than as an error.
 import { readFileSync } from 'node:fs'
@@ -19,9 +19,9 @@ import {
   DEMO_DESCRIPTIONS,
   DEMO_HIDDEN_ARTICLE,
   DEMO_OPEN_TABLES,
+  DEMO_ORDER_ADDITIONS,
   DEMO_PARTIES,
   DEMO_PEOPLE,
-  DEMO_ROUNDS,
   DEMO_SCENARIO,
   DEMO_SOLD_OUT_ARTICLE,
   DEMO_WAITING,
@@ -46,7 +46,7 @@ const switches = ((): Record<string, unknown> => {
   return on as Record<string, unknown>
 })()
 
-/** The spots that take orders, by name: the only ones a Table, a bill or a round can name. */
+/** The spots that take orders, by name: the only ones a Table, a bill or a sent order can name. */
 const ordering = new Map(
   plan.spots.filter((spot) => spot.takesOrders).map((spot) => [spot.name, spot] as const),
 )
@@ -125,19 +125,19 @@ describe('the demo night', () => {
     DEMO_BILLS.map((bill) => bill.table),
   )
   onlyRealTables(
-    'the rounds in the bag',
-    DEMO_ROUNDS.map((round) => round.table),
+    'the sent orders in the bag',
+    DEMO_ORDER_ADDITIONS.map((addition) => addition.table),
   )
   onlyRealTables(
     'the waiter calls',
     DEMO_CALLS.map((call) => call.table),
   )
 
-  it('opens every table a bill, a round or a call belongs to', () => {
+  it('opens every table a bill, a sent order or a call belongs to', () => {
     const open = new Set<string>(DEMO_OPEN_TABLES)
     for (const bill of DEMO_BILLS) expect(open.has(bill.table), `bill ${bill.table}`).toBe(true)
-    for (const round of DEMO_ROUNDS) {
-      expect(open.has(round.table), `round ${round.table}`).toBe(true)
+    for (const addition of DEMO_ORDER_ADDITIONS) {
+      expect(open.has(addition.table), `sent order ${addition.table}`).toBe(true)
     }
     for (const call of DEMO_CALLS) expect(open.has(call.table), `call ${call.table}`).toBe(true)
   })
@@ -184,7 +184,7 @@ describe('the demo night', () => {
       if (bill.paidMinor > 0) partPaid += 1
     }
     expect(partPaid).toBe(1)
-    // One bill carries a line the POS says Restro entered: a round that has reached the till.
+    // One bill carries a line the POS says Restro entered: a sent order that has reached the till.
     expect(DEMO_BILLS.some((bill) => bill.rows.some((row) => row.by === 'restro'))).toBe(true)
   })
 
@@ -192,8 +192,8 @@ describe('the demo night', () => {
     const items = new Map(
       scenario.sections.flatMap((section) => section.items.map((item) => [item.article, item])),
     )
-    for (const round of DEMO_ROUNDS) {
-      for (const line of round.lines) {
+    for (const addition of DEMO_ORDER_ADDITIONS) {
+      for (const line of addition.lines) {
         const item = items.get(line.article)
         expect(item, `the menu does not sell ${line.article}`).toBeDefined()
         expect(line.qty).toBeGreaterThan(0)

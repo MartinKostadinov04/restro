@@ -111,7 +111,7 @@ async function readSlots(
         eq(sourceLinks.integrationId, integrationId),
         inArray(sourceLinks.nodeId, [...itemIds]),
         // The lapse pass clears a mark whatever became of the link since: a mark on an item whose
-        // link went `missing` or `deleted` would otherwise stay for good (screen round 11-18, S26).
+        // link went `missing` or `deleted` would otherwise stay for good (screen review 11-18, S26).
         anyLinkState ? undefined : eq(sourceLinks.state, 'active'),
       ),
     )

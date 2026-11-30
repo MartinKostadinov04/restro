@@ -98,7 +98,7 @@ test('asks for the hold time first, then opens the switches', async ({ browser }
   const hold = page.getByLabel('Мястото се пази')
   await hold.fill('120')
   await hold.press('Enter')
-  // The toast says what changed (S14 of the 11-18 screen round).
+  // The toast says what changed (S14 of the 11-18 screen review).
   await expect(page.getByText('Мястото се пази 120 мин.').first()).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Мястото се пази')).toHaveValue('120')

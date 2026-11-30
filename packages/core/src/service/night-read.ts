@@ -1199,7 +1199,7 @@ export async function readNight(
         and(
           eq(sentOrders.venueId, venue.id),
           eq(sentOrders.serviceDate, day),
-          // A pay-first round is answered through its payment (#113), which To fix lists itself.
+          // A pay-first sent order is answered through its payment (#113), which To fix lists itself.
           eq(sentOrders.kind, 'on_bill'),
           today
             ? eq(sentOrders.state, 'unconfirmed')

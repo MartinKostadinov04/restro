@@ -10,7 +10,7 @@
 // and the count written once are pinned on Postgres (packages/core night-end.test.ts) and as rules
 // (night-end-rules.test.ts); the worker does not run here.
 //
-// The fixture: scripts/seed-tonight-e2e.ts `night busy` (open tables, Table 1 with a round sent onto
+// The fixture: scripts/seed-tonight-e2e.ts `night busy` (open tables, Table 1 with a sent order placed onto
 // its bill) and `book book` (Иванова booked past her hour and Димитров still to come, both
 // Reserved; Петров seated). e2e/night-end-hours.ts gives the club a closing hour still ahead
 // (06:59), so ending the night now is ending it early. The admin is read in English, then in

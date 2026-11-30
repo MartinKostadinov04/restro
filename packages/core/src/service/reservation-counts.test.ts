@@ -499,7 +499,7 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
     })
 
     it('leaves the closed night alone when the command names no night', async () => {
-      // The contract the other way round: nothing is guessed from the rows or the clock.
+      // The contract the other way around: nothing is guessed from the rows or the clock.
       const row = await seedReservation(world, NIGHT_B, 'booking', 'finished', 2)
       await closeNight(NIGHT_B)
       expect(await write(false, row)).toBe('accepted')

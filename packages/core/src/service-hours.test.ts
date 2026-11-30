@@ -353,7 +353,7 @@ describe('the night across the clock changes, minute by minute (Europe/Sofia)', 
           last = day
         }
       }),
-      // 03:15 to 03:45 sit in the repeated hour (Sofia, 25 Oct): each round hits the bug.
+      // 03:15 to 03:45 sit in the repeated hour (Sofia, 25 Oct): each sent order hits the bug.
       { numRuns: 96, examples: [['03:30']] },
     )
   })

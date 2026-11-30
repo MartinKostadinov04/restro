@@ -1,9 +1,9 @@
 // Pay-first items (#113) on a real Postgres, as the restro_app role: a Send splits into its
-// on-the-bill round and a `pay_first` payment with its own waiting sent order, the pay-first lines
+// on-the-sent order on the bill and a `pay_first` payment with its own waiting sent order, the pay-first lines
 // held on the order; it is offered only where the POS opens a bill that names itself and paying
-// is on; a payment that ends before the POS frees its lines; once the round is entered nothing
+// is on; a payment that ends before the POS frees its lines; once the sent order is entered nothing
 // releases it on its own (a lower POS total is captured, a higher one or an unknown entry is
-// `unconfirmed` for a manager, whose answer settles the round's sent order). Skipped without a
+// `unconfirmed` for a manager, whose answer settles the sent order's sent order). Skipped without a
 // database.
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -328,7 +328,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     sittingId = await world.openSitting(tableId)
   })
 
-  it('splits a Send: the bill round as before, the pay-first lines a payment of their own', async () => {
+  it('splits a Send: the sent order on the bill as before, the pay-first lines a payment of their own', async () => {
     const id = await split()
     const row = await payment(id)
     expect(row).toMatchObject({ kind: 'pay_first', state: 'requested' })
@@ -602,7 +602,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(await orderLines()).toEqual([['gin', 2, null]])
   })
 
-  it('once entered, the round is Added and leaves the order; a lower POS total is captured', async () => {
+  it('once entered, the sent order is Added and leaves the order; a lower POS total is captured', async () => {
     const id = await split()
     await entered(id)
     expect(await sentOrder((await payment(id))?.sent_order_id)).toMatchObject({
@@ -617,7 +617,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(await payment(id)).toMatchObject({ state: 'checked', amount_minor: '1200' })
   })
 
-  it('never releases a round entered on its own: a higher total is unconfirmed, for a manager', async () => {
+  it('never releases a sent order entered on its own: a higher total is unconfirmed, for a manager', async () => {
     const id = await split()
     await entered(id)
     expect(await checked(id, 1600)).toMatchObject({
@@ -639,7 +639,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(await alerts(id)).toEqual([{ kind: 'payment_unconfirmed', done: true }])
     expect(await checked(id, 1600)).toMatchObject({ details: { state: 'unconfirmed' } })
     expect((await alerts(id)).map((alert) => alert.done).sort()).toEqual([false, true])
-    // "Not on the till": the hold is released, the round Not sent.
+    // "Not on the till": the hold is released, the sent order Not sent.
     expect((await answer(id, 'not_on_till')).result).toMatchObject({
       status: 'accepted',
       details: { state: 'cancelling' },
@@ -658,7 +658,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     ).toMatchObject({ status: 'accepted', details: { state: 'released' } })
   })
 
-  it('never takes a bill that is not the round for it, whatever its total', async () => {
+  it('never takes a bill that is not the sent order for it, whatever its total', async () => {
     const id = await split()
     await entered(id)
     expect(
@@ -673,7 +673,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     ).toMatchObject({ details: { state: 'unconfirmed', why: 'not_the_round' } })
   })
 
-  it('an entry with an unknown outcome is unconfirmed; "No receipt" cancels the round', async () => {
+  it('an entry with an unknown outcome is unconfirmed; "No receipt" cancels the sent order', async () => {
     const id = await split()
     await queued(id)
     await world.owner.query(
@@ -693,7 +693,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     ).toMatchObject({ details: { state: 'unconfirmed' } })
     const sentOrderId = (await payment(id))?.sent_order_id
     expect(await sentOrder(sentOrderId)).toMatchObject({ state: 'unconfirmed' })
-    // The round may be on the POS: its lines left the order, and nothing releases it unasked.
+    // The sent order may be on the POS: its lines left the order, and nothing releases it unasked.
     expect(await orderLines()).toEqual([])
     expect(await alerts(id)).toEqual([{ kind: 'payment_unconfirmed', done: false }])
     expect((await answer(id, 'receipt_printed')).result).toMatchObject({ status: 'refused' })
@@ -723,7 +723,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
       code: 'not_found',
     })
     const firstSent = (await payment(id))?.sent_order_id
-    // The POS may still hold the round: nothing comes back until a manager has looked.
+    // The POS may still hold the sent order: nothing comes back until a manager has looked.
     expect(await orderLines()).toEqual([])
 
     expect((await answer(id, 'not_on_till')).result).toMatchObject({ status: 'accepted' })
@@ -735,7 +735,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     })
     expect(await orderLines()).toEqual([['gin', 2, null]])
 
-    // The card is released by the worker's next step, with the round's lines still in the bag.
+    // The card is released by the worker's next step, with the sent order's lines still in the bag.
     expect(
       await step({
         type: 'payment.settle',
@@ -747,14 +747,14 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(await payment(id)).toMatchObject({ state: 'released', reason: 'not_on_till' })
     expect(await orderLines()).toEqual([['gin', 2, null]])
 
-    // Try again: one new payment for the same round, on a sent order of its own.
+    // Try again: one new payment for the same sent order, on a sent order of its own.
     const again = await send([], [line(gin, 2)])
     expect(again.result).toMatchObject({ status: 'accepted' })
     const next = again.result.details.paymentId as string
     expect(next).not.toBe(id)
     expect((await payment(next))?.sent_order_id).not.toBe(firstSent)
     expect(await orderLines()).toEqual([['gin', 2, next]])
-    // A second tap finds nothing left to send: the round went once.
+    // A second tap finds nothing left to send: the sent order went once.
     expect((await send([], [line(gin, 2)])).result).toMatchObject({ status: 'refused' })
     const { rows } = await world.owner.query(
       `select count(*)::int as n from restro.payments where sitting_id = $1 and state <> 'released'`,
@@ -812,7 +812,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(await orderLines()).toEqual([])
   })
 
-  it('"on the till" after an unknown entry takes the round on to its check, its sent order Added', async () => {
+  it('"on the till" after an unknown entry takes the sent order on to its check, its sent order Added', async () => {
     const id = await split()
     await queued(id)
     await recordStep(id, 'addLines', 'unknown')
