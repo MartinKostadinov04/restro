@@ -32,7 +32,12 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
-import { PAYMENT_DISPUTED_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
+import {
+  PAYMENT_DISPUTED_KIND,
+  PAYMENT_REFUNDED_KIND,
+  PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
+  PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+} from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, tablePaymentOnly } from './payment-kind'
@@ -49,7 +54,7 @@ import {
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
 import { recordPrepaymentRefund } from './reservations/money'
-import { alertRefundWhileDeducted } from './reservations/prepayment-deduction'
+import { alertWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
 
 // The service path imports nothing under connectors/ (no-outbound.test.ts), so the reading's shape
@@ -373,7 +378,7 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
   )
   // A refund while a card payment takes this prepayment off a bill (D181): the owners are told.
   if (refundedMinor > payment.refundedMinor) {
-    await alertRefundWhileDeducted(stx, prepayment.reservationId)
+    await alertWhileDeducted(stx, prepayment.reservationId, PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND)
   }
   return accepted(null, {
     details: {
@@ -434,6 +439,11 @@ async function observeDispute(
       updatedAt: sql`now()`,
     })
     await logDispute(stx, locked, 'open')
+    // A booking's prepayment whose credit a card payment holds to take off a bill (D181): the
+    // owners are told once, as for a refund.
+    if (payment.kind === 'prepayment' && payment.reservationId !== null) {
+      await alertWhileDeducted(stx, payment.reservationId, PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND)
+    }
     return { disputeOpenedAt: now, disputeClosedAt: null, disputeDueAt: dueAt }
   }
   // `won` or `lost`: the to-do leaves, and the payment is kept six months from now (M6).

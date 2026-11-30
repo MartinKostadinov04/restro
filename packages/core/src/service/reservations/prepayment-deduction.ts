@@ -11,6 +11,8 @@
 // - exactly one reservation of the party holds a credit, its money came online, and the POS itself
 //   issued that prepayment's receipt into its part-payment department (#585: `issued`), never a
 //   number typed back from the till;
+// - no card dispute on that prepayment is open or lost (#656): the guest's bank may take the money
+//   back, so it is not spent on a bill. A won dispute, or none, changes nothing;
 // - the payment's picked lines are worth at least the credit: one advance, one receipt (deducting
 //   across several receipts is unknown, D181).
 //
@@ -26,7 +28,10 @@ import { z } from 'zod'
 import { newId } from '../../ids'
 import { readModules } from '../../modules'
 import type { RecordedServiceCapabilities } from '../../service-capabilities-config'
-import { PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND } from '../alert-rules'
+import type {
+  PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
+  PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+} from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import { readVenueCapabilities } from '../table-capabilities'
@@ -80,8 +85,9 @@ export interface Advance {
 
 /**
  * The advance of a party whose credit may come off the bill (D181), or null: exactly one of its
- * reservations holds a credit, its money came online, and the POS issued that prepayment's receipt
- * (`issued`, #585). `credits` is `creditOf`'s, each above 0. Plain reads.
+ * reservations holds a credit, its money came online, the POS issued that prepayment's receipt
+ * (`issued`, #585), and no card dispute on it is open or lost (#656). `credits` is `creditOf`'s,
+ * each above 0. Plain reads.
  */
 export async function advanceOf(
   tx: Readable,
@@ -96,6 +102,7 @@ export async function advanceOf(
       receiptNumber: payments.receiptNumber,
       receiptToBringAt: payments.receiptToBringAt,
       receiptBroughtAt: payments.receiptBroughtAt,
+      dispute: payments.dispute,
     })
     .from(reservations)
     .innerJoin(
@@ -110,18 +117,27 @@ export async function advanceOf(
     .where(and(eq(reservations.id, only.reservationId), eq(reservations.venueId, venueId)))
   if (row === undefined || row.prepayMethod !== 'online') return null
   if (prepaymentReceiptState(row) !== 'issued') return null
+  // The guest's bank may take it back: D180's reserve alone, so the party pays with the waiter.
+  if (row.dispute === 'open' || row.dispute === 'lost') return null
   return { reservationId: only.reservationId, creditMinor: only.creditMinor }
 }
 
+/** What happened to a booking's prepayment while a card payment holds its credit (D181). */
+export type WhileDeductedKind =
+  | typeof PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND
+  | typeof PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND
+
 /**
- * A booking's prepayment refunded in the provider's dashboard (`payment.observe`, #584) while a card
- * payment holds its credit to take off a bill (D181): the party may get the money back twice. The
- * owners are told once per such payment, with its table; nothing is blocked or undone. Plain reads
- * and one alert row; called under the prepayment's own lock.
+ * A booking's prepayment refunded in the provider's dashboard (#584), or disputed by the guest's
+ * bank (#656), both read by `payment.observe`, while a card payment holds its credit to take off a
+ * bill (D181): the party may get the money back twice. The owners are told once per such payment
+ * and kind, with its table; nothing is blocked or undone. Plain reads and one alert row; called
+ * under the prepayment's own lock.
  */
-export async function alertRefundWhileDeducted(
+export async function alertWhileDeducted(
   stx: ServiceTx,
   reservationId: string,
+  kind: WhileDeductedKind,
 ): Promise<void> {
   const [holder] = await stx.tx
     .select({ id: payments.id, tableId: payments.tableId, sittingId: payments.sittingId })
@@ -138,11 +154,7 @@ export async function alertRefundWhileDeducted(
     .select({ id: alerts.id })
     .from(alerts)
     .where(
-      and(
-        eq(alerts.venueId, stx.venueId),
-        eq(alerts.kind, PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND),
-        eq(alerts.subjectId, holder.id),
-      ),
+      and(eq(alerts.venueId, stx.venueId), eq(alerts.kind, kind), eq(alerts.subjectId, holder.id)),
     )
     .limit(1)
   if (told !== undefined) return
@@ -152,7 +164,7 @@ export async function alertRefundWhileDeducted(
     tenantId: stx.tenantId,
     venueId: stx.venueId,
     serviceDate: stx.serviceDate,
-    kind: PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+    kind,
     audience: 'venue',
     subjectId: holder.id,
     permission: 'money.follow_up',
@@ -165,7 +177,7 @@ export async function alertRefundWhileDeducted(
     kind: 'alert.raised',
     tableId: holder.tableId,
     sittingId: holder.sittingId,
-    reason: PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+    reason: kind,
     details: { alertId: id },
   })
 }

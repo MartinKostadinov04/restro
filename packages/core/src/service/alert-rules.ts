@@ -101,6 +101,11 @@ export const PREPAYMENT_DEDUCTION_UNPROVEN_KIND = 'prepayment_deduction_unproven
  */
 export const PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND = 'prepayment_refunded_while_deducted'
 /**
+ * A card dispute opened on a booking's prepayment (#656) while a card payment holds its credit to
+ * take off a bill (D181, #682): the guest's bank may take it back as well. Owners check.
+ */
+export const PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND = 'prepayment_disputed_while_deducted'
+/**
  * A card payment was disputed with the guest's bank (#222; decision log 5.11): the group is told
  * once, with the table and the payment's day and no amount. It closes when the dispute closes.
  */
@@ -337,10 +342,12 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
   // A prepayment taken off a bill (D181) that the closed bill does not prove, or that was refunded
-  // in the provider's dashboard meanwhile: a signal for the owners to look, pushed to them once, and
-  // the team once. Neither blocks anything; a person presses Done once they have looked.
+  // in the provider's dashboard or disputed by the guest's bank meanwhile: a signal for the owners
+  // to look, pushed to them once, and the team once. None blocks anything; a person presses Done
+  // once they have looked.
   [PREPAYMENT_DEDUCTION_UNPROVEN_KIND]: ownersOnce,
   [PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND]: ownersOnce,
+  [PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND]: ownersOnce,
   [PAYMENT_DISPUTED_KIND]: { ...NOBODY, venueTelegram: venueGroup },
   [PAYMENT_ACCOUNT_LOST_KIND]: {
     ...NOBODY,

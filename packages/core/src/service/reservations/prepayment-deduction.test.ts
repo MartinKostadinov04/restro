@@ -5,7 +5,9 @@
 // claim is the payment's own; it goes with every end without a close and stays on `unconfirmed`.
 // Two phones never claim one credit; another venue can neither switch the setting here nor lend a
 // table its party's credit; and the setting is refused where the prepayment is off or no POS of the
-// venue can take it off. Skipped without a database.
+// venue can take it off. A card dispute open or lost on the prepayment keeps it on the waiter's
+// side (#656); one opening while a payment holds the credit tells the owners once. Skipped without
+// a database.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -162,6 +164,31 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
       { billIdKey: KEY },
     )
     if (result.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(result)}`)
+  }
+
+  /** The provider's reading of a party's prepayment: its refunds and its dispute. */
+  const observePrepayment = (
+    party: string,
+    reading: {
+      readonly refunds?: readonly { ref: string; amountMinor: number }[]
+      readonly dispute?: 'open' | 'won' | 'lost' | null
+    },
+  ) => {
+    const prepayment = prepayments.get(party)
+    return applyService(
+      world.app,
+      {
+        type: 'payment.observe',
+        paymentId: prepayment?.id,
+        providerKind: 'sim-pay',
+        providerPaymentRef: prepayment?.ref,
+        capturedMinor: 20_000,
+        refunds: (reading.refunds ?? []).map((one) => ({ ...one, failed: false })),
+        dispute: reading.dispute ?? null,
+        disputeDueAt: reading.dispute === 'open' ? '2026-12-20T00:00:00.000Z' : null,
+      } as never,
+      { ...worker(), via: 'provider' },
+    )
   }
 
   /** The worker, as the payment route's jobs run. */
@@ -609,21 +636,8 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
     const code = await codeOn('C1')
     expect(await pay(code, 'whole')).toMatchObject({ status: 'accepted' })
     const claim = await lastPayment('C1')
-    const prepayment = prepayments.get(party)
     const observe = (refunds: readonly { ref: string; amountMinor: number }[]) =>
-      applyService(
-        world.app,
-        {
-          type: 'payment.observe',
-          paymentId: prepayment?.id,
-          providerKind: 'sim-pay',
-          providerPaymentRef: prepayment?.ref,
-          capturedMinor: 20_000,
-          refunds: refunds.map((one) => ({ ...one, failed: false })),
-          dispute: null,
-        } as never,
-        { ...worker(), via: 'provider' },
-      )
+      observePrepayment(party, { refunds })
     expect((await observe([{ ref: 're_1', amountMinor: 5_000 }])).result).toMatchObject({
       status: 'accepted',
     })
@@ -643,6 +657,99 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
         details: { paymentId: claim?.id, tableId: tableOf('C1'), reservationId: party },
       }),
     ])
+  })
+
+  it('takes nothing off a prepayment whose card dispute is open or lost; a won one is taken off', async () => {
+    for (const [dispute, deducts] of [
+      ['open', false],
+      ['lost', false],
+      ['won', true],
+    ] as const) {
+      const party = await prepaidOnline(['C1'])
+      await record('C1', [30_000, 24_000])
+      const code = await codeOn('C1')
+      // A won dispute was open first, as the provider reads it.
+      if (dispute !== 'open') {
+        expect((await observePrepayment(party, { dispute: 'open' })).result).toMatchObject({
+          status: 'accepted',
+        })
+      }
+      expect((await observePrepayment(party, { dispute })).result, dispute).toMatchObject({
+        status: 'accepted',
+      })
+      const shown = (await phoneState(code)).bill
+      expect(shown?.prepaidMinor, dispute).toBe(20_000)
+      expect(shown?.prepaidOffBill, dispute).toBe(deducts ? true : undefined)
+      if (deducts) {
+        expect(await pay(code, 'whole'), dispute).toMatchObject({ status: 'accepted' })
+        expect(await lastPayment('C1')).toMatchObject({ advance_reservation_id: party })
+      } else {
+        // D180's reserve: the party settles the credit with the waiter.
+        expect(await pay(code, 'whole'), dispute).toMatchObject({
+          status: 'rejected',
+          code: 'prepayment_reserved',
+        })
+      }
+      await world.owner.query(
+        `update restro.payments set state = 'released', reason = 'test', settled_at = now()
+          where venue_id = $1 and settled_at is null`,
+        [world.venueId],
+      )
+      await world.owner.query(
+        `update restro.payment_lines set open = false where venue_id = $1 and open`,
+        [world.venueId],
+      )
+      await world.owner.query(
+        `update restro.reservations set status = 'finished', ended_at = now()
+          where id = $1`,
+        [party],
+      )
+      await world.owner.query(
+        `update restro.reservation_spots set released_at = now()
+          where released_at is null and tenant_id = $1`,
+        [world.tenantId],
+      )
+      await world.owner.query(
+        `update restro.sittings set ended_at = now(), end_reason = 'staff_closed'
+          where venue_id = $1 and ended_at is null`,
+        [world.venueId],
+      )
+    }
+  })
+
+  it('tells the owners once when a card dispute opens while a payment holds the credit', async () => {
+    const party = await prepaidOnline(['C1'])
+    await record('C1', [30_000, 24_000])
+    const code = await codeOn('C1')
+    expect(await pay(code, 'whole')).toMatchObject({ status: 'accepted' })
+    const claim = await lastPayment('C1')
+    expect((await observePrepayment(party, { dispute: 'open' })).result).toMatchObject({
+      status: 'accepted',
+    })
+    // The same open dispute read again, and a refund beside it: no second dispute alert.
+    expect((await observePrepayment(party, { dispute: 'open' })).result).toMatchObject({
+      status: 'accepted',
+    })
+    expect(await alertsOf('prepayment_disputed_while_deducted', claim?.id ?? '')).toEqual([
+      expect.objectContaining({
+        details: { paymentId: claim?.id, tableId: tableOf('C1'), reservationId: party },
+      }),
+    ])
+    // #656's own alert about the dispute stands beside it.
+    expect(await alertsOf('payment_disputed', prepayments.get(party)?.id ?? '')).toHaveLength(1)
+  })
+
+  it('tells nobody about a dispute when no payment holds the credit', async () => {
+    const party = await prepaidOnline(['C1'])
+    expect((await observePrepayment(party, { dispute: 'open' })).result).toMatchObject({
+      status: 'accepted',
+    })
+    const told = await world.owner.query(
+      `select 1 from restro.alerts
+        where kind = 'prepayment_disputed_while_deducted' and details->>'reservationId' = $1`,
+      [party],
+    )
+    expect(told.rowCount).toBe(0)
   })
 
   it("lets no other venue switch the setting here, nor take another venue's party's credit", async () => {

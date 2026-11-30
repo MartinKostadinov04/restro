@@ -127,6 +127,9 @@ interface Strings {
   /** A booking's prepayment refunded in the provider while a card payment takes it off a bill. */
   readonly refundedWhileDeducted: (venue: string, table: string) => string
   readonly refundedWhileDeductedBody: (provider: string) => string
+  /** A card dispute on a booking's prepayment while a card payment takes it off a bill (#656). */
+  readonly disputedWhileDeducted: (venue: string, table: string) => string
+  readonly disputedWhileDeductedBody: (provider: string) => string
   /** A refund the provider shows (#222): the group is told, with no amount. */
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
   /** The same about a booking's prepayment (#584), which has no table: no word assumes one. */
@@ -231,6 +234,10 @@ const EN: Strings = {
     `${venue}: a prepayment taken off a bill was refunded (${table})`,
   refundedWhileDeductedBody: (provider) =>
     `The booking’s prepayment was refunded in ${provider} while a card payment took it off the table’s bill. The party may get it back twice. Check both.`,
+  disputedWhileDeducted: (venue, table) =>
+    `${venue}: card dispute on a prepayment taken off a bill (${table})`,
+  disputedWhileDeductedBody: (provider) =>
+    `The guest’s bank opened a card dispute on the booking’s prepayment while a card payment took it off the table’s bill. The party may get it back twice. Answer the dispute in ${provider} and check the bill.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -340,6 +347,10 @@ const BG: Strings = {
     `${venue}: върнато е предплащане, приспаднато от сметка (${table})`,
   refundedWhileDeductedBody: (provider) =>
     `Предплащането по резервацията е върнато в ${provider}, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Проверете и двете.`,
+  disputedWhileDeducted: (venue, table) =>
+    `${venue}: спор по картово плащане на предплащане, приспаднато от сметка (${table})`,
+  disputedWhileDeductedBody: (provider) =>
+    `Банката на госта откри спор по картово плащане на предплащането по резервацията, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Отговорете на спора в ${provider} и проверете сметката.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -596,6 +607,11 @@ export function alertMessage(
       return {
         title: words.refundedWhileDeducted(venueName, table),
         body: words.refundedWhileDeductedBody(provider),
+      }
+    case 'prepayment_disputed_while_deducted':
+      return {
+        title: words.disputedWhileDeducted(venueName, table),
+        body: words.disputedWhileDeductedBody(provider),
       }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }
