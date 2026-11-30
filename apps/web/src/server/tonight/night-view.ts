@@ -624,9 +624,12 @@ export function logLineView(
             details:
               line.scope?.kind === 'bar'
                 ? { scope: 'bar', barName: line.scope.name }
-                : alertItem === undefined
-                  ? {}
-                  : { name: alertItem },
+                : alertItem !== undefined
+                  ? { name: alertItem }
+                  : // A payment's alert with no table is a booking's prepayment (#657, #661).
+                    line.paymentId !== null && line.table === null
+                    ? { booking: true }
+                    : {},
           },
           {
             locale: input.locale,

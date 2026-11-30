@@ -168,6 +168,7 @@ describe('one reservation’s sheet', () => {
       confirmLink: true,
       record: false,
       amountMinor: 2000,
+      closeUnresolved: false,
     },
     history: [
       {
@@ -232,6 +233,7 @@ describe('one reservation’s sheet', () => {
       record: false,
       amountMinor: 2000,
       currency: 'BGN',
+      closeUnresolved: false,
     })
     const off = rvDetailView(detail(), SOFIA, PAYING_OFF).prepaymentOffers
     expect([off.link, off.confirmLink]).toEqual([false, false])

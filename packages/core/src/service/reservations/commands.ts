@@ -93,23 +93,28 @@ import {
   setSpotSeats,
 } from './plan'
 import {
+  closePrepaymentUnresolved,
   OnlinePrepaymentSchema,
   PrepaymentAmountSchema,
   PrepaymentCancelSchema,
   PrepaymentCapturedSchema,
   PrepaymentCheckSchema,
+  PrepaymentCloseUnresolvedSchema,
   PrepaymentHoldCreatedSchema,
   PrepaymentHoldUnknownSchema,
   PrepaymentSettleSchema,
+  PrepaymentStuckSchema,
   prepaymentCancel,
   prepaymentCaptured,
   prepaymentCheck,
   prepaymentHoldCreated,
   prepaymentHoldUnknown,
   prepaymentSettle,
+  prepaymentStuck,
   setOnlinePrepayment,
   setPrepaymentAmount,
 } from './prepayment'
+import { PrepaymentOffBillSchema, setPrepaymentOffBill } from './prepayment-deduction'
 import {
   GuestPaySchema,
   PaidInCashSchema,
@@ -626,6 +631,16 @@ export const RESERVATION_COMMANDS = {
     idempotency: 'by_nature',
     handle: setOnlinePrepayment,
   }),
+  // Taking the prepayment off the bill when guests pay in the app (D181, #682): the same class.
+  'reservation_prepayment_off_bill.set': defineCommand({
+    schema: PrepaymentOffBillSchema,
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: setPrepaymentOffBill,
+  }),
   // The amount Confirm takes, on the reservation's sheet: money on a reservation, the pay rule's
   // own key (Manager-class, which a venue may give a hostess).
   'reservation.prepayment_amount': defineCommand({
@@ -697,6 +712,26 @@ export const RESERVATION_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: prepaymentCaptured,
+  }),
+  // A prepayment that has not moved past the recovery's bound (#661): Restro's team is told once.
+  'prepayment.stuck': defineCommand({
+    schema: PrepaymentStuckSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentStuck,
+  }),
+  // "Close as unresolved" (#661, Martin 11-30): a prepayment that never settled, 7 days past its
+  // capture deadline, closed in Restro only. An owner's: the provider's own right
+  // (`settings.connect_payments`, which disconnecting the provider asks too, and only Owner holds
+  // of the default roles), on the person's own sign-in, never a PIN on a shared device.
+  'reservation.prepayment_close_unresolved': defineCommand({
+    schema: PrepaymentCloseUnresolvedSchema,
+    origins: ['staff'],
+    permission: 'settings.connect_payments',
+    freshSignIn: true,
+    idempotency: 'by_nature',
+    handle: closePrepaymentUnresolved,
   }),
   // --- A prepayment still waiting for the guest's money (#583; D136) -------------------------
   // Sending the payment link and recording cash are for whoever manages the booking book

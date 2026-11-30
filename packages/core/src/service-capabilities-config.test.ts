@@ -39,6 +39,7 @@ describe('the recorded service capabilities (#78)', () => {
       severalBillsPerTable: false,
       closeWithSeveralPayments: false,
       prepaymentReceipt: false,
+      advanceDiscountOnClose: false,
     })
     expect(
       readServiceCapabilities({
@@ -58,6 +59,7 @@ describe('the recorded service capabilities (#78)', () => {
       severalBillsPerTable: false,
       closeWithSeveralPayments: false,
       prepaymentReceipt: false,
+      advanceDiscountOnClose: false,
     })
     expect(
       readServiceCapabilities({
@@ -67,6 +69,14 @@ describe('the recorded service capabilities (#78)', () => {
         }),
       }),
     ).toMatchObject({ recordTipOnClose: true })
+    expect(
+      readServiceCapabilities({
+        service_capabilities: storedServiceCapabilities({
+          ...NO_SERVICE_CAPABILITIES,
+          advanceDiscountOnClose: true,
+        }),
+      }),
+    ).toMatchObject({ advanceDiscountOnClose: true })
     expect(
       readServiceCapabilities({
         service_capabilities: storedServiceCapabilities({

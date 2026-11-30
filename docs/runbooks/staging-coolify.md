@@ -117,12 +117,18 @@ worker and never the web app.
 | `PUBLIC_BASE_URL` | ✓ | ✓ | | `<staging address>`: the address in that link, and on the web app the table QR codes' default. The worker refuses `GUEST_LINK_KEY` without it |
 | `STRIPE_NOTICE_SECRET` | ✓ | | | the signing secret of the test-mode endpoint (§8); can be blank at the first deploy |
 | `STRIPE_SECRET_KEY` | | ✓ | | the `rk_test_…` key |
+| `DATABASE_URL_BACKUP` | | ✓ | | the backup role's (`restro_backup`) string, built like `DATABASE_URL` and ending the same `sslmode=verify-full&sslrootcert=/tmp/supabase-ca.crt`; blank means no backup job (#339, D143) |
+| `BACKUP_STORE` | | ✓ | | `r2` |
+| `R2_ACCOUNT_ID` | | ✓ | | the Cloudflare account id (names the account, grants nothing) |
+| `R2_BACKUP_BUCKET` | | ✓ | | the name of the dumps' own private bucket |
+| `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY` | | ✓ | | the dumps' own key, scoped to that bucket only |
+| `R2_BACKUP_ENDPOINT` | | ✓ | | blank (the default is the EU endpoint) |
 | `SIM_POS_CONTROL_TOKEN` | | | ✓ | a fresh random value |
 
 Optional, and left blank on staging unless the lead says otherwise: `VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
 `docs/runbooks/staging-deploy.md` §6) and `SUPPORT_EMAIL` (the one shared company support address the "No organisation yet" page names for asking an invite, #474; the line stays hidden while it is blank; Martin sets the value) (web); `STRIPE_REFUND_KEY`, `BARSY_PRODUCTION_HOSTS`, the Telegram,
 Healthchecks, Web Push and receipt-email settings (worker); `SIM_POS_SCENARIO` (the simulator's
-starting scenario, `quiet-night` when blank).
+starting scenario, `club-biad` when blank: the demo club's, §11).
 
 Already written in the Compose file, so not in your paste: `ASSET_STORE` and `PUBLISH_STORE`
 (`local`), the shared folder they use, `PAYMENTS_ENV=staging`, `PAYMENTS_PROVIDER=stripe`,
@@ -221,4 +227,69 @@ Only Restro's team switches refunds from Restro back on after a stop, never an o
 ## 10. Not in this runbook
 
 Production (its host is open, D172), Sentry, Resend, the Telegram bot, the public R2 bucket, the
-CDN domain and the database backups (`DATABASE_URL_BACKUP` stays unset on staging).
+CDN domain. The database backups are switched on with the `DATABASE_URL_BACKUP` rows of the §5 table (#339); while that one is blank the worker runs no backup job.
+
+## 11. The demo club on staging (#700)
+
+The "Staging demo club" workflow sets up Club Biad (the club of `pnpm db:seed:demo`) on the
+staging database, set up as a real restaurant would run it. You asked for this on 11-30. It is the
+one case where the demo seed writes beyond this PC. It does that through a staging-only guard of
+its own: the staging pooler, as the app role, from that workflow. The local seed's guard is
+unchanged (D67). The run is safe to repeat: a second run brings the club back to the same state.
+
+**Once, before the first run:**
+
+1. This change is merged into `staging`, and Coolify has redeployed (§7), so the `sim-pos` service
+   runs the club's scenario. If you ever set `SIM_POS_SCENARIO` in Coolify, clear it (or set it
+   to `club-biad`) and redeploy. With another scenario the worker's next floor read takes the
+   club's tables away.
+2. Any pending migration has run (`staging-deploy.md` §3).
+3. GitHub → Settings → Environments → `staging` → **Add environment secret**, three times:
+
+| Secret | Where the value comes from |
+| --- | --- |
+| `STAGING_DEMO_PASSWORD` | a fresh password, 8 characters or more, that you keep in your password manager as "Restro staging demo club". Every demo account signs in with it |
+| `STAGING_SEAL_PUBLIC_KEY` | the same value as `SEAL_PUBLIC_KEY` in Coolify (§5). The tables' QR codes are sealed with it |
+| `STAGING_STAFF_PIN_PEPPER` | the same value as `STAFF_PIN_PEPPER` in Coolify (§5). Every staff member gets a PIN with it |
+
+The run also uses three secrets that are already there: `SUPABASE_CA_CERT`,
+`STAGING_DATABASE_URL` and `STAGING_DATABASE_URL_OWNER`. Only their host and project ref are
+read; the run never logs in as the owner.
+
+**Each run:**
+
+1. GitHub → **Actions** → **Staging demo club** → **Run workflow**, branch **`staging`**. Tick
+   `seed_night` only if you want a night already in progress: open tables, orders in the bag,
+   waiter calls and tonight's book, keyed by the venue's service day.
+2. **Review deployments** → tick `staging` → **Approve and deploy**.
+3. The run's last line lists counts (venues, menu items, tables, spots, staff) and the sign-in
+   addresses, all `@club-biad.test`. It never prints the guest address: its code is random on
+   purpose (D68). Tell the lead the run number.
+
+**Sign in:** `<staging address>`, as `owner@club-biad.test` (or `manager@`, `host@`,
+`waiter1@`, `waiter2@`, `bar@`), with `<from your password manager>`. The guest page and the QR
+sheet are reached from the venue inside the app.
+
+**Check that the worker syncs from `sim-pos`:**
+
+- The simulated POS connection → **Sync history** shows a new **Tables read** run marked
+  **Completed** within about six minutes of the run. The seed's own read is the first line; the
+  worker reads the floor again every five minutes. A **Failed** run means the worker could not
+  reach `sim-pos`: send the lead its line, not Coolify's logs.
+- With `seed_night` ticked: Tonight shows the simulator's bills on tables 9, 22 and 45 within a
+  minute or two. The worker reads the bill of every table open for phones.
+
+**What the run sets up, and what waits for you:**
+
+| Set up by the run | Waits for you (names only; values never in chat) |
+| --- | --- |
+| Six accounts: the owner, and five staff on the default roles, each with a PIN | — |
+| The venue on the simulated POS: its floor, tables and areas, the QR codes, the menu with allergens and descriptions, one item hidden | — |
+| The ported floor plan, the Club design, and the legal details with the privacy link | — |
+| Ordering every night 22:00–06:00, the location check off, and the guest services: ordering, the bag and the bill, waiter calls, Pay | Card payments: the venue's Settings → Paying → Connect, Stripe's hosted test onboarding. It needs `STRIPE_SECRET_KEY` (worker), `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (web build) and `STRIPE_NOTICE_SECRET` (web), all in Coolify (§5, §8). Until then a guest's Pay is refused |
+| Reservations: the rules, the booking page open (guests ask for a night and an Area; staff confirm) | Prepayments: switched on in Reservations settings once card payments are connected. Guest emails need `RESEND_API_KEY`, `GUEST_EMAIL_FROM_ADDRESS`, `GUEST_LINK_KEY` and `PUBLIC_BASE_URL` (worker); `GUEST_LINK_KEY` and `PUBLIC_BASE_URL` on web too |
+| The Ordering and Reservations modules on | Song requests: not built yet. Their switch stays off and needs no key |
+| The published menu, booking file and QR files, written by the worker's publish job | Receipts by email: `RECEIPT_FROM_ADDRESS` with `RESEND_API_KEY` (worker). Staff push alerts: `VAPID_PUBLIC_KEY` (web and worker), `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (worker). Telegram: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_TEAM_CHAT_ID` (worker) |
+
+**If it fails:** send the lead the run number and the name of the red step. Its messages name
+settings, never values. Running it again is safe.

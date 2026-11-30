@@ -16,6 +16,11 @@
 // Both need `reservations.manage` (Martin 11-30 on #322), each logged under the person's name; a
 // role without it sees no buttons and one line. The amount stays `reservations.pay_rule`'s, so a
 // role with manage and not the pay rule sees the two buttons and reads the amount as text.
+//
+// A prepayment whose payment never settled, 7 days past its capture deadline (#661), offers an
+// owner **Close as unresolved**: it closes the prepayment in Restro only, nothing is sent to the
+// payment provider, and both the confirmation and the closed line say to check the payment in the
+// provider's dashboard. Only on the owner's own sign-in, never on a shared device.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
@@ -33,6 +38,7 @@ import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { WRAPS } from '@/lib/wrapping'
 import {
+  closeUnresolvedPrepaymentAction,
   paidInCashAction,
   sendPaymentLinkAction,
   setPrepaymentAmountAction,
@@ -140,6 +146,13 @@ export interface CashPayment {
   readonly done: () => void
 }
 
+/** One "Close as unresolved", as the confirmation asks for it (#661). */
+export interface UnresolvedClose {
+  readonly reservationId: string
+  readonly party: PartyName
+  readonly done: () => void
+}
+
 /** The refusals the two buttons can say more about than the general wording. */
 function usePendingRefusal() {
   const t = useTranslations('reservations')
@@ -156,6 +169,7 @@ function usePendingRefusal() {
         if (error === 'prepayment_busy') return t('pp_busy')
         if (error === 'prepayment_settled') return t('pp_settled')
         if (error === 'prepayment_not_asked') return t('pp_not_asked')
+        if (error === 'prepayment_not_overdue') return t('pp_unres_early')
         if (error === 'prepayment_amount_changed' && typeof details?.amountMinor === 'number') {
           return t('pp_cash_changed', { amount: money(details.amountMinor, currency) })
         }
@@ -217,7 +231,20 @@ export function usePrepaymentPending({
       }),
     [money, onChanged, refusal, run, t, venueId],
   )
-  return { sendLink, paidInCash }
+  // An owner's, on a fresh sign-in (#661): no PIN sheet, a shared device is refused.
+  const closeUnresolved = useCallback(
+    ({ reservationId, party, done }: UnresolvedClose) =>
+      run({
+        id: `rv-prepay-unresolved:${reservationId}`,
+        done: t('pp_unres_done', { party }),
+        act: () => closeUnresolvedPrepaymentAction({ venueId, reservationId }),
+        refusal: refusal(''),
+        onDone: () => done(),
+        after: onChanged,
+      }),
+    [onChanged, refusal, run, t, venueId],
+  )
+  return { sendLink, paidInCash, closeUnresolved }
 }
 
 /** The words of each state, with the amount where it has one. */
@@ -229,6 +256,7 @@ const STATE_WORDS = {
   not_taken: 'pp_not_taken',
   lapsed: 'pp_lapsed',
   cash: 'pp_cash',
+  unresolved: 'pp_unresolved',
 } as const
 
 /** A plain shape check of a typed address: the server's own check decides. */
@@ -366,6 +394,7 @@ export function PrepaymentSection({
   onAmount,
   onSendLink,
   onCash,
+  onCloseUnresolved,
 }: {
   detail: RvDetailView
   frame: RvFrame
@@ -376,6 +405,8 @@ export function PrepaymentSection({
   onSendLink?: ((send: PaymentLinkSend) => void) | undefined
   /** "Paid in cash" (#583); absent where the screen offers it not. */
   onCash?: ((payment: CashPayment) => void) | undefined
+  /** "Close as unresolved" (#661); absent where the screen offers it not. */
+  onCloseUnresolved?: ((close: UnresolvedClose) => void) | undefined
 }) {
   const t = useTranslations('reservations')
   const money = useMoney()
@@ -383,7 +414,7 @@ export function PrepaymentSection({
   const savedText = prepayment === null ? '' : minorToDecimal(prepayment.amountMinor)
   const [text, setText] = useState(savedText)
   const [problem, setProblem] = useState<string | null>(null)
-  const [asking, setAsking] = useState<'link' | 'cash' | null>(null)
+  const [asking, setAsking] = useState<'link' | 'cash' | 'unresolved' | null>(null)
   useEffect(() => {
     setText(savedText)
     setProblem(null)
@@ -393,6 +424,7 @@ export function PrepaymentSection({
   // The amount the money is wanted for: the booking's own, else what the link would ask.
   const cashMinor = prepayment?.amountMinor ?? offers.amountMinor
   const offersCash = offers.cash && onCash !== undefined && cashMinor !== null
+  const offersClose = offers.closeUnresolved && onCloseUnresolved !== undefined
   if (prepayment === null && !offersLink) return null
 
   const currency = prepayment?.currency ?? offers.currency
@@ -408,11 +440,13 @@ export function PrepaymentSection({
   const words =
     prepayment === null
       ? null
-      : answered && prepayment.state === 'held'
-        ? 'pp_held_answered'
-        : prepayment.life === 'pending'
-          ? 'pp_pending'
-          : STATE_WORDS[prepayment.state]
+      : prepayment.state === 'unresolved'
+        ? STATE_WORDS.unresolved
+        : answered && prepayment.state === 'held'
+          ? 'pp_held_answered'
+          : prepayment.life === 'pending'
+            ? 'pp_pending'
+            : STATE_WORDS[prepayment.state]
   // On a shared device the controls are drawn and the PIN sheet names the person (D141). The
   // amount is the pay rule's; the payment link and "Paid in cash" are the booking book's (#322).
   const mayPay = frame.can.payRule || frame.device
@@ -518,6 +552,36 @@ export function PrepaymentSection({
               party,
               amountMinor: cashMinor,
               currency,
+              done: () => setAsking(null),
+            })
+          }
+        />
+      ) : null}
+      {offersClose ? (
+        <Button
+          type="button"
+          variant="outline"
+          className={WRAPS}
+          disabled={busy}
+          data-testid="rv-prepay-unresolved"
+          onClick={() => setAsking('unresolved')}
+        >
+          {t('pp_unres_do')}
+        </Button>
+      ) : null}
+      {asking === 'unresolved' && onCloseUnresolved !== undefined ? (
+        <ConfirmDialog
+          testId="rv-prepay-unresolved-dialog"
+          title={t('pp_unres_t', { party })}
+          body={t('pp_unres_b', { amount })}
+          doLabel={t('pp_unres_do')}
+          keepLabel={t('pp_unres_keep')}
+          busy={busy}
+          onKeep={() => setAsking(null)}
+          onDo={() =>
+            onCloseUnresolved({
+              reservationId: detail.row.id,
+              party,
               done: () => setAsking(null),
             })
           }

@@ -34,7 +34,7 @@ import {
   venueTables,
   withTenant,
 } from '@restro/db'
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
@@ -464,8 +464,13 @@ export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> 
     .where(
       and(
         eq(payments.venueId, stx.venueId),
-        // A reservation's prepayment still held (#582) is money in flight too, on purpose.
-        or(isNull(payments.settledAt), eq(payments.state, 'unconfirmed')),
+        // A reservation's prepayment still held (#582) is money in flight too, on purpose. One an
+        // owner closed as unresolved (#661, `unconfirmed`) is not: its owner checks it in the
+        // provider's dashboard, and only a table's unconfirmed close still waits for an answer.
+        or(
+          isNull(payments.settledAt),
+          and(eq(payments.state, 'unconfirmed'), ne(payments.kind, 'prepayment')),
+        ),
       ),
     )
     .limit(1)

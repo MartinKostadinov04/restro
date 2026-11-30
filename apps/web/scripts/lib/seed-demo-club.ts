@@ -13,6 +13,10 @@
 // Safe to repeat. The venue, the instance, the menu and the plan are found before they are made;
 // the spots are found by name and saved again, so a second run moves them rather than being
 // refused the name; the Tables come from the floor reading, which collapses onto what is there.
+//
+// Where it runs changes a few choices (`DemoClubOptions`, `demo-seed-plan.ts`): locally it records
+// a simulated payment account and writes the published files itself; on staging the owner connects
+// the real provider, and the worker's publish job writes the files on the volume it shares.
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import {
   CALL_WAITER_KINDS,
@@ -20,6 +24,7 @@ import {
   type ChangeSetOp,
   DEFAULT_ORDERING_SETTINGS,
   type IntegrationId,
+  JOB_NAMES,
   type LocalizedText,
   menuPath,
   type NodeId,
@@ -27,6 +32,7 @@ import {
   OWNER_TICKS,
   readDesign,
   readOrderingSettings,
+  type TenantId,
   type VenueId,
 } from '@restro/core'
 import {
@@ -43,6 +49,7 @@ import {
   publishMenu,
   setFloorSource,
   setGuestFeatures,
+  setModules,
   startJobRun,
   updateIntegration,
   upsertBarsyVenues,
@@ -55,6 +62,7 @@ import { writeOrganizationIndex } from '../../../worker/src/publish/organization
 import { writeTableTokenFiles } from '../../../worker/src/publish/table-tokens'
 import { setItemHiddenOps } from '../../src/composer/ops'
 import { valuesOfStyle } from '../../src/design/design-draft'
+import { enqueueJob } from '../../src/server/jobs'
 import { readSeededReservations, runWorkerCommand } from '../../src/server/seed/service'
 import { runSettingsCommand } from '../../src/server/settings/command'
 import { CLUB_BIAD_KINDS, type ClubBiadSpot, clubBiadFloor } from './club-biad-plan'
@@ -82,9 +90,9 @@ import {
   DEMO_VENUE_SPOT,
   DEMO_WEEK,
   demoGuestHost,
-  demoSimHost,
   loadDemoClubFloor,
 } from './demo-club'
+import { type DemoClubOptions, type DemoFilesOut, localDemoSeedPlan } from './demo-seed-plan'
 
 /** What the club's half of the seed leaves behind, for the night's half and the printed summary. */
 export interface SeededDemoClub {
@@ -112,6 +120,8 @@ export interface SeededDemoClub {
   readonly spotIds: ReadonlyMap<string, string>
   /** How many Tables were given a code on this run. */
   readonly codesIssued: number
+  /** How the published files went out. */
+  readonly published: DemoFilesOut
 }
 
 /** The owner whose screens the settings commands run as. */
@@ -132,8 +142,8 @@ async function venueOf(pool: DbPool, tenantId: string): Promise<VenueId> {
   return made.id as VenueId
 }
 
-/** The simulated instance, found by its name or created, pointed at the local simulator. */
-async function instanceOf(pool: DbPool, tenantId: string): Promise<IntegrationId> {
+/** The simulated instance, found by its name or created, pointed at the run's simulator. */
+async function instanceOf(pool: DbPool, tenantId: string, simHost: string): Promise<IntegrationId> {
   const [found] = await withTenant(pool, tenantId, (tx) =>
     tx
       .select({ id: integrations.id })
@@ -153,11 +163,11 @@ async function instanceOf(pool: DbPool, tenantId: string): Promise<IntegrationId
       await createIntegration(pool, tenantId, {
         kind: 'sim',
         name: DEMO_INSTANCE_NAME,
-        host: demoSimHost(),
+        host: simHost,
       })
     ).id
   await updateIntegration(pool, tenantId, id, {
-    host: demoSimHost(),
+    host: simHost,
     config: { sim_scenario: DEMO_SCENARIO },
     status: 'connected',
   })
@@ -603,11 +613,38 @@ async function seedPaying(scope: Scope, integrationId: string): Promise<void> {
   }
 }
 
+/**
+ * The club set up whole, as a real one runs (staging, #700): its modules switched on by name
+ * rather than read from the venue's age, and the booking page open, guests asking for a night and
+ * an Area, each request confirmed by the staff. Song requests stay off: only their switch exists
+ * (`modules.ts`, T82). The booking page needs the turn time (`seedSettings`) and the plan's Areas
+ * (`seedPlan`) first. Every command is idempotent by nature, so a repeat run changes nothing.
+ */
+async function seedWholeClub(scope: Scope): Promise<void> {
+  await setModules(scope.pool, scope.tenantId, {
+    venueId: scope.venueId,
+    modules: { ordering: true, reservations: true, song_requests: false },
+  })
+  const page = await runSettingsCommand(
+    scope,
+    { type: 'reservation_online.set', bookingPage: true },
+    { own: true },
+  )
+  if (!page.ok) throw new Error(`the club's booking page was refused: ${page.error}`)
+  const guests = await runSettingsCommand(
+    scope,
+    { type: 'reservation_online_guests.set', guestMay: 'area', autoConfirm: false },
+    { own: true },
+  )
+  if (!guests.ok) throw new Error(`what guests may ask for was refused: ${guests.error}`)
+}
+
 /** Builds the demo club, up to the published snapshot. */
 export async function seedDemoClub(
   pool: DbPool,
   tenantId: string,
   owner: DemoClubOwner,
+  options: DemoClubOptions = localDemoSeedPlan(process.env).club,
 ): Promise<SeededDemoClub> {
   const sealKey = process.env.SEAL_PUBLIC_KEY?.trim()
   if (!sealKey) {
@@ -615,7 +652,7 @@ export async function seedDemoClub(
   }
 
   const venueId = await venueOf(pool, tenantId)
-  const integrationId = await instanceOf(pool, tenantId)
+  const integrationId = await instanceOf(pool, tenantId, options.simHost)
   const menu = await provisionMenu(pool, tenantId, venueId)
 
   // The till venue the club serves, then the POS's floor and its catalogue.
@@ -651,8 +688,9 @@ export async function seedDemoClub(
     operator: false,
   }
   await seedSettings(scope)
-  await seedPaying(scope, integrationId)
+  if (options.paying === 'simulated_account') await seedPaying(scope, integrationId)
   const plan = await seedPlan(scope, tableIds)
+  if (options.wholeClub) await seedWholeClub(scope)
   await seedDesign(pool, tenantId, venueId)
   await setGuestFeatures(pool, tenantId, {
     venueId,
@@ -675,12 +713,7 @@ export async function seedDemoClub(
   if (published.status === 'held') {
     throw new Error('the club menu was held, not published: check the composer for data issues')
   }
-  const store = await createPublishStore(publishStoreConfig(process.env))
-  const deps = { pool, store, now: () => new Date() }
-  await writePublishFiles(deps, { tenantId, menuId: menu.id, venueId })
-  await writeLiveOverlay(deps, { tenantId, menuId: menu.id, venueId })
-  await writeOrganizationIndex(deps, tenantId)
-  await writeTableTokenFiles({ pool, store }, { tenantId, venueId, retired: [] })
+  const filesOut = await publishFiles(pool, tenantId, venueId, menu.id, options.publish)
 
   const [venue] = await withTenant(pool, tenantId, (tx) =>
     tx.select({ publicId: venues.publicId }).from(venues).where(eq(venues.id, venueId)),
@@ -704,7 +737,40 @@ export async function seedDemoClub(
     optionsByKey: menuCounts.optionsByKey,
     spotIds: plan.spotIds,
     codesIssued: issued.issued,
+    published: filesOut,
   }
+}
+
+/**
+ * The published files: written from here, as the publish job writes them, or left to that job
+ * itself where the files live on a volume only the worker reaches (staging). The job publishes
+ * again (`unchanged`: the snapshot is already the current one) and then writes the menu's files,
+ * `live.json`, the organisation's index and the booking file, and queues the table codes' files.
+ */
+async function publishFiles(
+  pool: DbPool,
+  tenantId: string,
+  venueId: VenueId,
+  menuId: NodeId,
+  how: DemoClubOptions['publish'],
+): Promise<DemoFilesOut> {
+  if (how === 'queue_worker') {
+    const job = await enqueueJob(JOB_NAMES.publishMenu, {
+      tenantId: tenantId as TenantId,
+      menuId,
+      venueId,
+      reason: 'manual',
+      actor: 'system',
+    })
+    return job === null ? 'already_queued' : 'queued'
+  }
+  const store = await createPublishStore(publishStoreConfig(process.env))
+  const deps = { pool, store, now: () => new Date() }
+  await writePublishFiles(deps, { tenantId, menuId, venueId })
+  await writeLiveOverlay(deps, { tenantId, menuId, venueId })
+  await writeOrganizationIndex(deps, tenantId)
+  await writeTableTokenFiles({ pool, store }, { tenantId, venueId, retired: [] })
+  return 'files_written'
 }
 
 /** The kinds the club's plan uses, for the printed summary. */

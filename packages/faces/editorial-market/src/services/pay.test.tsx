@@ -117,6 +117,45 @@ describe('choosing', () => {
     ).toBeTruthy()
   })
 
+  it('shows "Prepaid at booking" as the amount only, off the lines before the tip (D181)', () => {
+    const host = fakeHost({
+      ...base(),
+      tableBill: tableBillOf([tableLine(1, 'Gin', 3000), tableLine(2, 'Wine', 1500)], {
+        prepaidMinor: 2000,
+        prepaidOffBill: true,
+      }),
+    })
+    const { sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))
+    const row = sheet.querySelector('[data-slot="pay.prepaid"]')
+    expect(row?.textContent).toBe('Prepaid at booking-€20.00')
+    fireEvent.click(within(sheet).getByRole('button', { name: '10 %' }))
+    // €45.00 less €20.00, plus 10 % of the lines (€4.50).
+    expect(within(sheet).getByRole('button', { name: 'Pay €29.50' })).toBeTruthy()
+  })
+
+  it('draws no prepaid row where the host does not take it off, or the lines are worth less', () => {
+    const notOff = fakeHost({
+      ...base(),
+      tableBill: tableBillOf(undefined, { prepaidMinor: 2000 }),
+    })
+    const first = openPay(notOff)
+    fireEvent.click(within(first.sheet).getByRole('button', { name: 'The whole bill' }))
+    expect(first.sheet.querySelector('[data-slot="pay.prepaid"]')).toBeNull()
+    cleanup()
+    const tooLittle = fakeHost({
+      ...base(),
+      tableBill: tableBillOf([tableLine(1, 'Gin', 1500)], {
+        prepaidMinor: 2000,
+        prepaidOffBill: true,
+      }),
+    })
+    const second = openPay(tooLittle)
+    fireEvent.click(within(second.sheet).getByRole('button', { name: 'The whole bill' }))
+    expect(second.sheet.querySelector('[data-slot="pay.prepaid"]')).toBeNull()
+    expect(within(second.sheet).getByRole('button', { name: 'Pay €15.00' })).toBeTruthy()
+  })
+
   it('has no Pay entry while paying is off at the venue (#346), and a calm line while it is paused', () => {
     drawFace(fakeHost({ ...base(), paying: payingOf({ state: 'off' }) }))
     // The header's card icon leads nowhere when paying is off, so it is not drawn.

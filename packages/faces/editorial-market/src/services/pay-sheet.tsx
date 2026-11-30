@@ -517,7 +517,8 @@ export function PaySheet() {
     )
   }
 
-  const totals = choosePay(picks, tip, tipsOffered)
+  // The party's prepayment comes off the ticked lines where the host says so (D181).
+  const totals = choosePay(picks, tip, tipsOffered, bill)
   const block = payBlock(
     paying,
     bill,
@@ -688,6 +689,13 @@ export function PaySheet() {
             <span>{w.yourItems}</span>
             <b>{money(totals.itemsMinor)}</b>
           </div>
+          {totals.prepaidMinor > 0 ? (
+            // "Prepaid at booking −€200" (D181): the amount only, signed as a discount is.
+            <div className="ro-sum" data-slot="pay.prepaid">
+              <span>{w.prepaidAtBooking}</span>
+              <b>{money(-totals.prepaidMinor)}</b>
+            </div>
+          ) : null}
           {tipsOffered ? (
             <div className="ro-sum">
               <span>{w.tip}</span>

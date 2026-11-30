@@ -663,6 +663,11 @@ export const ATTACKS: readonly Attack[] = [
         prepaymentMinor: 2000,
       }),
   },
+  // The prepayment taken off the bill (D181, #682): B may not change how A's guests pay.
+  {
+    action: 'savePrepaymentOffBillAction',
+    call: (v) => reservations.savePrepaymentOffBillAction({ venueId: v.venues[0].id, on: true }),
+  },
   {
     action: 'startPlanAction',
     call: (v) =>
@@ -1567,6 +1572,17 @@ export const ATTACKS: readonly Attack[] = [
         venueId: x.id,
         reservationId: x.reservation,
         amountMinor: 100,
+      })
+    },
+  },
+  {
+    action: 'closeUnresolvedPrepaymentAction',
+    how: "the victim's prepayment closed as unresolved",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.closeUnresolvedPrepaymentAction({
+        venueId: x.id,
+        reservationId: x.reservation,
       })
     },
   },
@@ -2857,6 +2873,17 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         amountMinor: 100,
+      }),
+  },
+  {
+    action: 'closeUnresolvedPrepaymentAction',
+    // The attacker is his own venue's owner on a fresh sign-in, so the refusal is the victim's
+    // booking not being found in the attacker's venue, never a missing permission.
+    refusal: 'reservation_missing',
+    call: (v, a) =>
+      nightBook.closeUnresolvedPrepaymentAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
       }),
   },
   {

@@ -380,6 +380,40 @@ describe("a pay-first sent order's question (#113, #115)", () => {
   })
 })
 
+describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
+  const noTable = (locale: AlertLocale) => ({ ...context(locale), tableLabel: null })
+  const booking = { paymentId: 'py_1', reservationId: 'rv_1', tableId: null, amountMinor: 2000 }
+
+  it('words a refused capture by the booking, never a table or a bill', () => {
+    const failed = { kind: 'payment_capture_failed', details: booking }
+    expect(alertMessage(failed, noTable('en'), 'new')).toEqual({
+      title: 'Club Nova: a booking’s prepayment couldn’t be taken',
+      body: 'Nothing was charged, and the card hold was released.',
+    })
+    expect(alertMessage(failed, noTable('bg'), 'new')).toEqual({
+      title: 'Club Nova: предплащане по резервация не можа да бъде взето',
+      body: 'Нищо не е таксувано, а задържането по картата е освободено.',
+    })
+  })
+
+  it('words a stuck prepayment by the booking', () => {
+    const stuck = { kind: 'payment_stuck', details: { ...booking, state: 'cancelling' } }
+    expect(alertMessage(stuck, noTable('en'), 'new').title).toBe(
+      'Club Nova: a booking’s prepayment is not moving on',
+    )
+    expect(alertMessage(stuck, noTable('bg'), 'new').title).toBe(
+      'Club Nova: предплащане по резервация не продължава',
+    )
+  })
+
+  it('reads the Log’s own marker the same way, which keeps no details', () => {
+    const logged = { kind: 'payment_stuck', details: { booking: true } }
+    expect(alertMessage(logged, noTable('en'), 'new').title).toBe(
+      'Club Nova: a booking’s prepayment is not moving on',
+    )
+  })
+})
+
 describe('the refund and dispute alerts (#222)', () => {
   const refunded = {
     kind: 'payment_refunded',

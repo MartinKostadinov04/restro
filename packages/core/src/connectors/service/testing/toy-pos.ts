@@ -16,6 +16,7 @@ import type { ServiceConnector, ServiceContext } from '../connector'
 import { type PosRef, posRef } from '../pos-ref'
 import {
   type BillLine,
+  closeAdvanceRefusal,
   closePaymentsRefusal,
   type PayAndCloseResult,
   type PosBill,
@@ -388,6 +389,9 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
     payAndClose(ctx, request) {
       const paymentsRefusal = closePaymentsRefusal(request, capabilities.closeWithSeveralPayments)
       if (paymentsRefusal !== null) return Promise.resolve(refused(paymentsRefusal.code))
+      // The toy never takes a prepayment off a bill: it reads no closed bill back (D181).
+      const advanceRefusal = closeAdvanceRefusal(request, capabilities.advanceDiscountOnClose)
+      if (advanceRefusal !== null) return Promise.resolve(refused(advanceRefusal.code))
       if (request.tipMinor > 0 && !capabilities.recordTipOnClose) {
         return Promise.resolve(refused('not_supported'))
       }
