@@ -67,6 +67,7 @@ try {
 async function clear(venueId: string) {
   for (const table of [
     'song_awaiting',
+    'song_cooldowns',
     'song_supports',
     'song_requests',
     'song_nights',
