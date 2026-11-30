@@ -71,6 +71,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   openBills: null,
   endedEarly: false,
   reservationStatus: null,
+  songStatus: null,
   callKinds: [],
   callUndone: false,
   ...fields,

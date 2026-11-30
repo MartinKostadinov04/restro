@@ -131,6 +131,18 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   auth_organization: 'auth',
   auth_member: 'auth',
   auth_invitation: 'auth',
+  // song requests (#521): service rows of the night, so core, as every other service table is
+  // (sittings, sent orders, the Log, the locks). The money a supporter holds is a `payments` row,
+  // which is money above. Whether song requests become an area of their own, as reservations did,
+  // is a call for D103 itself and not for this ticket.
+  songs: 'core',
+  song_prices: 'core',
+  song_settings: 'core',
+  song_nights: 'core',
+  song_requests: 'core',
+  song_supports: 'core',
+  song_awaiting: 'core',
+  song_cooldowns: 'core',
   // jobs: the worker's own bookkeeping
   worker_heartbeats: 'jobs',
 }
