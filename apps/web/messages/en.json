@@ -3431,6 +3431,8 @@
     "sf_fail": "Couldn't load the staff. Check the connection; it tries again by itself.",
     "st_hours_lede": "When guests can order from their phones. A night ends at {dayEnd}; times after midnight belong to the same night.",
     "st_hours_none": "Phones can't order until you open at least one night.",
+    "st_hours_lede_open": "When the venue is open. A night ends at {dayEnd}; times after midnight belong to the same night.",
+    "st_hours_none_open": "No night is open yet.",
     "st_open": "Open",
     "st_closed": "Closed",
     "st_day_line": "{opens} – {closes} · last orders {last}",

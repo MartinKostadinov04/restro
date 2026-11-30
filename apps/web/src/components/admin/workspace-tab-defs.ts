@@ -450,9 +450,14 @@ export function screenAddressRedirect(
  * the screen it meant, with what that screen keeps. The composer is the Studio, the Design tab and
  * subtab the Design page (D129), the Integration tab Settings › General, the Publishing tab Settings
  * › Publish (D97), a Settings section its module's Settings (D156), an unknown tab and no tab at
- * all the Studio. What the person may open there is that screen's guard's to decide, after this.
+ * all the Studio. Hours goes where the venue's modules show it (`hoursScreenOf`, D155, #461), and
+ * to the venue's own Settings when neither module is on. What the person may open there is that
+ * screen's guard's to decide, after this.
  */
-export function legacyVenueAddress(query: VenueQuery): VenueAddress {
+export function legacyVenueAddress(
+  query: VenueQuery,
+  modules: Pick<VenueModules, 'ordering' | 'reservations'> = MODULES_BEFORE_THE_SWITCH,
+): VenueAddress {
   const requested = oneOf(query, 'tab')
   if (requested === 'design') return plainScreenAddress('design', query)
   const tab = workspaceTabOf(requested, { reservations: true })
@@ -463,9 +468,12 @@ export function legacyVenueAddress(query: VenueQuery): VenueAddress {
       : requested === 'publishing'
         ? 'publish'
         : oneOf(query, 'section')
-  const section = isSettingsSection(asked) ? asked : FIRST_SECTION_OF.venue
+  const rights: SettingsRights = { ...NO_SETTINGS_RIGHTS, modules }
+  const known = isSettingsSection(asked) ? asked : FIRST_SECTION_OF.venue
+  // Hours with neither module on is shown nowhere: the venue's own Settings, not a 404.
+  const section = moduleOfSection(known, rights) === null ? FIRST_SECTION_OF.venue : known
   return {
-    screen: SETTINGS_SCREEN_OF[SETTINGS_MODULE_OF[section]],
-    query: settingsQueryOf(section, oneOf(query, 'connection')),
+    screen: SETTINGS_SCREEN_OF[moduleOfSection(section, rights) ?? 'venue'],
+    query: settingsQueryOf(section, oneOf(query, 'connection'), rights),
   }
 }

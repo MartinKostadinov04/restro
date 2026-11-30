@@ -391,4 +391,37 @@ describe('legacyVenueAddress: an old ?tab= link leads to the screen it meant (#4
     )
     expect(written).toEqual(query)
   })
+
+  // An old Hours link lands on the Hours that exists (D155, #461), never on an off module's 404.
+  it.each([
+    [true, true, 'ordering-settings', {}],
+    [true, false, 'ordering-settings', {}],
+    [false, true, 'reservations-settings', {}],
+    [false, false, 'settings', {}],
+  ] as const)(
+    '?tab=settings&section=hours with Ordering %s and Reservations %s → %s %j',
+    (ordering, reservations, screenName, query) => {
+      const address = legacyVenueAddress(parse('tab=settings&section=hours'), {
+        ordering,
+        reservations,
+      })
+      expect(address.screen).toBe(screenName)
+      expect(address.screen).toBe(hoursScreenOf({ ordering, reservations }) ?? 'settings')
+      const written = Object.fromEntries(
+        Object.entries(address.query).filter((entry) => typeof entry[1] === 'string'),
+      )
+      expect(written).toEqual(query)
+    },
+  )
+
+  it('keeps Reservations’ own section a section once Hours leads its Settings', () => {
+    const address = legacyVenueAddress(parse('tab=settings&section=reservations'), {
+      ordering: false,
+      reservations: true,
+    })
+    expect(address).toEqual({
+      screen: 'reservations-settings',
+      query: { section: 'reservations', connection: undefined },
+    })
+  })
 })
