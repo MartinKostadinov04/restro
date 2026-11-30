@@ -329,6 +329,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             tableId: 'tb_000000000000000000003',
             name: null,
             number: '3',
+            booking: null,
             amountMinor: 4600,
             tipMinor: 0,
             currency: 'EUR',
@@ -361,6 +362,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
     expect(rows[1]?.dispute).toEqual({
       paymentId: 'py_9',
       paymentNumber: 'KQ7MD',
+      booking: null,
       amountMinor: 4600,
       serviceDate: '2026-10-25',
       due: { date: '2026-11-04', time: '11:00' },
