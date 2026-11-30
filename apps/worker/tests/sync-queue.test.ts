@@ -381,8 +381,10 @@ describe('buildJobs', () => {
     ])
     // One warning per missing setting: the sealing keys, the purge connection (D83), the backup
     // connection (#320), the bill-id key of the table readings (#74), the receipt email's
-    // from-address (#186) and the guest emails' from-address (#576).
-    expect(warnings).toHaveLength(6)
+    // from-address (#186), the guest emails' from-address (#576) and the music key, without which
+    // the nightly song refresh is not registered (#522).
+    expect(warnings).toHaveLength(7)
+    expect(warnings.some((warning) => warning.includes('song-refresh job'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('DATABASE_URL_BACKUP'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('SEAL_PUBLIC_KEY'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('DATABASE_URL_PURGE'))).toBe(true)
