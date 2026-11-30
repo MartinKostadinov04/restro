@@ -169,7 +169,7 @@ describe("a guest's own link to his booking (#579)", () => {
     }
     const { rerender } = draw(linkOf({ booking: asked, pay }))
     expect(screen.getByRole('heading', { name: 'Prepayment' })).toBeTruthy()
-    expect(screen.getByText(/The club asks a prepayment of .*20.* for this booking\./)).toBeTruthy()
+    expect(screen.getByText(/The club asks for a prepayment of .*20.* for this booking\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Pay the prepayment' }))
     expect(pay).toHaveBeenCalledTimes(1)
     rerender(
