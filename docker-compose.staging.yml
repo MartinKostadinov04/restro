@@ -155,7 +155,9 @@ services:
       # needs it. Never routed through the proxy (no domain, no port).
       SIM_POS_CONTROL_TOKEN: ${SIM_POS_CONTROL_TOKEN:?}
       # Optional: the scenario it starts with (a file under packages/connectors/sim-pos/scenarios).
-      SIM_POS_SCENARIO: ${SIM_POS_SCENARIO:-quiet-night}
+      # `club-biad` by default: the staging demo club's instance reads this scenario (#700), and a
+      # complete floor read of another one would take the club's tables away.
+      SIM_POS_SCENARIO: ${SIM_POS_SCENARIO:-club-biad}
     healthcheck:
       test:
         - CMD
