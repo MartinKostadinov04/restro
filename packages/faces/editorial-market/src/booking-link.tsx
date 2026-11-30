@@ -9,7 +9,8 @@
 //
 // Where the club asks a prepayment that is still to pay ("Prepayment pending", #583), the link says
 // the amount and offers to pay it: the host then opens the booking page's own card form, and the
-// link shows the card held only once the server says so.
+// link shows the card held only once the server says so. Where the venue can email the
+// prepayment's receipt, the pay step asks "Email me the receipt" as the booking page does (#668).
 
 import {
   bookingNightLabel,
@@ -35,6 +36,8 @@ export function GuestLinkBody({
   const [asking, setAsking] = useState(false)
   // This page sent the cancel: once the server says the booking is cancelled, the page says so.
   const [sent, setSent] = useState(false)
+  // The guest's "Email me the receipt" tick on the pay step (#668), unticked as the booking page's.
+  const [receiptByEmail, setReceiptByEmail] = useState(false)
   const done = useRef<HTMLParagraphElement>(null)
   const booking = link.stage === 'shown' ? link.booking : null
   const cancelledHere = sent && booking?.state === 'cancelled'
@@ -73,6 +76,9 @@ export function GuestLinkBody({
 
   const refusal = link.refusal === null ? null : words.refusals[link.refusal]
   const open = booking.state === 'requested' || booking.state === 'confirmed'
+  const pay = link.pay
+  // The receipt by email: one tick above the Pay button, only where the venue can send one.
+  const offersReceiptEmail = booking.prepayment?.receiptEmail === true
   return (
     <>
       <dl className="bk-facts">
@@ -109,17 +115,29 @@ export function GuestLinkBody({
               {words.payFailed}
             </p>
           ) : null}
-          {booking.prepayment.canPay && link.pay !== undefined ? (
-            <div className="bk-link-actions">
-              <button
-                className="bk-send"
-                type="button"
-                disabled={link.paying === true || link.cancelling}
-                onClick={link.pay}
-              >
-                {link.paying === true ? words.payStarting : words.pay}
-              </button>
-            </div>
+          {booking.prepayment.canPay && pay !== undefined ? (
+            <>
+              {offersReceiptEmail ? (
+                <label className="bk-tick" data-part="booking.receipt-email">
+                  <input
+                    type="checkbox"
+                    checked={receiptByEmail}
+                    onChange={(event) => setReceiptByEmail(event.target.checked)}
+                  />
+                  <span>{stringsFor(locale).booking.prepayment.receiptEmail}</span>
+                </label>
+              ) : null}
+              <div className="bk-link-actions">
+                <button
+                  className="bk-send"
+                  type="button"
+                  disabled={link.paying === true || link.cancelling}
+                  onClick={() => pay(offersReceiptEmail && receiptByEmail)}
+                >
+                  {link.paying === true ? words.payStarting : words.pay}
+                </button>
+              </div>
+            </>
           ) : null}
         </section>
       )}

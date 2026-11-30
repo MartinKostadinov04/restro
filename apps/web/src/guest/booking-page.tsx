@@ -55,6 +55,7 @@ import {
   type GuestLinkRefusal,
   type GuestLinkStage,
   GuestPayReplySchema,
+  type GuestPayRequest,
   guestLinkPrepaymentAmount,
   type PayFormSlot,
   stringsFor,
@@ -480,51 +481,55 @@ function useGuestLinkBinding(
   // The pay step (#583): a new action id per tap, as each tap makes a new handle. The handle is
   // kept in the tab, and the booking page's own card form follows it from there.
   const confirmed = booking?.state === 'confirmed'
-  const pay = useCallback(() => {
-    if (endpoint === null || organizationId === null || venueId === null) return
-    setPaying(true)
-    setPayFailed(false)
-    setRefusal(null)
-    void (async () => {
-      const tokens = turnstileTokens(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
-      const humanToken = tokens === undefined ? null : await tokens(TURNSTILE_BOOKING_ACTION)
-      const body: GuestCancelRequest = {
-        organization: organizationId as GuestCancelRequest['organization'],
-        venue: venueId as GuestCancelRequest['venue'],
-        actionId: crypto.randomUUID(),
-        ...(humanToken === null ? {} : { humanToken }),
-      }
-      try {
-        const response = await fetch(`${endpoint}/pay`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          cache: 'no-store',
-        })
-        const parsed = GuestPayReplySchema.safeParse(await response.json())
-        if (!parsed.success) throw new Error('unreadable answer')
-        if (parsed.data.ok) {
-          keepPrepayment(tabStorage(), venueId, {
-            handle: parsed.data.prepayment.handle,
-            confirmed,
+  const pay = useCallback(
+    (receiptByEmail: boolean) => {
+      if (endpoint === null || organizationId === null || venueId === null) return
+      setPaying(true)
+      setPayFailed(false)
+      setRefusal(null)
+      void (async () => {
+        const tokens = turnstileTokens(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
+        const humanToken = tokens === undefined ? null : await tokens(TURNSTILE_BOOKING_ACTION)
+        const body: GuestPayRequest = {
+          organization: organizationId as GuestPayRequest['organization'],
+          venue: venueId as GuestPayRequest['venue'],
+          actionId: crypto.randomUUID(),
+          receiptByEmail,
+          ...(humanToken === null ? {} : { humanToken }),
+        }
+        try {
+          const response = await fetch(`${endpoint}/pay`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            cache: 'no-store',
           })
-          onPaying()
-        } else if (parsed.data.refusal === 'link_unknown') {
-          setStage('gone')
-          setBooking(null)
-        } else if (response.status === 409) {
-          // The booking or its prepayment changed since the page read it (the card is held, the
-          // money recorded, the night started): read it again, so it shows as it stands.
-          setReads((n) => n + 1)
-        } else {
+          const parsed = GuestPayReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          if (parsed.data.ok) {
+            keepPrepayment(tabStorage(), venueId, {
+              handle: parsed.data.prepayment.handle,
+              confirmed,
+            })
+            onPaying()
+          } else if (parsed.data.refusal === 'link_unknown') {
+            setStage('gone')
+            setBooking(null)
+          } else if (response.status === 409) {
+            // The booking or its prepayment changed since the page read it (the card is held, the
+            // money recorded, the night started): read it again, so it shows as it stands.
+            setReads((n) => n + 1)
+          } else {
+            setPayFailed(true)
+          }
+        } catch {
           setPayFailed(true)
         }
-      } catch {
-        setPayFailed(true)
-      }
-      setPaying(false)
-    })()
-  }, [endpoint, organizationId, venueId, confirmed, onPaying])
+        setPaying(false)
+      })()
+    },
+    [endpoint, organizationId, venueId, confirmed, onPaying],
+  )
 
   if (token === undefined) return undefined
   return { stage, booking, cancelling, refusal, cancel, retry, pay, paying, payFailed }
@@ -698,7 +703,8 @@ export function BookingPage({
         amount,
         wording: booking.prepayment?.wording ?? null,
         refundWording: booking.prepayment?.refundWording ?? null,
-        // The link's pay step carries no receipt-by-email wish yet (#585): no tick it would drop.
+        // The link asked about the receipt on its own pay step (#668): the paying screen draws no
+        // form, so no tick here.
         receiptEmail: false,
       },
     }
