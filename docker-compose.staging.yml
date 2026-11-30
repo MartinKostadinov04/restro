@@ -66,6 +66,8 @@ services:
       # The key of a guest's own booking link (#579): the same value as the worker's. 32 to 256
       # characters without spaces; blank means booking requests are taken but carry no link.
       GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
+      # The support address on the guest pages (#684): optional; blank means unset.
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
     volumes:
       - restro-data:/data
     depends_on:
