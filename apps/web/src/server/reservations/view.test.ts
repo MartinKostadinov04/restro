@@ -162,7 +162,13 @@ describe('one reservation’s sheet', () => {
     endedByNightEnd: false,
     prepayment: null,
     money: null,
-    prepaymentOffers: { link: true, cash: false, confirmLink: true, amountMinor: 2000 },
+    prepaymentOffers: {
+      link: true,
+      cash: false,
+      confirmLink: true,
+      amountMinor: 2000,
+      closeUnresolved: false,
+    },
     history: [
       {
         seq: 1,
@@ -225,6 +231,7 @@ describe('one reservation’s sheet', () => {
       confirmLink: true,
       amountMinor: 2000,
       currency: 'BGN',
+      closeUnresolved: false,
     })
     const off = rvDetailView(detail(), SOFIA, PAYING_OFF).prepaymentOffers
     expect([off.link, off.confirmLink]).toEqual([false, false])

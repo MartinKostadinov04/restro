@@ -264,6 +264,8 @@ export interface RvPrepaymentOffersView {
   /** What the link asks, minor units of `currency`; null where the venue asks no prepayment. */
   readonly amountMinor: number | null
   readonly currency: string
+  /** "Close as unresolved" (#661): an owner's, 7 days past a deadline the payment never settled by. */
+  readonly closeUnresolved: boolean
 }
 
 /** Whether the venue can take a card for a booking now: the platform's gate and its account. */
@@ -361,6 +363,7 @@ export function rvDetailView(
       confirmLink: paying.on && offers.confirmLink,
       amountMinor: offers.amountMinor,
       currency: detail.prepayment?.currency ?? paying.currency,
+      closeUnresolved: offers.closeUnresolved,
     },
     history: detail.history.map((line) => ({
       seq: line.seq,

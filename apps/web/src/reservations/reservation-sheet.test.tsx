@@ -91,6 +91,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
     confirmLink: false,
     amountMinor: null,
     currency: 'EUR',
+    closeUnresolved: false,
   },
 })
 

@@ -95,6 +95,10 @@ export const COMMAND_MODULES = {
   'prepayment.settle': null,
   'prepayment.captured': null,
   'prepayment.warn': null,
+  'prepayment.stuck': null,
+  // Closing an unresolved prepayment ends money in flight: it must work with reservations off too,
+  // or the venue could be neither archived nor disconnected from its provider (#661).
+  'reservation.prepayment_close_unresolved': null,
 
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),

@@ -41,7 +41,7 @@ import { type ReservationMoneyRead, readMoney } from './money'
 import { readOnlineSettings } from './online-settings'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
-import { prepaymentNotTaken } from './prepayment'
+import { prepaymentNotTaken, prepaymentUnresolved, prepaymentUnresolvedFrom } from './prepayment'
 import {
   confirmOffersLink,
   type PrepaymentLife,
@@ -230,15 +230,29 @@ export interface ReservationPrepaymentOffers {
   readonly confirmLink: boolean
   /** What the link asks: the booking's own amount, else the venue's online amount; null for none. */
   readonly amountMinor: number | null
+  /**
+   * "Close as unresolved" (#661): the prepayment never settled and its capture deadline is 7 days
+   * past, and the reader is an owner (`settings.connect_payments`) on their own sign-in.
+   */
+  readonly closeUnresolved: boolean
 }
 
 /** How a booking's prepayment stands, for the sheet's Prepayment line (#582). */
 export interface ReservationPrepaymentRead {
   /**
    * Asked (the card not held yet), held, taken, let go, not taken (the capture failed), lapsed (the
-   * hold ran out at its deadline, #583), or paid in cash (#583).
+   * hold ran out at its deadline, #583), paid in cash (#583), or closed by an owner as unresolved
+   * (#661: Restro never learnt how it ended; the provider's dashboard says).
    */
-  readonly state: 'asked' | 'held' | 'taken' | 'released' | 'not_taken' | 'lapsed' | 'cash'
+  readonly state:
+    | 'asked'
+    | 'held'
+    | 'taken'
+    | 'released'
+    | 'not_taken'
+    | 'lapsed'
+    | 'cash'
+    | 'unresolved'
   /** Its life as `prepaymentLife` reads it (#583). */
   readonly life: PrepaymentLife
   /** A payment of the guest's card stands behind it, so its amount can change before Confirm. */
@@ -248,6 +262,11 @@ export interface ReservationPrepaymentRead {
   /** What the guest's card holds: the most the amount can be (a hold is never raised). */
   readonly heldMinor: number
   readonly currency: string
+  /**
+   * From when an owner may close it as unresolved (#661), while its payment has not settled; null
+   * once settled or with no payment.
+   */
+  readonly closableAt: Date | null
 }
 
 /** What the sheet's Pay rule section reads (#334; D135, D122 §5). */
@@ -293,6 +312,9 @@ async function prepaymentOfRow(
             reason: payments.reason,
             amountMinor: payments.amountMinor,
             captureBefore: payments.captureBefore,
+            sessionEndsAt: payments.sessionEndsAt,
+            createdAt: payments.createdAt,
+            settledAt: payments.settledAt,
           })
           .from(payments)
           .where(
@@ -307,13 +329,15 @@ async function prepaymentOfRow(
     ? 'cash'
     : payment !== undefined && prepaymentNotTaken(payment)
       ? 'not_taken'
-      : life === 'lapsed'
-        ? 'lapsed'
-        : row.prepayState === 'held' ||
-            row.prepayState === 'taken' ||
-            row.prepayState === 'released'
-          ? row.prepayState
-          : 'asked'
+      : payment !== undefined && prepaymentUnresolved(payment)
+        ? 'unresolved'
+        : life === 'lapsed'
+          ? 'lapsed'
+          : row.prepayState === 'held' ||
+              row.prepayState === 'taken' ||
+              row.prepayState === 'released'
+            ? row.prepayState
+            : 'asked'
   return {
     state,
     life,
@@ -321,6 +345,10 @@ async function prepaymentOfRow(
     amountMinor: row.prepayMinor,
     heldMinor: payment?.amountMinor ?? row.prepayMinor,
     currency: row.prepayCurrency,
+    closableAt:
+      payment === undefined || payment.settledAt !== null
+        ? null
+        : prepaymentUnresolvedFrom(payment),
   }
 }
 
@@ -874,6 +902,12 @@ export async function readReservationDetail(
           cash: paidInCashOffered(life, status),
           confirmLink: linkAmount !== null && confirmOffersLink(life),
           amountMinor: linkAmount,
+          // An owner's, on their own sign-in: never a PIN on a shared device (settings-class).
+          closeUnresolved:
+            prepayment?.closableAt != null &&
+            now.getTime() >= prepayment.closableAt.getTime() &&
+            reader.held.has('settings.connect_payments') &&
+            !reader.device,
         },
         endedByNightEnd: endedByNightEnd(
           entries

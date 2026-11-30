@@ -28,6 +28,7 @@
 // is taken and when his card is no longer held; neither email is a receipt (D175).
 
 import {
+  alerts,
   logEntries,
   paymentAccounts,
   payments,
@@ -39,6 +40,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId } from '../../ids'
 import type { GuestEmailKind } from '../../jobs'
+import { PAYMENT_CAPTURE_FAILED_KIND, PAYMENT_STUCK_KIND } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -590,24 +592,111 @@ export async function lockPrepayment(
   return { ...row, reservationId: row.reservationId }
 }
 
-/** The prepayment and its reservation, locked in that order; a refusal when either is missing. */
+/** The alerts about one prepayment a command may raise, by kind: the open one, else the last. */
+type PrepaymentAlerts = ReadonlyMap<string, { readonly id: string; readonly doneAt: Date | null }>
+
+/**
+ * Locks the alerts of these kinds about the prepayment (`alert` rank, before the payment), as the
+ * bill's route does (`lockRoute`): two commands at once never raise the same alert twice.
+ */
+async function lockPrepaymentAlerts(
+  stx: ServiceTx,
+  paymentId: string,
+  kinds: readonly string[],
+): Promise<PrepaymentAlerts> {
+  const found = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
+  if (kinds.length === 0) return found
+  stx.rows.claim(
+    'alert',
+    kinds.map((kind) => `${kind}:${paymentId}`),
+  )
+  const rows = await stx.tx
+    .select({ id: alerts.id, kind: alerts.kind, doneAt: alerts.doneAt })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        inArray(alerts.kind, [...kinds]),
+        eq(alerts.subjectId, paymentId),
+      ),
+    )
+    .orderBy(alerts.kind)
+    .for('update')
+  for (const row of rows) {
+    if (!found.has(row.kind) || row.doneAt === null) found.set(row.kind, row)
+  }
+  return found
+}
+
+/**
+ * The prepayment and its reservation, locked in that order (after the alerts of `alertKinds` it may
+ * raise); a refusal when either is missing.
+ */
 async function lockBoth(
   stx: ServiceTx,
   paymentId: string,
+  alertKinds: readonly string[] = [],
 ): Promise<
   | {
       readonly payment: PrepaymentRow
       readonly reservation: Reservation
       readonly captureDue: boolean
+      readonly alerts: PrepaymentAlerts
     }
   | { readonly refusal: ServiceResult }
 > {
+  const raised = await lockPrepaymentAlerts(stx, paymentId, alertKinds)
   const payment = await lockPrepayment(stx, paymentId)
   if (payment === null) return { refusal: refused(null, 'payment_missing') }
   const reservation = await lockReservation(stx, payment.reservationId)
   if (reservation === null) return { refusal: refused(null, 'payment_missing') }
   const captureDue = await prepaymentCaptureDue(stx.tx, reservation.id, payment.id)
-  return { payment, reservation, captureDue }
+  return { payment, reservation, captureDue, alerts: raised }
+}
+
+/** The alert kinds a command that may let a prepayment go claims: the failed capture's. */
+const LET_GO_ALERTS = [PAYMENT_CAPTURE_FAILED_KIND] as const
+
+/**
+ * Tells the venue a booking's prepayment could not be taken (#657), once per prepayment: the same
+ * alert as a closed bill's failed capture (`payment_capture_failed`, the owners' money), naming
+ * the booking instead of a table. What staff need: the amount and the booking, never the guest's
+ * data. A capture tried again that then lands never reaches here, so it raises nothing.
+ */
+async function raiseNotTaken(
+  stx: ServiceTx,
+  payment: PrepaymentRow,
+  reservation: Reservation,
+  raised: PrepaymentAlerts,
+): Promise<void> {
+  if (raised.has(PAYMENT_CAPTURE_FAILED_KIND)) return
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: PAYMENT_CAPTURE_FAILED_KIND,
+    audience: 'venue',
+    subjectId: payment.id,
+    permission: 'money.follow_up',
+    details: {
+      paymentId: payment.id,
+      reservationId: reservation.id,
+      tableId: null,
+      amountMinor: prepaymentCaptureMinor(payment, reservation),
+      currency: payment.currency,
+    },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    reservationId: reservation.id,
+    paymentId: payment.id,
+    reason: PAYMENT_CAPTURE_FAILED_KIND,
+    details: { alertId: id },
+  })
 }
 
 /** An accepted worker answer naming the payment, where it stands, and the next step. */
@@ -632,7 +721,7 @@ function at(
 async function settle(
   stx: ServiceTx,
   payment: PrepaymentRow,
-  state: 'captured' | 'released' | 'capture_failed',
+  state: 'captured' | 'released' | 'capture_failed' | 'unconfirmed',
   set: Partial<typeof payments.$inferInsert> = {},
 ): Promise<void> {
   await stx.tx
@@ -672,18 +761,22 @@ async function markReservation(
  * Lets the prepayment go once nothing is held at the provider: `released`, or `capture_failed`
  * where its capture was refused (`NOT_TAKEN`), and the reservation with it where its card was held
  * (the guest is told his card is no longer held). A card never held leaves the booking's "Prepayment
- * pending" as it was: it never cancels itself (D136 2.27). Answers the state it settled in.
+ * pending" as it was: it never cancels itself (D136 2.27). Answers the state it settled in. A capture that failed tells
+ * the venue (`raiseNotTaken`): the caller locked that alert first (`LET_GO_ALERTS`).
  */
 async function letGo(
   stx: ServiceTx,
   payment: PrepaymentRow,
   reservation: Reservation,
   why: string,
+  raised: PrepaymentAlerts,
 ): Promise<'released' | 'capture_failed'> {
   const notTaken = why.startsWith(NOT_TAKEN)
   const state = notTaken ? 'capture_failed' : 'released'
   const reason = notTaken ? why.slice(NOT_TAKEN.length) : why
   await settle(stx, payment, state, { reason })
+  // Not taken, and it will not be: the venue and the team learn of it without opening the booking.
+  if (notTaken) await raiseNotTaken(stx, payment, reservation, raised)
   if (reservation.prepayState !== 'held' || reservation.prepayPaymentId !== payment.id) {
     await logPrepayment(stx, reservation, payment.id, 'not_held', {}, reason)
     return state
@@ -846,9 +939,9 @@ export async function prepaymentCheck(
   stx: ServiceTx,
   command: z.output<typeof PrepaymentCheckSchema>,
 ): Promise<ServiceResult> {
-  const locked = await lockBoth(stx, command.paymentId)
+  const locked = await lockBoth(stx, command.paymentId, LET_GO_ALERTS)
   if ('refusal' in locked) return locked.refusal
-  const { payment, reservation, captureDue } = locked
+  const { payment, reservation, captureDue, alerts: raised } = locked
   const read = command.reading
   if (payment.providerPaymentRef !== read.ref) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
@@ -862,7 +955,7 @@ export async function prepaymentCheck(
         await logPrepayment(stx, reservation, payment.id, 'not_taken', {}, 'hold_expired')
       }
       const why = captureDue ? `${NOT_TAKEN}hold_expired` : 'expired'
-      const state = await letGo(stx, payment, reservation, why)
+      const state = await letGo(stx, payment, reservation, why, raised)
       return at(payment, state, true, reservation)
     }
     return at(payment, 'held', false, reservation, captureDue)
@@ -892,12 +985,17 @@ export async function prepaymentCheck(
       currency: payment.currency,
     })
     // A booking confirmed before its card was held (it confirmed itself, or Confirm came first).
+    // The booking is read as it stands now, under its lock (#661): a cancel that came after
+    // Confirm but before this first reading of the hold finds the booking cancelled, so the hold is
+    // let go and nothing is taken, although Confirm came first: no `due` entry exists yet to keep
+    // it (`markCaptureDue`). The window lasts from the guest's card form to the next check,
+    // normally seconds, and errs in the guest's favour: no money is taken for a cancelled booking.
     const confirmed = prepaymentNextStep(reservation) === 'capture'
     if (confirmed) await markCaptureDue(stx, reservation, payment.id)
     return at(payment, 'held', true, reservation, confirmed)
   }
   if (read.status === 'released') {
-    await letGo(stx, payment, reservation, 'expired')
+    await letGo(stx, payment, reservation, 'expired', raised)
     return at(payment, 'released', true, reservation)
   }
   const now = (await stx.dbNow()).getTime()
@@ -984,11 +1082,11 @@ export async function prepaymentSettle(
   stx: ServiceTx,
   command: z.output<typeof PrepaymentSettleSchema>,
 ): Promise<ServiceResult> {
-  const locked = await lockBoth(stx, command.paymentId)
+  const locked = await lockBoth(stx, command.paymentId, LET_GO_ALERTS)
   if ('refusal' in locked) return locked.refusal
-  const { payment, reservation } = locked
+  const { payment, reservation, alerts: raised } = locked
   if (payment.state !== command.from) return at(payment, payment.state, false, reservation)
-  const state = await letGo(stx, payment, reservation, payment.reason ?? command.reason)
+  const state = await letGo(stx, payment, reservation, payment.reason ?? command.reason, raised)
   return at(payment, state, true, reservation)
 }
 
@@ -1011,9 +1109,9 @@ export async function prepaymentCaptured(
   stx: ServiceTx,
   command: z.output<typeof PrepaymentCapturedSchema>,
 ): Promise<ServiceResult> {
-  const locked = await lockBoth(stx, command.paymentId)
+  const locked = await lockBoth(stx, command.paymentId, LET_GO_ALERTS)
   if ('refusal' in locked) return locked.refusal
-  const { payment, reservation } = locked
+  const { payment, reservation, alerts: raised } = locked
   if (command.outcome === 'captured') {
     return recordCaptured(stx, payment, reservation, command.capturedMinor)
   }
@@ -1034,7 +1132,7 @@ export async function prepaymentCaptured(
       .where(eq(payments.id, payment.id))
     return at(payment, 'cancelling', true, reservation)
   }
-  const state = await letGo(stx, payment, reservation, why)
+  const state = await letGo(stx, payment, reservation, why, raised)
   return at(payment, state, true, reservation)
 }
 
@@ -1050,3 +1148,149 @@ export function prepaymentCaptureMinor(
 
 /** The prepayment states that are not final (the recovery's and the sheet's question). */
 export const PREPAYMENT_OPEN_STATES: readonly string[] = OPEN_STATES
+
+/**
+ * `prepayment.stuck` (#661): the recovery tried a prepayment again and it still has not moved past
+ * its bound, as `payment.stuck` is for a table's payment (whose route refuses a prepayment): a
+ * cancel whose hold is still not let go, or a hold whose capture is overdue (it was to be taken, or
+ * its deadline passed, and it is still held). Restro's team is told once, naming the booking; the
+ * prepayment itself is not changed (the recovery keeps trying it).
+ */
+export const PrepaymentStuckSchema = z.strictObject({
+  type: z.literal('prepayment.stuck'),
+  paymentId,
+})
+
+export async function prepaymentStuck(
+  stx: ServiceTx,
+  command: z.output<typeof PrepaymentStuckSchema>,
+): Promise<ServiceResult> {
+  const locked = await lockBoth(stx, command.paymentId, [PAYMENT_STUCK_KIND])
+  if ('refusal' in locked) return locked.refusal
+  const { payment, reservation, captureDue, alerts: raised } = locked
+  const now = (await stx.dbNow()).getTime()
+  const overdue =
+    payment.state === 'held' &&
+    (captureDue || (payment.captureBefore !== null && now >= payment.captureBefore.getTime()))
+  if ((payment.state !== 'cancelling' && !overdue) || raised.has(PAYMENT_STUCK_KIND)) {
+    return at(payment, payment.state, false, reservation)
+  }
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: PAYMENT_STUCK_KIND,
+    audience: 'restro',
+    subjectId: payment.id,
+    permission: null,
+    // Codes only, as the table payment's: never an amount or the guest's data.
+    details: {
+      paymentId: payment.id,
+      reservationId: reservation.id,
+      tableId: null,
+      state: payment.state,
+    },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    reservationId: reservation.id,
+    paymentId: payment.id,
+    reason: PAYMENT_STUCK_KIND,
+    details: { alertId: id },
+  })
+  return at(payment, payment.state, true, reservation)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Close as unresolved (#661, Martin 11-30)
+
+/** How long after its capture deadline an unsettled prepayment may be closed as unresolved. */
+export const PREPAYMENT_UNRESOLVED_AFTER_MS = 7 * 24 * 60 * 60_000
+
+/** The reason a prepayment closed as unresolved carries (its state is `unconfirmed`). */
+export const CLOSED_UNRESOLVED = 'closed_unresolved'
+
+/** True where an owner closed the prepayment as unresolved: Restro never learnt how it ended. */
+export function prepaymentUnresolved(payment: {
+  readonly state: string
+  readonly reason: string | null
+}): boolean {
+  return payment.state === 'unconfirmed' && payment.reason === CLOSED_UNRESOLVED
+}
+
+/**
+ * From when an unsettled prepayment may be closed as unresolved: 7 days after its capture deadline
+ * (the provider's own, `captureBefore`). One whose card was never held has none: the end of its
+ * card form (`sessionEndsAt`) stands in, else the moment it was asked for.
+ */
+export function prepaymentUnresolvedFrom(payment: {
+  readonly captureBefore: Date | null
+  readonly sessionEndsAt: Date | null
+  readonly createdAt: Date
+}): Date {
+  const deadline = payment.captureBefore ?? payment.sessionEndsAt ?? payment.createdAt
+  return new Date(deadline.getTime() + PREPAYMENT_UNRESOLVED_AFTER_MS)
+}
+
+/** `reservation.prepayment_close_unresolved`'s input. */
+export const PrepaymentCloseUnresolvedSchema = z.strictObject({
+  type: z.literal('reservation.prepayment_close_unresolved'),
+  reservationId: idSchema('rv'),
+})
+
+/**
+ * "Close as unresolved" (#661): an owner ends a prepayment that never settled, 7 days past its
+ * capture deadline, in Restro only. Nothing is sent to the provider: the owner checks the payment
+ * in the provider's dashboard (the sheet and its confirmation say so). The prepayment settles
+ * `unconfirmed`, reason `closed_unresolved`, so it no longer holds the venue's archive or delete
+ * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
+ * leaves it alone. A card held reads let go on the booking (with no email: nobody knows it was).
+ * Logged under the owner's name. Before the 7 days it refuses `prepayment_not_overdue`; once
+ * settled, `prepayment_settled`.
+ */
+export async function closePrepaymentUnresolved(
+  stx: ServiceTx,
+  command: z.output<typeof PrepaymentCloseUnresolvedSchema>,
+): Promise<ServiceResult> {
+  // The payment ranks before the reservation (`lock-order.ts`): its id is read first.
+  const [found] = await stx.tx
+    .select({ paymentId: reservations.prepayPaymentId })
+    .from(reservations)
+    .where(and(eq(reservations.id, command.reservationId), eq(reservations.venueId, stx.venueId)))
+  if (found === undefined) return refuse('reservation_missing')
+  if (found.paymentId === null) return refuse('prepayment_missing')
+  const payment = await lockPrepayment(stx, found.paymentId)
+  const reservation = await lockReservation(stx, command.reservationId)
+  if (payment === null || reservation === null) return refuse('prepayment_missing')
+  if (payment.settledAt !== null) return refuse('prepayment_settled')
+  const from = prepaymentUnresolvedFrom(payment)
+  if ((await stx.dbNow()).getTime() < from.getTime()) {
+    return refused(null, 'prepayment_not_overdue', { closableAt: from.toISOString() })
+  }
+  await settle(stx, payment, 'unconfirmed', { reason: CLOSED_UNRESOLVED })
+  if (reservation.prepayState === 'held') {
+    await markReservation(stx, reservation, payment, 'released')
+  }
+  // The prepayment is counted by its night (#360, D144).
+  stx.touchNight(reservation.serviceDate)
+  await logPrepayment(
+    stx,
+    reservation,
+    payment.id,
+    'unresolved',
+    { amountMinor: payment.amountMinor, currency: payment.currency, fromState: payment.state },
+    CLOSED_UNRESOLVED,
+  )
+  return accepted(null, {
+    details: {
+      reservationId: reservation.id,
+      paymentId: payment.id,
+      state: 'unconfirmed',
+      changed: true,
+    },
+  })
+}

@@ -538,6 +538,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
           onRecordMoney={recordMoney}
           onSendPaymentLink={prepaymentPending.sendLink}
           onPaidInCash={prepaymentPending.paidInCash}
+          onCloseUnresolved={prepaymentPending.closeUnresolved}
           onChangeTables={
             mayTake
               ? (detail) => setMoving({ reservationId: detail.row.id, name: detail.row.name, day })

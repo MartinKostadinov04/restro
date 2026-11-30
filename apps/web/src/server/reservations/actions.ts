@@ -1000,6 +1000,27 @@ export async function paidInCashAction(input: unknown): Promise<RvWriteResult> {
   )
 }
 
+const CloseUnresolved = z.strictObject({ venueId, reservationId: idSchema('rv') })
+
+/**
+ * "Close as unresolved" (#661): a prepayment whose payment never settled, 7 days past its capture
+ * deadline, is closed in Restro only; nothing is sent to the payment provider, whose dashboard
+ * says how it ended. An owner's (`settings.connect_payments`) on a fresh sign-in, as disconnecting
+ * the provider is: no PIN is ever taken here, and a shared device is answered
+ * `own_sign_in_required`.
+ */
+export async function closeUnresolvedPrepaymentAction(input: unknown): Promise<RvWriteResult> {
+  const parsed = CloseUnresolved.safeParse(input)
+  if (!parsed.success) return invalidWrite()
+  const { venueId: id, reservationId } = parsed.data
+  return ownSignInOnly(
+    await performReservationWrite(
+      { venueId: id },
+      { type: 'reservation.prepayment_close_unresolved', reservationId },
+    ),
+  )
+}
+
 const SaveGuest = z.strictObject({
   venueId,
   /** Present when a guest already on the list is changed. */

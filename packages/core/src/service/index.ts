@@ -632,9 +632,11 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
+  CLOSED_UNRESOLVED,
   hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
+  PREPAYMENT_UNRESOLVED_AFTER_MS,
   type PrepaymentStep,
   paidAnotherWay,
   prepaymentAccountOf,
@@ -642,6 +644,8 @@ export {
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentNotTaken,
+  prepaymentUnresolved,
+  prepaymentUnresolvedFrom,
 } from './reservations/prepayment'
 export {
   confirmOffersLink,
