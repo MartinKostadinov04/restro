@@ -11,6 +11,7 @@ import {
   saveOnlineBookingAction,
   saveOnlineGuestsAction,
   saveOnlinePrepaymentAction,
+  savePrepaymentOffBillAction,
   saveReservationRulesAction,
 } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
@@ -25,6 +26,7 @@ vi.mock('@/server/settings/reservations-actions', () => ({
   saveOnlineBookingAction: vi.fn(),
   saveOnlineGuestsAction: vi.fn(),
   saveOnlinePrepaymentAction: vi.fn(),
+  savePrepaymentOffBillAction: vi.fn(),
 }))
 vi.mock('@/server/settings/plan-actions', () => ({
   startPlanAction: vi.fn(),
@@ -63,7 +65,14 @@ function view(
       bookingOffer: { spots: false, areas: false },
       closedDates: [],
       spots: [],
-      prepayment: { on: false, amountMinor: null, wording: {}, refundWording: {} },
+      prepayment: {
+        on: false,
+        amountMinor: null,
+        wording: {},
+        refundWording: {},
+        offBill: false,
+        offBillOffered: false,
+      },
       ...settings,
     },
     bookingAddress: ADDRESS,
@@ -83,6 +92,7 @@ beforeEach(() => {
     saveOnlineBookingAction,
     saveOnlineGuestsAction,
     saveOnlinePrepaymentAction,
+    savePrepaymentOffBillAction,
   ]) {
     vi.mocked(action).mockReset()
     vi.mocked(action).mockResolvedValue(OK)
@@ -468,7 +478,16 @@ describe("a booking's prepayment (#582)", () => {
     renderWithIntl(
       <ReservationsPanel
         view={view(
-          { prepayment: { on: true, amountMinor: 2000, wording: {}, refundWording: {} } },
+          {
+            prepayment: {
+              on: true,
+              amountMinor: 2000,
+              wording: {},
+              refundWording: {},
+              offBill: false,
+              offBillOffered: false,
+            },
+          },
           { prepayment: ALLOWED },
         )}
       />,
@@ -507,6 +526,8 @@ describe("a booking's prepayment (#582)", () => {
               amountMinor: 2000,
               wording: { en: 'A prepayment of 20 is held.' },
               refundWording: {},
+              offBill: false,
+              offBillOffered: false,
             },
           },
           { canChange: false, prepayment: ALLOWED },
@@ -519,6 +540,87 @@ describe("a booking's prepayment (#582)", () => {
     expect(screen.getByTestId('rs-prepaymentWording').textContent).toContain(
       'A prepayment of 20 is held.',
     )
+  })
+})
+
+describe('the prepayment taken off the bill (D181, #682)', () => {
+  const ALLOWED = { allowed: true, payingOn: true, currency: 'EUR', minimumMinor: 50 } as const
+  const PREPAID = {
+    on: true,
+    amountMinor: 2000,
+    wording: {},
+    refundWording: {},
+    offBill: false,
+    offBillOffered: true,
+  } as const
+
+  it('is offered only while the prepayment is on and a POS of the venue can take it off', () => {
+    const { unmount } = renderWithIntl(
+      <ReservationsPanel view={view({ prepayment: PREPAID }, { prepayment: ALLOWED })} />,
+    )
+    expect(
+      screen.getByText('Take the prepayment off the bill when guests pay in the app'),
+    ).toBeTruthy()
+    expect(
+      (screen.getByTestId('rs-off-bill') as HTMLButtonElement).getAttribute('aria-checked'),
+    ).toBe('false')
+    unmount()
+    for (const [prepayment, terms] of [
+      [{ ...PREPAID, on: false }, ALLOWED],
+      [{ ...PREPAID, offBillOffered: false }, ALLOWED],
+      [PREPAID, { ...ALLOWED, payingOn: false }],
+    ] as const) {
+      const again = renderWithIntl(
+        <ReservationsPanel view={view({ prepayment }, { prepayment: terms })} />,
+      )
+      expect(screen.queryByTestId('rs-off-bill')).toBeNull()
+      again.unmount()
+    }
+  })
+
+  it('switches it on at once, with Undo that sends the previous value', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(
+      <ReservationsPanel view={view({ prepayment: PREPAID }, { prepayment: ALLOWED })} />,
+    )
+    await user.click(screen.getByTestId('rs-off-bill'))
+    await waitFor(() =>
+      expect(savePrepaymentOffBillAction).toHaveBeenCalledWith({ venueId: VENUE, on: true }),
+    )
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void }
+    }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(savePrepaymentOffBillAction).toHaveBeenLastCalledWith({ venueId: VENUE, on: false }),
+    )
+  })
+
+  it('names a POS that cannot take it off, and puts the switch back', async () => {
+    vi.mocked(savePrepaymentOffBillAction).mockResolvedValue({ ok: false, error: 'not_supported' })
+    const user = userEvent.setup()
+    renderWithIntl(
+      <ReservationsPanel view={view({ prepayment: PREPAID }, { prepayment: ALLOWED })} />,
+    )
+    await user.click(screen.getByTestId('rs-off-bill'))
+    await waitFor(() =>
+      expect(vi.mocked(toast.error).mock.calls.flat()).toContainEqual(
+        "Your POS can't take a prepayment off the bill.",
+      ),
+    )
+    expect(screen.getByTestId('rs-off-bill').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('shows the value as text to a role without the right', () => {
+    renderWithIntl(
+      <ReservationsPanel
+        view={view(
+          { prepayment: { ...PREPAID, offBill: true } },
+          { canChange: false, prepayment: ALLOWED },
+        )}
+      />,
+    )
+    expect(screen.getByTestId('rs-off-bill-value').textContent).toBe('On')
   })
 })
 

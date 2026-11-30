@@ -6,7 +6,7 @@
 //
 // A refused or undefined write changes nothing: the state is restored before the answer.
 
-import { addMinor, subtractMinor } from '@restro/core'
+import { addMinor, subtractMinor, sumSignedMinor } from '@restro/core'
 
 import { type ProfileName, type SimSwitches, switchesOf } from '../switches'
 import {
@@ -756,6 +756,8 @@ export class SimEngine {
     if (call.receiptEmail !== null && !s.electronicReceipt) {
       throw new UndefinedBehaviour('an electronic receipt', 'Q38')
     }
+    if (call.advance !== undefined && call.advance !== null)
+      this.#advanceRow(bill, call.advance, login)
     const receipt = this.#takePayments(bill, call.payments, login, noReceipt, call.receiptEmail)
     return {
       bill: bill.id,
@@ -770,6 +772,49 @@ export class SimEngine {
               : {}),
           }),
     }
+  }
+
+  /**
+   * A booking's advance taken off the bill on its close (`prepaymentDiscountOnClose`, M4, D181):
+   * one row of the part-payment article at minus the advance, as the waiter applies it at the
+   * till, never more than the bill's balance. A refused payment after it takes it back with the
+   * rest of the call.
+   */
+  #advanceRow(
+    bill: SimBill,
+    advance: { readonly article: string; readonly amountMinor: number },
+    login: SimLogin,
+  ): void {
+    if (!this.switches.prepaymentDiscountOnClose) {
+      throw new UndefinedBehaviour("a booking's advance taken off a bill on close", 'M4')
+    }
+    const article = this.state.articles.find((a) => a.id === advance.article)
+    if (article === undefined) throw new PosRefusal('article_unknown', 'no such article', 0)
+    if (article.partPayment !== true) {
+      throw new UndefinedBehaviour('an advance in a department that is not part payments', 'M4')
+    }
+    if (advance.amountMinor <= 0) throw new PosRefusal('bad_request', 'an advance above 0')
+    const balance = subtractMinor(billTotal(bill), paidOf(bill))
+    if (advance.amountMinor > balance) {
+      throw new PosRefusal(
+        'amount_mismatch',
+        `the advance is ${advance.amountMinor}, the balance ${balance}`,
+      )
+    }
+    bill.rows.push({
+      id: this.#id('row'),
+      article: article.id,
+      name: article.name,
+      quantity: 1000,
+      unitPriceMinor: -advance.amountMinor,
+      amountMinor: -advance.amountMinor,
+      note: null,
+      options: [],
+      by: login.id,
+      at: this.clock.now().toISOString(),
+      ref: null,
+      pending: false,
+    })
   }
 
   #sale(
@@ -1147,7 +1192,8 @@ export class SimEngine {
 export function billTotal(bill: SimBill): number {
   return bill.rows
     .filter((row) => !row.pending)
-    .reduce((sum, row) => addMinor(sum, row.amountMinor), bill.chargeMinor)
+    .map((row) => row.amountMinor)
+    .reduce((sum, amount) => sumSignedMinor([sum, amount]), bill.chargeMinor)
 }
 
 function paidOf(bill: SimBill): number {

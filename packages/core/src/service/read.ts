@@ -120,6 +120,7 @@ import {
   prepaidNotArrivedAtTables,
   prepaidPartiesAt,
 } from './reservations/prepaid-credit'
+import { advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import {
   type PrepaymentReceiptTodo,
   prepaymentReceiptTodos,
@@ -305,6 +306,11 @@ export interface TableStateRead {
    * Absent where nobody seated here prepaid.
    */
   readonly prepaidMinor?: number
+  /**
+   * The credit comes off the bill when the picked lines are worth at least it (D181): the venue's
+   * setting, its POS, and the party's one prepayment allow it. Only a flag (rule 3). Absent is not.
+   */
+  readonly prepaidOffBill?: true
   /**
    * *Backend*: every POS reference and POS text of the stored reading, for the forbidden-values
    * walk over what the phone is answered (rule 3). Never sent.
@@ -1072,10 +1078,21 @@ export async function readTableState(
         }
       : { state: 'off' as const, items: new Set<string>() }
     // The party's prepaid credit (D180), as `pay.start` checks it, so the phone's knock matches.
-    const prepaid =
+    const parties =
       sitting === undefined
-        ? 0
-        : (await prepaidPartiesAt(tx, { venueId: table.venueId, tableId: table.id })).creditMinor
+        ? null
+        : await prepaidPartiesAt(tx, { venueId: table.venueId, tableId: table.id })
+    const prepaid = parties?.creditMinor ?? 0
+    // Whether it comes off the bill (D181), as `pay.start` decides it.
+    const offBill =
+      parties !== null &&
+      prepaid > 0 &&
+      (await deductionOn(tx, {
+        venueId: table.venueId,
+        venueSettings: venue?.settings ?? {},
+        capabilities,
+      })) &&
+      (await advanceOf(tx, table.venueId, parties.credits)) !== null
     const offer = await payingOffer(tx, { venueId: table.venueId, paused: active.length > 0 })
     const paying = {
       ...offer,
@@ -1148,6 +1165,7 @@ export async function readTableState(
       bill: own.bill,
       group,
       ...(prepaid > 0 ? { prepaidMinor: prepaid } : {}),
+      ...(offBill ? { prepaidOffBill: true as const } : {}),
       backendValues,
     }
   })

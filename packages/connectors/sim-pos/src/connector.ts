@@ -20,6 +20,7 @@ import {
   addMinor,
   type Currency,
   chooseTargetBill,
+  closeAdvanceRefusal,
   closePaymentsRefusal,
   decimalToMinor,
   type Floor,
@@ -40,6 +41,7 @@ import {
   safeReceiptFile,
   samePosRef,
   subtractMinor,
+  sumSignedMinor,
   type TableBills,
 } from '@restro/core'
 import { z } from 'zod'
@@ -66,7 +68,9 @@ export interface SimPosConnectorOptions {
   /**
    * The venue's part-payment article (ЧАСТИЧНИ ПЛАЩАНИЯ, D175), set up by the venue in its POS:
    * a prepayment's receipt is one row of it (`prepaymentSale`, M1). Without it
-   * `prepaymentReceipt` is not declared, whatever the switches allow.
+   * `prepaymentReceipt` is not declared, whatever the switches allow. A booking's advance taken
+   * off a bill on close is one row of it at minus the advance (`prepaymentDiscountOnClose`, M4,
+   * D181): without it `advanceDiscountOnClose` is not declared either.
    */
   readonly partPaymentItem?: string
 }
@@ -103,6 +107,14 @@ const TableItem = z.object({
   bar: Id.optional(),
 })
 const BarItem = z.object({ id: Id, name: z.string().min(1) })
+// A row's amount is the POS's own and may be below 0: a booking's advance taken off on a close is
+// one row of the part-payment article at minus the advance (D181).
+const SignedMoney = z
+  .string()
+  .regex(/^-?(0|[1-9]\d*)(\.\d+)?$/)
+  .transform((text) =>
+    text.startsWith('-') ? 0 - decimalToMinor(text.slice(1)) : decimalToMinor(text),
+  )
 const BillItem = z.object({ id: Id, total: Money, paid: Money })
 const ClosedBillItem = BillItem.extend({
   receipt: z.string().min(1).max(200).optional(),
@@ -115,7 +127,7 @@ const RowItem = z.object({
   article: Id,
   name: z.string(),
   quantity: z.string(),
-  amount: Money,
+  amount: SignedMoney,
   by: z.string().optional(),
   at: z.string().optional(),
   ref: z.string().nullable().optional(),
@@ -251,6 +263,7 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
     ...declared,
     recordTipOnClose: declared.recordTipOnClose && tipItem !== null,
     prepaymentReceipt: declared.prepaymentReceipt && partPaymentItem !== null,
+    advanceDiscountOnClose: declared.advanceDiscountOnClose && partPaymentItem !== null,
   })
   const client: SimClient = simClient(options.transport, options.login)
   const currency: Currency = options.currency ?? 'EUR'
@@ -364,6 +377,9 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
         value: {
           ref: bill.ref,
           totalMinor: head.total,
+          // The advance taken off on the close (D181): the part-payment article's rows below 0,
+          // as the POS shows them on the closed bill. 0 where there are none.
+          ...(capabilities.advanceDiscountOnClose ? { advanceMinor: advanceOf(rows.items) } : {}),
           receiptNumber: capabilities.receiptNumberOnClose ? (head.receipt ?? null) : null,
           restroRefs: capabilities.ownLineReference
             ? rows.items.flatMap((row) => (row.ref ? [row.ref] : []))
@@ -378,6 +394,12 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
         },
       }
     })
+
+  /** The advance on a closed bill's rows: minus the sum of the part-payment article's rows below 0. */
+  function advanceOf(rows: readonly z.output<typeof RowItem>[]): number {
+    const discounts = rows.filter((row) => row.article === partPaymentItem && row.amount < 0)
+    return 0 - sumSignedMinor(discounts.map((row) => row.amount))
+  }
 
   /** A close's or a sale's answer as its result: the number, and what became of the email. */
   function receiptResult(
@@ -654,6 +676,15 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
       if (paymentsRefusal !== null) {
         return refusal(paymentsRefusal.code, 'bill', paymentsRefusal.detail)
       }
+      // D181: an advance comes off the bill as the part-payment row, or it isn't taken. Nothing
+      // is written.
+      const advanceRefusal = closeAdvanceRefusal(
+        request,
+        capabilities.advanceDiscountOnClose && partPaymentItem !== null,
+      )
+      if (advanceRefusal !== null) {
+        return refusal(advanceRefusal.code, 'bill', advanceRefusal.detail)
+      }
       // D127: a tip goes on the same bill and receipt, or it isn't taken. Nothing is written.
       if (request.tipMinor > 0 && (!capabilities.recordTipOnClose || tipItem === null)) {
         return refusal('not_supported', 'bill', 'the POS records no tip from Restro')
@@ -690,7 +721,8 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
               ? line.restroRef === request.ref
               : line.amountMinor === request.tipMinor),
         )
-        const expected = landed ? balance : addMinor(balance, request.tipMinor)
+        const tipped = landed ? balance : addMinor(balance, request.tipMinor)
+        const expected = subtractMinor(tipped, request.advanceMinor ?? 0)
         if (expected !== request.amountMinor) {
           return refusal('amount_mismatch', 'bill', 'the bill and the tip are not the amount')
         }
@@ -727,6 +759,16 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
                 ref: payment.ref,
               })),
         ...(request.receiptEmail === undefined ? {} : { receiptEmail: request.receiptEmail }),
+        // The advance goes with the close itself, as the waiter applies it at the till: the POS
+        // takes it off and the payment together, or neither (D181).
+        ...((request.advanceMinor ?? 0) > 0 && partPaymentItem !== null
+          ? {
+              advance: {
+                article: partPaymentItem,
+                amount: minorToDecimal(request.advanceMinor ?? 0),
+              },
+            }
+          : {}),
       }
       const sent = await within(ctx.timings.writeTimeoutMs, (signal) =>
         write.closeBill(paced(ctx), request.isolated.ref.pos, body, signal),

@@ -1,0 +1,85 @@
+# Staging demo club (#700): sets up Club Biad, the demo club of `pnpm db:seed:demo`, on the staging
+# database, as a restaurant would run it: the accounts, the venue on the simulated POS (the
+# `sim-pos` service), its menu, floor, plan, design, settings, guest features, booking page and
+# staff, and, when asked, a night in progress. Martin's go-ahead, 11-30: "i want a demo environment
+# that has setup everything like a restaurant would currently in the staging - all features set
+# up". Runbook: docs/runbooks/staging-coolify.md §11.
+#
+# Started by hand from the Actions tab, from the `staging` branch; the `staging` environment holds
+# the secrets and waits for Martin's approval. The seed connects as the app role only, behind its
+# own staging guard (apps/web/scripts/lib/staging-guard.ts); the local demo seed's guard is
+# unchanged (D67). Safe to run again: it brings the club back to the same state.
+#
+# The repository is public, so this log is too: the run prints counts and the made-up demo
+# sign-in addresses only, never the guest address (D68), an id, a password or a connection string.
+name: Staging demo club
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed_night:
+        description: 'Also seed a night in progress (open tables, orders in the bag, waiter calls, the book), keyed by tonight''s service day'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time; a second waits rather than cancelling a seed halfway.
+concurrency:
+  group: staging-demo-club
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    name: Demo club
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # A public CA certificate, kept as a secret only so the runner can write it to a file; the
+      # connection strings point `sslrootcert` at this path.
+      - name: Supabase CA certificate
+        run: printf '%s\n' "$SUPABASE_CA_CERT" > "$RUNNER_TEMP/supabase-ca.crt"
+        env:
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
+
+      # The one database the seed may write: the pooler host and the project ref, read from the
+      # owner's connection string in a step of their own (both masked), so the seed's process never
+      # holds the owner's credentials.
+      - name: Staging target
+        run: pnpm --filter @restro/web run staging:db-target
+        env:
+          STAGING_DATABASE_URL_OWNER: ${{ secrets.STAGING_DATABASE_URL_OWNER }}
+
+      - name: Seed the demo club
+        run: pnpm --filter @restro/web run db:seed:demo:staging
+        env:
+          RESTRO_DEMO_TARGET: staging
+          PAYMENTS_ENV: staging
+          SEED_NIGHT: ${{ inputs.seed_night && 'true' || 'false' }}
+          # The app role, never the owner.
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          # One password for every demo account; never the local DEV_ADMIN pair.
+          STAGING_DEMO_PASSWORD: ${{ secrets.STAGING_DEMO_PASSWORD }}
+          # The same values staging's services hold (Coolify): the Tables' codes are sealed with
+          # the worker's public key, and every new staff member's PIN uses the web app's pepper.
+          SEAL_PUBLIC_KEY: ${{ secrets.STAGING_SEAL_PUBLIC_KEY }}
+          STAFF_PIN_PEPPER: ${{ secrets.STAGING_STAFF_PIN_PEPPER }}

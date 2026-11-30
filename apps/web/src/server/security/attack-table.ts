@@ -663,6 +663,11 @@ export const ATTACKS: readonly Attack[] = [
         prepaymentMinor: 2000,
       }),
   },
+  // The prepayment taken off the bill (D181, #682): B may not change how A's guests pay.
+  {
+    action: 'savePrepaymentOffBillAction',
+    call: (v) => reservations.savePrepaymentOffBillAction({ venueId: v.venues[0].id, on: true }),
+  },
   {
     action: 'startPlanAction',
     call: (v) =>

@@ -275,6 +275,37 @@ export interface ServiceStrings {
   readonly refusedOther: string
   /** The bill screen and paying from it (#114; the guide's "Guest words: the bill and paying"). */
   readonly paying: PayingStrings
+  /** What a song request's money is doing, in the guest's own words (#523; D163). */
+  readonly songMoney: SongMoneyStrings
+}
+
+/**
+ * What the guest is told about the money of a song request (#523; D163, decision log row 1.18).
+ *
+ * The one promise these words keep: **a release is not a refund**. Nothing was ever taken from the
+ * card, so no line here may say money is coming back — the guest is told that nothing was charged.
+ * The refund words of the bill (`paidRefundSending`, `paidRefunded`, `paidRefundFailed`) are for
+ * money that did leave the card and is on its way back; a song that did not play never reaches
+ * them, and `song-money.test.ts` holds the two sets apart in both languages.
+ *
+ * SR-4 (#524) owns the song screen and where each of these lines sits on it; this ticket owns the
+ * words themselves, because its releases are what the guest reads.
+ */
+export interface SongMoneyStrings {
+  /** The hold stands: the song is in the queue and the card has not been charged. */
+  readonly held: string
+  /** The one path that takes the money (D163): the DJ marked the song played. */
+  readonly charged: string
+  /** The DJ marked it not played, or refused it: nothing was charged. */
+  readonly notPlayed: string
+  /** The guest took his own support back while it was still waiting (D166). */
+  readonly withdrawn: string
+  /** The release time ran out with no play (D163, row 1.22). */
+  readonly notInTime: string
+  /** The night ended with the request still held (row 1.13). */
+  readonly nightEnded: string
+  /** The card was never completed, or the hold never stood: nothing was charged. */
+  readonly notCompleted: string
 }
 
 /**
@@ -364,6 +395,8 @@ export interface PayingStrings {
   readonly tipLabel: string
   readonly tipOther: string
   readonly yourItems: string
+  /** The party's prepayment taken off the ticked lines (D181), shown with its amount as minus. */
+  readonly prepaidAtBooking: string
   readonly tip: string
   readonly total: string
   readonly payX: (amount: string) => string
@@ -892,6 +925,15 @@ const EN: Strings = {
       not_built: 'This is not available yet.',
     },
     refusedOther: 'That did not work. Try again.',
+    songMoney: {
+      held: 'Held until your song plays · nothing charged yet',
+      charged: 'Played · paid',
+      notPlayed: 'Not played · nothing was charged',
+      withdrawn: 'You took it back · nothing was charged',
+      notInTime: 'Not played in time · nothing was charged',
+      nightEnded: 'The night ended · nothing was charged',
+      notCompleted: 'The payment wasn’t completed · nothing was charged',
+    },
     paying: {
       billTitle: 'Your table’s bill',
       updated: (seconds) => `Updated ${seconds} s ago`,
@@ -915,6 +957,7 @@ const EN: Strings = {
       tipLabel: 'Tip: goes to the venue',
       tipOther: 'Other amount',
       yourItems: 'Selected',
+      prepaidAtBooking: 'Prepaid at booking',
       tip: 'Tip',
       total: 'Total',
       payX: (amount) => `Pay ${amount}`,
@@ -1407,6 +1450,15 @@ const BG: Strings = {
       not_built: 'Това още не е налично.',
     },
     refusedOther: 'Не се получи. Опитайте отново.',
+    songMoney: {
+      held: 'Запазена сума · още нищо не е удържано',
+      charged: 'Пусната · платено',
+      notPlayed: 'Не е пусната · нищо не е удържано',
+      withdrawn: 'Оттеглихте заявката · нищо не е удържано',
+      notInTime: 'Не е пусната навреме · нищо не е удържано',
+      nightEnded: 'Вечерта свърши · нищо не е удържано',
+      notCompleted: 'Плащането не беше завършено · нищо не е удържано',
+    },
     paying: {
       billTitle: 'Сметката на масата',
       updated: (seconds) => `Обновено преди ${seconds} сек.`,
@@ -1431,6 +1483,7 @@ const BG: Strings = {
       tipLabel: 'Бакшиш: отива за заведението',
       tipOther: 'Друга сума',
       yourItems: 'Избрано',
+      prepaidAtBooking: 'Предплатено при резервацията',
       tip: 'Бакшиш',
       total: 'Общо',
       payX: (amount) => `Плати ${amount}`,

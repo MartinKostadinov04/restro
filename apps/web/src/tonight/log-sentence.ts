@@ -131,6 +131,9 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
   prepayment_amount: 'lg_rv_set_prepay_amount',
   prepayment_wording: 'lg_rv_set_prepay_wording',
   refund_wording: 'lg_rv_set_refund_wording',
+  // The prepayment taken off the bill when guests pay in the app (D181, #682).
+  prepayment_off_bill_on: 'lg_rv_set_off_bill_on',
+  prepayment_off_bill_off: 'lg_rv_set_off_bill_off',
 }
 
 /**

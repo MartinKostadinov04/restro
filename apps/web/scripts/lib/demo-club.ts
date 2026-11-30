@@ -66,6 +66,15 @@ export function demoSimHost(env: Record<string, string | undefined> = process.en
   return `localhost:${port !== undefined && /^\d{1,5}$/.test(port) ? port : '4010'}`
 }
 
+/**
+ * Where staging's simulator listens (`pnpm db:seed:demo:staging`, #700): the `sim-pos` service of
+ * `docker-compose.staging.yml`, by its service name on the deployment's private network, on the
+ * port it listens on. Never localhost: on staging that is the worker's own container. The worker
+ * accepts this host only because its `SIM_POS_ALLOWED_HOSTS` names `sim-pos`
+ * (`staging-demo.test.ts` reads the Compose file to keep the two the same).
+ */
+export const STAGING_SIM_HOST = 'sim-pos:4010'
+
 /** The till venue (`bid`) the club serves on its instance. */
 export const DEMO_BID = 1
 
@@ -124,6 +133,7 @@ export const DEMO_TURN_MINUTES = 150
  *
  * Every account shares the local development password (`DEV_ADMIN_PASSWORD`, published in
  * `.env.example`): a seed invents no secret, and this one only opens a database on this machine.
+ * On staging (`pnpm db:seed:demo:staging`) they share the `STAGING_DEMO_PASSWORD` secret instead.
  */
 export interface DemoPerson {
   /** The sign-in address. */

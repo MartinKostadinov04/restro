@@ -62,6 +62,11 @@ export type SimCall =
       readonly payments: readonly PaymentIn[]
       readonly note: string | null
       readonly receiptEmail: string | null
+      /**
+       * A booking's advance taken off the bill on this close (`prepaymentDiscountOnClose`, M4,
+       * D181): one row of the part-payment article at minus the amount. Absent or null for none.
+       */
+      readonly advance?: { readonly article: string; readonly amountMinor: number } | null
     }
   | {
       readonly method: 'sale'

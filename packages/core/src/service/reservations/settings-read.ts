@@ -2,10 +2,11 @@
 // their seats, read as plain data. Read-only, on `withTenant`; every write is a command through
 // `applyService`. Of part 2's values (`online`) the booking page switch (#577), what guests may do
 // and whether a booking confirms itself (#580) are here, the ones a screen shows, and the
-// prepayment's switch, amount and wording (#582).
+// prepayment's switch, amount and wording (#582), and whether it comes off the bill (D181, #682).
 
 import { type DbPool, reservationSettings, spots, venueSpotKinds, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
+import { readVenueCapabilities } from '../table-capabilities'
 import { bookingPlanOf } from './booking-plan'
 import { closedDatesOf } from './closed-dates'
 import { bookingPageOn } from './online'
@@ -52,6 +53,10 @@ export interface ReservationSettingsView {
     readonly amountMinor: number | null
     readonly wording: Readonly<Record<string, string>>
     readonly refundWording: Readonly<Record<string, string>>
+    /** "Take the prepayment off the bill when guests pay in the app" is on (D181). */
+    readonly offBill: boolean
+    /** A POS of the venue can take a prepayment off a close (`advanceDiscountOnClose`, D181). */
+    readonly offBillOffered: boolean
   }
   /** One-off closed service days, newest first. */
   readonly closedDates: readonly string[]
@@ -69,8 +74,16 @@ const NOT_SAVED = {
   bookingPage: false,
   guestMay: 'night',
   autoConfirm: false,
-  prepayment: { on: false, amountMinor: null, wording: {}, refundWording: {} },
   closedDates: [],
+} as const
+
+/** A venue with no row: no prepayment, nothing off the bill. */
+const NO_PREPAYMENT = {
+  on: false,
+  amountMinor: null,
+  wording: {},
+  refundWording: {},
+  offBill: false,
 } as const
 
 /** Names the way staff count them: "2" before "10", "Bar 3" before "Bar 12". */
@@ -122,7 +135,17 @@ export async function readReservationSettings(
       spots: offer.plans.some((plan) => plan.spots.length > 0),
       areas: offer.areas.length > 0,
     }
-    if (row === undefined) return { ...NOT_SAVED, bookingOffer, spots: list }
+    const offBillOffered = (await readVenueCapabilities(tx, venueId)).some(
+      (capabilities) => capabilities.advanceDiscountOnClose,
+    )
+    if (row === undefined) {
+      return {
+        ...NOT_SAVED,
+        prepayment: { ...NO_PREPAYMENT, offBillOffered },
+        bookingOffer,
+        spots: list,
+      }
+    }
     const online = readOnlineSettings(row.online)
     return {
       saved: true,
@@ -138,6 +161,8 @@ export async function readReservationSettings(
         amountMinor: online.prepaymentMinor,
         wording: online.prepaymentWording,
         refundWording: online.refundWording,
+        offBill: online.prepaymentOffBill,
+        offBillOffered,
       },
       bookingOffer,
       closedDates: closedDatesOf(row.closedDates).reverse(),

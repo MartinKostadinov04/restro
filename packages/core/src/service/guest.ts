@@ -311,6 +311,11 @@ export interface GuestTableState {
      * of the party's open lines for the waiter's bill. Only the amount (rule 3). Absent is none.
      */
     readonly prepaidMinor?: number
+    /**
+     * The credit comes off the bill when the picked lines are worth at least it (D181): the phone
+     * shows "Prepaid at booking" taken off, and the amount less it. Only a flag. Absent is not.
+     */
+    readonly prepaidOffBill?: true
   } | null
   /**
    * The linked group's bill where the table is in one (#319, D160 §1): every member table's lines
@@ -763,6 +768,7 @@ export function projectGuestState(
             parts: partsOf(bill),
             paidLines: paidLinesOf(bill),
             ...(read.prepaidMinor === undefined ? {} : { prepaidMinor: read.prepaidMinor }),
+            ...(read.prepaidOffBill === true ? { prepaidOffBill: true as const } : {}),
           },
     group: !sees || read.group === null ? null : groupBillOf(read.group),
   }
@@ -1955,12 +1961,21 @@ async function payAct(
 
 /**
  * The party's prepaid credit as the phone was shown it (D180): the shell's `prepaidMinor`, the
- * engine's `seenPrepaidMinor`. Absent is none; the engine's schema checks the value.
+ * engine's `seenPrepaidMinor`; and whether it showed it taken off (D181): `prepaidDeducts`, the
+ * engine's `seenPrepaidDeducts`. Absent is none; the engine's schema checks the values.
  */
-function seenPrepaidOf(input: GuestActInput): { readonly seenPrepaidMinor?: unknown } {
-  return input.command.prepaidMinor === undefined
-    ? {}
-    : { seenPrepaidMinor: input.command.prepaidMinor }
+function seenPrepaidOf(input: GuestActInput): {
+  readonly seenPrepaidMinor?: unknown
+  readonly seenPrepaidDeducts?: unknown
+} {
+  return {
+    ...(input.command.prepaidMinor === undefined
+      ? {}
+      : { seenPrepaidMinor: input.command.prepaidMinor }),
+    ...(input.command.prepaidDeducts === undefined
+      ? {}
+      : { seenPrepaidDeducts: input.command.prepaidDeducts }),
+  }
 }
 
 /** A `pay.start`'s command for the engine, with its fresh handle's hash. */

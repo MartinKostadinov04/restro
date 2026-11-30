@@ -36,11 +36,11 @@
 // Log keeps every one.
 
 import { guests, PAYMENT_DISPUTE_STATES, payments, type ReadTx, reservations } from '@restro/db'
-import { and, asc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
-import { subtractMinor } from '../../money'
+import { addMinor, subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
@@ -205,16 +205,37 @@ export function moneyHeldMinor(
 
 // The prepaid party's credit (D180; the reserve is `prepaid-credit.ts`).
 
-/** Nothing deducted yet: the automatic deduction is D181's, and stores nothing today. */
+/** Nothing deducted: a reservation no payment took its prepayment off a bill for. */
 export const NOTHING_DEDUCTED_MINOR = 0
 
 /**
- * What was deducted of a party's prepayment in the POS, minor units. D181's seam: until the
- * automatic deduction is built nothing is deducted by us. "Deducted in the POS" on Tonight only
- * writes the Log (D180) and lifts nothing, so it is not read here.
+ * The payment states that let a claimed advance go (D181, #682): the payment ended without a close,
+ * so no discount reached the POS. Every other state keeps it: one on the way to the close, a closed
+ * or captured one, and `unconfirmed` (D127 3.10: the close may have landed). The partial unique
+ * index `payments_advance_reservation_unique` uses the same list.
  */
-export function deductedMinorOf(_reservationId: string): number {
-  return NOTHING_DEDUCTED_MINOR
+export const ADVANCE_FREEING_STATES = ['released', 'stranded'] as const
+
+/**
+ * What was taken off a bill of a party's prepayment through the app, minor units (D181, #682): the
+ * advance of the payment that claimed it, while that payment holds it (claimed with the lines, or
+ * closed). A released or stranded payment never closed and lowers nothing. "Deducted in the POS"
+ * on Tonight only writes the Log (D180) and lifts nothing, so it is not read here.
+ */
+export async function deductedMinorOf(
+  tx: Pick<ReadTx, 'select'>,
+  reservationId: string,
+): Promise<number> {
+  const rows = await tx
+    .select({ advanceMinor: payments.advanceMinor })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.advanceReservationId, reservationId),
+        notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
+      ),
+    )
+  return rows.reduce((sum, row) => addMinor(sum, row.advanceMinor), NOTHING_DEDUCTED_MINOR)
 }
 
 /**
@@ -462,7 +483,7 @@ export async function deductedAtPos(
   if (reservation.kind === 'block') return refuse('kind_not_allowed')
   if (reservation.status !== 'seated') return refuse('party_not_seated')
   const money = await readMoney(stx.tx, reservation)
-  const creditMinor = prepaidCreditMinor(money, deductedMinorOf(reservation.id))
+  const creditMinor = prepaidCreditMinor(money, await deductedMinorOf(stx.tx, reservation.id))
   if (money === null || creditMinor === 0) return refuse('money_missing')
   await logMoney(stx, reservation, 'deducted_at_pos', {
     amountMinor: creditMinor,
