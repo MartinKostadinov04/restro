@@ -19,8 +19,16 @@
 //   same statement    both ends go in one `delete`, so the key is checked at its end.
 //   no step names it  nothing erases or guards the referring rows: `KEYS_WITHOUT_A_STEP` below.
 
-/** Every key into a purged table, by `<referring table>.<constraint>`, and its answer. */
+import { TILL_PURGED_KEY_ANSWERS } from '@restro/core/connectors/purge-keys'
+
+/**
+ * Every key into a purged table, by `<referring table>.<constraint>`, and its answer. The first
+ * connector's own tables are named after its vendor, so their keys are declared one layer down,
+ * in `core/src/connectors/purge-keys.ts`, and spread in here: the record is whole, and no file of
+ * the worker spells the name (D67, the vendor-word test).
+ */
 export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
+  ...TILL_PURGED_KEY_ANSWERS,
   // `areas`, erased by the venue's purge (after its service rows, routes and tables) and `purgeTables` (an area deleted 30 days ago, whose tables were archived with it).
   'menu_routes.menu_routes_area_fk':
     'children first: `purgeVenue` erases the routes of the venue before its areas, `purgeTables` the routes of the areas it erases',
@@ -35,9 +43,9 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: erased by `deleteVenueService` and the tables step, both before the bars',
   'tables.tables_bar_fk':
     'children first: erased by `deleteVenueService` and the tables step, both before the bars',
-  // `barsy_venues`, erased by the instance purge (D91): the till layer's own rows.
-  'places.places_barsy_venue_fk':
-    'children first: the places go before the till venues they hang on',
+  // The till layer's own link tables, erased by the instance purge (D91), answer for their keys
+  // in `TILL_PURGED_KEY_ANSWERS` above: three of them, into those tables, `integrations` and
+  // `venues`.
   // `floor_plans`, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
   'spots.spots_plan_fk': 'children first: the spots go before the plan they name',
   // `guests`, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
@@ -46,8 +54,6 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'reservations.reservations_guest_fk':
     'children first: the notes and the reservations go before the guest record',
   // `integrations`, erased by the instance purge, and only once no source record of it is still cited.
-  'barsy_venues.barsy_venues_integration_fk':
-    'children first: erased earlier in the same transaction',
   'job_runs.job_runs_integration_fk': 'children first: erased earlier in the same transaction',
   'source_links.source_links_integration_fk':
     'children first: erased earlier in the same transaction',
@@ -179,8 +185,6 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'areas.areas_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'bars.bars_venue_fk': 'children first: erased by a step of the venue purge before the venue row',
-  'barsy_venues.barsy_venues_venue_fk':
-    'children first: erased by a step of the venue purge before the venue row',
   'bill_readings.bill_readings_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'floor_plans.floor_plans_venue_fk':

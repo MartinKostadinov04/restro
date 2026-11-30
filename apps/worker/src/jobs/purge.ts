@@ -1152,7 +1152,13 @@ const SONGS_PER_STATEMENT = 100
  * the song he just asked for stays and is counted in `kept`, and nothing else is held up by it.
  */
 export async function purgeCatalogue(
-  deps: { readonly purgePool: DbPool; readonly pool: DbPool },
+  deps: {
+    readonly purgePool: DbPool
+    readonly pool: DbPool
+    /** Says why a row could not go: never swallowed, because a purge that fails quietly is the
+     * one thing a purge must not do (D83). */
+    readonly log?: { readonly warn: (fields: object, message: string) => void }
+  },
   input: { readonly now: Date },
 ): Promise<{ songs: number; kept: number; days: number }> {
   const stale = cutoff(input.now, SONG_CACHE_DAYS)
@@ -1180,8 +1186,9 @@ export async function purgeCatalogue(
       for (const id of batch) {
         try {
           erased += await deleteSongs(deps.purgePool, [id])
-        } catch {
+        } catch (error) {
           kept += 1
+          deps.log?.warn({ err: error, song: id }, 'purge: a song row could not go yet')
         }
       }
     }
@@ -1634,7 +1641,10 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
         }
         // The catalogue is nobody's venue either (#522), and its own step for the same reason.
         try {
-          const caught = await purgeCatalogue({ purgePool, pool: context.pool }, { now })
+          const caught = await purgeCatalogue(
+            { purgePool, pool: context.pool, log: context.log },
+            { now },
+          )
           if (caught.songs > 0 || caught.days > 0 || caught.kept > 0) {
             context.log.info(caught, 'purge: song rows and spent search days erased')
           }

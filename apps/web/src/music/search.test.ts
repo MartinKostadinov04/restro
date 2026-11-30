@@ -4,6 +4,7 @@
 //
 // The ticket's own acceptance line is the first test: with the ration spent, a guest still finds
 // and can request any song already in our own table, and is told why the search is narrower.
+import { MusicServiceError } from '@restro/youtube'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { DAILY_SEARCH_RATION } from './budget'
@@ -132,6 +133,25 @@ describe('the song search a guest sees (#522)', () => {
     expect(answer.narrowed).toBe('not_configured')
     expect(answer.songs.map((hit) => hit.providerRef)).toEqual(['held'])
     expect(wired.spent()).toBe(0)
+  })
+
+  it('stops asking for the rest of the service’s day once it says the quota is gone', async () => {
+    let calls = 0
+    const wired = deps({
+      ourOwn: async () => [song('held', 'Ours')],
+      service: async () => {
+        calls += 1
+        throw new MusicServiceError('quota', 'quotaExceeded')
+      },
+    })
+    const first = await searchSongs(wired, { query: 'one' })
+    expect(first.narrowed).toBe('ration_spent')
+    const second = await searchSongs(wired, { query: 'two' })
+    // A different query, so nothing was remembered: it is the service's refusal that held it back.
+    expect(calls).toBe(1)
+    expect(wired.spent()).toBe(1)
+    expect(second.narrowed).toBe('ration_spent')
+    expect(second.songs.map((hit) => hit.providerRef)).toEqual(['held'])
   })
 
   it('sends nothing anywhere for one letter', async () => {

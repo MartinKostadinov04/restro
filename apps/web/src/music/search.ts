@@ -31,7 +31,7 @@ import {
 } from '@restro/youtube'
 import { and, desc, eq, ilike, or } from 'drizzle-orm'
 
-import { DAILY_SEARCH_RATION, type RationState } from './budget'
+import { DAILY_SEARCH_RATION, quotaDate, type RationState } from './budget'
 
 /** The shortest query we send anywhere: one letter matches half a catalogue and buys nothing. */
 export const SHORTEST_QUERY = 2
@@ -111,11 +111,17 @@ const remembered = new Map<string, Remembered>()
 // The call itself, answer and all: a second phone shares the first one's answer rather than spend
 // a unit of its own. Registered before the spend, so nothing can slip between the two.
 const inFlight = new Map<string, Promise<SongSearchAnswer>>()
+// The service's day it refused us on, when it ever did. Our ration sits below the service's
+// ceiling, so this should not happen; if it does (another key holder, a ceiling the service
+// lowered), we stop asking for the rest of its day instead of knocking a hundred more times. In
+// this process only, like the two maps above.
+let refusedDay: string | null = null
 
 /** Forgets every remembered answer (tests, and a deploy does it by starting a new process). */
 export function forgetSearchAnswers(): void {
   remembered.clear()
   inFlight.clear()
+  refusedDay = null
 }
 
 /** Our own rows and the service's, our own first, one entry per recording. */
@@ -164,6 +170,10 @@ export async function searchSongs(
   if (deps.service === null) {
     return { songs: merge(ours, []), narrowed: 'not_configured', ration }
   }
+  if (refusedDay === quotaDate(new Date(now))) {
+    // The service already said the day was over. Asking again would cost a unit to be told twice.
+    return { songs: merge(ours, []), narrowed: 'ration_spent', ration }
+  }
 
   const flying = inFlight.get(key)
   // The same query is already on its way: share that answer rather than spend a second unit.
@@ -187,6 +197,8 @@ export async function searchSongs(
       // The unit is spent either way (`budget.ts`): say so, and answer from our own table.
       const failure = error instanceof MusicServiceError ? error.failure : 'unknown'
       deps.log('warn', { failure, spent: state.spent }, 'music: the service did not answer')
+      // Its day, not ours: hold off until the service's quota date turns (`budget.ts`).
+      if (failure === 'quota') refusedDay = quotaDate(new Date(now))
       return {
         songs: merge(ours, []),
         narrowed: failure === 'quota' ? 'ration_spent' : 'service_unavailable',
