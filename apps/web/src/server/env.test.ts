@@ -70,8 +70,8 @@ describe('the support address of the no-organisation page (#474)', () => {
 
   it('keeps an e-mail address, trimmed, and refuses anything else', () => {
     expect(
-      ServerEnvSchema.parse({ ...base, SUPPORT_EMAIL: ' help@restro.test ' }).SUPPORT_EMAIL,
-    ).toBe('help@restro.test')
+      ServerEnvSchema.parse({ ...base, SUPPORT_EMAIL: ' support@example.invalid ' }).SUPPORT_EMAIL,
+    ).toBe('support@example.invalid')
     expect(ServerEnvSchema.safeParse({ ...base, SUPPORT_EMAIL: 'not an address' }).success).toBe(
       false,
     )

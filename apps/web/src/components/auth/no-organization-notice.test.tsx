@@ -9,7 +9,7 @@ import { renderWithIntl } from '@/test-utils'
 import { NoOrganizationNotice } from './no-organization-notice'
 
 const EMAIL = 'new.person@example.test'
-const SUPPORT = 'help@restro.test'
+const SUPPORT = 'support@example.invalid'
 
 describe('NoOrganizationNotice', () => {
   it('names the contact as a mail link when SUPPORT_EMAIL is set', () => {
