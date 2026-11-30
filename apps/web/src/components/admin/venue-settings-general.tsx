@@ -1,18 +1,20 @@
 // Settings › General of a venue (D97), a server component composing what exists: the venue's
 // settings (name, address, languages), its menus with their bin (D88, D91), the Menu source card
-// (S1) and, for an owner, the danger zone at the end. Nothing here writes; the cards' actions do.
+// (S1), the venue's Modules (D155, #461) and, for an owner, the danger zone at the end. Nothing here
+// writes; the cards' actions do.
 import { MENU_BIN_DAYS } from '@restro/core'
-import { listMenus } from '@restro/core/apply'
+import { listMenus, readModulesView } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
 import { Suspense } from 'react'
 
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
 import { getPool } from '@/server/db'
-import { canDeleteVenue, canManageIntegration } from '@/server/roles'
+import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
 
 import { type MenuRow, MenusCard } from './menus-card'
+import { ModulesCard } from './modules-card'
 import { VenueDangerZone } from './venue-danger-zone'
 import { VenueSettings } from './venue-settings'
 
@@ -27,9 +29,10 @@ export async function VenueSettingsGeneral({
   venue: Venue
   hasTill: boolean
 }) {
-  const [all, source] = await Promise.all([
+  const [all, source, modules] = await Promise.all([
     listMenus(getPool(), tenantId, venue.id, { includeDeleted: true }),
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
+    readModulesView(getPool(), tenantId, venue.id),
   ])
   const row = (menu: (typeof all)[number]): MenuRow => ({
     id: menu.id,
@@ -60,6 +63,14 @@ export async function VenueSettingsGeneral({
       <Suspense fallback={<MenuSourceSkeleton />}>
         <MenuSourceTab tenantId={tenantId} role={role} venue={venue} />
       </Suspense>
+      {modules === null ? null : (
+        <ModulesCard
+          venueId={venue.id}
+          modules={modules.modules}
+          takesOrders={modules.takesOrders}
+          canSwitch={canSwitchModules(role)}
+        />
+      )}
       {/* The end of the tab (D76): only an owner deletes a venue; the action checks again. */}
       {canDeleteVenue(role) ? (
         <VenueDangerZone venueId={venue.id} venueName={venue.name} hasTill={hasTill} />

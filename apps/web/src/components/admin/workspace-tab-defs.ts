@@ -5,7 +5,13 @@
 // (PassportEdit.jsx) wrote the tab list twice and let it drift; here a new screen is one entry.
 // Each Settings section belongs to one module (D156), whose Settings is a screen of its own: the
 // page's row shows that module's sections only.
-import { type VenuePathQuery, type VenueScreen, venuePath } from '@restro/core'
+import {
+  MODULES_BEFORE_THE_SWITCH,
+  type VenueModules,
+  type VenuePathQuery,
+  type VenueScreen,
+  venuePath,
+} from '@restro/core'
 import {
   BellIcon,
   CalendarCheckIcon,
@@ -104,9 +110,13 @@ export function workspaceTabOf(
  */
 export function sharedDeviceTabsOf(
   rights: WorkspaceRights = NO_WORKSPACE_RIGHTS,
+  modules: Pick<VenueModules, 'ordering' | 'reservations'> = MODULES_BEFORE_THE_SWITCH,
 ): readonly WorkspaceTabDef[] {
+  // A module the venue switched off (D155, #461) takes its tab with it.
   return workspaceTabsOf(rights).filter(
-    (tab) => tab.value === 'tonight' || tab.value === 'reservations',
+    (tab) =>
+      (tab.value === 'tonight' && modules.ordering) ||
+      (tab.value === 'reservations' && modules.reservations),
   )
 }
 

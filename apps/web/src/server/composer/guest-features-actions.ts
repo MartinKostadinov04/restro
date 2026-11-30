@@ -27,6 +27,8 @@ const INVALID = { ok: false, error: 'invalid' } as const
 const FAILED = { ok: false, error: 'failed' } as const
 /** Ordering turns on only once the venue has a privacy notice link (RR-O44). */
 const PRIVACY_MISSING = { ok: false, error: 'privacy_missing' } as const
+/** A service of ordering turns on only while the venue has the Ordering module on (D155, #461). */
+const ORDERING_OFF = { ok: false, error: 'ordering_off' } as const
 
 /** Saves the venue's guest services: the switches and the request kinds. */
 export async function saveGuestFeaturesAction(input: unknown) {
@@ -46,7 +48,9 @@ export async function saveGuestFeaturesAction(input: unknown) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
     if (error instanceof GuestFeaturesError) {
-      return error.code === 'privacy_missing' ? PRIVACY_MISSING : INVALID
+      if (error.code === 'privacy_missing') return PRIVACY_MISSING
+      if (error.code === 'ordering_off') return ORDERING_OFF
+      return INVALID
     }
     logError('guest_features_action_failed', error)
     return FAILED

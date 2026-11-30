@@ -3,6 +3,7 @@
 
 import type { DbPool } from '@restro/db'
 
+import { COMMAND_MODULES } from './command-modules'
 import { SERVICE_COMMANDS } from './commands'
 import type { ServiceContext } from './context'
 import { executeCommand, type ServiceOptions } from './engine'
@@ -15,6 +16,7 @@ const STATELESS: ReadonlySet<string> = new Set([
   'origin_not_allowed',
   'venue_missing',
   'venue_archived',
+  'module_off',
   'table_missing',
   'code_retired',
 ])
@@ -39,7 +41,14 @@ export async function applyService(
   context: ServiceContext,
   options: ServiceOptions = {},
 ): Promise<AppliedService> {
-  const result = await executeCommand(pool, SERVICE_COMMANDS, command, context, options)
+  const result = await executeCommand(
+    pool,
+    SERVICE_COMMANDS,
+    command,
+    context,
+    options,
+    COMMAND_MODULES,
+  )
   const named =
     typeof command === 'object' && command !== null && 'tableId' in command ? command.tableId : null
   const tableId = context.origin === 'guest' && typeof named === 'string' ? named : null

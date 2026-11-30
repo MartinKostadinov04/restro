@@ -57,6 +57,14 @@ describe('the venue’s screens, declared once', () => {
     expect(sharedDeviceTabsOf().map((tab) => tab.value)).toEqual(['tonight'])
   })
 
+  it('takes an off module’s tab from a shared device (D155, #461)', () => {
+    const tabs = (ordering: boolean, reservations: boolean) =>
+      sharedDeviceTabsOf({ reservations: true }, { ordering, reservations }).map((tab) => tab.value)
+    expect(tabs(false, true)).toEqual(['reservations'])
+    expect(tabs(true, false)).toEqual(['tonight'])
+    expect(tabs(false, false)).toEqual([])
+  })
+
   it('reads an old tab where its content went (D97, D129, CF-09b)', () => {
     expect(workspaceTabOf('publishing')).toBe('settings')
     expect(workspaceTabOf('integration')).toBe('settings')

@@ -48,6 +48,11 @@ export const REFUSAL_CODES = [
   'busy',
   /** The command exists but its ticket has not built it yet. */
   'not_built',
+  /**
+   * The command belongs to a module the venue has switched off (D155, #461): Ordering or
+   * Reservations. Switch it on in Venue › Settings › Modules.
+   */
+  'module_off',
   /** A guest's table code is no longer the table's, or the table lost its guest page (D121). */
   'code_retired',
   /** The guest's tap is older than the command allows (30 s for an order edit, D121). */

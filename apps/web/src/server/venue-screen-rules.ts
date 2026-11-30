@@ -10,12 +10,10 @@
 //   without `settings.reservations` (#325).
 // - A staff-only sign-in opens what a member opens: closing the Studio and every Settings to them
 //   is D157's own ticket (#463), which changes this rule and its row of the table.
-// - An off module refuses its screens (D155). No venue can switch a module off yet (#461), so every
-//   module reads as on.
-import type { VenueScreen } from '@restro/core'
-
-/** A part of Restro a venue can have or not (D155; GLOSSARY "Module"). The menu is not one. */
-export type VenueModule = 'ordering' | 'reservations'
+// - An off module refuses its screens with the same 404 as no venue (D155, #461): the venue's
+//   switch is `venues.settings.modules`, read by core's `readModules`. A shared device whose
+//   modules are both off has no screen left, and gets that 404 too.
+import type { VenueModule, VenueModules, VenueScreen } from '@restro/core'
 
 /** The module a screen belongs to, or null for the menu's screens and the venue's own. */
 export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = {
@@ -38,12 +36,9 @@ export interface VenueViewer {
   readonly staffOnly: boolean
   /** `reservations.tonight` at this venue (D141). */
   readonly reservations: boolean
-  /** The venue's modules that are on (D155). */
-  readonly modules: Readonly<Record<VenueModule, boolean>>
+  /** The venue's modules (D155): `readModules(venue.settings)`. */
+  readonly modules: VenueModules
 }
-
-/** Every module on: what a venue has until the module switch exists (#461). */
-export const ALL_MODULES_ON: VenueViewer['modules'] = { ordering: true, reservations: true }
 
 /** What a request for a screen gets: the screen, another screen, or the same 404 as no venue. */
 export type VenueScreenAnswer =
@@ -59,11 +54,16 @@ const DEVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservatio
 
 /**
  * The screen a person's own address of the venue opens, and where a refused screen sends them: a
- * shared device's is Tonight, anyone else's the Studio. A staff-only sign-in arriving from the
- * venues list lands where D141 says (`staffLanding`); this is only the venue's own address.
+ * shared device's is Tonight, or Reservations where Ordering is off and its account works them;
+ * anyone else's the Studio. A staff-only sign-in arriving from the venues list lands where D141
+ * says (`staffLanding`); this is only the venue's own address.
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
-  return viewer.sharedDevice ? 'tonight' : 'studio'
+  if (!viewer.sharedDevice) return 'studio'
+  if (!viewer.modules.ordering && viewer.modules.reservations && viewer.reservations) {
+    return 'reservations'
+  }
+  return 'tonight'
 }
 
 /** The answer to one request for one screen of a venue the person's organisation has. */

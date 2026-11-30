@@ -1,0 +1,158 @@
+// The module each service command belongs to (D155, #461, K12a): a command of a module the venue
+// has switched off is refused `module_off` (the engine, under the venue's lock), so a saved link or
+// an old screen cannot work a module that is off. The record names every command, so a new command
+// is classified where it is added: the type check fails until it is.
+//
+// Never refused, whatever the switch:
+// - null: the menu's and the venue's own commands (table codes, staff and roles, the floor reading),
+//   and those shared by modules (alerts, push, the payment account);
+// - the money already moving: a payment's, a share's and a prepayment's own steps, its refunds and
+//   their follow-up, a captured prepayment's receipt, and a guest's return from or cancel of a payment already
+//   started. Switching off deletes nothing, and money in
+//   flight must still land where it belongs;
+// - every command from the worker (the engine skips the check for that origin): its steps finish
+//   what was started before the switch (a sent order's way to the POS, a lapse, a night's end).
+
+import type { VenueModule } from '../modules'
+import type { ServiceCommandType } from './commands'
+import { SHARE_COMMANDS } from './group-payment'
+import { PAY_FIRST_COMMANDS } from './pay-first'
+import { PAY_ROUTE_COMMANDS } from './pay-route'
+import { RESERVATION_COMMANDS } from './reservations/commands'
+import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
+import { SENT_ORDER_COMMANDS } from './sent-order'
+
+type Classified = VenueModule | null
+
+/** Every command of a group in one module. */
+function allIn<K extends string>(
+  group: Readonly<Record<K, unknown>>,
+  module: Classified,
+): Record<K, Classified> {
+  return Object.fromEntries(Object.keys(group).map((type) => [type, module])) as Record<
+    K,
+    Classified
+  >
+}
+
+/** The module of each command; null for a command no module switch refuses. */
+export const COMMAND_MODULES = {
+  // Ordering: the table's order and Send, paying from the phone, the waiter call, tables open for
+  // phones, pauses, sent orders, the bill's receipt, and Ordering's Settings.
+  'order.add': 'ordering',
+  'order.change': 'ordering',
+  'order.remove': 'ordering',
+  'order.undo': 'ordering',
+  'order.restore': 'ordering',
+  'order.tidy': 'ordering',
+  'order.send': 'ordering',
+  'pay.start': 'ordering',
+  'pay.returned': null,
+  'pay.cancel': null,
+  'share.start': 'ordering',
+  // A share's own steps are money moving (below); taking a new share is ordering's.
+  ...allIn(SHARE_COMMANDS, null),
+  'share.hold': 'ordering',
+  'waiter.call': 'ordering',
+  'waiter_call.done': 'ordering',
+  'waiter_call.undone': 'ordering',
+  'waiter_call.lapse': 'ordering',
+  'table.open': 'ordering',
+  'table.close': 'ordering',
+  'table.new_guests': 'ordering',
+  'tables.open_all': 'ordering',
+  'tables.undo_open_all': 'ordering',
+  'tables.close_all': 'ordering',
+  'table.mark_payment': 'ordering',
+  'table.resume': 'ordering',
+  'ordering.pause': 'ordering',
+  'ordering.lift': 'ordering',
+  'ordering.undo_pause': 'ordering',
+  'sent_order.answer': 'ordering',
+  ...allIn(SENT_ORDER_COMMANDS, 'ordering'),
+  'receipt.brought': 'ordering',
+  'receipt.unbrought': 'ordering',
+  'settings.ordering_set': 'ordering',
+  'settings.alerts_set': 'ordering',
+  'settings.paying_set': 'ordering',
+  'pay_first.set': 'ordering',
+  'hours.close_tables': 'ordering',
+  'hours.pre_opening_alert': 'ordering',
+  'reading.record': 'ordering',
+  'connection.pause': 'ordering',
+  'pause.transition': 'ordering',
+  sweep: 'ordering',
+  'paying.breaker': 'ordering',
+
+  // Reservations: the book, the door, the plan, the guests, prepayments, and their Settings.
+  ...allIn(RESERVATION_COMMANDS, 'reservations'),
+  // A prepayment's own steps are money moving (its hold, check, settle, capture, cancel, warning).
+  'prepayment.hold_created': null,
+  'prepayment.check': null,
+  'prepayment.cancel': null,
+  'prepayment.hold_unknown': null,
+  'prepayment.settle': null,
+  'prepayment.captured': null,
+  'prepayment.warn': null,
+
+  // The money already moving: never refused.
+  ...allIn(PAY_ROUTE_COMMANDS, null),
+  ...allIn(PAY_FIRST_COMMANDS, null),
+  // A captured prepayment's receipt (Tonight's till to-do or the POS's): its money has landed.
+  ...allIn(PREPAYMENT_RECEIPT_COMMANDS, null),
+  'payment.storno_done': null,
+  'payment.storno_undo': null,
+  'payment.refund_failed_seen': null,
+  'payment.refund_failed_seen_undo': null,
+  'payment.refund_line': null,
+  'payment.refund_sent': null,
+  'payment.observe': null,
+  'payment.price': null,
+  'payment.hold_created': null,
+  'payment.check': null,
+  'payment.settle': null,
+  'payment.hold_unknown': null,
+  'payment.step': null,
+
+  // The menu's, the venue's, and what modules share.
+  'sold_out.mark': null,
+  'notice.record': null,
+  'table_code.reissue': null,
+  'table_code.reveal': null,
+  'floor.table_vanished': null,
+  'floor.table_returned': null,
+  'alert.done': null,
+  'alert.delivered': null,
+  'alert.suppressed': null,
+  'alerts.sync_pauses': null,
+  'push.subscribe': null,
+  'push.revoke': null,
+  'push.expire': null,
+  'telegram.link': null,
+  'payment_account.connect': null,
+  'payment_account.return': null,
+  'payment_account.disconnect': null,
+  'payment_account.tick': null,
+  'payment_account.started': null,
+  'payment_account.observed': null,
+  'payment_account.lost': null,
+  'payment_account.domain': null,
+  'payment_account.refund_route_on': null,
+  'role.copy': null,
+  'role.update': null,
+  'role.reset': null,
+  'role.archive': null,
+  'staff.add': null,
+  'staff.rename': null,
+  'staff.assign': null,
+  'staff.unassign': null,
+  'staff.archive': null,
+  'staff.link_account': null,
+  'staff.link_telegram': null,
+  'pin.reset': null,
+  'pin.reveal': null,
+  'device.mark_shared': null,
+  'device.revoke': null,
+  'service_day.close': null,
+  'service_day.report_sent': null,
+} as const satisfies Record<ServiceCommandType, Classified>

@@ -2,6 +2,7 @@
 // of the signed-in account for one of its venues, and the try that turns a failed read into one
 // answer. One copy, so a fix to who reads (the person a shared device remembers, the tenant) reaches
 // every read (screen round 11-18, C6). Not a 'use server' file: nothing here is an action.
+import { readModules } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 
 import { logError } from '../log'
@@ -20,12 +21,14 @@ export const FAILED = { ok: false } as const
 
 /**
  * The scope of the signed-in account for one of its venues, or null. The tenant is the person's
- * organisation, never the request's; another tenant's venue comes back as null (row-level security).
+ * organisation, never the request's; another tenant's venue comes back as null (row-level security),
+ * and so does a venue whose Ordering is off (D155, #461): its screens are refused, and so are their
+ * reads.
  */
 export async function scopeOf(id: string): Promise<NightScope | null> {
   const { organization, user, sessionId } = await requireTenant()
   const venue = await getVenue(organization.id, id)
-  if (!venue) return null
+  if (!venue || !readModules(venue.settings).ordering) return null
   return {
     tenantId: organization.id,
     venue,

@@ -6,7 +6,13 @@
 // for owners and admins, as before (D74). Ported from the item list of the Platform's
 // SidebarLayout.jsx (134-224); the Platform's list was fixed, this one is drawn from the
 // organisation's venues.
-import { type VenueScreen, venuePath, venueScreenOfPath } from '@restro/core'
+import {
+  MODULES_BEFORE_THE_SWITCH,
+  type VenueModules,
+  type VenueScreen,
+  venuePath,
+  venueScreenOfPath,
+} from '@restro/core'
 import { CheckIcon, ChevronsUpDownIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -48,6 +54,11 @@ export interface VenueOption {
    * sidebar lists the night's list. The page checks again.
    */
   reservations?: boolean
+  /**
+   * The venue's modules (D155): an off module's group is not listed; absent reads as a venue from
+   * before the switch (`readModules`). The page checks again.
+   */
+  modules?: VenueModules
 }
 
 const VENUE_PATH = /^\/venues\/([^/]+)/
@@ -290,7 +301,10 @@ function VenueGroups({ venue, screen, onNavigate }: VenueGroupsProps) {
   const isOpen = (entry: VenueNavEntry) =>
     pending !== null ? pending === entry.key : isVenueEntryOpen(entry, screen)
 
-  return venueNavGroupsOf({ reservations: venue.reservations === true }).map((group, index) => (
+  return venueNavGroupsOf({
+    reservations: venue.reservations === true,
+    modules: venue.modules ?? MODULES_BEFORE_THE_SWITCH,
+  }).map((group, index) => (
     <SidebarGroup key={group.key} data-testid={`venue-nav-group-${group.key}`}>
       {/* Collapsed to icons the labels go: a rule keeps the groups, and their Settings, apart. */}
       {index > 0 ? (

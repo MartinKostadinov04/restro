@@ -1,6 +1,6 @@
 // The venue sidebar's entries (D161, D156): which a person is shown, where each goes, and which is
 // open for an address. The page decides again; these tables are the sidebar's half.
-import { venueScreenOfPath } from '@restro/core'
+import { MODULES_BEFORE_THE_SWITCH, type VenueModules, venueScreenOfPath } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -11,8 +11,8 @@ import {
 } from './venue-nav-defs'
 import { FIRST_SECTION_OF, settingsModuleOfScreen, settingsSectionsOf } from './workspace-tab-defs'
 
-const keysOf = (reservations: boolean) =>
-  venueNavGroupsOf({ reservations }).map((group) => [
+const keysOf = (reservations: boolean, modules: VenueModules = MODULES_BEFORE_THE_SWITCH) =>
+  venueNavGroupsOf({ reservations, modules }).map((group) => [
     group.key,
     group.entries.map((entry) => entry.key),
   ])
@@ -41,6 +41,17 @@ describe('who is shown which entry', () => {
       ],
       ['venue', ['settings-venue']],
     ])
+  })
+
+  // D155, #461: a module the venue switched off loses its whole group, its Settings included; the
+  // menu and the venue's own group stay whatever the switch.
+  it.each([
+    [{ ordering: false, reservations: true }, ['menu', 'reservations', 'venue']],
+    [{ ordering: true, reservations: false }, ['menu', 'ordering', 'venue']],
+    [{ ordering: false, reservations: false }, ['menu', 'venue']],
+  ])('modules %j → groups %j', (switched, groups) => {
+    const modules = { ...switched, song_requests: false }
+    expect(keysOf(true, modules).map(([key]) => key)).toEqual(groups)
   })
 
   it('never has more than seven entries for a venue', () => {

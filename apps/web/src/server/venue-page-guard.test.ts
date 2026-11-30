@@ -1,7 +1,7 @@
 // The one table of who opens which venue address (#460, plan K1): every screen × every kind of
 // visitor, through the guard every venue page calls. `venue-pages.test.ts` checks that
 // each page calls it with its screen; this checks what the guard answers.
-import { VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
+import { MODULES_BEFORE_THE_SWITCH, VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationsOffered } from '@/server/reservations/load'
@@ -10,7 +10,7 @@ import { staffLandingVenue } from '@/server/tonight/landing'
 import { getVenue } from '@/server/venues'
 
 import { venuePageGuard } from './venue-page-guard'
-import { ALL_MODULES_ON, venueScreenAnswer } from './venue-screen-rules'
+import { firstVenueScreen, venueScreenAnswer } from './venue-screen-rules'
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -196,7 +196,7 @@ describe('venuePageGuard: every venue address × every visitor', () => {
       sharedDevice: false,
       staffOnly: false,
       reservations: true,
-      modules: ALL_MODULES_ON,
+      modules: MODULES_BEFORE_THE_SWITCH,
     })
   })
 })
@@ -206,17 +206,52 @@ describe('venueScreenAnswer: an off module (D155)', () => {
     sharedDevice: false,
     staffOnly: false,
     reservations: true,
-    modules: ALL_MODULES_ON,
+    modules: MODULES_BEFORE_THE_SWITCH,
   }
 
   it('refuses the screens of the module that is off, and only those', () => {
-    const off = { ...viewer, modules: { ordering: true, reservations: false } }
+    const off = { ...viewer, modules: { ...viewer.modules, reservations: false } }
     expect(venueScreenAnswer('reservations', off)).toEqual({ kind: 'not-found' })
     expect(venueScreenAnswer('reservations-settings', off)).toEqual({ kind: 'not-found' })
     expect(venueScreenAnswer('tonight', off)).toEqual({ kind: 'open' })
-    const noOrdering = { ...viewer, modules: { ordering: false, reservations: true } }
+    const noOrdering = { ...viewer, modules: { ...viewer.modules, ordering: false } }
     expect(venueScreenAnswer('tonight', noOrdering)).toEqual({ kind: 'not-found' })
     expect(venueScreenAnswer('ordering-settings', noOrdering)).toEqual({ kind: 'not-found' })
     expect(venueScreenAnswer('studio', noOrdering)).toEqual({ kind: 'open' })
+  })
+
+  it('sends a device to Reservations without Ordering, and to the 404 without either', () => {
+    const device = { ...viewer, sharedDevice: true }
+    const modules = (ordering: boolean, reservations: boolean) => ({
+      ...viewer.modules,
+      ordering,
+      reservations,
+    })
+    expect(firstVenueScreen({ ...device, modules: modules(false, true) })).toBe('reservations')
+    expect(venueScreenAnswer('studio', { ...device, modules: modules(false, true) })).toEqual({
+      kind: 'redirect',
+      to: 'reservations',
+    })
+    // Without the key (D141), or with both modules off, nothing is left: the 404, never a loop.
+    const keyless = { ...device, reservations: false, modules: modules(false, true) }
+    expect(venueScreenAnswer(firstVenueScreen(keyless), keyless)).toEqual({ kind: 'not-found' })
+    const none = { ...device, modules: modules(false, false) }
+    expect(venueScreenAnswer(firstVenueScreen(none), none)).toEqual({ kind: 'not-found' })
+  })
+})
+
+describe('venuePageGuard: the venue’s own switch (D155, #461)', () => {
+  it('reads the modules from the venue’s settings and refuses an off module’s screen', async () => {
+    visit(VISITORS.owner)
+    vi.mocked(getVenue).mockResolvedValue({
+      id: VENUE,
+      name: 'Club',
+      slug: 'club',
+      settings: { modules: { ordering: false, reservations: true, song_requests: false } },
+    } as unknown as Awaited<ReturnType<typeof getVenue>>)
+    expect(await answerOf('tonight')).toBe('404')
+    expect(await answerOf('ordering-settings')).toBe('404')
+    expect(await answerOf('reservations')).toBe('open')
+    expect(await answerOf('studio')).toBe('open')
   })
 })

@@ -36,6 +36,15 @@ export function canManageOrganization(role: string | null | undefined): boolean 
 }
 
 /**
+ * True for an owner of the organisation: the only role that switches a venue's modules on and off
+ * (D155, #461; its recommendation, "who switches" still open). Like deleting a venue, it changes
+ * what the venue is; admins and members read the switch.
+ */
+export function canSwitchModules(role: string | null | undefined): boolean {
+  return canDeleteVenue(role)
+}
+
+/**
  * True for the roles that may edit the menu (Martin 11-06, RR-70): an owner or admin. Every write of
  * the composer, its tags and payment modes, the item sheet and a photo upload asks here first; a
  * plain member, whatever their role at a venue, reads the menu but changes nothing in it. The guest

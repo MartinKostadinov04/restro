@@ -876,7 +876,8 @@
         "forbidden": "Only owners and admins can change guest features.",
         "invalid": "These changes could not be saved. Reload the page and try again.",
         "failed": "Something went wrong. Try again.",
-        "privacy_missing": "Add the venue's privacy notice link in Settings › Ordering first."
+        "privacy_missing": "Add the venue's privacy notice link in Settings › Ordering first.",
+        "ordering_off": "Switch Ordering on in Settings › General › Modules first."
       }
     },
     "toolbar": {
@@ -3254,6 +3255,20 @@
     "pt_banner_list": "{first} and {count} more",
     "pt_err_open": "Table {table} is open for phones. Close it in Tonight, then try again.",
     "pt_err_busy": "A payment is going through table {table} right now. Try again in a few minutes.",
+    "md_title": "Modules",
+    "md_line": "The parts of Restro this venue uses. Switching one off deletes nothing.",
+    "md_ordering": "Ordering",
+    "md_ordering_line": "Ordering at the table and Tonight",
+    "md_reservations": "Reservations",
+    "md_reservations_line": "Reservations, the plan and the guests",
+    "md_song_requests": "Song requests",
+    "md_song_requests_line": "Not available yet.",
+    "md_on": "{module} is on.",
+    "md_off": "{module} is off.",
+    "md_read_only": "Only the organisation's owner switches modules.",
+    "md_guest_features_on": "Turn the guest features off and publish first.",
+    "md_bookings_to_come": "There are reservations for nights to come.",
+    "md_no_bill": "This venue cannot take orders onto a bill.",
     "err": {
       "failed": "Couldn't save. Check the connection and try again.",
       "invalid": "That didn't work. Check what you entered.",
@@ -3286,7 +3301,8 @@
       "staff_account_required": "Only a staff account can make this the bar tablet: sign in here with an account whose role is Staff.",
       "settings_missing": "Set how long a spot is held first.",
       "closed_dates_full": "That's the most closed dates a venue can keep. Remove an old one first.",
-      "spot_missing": "That spot is gone. The list reloads."
+      "spot_missing": "That spot is gone. The list reloads.",
+      "module_off": "This part of Restro is off for the venue. Its owner switches it on in Settings › General › Modules."
     },
     "sf_title": "Staff and roles",
     "sf_people": "People",
