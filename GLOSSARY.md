@@ -38,6 +38,7 @@ Draft (never published, or unpublished), Live, Archived, or Deleted.
 **Archived**:
 A venue an owner has removed but can still restore, for 30 days. Guests and the admin no longer see it.
 _Avoid_: deleted (while it can still be restored), binned
+_Interface (D76, D83)_: an owner "deletes" a venue, and the Settings page that lists the archived ones is "Deleted venues" (БГ „Изтрити заведения“). Keep those words: they are the decisions' own, and the page says that a venue stays restorable for 30 days until it is purged. "Delete permanently" is the button that purges it at once. Do not rename the page or the button to "Archived".
 
 **Deleted**:
 A venue that can no longer be restored: its own data has been purged.

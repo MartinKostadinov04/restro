@@ -126,7 +126,9 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
                     )}
                   </EmptyMedia>
                   <EmptyTitle>{t(`empty.${empty}.title`)}</EmptyTitle>
-                  <EmptyDescription>{t(emptyDescription)}</EmptyDescription>
+                  <EmptyDescription>
+                    {t(emptyDescription, { source: view.tillLabel })}
+                  </EmptyDescription>
                 </EmptyHeader>
                 {canCreateItem ? (
                   <EmptyContent>
