@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+// The DJ's screen (#526), drawn with the real messages: what each tap sends, how many taps it takes
+// (the ticket's Screen plan, counted here as trusted clicks and by `e2e/songs.spec.ts` on a real
+// build), and what a role that may not work the door is shown (nothing, never a disabled button).
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { DjRequest, DjView } from '@/server/songs/load'
+import { renderWithIntl } from '@/test-utils'
+
+import { DjScreen } from './dj-screen'
+
+const toast = vi.hoisted(() =>
+  Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
+)
+vi.mock('sonner', () => ({ toast }))
+const actions = vi.hoisted(() => ({
+  markPlayedAction: vi.fn(),
+  markNotPlayedAction: vi.fn(),
+  undoMarkAction: vi.fn(),
+  answerGreetingAction: vi.fn(),
+  setDoorAction: vi.fn(),
+  songQueueAction: vi.fn(),
+}))
+vi.mock('@/server/songs/actions', () => actions)
+
+const request = (id: string, title: string | null, over: Partial<DjRequest> = {}): DjRequest => ({
+  id,
+  title,
+  artist: title === null ? null : 'An Artist',
+  supporters: 1,
+  isFree: false,
+  guestName: null,
+  greetingText: null,
+  ...over,
+})
+
+const VIEW: DjView = {
+  requestsOn: true,
+  mayDoor: true,
+  requestsOpen: true,
+  autoStopped: false,
+  awaitingSetSize: 3,
+  toAnswer: [
+    request('sq_g1', 'Gift song', { greetingText: 'For Maria' }),
+    request('sq_g2', null, { greetingText: 'Cheers' }),
+  ],
+  set: [
+    request('sq_a', 'Alpha', { supporters: 3 }),
+    request('sq_b', 'Bravo', { greetingText: 'Happy birthday' }),
+  ],
+  greetings: [request('sq_r', null, { greetingText: 'Hello window table' })],
+  queue: [request('sq_q1', 'Queue one'), request('sq_q2', 'Queue two')],
+  waiting: 7,
+  played: 48,
+  undoMs: 60_000,
+}
+
+const VENUE = 'vn_demo'
+
+/** Counts the clicks a person makes: a tap is one trusted click. */
+function countTaps() {
+  const count = { taps: 0 }
+  document.addEventListener('click', () => (count.taps += 1), true)
+  return count
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  const ok = { ok: true, details: {} }
+  actions.markPlayedAction.mockResolvedValue(ok)
+  actions.markNotPlayedAction.mockResolvedValue(ok)
+  actions.undoMarkAction.mockResolvedValue(ok)
+  actions.answerGreetingAction.mockResolvedValue(ok)
+  actions.setDoorAction.mockResolvedValue(ok)
+  actions.songQueueAction.mockResolvedValue({ ok: true, view: VIEW })
+})
+
+describe('the DJ’s screen', () => {
+  it('puts the night’s arithmetic on the door’s own line and nowhere else', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    expect(screen.getByTestId('door-meta').textContent).toContain('7 waiting · 48 played tonight')
+    expect(screen.getByRole('button', { name: 'Close requests' })).toBeTruthy()
+    expect(screen.queryByTestId('closed-banner')).toBeNull()
+  })
+
+  it('shows the greetings waiting, the set, the greetings to read and the queue by place', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    expect(screen.getAllByTestId('to-answer-row')).toHaveLength(2)
+    expect(screen.getAllByTestId('set-card')).toHaveLength(2)
+    expect(screen.getByTestId('greeting-card').textContent).toContain('Hello window table')
+    const first = screen.getAllByTestId('queue-row')[0] as HTMLElement
+    expect(first.textContent).toContain('1')
+    expect(first.textContent).toContain('Queue one')
+    // A greeting's words are on the card before they are read.
+    const bravo = screen.getAllByTestId('set-card')[1] as HTMLElement
+    expect(within(bravo).getByTestId('greeting-text').textContent).toContain('Happy birthday')
+    expect((screen.getAllByTestId('set-card')[0] as HTMLElement).textContent).toContain('3 guests')
+  })
+
+  it('marks a song played in one tap, and the toast offers the Undo for the whole minute', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const count = countTaps()
+    await user.click(
+      within(screen.getAllByTestId('set-card')[0] as HTMLElement).getByTestId('card-played'),
+    )
+    expect(count.taps).toBe(1)
+    expect(actions.markPlayedAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      songRequestId: 'sq_a',
+    })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const [text, options] = toast.success.mock.calls[0] as [
+      string,
+      { duration: number; action: { label: string; onClick: () => void } },
+    ]
+    expect(text).toBe('Marked played: Alpha')
+    expect(options.duration).toBe(60_000)
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    await waitFor(() =>
+      expect(actions.undoMarkAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        songRequestId: 'sq_a',
+      }),
+    )
+  })
+
+  it('refuses a song with a reason in two taps, with no Undo (the money goes back at once)', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const count = countTaps()
+    await user.click(
+      within(screen.getAllByTestId('set-card')[0] as HTMLElement).getByTestId('card-not-played'),
+    )
+    await user.click(await screen.findByTestId('reason-not_in_library'))
+    expect(count.taps).toBe(2)
+    expect(actions.markNotPlayedAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      songRequestId: 'sq_a',
+      reason: 'not_in_library',
+    })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(toast.success.mock.calls[0]?.[1]).not.toHaveProperty('action')
+  })
+
+  it('refuses a greeting and keeps the song in two taps, approves it in one', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const row = screen.getAllByTestId('to-answer-row')[0] as HTMLElement
+    const count = countTaps()
+    await user.click(within(row).getByTestId('greeting-refuse'))
+    await user.click(await screen.findByTestId('greeting-refuse-confirm'))
+    expect(count.taps).toBe(2)
+    expect(actions.answerGreetingAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      songRequestId: 'sq_g1',
+      approve: false,
+    })
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        'Greeting refused. The song stays in the queue.',
+        expect.anything(),
+      ),
+    )
+
+    count.taps = 0
+    await user.click(within(row).getByTestId('greeting-approve'))
+    expect(count.taps).toBe(1)
+    expect(actions.answerGreetingAction).toHaveBeenLastCalledWith({
+      venueId: VENUE,
+      songRequestId: 'sq_g1',
+      approve: true,
+    })
+  })
+
+  it('a refused free-standing greeting says the request is closed and its money released', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const row = screen.getAllByTestId('to-answer-row')[1] as HTMLElement
+    await user.click(within(row).getByTestId('greeting-refuse'))
+    await user.click(await screen.findByTestId('greeting-refuse-confirm'))
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        'Greeting refused. The request is closed and its money released.',
+        expect.anything(),
+      ),
+    )
+  })
+
+  it('marks played a request further down the queue in two taps', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const count = countTaps()
+    await user.click(
+      within(screen.getAllByTestId('queue-row')[1] as HTMLElement).getByTestId('queue-menu'),
+    )
+    await user.click(await screen.findByTestId('queue-mark-played'))
+    expect(count.taps).toBe(2)
+    expect(actions.markPlayedAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      songRequestId: 'sq_q2',
+    })
+  })
+
+  it('closes the door in one tap, and the toast’s Undo opens it again', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const count = countTaps()
+    await user.click(screen.getByRole('button', { name: 'Close requests' }))
+    expect(count.taps).toBe(1)
+    expect(actions.setDoorAction).toHaveBeenCalledWith({ venueId: VENUE, open: false })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const options = toast.success.mock.calls[0]?.[1] as { action: { onClick: () => void } }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(actions.setDoorAction).toHaveBeenLastCalledWith({ venueId: VENUE, open: true }),
+    )
+  })
+
+  it('says why a write was refused and names the fix, in an error toast that stays', async () => {
+    const user = userEvent.setup()
+    actions.markPlayedAction.mockResolvedValue({ ok: false, error: 'request_settled' })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    await user.click(
+      within(screen.getAllByTestId('set-card')[0] as HTMLElement).getByTestId('card-played'),
+    )
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'This request is already done.',
+        expect.objectContaining({ duration: Number.POSITIVE_INFINITY, closeButton: true }),
+      ),
+    )
+  })
+
+  it('shows one banner while requests are closed, and no button to a role without the pause', () => {
+    renderWithIntl(
+      <DjScreen venueId={VENUE} initial={{ ...VIEW, requestsOpen: false, mayDoor: false }} />,
+    )
+    expect(screen.getAllByTestId('closed-banner')).toHaveLength(1)
+    expect(screen.queryByTestId('door-toggle')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open requests' })).toBeNull()
+    // The numbers are still there to read.
+    expect(screen.getByTestId('door-meta').textContent).toContain('7 waiting')
+  })
+
+  it('invites the next action when there is nothing yet', () => {
+    renderWithIntl(
+      <DjScreen
+        venueId={VENUE}
+        initial={{
+          ...VIEW,
+          requestsOpen: false,
+          toAnswer: [],
+          set: [],
+          greetings: [],
+          queue: [],
+          waiting: 0,
+          played: 0,
+        }}
+      />,
+    )
+    expect(screen.getByTestId('dj-empty').textContent).toContain('No requests yet')
+    expect(screen.getByTestId('dj-empty').textContent).toContain('Open requests')
+  })
+
+  it('says how many more are waiting than the queue lists', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, waiting: 7 + 20 }} />)
+    expect(screen.getByTestId('queue-more').textContent).toContain(
+      '20 more requests are not shown.',
+    )
+  })
+
+  it('is written in Bulgarian too, with no "round" and no "кръг" anywhere', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />, { locale: 'bg' })
+    expect(screen.getByTestId('door-meta').textContent).toContain('7 чакат · 48 пуснати тази вечер')
+    expect(screen.getByRole('button', { name: 'Спри заявките' })).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/кръг|round/i)
+  })
+})

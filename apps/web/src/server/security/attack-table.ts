@@ -30,6 +30,7 @@ import { payingInstallation, payingReturnAddress } from '@/server/settings/payin
 import * as planEditor from '@/server/settings/plan-actions'
 import * as reservations from '@/server/settings/reservations-actions'
 import * as staff from '@/server/settings/staff-actions'
+import * as songs from '@/server/songs/actions'
 import * as tables from '@/server/tables/actions'
 import * as tonight from '@/server/tonight/actions'
 import * as night from '@/server/tonight/night-actions'
@@ -1266,6 +1267,44 @@ export const ATTACKS: readonly Attack[] = [
       const x = v.venues[0]
       return nightBook.reservationDetailAction({ venueId: x.id, reservationId: x.reservation })
     },
+  },
+
+  // The DJ's screen (#526): the night's read and its five writes. The victim's request ids are not
+  // seeded, so each write names a made-up one in the victim's venue: the venue is another
+  // organisation's, and every one of them answers as no venue at all.
+  {
+    action: 'songQueueAction',
+    call: (v) => songs.songQueueAction({ venueId: v.venues[0].id }),
+  },
+  {
+    action: 'markPlayedAction',
+    call: (v) => songs.markPlayedAction({ venueId: v.venues[0].id, songRequestId: newId('sq') }),
+  },
+  {
+    action: 'markNotPlayedAction',
+    call: (v) =>
+      songs.markNotPlayedAction({
+        venueId: v.venues[0].id,
+        songRequestId: newId('sq'),
+        reason: 'not_my_set',
+      }),
+  },
+  {
+    action: 'undoMarkAction',
+    call: (v) => songs.undoMarkAction({ venueId: v.venues[0].id, songRequestId: newId('sq') }),
+  },
+  {
+    action: 'answerGreetingAction',
+    call: (v) =>
+      songs.answerGreetingAction({
+        venueId: v.venues[0].id,
+        songRequestId: newId('sq'),
+        approve: false,
+      }),
+  },
+  {
+    action: 'setDoorAction',
+    call: (v) => songs.setDoorAction({ venueId: v.venues[0].id, open: false }),
   },
 
   // The floor plan (#327): two reads and two writes. The seeded plan and spot carry the

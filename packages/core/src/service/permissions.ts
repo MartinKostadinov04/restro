@@ -244,6 +244,28 @@ export function holdsStaffRightsOnly(held: Iterable<string>): boolean {
 }
 
 /**
+ * What a DJ's own sign-in may hold (D171, #526): the song queue, and the ordering pause the door
+ * to new requests reuses. A venue gives these to the role its DJ signs in with.
+ */
+const DJ_PERMISSIONS: readonly Permission[] = ['songs.queue', 'ordering.pause']
+
+/**
+ * True when what a person holds at a venue is the song queue and nothing beyond the DJ's own
+ * rights (`DJ_PERMISSIONS`): "a DJ account sees the queue and never a bill" (#526). Such a sign-in
+ * opens the DJ's screen and no other. A role with any other right, a manager's among them, is not
+ * one, so the ceiling only ever tightens (D67).
+ */
+export function holdsSongRightsOnly(held: Iterable<string>): boolean {
+  const allowed = new Set<string>(DJ_PERMISSIONS)
+  let queue = false
+  for (const permission of held) {
+    if (!allowed.has(permission)) return false
+    if (permission === 'songs.queue') queue = true
+  }
+  return queue
+}
+
+/**
  * The permissions a role's stored list grants: the keys on the list, in the list's order. A key
  * the code no longer knows grants nothing.
  */
