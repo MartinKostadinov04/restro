@@ -34,6 +34,7 @@ import { and, asc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
+import { subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
@@ -70,6 +71,13 @@ export const RecordMoneySchema = z
       (value.amountMinor !== undefined || value.returned !== undefined),
   )
 export type RecordMoneyCommand = z.output<typeof RecordMoneySchema>
+
+/** `reservation.deducted_at_till`'s input: the seated party whose prepayment the waiter deducted. */
+export const DeductedAtTillSchema = z.strictObject({
+  type: z.literal('reservation.deducted_at_till'),
+  reservationId: idSchema('rv'),
+})
+export type DeductedAtTillCommand = z.output<typeof DeductedAtTillSchema>
 
 /** The record's fields as a reservation row holds them. */
 type MoneyFields = Pick<
@@ -154,6 +162,34 @@ export function moneyHeldMinor(
   money: Pick<ReservationMoneyRead, 'amountMinor' | 'refundedMinor'>,
 ): number {
   return Math.max(0, money.amountMinor - money.refundedMinor)
+}
+
+// The prepaid party's credit (D180; the reserve is `prepaid-credit.ts`).
+
+/** Nothing deducted yet: the automatic deduction is D181's, and stores nothing today. */
+export const NOTHING_DEDUCTED_MINOR = 0
+
+/**
+ * What was deducted of a party's prepayment at the till, minor units. D181's seam: until the
+ * automatic deduction is built nothing is deducted by us. "Deducted at the till" on Tonight only
+ * writes the Log (D180) and lifts nothing, so it is not read here.
+ */
+export function deductedMinorOf(_reservationId: string): number {
+  return NOTHING_DEDUCTED_MINOR
+}
+
+/**
+ * A party's credit from its money record: what the club holds (the amount less the provider's
+ * refunds) less what was deducted. Zero where there is no money or it was given back. Never
+ * negative. Pure.
+ */
+export function prepaidCreditMinor(
+  money: Pick<ReservationMoneyRead, 'amountMinor' | 'refundedMinor' | 'returned'> | null,
+  deductedMinor: number = NOTHING_DEDUCTED_MINOR,
+): number {
+  if (money === null || money.returned === 'given_back') return 0
+  const held = moneyHeldMinor(money)
+  return deductedMinor >= held ? 0 : subtractMinor(held, deductedMinor)
 }
 
 /**
@@ -348,6 +384,36 @@ export async function recordMoney(
     fromReturned: reservation.prepayReturn,
   })
   return accepted(null, { details: { ...details, changed: true } })
+}
+
+/**
+ * "Deducted at the till" on Tonight (`reservation.deducted_at_till`, D180): the waiter says the
+ * party's prepayment was taken off its bill at the till. It only writes a `reservation.money` Log
+ * entry (`deducted_at_till`), naming the staff member through the command's actor, with the credit
+ * it was said of. It lifts nothing: the reserve that keeps the credit covered ends only when the
+ * party's bill is gone or its sitting ends, and what was deducted is D181's to store. Refused
+ * `reservation_missing` for a line not in this venue's book, `kind_not_allowed` on a block,
+ * `party_not_seated` where the party is not seated, and `money_missing` where it holds no credit.
+ */
+export async function deductedAtTill(
+  stx: ServiceTx,
+  command: DeductedAtTillCommand,
+): Promise<ServiceResult> {
+  const reservation = await lockReservation(stx, command.reservationId)
+  if (reservation === null || reservation.deletedAt !== null) return refuse('reservation_missing')
+  if (reservation.kind === 'block') return refuse('kind_not_allowed')
+  if (reservation.status !== 'seated') return refuse('party_not_seated')
+  const money = await readMoney(stx.tx, reservation)
+  const creditMinor = prepaidCreditMinor(money, deductedMinorOf(reservation.id))
+  if (money === null || creditMinor === 0) return refuse('money_missing')
+  await logMoney(stx, reservation, 'deducted_at_till', {
+    amountMinor: creditMinor,
+    currency: money.currency,
+    method: money.method,
+  })
+  return accepted(null, {
+    details: { reservationId: reservation.id, amountMinor: creditMinor, currency: money.currency },
+  })
 }
 
 /**

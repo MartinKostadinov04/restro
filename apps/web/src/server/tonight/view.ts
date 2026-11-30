@@ -261,8 +261,22 @@ export interface TableTile {
     readonly id: string
     readonly name: string | null
     readonly size: number | null
-    /** What the party prepaid online (#585): the till deducts it from the bill. Null for none. */
+    /**
+     * The party's prepaid credit (D180, #585): money taken online or recorded by hand that the club
+     * still holds; the till deducts it from the bill. Null for none.
+     */
     readonly prepaid?: { readonly amountMinor: number; readonly currency: string } | null
+  }[]
+  /**
+   * Prepaid bookings holding this open table that nobody marked Arrived (D180): the sheet asks for
+   * Arrived, because the app reserves a party's prepayment only once it is seated. Empty for none,
+   * and for a role that does not work tonight's reservations.
+   */
+  readonly prepaidNotArrived?: readonly {
+    readonly id: string
+    readonly name: string | null
+    readonly amountMinor: number
+    readonly currency: string
   }[]
 }
 
@@ -895,6 +909,14 @@ export function buildTonightView(input: {
             name: party.name,
             size: party.partySize,
             prepaid: party.prepaid ?? null,
+          }))
+        : [],
+      prepaidNotArrived: open
+        ? (table.prepaidNotArrived ?? []).map((party) => ({
+            id: party.reservationId,
+            name: party.name,
+            amountMinor: party.amountMinor,
+            currency: party.currency,
           }))
         : [],
       ...(sharing === undefined ? {} : { share: sharing }),

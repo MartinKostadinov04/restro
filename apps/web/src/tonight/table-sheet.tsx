@@ -47,6 +47,7 @@ import {
 } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { WRAPS } from '@/lib/wrapping'
+import { deductedAtTillAction } from '@/server/reservations/actions'
 import {
   cancelShareAction,
   closeTableAction,
@@ -145,7 +146,7 @@ export function TableSheet({
           <dt className="[overflow-wrap:anywhere]" data-testid="sh-party">
             {partyLine(party)}
           </dt>
-          {/* What the party prepaid online (#585): the till deducts it; Restro never changes the bill. */}
+          {/* What the party prepaid (#585, D180): the till deducts it; Restro never changes the bill. */}
           {party.prepaid == null ? null : (
             <dd className="text-muted-foreground [overflow-wrap:anywhere]" data-testid="sh-prepaid">
               {t('sh_prepaid', {
@@ -154,6 +155,53 @@ export function TableSheet({
               })}
             </dd>
           )}
+          {/* "Deducted at the till" (D180): a Log entry naming who said it, nothing lifted. */}
+          {party.prepaid == null ? null : (
+            <dd>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                disabled={busy}
+                data-testid="sh-deducted"
+                onClick={() =>
+                  run({
+                    id: `deducted:${party.id}`,
+                    ...(view.device
+                      ? {
+                          pin: {
+                            level: 'own' as const,
+                            title: t('sh_deducted'),
+                            body: t('sh_deducted_b', { source: view.source }),
+                          },
+                        }
+                      : {}),
+                    act: (pin) =>
+                      deductedAtTillAction({
+                        venueId: view.venueId,
+                        reservationId: party.id,
+                        ...(pin === undefined ? {} : { pin }),
+                      }),
+                    done: t('sh_deducted_toast'),
+                  })
+                }
+              >
+                {t('sh_deducted')}
+              </Button>
+            </dd>
+          )}
+        </div>
+      ))}
+      {/* A prepaid booking on this open table that nobody marked Arrived (D180): the app keeps a
+          party's prepayment on its bill only once it is seated, so the sheet asks for Arrived. */}
+      {(tile.prepaidNotArrived ?? []).map((party) => (
+        <div key={party.id} className="flex justify-between gap-3">
+          <dt className="[overflow-wrap:anywhere]" data-testid="sh-prepaid-not-arrived">
+            {t('sh_prepaid_not_arrived', {
+              name: party.name ?? t('sh_party_noname'),
+              amt: money(party.amountMinor, party.currency),
+            })}
+          </dt>
         </div>
       ))}
       <div className="flex justify-between gap-3">

@@ -886,6 +886,8 @@ const EN: Strings = {
       tip_not_offered: 'A tip can’t be added right now. Pay without a tip.',
       share_not_offered:
         'Splitting the amount isn’t offered here. Pay the whole bill, or ask your waiter.',
+      // D180.
+      prepayment_reserved: 'Your party has a prepayment. Ask your waiter for the bill.',
       share_over: 'This split has closed. Open the bill again.',
       not_built: 'This is not available yet.',
     },
@@ -1399,6 +1401,8 @@ const BG: Strings = {
       tip_not_offered: 'В момента не може да се добави бакшиш. Платете без бакшиш.',
       share_not_offered:
         'Тук сумата не може да се разделя. Платете цялата сметка или попитайте сервитьора.',
+      // D180.
+      prepayment_reserved: 'Компанията ви има предплащане. Помолете сервитьора за сметката.',
       share_over: 'Разделянето вече е затворено. Отворете сметката отново.',
       not_built: 'Това още не е налично.',
     },

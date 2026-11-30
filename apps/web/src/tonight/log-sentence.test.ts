@@ -492,3 +492,13 @@ describe('the sold-out lines', () => {
     expect(logSentence(line('sold_out.marked'), en)).toBe('Marked sold out tonight')
   })
 })
+
+describe("a prepaid party's deduction at the till (D180)", () => {
+  it('names who said the prepayment came off the bill, in both languages', () => {
+    const deducted = line('reservation.money', { reservationStatus: 'deducted_at_till' })
+    expect(logSentence(deducted, context('en', new Set()))).toBe(
+      'Maria deducted the prepayment at the till',
+    )
+    expect(logSentence(deducted, context('bg', new Set()))).toContain('Maria')
+  })
+})

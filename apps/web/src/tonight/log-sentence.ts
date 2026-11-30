@@ -168,6 +168,7 @@ export const MONEY_SENTENCES: Readonly<Record<string, string>> = {
   refunded_all: 'lg_rv_money_refunded_all',
   refund_undone: 'lg_rv_money_refund_undone',
   none: 'lg_rv_money_none',
+  deducted_at_till: 'lg_rv_money_deducted_at_till',
 }
 
 /** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
@@ -348,11 +349,14 @@ export const SENTENCES = {
       { who: c.who(l.by), source: c.source },
     ),
   // The money on a reservation (#584): recorded by hand, kept, to be given back or given back.
+  // "Deducted at the till" (D180) names who said it.
   'reservation.money': (l, c) =>
-    c.say(
-      (l.reservationStatus === null ? undefined : MONEY_SENTENCES[l.reservationStatus]) ??
-        'lg_rv_money_other',
-    ),
+    l.reservationStatus === 'deducted_at_till'
+      ? c.say('lg_rv_money_deducted_by', { who: c.who(l.by) })
+      : c.say(
+          (l.reservationStatus === null ? undefined : MONEY_SENTENCES[l.reservationStatus]) ??
+            'lg_rv_money_other',
+        ),
   // The night's end (#332; D138): at the closing hour, or an admin's early end, with the bills it
   // found still open — the closing hour's warning, counted and named here.
   'night.closed': (l, c) =>

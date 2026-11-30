@@ -128,6 +128,8 @@ async function holdsAt(
       and(
         eq(reservations.tenantId, reservationSpots.tenantId),
         eq(reservations.id, reservationSpots.reservationId),
+        // The venue's own party: a line of another venue never holds this venue's table.
+        eq(reservations.venueId, sittings.venueId),
         eq(reservations.status, 'seated'),
         // A block is a reservation too (D137), but nobody sits in it.
         ne(reservations.kind, 'block'),
@@ -227,6 +229,19 @@ async function tablesHeldBy(tx: Readable, reservationId: string): Promise<string
       and(eq(reservationSpots.reservationId, reservationId), isNull(reservationSpots.releasedAt)),
     )
   return [...new Set(rows.flatMap((row) => (row.tableId === null ? [] : [row.tableId])))]
+}
+
+/**
+ * The parties holding these tables in each table's open sitting (the boundary in this module's
+ * header), for the prepaid party's reserve (D180, `prepaid-credit.ts`). Plain reads.
+ */
+export function partyHoldsAt(tx: Readable, tableIds: readonly string[]): Promise<PartyHold[]> {
+  return holdsAt(tx, { tableIds })
+}
+
+/** The tables a party's unreleased spots are on, whatever their sittings (D180's reach). */
+export function tablesOfParty(tx: Readable, reservationId: string): Promise<string[]> {
+  return tablesHeldBy(tx, reservationId)
 }
 
 /**

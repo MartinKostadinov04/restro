@@ -271,6 +271,13 @@ const TipFields = {
 
 const oneTip = { message: 'set either tipMinor or tipPercent, not both', path: ['tipPercent'] }
 
+/**
+ * The party's prepaid credit as the phone was shown it (D180, `TableBillView.prepaidMinor`): the
+ * host adds it to a Pay and to Split the amount, never the face. A credit that changed since is
+ * `bill_changed`, as a changed line is. Absent is none.
+ */
+const SeenPrepaidSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional()
+
 /** `pay.start`: whole lines of the bill (a line's whole quantity) or the whole bill (D127). */
 export const PayStartSchema = z
   .strictObject({
@@ -280,6 +287,7 @@ export const PayStartSchema = z
     seen: SeenSchema,
     ...TipFields,
     receiptEmail: ReceiptEmailSchema.optional(),
+    prepaidMinor: SeenPrepaidSchema,
   })
   .refine((command) => command.tipMinor === null || command.tipPercent === null, oneTip)
 
@@ -294,6 +302,7 @@ export const ShareStartSchema = z.strictObject({
   actionId: ActionIdSchema,
   pick: PickSchema,
   seen: SeenSchema,
+  prepaidMinor: SeenPrepaidSchema,
 })
 
 /**
@@ -551,6 +560,12 @@ export interface TableBillView {
   readonly parts: readonly TableBillPartView[]
   /** The lines paid in the app in this sitting, greyed under "Paid in the app" on every phone. */
   readonly paidLines: readonly PaidLineView[]
+  /**
+   * What the party prepaid and the venue still holds (D180), minor units: paying in the app leaves
+   * at least this much of the party's open lines for the waiter's bill, and a Pay or a split that
+   * would leave less is refused `prepayment_reserved`. Only the amount, never whose. Absent is none.
+   */
+  readonly prepaidMinor?: number
 }
 
 /** One member table of a linked group's bill, under its own heading. Nothing names a person. */
