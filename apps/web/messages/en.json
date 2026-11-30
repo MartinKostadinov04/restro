@@ -461,6 +461,9 @@
     },
     "switchVenue": "Switch venue",
     "venueNav": "Venue navigation",
+    "venueBar": "Venue screens",
+    "more": "More",
+    "design": "Design",
     "deviceMenu": "Language, theme and sign out"
   },
   "organizationSwitcher": {

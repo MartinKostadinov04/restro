@@ -461,6 +461,9 @@
     },
     "switchVenue": "Смени заведението",
     "venueNav": "Навигация в заведението",
+    "venueBar": "Екрани на заведението",
+    "more": "Още",
+    "design": "Дизайн",
     "deviceMenu": "Език, тема и изход"
   },
   "organizationSwitcher": {

@@ -48,9 +48,6 @@ export function ReservationsTabs({
       select={select}
       contents={filled}
       label={t('tabs_label')}
-      // Three short words fit one row at 390 px, so the row stays a row at every width: a
-      // dropdown would make opening the plan two taps, and the ticket's budget for it is one.
-      oneRow
     />
   )
 }

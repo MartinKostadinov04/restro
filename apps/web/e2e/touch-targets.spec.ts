@@ -496,6 +496,62 @@ async function walkTonight(page: Page, where: string) {
   }
 }
 
+// The phone's bottom bar (#464): each place and More hold the floor; the menu More opens too; the
+// Studio's selection bar sits above the bar (K9); and what takes focus is not left under the bar
+// (WCAG 2.4.11, focus not obscured). On a laptop there is no bar.
+test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear of it (#464)', async ({
+  browser,
+}) => {
+  const context = await browser.newContext(phone)
+  const page = await context.newPage()
+  try {
+    await openComposer(page)
+    const bar = page.getByTestId('venue-bottom-bar')
+    await expect(bar).toBeVisible()
+    // Studio, More, and at least one place for a service screen of a module that is on.
+    await expectFloor(page, 'the bottom bar', 2, '[data-testid="venue-bottom-bar"]')
+    await page.getByTestId('venue-bar-more').click()
+    await expectFloor(page, 'More open', 2, '[role="menu"]')
+    await page.keyboard.press('Escape')
+
+    // The selection bar lifts above the bar, never over it.
+    await page.getByTestId('item-row').first().getByRole('checkbox').click()
+    const selection = await page.getByTestId('selection-bar').boundingBox()
+    const barBox = await bar.boundingBox()
+    if (selection === null || barBox === null) throw new Error('a bar is not drawn')
+    expect(
+      selection.y + selection.height,
+      'selection bar ends above the bottom bar',
+    ).toBeLessThanOrEqual(barBox.y)
+    await page.getByTestId('clear-selection').click()
+
+    // Focus is scrolled clear of the bar: the last control of the page, once focused, ends above it.
+    const last = page
+      .locator('main :is(button, a[href]):visible:not([data-venue-bottom-bar] *)')
+      .last()
+    await last.focus()
+    const focused = await last.boundingBox()
+    if (focused === null) throw new Error('the last control is not drawn')
+    expect(
+      focused.y + focused.height,
+      'focused control ends above the bottom bar',
+    ).toBeLessThanOrEqual(barBox.y + 0.5)
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+})
+
+test('the bottom bar is not drawn on a laptop (#464)', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  try {
+    await openComposer(page)
+    await expect(page.getByTestId('venue-bottom-bar')).toBeHidden()
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+})
+
 test('Tonight: every control has a 44 px hit area on a phone', async ({ browser }) => {
   const context = await browser.newContext(phone)
   const page = await context.newPage()
