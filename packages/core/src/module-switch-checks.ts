@@ -4,6 +4,7 @@
 // calls these inside its own transaction, under the venue's lock, and core/apply itself names no
 // service table (the write-target guard). Like `connectors/till-venues`, a reader under the
 // caller's transaction.
+// Read-only checks for setModules, never a writer (rule 1).
 import { type ReadTx, reservationSettings, reservations, sentOrders, sittings } from '@restro/db'
 import { and, eq, gte, inArray, isNull, ne } from 'drizzle-orm'
 import { z } from 'zod'
