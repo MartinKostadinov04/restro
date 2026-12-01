@@ -1,5 +1,24 @@
 'use client'
 
+// The Money line of a reservation's sheet (#584; spec #322 stories 21–23 and 25; D136): the one
+// record of money on a booking — how much, how it came (cash, card, bank transfer, or online), and
+// whether it was given back. "Record money…" fills it in by hand; a prepayment taken online marks it
+// by itself, and a refund made in the provider's dashboard marks it given back. Money that came
+// online keeps its amount and method: the dialog asks only what became of it.
+//
+// Cancel and Delete ask "what happens to the money?" inside their own dialog when the booking has
+// money nobody answered for (`MoneyQuestion`, a radio group in the ConfirmDialog: never a disabled
+// control instead), naming what is still held. A prepayment Confirm made due counts before its
+// capture lands ("being taken"), and a part refund shows on the line. A role without
+// `reservations.pay_rule` reads the line and one line saying who may; on a shared device the button
+// is there and the PIN sheet names the person (D141). The dialog itself now lives in
+// `@/service/reservation-money-dialog` (#719), where Tonight's "Needs you" opens it too, answer only,
+// for a cancelled or deleted booking whose money nobody answered for. On a closed
+// booking whose prepayment is still pending, "Record money…" is offered and ends it (#669).
+//
+// A card dispute on money taken online (#656) shows under the line: while open, where and by when
+// the venue answers it (Restro doesn't answer disputes); then won or lost. It changes nothing of the
+// record: what became of the money stays the person's to say.
 import { useTranslations } from 'next-intl'
 import { useCallback, useState } from 'react'
 
