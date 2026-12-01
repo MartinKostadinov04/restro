@@ -232,6 +232,19 @@ describe('SettingsSections: one module’s sections in the URL (D97, D156)', () 
     }
   })
 
+  it('offers Song requests among the venue’s sections only while the module is on (#529)', () => {
+    const modules = { ordering: true, reservations: true, song_requests: true }
+    expect(settingsSectionsOf(false, { roles: false, alerts: false, modules }, 'venue')).toEqual([
+      'general',
+      'versioning',
+      'songs',
+    ])
+    expect(settingsSectionsOf(false, { roles: false, alerts: false }, 'venue')).toEqual([
+      'general',
+      'versioning',
+    ])
+  })
+
   it('writes a choice to the URL, leaving Paying’s provider return behind', async () => {
     navigation.pathname = '/venues/vn_demo/ordering/settings'
     navigation.search = 'section=paying&connection=return'

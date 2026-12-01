@@ -1,0 +1,74 @@
+'use server'
+
+// The Song requests section's server actions (#529): thin wrappers over `song_settings.set`,
+// `song_prices.set` and the set size. Each is a person's settings change: `settings.songs` (the set
+// size is the DJ's `songs.queue`, which the owner holds too) and a sign-in of the last 15 minutes,
+// which the service write path checks and the screen words. Every save queues the venue's song
+// queue file in its own transaction (`songs-file.ts`): names and the switch decide its contents.
+import { idSchema } from '@restro/core'
+import { z } from 'zod'
+import { revalidateVenueScreens } from '@/server/revalidate-venue'
+
+import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
+import { queueSongSettingsFile } from './songs-file'
+
+const venueId = idSchema('vn')
+
+/** The settings the venue switches or sets: only the keys it changes (the command checks ranges). */
+const Settings = z.strictObject({
+  venueId,
+  requestsOn: z.boolean().optional(),
+  freeRequestsOn: z.boolean().optional(),
+  autoStopMinutes: z.number().int().min(0).max(240).optional(),
+  sameSongMinutes: z.number().int().min(0).max(1440).optional(),
+  releaseMinutes: z.number().int().min(5).max(720).optional(),
+  tiedGreetingsOn: z.boolean().optional(),
+  freeStandingGreetingsOn: z.boolean().optional(),
+  showGuestNames: z.boolean().optional(),
+})
+
+/** The three prices at once, in minor units (rule 8); a greeting's is null where none is taken. */
+const Prices = z.strictObject({
+  venueId,
+  requestMinor: z.number().int().min(1).max(1_000_000),
+  tiedGreetingMinor: z.number().int().min(1).max(1_000_000).nullable(),
+  freeGreetingMinor: z.number().int().min(1).max(1_000_000).nullable(),
+})
+
+const SetSize = z.strictObject({ venueId, awaitingSetSize: z.number().int().min(1).max(20) })
+
+async function runAt(venue: string, command: Record<string, unknown>): Promise<SettingsResult> {
+  return inSettingsScope(venue, async (scope) => {
+    const result = await runSettingsCommand(scope, command, {
+      service: queueSongSettingsFile(scope),
+    })
+    if (result.ok) revalidateVenueScreens(scope.venueId)
+    return result
+  })
+}
+
+/** Sets one or more of the venue's song settings. */
+export async function saveSongSettingsAction(input: unknown): Promise<SettingsResult> {
+  const parsed = Settings.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId: venue, ...settings } = parsed.data
+  return runAt(venue, { type: 'song_settings.set', ...settings })
+}
+
+/** Sets the venue's prices; a request already waiting keeps the price it was taken at. */
+export async function saveSongPricesAction(input: unknown): Promise<SettingsResult> {
+  const parsed = Prices.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId: venue, ...prices } = parsed.data
+  return runAt(venue, { type: 'song_prices.set', ...prices })
+}
+
+/** Sets how many requests sit with the DJ at once (the DJ's own screen sets it too). */
+export async function saveSongSetSizeAction(input: unknown): Promise<SettingsResult> {
+  const parsed = SetSize.safeParse(input)
+  if (!parsed.success) return INVALID
+  return runAt(parsed.data.venueId, {
+    type: 'songs.set_awaiting_size',
+    awaitingSetSize: parsed.data.awaitingSetSize,
+  })
+}

@@ -167,6 +167,7 @@ export const SETTINGS_SECTION_DEFS = [
   { value: 'paying', labelKey: 'ownerSettings.pa_title', icon: CreditCardIcon },
   { value: 'alerts', labelKey: 'ownerSettings.al_title', icon: BellIcon },
   { value: 'reservations', labelKey: 'ownerSettings.rs_title', icon: CalendarCheckIcon },
+  { value: 'songs', labelKey: 'ownerSettings.sg_title', icon: MusicIcon },
 ] as const satisfies readonly WorkspaceTabDef[]
 
 export type SettingsSectionValue = (typeof SETTINGS_SECTION_DEFS)[number]['value']
@@ -191,6 +192,9 @@ export const SETTINGS_MODULE_OF: Readonly<Record<SettingsSectionValue, SettingsM
   paying: 'ordering',
   alerts: 'ordering',
   reservations: 'reservations',
+  // Song requests have no Settings screen of their own: the section is the venue's, shown while the
+  // module is on (#529).
+  songs: 'venue',
 }
 
 /** The section a module's "Settings" opens: one every role is offered. */
@@ -260,7 +264,8 @@ export interface SettingsRights {
    * The venue's modules (D155): where Hours is shown, and which module's sections are offered.
    * Left out, as before the switch.
    */
-  readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'>
+  readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'> &
+    Partial<Pick<VenueModules, 'song_requests'>>
 }
 
 /** No rights: what the Settings tab assumes until the page has read them. */
@@ -285,6 +290,8 @@ export function settingsSectionsOf(
     if (value === 'staff') return rights.roles
     if (value === 'alerts') return rights.alerts
     if (value === 'paying') return rights.paying === true
+    // Song requests' settings show only where the module is on (D155).
+    if (value === 'songs') return modules.song_requests === true
     return true
   })
 }

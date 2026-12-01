@@ -18,10 +18,10 @@ import { PlanCard } from '@/reservations/plan-editor/plan-card'
 import { saveReservationRulesAction } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
 import { ReadOnlyLine } from '@/service/section-notices'
+import { SettingRow, SettingValue } from '@/service/settings-row'
 import { useSettingsRun } from '@/service/use-settings-run'
 import { ClosedDatesCard } from './reservations-closed-dates'
 import { OnlineBookingCard } from './reservations-online-booking'
-import { SettingRow, SettingValue } from './settings-row'
 
 /** A turn time is a whole number of minutes up to a day (the command's own bounds). */
 const MIN_HOLD = 1
