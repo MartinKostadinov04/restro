@@ -13,7 +13,7 @@
 // has a minutes or seconds field for a queue. The one duration that exists is the hold's own
 // release time (`releaseMinutes`), which is a rule the venue set and not an estimate.
 
-import { formatMoney, idSchema, type Locale } from '@restro/core'
+import { formatMoney, idSchema, type Locale, type SongQueueFile } from '@restro/core'
 import { z } from 'zod'
 
 import type { PayFormSlot } from './services'
@@ -126,6 +126,35 @@ export const SongWithdrawRequestSchema = z.strictObject({
 
 export type SongWithdrawRequest = z.output<typeof SongWithdrawRequestSchema>
 
+/**
+ * `POST /api/songs/support` (#528, spec #520 feature set 8): a request somebody else already asked
+ * for, supported at the same one price (row 1.5). It names the request and nothing about money:
+ * there is no amount to send, because there is only ever the venue's one price. No table (D170).
+ */
+export const SongSupportRequestSchema = z.strictObject({
+  organization: idSchema('tn'),
+  venue: idSchema('vn'),
+  /** One per tap: the same tap again is the same support, and takes money once (D58). */
+  actionId: z.uuid(),
+  songRequestId: idSchema('sq'),
+  guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
+})
+
+export type SongSupportRequest = z.output<typeof SongSupportRequestSchema>
+
+/** The answer of `POST /api/songs/support`: his own payment on that request, or why not (D72). */
+export const SongSupportReplySchema = z.discriminatedUnion('ok', [
+  z.strictObject({
+    ok: z.literal(true),
+    songRequestId: idSchema('sq'),
+    /** His own card step, as the ask's is: a handle of his own, never the asker's (D127 2.2). */
+    payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
+  }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(SONG_REFUSALS) }),
+])
+
+export type SongSupportReply = z.output<typeof SongSupportReplySchema>
+
 export { SONG_REFUSALS, type SongRefusal }
 
 /** A command's refusal code as the screen's words know it; anything else is `unavailable`. */
@@ -139,6 +168,9 @@ export function songRefusalOf(code: string): SongRefusal {
     case 'no_payment_handle':
       return 'paying_unavailable'
     case 'not_supporting':
+    // A request his phone read from the published file and the venue no longer holds: for him it
+    // is over, and nothing says whether it was ever another venue's (#528).
+    case 'request_missing':
       return 'request_settled'
     default:
       return (SONG_REFUSALS as readonly string[]).includes(code)
@@ -231,6 +263,63 @@ export const SongPaymentReplySchema = z.strictObject({
 })
 
 export type SongPaymentReply = z.output<typeof SongPaymentReplySchema>
+
+// ─── Tonight's queue, as the room reads it (#528, feature set 8) ───────────────────────────────
+// The room's list is the published file `q/<venue id>.json` (#525, rule 4), which the host reads
+// and this turns into what the screen draws. It is the one surface a guest can support somebody
+// else's request from, and the file already carries the only two facts that takes: the request's
+// own id and how many distinct guests stand behind it (D166). No amount is in the file at all.
+
+/** One request of tonight's queue, as the screen draws it. */
+export interface SongQueueItem {
+  readonly id: string
+  readonly title: string
+  readonly artist: string
+  /** How many distinct guests stand behind it: what the queue is ordered by (D166), never money. */
+  readonly supporters: number
+  /** Where it stands; null with the DJ now and on a free request (D165). Never a time. */
+  readonly place: number | null
+  /** The name that guest chose to show, or null (D162, D171). */
+  readonly name: string | null
+  /**
+   * This phone already stands behind it — his own ask, or his own support. A guest never counts
+   * twice (D166 counts distinct guests), so the screen offers him no second support of it.
+   */
+  readonly mine: boolean
+}
+
+/** Tonight's queue as one phone reads it: the DJ's set, the queue behind it, and how many wait. */
+export interface SongQueueView {
+  readonly withDj: readonly SongQueueItem[]
+  readonly waiting: readonly SongQueueItem[]
+  /** How many wait in all, however many of them `waiting` lists. */
+  readonly waitingTotal: number
+}
+
+/**
+ * The published queue file as the screen draws it, marking the entries this phone already stands
+ * behind from his own requests (`SongsState.mine`). Pure: it reads no file and no database.
+ */
+export function songQueueViewOf(
+  file: SongQueueFile,
+  mine: readonly { readonly id: string; readonly withdrawn: boolean }[],
+): SongQueueView {
+  const his = new Set(mine.filter((request) => !request.withdrawn).map((request) => request.id))
+  const itemOf = (entry: SongQueueFile['waiting'][number]): SongQueueItem => ({
+    id: entry.id,
+    title: entry.title,
+    artist: entry.artist,
+    supporters: entry.supporters,
+    place: entry.place,
+    name: entry.name,
+    mine: his.has(entry.id),
+  })
+  return {
+    withDj: file.with_dj.map(itemOf),
+    waiting: file.waiting.map(itemOf),
+    waitingTotal: file.waiting_total,
+  }
+}
 
 // ─── What stage a request is at ───────────────────────────────────────────────────────────────
 
@@ -330,6 +419,15 @@ export interface SongsBinding {
   readonly withdraw: (songRequestId: string) => void
   /** The id of the request being withdrawn, or null. */
   readonly withdrawing: string | null
+  /**
+   * Tonight's queue as the whole room reads it (#525's published file), or null while the host has
+   * not read it — a venue that has never taken a request has no file, which is not an error.
+   */
+  readonly queue: SongQueueView | null
+  /** Supports a request somebody else asked for, at the same one price (row 1.5, D166). */
+  readonly support: (songRequestId: string) => void
+  /** The id of the request being supported, or null. */
+  readonly supporting: string | null
   /** The card step he is at: the request it is for, and how the server says it stands. */
   readonly payment: { readonly requestId: string; readonly reply: SongPaymentReply | null } | null
   /** The host's card form for the open card step, mounted into the screen (D127). */

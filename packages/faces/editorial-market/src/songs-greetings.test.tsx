@@ -86,6 +86,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   joined: false,
   withdraw: vi.fn(),
   withdrawing: null,
+  queue: null,
+  support: vi.fn(),
+  supporting: null,
   payment: null,
   ...over,
 })

@@ -101,11 +101,18 @@ const guestContext = (scope: Scope) => ({
 const optionsOf = (scope: Scope): ServiceOptions =>
   scope.queueJobs === undefined ? {} : { queueJobs: scope.queueJobs }
 
-/** True when the answer made a payment the page must follow with its handle. */
+/**
+ * True when the answer made a payment the page must follow with its handle. A repeat of the same
+ * tap made none (`repeated`, #528): its handle would name no payment row, and a page that kept one
+ * would follow a hold that does not exist, so the handle is never given out for a repeat.
+ */
 function madeAPayment(result: ServiceResult): boolean {
-  return result.status === 'accepted' && result.details.free === false
-    ? true
-    : result.status === 'accepted' && result.details.supported === true
+  return (
+    result.status === 'accepted' &&
+    result.details.repeated !== true &&
+    // A free request and a free support open no payment at all, so neither owns a handle.
+    result.details.free === false
+  )
 }
 
 /**
@@ -132,7 +139,12 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
   return madeAPayment(result) ? { ...result, paymentHandle: handle } : result
 }
 
-/** Supports a request somebody else asked for, at the same price (row 1.5). */
+/**
+ * Supports a request somebody else asked for, at the same price (row 1.5). His own support row and
+ * his own payment row, inside the command's one transaction: it counts and the money is owed, or
+ * neither happens. A free request takes no payment, and a repeat of the same tap takes none either
+ * (`madeAPayment`), so a lost answer can never cost him twice (#528, D58).
+ */
 export async function supportSong(pool: DbPool, input: SupportSongInput): Promise<GuestSongResult> {
   const handle = randomBytes(16).toString('base64url')
   const { result } = await applyService(
@@ -148,7 +160,7 @@ export async function supportSong(pool: DbPool, input: SupportSongInput): Promis
     guestContext(input),
     optionsOf(input),
   )
-  return result.status === 'accepted' ? { ...result, paymentHandle: handle } : result
+  return madeAPayment(result) ? { ...result, paymentHandle: handle } : result
 }
 
 /** Takes a guest's own request back while it is still waiting (row 1.15). */

@@ -374,6 +374,35 @@ export const SONGS_CSS = `${TOKENS}
   font-size: calc(16px * var(--rm-type));
   font-weight: var(--rm-subheading-weight);
 }
+/* Tonight's queue (#528): the room's own list inside its panel, one row per request. The rows
+   carry no amount, so nothing here aligns a figure. */
+.sg-queue {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sg-queue-item {
+  min-width: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rm-border);
+  overflow-wrap: anywhere;
+}
+.sg-queue-item .sg-song {
+  margin: 0;
+  font-weight: var(--rm-heading-weight);
+}
+.sg-queue-item .sg-artist {
+  margin: 2px 0 0;
+}
+.sg-queue-item .sg-place {
+  margin: 6px 0 0;
+  font-weight: var(--rm-subheading-weight);
+}
+.sg-queue-item .sg-hint {
+  margin: 4px 0 0;
+}
 .sg-page .sg-top-0 {
   margin-top: 0;
 }

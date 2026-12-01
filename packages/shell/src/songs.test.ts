@@ -9,10 +9,13 @@ import {
   SongAskRequestSchema,
   SongGuestRequestSchema,
   SongPaymentReplySchema,
+  SongSupportReplySchema,
+  SongSupportRequestSchema,
   SongsStateSchema,
   SongWithdrawRequestSchema,
   songAmountText,
   songFormEndsText,
+  songQueueViewOf,
   songRefusalOf,
   songSourceView,
   songStage,
@@ -319,5 +322,150 @@ describe('what the host binds', () => {
   it('writes an amount in the guest’s language', () => {
     expect(songAmountText(750, 'EUR', 'en_US')).toMatch(/7\.50/)
     expect(songAmountText(750, 'EUR', 'bg_BG')).toMatch(/7,50/)
+  })
+})
+
+// Popularity (#528): the support's own wire, and tonight's queue as the screen draws it.
+
+describe('what a guest’s phone sends to support a request (#528)', () => {
+  const support = {
+    organization: ORG,
+    venue: VENUE,
+    actionId: asked.actionId,
+    songRequestId: REQUEST,
+  }
+
+  it('names the request and sends no money: there is one price and no bidding (row 1.3)', () => {
+    expect(SongSupportRequestSchema.safeParse(support).success).toBe(true)
+    for (const money of ['amountMinor', 'amount', 'priceMinor', 'tier', 'bidMinor']) {
+      expect(SongSupportRequestSchema.safeParse({ ...support, [money]: 500 }).success).toBe(false)
+    }
+  })
+
+  it('carries no table either (D170, row 1.8)', () => {
+    for (const extra of ['tableId', 'table', 'tableCode', 'sittingId', 'billId']) {
+      expect(
+        SongSupportRequestSchema.safeParse({ ...support, [extra]: 'tb_0123456789abcdefABCDEF' })
+          .success,
+      ).toBe(false)
+    }
+  })
+
+  it('needs an action id, which is what makes a lost answer tapped again cost once (D58)', () => {
+    const { actionId: _id, ...without } = support
+    expect(SongSupportRequestSchema.safeParse(without).success).toBe(false)
+    expect(SongSupportRequestSchema.safeParse({ ...support, actionId: 'nope' }).success).toBe(false)
+  })
+
+  it('answers with his own card step, or with a refusal the screen words', () => {
+    expect(
+      SongSupportReplySchema.safeParse({
+        ok: true,
+        songRequestId: REQUEST,
+        payment: { handle: 'A'.repeat(22) },
+      }).success,
+    ).toBe(true)
+    expect(
+      SongSupportReplySchema.safeParse({ ok: true, songRequestId: REQUEST, payment: null }).success,
+    ).toBe(true)
+    expect(
+      SongSupportReplySchema.safeParse({ ok: false, refusal: 'already_supporting' }).success,
+    ).toBe(true)
+    // No amount comes back either: nothing on this wire says what anybody paid.
+    expect(
+      SongSupportReplySchema.safeParse({
+        ok: true,
+        songRequestId: REQUEST,
+        payment: null,
+        amountMinor: 500,
+      }).success,
+    ).toBe(false)
+  })
+})
+
+describe('tonight’s queue as the screen draws it (#528)', () => {
+  const OTHER = 'sq_0123456789abcdefABCDEG'
+  const entry = (over: Record<string, unknown> = {}) => ({
+    id: REQUEST,
+    title: 'Song',
+    artist: 'Artist',
+    supporters: 1,
+    place: 1,
+    name: null,
+    ...over,
+  })
+  const file = {
+    venue_id: VENUE,
+    service_date: '2026-12-01',
+    with_dj: [entry({ id: OTHER, place: null, supporters: 3 })],
+    waiting: [entry({ supporters: 2, place: 1 })],
+    waiting_total: 7,
+  } as Parameters<typeof songQueueViewOf>[0]
+
+  it('marks the requests this phone already stands behind, and no others (D166)', () => {
+    const view = songQueueViewOf(file, [{ id: REQUEST, withdrawn: false }])
+    expect(view.waiting[0]?.mine).toBe(true)
+    expect(view.withDj[0]?.mine).toBe(false)
+    expect(view.waitingTotal).toBe(7)
+  })
+
+  it('counts a support he took back as none of his: he may stand behind it again', () => {
+    const view = songQueueViewOf(file, [{ id: REQUEST, withdrawn: true }])
+    expect(view.waiting[0]?.mine).toBe(false)
+  })
+
+  it('carries a place and the number of guests, and no amount at all (rows 1.3, 1.5)', () => {
+    const view = songQueueViewOf(file, [])
+    expect(view.waiting[0]).toEqual({
+      id: REQUEST,
+      title: 'Song',
+      artist: 'Artist',
+      supporters: 2,
+      place: 1,
+      name: null,
+      mine: false,
+    })
+    // With the DJ there is no place: that set has no order inside it (D164).
+    expect(view.withDj[0]?.place).toBeNull()
+    expect(JSON.stringify(view)).not.toMatch(/amount|currency|minor|price/i)
+  })
+})
+
+describe('the queue’s words (#528)', () => {
+  const locales = ['en_US', 'bg_BG'] as const
+
+  it('count people and never money, in both languages', () => {
+    for (const locale of locales) {
+      const queue = songStringsFor(locale).queue
+      for (const line of [queue.wanted(1), queue.wanted(4), queue.place(2), queue.more(3)]) {
+        expect(line).not.toMatch(/€|лв|EUR|BGN/i)
+      }
+      expect(queue.wanted(1)).not.toBe(queue.wanted(4))
+      expect(queue.support.length).toBeGreaterThan(0)
+      expect(queue.mine.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('says the venue’s one price once, where he is about to commit to it (D162)', () => {
+    expect(songStringsFor('en_US').queue.hint('€5.00')).toContain('€5.00')
+    expect(songStringsFor('bg_BG').queue.hint('5,00 €')).toContain('5,00 €')
+  })
+
+  it('asks in the imperative and explains in the polite plural (the 12-01 ruling)', () => {
+    const bg = songStringsFor('bg_BG').queue
+    expect(bg.support).toBe('Подкрепи')
+    expect(bg.mine).toBe('Вече подкрепяте тази заявка.')
+  })
+
+  it('says the fact he already supports it in the same words as the refusal (copy rule 3)', () => {
+    for (const locale of locales) {
+      const words = songStringsFor(locale)
+      expect(words.refusal.already_supporting.startsWith(words.queue.mine)).toBe(true)
+    }
+  })
+
+  it('counts in numerals, one included (copy rule 6)', () => {
+    expect(songStringsFor('en_US').queue.wanted(1)).toBe('1 guest wants it.')
+    expect(songStringsFor('bg_BG').queue.wanted(1)).toBe('1 гост я иска.')
   })
 })
