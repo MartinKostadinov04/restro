@@ -1128,9 +1128,10 @@ describe('one folder per module: no module imports another (#466)', () => {
       },
       ['action-rows-import-only-reservation-money'],
     )
+    // Three files: the alias and the relative import of reservations/b are one dependency now.
     expect(
       lines.filter((line) => line.startsWith('action-rows-import-only-reservation-money')),
-    ).toHaveLength(4)
+    ).toHaveLength(3)
   })
 
   it('keeps shared ground free of modules: service/ imports none of them', async () => {
