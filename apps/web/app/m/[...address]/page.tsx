@@ -5,12 +5,13 @@
 // browser reads the published files under /cdn (or the CDN) and the shell turns them into the
 // page, starting from the organisation's index for the new address and from the venue's own file
 // for the old one. The page corrects the address bar to the current names. Anything deeper than
-// two parts names no venue. The sign-in gate in proxy.ts leaves this path alone.
+// two parts names no venue, except "songs" after them (the song requests, #524). The sign-in gate in proxy.ts leaves this path alone.
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { createTranslator } from 'next-intl'
 
 import { GuestMenu } from '@/guest/guest-menu'
+import { SongsPage } from '@/songs/guest/songs-page'
 import bg from '../../../messages/bg.json'
 import en from '../../../messages/en.json'
 
@@ -38,8 +39,18 @@ export async function generateMetadata({
 
 export default async function GuestMenuPage({ params }: PageProps<'/m/[...address]'>) {
   const { address } = await params
-  const [first, second, ...rest] = address
+  const [first, second, third, ...rest] = address
   if (first === undefined || rest.length > 0) notFound()
+  // /m/<organisation>/<venue>/songs: the venue's song requests, a venue-level address (D170).
+  if (third !== undefined) {
+    if (second === undefined || third !== 'songs') notFound()
+    return (
+      <SongsPage
+        address={{ organization: first, venue: second }}
+        messages={{ en: en.songGuest, bg: bg.songGuest }}
+      />
+    )
+  }
   if (second === undefined) return <GuestMenu venue={first} />
   return <GuestMenu address={{ organization: first, venue: second }} />
 }

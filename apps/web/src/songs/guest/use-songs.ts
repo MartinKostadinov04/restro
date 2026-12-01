@@ -1,0 +1,414 @@
+'use client'
+
+// The host's side of the guest's song screen (#524): what the venue takes and his own requests
+// (`GET /api/songs`), the search, the ask, the card step and the withdrawal. Nothing here is a
+// table: the venue is the page's own address (D170), and he is the server's cookie (D165).
+//
+// **No local success (D72).** A request shows only once the server's own read says it is his; the
+// ask's answer only starts the card step. The card step is followed by its handle (the page's
+// secret, kept in this tab, never in an address) until the hold stands or ends.
+//
+// The card form is mounted only through `connectors/card-forms` (D127). Nothing here estimates a
+// time: the one clock it keeps is the form's own deadline, which the server states.
+
+import {
+  type SongAskReply,
+  SongAskReplySchema,
+  type SongPaymentReply,
+  SongPaymentReplySchema,
+  type SongRefusal,
+  type SongsState,
+  SongsStateSchema,
+  SongWithdrawReplySchema,
+} from '@restro/shell'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { searchSongsAction } from '@/music/actions'
+import { type TabStorage, tabStorage } from '../../guest/context'
+
+/** One song a guest may choose, as the search hands it (the provider's own id stays in the page). */
+export interface SongChoice {
+  readonly providerRef: string
+  readonly title: string
+  readonly artist: string
+}
+
+export type SearchStatus = 'idle' | 'searching' | 'done' | 'failed' | 'closed'
+
+/** The shortest query the page sends: three letters (the ticket's own number). */
+export const MIN_LETTERS = 3
+
+/** How long the page waits after the last keystroke before it searches. */
+const TYPING_PAUSE_MS = 350
+/** How often it asks how a card step stands while one is open. */
+const PAYMENT_POLL_MS = 2_000
+/** How often it reads his requests while any is still going. */
+const STATE_POLL_MS = 6_000
+
+const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
+const keptKey = (venueId: string) => `restro.songs.payment.${venueId}`
+const returnedKey = (venueId: string) => `restro.songs.payment.returned.${venueId}`
+
+interface KeptPayment {
+  readonly requestId: string
+  readonly handle: string
+}
+
+function readKept(storage: TabStorage | null, venueId: string): KeptPayment | null {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(keptKey(venueId)) ?? 'null')
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const { requestId, handle } = parsed as Record<string, unknown>
+    if (typeof requestId !== 'string' || typeof handle !== 'string') return null
+    return HANDLE_PATTERN.test(handle) ? { requestId, handle } : null
+  } catch {
+    return null
+  }
+}
+
+function writeKept(storage: TabStorage | null, venueId: string, kept: KeptPayment | null): void {
+  try {
+    if (kept === null) storage?.removeItem(keptKey(venueId))
+    else storage?.setItem(keptKey(venueId), JSON.stringify(kept))
+  } catch {
+    // Nothing kept: this page still follows the payment until it is reloaded.
+  }
+}
+
+/** Everything the screen draws and does. */
+export interface Songs {
+  readonly stage: 'loading' | 'failed' | 'ready'
+  readonly state: SongsState | null
+  readonly retry: () => void
+  readonly query: string
+  readonly setQuery: (query: string) => void
+  readonly searchStatus: SearchStatus
+  readonly hits: readonly SongChoice[]
+  /** The answer is narrower tonight (the ration is spent, or the service is away). */
+  readonly narrowed: boolean
+  readonly searchWider: () => void
+  readonly picked: SongChoice | null
+  readonly pick: (song: SongChoice | null) => void
+  readonly name: string
+  readonly setName: (name: string) => void
+  readonly greeting: string
+  readonly setGreeting: (greeting: string) => void
+  readonly ask: () => void
+  readonly asking: boolean
+  /** Why the last ask or withdrawal was refused, or null. */
+  readonly refusal: SongRefusal | null
+  /** The last ask joined a request somebody else made. */
+  readonly joined: boolean
+  readonly withdraw: (songRequestId: string) => void
+  readonly withdrawing: string | null
+  /** The card step he is at: the request it is for, and how the server says it stands. */
+  readonly payment: { readonly requestId: string; readonly reply: SongPaymentReply | null } | null
+  /** Called by the card form when the guest is back from a redirect or the form confirmed. */
+  readonly cardReturned: () => void
+  readonly markRedirect: (on: boolean) => void
+}
+
+/** The song screen's state for one venue. */
+export function useSongs(
+  ids: { readonly organization: string; readonly venue: string } | null,
+): Songs {
+  const organization = ids?.organization ?? null
+  const venue = ids?.venue ?? null
+  const [stage, setStage] = useState<Songs['stage']>('loading')
+  const [state, setState] = useState<SongsState | null>(null)
+  const [reads, setReads] = useState(0)
+  const [query, setQuery] = useState('')
+  const [searchStatus, setSearchStatus] = useState<SearchStatus>('idle')
+  const [hits, setHits] = useState<readonly SongChoice[]>([])
+  const [narrowed, setNarrowed] = useState(false)
+  const [wider, setWider] = useState(0)
+  const [picked, setPicked] = useState<SongChoice | null>(null)
+  const [name, setName] = useState('')
+  const [greeting, setGreeting] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [refusal, setRefusal] = useState<SongRefusal | null>(null)
+  const [joined, setJoined] = useState(false)
+  const [withdrawing, setWithdrawing] = useState<string | null>(null)
+  const [kept, setKept] = useState<KeptPayment | null>(null)
+  const [reply, setReply] = useState<SongPaymentReply | null>(null)
+  const returned = useRef(false)
+  const [nudge, setNudge] = useState(0)
+  // One action id per tap that is still unanswered: the same tap again is the same request.
+  const actionId = useRef<string | null>(null)
+  const widerNext = useRef(false)
+
+  const refresh = useCallback(() => setReads((n) => n + 1), [])
+
+  // What the venue takes and his own requests.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` only re-runs the read
+  useEffect(() => {
+    if (organization === null || venue === null) return
+    let alive = true
+    const query = new URLSearchParams({ organization, venue })
+    fetch(`/api/songs?${query}`, { cache: 'no-store' })
+      .then(async (response) => {
+        const parsed = SongsStateSchema.safeParse(await response.json())
+        if (!alive) return
+        if (response.ok && parsed.success) {
+          setState(parsed.data)
+          setStage('ready')
+        } else setStage((now) => (now === 'ready' ? now : 'failed'))
+      })
+      .catch(() => {
+        if (alive) setStage((now) => (now === 'ready' ? now : 'failed'))
+      })
+    return () => {
+      alive = false
+    }
+  }, [organization, venue, reads])
+
+  // His requests are read again while any is still going (a place moves, the DJ takes it).
+  const going = state?.mine.some((request) => !request.withdrawn && request.status !== 'played')
+  useEffect(() => {
+    if (going !== true) return
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh()
+    }, STATE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [going, refresh])
+
+  // A card step this tab is following (a reload, or back from the bank's check).
+  useEffect(() => {
+    if (venue === null) return
+    const storage = tabStorage()
+    try {
+      if (storage?.getItem(returnedKey(venue)) !== null) returned.current = true
+      storage?.removeItem(returnedKey(venue))
+    } catch {
+      // Nothing kept: the poll still finds where it stands.
+    }
+    setKept(readKept(storage, venue))
+  }, [venue])
+
+  // Asks how the hold stands until it settles; `returned` tells the server the guest is back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `nudge` only re-runs the ask
+  useEffect(() => {
+    if (kept === null || organization === null || venue === null) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const query = new URLSearchParams({ organization, venue })
+    const forget = () => {
+      writeKept(tabStorage(), venue, null)
+      setKept(null)
+      setReply(null)
+      refresh()
+    }
+    const ask = async () => {
+      try {
+        const response = await fetch(`/api/songs/payment?${query}`, {
+          method: returned.current ? 'POST' : 'GET',
+          headers: { 'X-Restro-Payment': kept.handle },
+          cache: 'no-store',
+        })
+        returned.current = false
+        if (!alive) return
+        if (response.status === 404) return forget()
+        const parsed = SongPaymentReplySchema.safeParse(await response.json())
+        if (!alive) return
+        if (response.ok && parsed.success) {
+          setReply(parsed.data)
+          if (parsed.data.state !== 'preparing' && parsed.data.state !== 'form') return forget()
+        }
+      } catch {
+        // The next ask tries again.
+      }
+      if (alive) timer = setTimeout(() => void ask(), PAYMENT_POLL_MS)
+    }
+    void ask()
+    return () => {
+      alive = false
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [kept, organization, venue, nudge, refresh])
+
+  // The search: three letters, a short pause, one call; a newer one cancels the older answer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `wider` re-runs it by hand
+  useEffect(() => {
+    const typed = query.trim()
+    if (organization === null || venue === null) return
+    if (typed.length < MIN_LETTERS) {
+      setSearchStatus('idle')
+      setHits([])
+      return
+    }
+    let alive = true
+    const asWider = widerNext.current
+    widerNext.current = false
+    const timer = setTimeout(
+      () => {
+        setSearchStatus('searching')
+        searchSongsAction({
+          organization,
+          venue,
+          query: typed,
+          ...(asWider ? { wider: true } : {}),
+        }).then(
+          (answer) => {
+            if (!alive) return
+            if (!answer.ok) {
+              setHits([])
+              setSearchStatus('closed')
+              return
+            }
+            setHits(
+              answer.answer.songs.map((song) => ({
+                providerRef: song.providerRef,
+                title: song.title,
+                artist: song.artist,
+              })),
+            )
+            setNarrowed(answer.answer.narrowed !== null)
+            setSearchStatus('done')
+          },
+          () => {
+            if (alive) setSearchStatus('failed')
+          },
+        )
+      },
+      asWider ? 0 : TYPING_PAUSE_MS,
+    )
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [query, organization, venue, wider])
+
+  const searchWider = useCallback(() => {
+    widerNext.current = true
+    setWider((n) => n + 1)
+  }, [])
+
+  const pick = useCallback((song: SongChoice | null) => {
+    setPicked(song)
+    setRefusal(null)
+    setJoined(false)
+    actionId.current = null
+  }, [])
+
+  const ask = useCallback(() => {
+    if (organization === null || venue === null || picked === null) return
+    actionId.current ??= crypto.randomUUID()
+    setAsking(true)
+    setRefusal(null)
+    void (async () => {
+      try {
+        const response = await fetch('/api/songs/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organization,
+            venue,
+            actionId: actionId.current,
+            providerRef: picked.providerRef,
+            ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+            ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
+          }),
+          cache: 'no-store',
+        })
+        const parsed = SongAskReplySchema.safeParse(await response.json())
+        if (!parsed.success) throw new Error('unreadable answer')
+        const answer: SongAskReply = parsed.data
+        if (answer.ok) {
+          setJoined(answer.supported)
+          if (answer.payment !== null) {
+            const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
+            writeKept(tabStorage(), venue, next)
+            setReply(null)
+            setKept(next)
+          }
+          setPicked(null)
+          setQuery('')
+          setGreeting('')
+          actionId.current = null
+          refresh()
+        } else {
+          setRefusal(answer.refusal)
+          actionId.current = null
+        }
+      } catch {
+        // The answer was lost: the same tap again is the same request (the action id stays).
+        setRefusal('unavailable')
+      }
+      setAsking(false)
+    })()
+  }, [organization, venue, picked, name, greeting, refresh])
+
+  const withdraw = useCallback(
+    (songRequestId: string) => {
+      if (organization === null || venue === null) return
+      setWithdrawing(songRequestId)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/withdraw', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organization, venue, songRequestId }),
+            cache: 'no-store',
+          })
+          const parsed = SongWithdrawReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          if (!parsed.data.ok) setRefusal(parsed.data.refusal)
+          refresh()
+        } catch {
+          setRefusal('unavailable')
+        }
+        setWithdrawing(null)
+      })()
+    },
+    [organization, venue, refresh],
+  )
+
+  const cardReturned = useCallback(() => {
+    returned.current = true
+    setNudge((n) => n + 1)
+  }, [])
+
+  const markRedirect = useCallback(
+    (on: boolean) => {
+      if (venue === null) return
+      try {
+        if (on) tabStorage()?.setItem(returnedKey(venue), '1')
+        else tabStorage()?.removeItem(returnedKey(venue))
+      } catch {
+        // Nothing kept: the poll still finds where it stands.
+      }
+    },
+    [venue],
+  )
+
+  return {
+    stage,
+    state,
+    retry: () => {
+      setStage('loading')
+      refresh()
+    },
+    query,
+    setQuery,
+    searchStatus,
+    hits,
+    narrowed,
+    searchWider,
+    picked,
+    pick,
+    name,
+    setName,
+    greeting,
+    setGreeting,
+    ask,
+    asking,
+    refusal,
+    joined,
+    withdraw,
+    withdrawing,
+    payment: kept === null ? null : { requestId: kept.requestId, reply },
+    cardReturned,
+    markRedirect,
+  }
+}
