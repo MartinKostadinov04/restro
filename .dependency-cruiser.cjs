@@ -56,6 +56,16 @@ const IO_PACKAGES = ['pg', 'pg-boss', 'postgres'].flatMap((name) => [
   `(^|/)node_modules/${name}/`,
 ])
 
+/**
+ * The one file of a module that imports another module (#466). Tonight's "Needs you" row asks what
+ * became of a cancelled booking's money in the reservation's own money dialog (D136), so the
+ * ordering module imports reservations/reservation-money.tsx: two modules sharing one dialog. It is
+ * named here, not hidden, until that dialog and the types it needs (a reservation's run spec and
+ * answers) move to src/service/ in a ticket of their own. The file is left out of the main rule only
+ * so that rule 5c can hold it to that single import.
+ */
+const MODULE_IMPORT_EXCEPTIONS = ['^apps/web/src/ordering/action-rows\\.tsx$']
+
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -382,6 +392,71 @@ module.exports = {
           '^@restro/assets(/|$)',
           '^apps/web/src/server/',
           ...IO_PACKAGES,
+        ],
+      },
+    },
+
+    // 5b. One folder per module (#466, D155, D161): the modules of the admin (ordering, reservations,
+    //     song requests, the venue's own settings) never import one another. What two of them use
+    //     sits in apps/web/src/service/; the menu (composer, design, publish, tables) is not a
+    //     module and is shared ground like service/, and so is the rest of src (components, lib,
+    //     server, ...). The web app's `@/` alias is not resolved by the cruiser (no tsConfig is
+    //     given), so an alias import reaches the rule as written: both forms are matched, as
+    //     everywhere in this file. `$1` is the importing file's own module, which it may import
+    //     freely.
+    {
+      name: 'modules-do-not-import-modules',
+      severity: 'error',
+      comment:
+        'A file in apps/web/src/ordering, reservations, songs or venue-settings must not import a file of another of those folders. What two modules share moves to apps/web/src/service/. The named exceptions are MODULE_IMPORT_EXCEPTIONS at the top of this file, each with its reason.',
+      from: {
+        path: '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+        pathNot: MODULE_IMPORT_EXCEPTIONS,
+      },
+      to: {
+        path: [
+          '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+          '^@/(ordering|reservations|songs|venue-settings)/',
+        ],
+        pathNot: ['^apps/web/src/$1/', '^@/$1/'],
+      },
+    },
+
+    // 5c. The one exception to 5b, narrowed to one import: the ordering action rows (excluded from
+    //     5b above) may import reservations/reservation-money, in either form, and nothing else of
+    //     another module. Same targets as 5b, minus its own folder and that one file.
+    {
+      name: 'action-rows-import-only-reservation-money',
+      severity: 'error',
+      comment:
+        'apps/web/src/ordering/action-rows.tsx may import from another module only apps/web/src/reservations/reservation-money (the reservation money dialog, D136); anything else of reservations, songs or venue-settings is refused as in modules-do-not-import-modules.',
+      from: { path: MODULE_IMPORT_EXCEPTIONS },
+      to: {
+        path: [
+          '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+          '^@/(ordering|reservations|songs|venue-settings)/',
+        ],
+        pathNot: [
+          '^apps/web/src/ordering/',
+          '^@/ordering/',
+          '^apps/web/src/reservations/reservation-money\\.tsx$',
+          '^@/reservations/reservation-money$',
+        ],
+      },
+    },
+
+    // 5d. Shared ground leans on no module: apps/web/src/service/ is what two modules share, so it
+    //     imports none of them (both forms, as in 5b).
+    {
+      name: 'service-imports-no-module',
+      severity: 'error',
+      comment:
+        'A file in apps/web/src/service must not import apps/web/src/ordering, reservations, songs or venue-settings. If shared code needs a module, that code belongs in the module or the module part belongs in service/.',
+      from: { path: '^apps/web/src/service/' },
+      to: {
+        path: [
+          '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+          '^@/(ordering|reservations|songs|venue-settings)/',
         ],
       },
     },

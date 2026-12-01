@@ -938,6 +938,106 @@ describe('the purge role: only the worker purge job imports @restro/db/purge (D8
   })
 })
 
+describe('one folder per module: no module imports another (#466)', () => {
+  const modules: Files = {
+    ...base,
+    'apps/web/src/ordering/a.ts': 'export const a = 1',
+    'apps/web/src/reservations/b.ts': 'export const b = 1',
+    'apps/web/src/songs/c.ts': 'export const c = 1',
+    'apps/web/src/venue-settings/d.ts': 'export const d = 1',
+    'apps/web/src/service/shared.ts': 'export const shared = 1',
+    'apps/web/src/composer/menu.ts': 'export const menu = 1',
+  }
+
+  it('allows a module to import itself, the shared folder and the menu', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/ordering/own.ts': "import { a } from './a'\nexport const own = a",
+        'apps/web/src/ordering/own-alias.ts':
+          "import { a } from '@/ordering/a'\nexport const x = a",
+        'apps/web/src/reservations/shared.ts':
+          "import { shared } from '../service/shared'\nimport { menu } from '@/composer/menu'\nexport const y = [shared, menu]",
+      },
+      [],
+    )
+    expect(lines).toHaveLength(0)
+  })
+
+  it('rejects an import of another module, relative or by the @/ alias', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/ordering/x1.ts': "import { b } from '../reservations/b'\nexport const x1 = b",
+        'apps/web/src/ordering/x2.ts': "import { b } from '@/reservations/b'\nexport const x2 = b",
+        'apps/web/src/reservations/x3.ts': "import { c } from '@/songs/c'\nexport const x3 = c",
+        'apps/web/src/songs/x4.ts': "import { d } from '../venue-settings/d'\nexport const x4 = d",
+        'apps/web/src/venue-settings/x5.ts':
+          "import { a } from '@/ordering/a'\nexport const x5 = a",
+      },
+      ['modules-do-not-import-modules'],
+    )
+    expect(lines.filter((line) => line.startsWith('modules-do-not-import-modules'))).toHaveLength(5)
+  })
+
+  it('lets the ordering action rows import the reservation money dialog and nothing else', async () => {
+    const files = {
+      ...modules,
+      'apps/web/src/reservations/reservation-money.tsx': 'export const money = 1',
+    }
+    await expectRules(
+      {
+        ...files,
+        'apps/web/src/ordering/action-rows.tsx':
+          "import { money } from '@/reservations/reservation-money'\nexport const rows = money",
+      },
+      [],
+    )
+    await expectRules(
+      {
+        ...files,
+        'apps/web/src/ordering/action-rows.tsx':
+          "import { money } from '../reservations/reservation-money'\nexport const rows = money",
+      },
+      [],
+    )
+  })
+
+  it('still refuses any other module import from the action rows', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/ordering/action-rows.tsx': [
+          "import { b } from '@/reservations/b'",
+          "import { b as b2 } from '../reservations/b'",
+          "import { c } from '@/songs/c'",
+          "import { d } from '../venue-settings/d'",
+          'export const rows = [b, b2, c, d]',
+        ].join('\n'),
+      },
+      ['action-rows-import-only-reservation-money'],
+    )
+    expect(
+      lines.filter((line) => line.startsWith('action-rows-import-only-reservation-money')),
+    ).toHaveLength(4)
+  })
+
+  it('keeps shared ground free of modules: service/ imports none of them', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/service/x1.ts': "import { a } from '@/ordering/a'\nexport const x1 = a",
+        'apps/web/src/service/x2.ts': "import { b } from '../reservations/b'\nexport const x2 = b",
+        'apps/web/src/service/x3.ts': "import { c } from '@/songs/c'\nexport const x3 = c",
+        'apps/web/src/service/x4.ts':
+          "import { d } from '../venue-settings/d'\nexport const x4 = d",
+      },
+      ['service-imports-no-module'],
+    )
+    expect(lines.filter((line) => line.startsWith('service-imports-no-module'))).toHaveLength(4)
+  })
+})
+
 describe('coverage of the rule set', () => {
   it('has a case above for every forbidden rule in the config', () => {
     const configured = (config.forbidden ?? []).map((rule) => rule.name).sort()
