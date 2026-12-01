@@ -828,6 +828,14 @@ export {
   songHoldReconcileDue,
   songReleaseReason,
 } from './songs/money'
+// The queue the guests read (#525; D165): the published file `q/<venue id>.json`.
+export {
+  readSongQueueFile,
+  type SongQueueFileInput,
+  type SongQueueFileRow,
+  songQueueBackendValues,
+  songQueueFileOf,
+} from './songs/queue-file'
 export {
   MAX_QUEUE_ROWS,
   readSongAccess,

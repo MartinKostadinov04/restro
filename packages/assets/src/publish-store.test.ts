@@ -15,6 +15,7 @@ import {
   publishContentType,
   publishPutOptions,
   snapshotPath,
+  songQueuePath,
   tableTokenPath,
   variantPath,
   venueIndexPath,
@@ -51,6 +52,20 @@ describe('publish paths', () => {
       'b/tn_0123456789ABCDEFGHIJKL.json',
       `b/${vn}`,
       `b/${vn}.json/x`,
+    ]) {
+      expect(parsePublishPath(path), path).toBeNull()
+    }
+  })
+
+  it("knows a venue's song queue (#525), read every 15 seconds like the live overlay", () => {
+    expect(parsePublishPath(songQueuePath(vn))).toEqual({ kind: 'song_queue', venueId: vn })
+    expect(publishCacheControl(songQueuePath(vn))).toBe('public, max-age=15')
+    expect(publishContentType(songQueuePath(vn))).toBe('application/json')
+    for (const path of [
+      'q/demo.json',
+      'q/tn_0123456789ABCDEFGHIJKL.json',
+      `q/${vn}`,
+      `q/${vn}.json/x`,
     ]) {
       expect(parsePublishPath(path), path).toBeNull()
     }

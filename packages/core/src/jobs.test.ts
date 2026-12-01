@@ -11,6 +11,7 @@ import {
   jobSingletonKey,
   ONE_RUN_PER_GROUP_JOBS,
   prepareJob,
+  SONG_QUEUE_MERGE_SECONDS,
 } from './jobs'
 
 const tenantId = newId('tn')
@@ -75,6 +76,7 @@ describe('job names and payloads', () => {
       [JOB_NAMES.publishTableTokens]: { tenantId, venueId, retired: [] },
       [JOB_NAMES.publishOrganizationIndex]: { tenantId },
       [JOB_NAMES.publishBooking]: { tenantId, venueId },
+      [JOB_NAMES.publishSongQueue]: { tenantId, venueId },
       [JOB_NAMES.purgeVenue]: { tenantId, venueId },
       [JOB_NAMES.connectionProbe]: { tenantId, integrationId },
       [JOB_NAMES.guestEmail]: {
@@ -202,6 +204,21 @@ describe('job names and payloads', () => {
       const assetId = newId('as')
       expect(prepareJob(JOB_NAMES.assetVariants, { tenantId, assetId }).singletonKey).toBe(assetId)
       expect(() => prepareJob(JOB_NAMES.publishFiles, { tenantId, menuId })).toThrow(
+        /invalid payload/,
+      )
+    })
+
+    it("a venue's song queue waits out its merge window, keyed by the venue alone (#525)", () => {
+      const job = prepareJob(JOB_NAMES.publishSongQueue, { tenantId, venueId })
+      expect(job.startAfter).toBe(SONG_QUEUE_MERGE_SECONDS)
+      expect(SONG_QUEUE_MERGE_SECONDS).toBe(5)
+      expect(job.singletonKey).toBe(venueId)
+      expect(job.group).toEqual({ id: venueId })
+      // Another venue's room is written on its own, never behind this one.
+      expect(
+        prepareJob(JOB_NAMES.publishSongQueue, { tenantId, venueId: newId('vn') }).singletonKey,
+      ).not.toBe(job.singletonKey)
+      expect(() => prepareJob(JOB_NAMES.publishSongQueue, { tenantId, venueId: menuId })).toThrow(
         /invalid payload/,
       )
     })

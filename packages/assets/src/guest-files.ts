@@ -14,6 +14,8 @@ import {
   BookingFileSchema,
   type OrganizationFile,
   OrganizationFileSchema,
+  type SongQueueFile,
+  SongQueueFileSchema,
   type TableTokenFile,
   TableTokenFileSchema,
   type VenueIndex,
@@ -25,6 +27,7 @@ import {
   bookingPath,
   organizationIndexPath,
   publishPutOptions,
+  songQueuePath,
   tableTokenPath,
   venueIndexPath,
 } from './publish-paths'
@@ -94,6 +97,19 @@ export async function readBookingFileFrom(
   venueId: BookingFile['venue_id'],
 ): Promise<BookingFile | null> {
   return parseGuestFile(BookingFileSchema, await store.get(bookingPath(venueId)))
+}
+
+/** The bytes of a venue's song queue `q/<venue id>.json` (#525). */
+export function songQueueFileBytes(file: SongQueueFile): Uint8Array {
+  return encode(SongQueueFileSchema.parse(file))
+}
+
+/** A venue's song queue as the store holds it, or null (no file, or not valid). */
+export async function readSongQueueFileFrom(
+  store: Pick<PublishStore, 'get'>,
+  venueId: SongQueueFile['venue_id'],
+): Promise<SongQueueFile | null> {
+  return parseGuestFile(SongQueueFileSchema, await store.get(songQueuePath(venueId)))
 }
 
 /** The bytes of a table code's file. */

@@ -11,6 +11,8 @@
 //                    ones, removes the retired ones (S3-07; the only writer of those files)
 //   publish-booking  b/<venue id>.json, what the venue's booking page shows (#577); also written
 //                    after every publish
+//   publish-song-queue  q/<venue id>.json, the song queue the whole room reads (#525); queued by
+//                    every write that moves the queue, merged per venue
 //
 // The publish queues keep one job waiting and one running per key, menu + venue for the three
 // publish queues (core/jobs.ts `ONE_RUN_PER_GROUP_JOBS`: pg-boss's `short` policy and a group per
@@ -29,6 +31,8 @@ import {
   PublishOrganizationIndexJobSchema,
   type PublishScopeJob,
   PublishScopeJobSchema,
+  type PublishSongQueueJob,
+  PublishSongQueueJobSchema,
   type PublishTableTokensJob,
   PublishTableTokensJobSchema,
   prepareJob,
@@ -42,6 +46,7 @@ import { writeBookingFile } from '../publish/booking'
 import { type PublishFilesDeps, writeLiveOverlay, writePublishFiles } from '../publish/files'
 import { writeOrganizationIndex } from '../publish/organization-index'
 import { type LiveAsks, queueLiveRollovers } from '../publish/rollover'
+import { writeSongQueueFile } from '../publish/song-queue'
 import { writeTableTokenFiles } from '../publish/table-tokens'
 import { runAssetVariants } from '../publish/variants'
 import { venueState } from '../publish/venue-state'
@@ -542,6 +547,38 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     },
   })
 
+  // --- publish-song-queue --------------------------------------------------------------
+
+  const songQueue = defineJob<PublishSongQueueJob>({
+    name: JOB_NAMES.publishSongQueue,
+    options: {
+      // One waiting and one running per venue, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+      // core/jobs.ts): a room asking at once is one file write. Never `stately` (#308).
+      policy: 'short',
+      queue: {
+        // A queue the guests cannot see is what this job exists to prevent: try a few times, soon.
+        retryLimit: 3,
+        retryDelay: 5,
+        retryBackoff: true,
+        expireInSeconds: 2 * 60,
+        retentionSeconds: 10 * 60,
+        deleteAfterSeconds: 60 * 60,
+      },
+      work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+    },
+    async handler(jobs, context) {
+      for (const job of jobs) {
+        const payload = parsePayload(PublishSongQueueJobSchema, job, JOB_NAMES.publishSongQueue)
+        // The queue moves all night: no job run each time, only the log.
+        const result = await writeSongQueueFile(
+          { pool: context.pool, store: deps.publishStore, now: context.now },
+          payload,
+        )
+        context.log.info({ venueId: payload.venueId, ...result }, 'song queue file')
+      }
+    },
+  })
+
   return [
     publish,
     files,
@@ -551,5 +588,6 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     tableTokens,
     organizationIndex,
     booking,
+    songQueue,
   ] as JobDefinition[]
 }
