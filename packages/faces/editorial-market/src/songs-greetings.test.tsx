@@ -126,7 +126,15 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
   it('is not there when the venue takes none, has no price for one, or is closed', () => {
     for (const state of [
       { ...STATE, freeStandingGreetings: false },
-      { ...STATE, price: { ...STATE.price!, freeGreetingMinor: null } },
+      {
+        ...STATE,
+        price: {
+          requestMinor: 500,
+          tiedGreetingMinor: 300,
+          freeGreetingMinor: null,
+          currency: 'EUR',
+        },
+      },
       { ...STATE, door: 'closed' as const },
     ]) {
       draw(locale, {}, state)
