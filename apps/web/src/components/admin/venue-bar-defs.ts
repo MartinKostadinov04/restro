@@ -98,3 +98,38 @@ export function venueBarOf(
   const destinations = bar.length + (more.length > 0 ? 1 : 0)
   return destinations < 2 ? null : { bar, more }
 }
+
+/** What already offers the song requests where Tonight links to them (#717). */
+export type SongsOfferedBy = 'row' | 'bar' | null
+
+/**
+ * Who already offers the song requests, so Tonight's link to them would only repeat it (#717).
+ * Decided by what is offered, never by the viewport: on a shared device the row (every width,
+ * where it has a second screen to choose between), on a person's own sign-in the phone's bar, but
+ * only while `venueBarOf` really puts the songs on it, not under More (`MAX_BEFORE_MORE`). The bar
+ * is a phone's, so a link behind it is hidden below 768 px alone; nothing offers the songs to a
+ * desktop's sidebar, which has no entry for them.
+ * The decision is by condition; the CSS only scopes it to where the bar exists (it is `md:hidden`),
+ * so do not turn it into a pure condition: a desktop would then have no way in.
+ * `order` is the bar's own list, as in `venueBarOf`; a test passes a longer one.
+ */
+export function songsOfferedBy(
+  offer: {
+    readonly sharedDevice: boolean
+    /** The tabs the shared device's row has (`sharedDeviceTabsOf`). */
+    readonly deviceTabs: readonly { readonly value: string }[]
+    /** The screens the person opens at the venue (`venueScreensOf`). */
+    readonly screens: readonly VenueScreen[]
+  },
+  order: readonly VenueScreen[] = BAR_SCREEN_ORDER,
+): SongsOfferedBy {
+  if (offer.sharedDevice) {
+    // One tab is no row (K10).
+    return offer.deviceTabs.length > 1 && offer.deviceTabs.some((tab) => tab.value === 'songs')
+      ? 'row'
+      : null
+  }
+  const onBar =
+    venueBarOf(offer.screens, order)?.bar.some((entry) => entry.screen === 'songs') ?? false
+  return onBar ? 'bar' : null
+}

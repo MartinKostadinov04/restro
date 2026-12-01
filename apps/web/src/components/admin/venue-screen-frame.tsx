@@ -1,6 +1,6 @@
 // The frame of every screen of a venue in the admin (#460): the breadcrumb, the screen's title with
 // the guest address under it, the Publish bar and its warnings (D96, D97), a shared device's row of
-// two screens (D122 §7), the screen, and Tonight's Publish part at its foot (RR-80). Each screen is
+// screens (D122 §7), the screen, and Tonight's Publish part at its foot (RR-80). Each screen is
 // a page of its own (`/venues/<id>/<screen>`); this is what they share, so the screen's page only
 // says what it draws. It is drawn after `venuePageGuard`, which answers first.
 import { type VenueScreen, venuePath } from '@restro/core'
@@ -17,10 +17,12 @@ import { guestPathOf } from '@/server/publish/summary'
 import { canPublishMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import type { VenuePageContext } from '@/server/venue-page-guard'
+import { venueScreensOf } from '@/server/venue-screen-rules'
 import { getVenue } from '@/server/venues'
 
 import { DeviceScreenRow } from './device-screen-row'
-import { settingsModuleOfScreen, tabOfScreen } from './workspace-tab-defs'
+import { songsOfferedBy } from './venue-bar-defs'
+import { settingsModuleOfScreen, sharedDeviceTabsOf, tabOfScreen } from './workspace-tab-defs'
 
 /** The open screen's name: the page's title and the browser tab's (D161, WCAG 2.4.2). */
 export async function screenNameOf(screen: VenueScreen): Promise<string> {
@@ -58,6 +60,14 @@ export async function VenueScreenFrame({
   const { organization, venue, viewer } = context
   const sharedDevice = viewer.sharedDevice
   const tonight = screen === 'tonight'
+  // A DJ-only device has the song requests alone: no row (K10, #717).
+  const deviceRights = { reservations: viewer.reservations, songs: viewer.songs }
+  const deviceTabs = sharedDeviceTabsOf(deviceRights, viewer.modules)
+  const songsOffer = songsOfferedBy({
+    sharedDevice: sharedDevice && !viewer.songsOnly,
+    deviceTabs,
+    screens: venueScreensOf(viewer),
+  })
   const [guestPath, tNav, tSongs] = await Promise.all([
     guestPathOf(getPool(), organization.id, venue.slug),
     getTranslations('nav'),
@@ -102,22 +112,26 @@ export async function VenueScreenFrame({
         />
         {/* The DJ's screen is reached from Tonight (#526), for whoever holds the song queue where the
             venue has song requests on; the sidebar keeps its seven entries. */}
-        {tonight && viewer.songs ? (
+        {/* Not where the device's row offers them; and below 768 px not where the phone's bar does
+            (#717). By what is offered, not by a breakpoint: a fifth bar screen would put the
+            songs under More, and the link then shows again. */}
+        {tonight && viewer.songs && songsOffer !== 'row' ? (
           <Link
             href={venuePath(venue.id, 'songs')}
-            className="inline-flex min-h-11 items-center gap-2 text-sm font-medium underline-offset-4 hover:underline"
+            className={`inline-flex min-h-11 items-center gap-2 text-sm font-medium underline-offset-4 hover:underline${songsOffer === 'bar' ? ' max-md:hidden' : ''}`}
             data-testid="tonight-songs-link"
           >
             <MusicIcon aria-hidden className="size-4" />
             {tSongs('title')}
           </Link>
         ) : null}
-        {/* The booth's own device has the one screen and no row to another (#526). */}
-        {sharedDevice && screen !== 'songs' ? (
+        {/* A shared device's row, on the song screen too so it has a way back (#717); the booth's
+            own DJ-only device has the one screen and no row (#526). */}
+        {sharedDevice && !viewer.songsOnly ? (
           <DeviceScreenRow
             venueId={venue.id}
             current={screen}
-            rights={{ reservations: viewer.reservations }}
+            rights={deviceRights}
             modules={viewer.modules}
           >
             {children}

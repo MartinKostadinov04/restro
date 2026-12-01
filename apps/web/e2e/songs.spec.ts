@@ -268,6 +268,8 @@ test.describe('the owner works the night', () => {
     night()
     const { context, page } = await open(browser, OWNER)
     await page.goto(`/venues/${venueId}/tonight`)
+    // No bar on a desktop: the link is the way in (#717).
+    await expect(page.getByTestId('tonight-songs-link')).toBeVisible()
     await page.getByTestId('tonight-songs-link').click()
     await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/songs$`))
     await context.close()
@@ -276,6 +278,8 @@ test.describe('the owner works the night', () => {
     await phone.page.goto(`/venues/${venueId}/tonight`)
     const bar = phone.page.getByTestId('venue-bottom-bar')
     await expect(bar).toBeVisible()
+    // The bar offers the requests, so the link would repeat it (#717).
+    await expect(phone.page.getByTestId('tonight-songs-link')).toBeHidden()
     const names = (await bar.locator('a').allInnerTexts()).map((text) => text.trim())
     expect(names.indexOf('Requests')).toBe(names.indexOf('Tonight') + 1)
     await bar.getByRole('link', { name: 'Requests' }).click()
