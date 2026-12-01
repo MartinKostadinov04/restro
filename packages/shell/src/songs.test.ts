@@ -291,8 +291,10 @@ describe('the money is taken, never charged (GLOSSARY "Taken")', () => {
   })
 
   it('announces the number of songs found, as a numeral', () => {
-    expect(songStringsFor('en_US').search.found(1)).toBe('Songs found: 1')
-    expect(songStringsFor('bg_BG').search.found(12)).toBe('Намерени песни: 12')
+    expect(songStringsFor('en_US').search.found(1)).toBe('1 song found')
+    expect(songStringsFor('en_US').search.found(3)).toBe('3 songs found')
+    expect(songStringsFor('bg_BG').search.found(1)).toBe('Намерена е 1 песен')
+    expect(songStringsFor('bg_BG').search.found(12)).toBe('Намерени са 12 песни')
     expect(songStringsFor('en_US').search.placeholder).toBe('Song or artist…')
     expect(songStringsFor('bg_BG').search.placeholder).toBe('Песен или изпълнител…')
   })

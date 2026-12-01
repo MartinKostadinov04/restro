@@ -308,7 +308,7 @@ describe('focus and announcements', () => {
       ],
     })
     const hint = document.querySelector('p[role="status"].sg-hint')
-    expect(hint?.textContent).toBe('Songs found: 2')
+    expect(hint?.textContent).toBe('2 songs found')
   })
 
   it('announces the place, "with the DJ now" and played in a status region', () => {

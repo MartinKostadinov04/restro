@@ -1329,7 +1329,7 @@ const EN: Strings = {
       narrowed: 'Tonight the search only covers songs already asked for here.',
       choose: (title, artist) => `Choose ${title} by ${artist}`,
       results: 'Songs found',
-      found: (count) => `Songs found: ${count}`,
+      found: (count) => (count === 1 ? '1 song found' : `${count} songs found`),
     },
     decide: {
       title: 'Your request',
@@ -1987,7 +1987,7 @@ const BG: Strings = {
       narrowed: 'Тази вечер търсенето обхваща само песни, които вече са заявявани тук.',
       choose: (title, artist) => `Избери ${title} на ${artist}`,
       results: 'Намерени песни',
-      found: (count) => `Намерени песни: ${count}`,
+      found: (count) => (count === 1 ? 'Намерена е 1 песен' : `Намерени са ${count} песни`),
     },
     decide: {
       title: 'Вашата заявка',
