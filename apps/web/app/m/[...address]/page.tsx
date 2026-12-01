@@ -44,12 +44,7 @@ export default async function GuestMenuPage({ params }: PageProps<'/m/[...addres
   // /m/<organisation>/<venue>/songs: the venue's song requests, a venue-level address (D170).
   if (third !== undefined) {
     if (second === undefined || third !== 'songs') notFound()
-    return (
-      <SongsPage
-        address={{ organization: first, venue: second }}
-        messages={{ en: en.songGuest, bg: bg.songGuest }}
-      />
-    )
+    return <SongsPage address={{ organization: first, venue: second }} />
   }
   if (second === undefined) return <GuestMenu venue={first} />
   return <GuestMenu address={{ organization: first, venue: second }} />

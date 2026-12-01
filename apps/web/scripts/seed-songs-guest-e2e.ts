@@ -5,17 +5,23 @@
 // is where raw SQL on them belongs (the write-target guard skips `e2e/` folders).
 //
 //   seed <sim host>   the venue and its published menu. Prints `seed_songs_guest_e2e_done` with the
-//                     guest song page's path and the venue's id.
+//                     guest song page's path, the menu's path, the table's code and the venue's id.
+//   index <sim host>  the organisation's index again, once `scripts/e2e/songs-guest.ts night` has set
+//                     the venue taking requests: the menu's entry to the song page is drawn from
+//                     the index (rule 4), which the worker writes after a publish.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on this
 // machine.
+
+import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { type TenantId, WEEKDAYS } from '@restro/core'
 import { setModules } from '@restro/core/apply'
 import { venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
-
+import { writeOrganizationIndex } from '../../worker/src/publish/organization-index'
 import { getPool } from '../src/server/db'
 import { DEMO_BAR_VENUE } from './lib/demo-bar'
+import { assertDevEnvironment } from './lib/guard'
 import { seedDemoBarTable } from './lib/seed-demo-bar-table'
 
 const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}` as TenantId
@@ -23,7 +29,7 @@ const ORGANIZATION_SLUG = 'songs-guest-club'
 const NIGHTLY = { opens: '22:00', lastOrders: '04:30', closes: '05:00' }
 
 async function seed(simHost: string): Promise<void> {
-  await seedDemoBarTable({
+  const table = await seedDemoBarTable({
     tenantId: TENANT_ID,
     organizationName: 'Songs Guest Club',
     organizationSlug: ORGANIZATION_SLUG,
@@ -56,13 +62,26 @@ async function seed(simHost: string): Promise<void> {
       event: 'seed_songs_guest_e2e_done',
       path: `/m/${ORGANIZATION_SLUG}/${DEMO_BAR_VENUE.slug}/songs`,
       menuPath: `/m/${ORGANIZATION_SLUG}/${DEMO_BAR_VENUE.slug}`,
+      tableCode: table.code,
       venueId: venue.id,
     }),
   )
 }
 
+async function index(): Promise<void> {
+  assertDevEnvironment(process.env)
+  const pool = getPool()
+  const store = await createPublishStore(publishStoreConfig(process.env))
+  await writeOrganizationIndex({ pool, store }, TENANT_ID)
+}
+
 const [step, simHost] = process.argv.slice(2)
-const run = step === 'seed' && simHost ? seed(simHost) : Promise.reject(new Error('seed <host>'))
+const run =
+  step === 'seed' && simHost
+    ? seed(simHost)
+    : step === 'index'
+      ? index()
+      : Promise.reject(new Error('seed <host> | index'))
 run
   .then(async () => {
     await getPool().end()

@@ -18,9 +18,9 @@ import { runScript } from './global-setup'
 //   - a refresh keeps his request (D121's session, D165), with no account;
 //   - a closed door shows no search.
 //
-// Not walked here, and said so: the menu's own link to this page. The menu's navigation has no slot
-// for a venue-level link that is not a menu (the ticket's stop-and-ask, raised with the Menu design
-// lead), so the walk starts at the venue-level address, which the ticket also makes (row 1.24).
+// The walk starts where a guest does: the venue's menu, whose "Ask for a song" entry is the face's own
+// (venue links, row 1.24), with a table code in the address and without one. The venue-level address
+// itself is also a way in (a code on the club's screens), asserted by a closed door's page below.
 test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 844 } })
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(180_000)
@@ -29,6 +29,8 @@ const PORT = Number(process.env.E2E_PORT ?? 3100)
 const SIM = `127.0.0.1:${PORT + 3}`
 
 let path = ''
+let menuPath = ''
+let tableCode = ''
 
 function lastLine<T>(output: string, event: string): T {
   const line = output
@@ -87,17 +89,40 @@ async function expectNoTimeEstimate(page: Page): Promise<void> {
 }
 
 test.beforeAll(() => {
-  path = lastLine<{ path: string }>(
+  const seeded = lastLine<{ path: string; menuPath: string; tableCode: string }>(
     runScript('./scripts/seed-songs-guest-e2e.ts', 'seed', SIM),
     'seed_songs_guest_e2e_done',
-  ).path
+  )
+  path = seeded.path
+  menuPath = seeded.menuPath
+  tableCode = seeded.tableCode
   runScript('./scripts/e2e/songs-guest.ts', 'night')
+  // The menu's entry is drawn from the organisation's published index (rule 4): written again now
+  // that the venue takes requests.
+  runScript('./scripts/seed-songs-guest-e2e.ts', 'index')
+})
+
+test('the menu carries the entry with a table code and without one, and never writes the table into it', async ({
+  page,
+}) => {
+  for (const query of ['?lang=en', `?lang=en&t=${tableCode}`]) {
+    await page.goto(`${menuPath}${query}`)
+    const entry = page.getByRole('link', { name: 'Ask for a song' })
+    await expect(entry).toBeVisible()
+    await expect(entry).toHaveAttribute('href', path)
+    expect(await entry.getAttribute('href')).not.toContain(tableCode)
+    const box = await entry.boundingBox()
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+  }
 })
 
 test('a guest searches, picks, names himself, adds a greeting, finishes the card and sees his place', async ({
   page,
 }) => {
-  await page.goto(`${path}?lang=en`)
+  // From the menu, with the table's code in the address: one tap on the entry opens the song page.
+  await page.goto(`${menuPath}?lang=en&t=${tableCode}`)
+  await page.getByRole('link', { name: 'Ask for a song' }).click()
+  await expect(page).toHaveURL(new RegExp(`${path}$`))
   const search = page.getByRole('searchbox')
   await expect(search).toBeVisible()
 

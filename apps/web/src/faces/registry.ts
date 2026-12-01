@@ -10,7 +10,7 @@
 // Only client code may import this file (see manifests.ts for why): server code reads
 // manifests.ts.
 
-import type { BookingHostProps, FaceHostProps } from '@restro/shell'
+import type { BookingHostProps, FaceHostProps, SongsHostProps } from '@restro/shell'
 import type { ComponentType } from 'react'
 
 import { DEFAULT_FACE_ID, MANIFESTS, type ManifestEntry } from './manifests'
@@ -36,6 +36,14 @@ const BOOKING_LOADERS: Readonly<Record<string, BookingLoader>> = {
   'editorial-market': async () => (await import('@restro/editorial-market')).EditorialMarketBooking,
 }
 
+/** Imports a face's song screen (#524). */
+export type SongsLoader = () => Promise<ComponentType<SongsHostProps>>
+
+/** How each template's song screen is imported, for the templates that have one (#524). */
+const SONGS_LOADERS: Readonly<Record<string, SongsLoader>> = {
+  'editorial-market': async () => (await import('@restro/editorial-market')).EditorialMarketSongs,
+}
+
 export const FACES: readonly FaceEntry[] = MANIFESTS.map((entry) => {
   const load = LOADERS[entry.id]
   if (load === undefined)
@@ -50,6 +58,14 @@ export const FACES: readonly FaceEntry[] = MANIFESTS.map((entry) => {
  */
 export function bookingLoader(id: string): BookingLoader | undefined {
   return Object.hasOwn(BOOKING_LOADERS, id) ? BOOKING_LOADERS[id] : undefined
+}
+
+/**
+ * The face's song screen loader, or undefined for a face that has none: the song page then says
+ * song requests are not available here, as the booking page does for booking (#524).
+ */
+export function songsLoader(id: string): SongsLoader | undefined {
+  return Object.hasOwn(SONGS_LOADERS, id) ? SONGS_LOADERS[id] : undefined
 }
 
 const byId = new Map(FACES.map((entry) => [entry.id, entry]))

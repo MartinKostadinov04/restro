@@ -12,11 +12,15 @@
 // time: the one clock it keeps is the form's own deadline, which the server states.
 
 import {
+  SONG_MIN_LETTERS,
   type SongAskReply,
   SongAskReplySchema,
+  type SongChoice,
   type SongPaymentReply,
   SongPaymentReplySchema,
   type SongRefusal,
+  type SongSearchStatus,
+  type SongsBinding,
   type SongsState,
   SongsStateSchema,
   SongWithdrawReplySchema,
@@ -25,18 +29,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { searchSongsAction } from '@/music/actions'
 import { type TabStorage, tabStorage } from '../../guest/context'
-
-/** One song a guest may choose, as the search hands it (the provider's own id stays in the page). */
-export interface SongChoice {
-  readonly providerRef: string
-  readonly title: string
-  readonly artist: string
-}
-
-export type SearchStatus = 'idle' | 'searching' | 'done' | 'failed' | 'closed'
-
-/** The shortest query the page sends: three letters (the ticket's own number). */
-export const MIN_LETTERS = 3
 
 /** How long the page waits after the last keystroke before it searches. */
 const TYPING_PAUSE_MS = 350
@@ -75,34 +67,12 @@ function writeKept(storage: TabStorage | null, venueId: string, kept: KeptPaymen
   }
 }
 
-/** Everything the screen draws and does. */
-export interface Songs {
-  readonly stage: 'loading' | 'failed' | 'ready'
-  readonly state: SongsState | null
-  readonly retry: () => void
-  readonly query: string
-  readonly setQuery: (query: string) => void
-  readonly searchStatus: SearchStatus
-  readonly hits: readonly SongChoice[]
-  /** The answer is narrower tonight (the ration is spent, or the service is away). */
-  readonly narrowed: boolean
-  readonly searchWider: () => void
-  readonly picked: SongChoice | null
-  readonly pick: (song: SongChoice | null) => void
-  readonly name: string
-  readonly setName: (name: string) => void
-  readonly greeting: string
-  readonly setGreeting: (greeting: string) => void
-  readonly ask: () => void
-  readonly asking: boolean
-  /** Why the last ask or withdrawal was refused, or null. */
-  readonly refusal: SongRefusal | null
-  /** The last ask joined a request somebody else made. */
-  readonly joined: boolean
-  readonly withdraw: (songRequestId: string) => void
-  readonly withdrawing: string | null
-  /** The card step he is at: the request it is for, and how the server says it stands. */
-  readonly payment: { readonly requestId: string; readonly reply: SongPaymentReply | null } | null
+/**
+ * Everything the face's screen draws and does (the shell's `SongsBinding`), and what the page needs
+ * to mount the card form: the form's own two calls (`cardReturned`, `markRedirect`). The slot the
+ * face receives is made from these by `use-song-pay-form.ts`.
+ */
+export interface Songs extends Omit<SongsBinding, 'payForm'> {
   /** Called by the card form when the guest is back from a redirect or the form confirmed. */
   readonly cardReturned: () => void
   readonly markRedirect: (on: boolean) => void
@@ -118,7 +88,7 @@ export function useSongs(
   const [state, setState] = useState<SongsState | null>(null)
   const [reads, setReads] = useState(0)
   const [query, setQuery] = useState('')
-  const [searchStatus, setSearchStatus] = useState<SearchStatus>('idle')
+  const [searchStatus, setSearchStatus] = useState<SongSearchStatus>('idle')
   const [hits, setHits] = useState<readonly SongChoice[]>([])
   const [narrowed, setNarrowed] = useState(false)
   const [wider, setWider] = useState(0)
@@ -231,7 +201,7 @@ export function useSongs(
   useEffect(() => {
     const typed = query.trim()
     if (organization === null || venue === null) return
-    if (typed.length < MIN_LETTERS) {
+    if (typed.length < SONG_MIN_LETTERS) {
       setSearchStatus('idle')
       setHits([])
       return
