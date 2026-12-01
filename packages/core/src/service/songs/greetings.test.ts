@@ -8,7 +8,8 @@
 //    Log, the guest told which;
 // 2. a free-standing greeting never enters the song queue or the awaiting-play set;
 // 3. no greeting text reaches any screen in the room before the DJ's.
-// And the money the guest is shown equals the money held (#735).
+// And the money the guest is shown equals the money held (#735), and a support of a greeting is
+// refused by name and holds nobody's money (#748).
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -321,6 +322,42 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       expect(shown).toBe(held)
       expect(shown).toBe(payment?.amount)
     }
+  })
+
+  it('refuses a support of a free-standing greeting and opens no payment row for it (#748)', async () => {
+    const id = await askGreeting('gus', 'Words from Gus')
+    const supporterAction = randomUUID()
+    const result = await run(
+      {
+        type: 'song_request.support',
+        actionId: supporterAction,
+        sessionHash: sessionOf('hugo'),
+        songRequestId: id,
+        handleHash: handleOf('hugo'),
+      },
+      guest(),
+    )
+    expect(result).toMatchObject({ status: 'refused', code: 'not_supportable' })
+
+    // The point of the ticket: nothing of the second guest's money is held for a place that does
+    // not exist. The asker's own hold is the only payment row this greeting ever had, and nothing
+    // carries the refused support's action id.
+    const held = await rows(
+      'select id, action_id from restro.payments where song_request_id = $1',
+      [id],
+    )
+    expect(held).toHaveLength(1)
+    expect(held.map((row) => row.action_id)).not.toContain(supporterAction)
+    // No support row for him either, and the count the DJ orders by never moved.
+    const supports = await rows(
+      'select guest_session_hash from restro.song_supports where song_request_id = $1',
+      [id],
+    )
+    expect(supports.map((row) => row.guest_session_hash)).toEqual([sessionOf('gus')])
+    const [request] = await rows('select supporters from restro.song_requests where id = $1', [id])
+    expect(request?.supporters).toBe(1)
+
+    await accepted({ type: 'songs.refuse_greeting', songRequestId: id }, person(djId))
   })
 
   it('shows no greeting text to anyone but the DJ: not to the guest, not in the Log, not to a role without the queue', async () => {

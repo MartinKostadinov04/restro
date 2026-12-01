@@ -77,6 +77,13 @@ export const SONG_REFUSALS = [
   'request_settled',
   /** The same song was played too recently (D168: the venue's same-song cooldown). */
   'song_on_cooldown',
+  /**
+   * Nothing of this request is a queue place to stand behind: only a song is supported (D166). A
+   * greeting is never in the queue file and its `place` is always null, so a support of one would
+   * hold a guest's money for a place that does not exist (#748). No tap reaches this: the guest's
+   * screen offers the button on songs alone, so the code has no words of its own there.
+   */
+  'not_supportable',
   /** This guest already supports this request; a second tap changes nothing. */
   'already_supporting',
   /** This guest supports no such request, so there is nothing of his to take back. */
