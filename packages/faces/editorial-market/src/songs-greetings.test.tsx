@@ -113,8 +113,9 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
 
   it('names its own price in the hint and the button, not the song’s', () => {
     draw(locale, { standaloneGreeting: 'Hi' })
-    const text = document.body.textContent ?? ''
-    expect(text).toMatch(/4[.,]00/)
+    const panel = screen.getByRole('region', { name: words.greetingOnly.title })
+    expect(panel.textContent).toMatch(/4[.,]00/)
+    expect(panel.textContent).not.toMatch(/5[.,]00|3[.,]00/)
   })
 
   it('sends nothing while the field is empty', () => {
@@ -201,9 +202,28 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
   }
 
   it('tied, song still waiting: the song is in the queue, and no next step or button', () => {
-    draw(locale, {}, { ...STATE, mine: [request({ greeting: 'refused' })] })
+    // Even with the words still on the phone and the panel there, a tied greeting cannot be sent
+    // again (that command does not exist yet), so no button is drawn.
+    draw(
+      locale,
+      { canResendGreeting: () => true },
+      { ...STATE, mine: [request({ greeting: 'refused' })] },
+    )
     expect(line()).toBe(mine.greetingRefusedQueued)
     expect(screen.queryByTestId('greeting-resend')).toBeNull()
+  })
+
+  it('on its own, with a song open in the request panel: no button, the panel is not drawn', () => {
+    draw(
+      locale,
+      {
+        canResendGreeting: () => true,
+        picked: { providerRef: 'abc', title: 'S', artist: 'A' },
+      },
+      { ...STATE, mine: [alone({ greeting: 'refused', ...ended })] },
+    )
+    expect(screen.queryByTestId('greeting-resend')).toBeNull()
+    expect(line()).toBe(mine.greetingRefusedAlone)
   })
 
   it('tied, song played: nothing was taken for the greeting, and no next step or button', () => {
@@ -259,15 +279,24 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
   })
 
   it('says "taken", never "charged", and never "round", on every line', () => {
+    const sw = stringsFor(locale).songs
     const all = [
-      mine.greetingRefusedQueued,
+      ...Object.values(sw.mine).filter((one): one is string => typeof one === 'string'),
+      sw.mine.greetingAhead(2),
+      sw.greetingOnly.title,
+      sw.greetingOnly.label,
+      sw.greetingOnly.hint('4,00'),
+      sw.greetingOnly.send('4,00'),
+    ].join(' ')
+    expect(all).not.toMatch(/charged|collected|settled|round|кръг|удържан|блокиран/i)
+    const taken = locale === 'en_US' ? /taken/ : /взето/
+    for (const one of [
       mine.greetingRefusedPlayed,
       mine.greetingRefusedAlone,
       mine.greetingRefusedAloneRetry,
-      mine.greetingWaiting,
-      mine.greetingRead,
-    ].join(' ')
-    expect(all).not.toMatch(/charged|collected|settled|round|кръг|удържан|блокиран/i)
+    ]) {
+      expect(one).toMatch(taken)
+    }
   })
 
   it('says a waiting greeting is to be checked, not read: it is not read yet (D169)', () => {

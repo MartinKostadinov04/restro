@@ -375,8 +375,10 @@ function Mine({
   // A greeting with no song under it: its own heading and lines, and no song's place or "played".
   const onItsOwn = request.kind === 'greeting'
   // Offered only where the panel itself is, and only while his words are still on this phone, so
-  // the line never promises a step the screen cannot do.
-  const canResend = onItsOwn && greetingsOn && songs.canResendGreeting(request.id)
+  // the line never promises a step the screen cannot do. With a song open the panel is not drawn,
+  // so neither is the button.
+  const canResend =
+    onItsOwn && greetingsOn && songs.picked === null && songs.canResendGreeting(request.id)
   const line = greetingLine(request, stage, words.mine, canResend)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
