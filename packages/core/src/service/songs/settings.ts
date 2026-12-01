@@ -136,8 +136,8 @@ export async function setAwaitingSetSize(
 
 /**
  * Sets the venue's prices. The current row is ended and a new one written, so a request already
- * waiting keeps the price it was taken at (D162 point 4) and the venue's own history of what it
- * charged stays readable.
+ * waiting keeps the price it was taken at (D162 point 4) and the venue's own history of its
+ * prices stays readable.
  */
 export async function setSongPrices(
   stx: ServiceTx,

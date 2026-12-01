@@ -2,13 +2,13 @@
 // 1.22). Pure: one view in, one of `SongMoneyStrings`' lines out.
 //
 // The rule this file exists to keep: **a release is not a refund.** The hold was never a charge, so
-// a request that did not play owes the guest nothing back and he is told that nothing was charged.
+// a request that did not play owes the guest nothing back and he is told that nothing was taken.
 // The bill's refund words are for money that did leave the card (`paidRefundSending`, `paidRefunded`,
 // `paidRefundFailed`); nothing here may borrow them, and `song-money.test.ts` holds the two apart.
 //
 // The reason codes are read as plain text, not as a type: the shell never imports the service layer
 // (dependency-cruiser's `pure-layers-no-io`), so the vocabulary is restated here and an unknown code
-// falls back to "not played · nothing was charged" — the safest thing to say about money nobody took.
+// falls back to "not played · nothing was taken" — the safest thing to say about money nobody took.
 // SR-4 (#524) owns the song screen and places these lines; this file owns which line is true.
 
 import type { SongMoneyStrings, Strings } from './strings'
@@ -19,7 +19,7 @@ export type SongMoneyOutcome = keyof SongMoneyStrings
 /** Every outcome, for a test or a preview that wants to show them all. */
 export const SONG_MONEY_OUTCOMES = [
   'held',
-  'charged',
+  'taken',
   'notPlayed',
   'withdrawn',
   'notInTime',
@@ -53,7 +53,7 @@ const NEVER_STOOD = [
 
 /** Which line is true for this view. Pure; never throws, so a new code can never blank the screen. */
 export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
-  if (view.moneyState === 'captured') return 'charged'
+  if (view.moneyState === 'captured') return 'taken'
   if (view.moneyState === 'released' || view.status === 'released' || view.status === 'swept') {
     const reason = view.reason ?? ''
     if (NEVER_STOOD.includes(reason)) return 'notCompleted'
@@ -61,12 +61,12 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
     if (reason === 'night_ended') return 'nightEnded'
     if (reason === 'guest_withdrew') return 'withdrawn'
     // An unknown or missing reason falls back on what the request itself says: the night's sweep
-    // where it was swept, and otherwise the safest true sentence - nothing was charged.
+    // where it was swept, and otherwise the safest true sentence - nothing was taken.
     if (view.status === 'swept') return 'nightEnded'
     if (view.status === 'withdrawn') return 'withdrawn'
     return 'notPlayed'
   }
-  if (view.status === 'played') return 'charged'
+  if (view.status === 'played') return 'taken'
   if (view.status === 'withdrawn') return 'withdrawn'
   if (view.status === 'not_played' || view.status === 'refused') return 'notPlayed'
   return 'held'

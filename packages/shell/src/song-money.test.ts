@@ -2,7 +2,7 @@
 //
 // The acceptance line this file answers: **a release and a refund give the guest different words.**
 // A refund is money that left the card and is coming back (the bill's `paidRefund*` lines); a
-// release is a hold that was never a charge, and the guest is told that nothing was charged. No
+// release is a hold that was never a charge, and the guest is told that nothing was taken. No
 // line about a song may borrow the refund words, in either language, and no release may say that
 // money is on its way back.
 import { describe, expect, it } from 'vitest'
@@ -67,14 +67,14 @@ describe('which line is true for a song request', () => {
     ).toBe('held')
   })
 
-  it('says charged only where the money was taken, which is the play-mark alone', () => {
+  it('says the money was taken only where it was, which is the play-mark alone', () => {
     expect(songMoneyOutcome({ status: 'played', moneyState: 'captured', reason: null })).toBe(
-      'charged',
+      'taken',
     )
     // Marked played, the capture not yet made: the guest is not told he paid.
-    expect(songMoneyOutcome({ status: 'played', moneyState: 'held', reason: null })).toBe('charged')
+    expect(songMoneyOutcome({ status: 'played', moneyState: 'held', reason: null })).toBe('taken')
     expect(songMoneyOutcome({ status: 'with_dj', moneyState: 'captured', reason: null })).toBe(
-      'charged',
+      'taken',
     )
   })
 
@@ -92,7 +92,7 @@ describe('which line is true for a song request', () => {
     for (const [view, outcome] of cases) expect(songMoneyOutcome(view), outcome).toBe(outcome)
   })
 
-  it('falls back to "nothing was charged" for a reason it does not know', () => {
+  it('falls back to "nothing was taken" for a reason it does not know', () => {
     expect(
       songMoneyOutcome({ status: 'released', moneyState: 'released', reason: 'later_code' }),
     ).toBe('notPlayed')
