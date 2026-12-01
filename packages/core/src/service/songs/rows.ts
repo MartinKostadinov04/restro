@@ -157,7 +157,7 @@ export type SongReason = (typeof SONG_REASONS)[number]
 /**
  * Why a *hold* ended, where the request itself says nothing (ticket #523). These are the provider's
  * own endings, and they are kept apart from `SONG_REASONS` on purpose: those eight answer "why did
- * the song not play", which is what the DJ's screen and the guest's message read; these five answer
+ * the song not play", which is what the DJ's screen and the guest's message read; these six answer
  * "why is this card no longer held", which only the money's own Log entry reads. Every one of them
  * is still a release and never a refund (decision log row 1.18).
  */

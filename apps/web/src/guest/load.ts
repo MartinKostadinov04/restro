@@ -7,6 +7,7 @@
 //   snap/<snapshot>.json                -> the snapshot (immutable, cached for a year)
 //   m/<menu>/<venue>/live.json          -> the sold-out marks
 //   b/<venue>.json                      -> what the venue's booking page shows (#577)
+//   q/<venue>.json                      -> the song queue the whole room reads (#525)
 //
 // An address `/m/<organisation>/<venue>` (D84) starts from the organisation's file: a renamed
 // organisation leaves a redirect under its old name, a renamed venue is listed under its old name
@@ -34,6 +35,8 @@ import {
   type NodeId,
   type OrganizationFile,
   OrganizationFileSchema,
+  type SongQueueFile,
+  SongQueueFileSchema,
   TABLE_TOKEN_PATTERN,
   TableTokenFileSchema,
   type VenueIndex,
@@ -108,6 +111,7 @@ export const files = {
   snapshot: (base: string, pointer: PointerRef) => join(base, `snap/${pointer.snapshot_id}.json`),
   table: (base: string, codeHash: string) => join(base, `t/${codeHash}.json`),
   booking: (base: string, venueId: string) => join(base, `b/${venueId}.json`),
+  songQueue: (base: string, venueId: string) => join(base, `q/${venueId}.json`),
 }
 
 /** Fetches a file and checks it with `schema`. A 404 is `whenMissing`; anything else wrong is `failed`. */
@@ -205,6 +209,28 @@ export async function resolveGuestAddress(
 /** `b/<venue id>.json` (#577): the venue's booking page. No file means the page was never written. */
 export function loadBookingFile(deps: LoadDeps, venueId: string): Promise<BookingFile> {
   return getFile(deps, files.booking(deps.base, venueId), BookingFileSchema, 'not_published')
+}
+
+/**
+ * `q/<venue id>.json` (#525): the song queue the whole room reads, or null when no file was written
+ * for this venue yet. Null is "nothing is waiting", never an error: a venue that has never taken a
+ * request has no queue, and a room must not be shown a broken page over an empty list.
+ */
+export async function loadSongQueueFile(
+  deps: LoadDeps,
+  venueId: string,
+): Promise<SongQueueFile | null> {
+  try {
+    return await getFile(
+      deps,
+      files.songQueue(deps.base, venueId),
+      SongQueueFileSchema,
+      'not_published',
+    )
+  } catch (error) {
+    if (error instanceof GuestLoadError && error.reason === 'not_published') return null
+    throw error
+  }
 }
 
 /** `current.json`. No pointer means nothing was published yet. */

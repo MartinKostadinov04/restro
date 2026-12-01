@@ -23,6 +23,7 @@ import { logError } from '../log'
 import { requireTenant } from '../session'
 import { ownActor, personAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
+import { queueSongQueueFileIn } from './queue-file'
 
 /** Why a DJ may refuse a song: D167's short list (`SONG_DJ_REASONS`). */
 export type DjReason = 'not_my_set' | 'played_recently' | 'not_for_tonight' | 'not_in_library'
@@ -98,9 +99,11 @@ export async function performSongWrite(
       },
       {
         // A play-mark, a refusal and a refused greeting owe the worker a payment step (capture
-        // after the undo window, or release); it rides in the command's own transaction.
+        // after the undo window, or release); it rides in the command's own transaction. So does
+        // the room's song queue file, which every one of these commands moves (#525).
         queueJobs: async (_accepted, queue, owed) => {
           await enqueuePaymentStepsIn(queue, owed)
+          await queueSongQueueFileIn(queue, { tenantId: organization.id, venueId: venue.id })
         },
       },
     )
