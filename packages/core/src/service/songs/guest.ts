@@ -226,6 +226,18 @@ export interface GuestSongsRead {
   readonly mine: readonly GuestSongRequest[]
 }
 
+/**
+ * What one of his requests is shown as holding, in minor units (rule 8). The support row's amount
+ * already holds the greeting's share (`song_supports_greeting_minor`), so it is the whole of the
+ * hold and nothing is added to it (#735); a free request holds nothing.
+ */
+export function shownMinorOf(row: {
+  readonly isFree: boolean
+  readonly supportAmount: number
+}): number {
+  return row.isFree ? 0 : row.supportAmount
+}
+
 /** True when `value` is one of a statuses list's words. */
 const greetingOf = (state: string | null): GuestSongRequest['greeting'] =>
   state === 'waiting' || state === 'approved' || state === 'refused' ? state : null
@@ -290,7 +302,6 @@ export async function readGuestSongs(
               settledAt: songRequests.settledAt,
               greetingState: songRequests.greetingState,
               supportAmount: songSupports.amountMinor,
-              supportGreeting: songSupports.greetingMinor,
               currency: songRequests.currency,
               withdrawnAt: songSupports.withdrawnAt,
               moneyState: payments.state,
@@ -403,7 +414,7 @@ export async function readGuestSongs(
           ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
           reason: withdrawn ? 'guest_withdrew' : (row.moneyReason ?? row.requestReason),
-          amountMinor: row.isFree ? 0 : row.supportAmount + row.supportGreeting,
+          amountMinor: shownMinorOf(row),
           currency: row.currency,
           canWithdraw: waitingNow && row.settledAt === null,
           withdrawn,
