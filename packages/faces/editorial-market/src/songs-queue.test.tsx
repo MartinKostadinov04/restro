@@ -130,6 +130,19 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     }
   })
 
+  it('is not a live region, and is named once: the panel names it, the list does not repeat it', () => {
+    draw(bind())
+    // The whole room's list refreshes on its own; a reader announcing every row of it says nothing
+    // useful. His own request's lines keep their live region, which is why those are not touched.
+    for (const row of screen.getAllByTestId('queue-item')) {
+      expect(row.querySelectorAll('[role="status"]')).toHaveLength(0)
+    }
+    const list = document.querySelector('ul.sg-queue')
+    expect(list).not.toBeNull()
+    expect(list?.hasAttribute('aria-label')).toBe(false)
+    expect(screen.getAllByText('Tonight’s queue')).toHaveLength(1)
+  })
+
   it('holds every support while one is in flight, and says which one is going', () => {
     draw(bind({ supporting: WAITING }))
     const button = screen.getAllByTestId('queue-support')[0]
@@ -153,6 +166,6 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
   it('asks in Bulgarian in the imperative, and explains in the polite plural', () => {
     draw(bind(), 'bg_BG')
     expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Подкрепи')
-    expect(screen.getByTestId('queue-mine').textContent).toBe('Вече сте зад тази заявка.')
+    expect(screen.getByTestId('queue-mine').textContent).toBe('Вече подкрепяте тази заявка.')
   })
 })

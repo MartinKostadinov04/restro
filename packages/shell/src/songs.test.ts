@@ -454,6 +454,18 @@ describe('the queue’s words (#528)', () => {
   it('asks in the imperative and explains in the polite plural (the 12-01 ruling)', () => {
     const bg = songStringsFor('bg_BG').queue
     expect(bg.support).toBe('Подкрепи')
-    expect(bg.mine).toBe('Вече сте зад тази заявка.')
+    expect(bg.mine).toBe('Вече подкрепяте тази заявка.')
+  })
+
+  it('says the fact he already supports it in the same words as the refusal (copy rule 3)', () => {
+    for (const locale of locales) {
+      const words = songStringsFor(locale)
+      expect(words.refusal.already_supporting.startsWith(words.queue.mine)).toBe(true)
+    }
+  })
+
+  it('counts in numerals, one included (copy rule 6)', () => {
+    expect(songStringsFor('en_US').queue.wanted(1)).toBe('1 guest wants it.')
+    expect(songStringsFor('bg_BG').queue.wanted(1)).toBe('1 гост я иска.')
   })
 })

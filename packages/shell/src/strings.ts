@@ -608,8 +608,7 @@ export interface SongStrings {
   readonly queue: {
     readonly title: string
     readonly empty: string
-    /** The heading over the requests with the DJ, and the line on one of them. */
-    readonly withDjTitle: string
+    /** The line on a request that is with the DJ. */
     readonly withDj: string
     readonly place: (place: number) => string
     /** How many distinct guests stand behind it: a count of people, never money (D166). */
@@ -1397,16 +1396,15 @@ const EN: Strings = {
     queue: {
       title: 'Tonight’s queue',
       empty: 'Nobody has asked for a song yet.',
-      withDjTitle: 'With the DJ now',
       withDj: 'With the DJ now.',
       place: (place) => `Number ${place} in the queue.`,
-      wanted: (count) => (count === 1 ? 'One guest wants it.' : `${count} guests want it.`),
+      wanted: (count) => (count === 1 ? '1 guest wants it.' : `${count} guests want it.`),
       support: 'Support',
       supporting: 'Sending…',
       supportSong: (title, artist) => `Support ${title} by ${artist}`,
-      mine: 'You already want this one.',
+      mine: 'You already support this request.',
       hint: (price) =>
-        `Supporting costs the same one price: ${price}. The more guests want a song, the further up the queue it goes.`,
+        `Support a song for ${price}, the same price as a request. The more guests want a song, the higher it goes in the queue.`,
       more: (count) => `And ${count} more waiting.`,
     },
     source: { markAlt: 'developed with YouTube', terms: 'YouTube Terms of Service' },
@@ -2053,18 +2051,17 @@ const BG: Strings = {
       joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
     },
     queue: {
-      title: 'Опашката довечера',
+      title: 'Опашката тази вечер',
       empty: 'Още никой не е заявил песен.',
-      withDjTitle: 'При диджея в момента',
       withDj: 'При диджея е в момента.',
       place: (place) => `На място ${place} в опашката.`,
-      wanted: (count) => (count === 1 ? 'Един гост я иска.' : `${count} гости я искат.`),
+      wanted: (count) => (count === 1 ? '1 гост я иска.' : `${count} гости я искат.`),
       support: 'Подкрепи',
       supporting: 'Изпращане…',
       supportSong: (title, artist) => `Подкрепи ${title} на ${artist}`,
-      mine: 'Вече сте зад тази заявка.',
+      mine: 'Вече подкрепяте тази заявка.',
       hint: (price) =>
-        `Подкрепата струва същата една цена: ${price}. Колкото повече гости искат една песен, толкова по-напред отива тя в опашката.`,
+        `Подкрепата струва ${price}, колкото и заявката. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
       more: (count) => `И още ${count} в опашката.`,
     },
     source: { markAlt: 'developed with YouTube', terms: 'Условия за ползване на YouTube' },

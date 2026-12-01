@@ -411,14 +411,16 @@ function Queue({
         </p>
       ) : null}
       {listed === 0 ? null : (
-        <ul className="sg-queue" aria-label={words.queue.title}>
+        <ul className="sg-queue">
           {[...queue.withDj, ...queue.waiting].map((item) => {
             const withDj = item.place === null
             return (
               <li key={item.id} data-testid="queue-item" className="sg-queue-item">
                 <p className="sg-song">{item.title}</p>
                 <p className="sg-artist">{item.artist}</p>
-                <p className="sg-place" role="status">
+                {/* Not a live region: the whole room's list refreshes, and a reader announcing every
+                    row of it says nothing useful. His own request's lines keep theirs. */}
+                <p className="sg-place">
                   {withDj ? words.queue.withDj : words.queue.place(item.place ?? 1)}
                 </p>
                 <p className="sg-hint">{words.queue.wanted(item.supporters)}</p>
