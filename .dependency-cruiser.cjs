@@ -400,9 +400,9 @@ module.exports = {
     //     song requests, the venue's own settings) never import one another. What two of them use
     //     sits in apps/web/src/service/; the menu (composer, design, publish, tables) is not a
     //     module and is shared ground like service/, and so is the rest of src (components, lib,
-    //     server, ...). The web app's `@/` alias is not resolved by the cruiser (no tsConfig is
-    //     given), so an alias import reaches the rule as written: both forms are matched, as
-    //     everywhere in this file. `$1` is the importing file's own module, which it may import
+    //     server, ...). The cruiser resolves the web app's `@/` alias (tsconfig.depcruise.json, #720),
+    //     so an alias import reaches the rule as an apps/web/src path; the `^@/` patterns are kept
+    //     as a harmless second form. `$1` is the importing file's own module, which it may import
     //     freely.
     {
       name: 'modules-do-not-import-modules',
@@ -476,6 +476,10 @@ module.exports = {
     exclude: { path: '(^|/)(\\.next|dist|coverage|playwright-report|test-results)(/|$)' },
     // Count `import type` too, so a type-only import of a forbidden module is still caught.
     tsPreCompilationDeps: true,
+    // Resolve the web app's `@/` alias (apps/web/tsconfig.json: `@/*` -> `./src/*`) the way
+    // TypeScript does, so a rule that names an apps/web path sees an aliased import too. The
+    // file maps the alias from the repository root; it is the one alias in the repo.
+    tsConfig: { fileName: 'tsconfig.depcruise.json' },
     // Resolve workspace packages through their package.json "exports" to the TypeScript source.
     enhancedResolveOptions: {
       exportsFields: ['exports'],

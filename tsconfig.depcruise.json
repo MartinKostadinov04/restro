@@ -1,0 +1,14 @@
+{
+  // Read by dependency-cruiser only (options.tsConfig in .dependency-cruiser.cjs); nothing
+  // type-checks or builds with it. It teaches the cruiser the one path alias in the repo, the web
+  // app's `@/*` (apps/web/tsconfig.json: "./src/*"), so every rule that names an apps/web path
+  // also sees an import written as `@/...`. Paths are relative to this file, the repository root.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // Without a baseUrl of its own, dependency-cruiser anchors `paths` to the working directory.
+    // Naming it ties the mapping to this file's folder (and lets the rule tests run the cruiser
+    // against a fixture folder).
+    "baseUrl": ".",
+    "paths": { "@/*": ["./apps/web/src/*"] }
+  }
+}
