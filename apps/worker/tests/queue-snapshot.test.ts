@@ -81,6 +81,7 @@ const QUEUES: readonly [string, ProducedJobName, Payload][] = [
     () => ({ tenantId: newId('tn') }),
   ],
   ["a venue's booking file", JOB_NAMES.publishBooking, venue],
+  ["a venue's song queue file", JOB_NAMES.publishSongQueue, venue],
   ["a venue's purge", JOB_NAMES.purgeVenue, venue],
   [
     "a connection's probe",
