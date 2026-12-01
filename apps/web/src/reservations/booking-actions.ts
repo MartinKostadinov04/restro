@@ -34,7 +34,8 @@ import {
   setPayRuleAction,
   undoPutBackAction,
 } from '@/server/reservations/actions'
-import type { RvDetailView, RvFrame } from '@/server/reservations/view'
+import type { RvFrame } from '@/server/reservations/view'
+import type { MoneyAnswer, PartyName } from '@/service/reservation-money-dialog'
 
 import { usePayRuleWord } from './reservation-words'
 import { type RvRunSpec, useSpotsLostLine } from './use-reservation-run'
@@ -42,11 +43,7 @@ import { type RvRunSpec, useSpotsLostLine } from './use-reservation-run'
 /** The lines a restore says when the booking comes back without its spots. */
 const RESTORED_WITHOUT_SPOTS = { taken: 'bk_restored_lost', other: 'bk_restored_nospots' } as const
 
-/** The party named in a sentence: its name, or "No name" for a walk-in nobody named. */
-export type PartyName = string
-
-/** What became of a reservation's money: kept by the club, to be given back, or given back. */
-export type MoneyAnswer = Exclude<NonNullable<RvDetailView['money']>['returned'], 'none'>
+export type { MoneyAnswer, PartyName } from '@/service/reservation-money-dialog'
 
 /**
  * A cancel's or a delete's refusal `money_unanswered` (#584): money came onto the booking after the

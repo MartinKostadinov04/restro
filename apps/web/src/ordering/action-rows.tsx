@@ -42,7 +42,6 @@ import {
 } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { WRAPS_WIDE } from '@/lib/wrapping'
-import { RecordMoneyDialog } from '@/reservations/reservation-money'
 import { recordReservationMoneyAction } from '@/server/reservations/actions'
 import {
   handleWaiterCallAction,
@@ -64,6 +63,7 @@ import { callKindsText } from '@/service/call-kinds'
 import { useDateText } from '@/service/day-picker'
 import { useMoney } from '@/service/money'
 import { PinSheet } from '@/service/pin-sheet'
+import { RecordMoneyDialog } from '@/service/reservation-money-dialog'
 import { CLOSE_44 } from '@/service/tab-parts'
 import { MONEY_ICONS, type MoneyFrame, useMoneyRowParts } from './money-rows'
 import { PaymentSheet } from './payment-sheet'
