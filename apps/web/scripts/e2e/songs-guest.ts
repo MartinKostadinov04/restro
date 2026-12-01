@@ -119,7 +119,7 @@ async function write(tenantId: string, venueId: string, night: string, open: boo
        (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor, currency,
         source, actor, job_id)
      values ($1, $2, $3, 500, 300, null, 'EUR', $4, $5, $6)`,
-    [newId('sp'), tenantId, venueId, ...SEED],
+    [newId('pl'), tenantId, venueId, ...SEED],
   )
   await owner.query(
     `insert into restro.song_nights
