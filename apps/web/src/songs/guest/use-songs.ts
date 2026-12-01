@@ -96,6 +96,7 @@ export function useSongs(
   const [name, setName] = useState('')
   const [greeting, setGreeting] = useState('')
   const [standaloneGreeting, setStandaloneGreeting] = useState('')
+  const [sentGreetings, setSentGreetings] = useState<Readonly<Record<string, string>>>({})
   const [asking, setAsking] = useState(false)
   const [refusal, setRefusal] = useState<SongRefusal | null>(null)
   const [joined, setJoined] = useState(false)
@@ -294,8 +295,13 @@ export function useSongs(
               setReply(null)
               setKept(next)
             }
-            if (what.providerRef === undefined) setStandaloneGreeting('')
-            else {
+            if (what.providerRef === undefined) {
+              // The words stay on this phone, by the request's id, so a refusal can offer them back
+              // for editing: the server never sends a greeting's text to the guest (D169, row 1.23).
+              const sent = what.greetingText ?? ''
+              setSentGreetings((now) => ({ ...now, [answer.songRequestId]: sent }))
+              setStandaloneGreeting('')
+            } else {
               setPicked(null)
               setQuery('')
               setGreeting('')
@@ -323,6 +329,22 @@ export function useSongs(
       ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
     })
   }, [picked, greeting, send])
+
+  const canResendGreeting = useCallback(
+    (songRequestId: string) => sentGreetings[songRequestId] !== undefined,
+    [sentGreetings],
+  )
+
+  const resendGreeting = useCallback(
+    (songRequestId: string) => {
+      const words = sentGreetings[songRequestId]
+      if (words === undefined) return
+      setStandaloneGreeting(words)
+      setRefusal(null)
+      actionId.current = null
+    },
+    [sentGreetings],
+  )
 
   const askGreeting = useCallback(() => {
     if (standaloneGreeting.trim() === '') return
@@ -395,6 +417,8 @@ export function useSongs(
     standaloneGreeting,
     setStandaloneGreeting,
     askGreeting,
+    canResendGreeting,
+    resendGreeting,
     ask,
     asking,
     refusal,

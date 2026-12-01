@@ -261,6 +261,91 @@ function Decide({
   )
 }
 
+/**
+ * A greeting on its own (D169): words and a price, no song. It is the host's own binding that sends
+ * it, and it shows as his only once the host reads it back (D72). The DJ checks the words before
+ * anything is read out, which the hint says in place, where he decides.
+ */
+function GreetingOnly({
+  songs,
+  state,
+  words,
+  locale,
+}: {
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
+  const id = useId()
+  const price = state.price
+  if (price === null || price.freeGreetingMinor === null) return null
+  const priceText = songAmountText(price.freeGreetingMinor, price.currency, locale)
+  const empty = songs.standaloneGreeting.trim() === ''
+  return (
+    <Panel label={words.greetingOnly.title}>
+      <h2>{words.greetingOnly.title}</h2>
+      <div className="sg-field">
+        <label className="sg-label" htmlFor={`${id}-greeting`}>
+          {words.greetingOnly.label}
+        </label>
+        <textarea
+          id={`${id}-greeting`}
+          className="sg-input sg-area"
+          data-song-greeting=""
+          maxLength={SONG_LIMITS.greeting}
+          rows={3}
+          value={songs.standaloneGreeting}
+          onChange={(event) => songs.setStandaloneGreeting(event.target.value)}
+          aria-describedby={`${id}-greeting-hint`}
+        />
+        <p id={`${id}-greeting-hint`} className="sg-hint">
+          {words.greetingOnly.hint(priceText)}
+        </p>
+      </div>
+      <HoldRule words={words} minutes={state.releaseMinutes} />
+      <button
+        type="button"
+        className="sg-btn"
+        disabled={songs.asking || empty}
+        aria-busy={songs.asking}
+        onClick={songs.askGreeting}
+      >
+        {songs.asking ? words.decide.sending : words.greetingOnly.send(priceText)}
+      </button>
+    </Panel>
+  )
+}
+
+/**
+ * What a greeting's own state says on its request's row (D169): the three refusals are one line
+ * each, because what is true differs by stage. Null where the row says nothing of the greeting
+ * (the money line says it all once a request has ended).
+ */
+function greetingLine(
+  request: SongGuestRequest,
+  stage: ReturnType<typeof songStage>,
+  words: Words['mine'],
+  canResend: boolean,
+): string | null {
+  if (request.greeting === null || stage.kind === 'card') return null
+  if (request.kind === 'greeting') {
+    // Over without a refusal (withdrawn, let go): the money line says it, and nothing was read.
+    if (stage.kind === 'ended' && request.greeting !== 'refused') return null
+    if (request.greeting === 'waiting') return words.greetingWaiting
+    if (request.greeting === 'refused') {
+      return canResend ? words.greetingRefusedAloneRetry : words.greetingRefusedAlone
+    }
+    if (stage.kind === 'played') return words.greetingRead
+    if (request.ahead === null) return words.greetingApproved
+    return request.ahead === 0 ? words.greetingNext : words.greetingAhead(request.ahead)
+  }
+  if (stage.kind === 'ended') return null
+  if (request.greeting === 'waiting') return words.greetingWaiting
+  if (request.greeting === 'approved') return words.greetingApproved
+  return stage.kind === 'played' ? words.greetingRefusedPlayed : words.greetingRefusedQueued
+}
+
 /** One of his own requests, drawn from the stage the host's reading puts it at. */
 function Mine({
   request,
@@ -269,8 +354,11 @@ function Mine({
   words,
   view,
   canAskAgain,
+  greetingsOn,
 }: {
   readonly canAskAgain: boolean
+  /** The venue still takes greetings on their own, at a price: a refused one may be sent again. */
+  readonly greetingsOn: boolean
   readonly request: SongGuestRequest
   readonly songs: Binding
   readonly state: State
@@ -284,9 +372,19 @@ function Mine({
   const form = paying?.reply?.form ?? null
   // The deadline as the venue's clock shows it, never the phone's zone.
   const endsText = form === null ? null : songFormEndsText(form.endsAt, state.timeZone, locale)
+  // A greeting with no song under it: its own heading and lines, and no song's place or "played".
+  const onItsOwn = request.kind === 'greeting'
+  // Offered only where the panel itself is, and only while his words are still on this phone, so
+  // the line never promises a step the screen cannot do.
+  const canResend = onItsOwn && greetingsOn && songs.canResendGreeting(request.id)
+  const line = greetingLine(request, stage, words.mine, canResend)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
-      <p className="sg-song">{request.title ?? words.mine.unknownSong}</p>
+      <p className="sg-song">
+        {request.kind === 'greeting'
+          ? words.mine.greetingTitle
+          : (request.title ?? words.mine.unknownSong)}
+      </p>
       {request.artist !== null ? <p className="sg-artist">{request.artist}</p> : null}
       {stage.kind === 'card' ? (
         <div>
@@ -313,7 +411,7 @@ function Mine({
           )}
         </div>
       ) : null}
-      {stage.kind === 'waiting' ? (
+      {stage.kind === 'waiting' && !onItsOwn ? (
         <p data-testid="song-place" className="sg-place" role="status">
           {stage.place === null ? words.mine.waiting : words.mine.place(stage.place)}
         </p>
@@ -323,25 +421,39 @@ function Mine({
           {words.mine.withDj}
         </p>
       ) : null}
-      {stage.kind === 'played' ? (
+      {stage.kind === 'played' && !onItsOwn ? (
         <p className="sg-place" role="status">
           {words.mine.played}
         </p>
       ) : null}
-      {request.greeting !== null && stage.kind !== 'ended' && stage.kind !== 'card' ? (
-        <p>
-          {request.greeting === 'waiting'
-            ? words.mine.greetingWaiting
-            : request.greeting === 'approved'
-              ? words.mine.greetingApproved
-              : words.mine.greetingRefused}
+      {line === null ? null : (
+        <p data-testid="greeting-line" data-greeting={request.greeting} role="status">
+          {line}
         </p>
+      )}
+      {canResend && request.greeting === 'refused' ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          data-testid="greeting-resend"
+          onClick={() => {
+            songs.resendGreeting(request.id)
+            // The words are back in the field: the focus follows them, so he can edit at once.
+            setTimeout(() => {
+              const field = document.querySelector<HTMLElement>('[data-song-greeting]')
+              field?.scrollIntoView({ block: 'center' })
+              field?.focus()
+            }, 0)
+          }}
+        >
+          {words.mine.greetingResend}
+        </button>
       ) : null}
       {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
       !request.isFree ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
       ) : null}
-      {stage.kind === 'ended' ? (
+      {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
         <div>
           <p className="sg-place">
             {songMoneyWord(strings, {
@@ -391,6 +503,10 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   const state = songs.state
   const open = state?.door === 'open'
   const canAsk = state !== null && open && state.price !== null && state.canPay
+  // A greeting on its own is sent from its own panel, which shows only where the venue takes them
+  // at a price; the refused line's button follows the same condition (D169).
+  const greetingsOn =
+    canAsk && state.freeStandingGreetings && state.price?.freeGreetingMinor != null
   const page = useRef<HTMLElement>(null)
   const picked = songs.picked
   const wasPicked = useRef(picked !== null)
@@ -446,6 +562,9 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
             </p>
           ) : null}
           {canAsk && songs.picked === null ? <Search songs={songs} words={words} /> : null}
+          {greetingsOn && songs.picked === null ? (
+            <GreetingOnly songs={songs} state={state} words={words} locale={locale} />
+          ) : null}
           {canAsk && songs.picked !== null ? (
             <Decide songs={songs} state={state} words={words} locale={locale} />
           ) : null}
@@ -472,6 +591,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
                     words={words}
                     view={view}
                     canAskAgain={canAsk && songs.picked === null}
+                    greetingsOn={greetingsOn}
                   />
                 ))}
               </ul>

@@ -42,6 +42,7 @@ const request = (over: Record<string, unknown> = {}) =>
     status: 'waiting',
     place: 2,
     greeting: null,
+    ahead: null,
     moneyState: 'held',
     reason: null,
     amountMinor: 500,
@@ -79,6 +80,12 @@ describe('what a guest’s phone sends', () => {
     expect(
       SongAskRequestSchema.safeParse({ ...asked, guestName: 'Ana', greetingText: 'Hi' }).success,
     ).toBe(true)
+  })
+
+  it('takes a greeting on its own with no song, and refuses an ask that names neither', () => {
+    const { providerRef: _song, ...noSong } = asked
+    expect(SongAskRequestSchema.safeParse({ ...noSong, greetingText: 'Hi Ana' }).success).toBe(true)
+    expect(SongAskRequestSchema.safeParse(noSong).success).toBe(false)
   })
 
   it('never takes a price or an amount from the phone', () => {

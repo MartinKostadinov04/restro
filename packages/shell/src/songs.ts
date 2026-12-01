@@ -314,6 +314,13 @@ export interface SongsBinding {
   readonly setStandaloneGreeting: (greeting: string) => void
   /** Sends the greeting on its own; it shows only once the host reads it back as his. */
   readonly askGreeting: () => void
+  /**
+   * Whether the words of a greeting he sent on its own are still on this phone, so a refusal can
+   * offer them back; the server never returns them (D169, row 1.23).
+   */
+  readonly canResendGreeting: (songRequestId: string) => boolean
+  /** Puts those words back in the greeting field for editing; the normal send follows. */
+  readonly resendGreeting: (songRequestId: string) => void
   /** Sends the request; the screen shows it only once the host reads it back as his. */
   readonly ask: () => void
   readonly asking: boolean

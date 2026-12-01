@@ -549,6 +549,13 @@ export interface SongStrings {
     readonly sending: string
     readonly sameSong: string
   }
+  /** A greeting sent on its own, with no song under it (D169). */
+  readonly greetingOnly: {
+    readonly title: string
+    readonly label: string
+    readonly hint: (price: string) => string
+    readonly send: (price: string) => string
+  }
   readonly hold: { readonly rule: (minutes: number) => string }
   readonly card: {
     readonly title: string
@@ -566,7 +573,20 @@ export interface SongStrings {
     readonly played: string
     readonly greetingWaiting: string
     readonly greetingApproved: string
-    readonly greetingRefused: string
+    /** The heading of a greeting sent on its own, where a song's title would stand. */
+    readonly greetingTitle: string
+    /** Approved, and the next one the DJ reads out. */
+    readonly greetingNext: string
+    /** Approved, with this many greetings ahead of it: a count, never a time (D165). */
+    readonly greetingAhead: (count: number) => string
+    readonly greetingRead: string
+    /** The three refusals, one per stage (D169); the played one names no next step on purpose. */
+    readonly greetingRefusedQueued: string
+    readonly greetingRefusedPlayed: string
+    /** A refused greeting on its own: the first sentence alone, and with the step its button does. */
+    readonly greetingRefusedAlone: string
+    readonly greetingRefusedAloneRetry: string
+    readonly greetingResend: string
     readonly withdraw: string
     readonly withdrawing: string
     readonly another: string
@@ -1295,6 +1315,12 @@ const EN: Strings = {
       sending: 'Sending…',
       sameSong: 'If someone already asked for this song, you join their request at the same price.',
     },
+    greetingOnly: {
+      title: 'Send a greeting',
+      label: 'Your greeting',
+      hint: (price) => `The DJ checks it before it is read out. It costs ${price}.`,
+      send: (price) => `Send greeting for ${price}`,
+    },
     hold: {
       rule: (minutes) =>
         `Nothing is taken until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
@@ -1313,9 +1339,21 @@ const EN: Strings = {
       place: (place) => `You are number ${place} in the queue.`,
       waiting: 'Waiting in the queue.',
       played: 'Played. Thank you for asking.',
-      greetingWaiting: 'Your greeting is waiting for the DJ to read it.',
+      greetingWaiting: 'Your greeting is waiting for the DJ to check it.',
       greetingApproved: 'The DJ approved your greeting.',
-      greetingRefused: 'The DJ didn’t take your greeting. Your song stays in the queue.',
+      greetingTitle: 'Your greeting',
+      greetingNext: 'Approved. Yours is next to be read out.',
+      greetingAhead: (count) => `Approved. Greetings ahead of yours: ${count}.`,
+      greetingRead: 'The DJ read out your greeting.',
+      // Three refusals, one per stage. The played one names no next step on purpose: the song is
+      // over and a new tied greeting would need a new request (D169). Do not make them match.
+      greetingRefusedQueued: 'The DJ didn’t take your greeting. Your song is still in the queue.',
+      greetingRefusedPlayed:
+        'The DJ didn’t take your greeting. Your song played, and nothing was taken for the greeting.',
+      greetingRefusedAlone: 'The DJ didn’t take your greeting, and nothing was taken for it.',
+      greetingRefusedAloneRetry:
+        'The DJ didn’t take your greeting, and nothing was taken for it. You can change the wording and send it again.',
+      greetingResend: 'Change and send again',
       withdraw: 'Withdraw request',
       withdrawing: 'Withdrawing…',
       another: 'Ask for another song',
@@ -1920,6 +1958,12 @@ const BG: Strings = {
       sameSong:
         'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
     },
+    greetingOnly: {
+      title: 'Изпрати поздрав',
+      label: 'Вашият поздрав',
+      hint: (price) => `Диджеят го проверява, преди да го прочете. Струва ${price}.`,
+      send: (price) => `Изпрати поздрава за ${price}`,
+    },
     hold: {
       rule: (minutes) =>
         `Нищо не се взема, докато диджеят не пусне песента или не прочете поздрава. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
@@ -1938,9 +1982,19 @@ const BG: Strings = {
       place: (place) => `Вие сте на място ${place} в опашката.`,
       waiting: 'Чака в опашката.',
       played: 'Пусната. Благодарим, че я заявихте.',
-      greetingWaiting: 'Поздравът ви чака диджеят да го прочете.',
+      greetingWaiting: 'Поздравът ви чака диджеят да го прегледа.',
       greetingApproved: 'Диджеят одобри поздрава ви.',
-      greetingRefused: 'Диджеят не прие поздрава ви. Песента остава в опашката.',
+      greetingTitle: 'Вашият поздрав',
+      greetingNext: 'Одобрен. Вашият поздрав ще бъде прочетен следващ.',
+      greetingAhead: (count) => `Одобрен. Поздрави пред вашия: ${count}.`,
+      greetingRead: 'Диджеят прочете поздрава ви.',
+      greetingRefusedQueued: 'Диджеят не прие поздрава ви. Песента ви още е в опашката.',
+      greetingRefusedPlayed:
+        'Диджеят не прие поздрава ви. Песента ви беше пусната и за поздрава нищо не е взето.',
+      greetingRefusedAlone: 'Диджеят не прие поздрава ви и за него нищо не е взето.',
+      greetingRefusedAloneRetry:
+        'Диджеят не прие поздрава ви и за него нищо не е взето. Можете да промените текста и да го изпратите отново.',
+      greetingResend: 'Промени и изпрати отново',
       withdraw: 'Оттегли заявката',
       withdrawing: 'Оттегляне…',
       another: 'Заяви друга песен',
