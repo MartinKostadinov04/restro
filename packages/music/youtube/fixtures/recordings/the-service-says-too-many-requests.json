@@ -1,0 +1,12 @@
+{
+  "about": "The service answers a search with HTTP 429. That is rate-limit shaped, so the failure says `quota` and the call is NOT repeated: a retry would be a deliberate second call, charged a second point out of the search bucket.",
+  "source": "HTTP 429 is the standard 'Too Many Requests' status. The service's errors page (https://developers.google.com/youtube/v3/docs/errors) documents no 429 body, so this fixture carries an empty error envelope with no reason and nothing undocumented. Not a capture of a live call.",
+  "calls": [
+    {
+      "endpoint": "search",
+      "expect": { "type": "video" },
+      "status": 429,
+      "body": { "error": { "code": 429, "message": "Too many requests." } }
+    }
+  ]
+}

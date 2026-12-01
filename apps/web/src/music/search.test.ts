@@ -8,7 +8,13 @@ import { MusicServiceError } from '@restro/youtube'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { DAILY_SEARCH_RATION } from './budget'
-import { forgetSearchAnswers, OUR_OWN_IS_ENOUGH, type SearchDeps, searchSongs } from './search'
+import {
+  forgetSearchAnswers,
+  normaliseQuery,
+  OUR_OWN_IS_ENOUGH,
+  type SearchDeps,
+  searchSongs,
+} from './search'
 
 const song = (ref: string, title: string, artist = 'Test') => ({
   providerRef: ref,
@@ -173,5 +179,18 @@ describe('the song search a guest sees (#522)', () => {
     expect(answer.songs.map((hit) => hit.providerRef)).toEqual(['held'])
     // The unit was counted before the call: "even invalid requests incur a quota cost".
     expect(wired.spent()).toBe(1)
+  })
+
+  it("strips the service's OR and leading NOT from what a guest typed, before anything is sent (#708)", async () => {
+    const sent: string[] = []
+    const wired = deps({
+      service: async (query) => {
+        sent.push(query)
+        return { songs: [], nextPageToken: null, dropped: 0 }
+      },
+    })
+    await searchSongs(wired, { query: '  yellow | -podcast  --live｜x ' })
+    expect(sent).toEqual(['yellow podcast live x'])
+    expect(normaliseQuery('Jay-Z - Empire')).toBe('Jay-Z Empire')
   })
 })

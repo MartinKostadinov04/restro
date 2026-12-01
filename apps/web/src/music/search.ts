@@ -97,9 +97,20 @@ export interface SearchDeps {
   readonly log: (level: 'info' | 'warn', fields: Record<string, unknown>, message: string) => void
 }
 
-/** The query as everything here reads it: trimmed, folded and with its runs of space collapsed. */
+/**
+ * The query as everything here reads it: folded, with the service's own search operators taken
+ * out, and its runs of space collapsed. The service documents `q` as taking the Boolean OR (`|`)
+ * and NOT (`-`), and the exclusion terms are appended to this text, so a guest's `|` or leading
+ * `-` could undo them. A hyphen inside a word (Jay-Z) stays. Folding comes first so a full-width
+ * `|` is caught too.
+ */
 export function normaliseQuery(query: string): string {
-  return query.normalize('NFKC').replace(/\s+/gu, ' ').trim()
+  return query
+    .normalize('NFKC')
+    .replace(/\|+/gu, ' ')
+    .replace(/(^|\s)-+/gu, '$1')
+    .replace(/\s+/gu, ' ')
+    .trim()
 }
 
 interface Remembered {
