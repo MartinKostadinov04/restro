@@ -209,7 +209,7 @@ describe('what the room reads of a request (D165, D162, D164, D171)', () => {
     expect(file.waiting_total).toBe(3)
   })
 
-  it('counts a free-standing greeting in the places and publishes none of it (D167)', () => {
+  it('publishes nothing of a free-standing greeting that reaches it (D167); the read hands it none (D169)', () => {
     const file = filesOf(
       [],
       [
@@ -219,8 +219,8 @@ describe('what the room reads of a request (D165, D162, D164, D171)', () => {
       true,
     )
     expect(file.waiting).toHaveLength(1)
-    // The song behind the greeting is second, and says so: the greeting is a request like any other.
-    expect(file.waiting[0]).toMatchObject({ id: 'sq_0000000000000000000002', place: 2 })
+    expect(file.waiting[0]).toMatchObject({ id: 'sq_0000000000000000000002' })
+    expect(JSON.stringify(file)).not.toContain('for my sister')
   })
 
   it('gives a request with the DJ no place at all: that set has no order (D164)', () => {

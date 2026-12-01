@@ -20,10 +20,11 @@
 // none (it queues behind every paid one, so a number would promise what cannot move, D162).
 //
 // **One definition of the queue.** The places here are counted over the same order the DJ's screen
-// and the guest's own slice are read in (`queueOrder`), over every waiting request of the night —
-// a free-standing greeting among them, which is counted and not published, because its words wait
-// for the DJ's eyes (D167) and its title is nobody's. So the number this file gives a guest is the
-// same number his own endpoint gives him, and the two surfaces can never disagree.
+// and the guest's own slice are read in (`queueOrder`), over every waiting *song* of the night. A
+// free-standing greeting is not one: it has its own list beside the songs (D169), its words wait
+// for the DJ's eyes (D167) and its title is nobody's, so it is neither counted nor published. So
+// the number this file gives a guest is the same number his own endpoint gives him, and the two
+// surfaces can never disagree.
 
 import {
   type DbPool,
@@ -197,6 +198,9 @@ export async function readSongQueueFile(
       eq(songRequests.serviceDate, night),
       isNull(songRequests.settledAt),
       eq(songRequests.status, 'waiting'),
+      // A free-standing greeting is no place in the song queue (D169): it runs on its own list, so
+      // it is neither counted here nor in the guest's own endpoint, and the two still agree.
+      eq(songRequests.kind, 'song'),
     )
     const rows = await tx
       .select(QUEUE_COLUMNS)
