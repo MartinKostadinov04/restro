@@ -1,6 +1,6 @@
 // The frame of every screen of a venue in the admin (#460): the breadcrumb, the screen's title with
 // the guest address under it, the Publish bar and its warnings (D96, D97), a shared device's row of
-// two screens (D122 §7), the screen, and Tonight's Publish part at its foot (RR-80). Each screen is
+// screens (D122 §7), the screen, and Tonight's Publish part at its foot (RR-80). Each screen is
 // a page of its own (`/venues/<id>/<screen>`); this is what they share, so the screen's page only
 // says what it draws. It is drawn after `venuePageGuard`, which answers first.
 import { type VenueScreen, venuePath } from '@restro/core'

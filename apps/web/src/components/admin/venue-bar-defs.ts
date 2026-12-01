@@ -109,6 +109,8 @@ export type SongsOfferedBy = 'row' | 'bar' | null
  * only while `venueBarOf` really puts the songs on it, not under More (`MAX_BEFORE_MORE`). The bar
  * is a phone's, so a link behind it is hidden below 768 px alone; nothing offers the songs to a
  * desktop's sidebar, which has no entry for them.
+ * The decision is by condition; the CSS only scopes it to where the bar exists (it is `md:hidden`),
+ * so do not turn it into a pure condition: a desktop would then have no way in.
  * `order` is the bar's own list, as in `venueBarOf`; a test passes a longer one.
  */
 export function songsOfferedBy(
