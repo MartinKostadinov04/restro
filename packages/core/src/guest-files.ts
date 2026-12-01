@@ -113,6 +113,13 @@ export const OrganizationVenueEntrySchema = z.strictObject({
   menu_id: idSchema('nd'),
   /** The venue's public code: the key of its `v/` file, and what a table's file is matched against. */
   public_id: PublicIdSchema,
+  /**
+   * Present (true) only where the venue has song requests on: its module is switched on and the
+   * venue takes requests (#524). The menu's entry to the song page is drawn from it, so the menu
+   * never reads the database (rule 4). Left out where it is off, so an index without song
+   * requests is the bytes it always was.
+   */
+  song_requests: z.literal(true).optional(),
 })
 /** One venue in an organisation's index. */
 export type OrganizationVenueEntry = z.output<typeof OrganizationVenueEntrySchema>

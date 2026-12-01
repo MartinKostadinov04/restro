@@ -162,6 +162,8 @@ export interface ResolvedAddress {
   readonly canonical: GuestAddress
   /** The organisation's id (`tn_`), as its published index names it: what the booking page asks with. */
   readonly organizationId: string
+  /** The venue has song requests on, as its published index says (#524). */
+  readonly songRequests: boolean
 }
 
 /**
@@ -194,6 +196,7 @@ export async function resolveGuestAddress(
       publicId: entry.public_id,
       canonical: { organization: file.slug, venue },
       organizationId: file.organization_id,
+      songRequests: entry.song_requests === true,
     }
   }
   throw new GuestLoadError('unknown_venue')
@@ -361,6 +364,8 @@ export interface LoadedMenu {
   readonly live: LiveOverlay | null
   /** The venue's public code (what a table's file is matched against). */
   readonly publicId: string
+  /** The venue has song requests on, as the organisation's index says; false where it says nothing (#524). */
+  readonly songRequests: boolean
   /**
    * What this load found for the table code it checked (the address's, or without one the code
    * this tab kept), or null when it checked none. Only `found` is a table; `unreadable` says
@@ -388,7 +393,11 @@ const NOTHING_REMEMBERED: RememberedTable = () => null
  */
 async function loadMenuFrom(
   deps: LoadDeps,
-  resolved: { readonly index: VenueIndex; readonly publicId: string },
+  resolved: {
+    readonly index: VenueIndex
+    readonly publicId: string
+    readonly songRequests?: boolean
+  },
   token: string | null,
   canonical: GuestAddress | null,
   remembered: RememberedTable,
@@ -415,6 +424,7 @@ async function loadMenuFrom(
     snapshot,
     live,
     publicId: resolved.publicId,
+    songRequests: resolved.songRequests === true,
     table: check,
     canonical,
   }

@@ -6,14 +6,14 @@
 // The action is gated before a unit of the platform's ration can be spent, because the ration is
 // one key's for every venue: a guest may search only at a venue that runs song requests
 // (`song_settings.requests_on`, D171) and only while the DJ's door is open (`song_nights`, D168).
-// The venue comes from the guest's own table code, the credential every guest call already carries
-// (D121); the request itself will carry no table (D170), and nothing here stores one.
+// The venue is the one the guest's page is of (its address's own ids, as the booking page's are);
+// a request carries no table (D170), and nothing here stores one.
 
 import { randomUUID } from 'node:crypto'
-import { hashTableCode } from '@restro/core'
-import { guestTableByCodeHash, songNights, songSettings, withTenant } from '@restro/db'
+import { idSchema } from '@restro/core'
+import { songNights, songSettings, venues, withTenant } from '@restro/db'
 import { MUSIC_PROVIDER_KIND, searchMusic } from '@restro/youtube'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { getPool } from '../server/db'
 import { logInfo, logWarn } from '../server/log'
@@ -23,8 +23,9 @@ import { musicKey } from './env'
 import { catalogueMatches, LONGEST_QUERY, type SongSearchAnswer, searchSongs } from './search'
 
 const InputSchema = z.strictObject({
-  /** The guest's table code, as it stands in his link; hashed here and never stored. */
-  tableCode: z.string().min(1).max(200),
+  /** The venue the page is of: the ids its own address resolved to (D170: no table). */
+  organization: idSchema('tn'),
+  venue: idSchema('vn'),
   query: z.string().min(1).max(LONGEST_QUERY),
   /** The guest asked for a wider search than our own rows gave him. */
   wider: z.boolean().optional(),
@@ -43,9 +44,8 @@ export async function searchSongsAction(
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) return { ok: false, refusal: 'not_open' }
   const pool = getPool()
-  const target = await guestTableByCodeHash(pool, await hashTableCode(parsed.data.tableCode))
-  if (target === null || target.state !== 'live') return { ok: false, refusal: 'not_open' }
-  if (!(await requestsOpen(pool, target.tenantId, target.venueId))) {
+  const { organization, venue } = parsed.data
+  if (!(await requestsOpen(pool, organization, venue))) {
     return { ok: false, refusal: 'not_open' }
   }
 
@@ -102,6 +102,11 @@ async function requestsOpen(
   venueId: string,
 ): Promise<boolean> {
   return withTenant(pool, tenantId, async (tx) => {
+    const [live] = await tx
+      .select({ id: venues.id })
+      .from(venues)
+      .where(and(eq(venues.id, venueId), isNull(venues.archivedAt)))
+    if (live === undefined) return false
     const [settings] = await tx
       .select({ on: songSettings.requestsOn })
       .from(songSettings)

@@ -1,0 +1,254 @@
+// The guest's song endpoints (#524; D162, D165, D170, D182):
+//
+//   GET  /api/songs?organization=<tn_>&venue=<vn_>           what the venue takes, its one price, and his own requests
+//   POST /api/songs/ask                                      one song, his optional name, his optional greeting
+//   POST /api/songs/withdraw                                 his own request, while it is still waiting
+//   GET  /api/songs/payment?organization=&venue=             (handle in X-Restro-Payment) how his hold stands
+//   POST /api/songs/payment?organization=&venue=             (the guest is back from the card form)
+//
+// **No table, anywhere** (D170, row 1.8): the venue comes from the page's own address (as the
+// booking page's does), and the guest is the server's own cookie (`guest-session.ts`), never a
+// field of a request. The payment handle is the page's secret for its card form: it goes out in
+// `X-Restro-Payment`, never in an address or a body, and only its hash is kept (D127 2.2).
+//
+// Nothing here calls a payment provider or the music service's quota except `rememberChosenSong`
+// (the one writer of `songs`, D173), and only after the door is known to be open. The worker makes
+// every hold. Every answer is `no-store`; nothing a guest typed is logged.
+
+import { randomUUID } from 'node:crypto'
+import { JOB_NAMES, PaymentJobSchema } from '@restro/core'
+import { askForSong, readGuestSongs, readSongPayment, withdrawSong } from '@restro/core/service'
+import type { DbPool } from '@restro/db'
+import {
+  SONG_API_MAX_BYTES,
+  SongAskReplySchema,
+  SongAskRequestSchema,
+  SongPaymentReplySchema,
+  type SongRefusal,
+  SongsStateSchema,
+  SongVenueQuerySchema,
+  SongWithdrawReplySchema,
+  SongWithdrawRequestSchema,
+  songRefusalOf,
+} from '@restro/shell'
+
+import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from '../guard/bad-codes'
+import { paymentHandleOf, queuePaymentStep, readCapped } from '../guest-api'
+import { enqueueJobIn } from '../jobs'
+import { logError, logInfo } from '../log'
+import { rememberChosenSong } from './catalogue'
+import { readSongSession, songSessionCookie, songSessionOf } from './guest-session'
+
+/** What the handlers need; tests pass their own. */
+export interface SongsApiDeps {
+  readonly pool: DbPool
+  readonly now?: () => Date
+  readonly asks?: BadCodeLimiter
+  readonly reads?: BadCodeLimiter
+  /** Queues a payment's next step from its poll; tests pass their own. */
+  readonly queuePayment?: typeof queuePaymentStep
+  /** The chosen song's own id, remembering it first; tests pass their own. */
+  readonly chooseSong?: typeof rememberChosenSong
+}
+
+const HEADERS = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+} as const
+
+function json(body: unknown, status = 200, cookie?: string): Response {
+  const headers = new Headers(HEADERS)
+  if (cookie !== undefined) headers.append('Set-Cookie', cookie)
+  return Response.json(body, { status, headers })
+}
+
+function refusal(code: SongRefusal, status: number, cookie?: string): Response {
+  return json({ ok: false, refusal: code }, status, cookie)
+}
+
+/** How many asks a network may make in the window before it waits. */
+const ASK_LIMITS = { ...BAD_CODE_LIMITS, turnstileAfter: Number.MAX_SAFE_INTEGER, blockAfter: 60 }
+/** How many reads (state and payment polls) a network may make in the window. */
+const READ_LIMITS = {
+  ...BAD_CODE_LIMITS,
+  turnstileAfter: Number.MAX_SAFE_INTEGER,
+  blockAfter: 3000,
+}
+
+export const songAsks = new BadCodeLimiter(ASK_LIMITS)
+export const songReads = new BadCodeLimiter(READ_LIMITS)
+
+/** True when the network may go on; counts this ask. */
+function allowed(limiter: BadCodeLimiter, request: Request): boolean {
+  const network = clientNetwork(request.headers)
+  if (limiter.check(network).kind === 'blocked') return false
+  const { verdict, blockedNow } = limiter.recordWrong(network)
+  if (blockedNow) logInfo('songs_limit_reached', {})
+  return verdict.kind !== 'blocked'
+}
+
+async function bodyOf(request: Request): Promise<unknown | null> {
+  const body = await readCapped(request, SONG_API_MAX_BYTES)
+  if (!body.ok) return null
+  try {
+    return JSON.parse(body.text)
+  } catch {
+    return null
+  }
+}
+
+/** The payment steps a command owed, queued in the command's own transaction. */
+function queueSteps(): NonNullable<Parameters<typeof askForSong>[1]['queueJobs']> {
+  return async (_result, queue, owed) => {
+    for (const step of owed.paymentSteps) {
+      await enqueueJobIn(queue as never, JOB_NAMES.paymentPrepare, PaymentJobSchema.parse(step))
+    }
+  }
+}
+
+/** `GET /api/songs`. */
+export async function handleSongsState(request: Request, deps: SongsApiDeps): Promise<Response> {
+  const parsed = SongVenueQuerySchema.safeParse(
+    Object.fromEntries(new URL(request.url).searchParams),
+  )
+  if (!parsed.success) return json({ code: 'invalid_request' }, 400)
+  if (!allowed(deps.reads ?? songReads, request)) return json({ code: 'rate_limited' }, 429)
+  const { organization, venue } = parsed.data
+  try {
+    const session = readSongSession(request, venue)
+    const read = await readGuestSongs(deps.pool, {
+      tenantId: organization,
+      venueId: venue,
+      sessionHash: session?.hash ?? null,
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (read === null) return json({ code: 'unknown_venue' }, 404)
+    return json(SongsStateSchema.parse(read))
+  } catch (error) {
+    logError('songs_state_failed', error)
+    return json({ code: 'failed' }, 500)
+  }
+}
+
+/** `POST /api/songs/ask`. */
+export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promise<Response> {
+  const raw = await bodyOf(request)
+  const parsed = SongAskRequestSchema.safeParse(raw)
+  if (!parsed.success) return refusal('invalid_request', 400)
+  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  const form = parsed.data
+  try {
+    // The door first: a closed door must never spend a call on the music service.
+    const read = await readGuestSongs(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      sessionHash: null,
+    })
+    if (read === null || read.door !== 'open') return refusal('not_taking', 409)
+    const chosen = await (deps.chooseSong ?? rememberChosenSong)(deps.pool, {
+      providerRef: form.providerRef,
+      jobId: `songs-choose-${randomUUID()}`,
+    })
+    if (!chosen.ok) return refusal('unknown_song', 409)
+
+    const session = songSessionOf(request, form.venue)
+    const cookie =
+      session.issued === null ? undefined : songSessionCookie(request, form.venue, session.issued)
+    const result = await askForSong(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      actionId: form.actionId,
+      sessionHash: session.hash,
+      songId: chosen.songId,
+      ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
+      ...(form.greetingText === undefined ? {} : { greetingText: form.greetingText }),
+      queueJobs: queueSteps(),
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status === 'accepted') {
+      const id = result.details.songRequestId
+      logInfo('song_asked', { venueId: form.venue, known: String(chosen.known) })
+      return json(
+        SongAskReplySchema.parse({
+          ok: true,
+          songRequestId: id,
+          supported: result.details.supported === true,
+          payment: result.paymentHandle === undefined ? null : { handle: result.paymentHandle },
+        }),
+        200,
+        cookie,
+      )
+    }
+    return refusal(songRefusalOf(result.code), 409, cookie)
+  } catch (error) {
+    logError('song_ask_failed', error)
+    return refusal('unavailable', 500)
+  }
+}
+
+/** `POST /api/songs/withdraw`. */
+export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): Promise<Response> {
+  const parsed = SongWithdrawRequestSchema.safeParse(await bodyOf(request))
+  if (!parsed.success) return refusal('invalid_request', 400)
+  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  const form = parsed.data
+  const session = readSongSession(request, form.venue)
+  // No cookie means nothing of his to take back: the same answer as a request that is not his.
+  if (session === null) return refusal('request_settled', 409)
+  try {
+    const result = await withdrawSong(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      sessionHash: session.hash,
+      songRequestId: form.songRequestId,
+      queueJobs: queueSteps(),
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status === 'accepted') {
+      return json(SongWithdrawReplySchema.parse({ ok: true }))
+    }
+    return refusal(songRefusalOf(result.code), 409)
+  } catch (error) {
+    logError('song_withdraw_failed', error)
+    return refusal('unavailable', 500)
+  }
+}
+
+/**
+ * `GET /api/songs/payment` (and `POST`, `returned`): the hold the page's handle names. An unknown
+ * handle, or none, is one answer (404). A step that cannot be queued is logged, and the page's next
+ * poll queues it again.
+ */
+export async function handleSongPayment(
+  request: Request,
+  deps: SongsApiDeps,
+  returned = false,
+): Promise<Response> {
+  const parsed = SongVenueQuerySchema.safeParse(
+    Object.fromEntries(new URL(request.url).searchParams),
+  )
+  if (!parsed.success) return json({ code: 'invalid_request' }, 400)
+  if (!allowed(deps.reads ?? songReads, request)) return json({ code: 'rate_limited' }, 429)
+  const handle = paymentHandleOf(request)
+  if (handle === undefined) return json({ code: 'unknown_payment' }, 404)
+  const queue = deps.queuePayment ?? queuePaymentStep
+  try {
+    const read = await readSongPayment(deps.pool, {
+      tenantId: parsed.data.organization,
+      venueId: parsed.data.venue,
+      handle,
+      returned,
+      queuePayment: async (target, job) => {
+        await Promise.resolve(queue(target, job)).catch((error: unknown) =>
+          logError('song_payment_not_queued', error),
+        )
+      },
+    })
+    if (read === null) return json({ code: 'unknown_payment' }, 404)
+    return json(SongPaymentReplySchema.parse(read))
+  } catch (error) {
+    logError('song_payment_failed', error)
+    return json({ code: 'failed' }, 500)
+  }
+}

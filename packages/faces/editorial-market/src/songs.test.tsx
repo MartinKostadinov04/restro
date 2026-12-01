@@ -1,0 +1,495 @@
+// @vitest-environment jsdom
+// The song screen and the menu's entry to it (#524), drawn with the shell's real words in both
+// languages. It holds the ticket's lines (moved here from the host's own screen when the screen
+// became the face's, D105):
+//
+//   - the hold wording (row 1.22) is on the screen at all three points: where he decides, on the
+//     waiting screen, and in the release message;
+//   - no screen shows a time estimate (rows 1.11, 1.14, D165), asserted as an absence;
+//   - the provider's mark, its link and its terms' link stand with the results (D182 point 6), and
+//     the mark is the shell's piece, drawn whenever the search is;
+//   - no word "round" or "кръг" anywhere a person reads (orders, never rounds);
+//   - the request is drawn from the host's reading and never from a local success (D72);
+//   - the entry shows with or without a table code, and only where the host gives the link.
+
+import {
+  type Locale,
+  type SongsBinding,
+  type SongsState,
+  songSourceView,
+  stringsFor,
+} from '@restro/shell'
+import { assertFaceScopedCss, assertThemeOnlyCss, fixture } from '@restro/shell/testing'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EditorialMarketFace } from './face'
+import { EditorialMarketSongs } from './songs'
+import { SONGS_CSS, SONGS_ENTRY_CSS } from './songs-css'
+import { richView, viewOf } from './test-views'
+
+vi.setConfig({ testTimeout: 15_000 })
+
+afterEach(cleanup)
+
+const LANGUAGES: readonly (readonly [string, Locale])[] = [
+  ['English', 'en_US'],
+  ['Bulgarian', 'bg_BG'],
+]
+
+const STATE: SongsState = {
+  venueName: 'Songs Club',
+  door: 'open',
+  price: { requestMinor: 500, tiedGreetingMinor: 300, currency: 'EUR' },
+  tiedGreetings: true,
+  showNames: true,
+  releaseMinutes: 90,
+  timeZone: 'Europe/Sofia',
+  canPay: true,
+  mine: [],
+}
+
+type Mine = SongsState['mine'][number]
+const request = (over: Partial<Mine> = {}): Mine => ({
+  id: 'sq_0123456789abcdefABCDEF' as Mine['id'],
+  kind: 'song',
+  title: 'Song A',
+  artist: 'Artist A',
+  isFree: false,
+  status: 'waiting',
+  place: 3,
+  greeting: null,
+  moneyState: 'held',
+  reason: null,
+  amountMinor: 500,
+  currency: 'EUR',
+  canWithdraw: true,
+  withdrawn: false,
+  ...over,
+})
+
+const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
+  stage: 'ready',
+  state: STATE,
+  retry: vi.fn(),
+  query: '',
+  setQuery: vi.fn(),
+  searchStatus: 'idle',
+  hits: [],
+  narrowed: false,
+  searchWider: vi.fn(),
+  picked: null,
+  pick: vi.fn(),
+  name: '',
+  setName: vi.fn(),
+  greeting: '',
+  setGreeting: vi.fn(),
+  ask: vi.fn(),
+  asking: false,
+  refusal: null,
+  joined: false,
+  withdraw: vi.fn(),
+  withdrawing: null,
+  payment: null,
+  ...over,
+})
+
+/** Anything that reads as a promise of a time, in either language. */
+const TIME_PROMISE =
+  /\b(about|around|approx|roughly|eta|soon|shortly)\b|около|приблизително|скоро|след\s+\d|~|≈/i
+/** A number of minutes, seconds or hours. */
+const DURATION = /\d+\s*(min|мин|sec|сек|hour|час|h\b|ч\b)/i
+
+/** The text a guest reads: the page without its stylesheet, whose comments say "table" and times. */
+function readable(node: HTMLElement): string {
+  const copy = node.cloneNode(true) as HTMLElement
+  for (const style of copy.querySelectorAll('style')) style.remove()
+  return copy.textContent ?? ''
+}
+
+const PICKED = { providerRef: 'abc', title: 'Song A', artist: 'Artist A' }
+
+function draw(locale: Locale, over: Partial<SongsBinding> = {}, state: SongsState = STATE) {
+  return render(
+    <EditorialMarketSongs view={{ ...richView(), locale }} songs={binding({ state, ...over })} />,
+  )
+}
+
+describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
+  const words = stringsFor(locale).songs
+  const rule = words.hold.rule(90)
+
+  it('says the hold rule where he decides, with the price and the total before the button', () => {
+    draw(locale, { picked: PICKED })
+    expect(screen.getByTestId('hold-rule').textContent).toBe(rule)
+    expect(rule).toMatch(/90/)
+    const button = screen.getAllByRole('button').at(-1)
+    expect(button?.textContent).toMatch(/5/)
+  })
+
+  it('adds the greeting’s own price to the button only once he has typed a greeting', () => {
+    const { unmount } = draw(locale, { picked: PICKED })
+    const plain = screen.getAllByRole('button').at(-1)?.textContent
+    unmount()
+    draw(locale, { picked: PICKED, greeting: 'Happy birthday' })
+    const withGreeting = screen.getAllByRole('button').at(-1)?.textContent
+    expect(withGreeting).not.toBe(plain)
+    expect(withGreeting).toMatch(/8/)
+  })
+
+  it('says the hold rule on the waiting screen, with his place', () => {
+    draw(locale, {}, { ...STATE, mine: [request()] })
+    expect(screen.getByTestId('hold-rule').textContent).toBe(rule)
+    expect(screen.getByTestId('song-place').textContent).toBe(words.mine.place(3))
+  })
+
+  it('says "with the DJ now" once it reaches the set, with no place invented', () => {
+    draw(
+      locale,
+      {},
+      { ...STATE, mine: [request({ status: 'with_dj', place: null, canWithdraw: false })] },
+    )
+    expect(screen.getByTestId('song-place').textContent).toBe(words.mine.withDj)
+    expect(screen.queryByRole('button', { name: words.mine.withdraw })).toBeNull()
+  })
+
+  it('says the hold rule in the release message when the minutes ran out', () => {
+    draw(
+      locale,
+      {},
+      {
+        ...STATE,
+        mine: [
+          request({
+            status: 'released',
+            moneyState: 'released',
+            reason: 'not_played_in_time',
+            canWithdraw: false,
+          }),
+        ],
+      },
+    )
+    const released = screen.getByTestId('hold-released').textContent ?? ''
+    expect(released).toBe(words.mine.releasedNotInTime(90))
+    expect(released).toMatch(/90/)
+  })
+
+  it('says the money was only held when he took the request back', () => {
+    draw(
+      locale,
+      {},
+      {
+        ...STATE,
+        mine: [
+          request({
+            status: 'withdrawn',
+            moneyState: 'released',
+            reason: 'withdrawn',
+            canWithdraw: false,
+            withdrawn: true,
+          }),
+        ],
+      },
+    )
+    expect(screen.getByTestId('hold-released').textContent).toBe(words.mine.released)
+  })
+
+  it('tells a card that was never completed in its own words, with no refund word near it', () => {
+    draw(
+      locale,
+      {},
+      {
+        ...STATE,
+        mine: [
+          request({
+            status: 'released',
+            moneyState: 'released',
+            reason: 'card_not_completed',
+            canWithdraw: false,
+          }),
+        ],
+      },
+    )
+    const text = screen.getByTestId('song-request').textContent ?? ''
+    expect(text).not.toMatch(/refund|връщ|върна|възстанов/i)
+    expect(screen.queryByTestId('hold-released')).toBeNull()
+  })
+
+  it('shows no time estimate on any screen of a request', () => {
+    const stages = [
+      request(),
+      request({ status: 'with_dj', place: null }),
+      request({ isFree: true, moneyState: null, place: null }),
+      request({ moneyState: 'awaiting_guest' }),
+      request({ status: 'played', moneyState: 'captured', canWithdraw: false }),
+    ]
+    for (const one of stages) {
+      const { container, unmount } = draw(locale, {}, { ...STATE, mine: [one] })
+      // The hold rule's own "ninety minutes" is the venue's release rule, not an estimate.
+      for (const node of container.querySelectorAll('[data-testid="hold-rule"]')) node.remove()
+      const text = readable(container)
+      expect(text, JSON.stringify(one)).not.toMatch(TIME_PROMISE)
+      expect(text, JSON.stringify(one)).not.toMatch(DURATION)
+      unmount()
+    }
+  })
+
+  it('draws the provider’s mark, its link and its terms beside the results', () => {
+    draw(locale, {
+      query: 'abc',
+      searchStatus: 'done',
+      hits: [{ providerRef: 'abc', title: 'A', artist: 'B' }],
+    })
+    const source = screen.getByTestId('song-source')
+    const mark = within(source).getByTestId('song-source-mark')
+    const view = songSourceView()
+    expect(mark.getAttribute('href')).toBe(view.markHref)
+    expect(mark.getAttribute('href')).toMatch(/^https:\/\//)
+    const image = mark.querySelector('img')
+    expect(image?.getAttribute('src')).toBe(view.mark.src)
+    expect(image?.getAttribute('src')).toMatch(/^\/provider\//)
+    expect(image?.getAttribute('alt')).toBe(words.source.markAlt)
+    expect(within(source).getByTestId('song-source-terms').getAttribute('href')).toMatch(
+      /^https:\/\/.*terms/,
+    )
+  })
+
+  it('draws the mark with an empty result list too: it stands wherever the search does', () => {
+    draw(locale, { query: '', searchStatus: 'idle', hits: [] })
+    expect(screen.getByTestId('song-source-mark')).toBeTruthy()
+  })
+
+  it('never says "round" or "кръг"', () => {
+    expect(JSON.stringify(words, (_k, v) => (typeof v === 'function' ? v(1, 2) : v))).not.toMatch(
+      /round|кръг/i,
+    )
+  })
+
+  it('asks for no table', () => {
+    draw(locale, { picked: PICKED })
+    expect(readable(document.body)).not.toMatch(/btableb|маса/i)
+  })
+})
+
+describe('focus and announcements', () => {
+  const view = { ...richView(), locale: 'en_US' as Locale }
+  const bound = (over: Partial<SongsBinding> = {}) => binding({ state: STATE, ...over })
+
+  it('moves the focus to the chosen song, and back to the search when he leaves the decision', () => {
+    const { rerender } = render(<EditorialMarketSongs view={view} songs={bound()} />)
+    // Nothing steals the focus when the page opens.
+    expect(document.activeElement).toBe(document.body)
+
+    rerender(<EditorialMarketSongs view={view} songs={bound({ picked: PICKED })} />)
+    expect(document.activeElement?.tagName).toBe('H2')
+    expect(document.activeElement?.textContent).toBe('Song A')
+
+    // "Choose another song", or a sent ask (which clears the pick): the search again.
+    rerender(<EditorialMarketSongs view={view} songs={bound({ picked: null })} />)
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+  })
+
+  it('announces the number of songs when the results arrive', () => {
+    draw('en_US', {
+      query: 'abc',
+      searchStatus: 'done',
+      hits: [
+        { providerRef: 'a', title: 'A', artist: 'B' },
+        { providerRef: 'b', title: 'C', artist: 'D' },
+      ],
+    })
+    const hint = document.querySelector('p[role="status"].sg-hint')
+    expect(hint?.textContent).toBe('Songs found: 2')
+  })
+
+  it('announces the place, "with the DJ now" and played in a status region', () => {
+    for (const [one, text] of [
+      [request(), 'You are number 3 in the queue.'],
+      [request({ status: 'with_dj', place: null, canWithdraw: false }), 'With the DJ now.'],
+      [
+        request({ status: 'played', moneyState: 'captured', canWithdraw: false }),
+        'Played. Thank you for asking.',
+      ],
+    ] as const) {
+      const { unmount } = draw('en_US', {}, { ...STATE, mine: [one] })
+      expect(screen.getAllByRole('status').map((node) => node.textContent)).toContain(text)
+      unmount()
+    }
+  })
+
+  it('writes the card deadline in the venue’s zone, never the phone’s', () => {
+    const mount = vi.fn(() => ({ update: vi.fn(), unmount: vi.fn() }))
+    const payment = {
+      requestId: request().id,
+      reply: {
+        state: 'form' as const,
+        reason: null,
+        form: { provider: 'sim', values: { a: 'b' }, endsAt: '2026-11-26T20:30:00Z' },
+      },
+    }
+    draw(
+      'en_US',
+      { payForm: { mount }, payment },
+      { ...STATE, timeZone: 'Europe/Sofia', mine: [request({ moneyState: 'awaiting_guest' })] },
+    )
+    expect(screen.getByText('Finish by 22:30.')).toBeTruthy()
+    cleanup()
+    draw(
+      'en_US',
+      { payForm: { mount }, payment },
+      { ...STATE, timeZone: 'UTC', mine: [request({ moneyState: 'awaiting_guest' })] },
+    )
+    expect(screen.getByText('Finish by 20:30.')).toBeTruthy()
+  })
+})
+
+describe('asking again', () => {
+  it('offers "Ask for another song" on a played or ended request and focuses the search', () => {
+    draw(
+      'en_US',
+      {},
+      {
+        ...STATE,
+        mine: [request({ status: 'played', moneyState: 'captured', canWithdraw: false })],
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for another song' }))
+    expect(document.activeElement?.getAttribute('data-song-search')).not.toBeNull()
+  })
+
+  it('offers it on no request that is still waiting', () => {
+    draw('en_US', {}, { ...STATE, mine: [request()] })
+    expect(screen.queryByRole('button', { name: 'Ask for another song' })).toBeNull()
+  })
+})
+
+describe('what the screen sends and what it shows (D72)', () => {
+  it('sends the ask and shows no request that the host has not read back as his', () => {
+    const ask = vi.fn()
+    draw('en_US', { picked: PICKED, ask })
+    fireEvent.click(screen.getByRole('button', { name: /request for/i }))
+    expect(ask).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('song-request')).toBeNull()
+  })
+
+  it('shows a refusal in words and keeps the screen filled', () => {
+    draw('en_US', { picked: PICKED, refusal: 'already_supporting' })
+    expect(screen.getByRole('alert').textContent).toBe(
+      'You already support this request. Choose another song.',
+    )
+  })
+
+  it('draws the host’s card form in the slot while the card step is open', () => {
+    const mount = vi.fn(() => ({ update: vi.fn(), unmount: vi.fn() }))
+    draw(
+      'en_US',
+      {
+        payForm: { mount },
+        payment: {
+          requestId: request().id,
+          reply: {
+            state: 'form',
+            reason: null,
+            form: {
+              provider: 'sim',
+              values: { a: 'b' },
+              endsAt: '2026-11-26T22:30:00+02:00',
+            },
+          },
+        },
+      },
+      { ...STATE, mine: [request({ moneyState: 'awaiting_guest' })] },
+    )
+    expect(screen.getByTestId('song-request').getAttribute('data-stage')).toBe('card')
+    expect(mount).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a venue that is not taking requests', () => {
+  it('says so and offers no search, and keeps his own requests', () => {
+    draw('en_US', {}, { ...STATE, door: 'closed', mine: [request()] })
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.getByText(stringsFor('en_US').songs.closed.title)).toBeTruthy()
+    expect(screen.getByTestId('song-request')).toBeTruthy()
+  })
+
+  it('offers no search while the venue cannot take a payment, and says why', () => {
+    draw('en_US', {}, { ...STATE, canPay: false })
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.getByText(stringsFor('en_US').songs.cannotPay)).toBeTruthy()
+  })
+})
+
+describe('the stylesheets', () => {
+  it('hold no colour of their own and stay inside the face’s root', () => {
+    for (const css of [SONGS_CSS, SONGS_ENTRY_CSS]) {
+      assertThemeOnlyCss(css)
+      assertFaceScopedCss(css)
+    }
+  })
+
+  it('animate only a press: tokens for every curve and time, none under reduced motion', () => {
+    for (const css of [SONGS_CSS, SONGS_ENTRY_CSS]) {
+      const outsideTokens = css.replace(/--rm-(ease-out|dur-press):[^;]+;/g, '')
+      expect(outsideTokens).not.toMatch(/cubic-bezier\(|\b\d+m?s\b/)
+      expect(css).not.toMatch(
+        /infinite|animation-delay|animation-timeline|view-transition|steps\(|@property|will-change/,
+      )
+      expect(css).toMatch(/prefers-reduced-motion: reduce/)
+    }
+  })
+})
+
+describe('the menu’s entry', () => {
+  const html = (links?: { songRequests?: string }, tableLabel?: string) =>
+    renderToStaticMarkup(
+      <EditorialMarketFace
+        view={{ ...viewOf(fixture('one-column')), locale: 'en_US' }}
+        {...(links === undefined ? {} : { venueLinks: links })}
+        {...(tableLabel === undefined ? {} : { tableLabel })}
+      />,
+    )
+
+  it('draws "Ask for a song" as a link to the host’s path, with no table code', () => {
+    const out = html({ songRequests: '/m/club/night/songs' })
+    expect(out).toContain('data-slot="menu.song_requests"')
+    expect(out).toContain('href="/m/club/night/songs"')
+    expect(out).toContain('Ask for a song')
+    expect(out).not.toContain('Table ')
+  })
+
+  it('draws it the same with a table code, and never writes the table into the link', () => {
+    const out = html({ songRequests: '/m/club/night/songs' }, '12')
+    expect(out).toContain('data-slot="menu.song_requests"')
+    expect(out).toContain('Table 12')
+    expect(out).not.toMatch(/href="[^"]*12[^"]*songs"/)
+  })
+
+  it('draws nothing without the link, and no sheet for it', () => {
+    for (const out of [html(), html({})]) {
+      expect(out).not.toContain('menu.song_requests')
+      expect(out).not.toContain('rm-venuelink')
+    }
+  })
+
+  it('draws no link that leaves the host’s own addresses', () => {
+    for (const bad of [
+      'https://example.test/songs',
+      '//example.test/songs',
+      'javascript:alert(1)',
+      '/\\evil.test',
+    ]) {
+      expect(html({ songRequests: bad })).not.toContain('menu.song_requests')
+    }
+  })
+
+  it('says it in Bulgarian for a Bulgarian menu', () => {
+    const out = renderToStaticMarkup(
+      <EditorialMarketFace
+        view={{ ...viewOf(fixture('one-column')), locale: 'bg_BG' }}
+        venueLinks={{ songRequests: '/m/club/night/songs' }}
+      />,
+    )
+    expect(out).toContain('Поискай песен')
+  })
+})

@@ -801,6 +801,24 @@ export {
 } from './shared-device'
 export { SITTING_END_REASONS, type SittingEndReason } from './sittings'
 // Song requests (#521, #523; D162 to D171): what the worker needs to drive one supporter's hold.
+// A guest's phone and the song requests (#524; D165, D170): the door the web app's guest routes use.
+export {
+  type AskForSongInput,
+  askForSong,
+  GUEST_SONG_REQUESTS_SHOWN,
+  type GuestSongRequest,
+  type GuestSongResult,
+  type GuestSongsDoor,
+  type GuestSongsRead,
+  readGuestSongs,
+  readSongPayment,
+  type SongPaymentRead,
+  type SongPaymentStanding,
+  type SupportSongInput,
+  supportSong,
+  type WithdrawSongInput,
+  withdrawSong,
+} from './songs/guest'
 export {
   SONG_FORM_MS,
   SONG_RECONCILE_BEFORE_MS,

@@ -1,0 +1,509 @@
+// The song screen of the Editorial Market face (#524; D162, D163, D165, D170, D182): a guest finds
+// a song, decides, pays by card and waits. It draws the host's song binding in the venue's Style
+// (the menu's theme and design, the same root as the menu) and nothing else.
+//
+// **No local success (D72):** a request is drawn only from the host's own read of his requests;
+// the ask only starts the card step, and the card form is the host's slot (the face loads no
+// provider library, D127). **One price, shown before he commits (D162):** the decision names the
+// request's price, the greeting's own price and the total on the button. **The hold wording**
+// (decision log row 1.22) stands at three points, in the flow and not in small print: where he
+// decides, on the waiting screen, and in the release message. **No time estimate, ever (D165):** a
+// place is a fact, "with the DJ now" is another, and the one number of minutes on the screen is the
+// venue's own release rule, inside the hold wording. **No table (D170):** nothing here asks for one.
+//
+// The music provider's brand mark, its link and its terms' link stand with the results (D182 point
+// 6): the shell owns the piece (`songSourceView`), this only draws it, and it is drawn whenever the
+// search is.
+
+import {
+  SONG_LIMITS,
+  SONG_MIN_LETTERS,
+  type SongGuestRequest,
+  type SongStrings,
+  type SongsHostProps,
+  songAmountText,
+  songFormEndsText,
+  songMoneyWord,
+  songSourceView,
+  songStage,
+  songTotalMinor,
+  stringsFor,
+} from '@restro/shell'
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react'
+
+import { EDITORIAL_CSS } from './css'
+import { bcp47, designAttributes, designVariables, themeVariables } from './model'
+import { FormSlot } from './services/pay-sheet'
+import { SONGS_CSS } from './songs-css'
+
+/** What the host gives the song screen: the same props for every face that has one. */
+export type EditorialMarketSongsProps = SongsHostProps
+
+type Words = SongStrings
+type Binding = SongsHostProps['songs']
+type State = NonNullable<Binding['state']>
+
+/** The hold's wording (row 1.22): the same sentence where he decides and while he waits. */
+function HoldRule({ words, minutes }: { readonly words: Words; readonly minutes: number }) {
+  return (
+    <div className="sg-hold">
+      <p data-testid="hold-rule">{words.hold.rule(minutes)}</p>
+    </div>
+  )
+}
+
+function Panel({ children, label }: { readonly children: ReactNode; readonly label: string }) {
+  return (
+    <section aria-label={label} className="sg-panel">
+      {children}
+    </section>
+  )
+}
+
+/** The provider's mark, its link and its terms' link: one piece, never trimmed (D182 point 6). */
+function SongSource({ words }: { readonly words: Words }) {
+  const source = songSourceView()
+  return (
+    <div data-testid="song-source" className="sg-source">
+      <a
+        href={source.markHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="song-source-mark"
+      >
+        <img
+          src={source.mark.src}
+          alt={words.source.markAlt}
+          width={source.mark.width}
+          height={source.mark.height}
+        />
+      </a>
+      <a
+        href={source.termsHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="song-source-terms"
+        className="sg-terms"
+      >
+        {words.source.terms}
+      </a>
+    </div>
+  )
+}
+
+function Search({ songs, words }: { readonly songs: Binding; readonly words: Words }) {
+  const id = useId()
+  const typed = songs.query.trim().length
+  const status =
+    songs.searchStatus === 'searching'
+      ? words.search.searching
+      : songs.searchStatus === 'failed'
+        ? words.search.failed
+        : songs.searchStatus === 'closed'
+          ? words.search.closed
+          : typed < SONG_MIN_LETTERS
+            ? words.search.hint
+            : songs.searchStatus === 'done' && songs.hits.length === 0
+              ? words.search.none
+              : songs.searchStatus === 'done'
+                ? words.search.found(songs.hits.length)
+                : ''
+  return (
+    <Panel label={words.search.label}>
+      <div className="sg-field sg-top-0">
+        <label className="sg-label" htmlFor={`${id}-search`}>
+          {words.search.label}
+        </label>
+        <input
+          id={`${id}-search`}
+          className="sg-input"
+          type="search"
+          data-song-search=""
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          placeholder={words.search.placeholder}
+          value={songs.query}
+          onChange={(event) => songs.setQuery(event.target.value)}
+          aria-describedby={`${id}-hint`}
+        />
+      </div>
+      <p id={`${id}-hint`} role="status" className="sg-hint sg-top-8">
+        {status}
+      </p>
+      {songs.hits.length > 0 ? (
+        <ul aria-label={words.search.results} className="sg-results">
+          {songs.hits.map((song) => (
+            <li key={song.providerRef}>
+              <button
+                type="button"
+                className="sg-result"
+                aria-label={words.search.choose(song.title, song.artist)}
+                onClick={() => songs.pick(song)}
+              >
+                <span className="sg-result-title">{song.title}</span>
+                <span className="sg-result-artist">{song.artist}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {songs.narrowed && songs.hits.length > 0 ? (
+        <p className="sg-hint sg-top-8">{words.search.narrowed}</p>
+      ) : null}
+      {songs.searchStatus === 'done' && typed >= SONG_MIN_LETTERS ? (
+        <button type="button" className="sg-quiet" onClick={songs.searchWider}>
+          {words.search.wider}
+        </button>
+      ) : null}
+      <SongSource words={words} />
+    </Panel>
+  )
+}
+
+function Decide({
+  songs,
+  state,
+  words,
+  locale,
+}: {
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
+  const id = useId()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const picked = songs.picked
+  const price = state.price
+  const decided = picked !== null && price !== null
+  // The search gives way to the decision: the focus moves to the chosen song, so it is read and not
+  // lost (as the booking page does for its answer).
+  useEffect(() => {
+    if (decided) heading.current?.focus()
+  }, [decided])
+  if (picked === null || price === null) return null
+  const greetingOn = state.tiedGreetings && price.tiedGreetingMinor !== null
+  const withGreeting = greetingOn && songs.greeting.trim() !== ''
+  // Money is integer minor units (rule 8): the total is a sum of two of them, never a float.
+  const total = songTotalMinor(price, withGreeting)
+  return (
+    <Panel label={words.decide.title}>
+      <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
+        {picked.title}
+      </h2>
+      <p className="sg-artist">{picked.artist}</p>
+      <button type="button" className="sg-quiet" onClick={() => songs.pick(null)}>
+        {words.decide.change}
+      </button>
+      <p className="sg-price">
+        {words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
+      </p>
+      {state.showNames ? (
+        <div className="sg-field">
+          <label className="sg-label" htmlFor={`${id}-name`}>
+            {words.decide.nameLabel}
+          </label>
+          <input
+            id={`${id}-name`}
+            className="sg-input"
+            maxLength={SONG_LIMITS.name}
+            autoComplete="off"
+            value={songs.name}
+            onChange={(event) => songs.setName(event.target.value)}
+            aria-describedby={`${id}-name-hint`}
+          />
+          <p id={`${id}-name-hint`} className="sg-hint">
+            {words.decide.nameHint}
+          </p>
+        </div>
+      ) : null}
+      {greetingOn ? (
+        <div className="sg-field">
+          <label className="sg-label" htmlFor={`${id}-greeting`}>
+            {words.decide.greetingLabel}
+          </label>
+          <textarea
+            id={`${id}-greeting`}
+            className="sg-input sg-area"
+            maxLength={SONG_LIMITS.greeting}
+            rows={3}
+            value={songs.greeting}
+            onChange={(event) => songs.setGreeting(event.target.value)}
+            aria-describedby={`${id}-greeting-hint`}
+          />
+          <p id={`${id}-greeting-hint`} className="sg-hint">
+            {words.decide.greetingHint(
+              songAmountText(price.tiedGreetingMinor ?? 0, price.currency, locale),
+            )}
+          </p>
+        </div>
+      ) : null}
+      <p className="sg-hint sg-top-14">{words.decide.sameSong}</p>
+      <HoldRule words={words} minutes={state.releaseMinutes} />
+      {songs.refusal !== null ? (
+        <p role="alert" className="sg-refusal">
+          {words.refusal[songs.refusal]}
+        </p>
+      ) : null}
+      <button
+        type="button"
+        className="sg-btn"
+        disabled={songs.asking}
+        aria-busy={songs.asking}
+        onClick={songs.ask}
+      >
+        {songs.asking
+          ? words.decide.sending
+          : words.decide.send(songAmountText(total, price.currency, locale))}
+      </button>
+    </Panel>
+  )
+}
+
+/** One of his own requests, drawn from the stage the host's reading puts it at. */
+function Mine({
+  request,
+  songs,
+  state,
+  words,
+  view,
+  canAskAgain,
+}: {
+  readonly canAskAgain: boolean
+  readonly request: SongGuestRequest
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly view: SongsHostProps['view']
+}) {
+  const stage = songStage(request)
+  const locale = view.locale
+  const strings = stringsFor(locale)
+  const paying = songs.payment?.requestId === request.id ? songs.payment : null
+  const form = paying?.reply?.form ?? null
+  // The deadline as the venue's clock shows it, never the phone's zone.
+  const endsText = form === null ? null : songFormEndsText(form.endsAt, state.timeZone, locale)
+  return (
+    <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
+      <p className="sg-song">{request.title ?? words.mine.unknownSong}</p>
+      {request.artist !== null ? <p className="sg-artist">{request.artist}</p> : null}
+      {stage.kind === 'card' ? (
+        <div>
+          <h3>{words.card.title}</h3>
+          {form === null ? (
+            <p role="status">{words.card.preparing}</p>
+          ) : (
+            <>
+              <p>{words.card.text}</p>
+              {endsText === null ? null : <p className="sg-hint">{words.card.by(endsText)}</p>}
+              {songs.payForm === undefined ? null : (
+                <div className="sg-form" data-testid="song-card-form">
+                  <FormSlot
+                    slot={songs.payForm}
+                    label={words.card.pay(
+                      songAmountText(request.amountMinor, request.currency, locale),
+                    )}
+                    locale={locale}
+                    failedText={words.card.failed}
+                  />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ) : null}
+      {stage.kind === 'waiting' ? (
+        <p data-testid="song-place" className="sg-place" role="status">
+          {stage.place === null ? words.mine.waiting : words.mine.place(stage.place)}
+        </p>
+      ) : null}
+      {stage.kind === 'with_dj' ? (
+        <p data-testid="song-place" className="sg-place" role="status">
+          {words.mine.withDj}
+        </p>
+      ) : null}
+      {stage.kind === 'played' ? (
+        <p className="sg-place" role="status">
+          {words.mine.played}
+        </p>
+      ) : null}
+      {request.greeting !== null && stage.kind !== 'ended' && stage.kind !== 'card' ? (
+        <p>
+          {request.greeting === 'waiting'
+            ? words.mine.greetingWaiting
+            : request.greeting === 'approved'
+              ? words.mine.greetingApproved
+              : words.mine.greetingRefused}
+        </p>
+      ) : null}
+      {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
+      !request.isFree ? (
+        <HoldRule words={words} minutes={state.releaseMinutes} />
+      ) : null}
+      {stage.kind === 'ended' ? (
+        <div>
+          <p className="sg-place">
+            {songMoneyWord(strings, {
+              status: request.status,
+              moneyState: request.moneyState,
+              reason: request.reason,
+            })}
+          </p>
+          {request.isFree ? null : stage.outcome === 'notInTime' ? (
+            <p data-testid="hold-released">{words.mine.releasedNotInTime(state.releaseMinutes)}</p>
+          ) : stage.outcome === 'notPlayed' ||
+            stage.outcome === 'withdrawn' ||
+            stage.outcome === 'nightEnded' ? (
+            <p data-testid="hold-released">{words.mine.released}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {canAskAgain && (stage.kind === 'played' || stage.kind === 'ended') ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          onClick={() => document.querySelector<HTMLElement>('[data-song-search]')?.focus()}
+        >
+          {words.mine.another}
+        </button>
+      ) : null}
+      {request.canWithdraw ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          disabled={songs.withdrawing === request.id}
+          aria-busy={songs.withdrawing === request.id}
+          onClick={() => songs.withdraw(request.id)}
+        >
+          {songs.withdrawing === request.id ? words.mine.withdrawing : words.mine.withdraw}
+        </button>
+      ) : null}
+    </li>
+  )
+}
+
+/** The Editorial Market song screen. */
+export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
+  const { view, songs, fontStacks, scheme = 'auto' } = props
+  const locale = view.locale
+  const words = stringsFor(locale).songs
+  const state = songs.state
+  const open = state?.door === 'open'
+  const canAsk = state !== null && open && state.price !== null && state.canPay
+  const page = useRef<HTMLElement>(null)
+  const picked = songs.picked
+  const wasPicked = useRef(picked !== null)
+  // Leaving the decision ("Choose another song", or a sent ask) puts the focus back on the search.
+  useEffect(() => {
+    if (wasPicked.current && picked === null) {
+      page.current?.querySelector<HTMLElement>('[data-song-search]')?.focus()
+    }
+    wasPicked.current = picked !== null
+  }, [picked])
+
+  let body: ReactNode
+  if (songs.stage === 'failed' || (songs.stage === 'ready' && state === null)) {
+    body = (
+      <div className="sg-stack">
+        <p role="alert">{words.loadFailed}</p>
+        <button type="button" className="sg-btn sg-top-0" onClick={songs.retry}>
+          {words.retry}
+        </button>
+      </div>
+    )
+  } else if (state === null) {
+    body = (
+      <p role="status" className="sg-note sg-top-16">
+        {stringsFor(locale).guest.loading}
+      </p>
+    )
+  } else {
+    body = (
+      <>
+        {state.door === 'off' ? null : <p className="sg-intro">{words.intro}</p>}
+        <div className="sg-stack">
+          {state.door === 'off' ? (
+            <Panel label={words.off.title}>
+              <h2>{words.off.title}</h2>
+              <p>{words.off.text}</p>
+            </Panel>
+          ) : null}
+          {state.door === 'closed' ? (
+            <Panel label={words.closed.title}>
+              <h2>{words.closed.title}</h2>
+              <p>{words.closed.text}</p>
+            </Panel>
+          ) : null}
+          {open && state.price === null ? (
+            <p role="status" className="sg-note">
+              {words.noPrice}
+            </p>
+          ) : null}
+          {open && state.price !== null && !state.canPay ? (
+            <p role="status" className="sg-note">
+              {words.cannotPay}
+            </p>
+          ) : null}
+          {canAsk && songs.picked === null ? <Search songs={songs} words={words} /> : null}
+          {canAsk && songs.picked !== null ? (
+            <Decide songs={songs} state={state} words={words} locale={locale} />
+          ) : null}
+          {songs.joined && songs.picked === null ? (
+            <p role="status" className="sg-note">
+              {words.mine.joined}
+            </p>
+          ) : null}
+          {songs.refusal !== null && songs.picked === null ? (
+            <p role="alert" className="sg-refusal sg-top-0">
+              {words.refusal[songs.refusal]}
+            </p>
+          ) : null}
+          {state.mine.length > 0 ? (
+            <section aria-label={words.mine.title}>
+              <h2 className="sg-heading">{words.mine.title}</h2>
+              <ul className="sg-mine">
+                {state.mine.map((request) => (
+                  <Mine
+                    key={request.id}
+                    request={request}
+                    songs={songs}
+                    state={state}
+                    words={words}
+                    view={view}
+                    canAskAgain={canAsk && songs.picked === null}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <div
+      className="rm"
+      data-face="editorial-market"
+      data-page="songs"
+      data-scheme={scheme}
+      {...designAttributes(view.design)}
+      lang={bcp47(locale)}
+      style={
+        {
+          ...themeVariables(view.theme, fontStacks),
+          ...designVariables(view.design, fontStacks),
+        } as CSSProperties
+      }
+    >
+      {/* biome-ignore lint/security/noDangerouslySetInnerHtml: constant stylesheets from css.ts and songs-css.ts, no user input; React would escape `>` and quotes in them */}
+      <style dangerouslySetInnerHTML={{ __html: EDITORIAL_CSS + SONGS_CSS }} />
+      <main className="sg-page" ref={page}>
+        {state === null ? null : <p className="sg-venue">{state.venueName}</p>}
+        <h1 className="sg-title">{words.title}</h1>
+        {body}
+      </main>
+    </div>
+  )
+}

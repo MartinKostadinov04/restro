@@ -149,7 +149,7 @@ export {
   type StyleValues,
   StyleValuesSchema,
 } from './design'
-export type { FaceHostProps } from './face-props'
+export type { FaceHostProps, VenueLinks } from './face-props'
 export { SERVICE_KINDS, type ServiceKind } from './features'
 export {
   FIELD_FORMATTERS,
@@ -383,6 +383,45 @@ export {
   songMoneyOutcome,
   songMoneyWord,
 } from './song-money'
+export {
+  SONG_API_MAX_BYTES,
+  SONG_LIMITS,
+  SONG_MIN_LETTERS,
+  SONG_REFUSALS,
+  SONG_SOURCE,
+  SONG_SOURCE_MARKS,
+  type SongAskReply,
+  SongAskReplySchema,
+  type SongAskRequest,
+  SongAskRequestSchema,
+  type SongChoice,
+  type SongGuestRequest,
+  SongGuestRequestSchema,
+  type SongPaymentReply,
+  SongPaymentReplySchema,
+  SongProviderRefSchema,
+  type SongRefusal,
+  type SongSearchStatus,
+  type SongSourceMark,
+  type SongSourceView,
+  type SongStage,
+  type SongsBinding,
+  type SongsHostProps,
+  type SongsState,
+  SongsStateSchema,
+  SongVenueQuerySchema,
+  type SongWithdrawReply,
+  SongWithdrawReplySchema,
+  type SongWithdrawRequest,
+  SongWithdrawRequestSchema,
+  songAmountText,
+  songFormEndsText,
+  songRefusalOf,
+  songSourceView,
+  songStage,
+  songStringsFor,
+  songTotalMinor,
+} from './songs'
 export { isOutOfStock, refusedOutOfStock } from './stock'
 export {
   type BookingLinkStrings,
@@ -391,6 +430,7 @@ export {
   type PayingStrings,
   type ServiceStrings,
   type SongMoneyStrings,
+  type SongStrings,
   type Strings,
   stringsFor,
 } from './strings'
