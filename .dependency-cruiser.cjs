@@ -401,6 +401,10 @@ module.exports = {
     exclude: { path: '(^|/)(\\.next|dist|coverage|playwright-report|test-results)(/|$)' },
     // Count `import type` too, so a type-only import of a forbidden module is still caught.
     tsPreCompilationDeps: true,
+    // Resolve the web app's `@/` alias (apps/web/tsconfig.json: `@/*` -> `./src/*`) the way
+    // TypeScript does, so a rule that names an apps/web path sees an aliased import too. The
+    // file maps the alias from the repository root; it is the one alias in the repo.
+    tsConfig: { fileName: 'tsconfig.depcruise.json' },
     // Resolve workspace packages through their package.json "exports" to the TypeScript source.
     enhancedResolveOptions: {
       exportsFields: ['exports'],
