@@ -65,7 +65,8 @@ export interface AskForSongInput extends Scope {
   readonly actionId: string
   /** The sha-256 of the session cookie (D165): the caller hashes it, the cookie is never stored. */
   readonly sessionHash: string
-  readonly songId: string
+  /** Left out for a greeting on its own (D169), which has no song under it. */
+  readonly songId?: string
   readonly guestName?: string | null
   readonly greetingText?: string
 }
@@ -120,7 +121,7 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
       type: 'song_request.ask',
       actionId: input.actionId,
       sessionHash: input.sessionHash,
-      songId: input.songId,
+      ...(input.songId === undefined ? {} : { songId: input.songId }),
       ...(input.guestName == null ? {} : { guestName: input.guestName }),
       ...(input.greetingText === undefined ? {} : { greetingText: input.greetingText }),
       handleHash: hashPaymentHandle(handle),
@@ -183,6 +184,12 @@ export interface GuestSongRequest {
   /** Where it stands among the waiting; null with the DJ now, on a free request, or once settled. */
   readonly place: number | null
   readonly greeting: 'waiting' | 'approved' | 'refused' | null
+  /**
+   * A free-standing greeting's standing in its own list: how many greetings the DJ approved before
+   * it still wait to be read. Null on a song, on a greeting nobody has approved, and once it is
+   * over (D169: it shows "waiting to be read" and how many are ahead, never a place in the queue).
+   */
+  readonly ahead: number | null
   /** This guest's own payment state (`held`, `captured`, `released`, …); null on a free request. */
   readonly moneyState: string | null
   /** The payment's reason where it has one, else the request's; null while nothing has ended. */
@@ -204,9 +211,11 @@ export interface GuestSongsRead {
   readonly price: {
     readonly requestMinor: number
     readonly tiedGreetingMinor: number | null
+    readonly freeGreetingMinor: number | null
     readonly currency: string
   } | null
   readonly tiedGreetings: boolean
+  readonly freeStandingGreetings: boolean
   readonly showNames: boolean
   /** How long a request may wait unplayed before the hold is released (row 1.22). */
   readonly releaseMinutes: number
@@ -215,6 +224,18 @@ export interface GuestSongsRead {
   /** The venue's payment account can take a payment now (D125). */
   readonly canPay: boolean
   readonly mine: readonly GuestSongRequest[]
+}
+
+/**
+ * What one of his requests is shown as holding, in minor units (rule 8). The support row's amount
+ * already holds the greeting's share (`song_supports_greeting_minor`), so it is the whole of the
+ * hold and nothing is added to it (#735); a free request holds nothing.
+ */
+export function shownMinorOf(row: {
+  readonly isFree: boolean
+  readonly supportAmount: number
+}): number {
+  return row.isFree ? 0 : row.supportAmount
 }
 
 /** True when `value` is one of a statuses list's words. */
@@ -281,7 +302,6 @@ export async function readGuestSongs(
               settledAt: songRequests.settledAt,
               greetingState: songRequests.greetingState,
               supportAmount: songSupports.amountMinor,
-              supportGreeting: songSupports.greetingMinor,
               currency: songRequests.currency,
               withdrawnAt: songSupports.withdrawnAt,
               moneyState: payments.state,
@@ -324,11 +344,36 @@ export async function readGuestSongs(
             and(
               eq(songRequests.venueId, input.venueId),
               eq(songRequests.serviceDate, night),
+              eq(songRequests.kind, 'song'),
               inArray(songRequests.status, ['waiting']),
             ),
           )
           .orderBy(...queueOrder(), asc(songRequests.id))
       : []
+    // The venue's free-standing greetings the DJ approved and has not read, oldest first (D169),
+    // read only when one of his is among them: he is told how many are ahead of his, and no more.
+    const reading = mine.some(
+      (row) => row.kind === 'greeting' && row.status === 'waiting' && row.withdrawnAt === null,
+    )
+    const toRead = reading
+      ? await tx
+          .select({ id: songRequests.id })
+          .from(songRequests)
+          .where(
+            and(
+              eq(songRequests.venueId, input.venueId),
+              eq(songRequests.serviceDate, night),
+              eq(songRequests.kind, 'greeting'),
+              eq(songRequests.status, 'waiting'),
+              eq(songRequests.greetingState, 'approved'),
+            ),
+          )
+          .orderBy(asc(songRequests.askedAt), asc(songRequests.id))
+      : []
+    const aheadOf = (id: string): number | null => {
+      const index = toRead.findIndex((row) => row.id === id)
+      return index < 0 ? null : index
+    }
     const placeOf = (id: string): number | null => {
       const index = order.findIndex((row) => row.id === id)
       return index < 0 ? null : index + 1
@@ -343,9 +388,11 @@ export async function readGuestSongs(
           : {
               requestMinor: price.requestMinor,
               tiedGreetingMinor: price.tiedGreetingMinor,
+              freeGreetingMinor: price.freeGreetingMinor,
               currency: price.currency,
             },
       tiedGreetings: settings?.tiedGreetingsOn === true,
+      freeStandingGreetings: settings?.freeStandingGreetingsOn === true,
       showNames: settings?.showGuestNames !== false,
       releaseMinutes: settings?.releaseMinutes ?? 90,
       timeZone: venue.timezone,
@@ -362,11 +409,12 @@ export async function readGuestSongs(
           status: withdrawn ? 'withdrawn' : row.status,
           // A free request shows no place at all (D165), and a request with the DJ has none: the
           // set has no order inside it, so none is invented (D164).
-          place: waitingNow && !row.isFree ? placeOf(row.id) : null,
+          place: waitingNow && !row.isFree && row.kind === 'song' ? placeOf(row.id) : null,
           greeting: greetingOf(row.greetingState),
+          ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
           reason: withdrawn ? 'guest_withdrew' : (row.moneyReason ?? row.requestReason),
-          amountMinor: row.isFree ? 0 : row.supportAmount + row.supportGreeting,
+          amountMinor: shownMinorOf(row),
           currency: row.currency,
           canWithdraw: waitingNow && row.settledAt === null,
           withdrawn,

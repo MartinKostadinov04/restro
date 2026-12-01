@@ -3,8 +3,8 @@
 // guard skips such folders; a fixture is not app code). Run by the test itself, as the database
 // owner, after `seed-songs-e2e.ts seed`:
 //
-//   night   the night as it runs: the door open, a set of four (three songs and a free-standing
-//           greeting to read), a tied greeting and a free-standing one waiting for his eyes, five
+//   night   the night as it runs: the door open, a set of three songs, a free-standing greeting to
+//           read on its own list, a tied greeting and a free-standing one waiting for his eyes, five
 //           requests in the queue behind the set, and two songs already played. Every request is a
 //           free one (a fixture holds no money; the money's own rules are core's tests).
 //   many    the same with a hundred and twenty requests in the queue.
@@ -82,7 +82,7 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
   await owner.query(
     `insert into restro.song_settings
        (tenant_id, venue_id, requests_on, free_requests_on, awaiting_set_size, source, actor, job_id)
-     values ($1, $2, true, true, 4, $3, $4, $5)`,
+     values ($1, $2, true, true, 3, $3, $4, $5)`,
     [tenantId, venueId, ...SEED],
   )
   const open = scene !== 'empty'
@@ -178,8 +178,10 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
     greeting: { text: 'Happy birthday Boyan', state: 'approved' },
   })
   await request({ title: 'Set C', status: 'with_dj' })
+  // A free-standing greeting the DJ approved waits on its own list: it is never with the DJ in the
+  // awaiting-play set, and it is not a song in the night's count (D169).
   await request({
-    status: 'with_dj',
+    status: 'waiting',
     greeting: { text: 'Hello to the table by the window', state: 'approved' },
   })
   await request({

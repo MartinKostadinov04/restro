@@ -87,6 +87,8 @@ export const SONG_REFUSALS = [
   'no_greeting',
   /** The greeting has already been answered (D169: approve or refuse, and no revision loop). */
   'greeting_answered',
+  /** The greeting's words have not been through the DJ's eyes, so nothing of it can be read (D167). */
+  'greeting_unanswered',
   /** The request has no play-mark to undo. */
   'not_marked',
   /** The sixty seconds to undo the play-mark have passed (D164, row 1.20). */
@@ -544,7 +546,10 @@ export function queueOrder() {
   return [asc(songRequests.isFree), desc(songRequests.supporters), asc(songRequests.askedAt)]
 }
 
-/** The requests still waiting below the awaiting-play set, in queue order. */
+/**
+ * The songs still waiting below the awaiting-play set, in queue order. A free-standing greeting is
+ * never one of them: it runs on its own list, oldest first, and is not a place in a queue (D169).
+ */
 export async function waitingRequests(stx: ServiceTx, serviceDate: string): Promise<SongRequest[]> {
   return await stx.tx
     .select()
@@ -554,6 +559,7 @@ export async function waitingRequests(stx: ServiceTx, serviceDate: string): Prom
         eq(songRequests.venueId, stx.venueId),
         eq(songRequests.serviceDate, serviceDate),
         eq(songRequests.status, 'waiting'),
+        eq(songRequests.kind, 'song'),
       ),
     )
     .orderBy(...queueOrder())

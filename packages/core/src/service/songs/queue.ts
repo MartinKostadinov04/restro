@@ -65,6 +65,9 @@ export async function markSongPlayed(
     return accepted(null, { details: { songRequestId: request.id, status: 'played' } })
   }
   if (request.settledAt !== null) return refuse('request_settled')
+  // Nothing of a greeting is read before the DJ has seen its words and approved them (D167's
+  // condition): a mark cannot stand in for the answer, so a greeting still waiting is refused.
+  if (request.greetingState === 'waiting') return refuse('greeting_unanswered')
   const settings = await lockSongSettingsOrCreate(stx)
 
   await stx.tx

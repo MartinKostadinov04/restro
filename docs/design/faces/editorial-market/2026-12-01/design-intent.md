@@ -49,3 +49,5 @@ The 71 strings of the `songs` block are the shell's (`stringsFor(locale).songs`,
 
 ## Not done here
 The screenshot matrix: `faces-visual.spec.ts` shoots the menu and its sheets only, not the booking page or this screen, so it cannot show the song screen without a ticket for the spec. The entry row is covered by the face's markup tests and the end-to-end walk of `songs-guest.spec.ts`.
+
+The greeting-on-its-own panel has no separate name field, by design: a guest who wants their name read puts it in the greeting text, which the DJ checks and reads as it stands (D167, D169). This is about that panel only; the Decide panel for a chosen song keeps its optional name (above).
