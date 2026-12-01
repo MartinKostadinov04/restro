@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { SONG_SETTINGS_DEFAULTS } from '@restro/core/service'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -27,13 +26,26 @@ vi.mock('sonner', () => ({
 
 const VENUE = 'vn_0000000000000000000001'
 
+/** D171's stated defaults, written out so the test pins them rather than echoing the code. */
+const DEFAULTS = {
+  requestsOn: false,
+  freeRequestsOn: false,
+  awaitingSetSize: 3,
+  autoStopMinutes: 30,
+  sameSongMinutes: 30,
+  releaseMinutes: 90,
+  tiedGreetingsOn: false,
+  freeStandingGreetingsOn: false,
+  showGuestNames: true,
+}
+
 function view(canChange = true, prices: SongsSettingsView['settings']['prices'] = null) {
   return {
     venueId: VENUE,
     currency: 'EUR',
     canChange,
     email: 'owner@example.com',
-    settings: { ...SONG_SETTINGS_DEFAULTS, prices },
+    settings: { ...DEFAULTS, prices },
   } satisfies SongsSettingsView
 }
 
