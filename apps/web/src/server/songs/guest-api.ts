@@ -27,18 +27,18 @@ import {
 } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import {
+  type GuestSongRefusal,
+  guestSongRefusalOf,
   SONG_API_MAX_BYTES,
   SongAskReplySchema,
   SongAskRequestSchema,
   SongPaymentReplySchema,
-  type SongRefusal,
   SongSupportReplySchema,
   SongSupportRequestSchema,
   SongsStateSchema,
   SongVenueQuerySchema,
   SongWithdrawReplySchema,
   SongWithdrawRequestSchema,
-  songRefusalOf,
 } from '@restro/shell'
 
 import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from '../guard/bad-codes'
@@ -73,7 +73,7 @@ function json(body: unknown, status = 200, cookie?: string): Response {
   return Response.json(body, { status, headers })
 }
 
-function refusal(code: SongRefusal, status: number, cookie?: string): Response {
+function refusal(code: GuestSongRefusal, status: number, cookie?: string): Response {
   return json({ ok: false, refusal: code }, status, cookie)
 }
 
@@ -210,7 +210,7 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
         cookie,
       )
     }
-    return refusal(songRefusalOf(result.code), 409, cookie)
+    return refusal(guestSongRefusalOf(result.code), 409, cookie)
   } catch (error) {
     logError('song_ask_failed', error)
     return refusal('unavailable', 500)
@@ -259,7 +259,7 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
         cookie,
       )
     }
-    return refusal(songRefusalOf(result.code), 409, cookie)
+    return refusal(guestSongRefusalOf(result.code), 409, cookie)
   } catch (error) {
     logError('song_support_failed', error)
     return refusal('unavailable', 500)
@@ -287,7 +287,7 @@ export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): 
     if (result.status === 'accepted') {
       return json(SongWithdrawReplySchema.parse({ ok: true }))
     }
-    return refusal(songRefusalOf(result.code), 409)
+    return refusal(guestSongRefusalOf(result.code), 409)
   } catch (error) {
     logError('song_withdraw_failed', error)
     return refusal('unavailable', 500)

@@ -3,7 +3,7 @@
 // read the one list without importing each other.
 
 /** Why a song request could not be taken, as the screen words it. */
-export const SONG_REFUSALS = [
+export const GUEST_SONG_REFUSALS = [
   'not_taking',
   'song_on_cooldown',
   'already_supporting',
@@ -18,4 +18,4 @@ export const SONG_REFUSALS = [
   'unavailable',
 ] as const
 
-export type SongRefusal = (typeof SONG_REFUSALS)[number]
+export type GuestSongRefusal = (typeof GUEST_SONG_REFUSALS)[number]
