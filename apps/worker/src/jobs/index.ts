@@ -129,9 +129,13 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   const floorJobs = [
     ...createFloorJobs({ sim: config.sim, receiptSender: receiptSender !== null }),
     ...(billIdKey === null ? [] : createReadingJobs({ sim: config.sim, billIdKey })),
-    // Paying (#110) prices from a fresh POS reading and holds through a provider; the recovery
-    // (#112) takes every open payment on from its last step.
-    ...(providers.size === 0
+  ]
+  // Paying (#110) prices from a fresh POS reading and holds through a provider; the recovery
+  // (#112) takes every open payment on from its last step. A payment that is no bill's (a song
+  // request's, a booking's prepayment) needs no POS, so these run wherever a provider is built,
+  // with the POS sync on or off (#524: the end-to-end worker runs with it off).
+  const paymentJobs =
+    providers.size === 0
       ? []
       : [
           ...createPaymentJobs({ sim: config.sim, providers, receiptSender }),
@@ -140,8 +144,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
           createPaymentRefundJob({ providers }),
           // A lost notice can't hide a refund: each night is read back once (#503).
           createNightlyRefundJob({ providers }),
-        ]),
-  ]
+        ]
   // The Send (#77) needs no credentials either (the simulated POS has none); like the readings, a
   // `sim` instance is refused in production inside it.
   // Stock from the POS (#80) runs with it: a mark is found by a Send, and taken off by the tick.
@@ -214,6 +217,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     return [
       ...fixedJobs,
       ...(config.posSync ? floorJobs : []),
+      ...paymentJobs,
       ...sendJobs,
       ...connectionJobs,
       ...publishJobs,
@@ -229,6 +233,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     log.warn('WORKER_POS_SYNC is off: the POS sync jobs are not registered')
     return [
       ...fixedJobs,
+      ...paymentJobs,
       ...sendJobs,
       ...connectionJobs,
       ...publishJobs,
@@ -244,6 +249,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     ...fixedJobs,
     ...createBarsyJobs({ keys, policy: config.barsy, store: assetStore }),
     ...floorJobs,
+    ...paymentJobs,
     ...sendJobs,
     ...connectionJobs,
     ...publishJobs,
