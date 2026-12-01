@@ -26,6 +26,7 @@ import { EditorialMarketFace } from './face'
 import { EDITORIAL_MARKET_MANIFEST } from './manifest'
 import { bcp47 } from './model'
 import { SERVICES_CSS } from './services/services-css'
+import { SONGS_CSS, SONGS_ENTRY_CSS } from './songs-css'
 import { itemsOf, richFixture, richView, viewOf } from './test-views'
 
 /** The browsing page: the host binds no services. */
@@ -53,6 +54,7 @@ const renderDressed = (view: ViewModel, host?: ContractHost) =>
       languages={host?.languages ?? ['bg_BG', 'en_US']}
       onLanguageChange={() => {}}
       tableLabel="12"
+      venueLinks={{ songRequests: '/m/club/night/songs' }}
       scheme="dark"
       options={{ layout: 'list', layoutSwitch: true, featureFirstSection: false }}
       services={stubServices()}
@@ -529,5 +531,7 @@ faceContractSuite('editorial-market', {
   manifest: EDITORIAL_MARKET_MANIFEST,
   render,
   css: `${EDITORIAL_CSS}
-${SERVICES_CSS}`,
+${SERVICES_CSS}
+${SONGS_ENTRY_CSS}
+${SONGS_CSS}`,
 })

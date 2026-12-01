@@ -7,7 +7,7 @@ import type { Allergen, DietaryLabel, Locale, MeasurementUnit } from '@restro/co
 
 import type { ServiceKind } from './features'
 import type { BillLineStatus, GuestRefusalCode, PayEnd, RequestStatus } from './service-vocabulary'
-import type { SongRefusal } from './songs'
+import type { SongRefusal } from './song-refusals'
 
 /**
  * The words of a guest page that are not menu text (S3-03: the phone face and its loader). Menu

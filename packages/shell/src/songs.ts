@@ -17,6 +17,7 @@ import { z } from 'zod'
 
 import type { PayFormSlot } from './services'
 import { type SongMoneyOutcome, songMoneyOutcome } from './song-money'
+import { SONG_REFUSALS, type SongRefusal } from './song-refusals'
 import { type SongStrings, stringsFor } from './strings'
 import type { ViewModel } from './view-model'
 
@@ -118,23 +119,7 @@ export const SongWithdrawRequestSchema = z.strictObject({
 
 export type SongWithdrawRequest = z.output<typeof SongWithdrawRequestSchema>
 
-/** Why a song request could not be taken, as the screen words it. */
-export const SONG_REFUSALS = [
-  'not_taking',
-  'song_on_cooldown',
-  'already_supporting',
-  'greetings_off',
-  'no_price',
-  'paying_unavailable',
-  'unknown_song',
-  'already_with_dj',
-  'request_settled',
-  'rate_limited',
-  'invalid_request',
-  'unavailable',
-] as const
-
-export type SongRefusal = (typeof SONG_REFUSALS)[number]
+export { SONG_REFUSALS, type SongRefusal }
 
 /** A command's refusal code as the screen's words know it; anything else is `unavailable`. */
 export function songRefusalOf(code: string): SongRefusal {
