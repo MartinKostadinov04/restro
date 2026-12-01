@@ -231,6 +231,10 @@ export async function supportSongRequest(
   if (settings === null || !settings.requestsOn) return refuse('requests_off')
   const locked = await lockRequestOnItsNight(stx, command.songRequestId)
   if ('refusal' in locked) return refuse(locked.refusal)
+  // Only a song is supported (D166): a greeting has no queue place to stand behind, so a crafted
+  // command carrying one is refused here, before any money is held (#748). It is checked ahead of
+  // the door because the kind is what this request is and the door is only what the night is doing.
+  if (locked.request.kind !== 'song') return refuse('not_supportable')
   if (!locked.night.requestsOpen) return refuse('requests_closed')
   return await addSupport(stx, locked.night, settings, locked.request, {
     actionId: command.actionId,
