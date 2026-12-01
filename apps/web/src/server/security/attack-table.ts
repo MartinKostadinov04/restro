@@ -30,6 +30,7 @@ import * as paying from '@/server/settings/paying-actions'
 import { payingInstallation, payingReturnAddress } from '@/server/settings/paying-addresses'
 import * as planEditor from '@/server/settings/plan-actions'
 import * as reservations from '@/server/settings/reservations-actions'
+import * as songSettings from '@/server/settings/songs-actions'
 import * as staff from '@/server/settings/staff-actions'
 import * as songs from '@/server/songs/actions'
 import * as tables from '@/server/tables/actions'
@@ -677,6 +678,28 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'savePrepaymentOffBillAction',
     call: (v) => reservations.savePrepaymentOffBillAction({ venueId: v.venues[0].id, on: true }),
+  },
+  // The venue's song settings and prices (#529): B may not turn A's requests on, show A's guests'
+  // names, set A's prices or change the size of A's DJ set.
+  {
+    action: 'saveSongSettingsAction',
+    call: (v) =>
+      songSettings.saveSongSettingsAction({ venueId: v.venues[0].id, showGuestNames: false }),
+  },
+  {
+    action: 'saveSongPricesAction',
+    call: (v) =>
+      songSettings.saveSongPricesAction({
+        venueId: v.venues[0].id,
+        requestMinor: 1,
+        tiedGreetingMinor: null,
+        freeGreetingMinor: null,
+      }),
+  },
+  {
+    action: 'saveSongSetSizeAction',
+    call: (v) =>
+      songSettings.saveSongSetSizeAction({ venueId: v.venues[0].id, awaitingSetSize: 20 }),
   },
   {
     action: 'startPlanAction',
