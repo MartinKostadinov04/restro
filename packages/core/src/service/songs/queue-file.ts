@@ -111,12 +111,15 @@ function entryOf(row: PublishableRow, place: number | null, showNames: boolean):
 
 /**
  * The file from the rows: pure, and the only place that decides what the room may read. The places
- * are the positions in `waiting`, counted over every waiting request and not only the published
- * ones, so this file and D121's endpoint always say the same number (see this file's head).
+ * are the positions among the waiting *songs*, counted over every one of them and not only the
+ * published ones (a song we hold no title for still has its place), so this file and D121's
+ * endpoint always say the same number (see this file's head). A free-standing greeting is no song
+ * and costs no place, whatever this is handed: the rule does not rest on the read having filtered.
  */
 export function songQueueFileOf(input: SongQueueFileInput): SongQueueFile {
   const waiting: SongQueueEntry[] = []
-  for (const [index, row] of input.waiting.entries()) {
+  const songsWaiting = input.waiting.filter((row) => row.kind === 'song')
+  for (const [index, row] of songsWaiting.entries()) {
     // The file lists the front of the queue; a place further back than that is published for
     // nobody, rather than published without its number.
     if (index >= SONG_QUEUE_FILE_WAITING_MAX) break

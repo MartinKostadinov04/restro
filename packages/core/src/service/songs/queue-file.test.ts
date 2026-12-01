@@ -219,7 +219,8 @@ describe('what the room reads of a request (D165, D162, D164, D171)', () => {
       true,
     )
     expect(file.waiting).toHaveLength(1)
-    expect(file.waiting[0]).toMatchObject({ id: 'sq_0000000000000000000002' })
+    // The greeting costs no place: the song behind it is first, as its own endpoint says.
+    expect(file.waiting[0]).toMatchObject({ id: 'sq_0000000000000000000002', place: 1 })
     expect(JSON.stringify(file)).not.toContain('for my sister')
   })
 
