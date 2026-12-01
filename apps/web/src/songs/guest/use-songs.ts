@@ -330,11 +330,6 @@ export function useSongs(
     })
   }, [picked, greeting, send])
 
-  const canResendGreeting = useCallback(
-    (songRequestId: string) => sentGreetings[songRequestId] !== undefined,
-    [sentGreetings],
-  )
-
   const resendGreeting = useCallback(
     (songRequestId: string) => {
       const words = sentGreetings[songRequestId]
@@ -417,7 +412,6 @@ export function useSongs(
     standaloneGreeting,
     setStandaloneGreeting,
     askGreeting,
-    canResendGreeting,
     resendGreeting,
     ask,
     asking,

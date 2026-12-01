@@ -8,7 +8,7 @@
 //   - the button to change and send again exists only where the panel does and the words are still
 //     on this phone, so the screen never promises a step it cannot do.
 import { type Locale, type SongsBinding, type SongsState, stringsFor } from '@restro/shell'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EditorialMarketSongs } from './songs'
@@ -79,7 +79,6 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   standaloneGreeting: '',
   setStandaloneGreeting: vi.fn(),
   askGreeting: vi.fn(),
-  canResendGreeting: () => false,
   resendGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
@@ -204,11 +203,7 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
   it('tied, song still waiting: the song is in the queue, and no next step or button', () => {
     // Even with the words still on the phone and the panel there, a tied greeting cannot be sent
     // again (that command does not exist yet), so no button is drawn.
-    draw(
-      locale,
-      { canResendGreeting: () => true },
-      { ...STATE, mine: [request({ greeting: 'refused' })] },
-    )
+    draw(locale, {}, { ...STATE, mine: [request({ greeting: 'refused' })] })
     expect(line()).toBe(mine.greetingRefusedQueued)
     expect(screen.queryByTestId('greeting-resend')).toBeNull()
   })
@@ -217,7 +212,6 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
     draw(
       locale,
       {
-        canResendGreeting: () => true,
         picked: { providerRef: 'abc', title: 'S', artist: 'A' },
       },
       { ...STATE, mine: [alone({ greeting: 'refused', ...ended })] },
@@ -229,7 +223,7 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
   it('tied, song played: nothing was taken for the greeting, and no next step or button', () => {
     draw(
       locale,
-      { canResendGreeting: () => true },
+      {},
       {
         ...STATE,
         mine: [
@@ -248,26 +242,44 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
 
   it('on its own, words still on the phone: names the step and gives it a real button', () => {
     const resendGreeting = vi.fn()
-    draw(
-      locale,
-      { canResendGreeting: () => true, resendGreeting },
-      { ...STATE, mine: [alone({ greeting: 'refused', ...ended })] },
-    )
+    draw(locale, { resendGreeting }, { ...STATE, mine: [alone({ greeting: 'refused', ...ended })] })
     expect(line()).toBe(mine.greetingRefusedAloneRetry)
     fireEvent.click(screen.getByRole('button', { name: mine.greetingResend }))
     expect(resendGreeting).toHaveBeenCalledWith(request().id)
   })
 
-  it('on its own, words gone from the phone: the first sentence only, and no button', () => {
-    draw(locale, {}, { ...STATE, mine: [alone({ greeting: 'refused', ...ended })] })
-    expect(line()).toBe(mine.greetingRefusedAlone)
+  it('on its own, after a reload (no words kept): the button is there and focuses the empty field', async () => {
+    // The host has nothing to put back (`resendGreeting` leaves the field empty), yet the step is
+    // real wherever the panel is: he types the greeting again and the normal send follows.
+    const resendGreeting = vi.fn()
+    draw(locale, { resendGreeting }, { ...STATE, mine: [alone({ greeting: 'refused', ...ended })] })
+    expect(line()).toBe(mine.greetingRefusedAloneRetry)
+    fireEvent.click(screen.getByRole('button', { name: mine.greetingResend }))
+    const field = screen.getByLabelText(stringsFor(locale).songs.greetingOnly.label)
+    expect((field as HTMLTextAreaElement).value).toBe('')
+    await waitFor(() => expect(document.activeElement).toBe(field))
+  })
+
+  it('tied, song with the DJ now: nothing taken, the song still with him, no promise to play', () => {
+    draw(
+      locale,
+      {},
+      {
+        ...STATE,
+        mine: [
+          request({ greeting: 'refused', status: 'with_dj', place: null, canWithdraw: false }),
+        ],
+      },
+    )
+    expect(line()).toBe(mine.greetingRefusedWithDj)
+    expect(mine.greetingRefusedWithDj).not.toMatch(/will (still )?play|ще бъде пусната/i)
     expect(screen.queryByTestId('greeting-resend')).toBeNull()
   })
 
   it('on its own, venue no longer takes greetings: never a step the screen cannot do', () => {
     draw(
       locale,
-      { canResendGreeting: () => true },
+      {},
       {
         ...STATE,
         freeStandingGreetings: false,

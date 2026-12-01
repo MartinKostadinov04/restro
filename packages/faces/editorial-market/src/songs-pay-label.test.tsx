@@ -70,7 +70,6 @@ function labelOf(mine: Mine): string {
     standaloneGreeting: '',
     setStandaloneGreeting: vi.fn(),
     askGreeting: vi.fn(),
-    canResendGreeting: () => false,
     resendGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,

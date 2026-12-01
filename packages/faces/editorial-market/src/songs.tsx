@@ -52,9 +52,21 @@ function HoldRule({ words, minutes }: { readonly words: Words; readonly minutes:
   )
 }
 
-function Panel({ children, label }: { readonly children: ReactNode; readonly label: string }) {
+function Panel({
+  children,
+  label,
+  labelledBy,
+}: {
+  readonly children: ReactNode
+  readonly label: string
+  /** The id of the panel's own heading, when it has one: it names the region once, not twice. */
+  readonly labelledBy?: string
+}) {
   return (
-    <section aria-label={label} className="sg-panel">
+    <section
+      {...(labelledBy === undefined ? { 'aria-label': label } : { 'aria-labelledby': labelledBy })}
+      className="sg-panel"
+    >
       {children}
     </section>
   )
@@ -283,8 +295,8 @@ function GreetingOnly({
   const priceText = songAmountText(price.freeGreetingMinor, price.currency, locale)
   const empty = songs.standaloneGreeting.trim() === ''
   return (
-    <Panel label={words.greetingOnly.title}>
-      <h2>{words.greetingOnly.title}</h2>
+    <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
+      <h2 id={`${id}-title`}>{words.greetingOnly.title}</h2>
       <div className="sg-field">
         <label className="sg-label" htmlFor={`${id}-greeting`}>
           {words.greetingOnly.label}
@@ -343,7 +355,8 @@ function greetingLine(
   if (stage.kind === 'ended') return null
   if (request.greeting === 'waiting') return words.greetingWaiting
   if (request.greeting === 'approved') return words.greetingApproved
-  return stage.kind === 'played' ? words.greetingRefusedPlayed : words.greetingRefusedQueued
+  if (stage.kind === 'played') return words.greetingRefusedPlayed
+  return stage.kind === 'with_dj' ? words.greetingRefusedWithDj : words.greetingRefusedQueued
 }
 
 /** One of his own requests, drawn from the stage the host's reading puts it at. */
@@ -374,11 +387,11 @@ function Mine({
   const endsText = form === null ? null : songFormEndsText(form.endsAt, state.timeZone, locale)
   // A greeting with no song under it: its own heading and lines, and no song's place or "played".
   const onItsOwn = request.kind === 'greeting'
-  // Offered only where the panel itself is, and only while his words are still on this phone, so
-  // the line never promises a step the screen cannot do. With a song open the panel is not drawn,
-  // so neither is the button.
-  const canResend =
-    onItsOwn && greetingsOn && songs.picked === null && songs.canResendGreeting(request.id)
+  // Offered wherever the panel itself is, so the line never promises a step the screen cannot do:
+  // the host puts his words back in the field where the phone still has them (not after a reload),
+  // and the focus goes to the field either way. With a song open the panel is not drawn, so
+  // neither is the button.
+  const canResend = onItsOwn && greetingsOn && songs.picked === null
   const line = greetingLine(request, stage, words.mine, canResend)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
@@ -443,8 +456,8 @@ function Mine({
             // The words are back in the field: the focus follows them, so he can edit at once.
             setTimeout(() => {
               const field = document.querySelector<HTMLElement>('[data-song-greeting]')
-              field?.scrollIntoView({ block: 'center' })
               field?.focus()
+              field?.scrollIntoView?.({ block: 'center' })
             }, 0)
           }}
         >

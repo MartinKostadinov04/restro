@@ -582,6 +582,8 @@ export interface SongStrings {
     readonly greetingRead: string
     /** The three refusals, one per stage (D169); the played one names no next step on purpose. */
     readonly greetingRefusedQueued: string
+    /** With the DJ now: it does not promise the song will play, for he can still mark it not played. */
+    readonly greetingRefusedWithDj: string
     readonly greetingRefusedPlayed: string
     /** A refused greeting on its own: the first sentence alone, and with the step its button does. */
     readonly greetingRefusedAlone: string
@@ -1348,6 +1350,8 @@ const EN: Strings = {
       // Three refusals, one per stage. The played one names no next step on purpose: the song is
       // over and a new tied greeting would need a new request (D169). Do not make them match.
       greetingRefusedQueued: 'The DJ didn’t take your greeting. Your song is still in the queue.',
+      greetingRefusedWithDj:
+        'The DJ didn’t take your greeting, and nothing was taken for it. Your song is still with the DJ.',
       greetingRefusedPlayed:
         'The DJ didn’t take your greeting. Your song played, and nothing was taken for the greeting.',
       greetingRefusedAlone: 'The DJ didn’t take your greeting, and nothing was taken for it.',
@@ -1989,6 +1993,8 @@ const BG: Strings = {
       greetingAhead: (count) => `Одобрен. Поздрави пред вашия: ${count}.`,
       greetingRead: 'Диджеят прочете поздрава ви.',
       greetingRefusedQueued: 'Диджеят не прие поздрава ви. Песента ви още е в опашката.',
+      greetingRefusedWithDj:
+        'Диджеят не прие поздрава ви и за него нищо не е взето. Песента ви е още при диджея.',
       greetingRefusedPlayed:
         'Диджеят не прие поздрава ви. Песента ви беше пусната и за поздрава нищо не е взето.',
       greetingRefusedAlone: 'Диджеят не прие поздрава ви и за него нищо не е взето.',

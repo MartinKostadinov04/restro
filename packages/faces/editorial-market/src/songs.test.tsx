@@ -89,7 +89,6 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   standaloneGreeting: '',
   setStandaloneGreeting: vi.fn(),
   askGreeting: vi.fn(),
-  canResendGreeting: () => false,
   resendGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
