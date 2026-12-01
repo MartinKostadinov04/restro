@@ -85,6 +85,16 @@ try {
 
 /** Every run starts the night again, so no story inherits another's. */
 async function clear(venueId: string) {
+  // A support names its payment, and a payment's own rows name it: they go first.
+  await owner.query(`delete from restro.song_supports where venue_id = $1`, [venueId])
+  for (const child of ['payment_refunds', 'payment_lines', 'payment_holds', 'payment_steps']) {
+    await owner.query(
+      `delete from restro.${child}
+        where payment_id in
+          (select id from restro.payments where venue_id = $1 and kind = 'song_request')`,
+      [venueId],
+    )
+  }
   await owner.query(`delete from restro.payments where venue_id = $1 and kind = 'song_request'`, [
     venueId,
   ])

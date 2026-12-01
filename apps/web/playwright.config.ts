@@ -113,12 +113,6 @@ const workerEnvironment = {
   PAYMENTS_ENV: 'test',
   STRIPE_SECRET_KEY: '',
   WORKER_PAYMENTS_SIM: 'on',
-  // The guest's song flow (#524; e2e/songs-guest.spec.ts) is held by this worker's simulated
-  // provider: the venue's account is one the engine knows by name, and the bank accepts the card as
-  // the hold is made (nothing outside this process can play the guest at the simulator's form).
-  // No other spec of this worker makes a hold, so neither setting changes what they see.
-  WORKER_PAYMENTS_SIM_ACCOUNT: 'simpay_songs_e2e',
-  WORKER_PAYMENTS_SIM_CARD: 'accept',
 }
 
 export default defineConfig({

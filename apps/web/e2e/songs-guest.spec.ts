@@ -1,3 +1,6 @@
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
 import { devices, expect, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
@@ -92,7 +95,48 @@ async function expectNoTimeEstimate(page: Page): Promise<void> {
   expect(text).not.toMatch(PROMISE)
 }
 
-test.beforeAll(() => {
+let harness: ChildProcessWithoutNullStreams | undefined
+
+// The e2e worker runs with the POS sync off, which leaves it no payment jobs: this spec runs its own
+// worker with only those, through the simulated provider (apps/worker/src/e2e/songs-harness.ts).
+async function startHarness(): Promise<void> {
+  const workerDir = fileURLToPath(new URL('../../worker/', import.meta.url))
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/e2e/songs-harness.ts'], {
+    cwd: workerDir,
+    env: { ...process.env, LOG_LEVEL: 'warn' },
+  })
+  harness = child
+  let said = ''
+  let stderr = ''
+  let exited: number | null = null
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (chunk: string) => {
+    said += chunk
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    stderr += chunk
+  })
+  child.on('exit', (code) => {
+    exited = code ?? 1
+  })
+  await expect
+    .poll(() => said.includes('songs_harness_ready') || exited !== null, { timeout: 120_000 })
+    .toBe(true)
+  if (!said.includes('songs_harness_ready')) {
+    throw new Error(`the songs harness did not start (exit ${String(exited)}): ${stderr}`)
+  }
+}
+
+test.afterAll(async () => {
+  if (harness === undefined || harness.exitCode !== null) return
+  harness.stdin.end()
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  if (harness.exitCode === null) harness.kill()
+})
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000)
   const seeded = lastLine<{ path: string; menuPath: string; tableCode: string }>(
     runScript('./scripts/seed-songs-guest-e2e.ts', 'seed', SIM),
     'seed_songs_guest_e2e_done',
@@ -104,6 +148,7 @@ test.beforeAll(() => {
   // The menu's entry is drawn from the organisation's published index (rule 4): written again now
   // that the venue takes requests.
   runScript('./scripts/seed-songs-guest-e2e.ts', 'index')
+  if (harness === undefined || harness.exitCode !== null) await startHarness()
 })
 
 test('the menu carries the entry with a table code and without one, and never writes the table into it', async ({
@@ -120,7 +165,7 @@ test('the menu carries the entry with a table code and without one, and never wr
   }
 })
 
-test('a guest searches, picks, names himself, adds a greeting, finishes the card and sees his place', async ({
+test('a guest searches, picks, names himself, adds a greeting, finishes the card, sees his place, keeps it over a refresh and takes it back', async ({
   page,
 }) => {
   // From the menu, with the table's code in the address: one tap on the entry opens the song page.
@@ -194,23 +239,21 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
     state: 'held',
     amount_minor: 800,
   })
-})
 
-test('a refresh keeps his request, and taking it back releases the money in plain words', async ({
-  page,
-}) => {
-  await page.goto(`${path}?lang=en`)
-  const request = page.getByTestId('song-request')
-  await expect(request).toHaveAttribute('data-stage', 'waiting')
+  // A refresh keeps his request (D121's session, D165), with no account: the same browser context,
+  // as a guest's own phone is one.
+  await page.reload()
+  const again = page.getByTestId('song-request')
+  await expect(again).toHaveAttribute('data-stage', 'waiting')
   await expect(page.getByTestId('song-place')).toHaveText(/number 1|място 1/i)
 
-  await request.getByRole('button', { name: /withdraw|оттегли/i }).click()
-  await expect(request).toHaveAttribute('data-stage', 'ended')
+  // Taking it back releases the money in plain words.
+  await again.getByRole('button', { name: /withdraw|оттегли/i }).click()
+  await expect(again).toHaveAttribute('data-stage', 'ended')
   // The release message carries the rule; it is a release and never a refund.
-  const released = request.getByTestId('hold-released')
-  await expect(released).toBeVisible()
-  await expect(request).not.toContainText(/refund|връщ|върна/i)
-  await expect(request).toContainText(/nothing was charged|нищо не е удържано/i)
+  await expect(again.getByTestId('hold-released')).toBeVisible()
+  await expect(again).not.toContainText(/refund|връщ|върна/i)
+  await expect(again).toContainText(/nothing was charged|нищо не е удържано/i)
   await expectNoTimeEstimate(page)
 })
 
