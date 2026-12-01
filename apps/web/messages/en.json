@@ -3379,7 +3379,7 @@
     "sg_free": "Free requests",
     "sg_free_d": "A free request waits behind every paid one and shows no place. Leave it off if the night is busy.",
     "sg_set": "Requests with the DJ at once",
-    "sg_set_d": "The DJ can change this on his own screen too.",
+    "sg_set_d": "How many requests sit with the DJ at once. Lower it and the ones already with the DJ stay.",
     "sg_same": "Same song again after",
     "sg_same_d": "Minutes before a song can be asked again. 0 means no wait.",
     "sg_stop": "Stop requests before the end of the night",
