@@ -166,7 +166,7 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'menu_routes.menu_routes_table_fk':
     'children first: the routes go in the statement before the tables',
   'payment_lines.payment_lines_table_fk':
-    'guarded: a line of a split bill can name a table its payment does not, so `purgeTables` keeps a table while any line names it (`not exists`); the line goes with its payment at the money’s own 18 months',
+    "guarded: a line of a split bill can name a table its payment does not, so `purgeTables` keeps a table while any line names it (`not exists`); the line goes with its payment at the money's own 18 months",
   'payments.payments_payment_table_fk':
     'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
   'payments.payments_table_fk':
