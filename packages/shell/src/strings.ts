@@ -284,7 +284,7 @@ export interface ServiceStrings {
  * What the guest is told about the money of a song request (#523; D163, decision log row 1.18).
  *
  * The one promise these words keep: **a release is not a refund**. Nothing was ever taken from the
- * card, so no line here may say money is coming back — the guest is told that nothing was charged.
+ * card, so no line here may say money is coming back — the guest is told that nothing was taken.
  * The refund words of the bill (`paidRefundSending`, `paidRefunded`, `paidRefundFailed`) are for
  * money that did leave the card and is on its way back; a song that did not play never reaches
  * them, and `song-money.test.ts` holds the two sets apart in both languages.
@@ -296,7 +296,7 @@ export interface SongMoneyStrings {
   /** The hold stands: the song is in the queue and nothing has been taken from the card. */
   readonly held: string
   /** The one path that takes the money (D163): the DJ marked the song played. */
-  readonly charged: string
+  readonly taken: string
   /** The DJ marked it not played, or refused it: nothing was taken. */
   readonly notPlayed: string
   /** The guest took his own support back while it was still waiting (D166). */
@@ -1058,7 +1058,7 @@ const EN: Strings = {
     refusedOther: 'That did not work. Try again.',
     songMoney: {
       held: 'Held until your song plays · nothing taken yet',
-      charged: 'Played · paid',
+      taken: 'Played · paid',
       notPlayed: 'Not played · nothing was taken',
       withdrawn: 'You took it back · nothing was taken',
       notInTime: 'Not played in time · nothing was taken',
@@ -1329,7 +1329,7 @@ const EN: Strings = {
       narrowed: 'Tonight the search only covers songs already asked for here.',
       choose: (title, artist) => `Choose ${title} by ${artist}`,
       results: 'Songs found',
-      found: (count) => `Songs found: ${count}`,
+      found: (count) => (count === 1 ? '1 song found' : `${count} songs found`),
     },
     decide: {
       title: 'Your request',
@@ -1706,7 +1706,7 @@ const BG: Strings = {
     refusedOther: 'Не се получи. Опитайте отново.',
     songMoney: {
       held: 'Запазена сума · още нищо не е взето',
-      charged: 'Пусната · платено',
+      taken: 'Пусната · платено',
       notPlayed: 'Не е пусната · нищо не е взето',
       withdrawn: 'Оттеглихте заявката · нищо не е взето',
       notInTime: 'Не е пусната навреме · нищо не е взето',
@@ -1987,7 +1987,7 @@ const BG: Strings = {
       narrowed: 'Тази вечер търсенето обхваща само песни, които вече са заявявани тук.',
       choose: (title, artist) => `Избери ${title} на ${artist}`,
       results: 'Намерени песни',
-      found: (count) => `Намерени песни: ${count}`,
+      found: (count) => (count === 1 ? 'Намерена е 1 песен' : `Намерени са ${count} песни`),
     },
     decide: {
       title: 'Вашата заявка',
