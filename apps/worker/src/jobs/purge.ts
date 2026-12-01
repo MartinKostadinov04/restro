@@ -1284,10 +1284,10 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *
  * Then the archived staff members past their `retain_until` that nothing kept names any more —
  * no `record` entry, no reservation they took, no private note of theirs, no shared device they
- * were last on (#706) — with their assignments, and the push subscriptions revoked 31 days ago (by the account or
- * by the push service's 404/410; #83). An alert's delivery state is in its `details` and goes with
- * it. `service_days` keeps the totals. A run that erases anything
- * writes one content-free `purge_log` row of kind `service` with the counts.
+ * were last on (#706) — with their assignments, and the push subscriptions revoked 31 days ago
+ * (by the account or by the push service's 404/410; #83). An alert's delivery state is in its
+ * `details` and goes with it. `service_days` keeps the totals. A run that erases anything writes
+ * one content-free `purge_log` row of kind `service` with the counts.
  */
 export async function purgeService(
   deps: { readonly purgePool: DbPool },
