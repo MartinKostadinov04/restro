@@ -16,8 +16,8 @@ import { ReservationSheet } from './reservation-sheet'
 
 vi.mock('@/server/reservations/actions', () => ({ reservationDetailAction: vi.fn() }))
 // The poll, fast enough for a test; the read is answered at once, without its retry.
-vi.mock('@/tonight/live-feed', () => ({ FEED_POLL_MS: 20 }))
-vi.mock('@/tonight/read-attempt', () => ({
+vi.mock('@/service/live-feed', () => ({ FEED_POLL_MS: 20 }))
+vi.mock('@/service/read-attempt', () => ({
   READ_FAILED: { ok: false, error: 'failed' },
   readAttempt: (read: () => Promise<unknown>) => read(),
 }))

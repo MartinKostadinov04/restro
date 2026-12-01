@@ -3,7 +3,7 @@
 // side refuses what the actor does not hold, so a part a role may not see never gets its data.
 import { readNightPayments, readPaymentDetail } from '@restro/core/service'
 
-import { PAYMENT_RELEASE_REASONS } from '@/tonight/payment-state-words'
+import { PAYMENT_RELEASE_REASONS } from '@/service/payment-state-words'
 
 import { getPool } from '../db'
 import { logInfo } from '../log'

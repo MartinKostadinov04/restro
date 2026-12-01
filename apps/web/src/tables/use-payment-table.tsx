@@ -7,7 +7,7 @@
 // with Undo, and Undo marks again with no question, as a table without a code has nothing to lose.
 import { useTranslations } from 'next-intl'
 import { markPaymentTableAction } from '@/server/tonight/actions'
-import { useSettingsRun } from '@/settings/use-settings-run'
+import { useSettingsRun } from '@/service/use-settings-run'
 
 export function usePaymentTable({
   venueId,

@@ -19,7 +19,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { renameInstanceAction, saveConnectionAction } from '@/server/integration/actions'
 import type { InstanceView, IntegrationErrorCode } from '@/server/integration/view'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 import { ErrorNote, Notice } from './error-note'
 import { useClearWhenIdle } from './use-clear-when-idle'

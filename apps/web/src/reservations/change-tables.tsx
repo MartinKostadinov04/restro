@@ -54,7 +54,7 @@ import type {
   RvSpotView,
 } from '@/server/reservations/view'
 
-import { ConfirmDialog } from './confirm-dialog'
+import { ConfirmDialog } from '@/service/confirm-dialog'
 import { SameGuestsDialog } from './door-dialogs'
 import { NoPlanYet } from './no-plan'
 import { useBlockReasonWord, useSpotCalled, useSpotsCalled, useTablesCalled } from './plan-words'

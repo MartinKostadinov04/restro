@@ -4,21 +4,21 @@
 import { Suspense } from 'react'
 
 import { VenueSettingsGeneral } from '@/components/admin/venue-settings-general'
+import { AlertsSection } from '@/ordering/settings/alerts-section'
+import { OrderingSection } from '@/ordering/settings/ordering-section'
+import { PayingSection } from '@/ordering/settings/paying-section'
 import {
   PublishSettingsSection,
   SettingsSectionSkeleton,
   VersioningSection,
 } from '@/publish/settings-sections'
+import { ReservationsSection } from '@/reservations/settings/reservations-section'
 import { canManageIntegration } from '@/server/roles'
 import { loadSettingsAccess, type SettingsAccess } from '@/server/settings/access'
 import { payingOffered } from '@/server/settings/paying-offer'
 import { keepScreenAddress, type VenuePageContext } from '@/server/venue-page-guard'
 import { venueHasTill } from '@/server/venues'
-import { AlertsSection } from '@/settings/alerts-section'
-import { OrderingSection } from '@/settings/ordering-section'
-import { PayingSection } from '@/settings/paying-section'
-import { ReservationsSection } from '@/settings/reservations-section'
-import { StaffSection } from '@/settings/staff-section'
+import { StaffSection } from '@/venue-settings/staff-section'
 
 import { VenueScreenFrame } from './venue-screen-frame'
 import {

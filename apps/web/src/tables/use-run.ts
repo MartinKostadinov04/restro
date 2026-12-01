@@ -9,7 +9,7 @@ import { useCallback, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import type { TablesActionResult } from '@/server/tables/view'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 import { useFailureText } from './use-failure-text'
 

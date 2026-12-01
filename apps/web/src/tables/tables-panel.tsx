@@ -30,7 +30,7 @@ import {
 import { TillLabelProvider } from '@/fields/till-label'
 import { createAllCodesAction } from '@/server/tables/actions'
 import { type TablesView, withRevealed } from '@/server/tables/view'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 import { AddAreaForm } from './add-area-form'
 import { AreaSection, areaAnchor } from './area-section'

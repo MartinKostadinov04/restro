@@ -16,7 +16,7 @@ import {
   startPlanAction,
 } from '@/server/settings/plan-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
-import { useSettingsRun } from '@/settings/use-settings-run'
+import { useSettingsRun } from '@/service/use-settings-run'
 import { renderWithIntl } from '@/test-utils'
 
 import { PlanCard } from './plan-card'

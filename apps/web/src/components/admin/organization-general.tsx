@@ -20,7 +20,7 @@ import { Label } from '@/components/ui/label'
 import { suggestSlug } from '@/lib/slug'
 import { updateOrganizationAction } from '@/server/organization-actions'
 import type { UpdateOrganizationError } from '@/server/organization-actions-result'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 /** The same limit as the action (core's `MAX_ORGANIZATION_NAME_LENGTH`; core's writers are server-only). */
 const MAX_NAME_LENGTH = 200

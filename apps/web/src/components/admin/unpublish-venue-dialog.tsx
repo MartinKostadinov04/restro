@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/dialog'
 import { unpublishVenueAction } from '@/server/venues-actions'
 import type { UnpublishVenueError } from '@/server/venues-result'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 interface UnpublishVenueProps {
   readonly venueId: string
