@@ -373,8 +373,8 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 ### Request a song from the DJ
 - **Shell key:** none yet
 - **Status:** decided, not in the contract yet
-- **Drawn means:** nothing yet; the slot and contract wait for the song-request port (T82, Q78).
-- **Where:** D99, D100
+- **Drawn means:** nothing is drawn by a template yet. A guest can already ask for a song at the venue's own song address, `/m/<organisation>/<venue>/songs` (D170), a screen the host draws: search from three letters, one tap to choose, one price shown before he commits, an optional name and an optional greeting at its own price, the hold wording where he decides, on the waiting screen and in the release message, his place or "with the DJ now" (never a time), and a way to take the request back while it is still waiting (#524). The music provider's brand mark, its link and its terms' link stand beside the results (D182 point 6). **What the menu still lacks:** the navigation entry that links to that address (row 1.24). The menu's navigation has no slot for a venue-level link that is not a menu; the slot and its face contract are the Menu design lead's, and a template must draw the entry once it exists.
+- **Where:** D99, D100, D170, D182
 
 ---
 

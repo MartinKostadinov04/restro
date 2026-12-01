@@ -1,0 +1,149 @@
+// The song tables for the guest's flow end-to-end test (#524), as the service paths leave them. Raw
+// SQL on the song tables, so it lives under `e2e/` like the other fixtures do (the write-target
+// guard skips such folders; a fixture is not app code). Run by the test itself, as the database
+// owner, after `seed-songs-guest-e2e.ts seed`:
+//
+//   night   the venue takes requests: the door open, one price (5.00 EUR, a greeting 3.00 EUR), tied
+//           greetings on, names shown, a connected payment account of the simulated provider (the
+//           e2e worker's engine knows it: `WORKER_PAYMENTS_SIM_ACCOUNT`), and three songs already
+//           in our own table, so the search needs no key and calls no service.
+//   closed  the same with the door closed.
+//   read    prints one JSON line: this night's requests (status, whether it carries a table, its
+//           greeting), their payments' states, and the song_requests table's column names (so a test
+//           can assert that none of them is a table), then the supports' payments.
+//
+// Refuses a database that is not on this machine.
+import { newId, serviceDate } from '@restro/core'
+import pg from 'pg'
+
+import { assertDevEnvironment } from '../lib/guard'
+
+const SEED = ['restro', 'system', 'e2e-songs-guest'] as const
+const PROVIDER = 'youtube'
+/** The organisation the seed makes (scripts/seed-songs-guest-e2e.ts). */
+const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}`
+/** The simulated provider's account the e2e worker's engine is told about (playwright.config.ts). */
+const SIM_ACCOUNT = 'simpay_songs_e2e'
+
+const [state] = process.argv.slice(2)
+if (state !== 'night' && state !== 'closed' && state !== 'read') {
+  console.error('songs-guest <night|closed|read>')
+  process.exit(1)
+}
+
+const url = process.env.DATABASE_URL_OWNER
+if (!url) throw new Error('songs-guest needs DATABASE_URL_OWNER (see .env.example).')
+assertDevEnvironment({ ...process.env, DATABASE_URL: url })
+const owner = new pg.Pool({ connectionString: url, max: 1 })
+
+try {
+  const { rows } = await owner.query<{
+    tenant_id: string
+    id: string
+    timezone: string
+    service_day_ends_at: string
+  }>(
+    `select tenant_id, id, timezone, service_day_ends_at::text from restro.venues where tenant_id = $1`,
+    [TENANT_ID],
+  )
+  const venue = rows[0]
+  if (!venue) throw new Error('Run scripts/seed-songs-guest-e2e.ts first: no Songs Guest Club.')
+  const night = serviceDate(new Date(), venue.timezone, venue.service_day_ends_at)
+
+  if (state === 'read') {
+    const requests = await owner.query(
+      `select s.title, r.status, r.reason, r.greeting_text, r.greeting_state, r.is_free,
+              r.amount_minor::int as amount_minor, r.supporters, r.guest_name
+         from restro.song_requests r left join restro.songs s on s.id = r.song_id
+        where r.venue_id = $1 and r.service_date = $2 order by r.asked_at`,
+      [venue.id, night],
+    )
+    const payments = await owner.query(
+      `select p.state, p.reason, p.amount_minor::int as amount_minor, p.table_id, p.sitting_id
+         from restro.payments p where p.venue_id = $1 and p.kind = 'song_request'
+        order by p.created_at`,
+      [venue.id],
+    )
+    const columns = await owner.query<{ column_name: string }>(
+      `select column_name from information_schema.columns
+        where table_schema = 'restro' and table_name in ('song_requests', 'song_supports')`,
+    )
+    console.log(
+      JSON.stringify({
+        requests: requests.rows,
+        payments: payments.rows,
+        columns: columns.rows.map((row) => row.column_name),
+      }),
+    )
+  } else {
+    await clear(venue.id)
+    await write(venue.tenant_id, venue.id, night, state === 'night')
+  }
+} finally {
+  await owner.end()
+}
+
+/** Every run starts the night again, so no story inherits another's. */
+async function clear(venueId: string) {
+  await owner.query(`delete from restro.payments where venue_id = $1 and kind = 'song_request'`, [
+    venueId,
+  ])
+  for (const table of [
+    'song_awaiting',
+    'song_cooldowns',
+    'song_supports',
+    'song_requests',
+    'song_nights',
+    'song_prices',
+    'song_settings',
+  ]) {
+    await owner.query(`delete from restro.${table} where venue_id = $1`, [venueId])
+  }
+  await owner.query(`delete from restro.payment_accounts where venue_id = $1`, [venueId])
+  await owner.query(
+    `delete from restro.songs where provider_kind = $1 and provider_ref like 'e2e-%'`,
+    [PROVIDER],
+  )
+}
+
+async function write(tenantId: string, venueId: string, night: string, open: boolean) {
+  await owner.query(
+    `insert into restro.song_settings
+       (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
+        release_minutes, source, actor, job_id)
+     values ($1, $2, true, false, true, true, 90, $3, $4, $5)`,
+    [tenantId, venueId, ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_prices
+       (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor, currency,
+        source, actor, job_id)
+     values ($1, $2, $3, 500, 300, null, 'EUR', $4, $5, $6)`,
+    [newId('sp'), tenantId, venueId, ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_nights
+       (tenant_id, venue_id, service_date, requests_open, opened_at, closed_at, source, actor, job_id)
+     values ($1, $2, $3, $4, now(), case when $4 then null else now() end, $5, $6, $7)`,
+    [tenantId, venueId, night, open, ...SEED],
+  )
+  await owner.query(
+    `insert into restro.payment_accounts
+       (tenant_id, venue_id, provider_kind, account_ref, state, account_name, checks, connected_at, source, actor, job_id)
+     values ($1, $2, 'sim-pay', $3, 'connected', 'Songs Guest Club Ltd',
+             jsonb_build_object('cardPayments', true, 'missing', '[]'::jsonb), now(), $4, $5, $6)`,
+    [tenantId, venueId, SIM_ACCOUNT, ...SEED],
+  )
+  const songs = [
+    ['Midnight Drive', 'The Nightjars'],
+    ['Midnight Rain', 'Ana Petrova'],
+    ['Summer Fire', 'The Nightjars'],
+  ] as const
+  for (const [index, [title, artist]] of songs.entries()) {
+    await owner.query(
+      `insert into restro.songs (id, provider_kind, provider_ref, title, artist, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [newId('sg'), PROVIDER, `e2e-guest-${index + 1}`, title, artist, ...SEED],
+    )
+  }
+}

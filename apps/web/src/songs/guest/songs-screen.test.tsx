@@ -7,6 +7,8 @@
 //   - no screen shows a time estimate (rows 1.11, 1.14, D165), asserted as an absence;
 //   - the provider's mark, its link and its terms' link stand with the results (D182 point 6);
 //   - no word "round" or "кръг" anywhere a person reads (orders, never rounds).
+
+import type { SongsState } from '@restro/shell'
 import { render, screen, within } from '@testing-library/react'
 import { createTranslator } from 'next-intl'
 import { describe, expect, it, vi } from 'vitest'
@@ -18,10 +20,11 @@ import type { Songs } from './use-songs'
 
 vi.mock('@/music/actions', () => ({ searchSongsAction: vi.fn() }))
 
-const LANGUAGES = [
+type Language = readonly [string, 'en_US' | 'bg_BG', Record<string, unknown>, 'en' | 'bg']
+const LANGUAGES: readonly Language[] = [
   ['English', 'en_US', en.songGuest, 'en'],
   ['Bulgarian', 'bg_BG', bg.songGuest, 'bg'],
-] as const
+]
 
 const textOf = (words: Record<string, unknown>, locale: 'en' | 'bg'): SongText => {
   const translator = createTranslator({
@@ -32,9 +35,9 @@ const textOf = (words: Record<string, unknown>, locale: 'en' | 'bg'): SongText =
   return (key, values) => translator(key, values)
 }
 
-const STATE = {
+const STATE: SongsState = {
   venueName: 'Songs Club',
-  door: 'open' as const,
+  door: 'open',
   price: { requestMinor: 500, tiedGreetingMinor: 300, currency: 'EUR' },
   tiedGreetings: true,
   showNames: true,
@@ -43,9 +46,10 @@ const STATE = {
   mine: [],
 }
 
-const request = (over: Record<string, unknown> = {}) => ({
-  id: 'sq_abc',
-  kind: 'song' as const,
+type Mine = SongsState['mine'][number]
+const request = (over: Partial<Mine> = {}): Mine => ({
+  id: 'sq_0123456789abcdefABCDEF' as Mine['id'],
+  kind: 'song',
   title: 'Song A',
   artist: 'Artist A',
   isFree: false,
@@ -95,7 +99,7 @@ const TIME_PROMISE =
 /** A number of minutes, seconds or hours. */
 const DURATION = /\d+\s*(min|мин|sec|сек|hour|час|h\b|ч\b)/i
 
-function draw(language: (typeof LANGUAGES)[number], over: Partial<Songs>, state = STATE) {
+function draw(language: Language, over: Partial<Songs>, state = STATE) {
   const [, locale, words, code] = language
   return render(
     <SongsScreen
@@ -235,7 +239,7 @@ describe.each(LANGUAGES)('the song screen in %s', (...language) => {
 
 describe('a venue that is not taking requests', () => {
   it('says so and offers no search, and keeps his own requests', () => {
-    draw(LANGUAGES[0], {}, { ...STATE, door: 'closed', mine: [request()] })
+    draw(LANGUAGES[0] as Language, {}, { ...STATE, door: 'closed', mine: [request()] })
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByText(en.songGuest.closed.title)).toBeTruthy()
     expect(screen.getByTestId('song-request')).toBeTruthy()

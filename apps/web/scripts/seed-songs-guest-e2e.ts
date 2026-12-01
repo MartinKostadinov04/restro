@@ -1,0 +1,76 @@
+// The fixture of the guest's song flow end-to-end test (#524; apps/web/e2e/songs-guest.spec.ts):
+// an organisation "Songs Guest Club" of its own with Demo Bar published in the Editorial Style (the
+// guest page needs a published menu: its address, its language and the card form's look), song
+// requests switched on. The song tables themselves are set by `scripts/e2e/songs-guest.ts`, which
+// is where raw SQL on them belongs (the write-target guard skips `e2e/` folders).
+//
+//   seed <sim host>   the venue and its published menu. Prints `seed_songs_guest_e2e_done` with the
+//                     guest song page's path and the venue's id.
+//
+// Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on this
+// machine.
+import { type TenantId, WEEKDAYS } from '@restro/core'
+import { setModules } from '@restro/core/apply'
+import { venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
+
+import { getPool } from '../src/server/db'
+import { DEMO_BAR_VENUE } from './lib/demo-bar'
+import { seedDemoBarTable } from './lib/seed-demo-bar-table'
+
+const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}` as TenantId
+const ORGANIZATION_SLUG = 'songs-guest-club'
+const NIGHTLY = { opens: '22:00', lastOrders: '04:30', closes: '05:00' }
+
+async function seed(simHost: string): Promise<void> {
+  await seedDemoBarTable({
+    tenantId: TENANT_ID,
+    organizationName: 'Songs Guest Club',
+    organizationSlug: ORGANIZATION_SLUG,
+    simHost,
+    style: 'editorial',
+    ordering: {
+      locationCheck: false,
+      serviceHours: Object.fromEntries(WEEKDAYS.map((day) => [day, NIGHTLY])),
+    },
+    features: {
+      filters: true,
+      call_waiter: { enabled: false, kinds: [] },
+      bill: false,
+      ordering: false,
+      pay: false,
+    },
+  })
+  const pool = getPool()
+  const [venue] = await withTenant(pool, TENANT_ID, (tx) =>
+    tx.select().from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)),
+  )
+  if (venue === undefined) throw new Error('Demo Bar went missing')
+  await setModules(pool, TENANT_ID, {
+    venueId: venue.id,
+    modules: { ordering: true, reservations: false, song_requests: true },
+  })
+  console.log(
+    JSON.stringify({
+      level: 'info',
+      event: 'seed_songs_guest_e2e_done',
+      path: `/m/${ORGANIZATION_SLUG}/${DEMO_BAR_VENUE.slug}/songs`,
+      menuPath: `/m/${ORGANIZATION_SLUG}/${DEMO_BAR_VENUE.slug}`,
+      venueId: venue.id,
+    }),
+  )
+}
+
+const [step, simHost] = process.argv.slice(2)
+const run = step === 'seed' && simHost ? seed(simHost) : Promise.reject(new Error('seed <host>'))
+run
+  .then(async () => {
+    await getPool().end()
+    process.exit(0)
+  })
+  .catch((error: unknown) => {
+    console.error(
+      `seed-songs-guest-e2e ${step} failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    process.exit(1)
+  })
