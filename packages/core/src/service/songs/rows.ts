@@ -108,6 +108,8 @@ export const SONG_REFUSALS = [
   'no_payment_handle',
   /** The door is already in the state the command asks for. */
   'door_unchanged',
+  /** The automatic stop already closed this night once and the DJ reopened it: his hand wins (D168). */
+  'already_auto_stopped',
   /** The night's intake was never opened, so there is nothing to close or to sweep. */
   'night_missing',
 ] as const

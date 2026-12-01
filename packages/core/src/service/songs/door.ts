@@ -16,7 +16,7 @@
 // give back. Every path here ends in a status the Log can tell apart — `released` for the ninety
 // minutes, `swept` for the night's end — and each one names its own reason.
 
-import { songNights, songRequests } from '@restro/db'
+import { logEntries, songNights, songRequests } from '@restro/db'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
@@ -102,8 +102,12 @@ export async function setSongDoor(
  * scheduler's job and writing it down is this command's. Nothing here reads a clock to guess at a
  * planned end, because the night's row holds no planned end to guess from.
  *
- * D168 makes the DJ's hand the stronger of the two controls, and this is where that is kept: a
- * night he has opened again carries no `auto_stopped_at`, and the stop never closes one twice.
+ * D168 makes the DJ's hand the stronger of the two controls, and this is where that is kept. His
+ * opening clears `auto_stopped_at`, so that mark cannot tell "never stopped" from "stopped and
+ * overruled"; the Log can, because the stop's own entry (`songs.door`, `byPerson: false`) stays
+ * whatever he does afterwards. A night that already holds one is refused with
+ * `already_auto_stopped`, so no second sender of this command (a recovery tick, a test) can close a
+ * reopened night.
  */
 export async function autoStopSongRequests(
   stx: ServiceTx,
@@ -114,6 +118,19 @@ export async function autoStopSongRequests(
     return accepted(null, { details: { requestsOpen: false } })
   }
   if (night.autoStoppedAt !== null) return accepted(null, { details: { autoStopped: true } })
+  const [stoppedBefore] = await stx.tx
+    .select({ seq: logEntries.seq })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.serviceDate, command.serviceDate),
+        eq(logEntries.kind, 'songs.door'),
+        sql`${logEntries.details} ->> 'byPerson' = 'false'`,
+      ),
+    )
+    .limit(1)
+  if (stoppedBefore !== undefined) return refuse('already_auto_stopped')
 
   await stx.tx
     .update(songNights)

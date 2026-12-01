@@ -259,6 +259,33 @@ describe.skipIf(!hasDatabase)('the song door’s automatic stop (#709)', () => {
     expect(await stops(venueId)).toHaveLength(1)
   })
 
+  it('refuses a second automatic stop on a reopened night when the command is called directly', async () => {
+    const venueId = await venueOpenSince(
+      'Kolkata, direct',
+      'Asia/Kolkata',
+      BEFORE_MIDNIGHT,
+      at('2026-12-04T12:00:00Z'),
+    )
+    expect(await tick(at('2026-12-04T17:35:00Z'))).toBe(1)
+    await dj(venueId, at('2026-12-04T17:40:00Z'), { type: 'songs.open_door' })
+
+    const { result } = await applyService(
+      pool,
+      { type: 'songs.auto_stop', serviceDate: '2026-12-04' },
+      {
+        tenantId,
+        venueId: venueId as VenueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: `song-door-${randomUUID()}`,
+        now: at('2026-12-04T17:45:00Z'),
+      },
+    )
+    expect(result).toMatchObject({ status: 'refused', code: 'already_auto_stopped' })
+    expect(await door(venueId)).toMatchObject({ requests_open: true, auto_stopped_at: null })
+    expect(await stops(venueId)).toHaveLength(1)
+  })
+
   it('has no closing hour to stop at for a venue without hours or on a closed weekday', async () => {
     const noHours = await venueOpenSince(
       'No hours',
