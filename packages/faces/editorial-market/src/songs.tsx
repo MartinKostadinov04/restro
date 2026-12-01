@@ -11,6 +11,13 @@
 // place is a fact, "with the DJ now" is another, and the one number of minutes on the screen is the
 // venue's own release rule, inside the hold wording. **No table (D170):** nothing here asks for one.
 //
+// **Tonight's queue, and one button (#528).** The room's own list comes from the host (the
+// published file of #525) and carries no amount of anybody's: a request's place and how many
+// distinct guests stand behind it, which is what the queue is ordered by (D166, row 1.5). Each
+// waiting request offers one support at the venue's same one price; a request with the DJ offers
+// none, because it no longer moves, and one he already stands behind says so instead (row 1.3:
+// popularity, never an auction).
+//
 // The music provider's brand mark, its link and its terms' link stand with the results (D182 point
 // 6): the shell owns the piece (`songSourceView`), this only draws it, and it is drawn whenever the
 // search is.
@@ -359,6 +366,93 @@ function greetingLine(
   return stage.kind === 'with_dj' ? words.greetingRefusedWithDj : words.greetingRefusedQueued
 }
 
+/**
+ * Tonight's queue, as the whole room reads it (#528; rows 1.3, 1.5, 1.10, D166). One button per
+ * waiting request: supporting it costs the venue's same one price and moves it up, because the
+ * queue is ordered by how many distinct guests stand behind a song.
+ *
+ * **No amount belongs to a request here** (row 1.3): no entry carries one, there is no total and
+ * nothing says what anybody paid. The one figure on the panel is the venue's own price, said once
+ * in the line above the list, where he is about to commit to it.
+ *
+ * **A request with the DJ is not offered a button.** It no longer moves (that set has no order
+ * inside it, D164), so a button there would take money for a place that cannot change.
+ *
+ * **A guest counts once** (D166): a request he already stands behind says so instead of offering
+ * him a second support, and the command refuses one anyway (`already_supporting`).
+ */
+function Queue({
+  songs,
+  state,
+  words,
+  locale,
+  canSupport,
+}: {
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+  /** The venue is taking requests and can take a payment: without that nothing may be supported. */
+  readonly canSupport: boolean
+}) {
+  const id = useId()
+  const queue = songs.queue
+  if (queue === null) return null
+  const price = state.price
+  const listed = queue.withDj.length + queue.waiting.length
+  const beyond = queue.waitingTotal - queue.waiting.length
+  return (
+    <Panel label={words.queue.title} labelledBy={`${id}-title`}>
+      <h2 id={`${id}-title`}>{words.queue.title}</h2>
+      {listed === 0 ? <p className="sg-note sg-top-8">{words.queue.empty}</p> : null}
+      {canSupport && price !== null && queue.waiting.length > 0 ? (
+        <p className="sg-hint sg-top-8">
+          {words.queue.hint(songAmountText(price.requestMinor, price.currency, locale))}
+        </p>
+      ) : null}
+      {listed === 0 ? null : (
+        <ul className="sg-queue" aria-label={words.queue.title}>
+          {[...queue.withDj, ...queue.waiting].map((item) => {
+            const withDj = item.place === null
+            return (
+              <li key={item.id} data-testid="queue-item" className="sg-queue-item">
+                <p className="sg-song">{item.title}</p>
+                <p className="sg-artist">{item.artist}</p>
+                <p className="sg-place" role="status">
+                  {withDj ? words.queue.withDj : words.queue.place(item.place ?? 1)}
+                </p>
+                <p className="sg-hint">{words.queue.wanted(item.supporters)}</p>
+                {item.mine ? (
+                  <p data-testid="queue-mine" className="sg-hint">
+                    {words.queue.mine}
+                  </p>
+                ) : null}
+                {canSupport && !withDj && !item.mine ? (
+                  <button
+                    type="button"
+                    className="sg-quiet"
+                    data-testid="queue-support"
+                    aria-label={words.queue.supportSong(item.title, item.artist)}
+                    disabled={songs.supporting !== null}
+                    aria-busy={songs.supporting === item.id}
+                    onClick={() => songs.support(item.id)}
+                  >
+                    {songs.supporting === item.id ? words.queue.supporting : words.queue.support}
+                  </button>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {beyond > 0 ? <p className="sg-hint sg-top-8">{words.queue.more(beyond)}</p> : null}
+      {canSupport && queue.waiting.length > 0 ? (
+        <HoldRule words={words} minutes={state.releaseMinutes} />
+      ) : null}
+    </Panel>
+  )
+}
+
 /** One of his own requests, drawn from the stage the host's reading puts it at. */
 function Mine({
   request,
@@ -611,6 +705,11 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
                 ))}
               </ul>
             </section>
+          ) : null}
+          {/* The room's own list, and the one button that supports a song already asked for
+              (#528). Not drawn while he is deciding on a song: that screen is his alone. */}
+          {state.door !== 'off' && songs.picked === null ? (
+            <Queue songs={songs} state={state} words={words} locale={locale} canSupport={canAsk} />
           ) : null}
         </div>
       </>

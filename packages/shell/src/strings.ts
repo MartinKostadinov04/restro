@@ -597,6 +597,33 @@ export interface SongStrings {
     readonly released: string
     readonly joined: string
   }
+  /**
+   * Tonight's queue as the whole room reads it, and the one button that supports a request
+   * somebody else asked for (#528, spec #520 feature set 8; rows 1.3, 1.5, 1.10).
+   *
+   * **No amount belongs to a request here** (row 1.3): the only figure is the venue's one price,
+   * said once where he is about to commit to it, and "moved up" is a shorter place number and
+   * nothing else. Nothing in these words implies a clock (D165).
+   */
+  readonly queue: {
+    readonly title: string
+    readonly empty: string
+    /** The heading over the requests with the DJ, and the line on one of them. */
+    readonly withDjTitle: string
+    readonly withDj: string
+    readonly place: (place: number) => string
+    /** How many distinct guests stand behind it: a count of people, never money (D166). */
+    readonly wanted: (count: number) => string
+    readonly support: string
+    readonly supporting: string
+    /** The button's full name for a screen reader: which song it supports. */
+    readonly supportSong: (title: string, artist: string) => string
+    /** He already stands behind it, his own ask or his own support: it counts him once (D166). */
+    readonly mine: string
+    readonly hint: (price: string) => string
+    /** How many wait beyond the ones listed: a count, never a time. */
+    readonly more: (count: number) => string
+  }
   /** The music provider's mark and terms (D182 point 6). */
   readonly source: { readonly markAlt: string; readonly terms: string }
   readonly refusal: { readonly [R in SongRefusal]: string }
@@ -1367,6 +1394,21 @@ const EN: Strings = {
       released: 'The money was only held, never taken, and it has been released.',
       joined: 'You joined a request somebody else already made, at the same price.',
     },
+    queue: {
+      title: 'Tonight’s queue',
+      empty: 'Nobody has asked for a song yet.',
+      withDjTitle: 'With the DJ now',
+      withDj: 'With the DJ now.',
+      place: (place) => `Number ${place} in the queue.`,
+      wanted: (count) => (count === 1 ? 'One guest wants it.' : `${count} guests want it.`),
+      support: 'Support',
+      supporting: 'Sending…',
+      supportSong: (title, artist) => `Support ${title} by ${artist}`,
+      mine: 'You already want this one.',
+      hint: (price) =>
+        `Supporting costs the same one price: ${price}. The more guests want a song, the further up the queue it goes.`,
+      more: (count) => `And ${count} more waiting.`,
+    },
     source: { markAlt: 'developed with YouTube', terms: 'YouTube Terms of Service' },
     refusal: {
       not_taking: 'Song requests are closed right now.',
@@ -2009,6 +2051,21 @@ const BG: Strings = {
         `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
       released: 'Сумата беше само запазена, не е взета, и вече е освободена.',
       joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
+    },
+    queue: {
+      title: 'Опашката довечера',
+      empty: 'Още никой не е заявил песен.',
+      withDjTitle: 'При диджея в момента',
+      withDj: 'При диджея е в момента.',
+      place: (place) => `На място ${place} в опашката.`,
+      wanted: (count) => (count === 1 ? 'Един гост я иска.' : `${count} гости я искат.`),
+      support: 'Подкрепи',
+      supporting: 'Изпращане…',
+      supportSong: (title, artist) => `Подкрепи ${title} на ${artist}`,
+      mine: 'Вече сте зад тази заявка.',
+      hint: (price) =>
+        `Подкрепата струва същата една цена: ${price}. Колкото повече гости искат една песен, толкова по-напред отива тя в опашката.`,
+      more: (count) => `И още ${count} в опашката.`,
     },
     source: { markAlt: 'developed with YouTube', terms: 'Условия за ползване на YouTube' },
     refusal: {

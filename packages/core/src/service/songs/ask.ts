@@ -92,8 +92,10 @@ export async function askSongRequest(
 ): Promise<ServiceResult> {
   const repeat = await requestOfAction(stx, command.actionId)
   if (repeat !== null) {
+    // `repeated` says this answer wrote nothing: no second request, and no payment row, so the
+    // door above it knows not to hand out a payment handle that would name nothing (#528).
     return accepted(command.actionId, {
-      details: { songRequestId: repeat.id, status: repeat.status },
+      details: { songRequestId: repeat.id, status: repeat.status, repeated: true },
     })
   }
   const settings = await readSongSettings(stx)
@@ -321,7 +323,11 @@ async function addSupport(
   if (request.settledAt !== null) return refuse('request_settled')
   const repeat = await requestOfAction(stx, guest.actionId)
   if (repeat !== null) {
-    return accepted(guest.actionId, { details: { songRequestId: repeat.id, supported: true } })
+    // The same tap again: his support and his payment were written the first time, so this answer
+    // wrote nothing and owns no new handle (#528; see `madeAPayment` in `guest.ts`).
+    return accepted(guest.actionId, {
+      details: { songRequestId: repeat.id, supported: true, repeated: true },
+    })
   }
   const existing = await supportOf(stx, request.id, guest.sessionHash)
   if (existing !== null && existing.withdrawnAt === null) return refuse('already_supporting')
@@ -392,7 +398,9 @@ async function addSupport(
   if (paymentId !== null) stx.owePaymentStep(paymentId)
   await fillAwaitingSet(stx, night, settings)
   return accepted(guest.actionId, {
-    details: { songRequestId: request.id, supporters, supported: true },
+    // `free` says whether a payment was opened at all, which is what decides whether the door above
+    // hands this guest a payment handle (#528): a free request's support opens none.
+    details: { songRequestId: request.id, supporters, supported: true, free: request.isFree },
   })
 }
 

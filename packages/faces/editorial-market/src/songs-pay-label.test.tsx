@@ -77,6 +77,9 @@ function labelOf(mine: Mine): string {
     joined: false,
     withdraw: vi.fn(),
     withdrawing: null,
+    queue: null,
+    support: vi.fn(),
+    supporting: null,
     payForm: { mount },
     payment: {
       requestId: ID,

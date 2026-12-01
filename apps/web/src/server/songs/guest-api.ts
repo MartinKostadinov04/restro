@@ -2,6 +2,7 @@
 //
 //   GET  /api/songs?organization=<tn_>&venue=<vn_>           what the venue takes, its one price, and his own requests
 //   POST /api/songs/ask                                      one song, his optional name, his optional greeting
+//   POST /api/songs/support                                  a request somebody else asked for, at the same one price
 //   POST /api/songs/withdraw                                 his own request, while it is still waiting
 //   GET  /api/songs/payment?organization=&venue=             (handle in X-Restro-Payment) how his hold stands
 //   POST /api/songs/payment?organization=&venue=             (the guest is back from the card form)
@@ -17,7 +18,13 @@
 
 import { randomUUID } from 'node:crypto'
 import { JOB_NAMES, PaymentJobSchema } from '@restro/core'
-import { askForSong, readGuestSongs, readSongPayment, withdrawSong } from '@restro/core/service'
+import {
+  askForSong,
+  readGuestSongs,
+  readSongPayment,
+  supportSong,
+  withdrawSong,
+} from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import {
   SONG_API_MAX_BYTES,
@@ -25,6 +32,8 @@ import {
   SongAskRequestSchema,
   SongPaymentReplySchema,
   type SongRefusal,
+  SongSupportReplySchema,
+  SongSupportRequestSchema,
   SongsStateSchema,
   SongVenueQuerySchema,
   SongWithdrawReplySchema,
@@ -101,7 +110,13 @@ async function bodyOf(request: Request): Promise<unknown | null> {
 
 /**
  * What a command owes the worker, queued in the command's own transaction: its payment steps, and
- * the room's song queue file, which this ask or withdrawal has just moved (#525).
+ * the room's song queue file, which this ask, support or withdrawal has just moved (#525).
+ *
+ * **A support moves the queue** (#528): the file carries each request's `supporters` count, which
+ * is what the queue is ordered by (D166), so a support that did not queue this job would leave the
+ * whole room reading a stale list. The job is the file's only writer (rule 1, D122 §9) and it rides
+ * in the accepted write's own transaction (the outbox of #592): the support counts and the file is
+ * owed, or neither happened.
  */
 function queueSteps(
   scope: SongQueueFileScope,
@@ -198,6 +213,55 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
     return refusal(songRefusalOf(result.code), 409, cookie)
   } catch (error) {
     logError('song_ask_failed', error)
+    return refusal('unavailable', 500)
+  }
+}
+
+/**
+ * `POST /api/songs/support` (#528): this guest stands behind a request somebody else asked for, at
+ * the venue's same one price, as his own payment row on that request (D166, row 1.5). No amount is
+ * sent or answered: there is one price and no bidding.
+ *
+ * **Atomic, or no money at all.** The command alone decides: it takes the night's row and the
+ * request's row, refuses a request that is finished or a second support from the same guest, writes
+ * his support row and his payment row, and owes the worker the hold and the queue file in the same
+ * transaction. Nothing here writes, publishes or calls a provider (rule 1, rule 7, D127). The
+ * action id is the idempotency key: the same tap again answers with the support it already made.
+ */
+export async function handleSongSupport(request: Request, deps: SongsApiDeps): Promise<Response> {
+  const parsed = SongSupportRequestSchema.safeParse(await bodyOf(request))
+  if (!parsed.success) return refusal('invalid_request', 400)
+  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  const form = parsed.data
+  try {
+    const session = songSessionOf(request, form.venue)
+    const cookie =
+      session.issued === null ? undefined : songSessionCookie(request, form.venue, session.issued)
+    const result = await supportSong(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      actionId: form.actionId,
+      sessionHash: session.hash,
+      songRequestId: form.songRequestId,
+      ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
+      queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status === 'accepted') {
+      logInfo('song_supported', { venueId: form.venue })
+      return json(
+        SongSupportReplySchema.parse({
+          ok: true,
+          songRequestId: form.songRequestId,
+          payment: result.paymentHandle === undefined ? null : { handle: result.paymentHandle },
+        }),
+        200,
+        cookie,
+      )
+    }
+    return refusal(songRefusalOf(result.code), 409, cookie)
+  } catch (error) {
+    logError('song_support_failed', error)
     return refusal('unavailable', 500)
   }
 }

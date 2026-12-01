@@ -4,6 +4,12 @@
 // (`GET /api/songs`), the search, the ask, the card step and the withdrawal. Nothing here is a
 // table: the venue is the page's own address (D170), and he is the server's cookie (D165).
 //
+// **Tonight's queue is a published file** (#525, rule 4): the room's list comes from
+// `q/<venue id>.json` on the CDN and never from the database, read again on the cadence of the
+// file's own cache rule. Supporting one of its requests (#528) is a call of its own
+// (`POST /api/songs/support`) with its own action id per request, so a lost answer costs nothing
+// twice; his own card step follows it exactly as it follows an ask.
+//
 // **No local success (D72).** A request shows only once the server's own read says it is his; the
 // ask's answer only starts the card step. The card step is followed by its handle (the page's
 // secret, kept in this tab, never in an address) until the hold stands or ends.
@@ -11,6 +17,7 @@
 // The card form is mounted only through `connectors/card-forms` (D127). Nothing here estimates a
 // time: the one clock it keeps is the form's own deadline, which the server states.
 
+import type { SongQueueFile } from '@restro/core'
 import {
   SONG_MIN_LETTERS,
   type SongAskReply,
@@ -18,17 +25,22 @@ import {
   type SongChoice,
   type SongPaymentReply,
   SongPaymentReplySchema,
+  type SongQueueView,
   type SongRefusal,
   type SongSearchStatus,
+  SongSupportReplySchema,
   type SongsBinding,
   type SongsState,
   SongsStateSchema,
   SongWithdrawReplySchema,
+  songQueueViewOf,
 } from '@restro/shell'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { searchSongsAction } from '@/music/actions'
+import { CDN_BASE } from '../../guest/cdn'
 import { type TabStorage, tabStorage } from '../../guest/context'
+import { type LoadDeps, loadSongQueueFile } from '../../guest/load'
 
 /** How long the page waits after the last keystroke before it searches. */
 const TYPING_PAUSE_MS = 350
@@ -36,6 +48,12 @@ const TYPING_PAUSE_MS = 350
 const PAYMENT_POLL_MS = 2_000
 /** How often it reads his requests while any is still going. */
 const STATE_POLL_MS = 6_000
+/**
+ * How often the room's queue file is read (#528). The file's own cache rule is fifteen seconds and
+ * the worker writes it at most once every five (`SONG_QUEUE_MERGE_SECONDS`), so reading it faster
+ * than this only costs the CDN a round trip and tells a phone nothing new.
+ */
+const QUEUE_POLL_MS = 15_000
 
 const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
 const keptKey = (venueId: string) => `restro.songs.payment.${venueId}`
@@ -101,15 +119,56 @@ export function useSongs(
   const [refusal, setRefusal] = useState<SongRefusal | null>(null)
   const [joined, setJoined] = useState(false)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
+  const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
+  const [queueReads, setQueueReads] = useState(0)
+  const [supporting, setSupporting] = useState<string | null>(null)
   const [kept, setKept] = useState<KeptPayment | null>(null)
   const [reply, setReply] = useState<SongPaymentReply | null>(null)
   const returned = useRef(false)
   const [nudge, setNudge] = useState(0)
   // One action id per tap that is still unanswered: the same tap again is the same request.
   const actionId = useRef<string | null>(null)
+  /** The same, per request he is supporting: one unanswered support each (#528). */
+  const supportActions = useRef(new Map<string, string>())
   const widerNext = useRef(false)
 
   const refresh = useCallback(() => setReads((n) => n + 1), [])
+  const refreshQueue = useCallback(() => setQueueReads((n) => n + 1), [])
+  const files = useMemo<LoadDeps>(() => ({ fetch: (url) => fetch(url), base: CDN_BASE }), [])
+
+  // Tonight's queue, from the published file every phone in the room reads (#525, rule 4). No file
+  // is "nothing is waiting", never an error; a read that fails leaves the list as it was.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `queueReads` only re-runs the read
+  useEffect(() => {
+    if (venue === null) return
+    let alive = true
+    loadSongQueueFile(files, venue).then(
+      (file) => {
+        if (alive) setQueueFile(file)
+      },
+      () => {
+        // The next read tries again.
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [files, venue, queueReads])
+
+  useEffect(() => {
+    if (venue === null) return
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshQueue()
+    }, QUEUE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [venue, refreshQueue])
+
+  // Which of the room's requests this phone already stands behind is his own reading's to say, so
+  // the queue's view is built from both and never from a local success (D72, D166).
+  const queue = useMemo<SongQueueView | null>(
+    () => (queueFile === null ? null : songQueueViewOf(queueFile, state?.mine ?? [])),
+    [queueFile, state],
+  )
 
   // What the venue takes and his own requests.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` only re-runs the read
@@ -372,6 +431,59 @@ export function useSongs(
     [organization, venue, refresh],
   )
 
+  /**
+   * Stands behind a request somebody else asked for, at the same one price (#528, row 1.5). One
+   * action id per request, kept until the server answers: a lost answer tapped again is the same
+   * support and takes money once (D58). His card step follows it as an ask's does.
+   */
+  const support = useCallback(
+    (songRequestId: string) => {
+      if (organization === null || venue === null) return
+      let actionId = supportActions.current.get(songRequestId)
+      if (actionId === undefined) {
+        actionId = crypto.randomUUID()
+        supportActions.current.set(songRequestId, actionId)
+      }
+      setSupporting(songRequestId)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/support', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              organization,
+              venue,
+              actionId,
+              songRequestId,
+              ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+            }),
+            cache: 'no-store',
+          })
+          const parsed = SongSupportReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          const answer = parsed.data
+          supportActions.current.delete(songRequestId)
+          if (answer.ok) {
+            if (answer.payment !== null) {
+              const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
+              writeKept(tabStorage(), venue, next)
+              setReply(null)
+              setKept(next)
+            }
+            refresh()
+            refreshQueue()
+          } else setRefusal(answer.refusal)
+        } catch {
+          // The answer was lost: the same tap again is the same support (the action id stays).
+          setRefusal('unavailable')
+        }
+        setSupporting(null)
+      })()
+    },
+    [organization, venue, name, refresh, refreshQueue],
+  )
+
   const cardReturned = useCallback(() => {
     returned.current = true
     setNudge((n) => n + 1)
@@ -396,6 +508,7 @@ export function useSongs(
     retry: () => {
       setStage('loading')
       refresh()
+      refreshQueue()
     },
     query,
     setQuery,
@@ -419,6 +532,9 @@ export function useSongs(
     joined,
     withdraw,
     withdrawing,
+    queue,
+    support,
+    supporting,
     payment: kept === null ? null : { requestId: kept.requestId, reply },
     cardReturned,
     markRedirect,
