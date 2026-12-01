@@ -353,6 +353,8 @@ describe('buildJobs', () => {
       JOB_NAMES.serviceHoursTick,
       // The song night's clock (#523): the ninety minutes and the night's sweep, database only.
       JOB_NAMES.songNightTick,
+      // The song door's automatic stop (#709): the venue's hours, database only.
+      JOB_NAMES.songDoorTick,
       // The floor reading (#71) needs no sealing keys: the simulated POS has no credentials.
       JOB_NAMES.floorRead,
       JOB_NAMES.floorReadTick,
@@ -417,6 +419,8 @@ describe('buildJobs', () => {
       JOB_NAMES.serviceHoursTick,
       // The song night's clock (#523): the ninety minutes and the night's sweep, database only.
       JOB_NAMES.songNightTick,
+      // The song door's automatic stop (#709): the venue's hours, database only.
+      JOB_NAMES.songDoorTick,
       JOB_NAMES.barsyConnect,
       JOB_NAMES.barsyFullPull,
       JOB_NAMES.barsyIncremental,
