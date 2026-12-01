@@ -19,6 +19,13 @@ const TOKENS = `
 .rm {
   --rm-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --rm-dur-press: 140ms;
+}
+/* The touch lines are on the controls of these pages only, so the menu around them behaves as before. */
+.rm-venuelink,
+.sg-result,
+.sg-btn,
+.sg-quiet,
+.sg-source a {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
@@ -193,7 +200,7 @@ export const SONGS_CSS = `${TOKENS}
   transition: transform var(--rm-dur-press) var(--rm-ease-out);
 }
 .sg-result:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 .sg-result:focus-visible {
   outline: 3px solid var(--rm-accent-text);
@@ -222,8 +229,12 @@ export const SONGS_CSS = `${TOKENS}
 }
 .sg-source img {
   display: block;
+  animation: none;
   max-width: 100%;
   height: auto;
+}
+.sg-source a:active {
+  background: color-mix(in srgb, var(--rm-text) 10%, transparent);
 }
 .sg-terms {
   color: var(--rm-muted);
@@ -297,7 +308,7 @@ export const SONGS_CSS = `${TOKENS}
   box-sizing: border-box;
   min-height: 44px;
   margin-top: 8px;
-  padding: 0 16px;
+  padding: 8px 16px;
   border: 1px solid var(--rm-accent-text);
   border-radius: var(--rm-pill);
   background: transparent;
@@ -351,6 +362,18 @@ export const SONGS_CSS = `${TOKENS}
   font-size: calc(16px * var(--rm-type));
   font-weight: var(--rm-subheading-weight);
 }
+.sg-page .sg-top-0 {
+  margin-top: 0;
+}
+.sg-page .sg-top-8 {
+  margin-top: 8px;
+}
+.sg-page .sg-top-14 {
+  margin-top: 14px;
+}
+.sg-page .sg-top-16 {
+  margin-top: 16px;
+}
 .sg-form {
   margin-top: 12px;
   min-width: 0;
@@ -365,6 +388,9 @@ export const SONGS_CSS = `${TOKENS}
     transform: none;
     background: var(--rm-accent);
     color: var(--rm-on-accent);
+  }
+  .sg-result:active .sg-result-artist {
+    color: inherit;
   }
   .sg-btn:active:not(:disabled) {
     transform: none;

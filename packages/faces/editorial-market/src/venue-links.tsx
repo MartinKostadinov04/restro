@@ -8,7 +8,7 @@ import type { FaceHostProps, SongStrings } from '@restro/shell'
 import { NoteIcon } from './icons'
 
 /** A path of the host's own (`/m/…`): never another site, never a script. */
-const OWN_PATH = /^\/(?!\/)\S*$/
+const OWN_PATH = /^\/(?![/\\])[^\s\\]*$/
 
 /** True when the host gave a link the face draws. */
 export function hasSongEntry(links: FaceHostProps['venueLinks']): boolean {

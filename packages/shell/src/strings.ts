@@ -517,6 +517,8 @@ export interface SongStrings {
   readonly retry: string
   readonly closed: { readonly title: string; readonly text: string }
   readonly off: { readonly title: string; readonly text: string }
+  /** A template that has no song screen: the host's notice. */
+  readonly unavailable: { readonly title: string; readonly text: string }
   readonly noPrice: string
   /** The venue cannot take a card payment now, so no request can be taken. */
   readonly cannotPay: string
@@ -1260,6 +1262,10 @@ const EN: Strings = {
       text: 'The DJ isn’t taking requests right now. Come back a little later.',
     },
     off: { title: 'No song requests here', text: 'This venue doesn’t take song requests.' },
+    unavailable: {
+      title: 'Song requests aren’t available',
+      text: 'This page can’t take song requests.',
+    },
     noPrice: 'This venue hasn’t set a price for requests yet, so none can be taken.',
     cannotPay: 'Paying isn’t available here right now, so requests can’t be taken.',
     search: {
@@ -1314,7 +1320,7 @@ const EN: Strings = {
       another: 'Ask for another song',
       unknownSong: 'Song',
       releasedNotInTime: (minutes) =>
-        `It did not play within ${minutes} minutes, so we released the money. Nothing was charged.`,
+        `It did not play within ${minutes} minutes, so we released the money. It was only held, never charged.`,
       released: 'The money was only held, never charged, and it has been released.',
       joined: 'You joined a request somebody else already made, at the same price.',
     },
@@ -1871,7 +1877,7 @@ const BG: Strings = {
     title: 'Заявки за песни',
     intro: 'Поискайте от диджея да пусне песен.',
     loadFailed: 'Страницата не се зареди. Проверете връзката и опитайте пак.',
-    retry: 'Опитайте пак',
+    retry: 'Опитай пак',
     closed: {
       title: 'Заявките са спрени',
       text: 'В момента диджеят не приема заявки. Върнете се малко по-късно.',
@@ -1879,6 +1885,10 @@ const BG: Strings = {
     off: {
       title: 'Тук няма заявки за песни',
       text: 'Това заведение не приема заявки за песни.',
+    },
+    unavailable: {
+      title: 'Заявките за песни не са налични',
+      text: 'Тази страница не приема заявки за песни.',
     },
     noPrice: 'Заведението още не е определило цена за заявките, затова не могат да се приемат.',
     cannotPay: 'В момента плащането не е налично, затова не може да се приемат заявки.',
@@ -1935,7 +1945,7 @@ const BG: Strings = {
       another: 'Заяви друга песен',
       unknownSong: 'Песен',
       releasedNotInTime: (minutes) =>
-        `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Нищо не е удържано.`,
+        `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, никога удържана.`,
       released: 'Сумата беше само запазена, никога удържана, и вече е освободена.',
       joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
     },

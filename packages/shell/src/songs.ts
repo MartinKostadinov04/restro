@@ -331,6 +331,17 @@ export function songAmountText(minor: number, currency: string, locale: Locale):
   return formatMoney(minor, currency as Parameters<typeof formatMoney>[1], locale)
 }
 
+/**
+ * The time a card step must be finished by (the form's own deadline, which the server states), as
+ * the guest writes a clock time: hours and minutes in his language. Not a queue estimate.
+ */
+export function songFormEndsText(endsAt: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale === 'bg_BG' ? 'bg-BG' : 'en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(endsAt))
+}
+
 /** What he pays: the request, and the greeting's own price when he adds one. Integer minor units. */
 export function songTotalMinor(
   price: { readonly requestMinor: number; readonly tiedGreetingMinor: number | null },

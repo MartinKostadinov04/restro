@@ -270,6 +270,26 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
   })
 })
 
+describe('asking again', () => {
+  it('offers "Ask for another song" on a played or ended request and focuses the search', () => {
+    draw(
+      'en_US',
+      {},
+      {
+        ...STATE,
+        mine: [request({ status: 'played', moneyState: 'captured', canWithdraw: false })],
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for another song' }))
+    expect(document.activeElement?.getAttribute('data-song-search')).not.toBeNull()
+  })
+
+  it('offers it on no request that is still waiting', () => {
+    draw('en_US', {}, { ...STATE, mine: [request()] })
+    expect(screen.queryByRole('button', { name: 'Ask for another song' })).toBeNull()
+  })
+})
+
 describe('what the screen sends and what it shows (D72)', () => {
   it('sends the ask and shows no request that the host has not read back as his', () => {
     const ask = vi.fn()
@@ -382,6 +402,7 @@ describe('the menu’s entry', () => {
       'https://example.test/songs',
       '//example.test/songs',
       'javascript:alert(1)',
+      '/\\evil.test',
     ]) {
       expect(html({ songRequests: bad })).not.toContain('menu.song_requests')
     }

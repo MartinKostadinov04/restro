@@ -202,7 +202,7 @@ export function SongsPage({ address }: { readonly address: GuestAddress }) {
     )
   }
   if (Screen === null) {
-    return <MenuNotice title={words.off.title} text={words.off.text} lang={lang} />
+    return <MenuNotice title={words.unavailable.title} text={words.unavailable.text} lang={lang} />
   }
   if (view === null || Screen === undefined) {
     return <MenuSkeleton label={guest.loading} lang={lang} />

@@ -22,6 +22,7 @@ import {
   type SongStrings,
   type SongsHostProps,
   songAmountText,
+  songFormEndsText,
   songMoneyWord,
   songSourceView,
   songStage,
@@ -107,7 +108,7 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
               : ''
   return (
     <Panel label={words.search.label}>
-      <div className="sg-field" style={{ marginTop: 0 }}>
+      <div className="sg-field sg-top-0">
         <label className="sg-label" htmlFor={`${id}-search`}>
           {words.search.label}
         </label>
@@ -115,6 +116,7 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
           id={`${id}-search`}
           className="sg-input"
           type="search"
+          data-song-search=""
           enterKeyHint="search"
           autoComplete="off"
           autoCorrect="off"
@@ -124,7 +126,7 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
           aria-describedby={`${id}-hint`}
         />
       </div>
-      <p id={`${id}-hint`} role="status" className="sg-hint" style={{ marginTop: 8 }}>
+      <p id={`${id}-hint`} role="status" className="sg-hint sg-top-8">
         {status}
       </p>
       {songs.hits.length > 0 ? (
@@ -145,9 +147,7 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
         </ul>
       ) : null}
       {songs.narrowed && songs.hits.length > 0 ? (
-        <p className="sg-hint" style={{ marginTop: 8 }}>
-          {words.search.narrowed}
-        </p>
+        <p className="sg-hint sg-top-8">{words.search.narrowed}</p>
       ) : null}
       {songs.searchStatus === 'done' && typed >= SONG_MIN_LETTERS ? (
         <button type="button" className="sg-quiet" onClick={songs.searchWider}>
@@ -228,9 +228,7 @@ function Decide({
           </p>
         </div>
       ) : null}
-      <p className="sg-hint" style={{ marginTop: 14 }}>
-        {words.decide.sameSong}
-      </p>
+      <p className="sg-hint sg-top-14">{words.decide.sameSong}</p>
       <HoldRule words={words} minutes={state.releaseMinutes} />
       {songs.refusal !== null ? (
         <p role="alert" className="sg-refusal">
@@ -259,7 +257,9 @@ function Mine({
   state,
   words,
   view,
+  canAskAgain,
 }: {
+  readonly canAskAgain: boolean
   readonly request: SongGuestRequest
   readonly songs: Binding
   readonly state: State
@@ -283,14 +283,7 @@ function Mine({
           ) : (
             <>
               <p>{words.card.text}</p>
-              <p className="sg-hint">
-                {words.card.by(
-                  new Intl.DateTimeFormat(bcp47(locale), {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  }).format(new Date(form.endsAt)),
-                )}
-              </p>
+              <p className="sg-hint">{words.card.by(songFormEndsText(form.endsAt, locale))}</p>
               {songs.payForm === undefined ? null : (
                 <div className="sg-form" data-testid="song-card-form">
                   <FormSlot
@@ -349,6 +342,15 @@ function Mine({
           ) : null}
         </div>
       ) : null}
+      {canAskAgain && (stage.kind === 'played' || stage.kind === 'ended') ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          onClick={() => document.querySelector<HTMLElement>('[data-song-search]')?.focus()}
+        >
+          {words.mine.another}
+        </button>
+      ) : null}
       {request.canWithdraw ? (
         <button
           type="button"
@@ -378,14 +380,14 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
     body = (
       <div className="sg-stack">
         <p role="alert">{words.loadFailed}</p>
-        <button type="button" className="sg-btn" style={{ marginTop: 0 }} onClick={songs.retry}>
+        <button type="button" className="sg-btn sg-top-0" onClick={songs.retry}>
           {words.retry}
         </button>
       </div>
     )
   } else if (state === null) {
     body = (
-      <p role="status" className="sg-note" style={{ marginTop: 16 }}>
+      <p role="status" className="sg-note sg-top-16">
         {stringsFor(locale).guest.loading}
       </p>
     )
@@ -426,13 +428,13 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
             </p>
           ) : null}
           {songs.refusal !== null && songs.picked === null ? (
-            <p role="alert" className="sg-refusal" style={{ marginTop: 0 }}>
+            <p role="alert" className="sg-refusal sg-top-0">
               {words.refusal[songs.refusal]}
             </p>
           ) : null}
           {state.mine.length > 0 ? (
             <section aria-label={words.mine.title}>
-              <h2 style={{ margin: 0 }}>{words.mine.title}</h2>
+              <h2 className="sg-top-0">{words.mine.title}</h2>
               <ul className="sg-mine">
                 {state.mine.map((request) => (
                   <Mine
@@ -442,6 +444,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
                     state={state}
                     words={words}
                     view={view}
+                    canAskAgain={canAsk && songs.picked === null}
                   />
                 ))}
               </ul>
