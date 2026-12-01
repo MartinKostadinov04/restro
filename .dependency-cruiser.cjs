@@ -56,16 +56,6 @@ const IO_PACKAGES = ['pg', 'pg-boss', 'postgres'].flatMap((name) => [
   `(^|/)node_modules/${name}/`,
 ])
 
-/**
- * The one file of a module that imports another module (#466). Tonight's "Needs you" row asks what
- * became of a cancelled booking's money in the reservation's own money dialog (D136), so the
- * ordering module imports reservations/reservation-money.tsx: two modules sharing one dialog. It is
- * named here, not hidden, until that dialog and the types it needs (a reservation's run spec and
- * answers) move to src/service/ in a ticket of their own. The file is left out of the main rule only
- * so that rule 5c can hold it to that single import.
- */
-const MODULE_IMPORT_EXCEPTIONS = ['^apps/web/src/ordering/action-rows\\.tsx$']
-
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -403,15 +393,14 @@ module.exports = {
     //     server, ...). The cruiser resolves the web app's `@/` alias (tsconfig.depcruise.json, #720),
     //     so an alias import reaches the rule as an apps/web/src path; the `^@/` patterns are kept
     //     as a harmless second form. `$1` is the importing file's own module, which it may import
-    //     freely.
+    //     freely. No file is excepted (#719: the reservation money dialog moved to service/).
     {
       name: 'modules-do-not-import-modules',
       severity: 'error',
       comment:
-        'A file in apps/web/src/ordering, reservations, songs or venue-settings must not import a file of another of those folders. What two modules share moves to apps/web/src/service/. The named exceptions are MODULE_IMPORT_EXCEPTIONS at the top of this file, each with its reason.',
+        'A file in apps/web/src/ordering, reservations, songs or venue-settings must not import a file of another of those folders. What two modules share moves to apps/web/src/service/. There is no exception.',
       from: {
         path: '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
-        pathNot: MODULE_IMPORT_EXCEPTIONS,
       },
       to: {
         path: [
@@ -419,29 +408,6 @@ module.exports = {
           '^@/(ordering|reservations|songs|venue-settings)/',
         ],
         pathNot: ['^apps/web/src/$1/', '^@/$1/'],
-      },
-    },
-
-    // 5c. The one exception to 5b, narrowed to one import: the ordering action rows (excluded from
-    //     5b above) may import reservations/reservation-money, in either form, and nothing else of
-    //     another module. Same targets as 5b, minus its own folder and that one file.
-    {
-      name: 'action-rows-import-only-reservation-money',
-      severity: 'error',
-      comment:
-        'apps/web/src/ordering/action-rows.tsx may import from another module only apps/web/src/reservations/reservation-money (the reservation money dialog, D136); anything else of reservations, songs or venue-settings is refused as in modules-do-not-import-modules.',
-      from: { path: MODULE_IMPORT_EXCEPTIONS },
-      to: {
-        path: [
-          '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
-          '^@/(ordering|reservations|songs|venue-settings)/',
-        ],
-        pathNot: [
-          '^apps/web/src/ordering/',
-          '^@/ordering/',
-          '^apps/web/src/reservations/reservation-money\\.tsx$',
-          '^@/reservations/reservation-money$',
-        ],
       },
     },
 
