@@ -153,6 +153,12 @@ export const JOB_NAMES = {
    */
   songNightTick: 'song-night-tick',
   /**
+   * Scheduled, every minute (#709; D168, D171): at a venue's automatic stop (its closing hour, less
+   * the song settings' minutes) closes the door to song requests (`songs.auto_stop`). Not sent by
+   * anyone else.
+   */
+  songDoorTick: 'song-door-tick',
+  /**
    * Scheduled, every minute (#82, D120, D122 §4): from 2 hours before a venue opens, every 10
    * minutes, checks that Restro can work with its POS (the connector's probe) and, from 30
    * minutes before, alerts when it cannot. Nothing on a closed night. Not sent by anyone else.
