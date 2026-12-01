@@ -1,0 +1,35 @@
+{
+  "about": "D174's refresh, by id and out of the abundant bucket: three songs we already hold are asked for, the service returns two of them with their details as they stand now, and says nothing about the third. The third is `gone` — taken down or made private — and nothing is deleted here: the purge job drops it once its thirty days are up.",
+  "source": "Built from the response shape on https://developers.google.com/youtube/v3/docs/videos/list, trimmed to the `fields` mask this package sends. Not a capture of a live call.",
+  "calls": [
+    {
+      "endpoint": "videos",
+      "expect": { "part": "snippet,contentDetails", "id": "yKNxeF4KMsY,bbbbbbbbbb2,cccccccccc9" },
+      "body": {
+        "items": [
+          {
+            "id": "yKNxeF4KMsY",
+            "snippet": {
+              "title": "Coldplay - Yellow (Official Video)",
+              "channelTitle": "Coldplay",
+              "categoryId": "10",
+              "liveBroadcastContent": "none",
+              "thumbnails": { "high": { "url": "https://i.ytimg.com/vi/yKNxeF4KMsY/hqdefault.jpg" } }
+            },
+            "contentDetails": { "duration": "PT4M32S", "regionRestriction": { "blocked": ["BG"] } }
+          },
+          {
+            "id": "bbbbbbbbbb2",
+            "snippet": {
+              "title": "Coldplay - Clocks (Official Video)",
+              "channelTitle": "ColdplayVEVO",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT5M7S" }
+          }
+        ]
+      }
+    }
+  ]
+}

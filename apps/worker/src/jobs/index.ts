@@ -49,6 +49,7 @@ import { createSealTableCodesJob } from './seal-table-codes'
 import { createServiceDayJob, serviceDayTick } from './service-day'
 import { createPreOpeningJobs, serviceHoursTick } from './service-hours'
 import { songNightTick } from './song-nights'
+import { hasMusicKey, songRefreshJob } from './song-refresh'
 import { createStockJobs } from './stock'
 import type { JobDefinition } from './types'
 import { createWalletDomainJob } from './wallet-domain'
@@ -67,9 +68,19 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   // With a Telegram bot token the end of the service day also sends the venue's group its
   // end-of-night message (#86); without one the tick only closes the day.
   const telegram = config.alerts === undefined ? null : telegramClientOf(config.alerts)
-  const fixedJobs = jobs.map((job) =>
-    job === serviceDayTick && telegram !== null ? createServiceDayJob({ telegram }) : job,
-  )
+  // The nightly song refresh (#522; D174) needs the platform's music key and nothing else: without
+  // it no row is refreshed, the log says so once, and the catalogue ages out through the purge,
+  // which is the cautious direction.
+  const musicRefresh = songRefreshJob()
+  const fixedJobs = [
+    ...jobs.map((job) =>
+      job === serviceDayTick && telegram !== null ? createServiceDayJob({ telegram }) : job,
+    ),
+    ...(hasMusicKey() ? [musicRefresh] : []),
+  ]
+  if (!hasMusicKey()) {
+    log.warn('MUSIC_SEARCH_API_KEY is not set: the song-refresh job is not registered')
+  }
   // The worker only stores photos; the signing secret is for links the web app hands out, which
   // this process never makes. A random one keeps the local store's constructor satisfied.
   const assetStore = await createAssetStore(config.assets, randomBytes(32).toString('hex'))

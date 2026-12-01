@@ -534,6 +534,93 @@ describe('paying: the worker calls the provider, the web only through its connec
   })
 })
 
+describe('the music search: its own layer, two importers (D182)', () => {
+  const music: Files = {
+    ...base,
+    'packages/music/youtube/src/index.ts': 'export const music = 1',
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'packages/payments/sim-pay/src/index.ts': 'export const simPay = 1',
+  }
+
+  it('rejects the music package from every other path of the web app, the pure layers, core, db, a connector and a payment provider', async () => {
+    const lines = await expectRules(
+      {
+        ...music,
+        // Every other path under apps/web, the guest page and a screen included.
+        'apps/web/src/guest/song.tsx': "import '@restro/youtube'",
+        'apps/web/src/tonight/queue.ts': "import '../../../../packages/music/youtube/src/index'",
+        'apps/web/app/api/songs/route.ts': "import '@restro/youtube'",
+        // Refused by name in D182 point 4.
+        'packages/shell/src/song.ts': "import '@restro/youtube'",
+        'packages/faces/some-face/src/song.ts': "import '@restro/youtube'",
+        'packages/core/src/service/songs.ts': "import '@restro/youtube'",
+        'packages/db/src/songs.ts': "import '@restro/youtube'",
+        'packages/barsy/src/songs.ts': "import '@restro/youtube'",
+        'packages/payments/sim-pay/src/songs.ts': "import '@restro/youtube'",
+      },
+      [
+        'music-only-from-web-music-and-worker',
+        // A face breaks its own rule as well by importing anything but react and the shell; the
+        // music rule is the one this case is about, and both firing is correct.
+        'faces-only-react-and-shell',
+      ],
+    )
+    expect(
+      lines.filter((line) => line.startsWith('music-only-from-web-music-and-worker')),
+    ).toHaveLength(9)
+  })
+
+  it("allows the web app's music folder, the worker and the package itself", async () => {
+    await expectRules(
+      {
+        ...music,
+        'apps/web/src/music/search.ts':
+          "import '@restro/youtube'\nimport '../../../../packages/music/youtube/src/index'",
+        'apps/worker/src/jobs/song-refresh.ts': "import '@restro/youtube'",
+        'packages/music/youtube/src/search.ts': "import './index'",
+      },
+      [],
+    )
+  })
+})
+
+describe("the song catalogue's one writer: two callers (D173, #522)", () => {
+  const catalogue: Files = {
+    ...base,
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'packages/core/src/service/song-catalogue.ts': 'export const recordSongs = 1',
+  }
+
+  it("rejects every other caller: the worker's other jobs, an API route and core's own service", async () => {
+    const lines = await expectRules(
+      {
+        ...catalogue,
+        'apps/worker/src/jobs/night-report.ts':
+          "import '../../../../packages/core/src/service/song-catalogue'",
+        'apps/web/app/api/songs/route.ts':
+          "import '../../../../../packages/core/src/service/song-catalogue'",
+        'packages/core/src/service/orders.ts': "import './song-catalogue'",
+      },
+      ['song-catalogue-only-from-its-two-callers'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it("allows the web app's song folder, the worker's refresh job and the writer's own test", async () => {
+    await expectRules(
+      {
+        ...catalogue,
+        'apps/web/src/server/songs/catalogue.ts':
+          "import '../../../../../packages/core/src/service/song-catalogue'",
+        'apps/worker/src/jobs/song-refresh.ts':
+          "import '../../../../packages/core/src/service/song-catalogue'",
+        'packages/core/src/service/song-catalogue.test.ts': "import './song-catalogue'",
+      },
+      [],
+    )
+  })
+})
+
 describe('sealed credentials: only the worker opens them (D55)', () => {
   const seal: Files = {
     'packages/core/src/seal/index.ts': 'export const seal = 1',

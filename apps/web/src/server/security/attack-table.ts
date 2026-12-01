@@ -13,6 +13,7 @@ import * as soldOut from '@/composer/sold-out-actions'
 import * as tags from '@/composer/tag-actions'
 import * as simPay from '@/connectors/sim-pay/onboarding-actions'
 import * as i18n from '@/i18n/actions'
+import * as music from '@/music/actions'
 import * as switching from '@/server/actions'
 import * as guestFeatures from '@/server/composer/guest-features-actions'
 import * as design from '@/server/design/actions'
@@ -77,6 +78,14 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'revokePushAction',
     call: (v) => tonight.revokePushAction({ venueId: v.venues[0].id, endpoint: v.pushEndpoint }),
+  },
+  // The guest song search (#522; D182). It takes a table code rather than a session, and the
+  // ration behind it is one key's for the whole platform: a code of a venue that is not taking
+  // requests must buy nothing — no unit spent, no song named, whoever is holding the code.
+  {
+    action: 'searchSongsAction',
+    call: (v) =>
+      music.searchSongsAction({ tableCode: v.venues[0].tableCode, query: 'edno na sto' }),
   },
   // The composer.
   {

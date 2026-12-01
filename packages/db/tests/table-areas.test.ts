@@ -143,6 +143,9 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   song_supports: 'core',
   song_awaiting: 'core',
   song_cooldowns: 'core',
+  // The music search's daily count (#522): nobody's venue and nobody's money — one row per
+  // provider per the service's quota day. Core, like the catalogue it rations calls for.
+  music_searches: 'core',
   // jobs: the worker's own bookkeeping
   worker_heartbeats: 'jobs',
 }

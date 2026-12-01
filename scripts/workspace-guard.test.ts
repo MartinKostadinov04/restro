@@ -153,6 +153,8 @@ describe('the real workspace', () => {
       'packages/faces/*',
       'packages/connectors/*',
       'packages/payments/*',
+      // The music service's own folder: neither a POS connector nor a payment provider (D182).
+      'packages/music/*',
     ])
   })
 })

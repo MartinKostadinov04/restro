@@ -1,0 +1,18 @@
+{
+  "about": "The service refuses the search because the key's day is spent. We ration below its ceiling ourselves, so this should never be what stops a night — but when it is, the failure says `quota` and the caller stops asking until the quota day turns over.",
+  "source": "The reason and its status are the ones https://developers.google.com/youtube/v3/docs/errors documents: `quotaExceeded (403)`, \"The request cannot be completed because you have exceeded your quota.\" That page does not document the envelope's own shape, so this fixture carries only the `error.errors[]` entry it names and no undocumented detail. Not a capture of a live call.",
+  "calls": [
+    {
+      "endpoint": "search",
+      "expect": { "type": "video" },
+      "status": 403,
+      "body": {
+        "error": {
+          "code": 403,
+          "message": "The request cannot be completed because you have exceeded your quota.",
+          "errors": [{ "reason": "quotaExceeded", "domain": "youtube.quota" }]
+        }
+      }
+    }
+  ]
+}

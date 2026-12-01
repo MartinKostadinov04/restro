@@ -1,0 +1,66 @@
+{
+  "about": "A search for a podcast's own title. The service's Music category and the query's Boolean NOT do not stop every one of them, so the filters do: all four results name a spoken format, in Bulgarian or in English, and the guest is shown nothing.",
+  "source": "Built from the response shapes on https://developers.google.com/youtube/v3/docs/videos/list, trimmed to the `fields` mask this package sends. Not a capture of a live call.",
+  "calls": [
+    {
+      "endpoint": "search",
+      "expect": { "type": "video", "videoCategoryId": "10" },
+      "body": {
+        "items": [
+          { "id": { "videoId": "aaaaaaaaaa1" } },
+          { "id": { "videoId": "aaaaaaaaaa2" } },
+          { "id": { "videoId": "aaaaaaaaaa3" } },
+          { "id": { "videoId": "aaaaaaaaaa4" } }
+        ]
+      }
+    },
+    {
+      "endpoint": "videos",
+      "expect": { "id": "aaaaaaaaaa1,aaaaaaaaaa2,aaaaaaaaaa3,aaaaaaaaaa4" },
+      "body": {
+        "items": [
+          {
+            "id": "aaaaaaaaaa1",
+            "snippet": {
+              "title": "Music Makers Podcast - 112",
+              "channelTitle": "Music Makers",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT1H2M4S" }
+          },
+          {
+            "id": "aaaaaaaaaa2",
+            "snippet": {
+              "title": "Музикален подкаст - епизод 7",
+              "channelTitle": "Радио Разговори",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT47M9S" }
+          },
+          {
+            "id": "aaaaaaaaaa3",
+            "snippet": {
+              "title": "Интервю с групата - целият запис",
+              "channelTitle": "Сцена БГ",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT33M0S" }
+          },
+          {
+            "id": "aaaaaaaaaa4",
+            "snippet": {
+              "title": "Reaction - first time hearing this album",
+              "channelTitle": "Reaction Room",
+              "categoryId": "10",
+              "liveBroadcastContent": "none"
+            },
+            "contentDetails": { "duration": "PT21M30S" }
+          }
+        ]
+      }
+    }
+  ]
+}

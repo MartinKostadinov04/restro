@@ -16,7 +16,9 @@
 //                 `versionsToPurge`, the change log past two months, and the service rows past
 //                 their retention (#84, D111, D122 §7: `purgeService`), the payments 18 months
 //                 after they settled among them (#112), and the provider's notices 18 months
-//                 after they arrived (#166: `purgeProviderNotices`, outside any organisation).
+//                 after they arrived (#166: `purgeProviderNotices`, outside any organisation),
+//                 and the song rows nothing refers to any more with the search's spent days
+//                 (#522: `purgeCatalogue`, outside any organisation too).
 //
 // A venue's payments are money records kept 18 months (D122 §9): a deleted venue is purged only
 // once every payment of it is due (#112, with D83), so its purge waits (`payments_kept`) while one
@@ -77,12 +79,14 @@ import {
   jobRuns,
   menuRoutes,
   menus,
+  musicSearches,
   nodes,
   placements,
   places,
   publishPointers,
   purgeLog,
   snapshots,
+  songs,
   sourceLinks,
   sourceRecords,
   tags,
@@ -117,6 +121,9 @@ import { type RunReport, trackedRun } from '../sync/run'
 // `withoutSecrets` is the backup job's, and exported for this: the two jobs that belong to no
 // venue tell the same team chat, and neither may put a connection string in a message.
 import { withoutSecrets } from './db-backup'
+// The refresh job's own read of what still refers to a song: one definition, used by the job that
+// keeps those rows fresh and by the step that erases the rest.
+import { referredSongIds } from './song-refresh'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
 export interface PurgeJobDeps {
@@ -1108,6 +1115,104 @@ export async function purgeProviderNotices(
   })
 }
 
+/**
+ * How long a song row may go unrefreshed before the purge drops it (#522; D174). The provider's
+ * policies cap stored data at thirty calendar days and then require it to be deleted or refreshed;
+ * the refresh job asks about every row something refers to at twenty-one days, so a row still here
+ * at thirty is one nothing refers to, or one the service no longer returns. Either way it goes.
+ */
+export const SONG_CACHE_DAYS = 30
+
+/**
+ * How long the search's daily counts are kept (#522). They are a count per day of the platform's
+ * ration, not a record of anything: a quarter is enough to see a season of a club's evenings and
+ * judge whether the ration holds, and the change log keeps two months for the same kind of reason
+ * (D96).
+ */
+export const RATION_DAYS = 92
+
+/** How many song rows one run looks at, and how many go in one statement. */
+const SONGS_PER_RUN = 2_000
+const SONGS_PER_STATEMENT = 100
+
+/**
+ * Erases the song rows nothing refers to any more, and the search's spent days past their quarter
+ * (#522; D174 point 4, D83: never from app code). Like the provider's notices, the catalogue
+ * belongs to no venue, so this runs once per tick outside any organisation, as `restro_purge`.
+ *
+ * A song is kept while a request at any venue or a live cooldown names it (D174 point 1), and both
+ * keys into `songs` are `on delete restrict`. A transaction with no tenant set sees none of those
+ * rows, because row-level security hides them from the purge role as from the app's: a `not exists`
+ * over them here would be true of every song and the key would abort the step. So the referrers are
+ * read the way the refresh job reads them — each organisation in its own transaction, on the app
+ * pool, reads only — and only the rows no organisation named are erased.
+ *
+ * A guest can ask for a song between that read and the delete. That race is answered by erasing in
+ * small batches, each in its own transaction, and retrying a batch that failed one row at a time:
+ * the song he just asked for stays and is counted in `kept`, and nothing else is held up by it.
+ */
+export async function purgeCatalogue(
+  deps: {
+    readonly purgePool: DbPool
+    readonly pool: DbPool
+    /** Says why a row could not go: never swallowed, because a purge that fails quietly is the
+     * one thing a purge must not do (D83). */
+    readonly log?: { readonly warn: (fields: object, message: string) => void }
+  },
+  input: { readonly now: Date },
+): Promise<{ songs: number; kept: number; days: number }> {
+  const stale = cutoff(input.now, SONG_CACHE_DAYS)
+  const due = await withSystemPurge(deps.purgePool, (tx) =>
+    tx
+      .select({ id: songs.id })
+      .from(songs)
+      .where(lte(songs.refreshedAt, stale))
+      .limit(SONGS_PER_RUN),
+  )
+  const referred = await referredSongIds(
+    deps.pool,
+    due.map((row) => row.id),
+  )
+  const free = due.flatMap((row) => (referred.has(row.id) ? [] : [row.id]))
+
+  let erased = 0
+  let kept = 0
+  for (let at = 0; at < free.length; at += SONGS_PER_STATEMENT) {
+    const batch = free.slice(at, at + SONGS_PER_STATEMENT)
+    try {
+      erased += await deleteSongs(deps.purgePool, batch)
+    } catch {
+      // One row of the batch was asked for in the meantime: let the others go, one by one.
+      for (const id of batch) {
+        try {
+          erased += await deleteSongs(deps.purgePool, [id])
+        } catch (error) {
+          kept += 1
+          deps.log?.warn({ err: error, song: id }, 'purge: a song row could not go yet')
+        }
+      }
+    }
+  }
+  const days = await withSystemPurge(deps.purgePool, async (tx) => {
+    const rows = await deleteRows(
+      tx,
+      'music_searches',
+      sql`${musicSearches.quotaDate} < ${cutoff(input.now, RATION_DAYS).toISOString().slice(0, 10)}`,
+    )
+    return rows.length
+  })
+  return { songs: erased, kept, days }
+}
+
+/** One statement, in its own transaction: how many of `ids` went. */
+async function deleteSongs(purgePool: DbPool, ids: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0
+  return withSystemPurge(
+    purgePool,
+    async (tx) => (await deleteRows(tx, 'songs', idIn('id', ids))).length,
+  )
+}
+
 /** The alert kinds that end by themselves (`closesItself`): nobody presses Done on them. */
 const SELF_CLOSING_KINDS = Object.entries(ALERT_RULES)
   .filter(([, rule]) => rule.closesItself)
@@ -1533,6 +1638,18 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
           if (notices > 0) context.log.info({ notices }, 'purge: provider notices erased')
         } catch (error) {
           context.log.warn({ err: error }, 'purge: provider notices failed')
+        }
+        // The catalogue is nobody's venue either (#522), and its own step for the same reason.
+        try {
+          const caught = await purgeCatalogue(
+            { purgePool, pool: context.pool, log: context.log },
+            { now },
+          )
+          if (caught.songs > 0 || caught.days > 0 || caught.kept > 0) {
+            context.log.info(caught, 'purge: song rows and spent search days erased')
+          }
+        } catch (error) {
+          context.log.warn({ err: error }, 'purge: the catalogue failed')
         }
         for (const { id: tenantId } of organizations) {
           await trackedRun(

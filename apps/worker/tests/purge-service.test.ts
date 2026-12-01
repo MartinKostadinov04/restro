@@ -10,6 +10,11 @@
 // Payments (#112) go 18 months after they settled (`retain_until`), with their lines and steps, and
 // none a moment before; one waiting for a manager's answer, with an open dispute or not settled
 // stays. A venue's purge waits while one of its payments is kept, and erases nothing meanwhile.
+// The catalogue step (#522) erases a song row nothing refers to any more 30 days after it was last
+// taken from the music service, keeps one a request or a cooldown names, and erases the search's
+// spent days past their quarter. And the whole purge's declared record of the keys into the tables
+// it erases from is checked against Postgres: every key named, none named that is not there, and
+// the keys no step answers for held at the baseline (D67).
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,13 +26,20 @@ import { createArea, createTable, provisionTenant, provisionVenue } from '@restr
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import {
   PAYMENT_NAMING_TABLES,
+  purgeCatalogue,
   purgeProviderNotices,
   purgeService,
   purgeVenue,
+  RATION_DAYS,
+  SONG_CACHE_DAYS,
 } from '../src/jobs/purge'
+import {
+  KEYS_WITHOUT_A_STEP,
+  keysWithoutAStep,
+  purgeKeysNotAccountedFor,
+} from '../src/jobs/purge-keys'
 import { closeServiceDays, dueServiceDays } from '../src/jobs/service-day'
 import {
   allowSlowSetup,
@@ -316,6 +328,52 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
    * awaiting-play row and the cooldown of the song he asked for. `until` is the payment's
    * `retain_until`.
    */
+  /** One song row of the platform's catalogue, last taken from the service `ago` ago (#522). */
+  async function catalogueSong(ago: string) {
+    const id = newId('sg')
+    await query(
+      `insert into restro.songs
+         (id, provider_kind, provider_ref, title, artist, first_seen_at, refreshed_at,
+          source, actor, job_id)
+       values ($1, 'sim-music', $2, 'Edno na sto', 'Test',
+               $3::timestamptz - $4::interval, $3::timestamptz - $4::interval, $5, $6, $7)`,
+      [id, randomUUID(), NOW, ago, ...SEED],
+    )
+    return id
+  }
+  /** A request of a venue that names `song`: what keeps the row (D174 point 1). */
+  async function requestFor(venue: string, song: string) {
+    const id = newId('sq')
+    await query(
+      // A free request: it needs no price row and no payment, and the song row is what it names.
+      `insert into restro.song_requests
+         (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, status,
+          is_free, amount_minor, currency, source, actor, job_id)
+       values ($1, $2, $3, $4, 'song', $5, $6, 'waiting', true, 0, 'EUR', $7, $8, $9)`,
+      [
+        id,
+        tenantId,
+        venue,
+        NIGHT_KEPT,
+        song,
+        createHash('sha256').update(randomUUID()).digest('hex'),
+        ...SEED,
+      ],
+    )
+    return id
+  }
+  /** One spent day of the platform's search ration, `days` days back (#522). */
+  async function spentDay(days: number, spent: number) {
+    const [row] = await query<{ day: string }>(
+      `insert into restro.music_searches
+         (provider_kind, quota_date, spent, source, actor, job_id)
+       values ('sim-music', ($1::timestamptz - make_interval(days => $2))::date, $3, $4, $5, $6)
+       returning quota_date::text as day`,
+      [NOW, days, spent, ...SEED],
+    )
+    return row?.day ?? ''
+  }
+
   async function songNight(venue: string, day: string, until: string) {
     const song = newId('sg')
     const price = newId('pl')
@@ -980,5 +1038,55 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await exists('song_supports', edge.request, 'song_request_id')).toBe(false)
     // The request is the night's row and keeps its own date: it goes at its own 18 months.
     expect(await exists('song_requests', edge.request)).toBe(true)
+  })
+
+  it('erases a song row nothing refers to once it has gone 30 days unrefreshed (#522, D174)', async () => {
+    const { venueId: v } = await venueWithTable('Catalogue Club')
+    const stale = `${SONG_CACHE_DAYS + 1} days`
+    // Three rows: one nothing refers to and long unrefreshed, one as old that a request names,
+    // and one asked about yesterday.
+    const free = await catalogueSong(stale)
+    const fresh = await catalogueSong('1 day')
+    const held = await catalogueSong(stale)
+    await requestFor(v, held)
+
+    const result = await purgeCatalogue({ purgePool, pool }, { now: NOW })
+    expect(result.songs).toBeGreaterThanOrEqual(1)
+    expect(result.kept).toBe(0)
+    expect(await exists('songs', free)).toBe(false)
+    expect(await exists('songs', fresh)).toBe(true)
+    // A row a venue's own request names stays, although the transaction that erases cannot see
+    // that request: the referrers are read organisation by organisation first.
+    expect(await exists('songs', held)).toBe(true)
+  })
+
+  it("erases the search's spent days past their quarter and keeps the recent ones (#522)", async () => {
+    const old = await spentDay(RATION_DAYS + 1, 90)
+    const recent = await spentDay(RATION_DAYS - 1, 5)
+    const result = await purgeCatalogue({ purgePool, pool }, { now: NOW })
+    expect(result.days).toBeGreaterThanOrEqual(1)
+    expect(await exists('music_searches', old, 'quota_date')).toBe(false)
+    expect(await exists('music_searches', recent, 'quota_date')).toBe(true)
+  })
+
+  it('names every foreign key into a table it may erase, and no other (D67, #522)', async () => {
+    // Both sides out of Postgres: the tables the purge role may delete from, and the keys that
+    // point into them. A key with no answer aborts the step it falls in and erases nothing.
+    const keys = (
+      await query<{ key: string }>(
+        `select c.conrelid::regclass::text || '.' || c.conname as key
+           from pg_constraint c
+          where c.contype = 'f' and c.connamespace = 'restro'::regnamespace
+            and c.confrelid::regclass::text in (
+                  select 'restro.' || quote_ident(table_name)
+                    from information_schema.role_table_grants
+                   where grantee = 'restro_purge' and privilege_type = 'DELETE'
+                     and table_schema = 'restro')`,
+      )
+    ).map((row) => row.key.replace(/^restro\./, '').replace(/"/g, ''))
+    expect(keys.length).toBeGreaterThan(100)
+    expect(purgeKeysNotAccountedFor(keys)).toEqual({ missing: [], gone: [] })
+    // The baseline of keys no step answers for may shrink, never grow (D67).
+    expect(keysWithoutAStep()).toEqual([...KEYS_WITHOUT_A_STEP].sort())
   })
 })

@@ -72,9 +72,8 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   songAwaiting: 'song_awaiting',
   songCooldowns: 'song_cooldowns',
   // Restro's own record of the music service's tracks (D173): the third kind of row rule 1 covers,
-  // a cache of an outside system's own objects. No code writes it yet; SR-2 (#522) adds the music
-  // search's narrow module and this table to SERVICE_WRITE_TARGETS with it, as #104 did for the
-  // paying tables above.
+  // a cache of an outside system's own objects. Written by `song-catalogue.ts` alone (#522), which
+  // is why it is in SERVICE_WRITE_TARGETS below and not in SONG_TABLES.
   songs: 'songs',
 }
 
@@ -98,8 +97,9 @@ const RESERVATION_TABLES = [
 /**
  * The song-request tables: written by core/service and nowhere else in the repo (#521). A song
  * request is service data with no layer (D122 §9), so the menu write path never names one, and no
- * screen, worker job or connector writes one either. `songs` is deliberately not here: it is the
- * music search's own (D173 §3), pinned by its own dependency-cruiser rule in SR-2 (#522).
+ * screen, worker job or connector writes one either. `songs` is deliberately not here: it has its
+ * own writer beside the notice one (D173 §3), with its own test below and its own
+ * dependency-cruiser rule, `song-catalogue-only-from-its-two-callers` (#522).
  */
 const SONG_TABLES = [
   'songPrices',
@@ -194,6 +194,11 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'songSupports',
   'songAwaiting',
   'songCooldowns',
+  // #522: Restro's own record of the music service's tracks (D173) — the third kind of row rule 1
+  // covers. Written by `song-catalogue.ts` beside the notice writer, never by a command of
+  // `songs/commands.ts`, and by nothing else in the repo (the test below, and the
+  // dependency-cruiser rule `song-catalogue-only-from-its-two-callers`).
+  'songs',
 ]
 
 function sourceFiles(dir: string): string[] {
@@ -363,9 +368,22 @@ describe('the write-target guard', () => {
     expect(found).toEqual([])
   })
 
-  it('nothing in the repo writes `songs` yet: SR-2 adds the music search and its own rule', () => {
+  // D173 point 3: the catalogue has one entry point, and it is not `applyService`. The guard is
+  // the same shape as the paying and reservation ones above, with the allowed file narrowed from a
+  // folder to the single module: a second writer anywhere in the repo fails here, and who may
+  // *call* that module is pinned by dependency-cruiser
+  // (`song-catalogue-only-from-its-two-callers`). Only tightens (D67).
+  //
+  // Erasing is not writing here, as it is not for any other service table: the purge job drops a
+  // row nothing refers to any more, through its own role and its own `deleteRows` (#522; D83,
+  // D174 point 4), and `packages/db`'s `table-access.ts` holds which role may delete from what.
+  it('only `song-catalogue.ts` writes `songs`, anywhere in the repo (#522, D173)', () => {
+    const writer = join(serviceRoot, 'song-catalogue.ts')
+    expect(existsSync(writer)).toBe(true)
+    expect(drizzleWriteTargets(readFileSync(writer, 'utf8'))).toContain('songs')
     const files = ['apps', 'packages'].flatMap((top) => sourceFiles(join(repoRoot, top)))
     const found = files
+      .filter((file) => file !== writer)
       .filter((file) => !file.startsWith(join(repoRoot, 'packages', 'db') + sep))
       .flatMap((file) => {
         const text = readFileSync(file, 'utf8')
@@ -375,6 +393,16 @@ describe('the write-target guard', () => {
         ].map((name) => `${relative(repoRoot, file).replaceAll(sep, '/')}: ${name}`)
       })
     expect(found).toEqual([])
+  })
+
+  // The catalogue is a cache of the service's own objects and nothing more (D173 point 1): the
+  // writer takes the service's answer and writes no venue's, no guest's and no night's row.
+  it('the catalogue writer names no tenant table and no song request (D173)', () => {
+    const text = stripComments(readFileSync(join(serviceRoot, 'song-catalogue.ts'), 'utf8'))
+    const named = [...drizzleWriteTargets(text), ...dbImports(text)].filter(
+      (name) => /^[a-z]/.test(name) && name !== 'songs' && name !== 'withSystem',
+    )
+    expect(named).toEqual([])
   })
 
   it('no song module imports a connector or a payment provider (rule 7, D127)', () => {

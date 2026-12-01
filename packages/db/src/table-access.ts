@@ -235,6 +235,12 @@ export const TABLE_ACCESS = {
   // app never deletes one, and the purge role drops a song nothing refers to once D174's retention
   // runs out. The second system table it may delete from.
   songs: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // What the music search has spent of the service's daily allowance, one row per the service's
+  // own quota day (migration 0070; D182, #522): platform-level, no tenant, no venue, because the
+  // key and the ration are the whole platform's. The app upserts it through `withSystem` before
+  // each rationed call and never deletes one; the purge role drops the days gone by, which is the
+  // third system table it may delete from (Martin's yes, 11-30).
+  music_searches: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
 
   // The guest events (migration 0045; D142; ticket #335): what a guest's phone did, append-only
   // and free of personal data. Written only by `recordEvents()` in `@restro/core/events`, so the
