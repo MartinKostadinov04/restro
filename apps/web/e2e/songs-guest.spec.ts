@@ -69,12 +69,16 @@ const read = (): Read => {
 const DURATION = /\d+\s*(min|мин|sec|сек|hour|час)/i
 const PROMISE = /\b(about|around|approx|roughly|eta|soon|shortly)\b|около|приблизително|скоро|~|≈/i
 
-/** The page's text without the hold wording, whose "minutes" are the venue's release rule. */
+/**
+ * The page's text without the hold wording, whose "minutes" are the venue's release rule, and without
+ * the face's own inline stylesheet and scripts (a detached copy's `innerText` reads them as text; no
+ * guest does).
+ */
 async function textOutsideTheHoldWording(page: Page): Promise<string> {
   return page.evaluate(() => {
     const copy = document.body.cloneNode(true) as HTMLElement
     for (const node of copy.querySelectorAll(
-      '[data-testid="hold-rule"], [data-testid="hold-released"]',
+      '[data-testid="hold-rule"], [data-testid="hold-released"], style, script',
     )) {
       node.remove()
     }
