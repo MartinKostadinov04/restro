@@ -3,7 +3,8 @@
 // (D182 point 6). The mark's own file is checked by the web app's test of its public folder.
 import { describe, expect, it } from 'vitest'
 import {
-  SONG_REFUSALS,
+  GUEST_SONG_REFUSALS,
+  guestSongRefusalOf,
   SONG_SOURCE,
   SONG_SOURCE_MARKS,
   SongAskRequestSchema,
@@ -16,7 +17,6 @@ import {
   songAmountText,
   songFormEndsText,
   songQueueViewOf,
-  songRefusalOf,
   songSourceView,
   songStage,
   songStringsFor,
@@ -164,12 +164,12 @@ describe('the stage of a request', () => {
 
 describe('refusals', () => {
   it('maps a command’s code to the screen’s words and anything else to "unavailable"', () => {
-    expect(songRefusalOf('requests_closed')).toBe('not_taking')
-    expect(songRefusalOf('requests_off')).toBe('not_taking')
-    expect(songRefusalOf('song_on_cooldown')).toBe('song_on_cooldown')
-    expect(songRefusalOf('no_payment_handle')).toBe('paying_unavailable')
-    expect(songRefusalOf('something_unheard_of')).toBe('unavailable')
-    for (const code of SONG_REFUSALS) expect(songRefusalOf(code)).toBe(code)
+    expect(guestSongRefusalOf('requests_closed')).toBe('not_taking')
+    expect(guestSongRefusalOf('requests_off')).toBe('not_taking')
+    expect(guestSongRefusalOf('song_on_cooldown')).toBe('song_on_cooldown')
+    expect(guestSongRefusalOf('no_payment_handle')).toBe('paying_unavailable')
+    expect(guestSongRefusalOf('something_unheard_of')).toBe('unavailable')
+    for (const code of GUEST_SONG_REFUSALS) expect(guestSongRefusalOf(code)).toBe(code)
   })
 })
 
@@ -229,7 +229,7 @@ describe('the song screen words', () => {
     expect(songStringsFor('en_US').entry).toBe('Ask for a song')
     expect(songStringsFor('bg_BG').entry).toBe('Поискай песен')
     for (const locale of locales) {
-      for (const refusal of SONG_REFUSALS) {
+      for (const refusal of GUEST_SONG_REFUSALS) {
         expect(songStringsFor(locale).refusal[refusal].length).toBeGreaterThan(0)
       }
     }

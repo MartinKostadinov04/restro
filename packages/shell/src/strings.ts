@@ -6,8 +6,8 @@
 import type { Allergen, DietaryLabel, Locale, MeasurementUnit } from '@restro/core'
 
 import type { ServiceKind } from './features'
+import type { GuestSongRefusal } from './guest-song-refusals'
 import type { BillLineStatus, GuestRefusalCode, PayEnd, RequestStatus } from './service-vocabulary'
-import type { SongRefusal } from './song-refusals'
 
 /**
  * The words of a guest page that are not menu text (S3-03: the phone face and its loader). Menu
@@ -625,7 +625,7 @@ export interface SongStrings {
   }
   /** The music provider's mark and terms (D182 point 6). */
   readonly source: { readonly markAlt: string; readonly terms: string }
-  readonly refusal: { readonly [R in SongRefusal]: string }
+  readonly refusal: { readonly [R in GuestSongRefusal]: string }
 }
 
 /** The words of the booking page (#577): the form, the answer screen and the refusals. */
