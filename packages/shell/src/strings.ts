@@ -7,6 +7,7 @@ import type { Allergen, DietaryLabel, Locale, MeasurementUnit } from '@restro/co
 
 import type { ServiceKind } from './features'
 import type { BillLineStatus, GuestRefusalCode, PayEnd, RequestStatus } from './service-vocabulary'
+import type { SongRefusal } from './songs'
 
 /**
  * The words of a guest page that are not menu text (S3-03: the phone face and its loader). Menu
@@ -498,6 +499,84 @@ export interface PayingStrings {
   readonly share: ShareStrings
 }
 
+/**
+ * The words of the guest's song screen (#524; D162, D163, D165, D170): the entry in the menu, the
+ * search, the decision, the card step, the waiting screen and the refusals. The hold's wording
+ * (decision log row 1.22) stands at three points, in the flow: `hold.rule` where the guest
+ * decides and on the waiting screen, and `mine.released` / `mine.releasedNotInTime` in the
+ * release message. The word for the money is *held*, never *frozen* (GLOSSARY "Hold"), and no line
+ * here promises a time: the one number of minutes is the venue's own release rule, inside the hold's
+ * wording.
+ */
+export interface SongStrings {
+  /** The menu's entry to the screen (a venue-level link, with or without a table). */
+  readonly entry: string
+  readonly title: string
+  readonly intro: string
+  readonly loadFailed: string
+  readonly retry: string
+  readonly closed: { readonly title: string; readonly text: string }
+  readonly off: { readonly title: string; readonly text: string }
+  readonly noPrice: string
+  /** The venue cannot take a card payment now, so no request can be taken. */
+  readonly cannotPay: string
+  readonly search: {
+    readonly label: string
+    readonly placeholder: string
+    readonly hint: string
+    readonly searching: string
+    readonly none: string
+    readonly wider: string
+    readonly failed: string
+    readonly closed: string
+    readonly narrowed: string
+    readonly choose: (title: string, artist: string) => string
+    readonly results: string
+  }
+  readonly decide: {
+    readonly title: string
+    readonly change: string
+    readonly price: (price: string) => string
+    readonly nameLabel: string
+    readonly nameHint: string
+    readonly greetingLabel: string
+    readonly greetingHint: (price: string) => string
+    readonly total: (price: string) => string
+    readonly send: (price: string) => string
+    readonly sending: string
+    readonly sameSong: string
+  }
+  readonly hold: { readonly rule: (minutes: number) => string }
+  readonly card: {
+    readonly title: string
+    readonly preparing: string
+    readonly text: string
+    readonly by: (time: string) => string
+    readonly pay: (price: string) => string
+    readonly failed: string
+  }
+  readonly mine: {
+    readonly title: string
+    readonly withDj: string
+    readonly place: (place: number) => string
+    readonly waiting: string
+    readonly played: string
+    readonly greetingWaiting: string
+    readonly greetingApproved: string
+    readonly greetingRefused: string
+    readonly withdraw: string
+    readonly withdrawing: string
+    readonly another: string
+    readonly unknownSong: string
+    readonly releasedNotInTime: (minutes: number) => string
+    readonly released: string
+    readonly joined: string
+  }
+  /** The music provider's mark and terms (D182 point 6). */
+  readonly source: { readonly markAlt: string; readonly terms: string }
+  readonly refusal: { readonly [R in SongRefusal]: string }
+}
+
 /** The words of the booking page (#577): the form, the answer screen and the refusals. */
 export interface BookingStrings {
   readonly title: string
@@ -649,6 +728,7 @@ export interface Strings {
   readonly services: ServiceStrings
   readonly booking: BookingStrings
   readonly bookingLink: BookingLinkStrings
+  readonly songs: SongStrings
 }
 
 const EN: Strings = {
@@ -1167,6 +1247,91 @@ const EN: Strings = {
       rate_limited: 'Slow down a moment.',
       invalid_request: 'Something went wrong. Try again.',
       unavailable: 'The cancellation did not go through. Try again in a moment.',
+    },
+  },
+  songs: {
+    entry: 'Ask for a song',
+    title: 'Song requests',
+    intro: 'Ask the DJ to play a song.',
+    loadFailed: 'The page could not load. Check the connection and try again.',
+    retry: 'Try again',
+    closed: {
+      title: 'Requests are closed',
+      text: 'The DJ isn’t taking requests right now. Come back a little later.',
+    },
+    off: { title: 'No song requests here', text: 'This venue doesn’t take song requests.' },
+    noPrice: 'This venue hasn’t set a price for requests yet, so none can be taken.',
+    cannotPay: 'Paying isn’t available here right now, so requests can’t be taken.',
+    search: {
+      label: 'Search for a song',
+      placeholder: 'Song or artist',
+      hint: 'Type at least 3 letters.',
+      searching: 'Searching…',
+      none: 'No songs found. Try another spelling.',
+      wider: 'Search wider',
+      failed: 'The search did not go through. Check the connection and try again.',
+      closed: 'Requests are closed, so there is nothing to search for.',
+      narrowed: 'Tonight the search only covers songs already asked for here.',
+      choose: (title, artist) => `Choose ${title} by ${artist}`,
+      results: 'Songs found',
+    },
+    decide: {
+      title: 'Your request',
+      change: 'Choose another song',
+      price: (price) => `Request: ${price}`,
+      nameLabel: 'Your name (optional)',
+      nameHint: 'The DJ sees it. Leave it empty to stay anonymous.',
+      greetingLabel: 'Greeting (optional)',
+      greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
+      total: (price) => `Total: ${price}`,
+      send: (price) => `Request for ${price}`,
+      sending: 'Sending…',
+      sameSong: 'If someone already asked for this song, you join their request at the same price.',
+    },
+    hold: {
+      rule: (minutes) =>
+        `Nothing is charged until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
+    },
+    card: {
+      title: 'Finish paying',
+      preparing: 'Getting the payment ready…',
+      text: 'Pay with your card, Apple Pay or Google Pay. Your request joins the queue once the money is held.',
+      by: (time) => `Finish by ${time}.`,
+      pay: (price) => `Confirm ${price}`,
+      failed: 'The card form could not load. Reload the page and try again.',
+    },
+    mine: {
+      title: 'Your requests',
+      withDj: 'With the DJ now.',
+      place: (place) => `You are number ${place} in the queue.`,
+      waiting: 'Waiting in the queue.',
+      played: 'Played. Thank you for asking.',
+      greetingWaiting: 'Your greeting is waiting for the DJ to read it.',
+      greetingApproved: 'The DJ approved your greeting.',
+      greetingRefused: 'The DJ didn’t take your greeting. Your song stays in the queue.',
+      withdraw: 'Withdraw request',
+      withdrawing: 'Withdrawing…',
+      another: 'Ask for another song',
+      unknownSong: 'Song',
+      releasedNotInTime: (minutes) =>
+        `It did not play within ${minutes} minutes, so we released the money. Nothing was charged.`,
+      released: 'The money was only held, never charged, and it has been released.',
+      joined: 'You joined a request somebody else already made, at the same price.',
+    },
+    source: { markAlt: 'developed with YouTube', terms: 'YouTube Terms of Service' },
+    refusal: {
+      not_taking: 'Song requests are closed right now.',
+      song_on_cooldown: 'This song played a moment ago. Choose another one.',
+      already_supporting: 'You already support this request',
+      greetings_off: 'This venue doesn’t take greetings. Ask without one.',
+      no_price: 'This venue hasn’t set a price for this yet.',
+      paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
+      unknown_song: 'We couldn’t find that song. Search again.',
+      already_with_dj: 'It is with the DJ now, so it can’t be taken back.',
+      request_settled: 'That request is already over.',
+      rate_limited: 'Too many taps. Wait a minute and try again.',
+      invalid_request: 'Check the name and the greeting, then try again.',
+      unavailable: 'That did not go through. Check the connection and tap again.',
     },
   },
 }
@@ -1699,6 +1864,95 @@ const BG: Strings = {
       rate_limited: 'Малко по-бавно, моля.',
       invalid_request: 'Нещо се обърка. Опитайте отново.',
       unavailable: 'Отмяната не мина. Опитайте отново след малко.',
+    },
+  },
+  songs: {
+    entry: 'Поискай песен',
+    title: 'Заявки за песни',
+    intro: 'Поискайте от диджея да пусне песен.',
+    loadFailed: 'Страницата не се зареди. Проверете връзката и опитайте пак.',
+    retry: 'Опитайте пак',
+    closed: {
+      title: 'Заявките са спрени',
+      text: 'В момента диджеят не приема заявки. Върнете се малко по-късно.',
+    },
+    off: {
+      title: 'Тук няма заявки за песни',
+      text: 'Това заведение не приема заявки за песни.',
+    },
+    noPrice: 'Заведението още не е определило цена за заявките, затова не могат да се приемат.',
+    cannotPay: 'В момента плащането не е налично, затова не може да се приемат заявки.',
+    search: {
+      label: 'Търсене на песен',
+      placeholder: 'Песен или изпълнител',
+      hint: 'Въведете поне 3 букви.',
+      searching: 'Търсене…',
+      none: 'Няма намерени песни. Опитайте с друго изписване.',
+      wider: 'Търси по-широко',
+      failed: 'Търсенето не мина. Проверете връзката и опитайте пак.',
+      closed: 'Заявките са спрени, затова няма какво да се търси.',
+      narrowed: 'Тази вечер търсенето обхваща само песни, които вече са заявявани тук.',
+      choose: (title, artist) => `Избери ${title} на ${artist}`,
+      results: 'Намерени песни',
+    },
+    decide: {
+      title: 'Вашата заявка',
+      change: 'Избери друга песен',
+      price: (price) => `Заявка: ${price}`,
+      nameLabel: 'Вашето име (по желание)',
+      nameHint: 'Диджеят го вижда. Оставете полето празно, за да останете анонимни.',
+      greetingLabel: 'Поздрав (по желание)',
+      greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
+      total: (price) => `Общо: ${price}`,
+      send: (price) => `Заяви за ${price}`,
+      sending: 'Изпращане…',
+      sameSong:
+        'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
+    },
+    hold: {
+      rule: (minutes) =>
+        `Нищо не се удържа, докато диджеят не пусне песента или не прочете поздрава. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
+    },
+    card: {
+      title: 'Довършете плащането',
+      preparing: 'Подготвяме плащането…',
+      text: 'Платете с карта, Apple Pay или Google Pay. Заявката влиза в опашката, щом сумата бъде запазена.',
+      by: (time) => `Довършете до ${time}.`,
+      pay: (price) => `Потвърди ${price}`,
+      failed: 'Формата за картата не се зареди. Презаредете страницата и опитайте пак.',
+    },
+    mine: {
+      title: 'Вашите заявки',
+      withDj: 'При диджея е в момента.',
+      place: (place) => `Вие сте на място ${place} в опашката.`,
+      waiting: 'Чака в опашката.',
+      played: 'Пусната. Благодарим, че я заявихте.',
+      greetingWaiting: 'Поздравът ви чака диджеят да го прочете.',
+      greetingApproved: 'Диджеят одобри поздрава ви.',
+      greetingRefused: 'Диджеят не прие поздрава ви. Песента остава в опашката.',
+      withdraw: 'Оттегли заявката',
+      withdrawing: 'Оттегляне…',
+      another: 'Заяви друга песен',
+      unknownSong: 'Песен',
+      releasedNotInTime: (minutes) =>
+        `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Нищо не е удържано.`,
+      released: 'Сумата беше само запазена, никога удържана, и вече е освободена.',
+      joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
+    },
+    source: { markAlt: 'developed with YouTube', terms: 'Условия за ползване на YouTube' },
+    refusal: {
+      not_taking: 'В момента заявките са спрени.',
+      song_on_cooldown: 'Тази песен току-що беше пусната. Изберете друга.',
+      already_supporting: 'Вече подкрепяте тази заявка',
+      greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
+      no_price: 'Заведението още не е определило цена за това.',
+      paying_unavailable: 'В момента плащането не е налично, затова не може да се приемат заявки.',
+      unknown_song: 'Не намерихме тази песен. Потърсете отново.',
+      already_with_dj: 'Вече е при диджея, затова не може да се оттегли.',
+      request_settled: 'Тази заявка вече приключи.',
+      rate_limited: 'Твърде много натискания. Изчакайте минута и опитайте пак.',
+      invalid_request: 'Проверете името и поздрава и опитайте пак.',
+      unavailable: 'Не мина. Проверете връзката и натиснете пак.',
     },
   },
 }

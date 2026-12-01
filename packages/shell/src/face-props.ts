@@ -45,4 +45,17 @@ export interface FaceHostProps {
    * after whatever dish is open.
    */
   readonly onOpenDishChange?: (itemId: string | null, opened: boolean) => void
+  /**
+   * Venue-level pages beside the menu, each a path the host serves, present only where the venue
+   * has that page on (read from the published files and the context, rule 4). They name no table:
+   * the entry works with or without a table code (D170). The paths carry our prefixed ids only
+   * (rule 3). A face draws an entry for a link that is present and none for one that is not.
+   */
+  readonly venueLinks?: VenueLinks
+}
+
+/** The venue-level pages a menu may link to (a typed field per page, never free links). */
+export interface VenueLinks {
+  /** The venue's song requests: `/m/<organisation>/<venue>/songs` (#524). */
+  readonly songRequests?: string
 }

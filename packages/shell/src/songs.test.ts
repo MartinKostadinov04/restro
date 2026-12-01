@@ -12,9 +12,12 @@ import {
   SongPaymentReplySchema,
   SongsStateSchema,
   SongWithdrawRequestSchema,
+  songAmountText,
   songRefusalOf,
   songSourceView,
   songStage,
+  songStringsFor,
+  songTotalMinor,
 } from './songs'
 
 const ORG = 'tn_0123456789abcdefABCDEF'
@@ -175,5 +178,87 @@ describe('the provider’s brand mark (D182 point 6)', () => {
 
   it('keeps the mark’s own proportions: no stretching', () => {
     expect(source.mark.width / source.mark.height).toBeCloseTo(154 / 24, 1)
+  })
+})
+
+// ─── The screen's words (#524, copy fixes of the move into the shell) ──────────────────────────────
+
+describe('the song screen words', () => {
+  const locales = ['en_US', 'bg_BG'] as const
+
+  it('speaks of the money as held at the decision, on the waiting screen and in the release', () => {
+    const words = {
+      en_US: { held: /held/, forbidden: /frozen|freez/i },
+      bg_BG: { held: /запазена|запазен/, forbidden: /блокиран|замразен/i },
+    }
+    for (const locale of locales) {
+      const songs = songStringsFor(locale)
+      const rule = songs.hold.rule(90)
+      expect(rule).toMatch(words[locale].held)
+      expect(rule).toContain('90')
+      expect(songs.mine.released).toMatch(words[locale].held)
+      expect(songs.card.text).toMatch(words[locale].held)
+      for (const line of [rule, songs.mine.released, songs.card.text]) {
+        expect(line).not.toMatch(words[locale].forbidden)
+      }
+    }
+  })
+
+  it('writes the Bulgarian for the DJ in words, with a lowercase "ви"', () => {
+    const all = JSON.stringify(songStringsFor('bg_BG'), (_key, value) =>
+      typeof value === 'function' ? value('x', 'y') : value,
+    )
+    expect(all).not.toMatch(/DJ-/)
+    expect(all).not.toMatch(/(^|[^А-Яа-я])Ви(?![А-Яа-я])/)
+    expect(songStringsFor('bg_BG').decide.change).toBe('Избери друга песен')
+    expect(songStringsFor('bg_BG').mine.another).toBe('Заяви друга песен')
+  })
+
+  it('has the entry and a word for every refusal, in both languages', () => {
+    expect(songStringsFor('en_US').entry).toBe('Ask for a song')
+    expect(songStringsFor('bg_BG').entry).toBe('Поискай песен')
+    for (const locale of locales) {
+      for (const refusal of SONG_REFUSALS) {
+        expect(songStringsFor(locale).refusal[refusal].length).toBeGreaterThan(0)
+      }
+    }
+    expect(songStringsFor('en_US').refusal.already_supporting).toBe(
+      'You already support this request',
+    )
+    expect(songStringsFor('en_US').cannotPay).toBe(
+      'Paying isn’t available here right now, so requests can’t be taken.',
+    )
+  })
+
+  it('promises no time anywhere but the venue’s own release rule', () => {
+    const PROMISE = /\b(about|around|approx|roughly|eta|soon|shortly)\b|около|приблизително|скоро/i
+    for (const locale of locales) {
+      const songs = songStringsFor(locale)
+      const lines = [
+        songs.mine.waiting,
+        songs.mine.withDj,
+        songs.mine.place(3),
+        songs.mine.played,
+        songs.intro,
+      ]
+      for (const line of lines) {
+        expect(line).not.toMatch(PROMISE)
+        expect(line).not.toMatch(/\d+\s*(min|мин|sec|сек)/i)
+      }
+    }
+  })
+})
+
+describe('what the host binds', () => {
+  it('adds the greeting’s own price in integer minor units, never a float', () => {
+    const price = { requestMinor: 500, tiedGreetingMinor: 250 }
+    expect(songTotalMinor(price, false)).toBe(500)
+    expect(songTotalMinor(price, true)).toBe(750)
+    expect(songTotalMinor({ requestMinor: 500, tiedGreetingMinor: null }, true)).toBe(500)
+  })
+
+  it('writes an amount in the guest’s language', () => {
+    expect(songAmountText(750, 'EUR', 'en_US')).toMatch(/7\.50/)
+    expect(songAmountText(750, 'EUR', 'bg_BG')).toMatch(/7,50/)
   })
 })

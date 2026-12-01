@@ -12,10 +12,13 @@
 // has a minutes or seconds field for a queue. The one duration that exists is the hold's own
 // release time (`releaseMinutes`), which is a rule the venue set and not an estimate.
 
-import { idSchema } from '@restro/core'
+import { formatMoney, idSchema, type Locale } from '@restro/core'
 import { z } from 'zod'
 
+import type { PayFormSlot } from './services'
 import { type SongMoneyOutcome, songMoneyOutcome } from './song-money'
+import { type SongStrings, stringsFor } from './strings'
+import type { ViewModel } from './view-model'
 
 // ─── The provider's brand mark (D182 point 6) ─────────────────────────────────────────────────
 // The music provider's licence requires, wherever its content is shown (search results here), a
@@ -264,4 +267,89 @@ export function songStage(request: SongGuestRequest): SongStage {
   if (!request.isFree && moneyState !== 'held') return { kind: 'card' }
   if (status === 'with_dj') return { kind: 'with_dj' }
   return { kind: 'waiting', place: request.isFree ? null : request.place }
+}
+
+// ─── What a face's song screen receives from its host (D72, D105, D71) ──────────────────────────
+// The face draws the screen and sends; the host answers. Nothing here is a local success: a request
+// shows only once the host's own read of his requests says it is his, and the card form is the
+// host's slot (the face loads no provider library). Modelled on `BookingHostProps`.
+
+/** The shortest query the host sends: three letters (the ticket's own number). */
+export const SONG_MIN_LETTERS = 3
+
+/** One song a guest may choose, as the search hands it (the provider's own id stays in the host). */
+export interface SongChoice {
+  readonly providerRef: string
+  readonly title: string
+  readonly artist: string
+}
+
+/** Where the search stands. */
+export type SongSearchStatus = 'idle' | 'searching' | 'done' | 'failed' | 'closed'
+
+/** What the host binds for the song screen: its state to draw and the ways to send (D72). */
+export interface SongsBinding {
+  /** Reading what the venue takes and his requests: loading, failed (the screen offers a retry), ready. */
+  readonly stage: 'loading' | 'failed' | 'ready'
+  /** What the venue takes and his own requests, as the server last said it; null until read. */
+  readonly state: SongsState | null
+  readonly retry: () => void
+  readonly query: string
+  readonly setQuery: (query: string) => void
+  readonly searchStatus: SongSearchStatus
+  readonly hits: readonly SongChoice[]
+  /** The answer is narrower tonight (the ration is spent, or the service is away). */
+  readonly narrowed: boolean
+  readonly searchWider: () => void
+  readonly picked: SongChoice | null
+  readonly pick: (song: SongChoice | null) => void
+  readonly name: string
+  readonly setName: (name: string) => void
+  readonly greeting: string
+  readonly setGreeting: (greeting: string) => void
+  /** Sends the request; the screen shows it only once the host reads it back as his. */
+  readonly ask: () => void
+  readonly asking: boolean
+  /** Why the last ask or withdrawal was refused, or null. */
+  readonly refusal: SongRefusal | null
+  /** The last ask joined a request somebody else made. */
+  readonly joined: boolean
+  readonly withdraw: (songRequestId: string) => void
+  /** The id of the request being withdrawn, or null. */
+  readonly withdrawing: string | null
+  /** The card step he is at: the request it is for, and how the server says it stands. */
+  readonly payment: { readonly requestId: string; readonly reply: SongPaymentReply | null } | null
+  /** The host's card form for the open card step, mounted into the screen (D127). */
+  readonly payForm?: PayFormSlot
+}
+
+/** What a face's song screen receives from its host. */
+export interface SongsHostProps {
+  /** The venue's menu, for its Style (theme and design): the screen looks like the menu. */
+  readonly view: ViewModel
+  readonly songs: SongsBinding
+  /** Where `/a/…` image paths live. */
+  readonly assetBase?: string
+  /** Font family name → self-hosted font stack. */
+  readonly fontStacks?: Readonly<Record<string, string>>
+  /** Forced colour scheme; `auto` follows the guest's screen. */
+  readonly scheme?: 'auto' | 'light' | 'dark'
+}
+
+/** The words of the song screen for a locale. */
+export function songStringsFor(locale: Locale): SongStrings {
+  return stringsFor(locale).songs
+}
+
+/** An amount as the screen writes money in the guest's language (rule 8: minor units in, text out). */
+export function songAmountText(minor: number, currency: string, locale: Locale): string {
+  return formatMoney(minor, currency as Parameters<typeof formatMoney>[1], locale)
+}
+
+/** What he pays: the request, and the greeting's own price when he adds one. Integer minor units. */
+export function songTotalMinor(
+  price: { readonly requestMinor: number; readonly tiedGreetingMinor: number | null },
+  withGreeting: boolean,
+): number {
+  return price.requestMinor + (withGreeting ? (price.tiedGreetingMinor ?? 0) : 0)
 }

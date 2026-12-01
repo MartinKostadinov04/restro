@@ -20,6 +20,7 @@ import {
   archiveVenue,
   recordOrganizationSlug,
   renameVenueSlug,
+  setModules,
   unpublishVenue,
 } from '@restro/core/apply'
 import { hasOpenPrepayment } from '@restro/core/service'
@@ -191,6 +192,37 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
     expect(await writeOrganizationIndex({ pool: world.pool, store }, newId('tn'))).toEqual({
       status: 'unknown_organization',
     })
+  })
+
+  it('lists song requests only where the module is on and the venue takes requests (#524)', async () => {
+    const entryOf = async () => {
+      await writeOrganizationIndex({ pool: world.pool, store }, world.tenantId)
+      const file = await index()
+      return file && 'venues' in file ? file.venues[world.venueSlug] : undefined
+    }
+    expect(await entryOf()).not.toHaveProperty('song_requests')
+
+    // The module alone is not enough: the venue must take requests too.
+    await setModules(world.pool, world.tenantId, {
+      venueId: world.venueId,
+      modules: { song_requests: true },
+    })
+    expect(await entryOf()).not.toHaveProperty('song_requests')
+
+    await world.query(
+      `insert into restro.song_settings (tenant_id, venue_id, requests_on, source, actor, job_id)
+       values ($1, $2, true, 'restro', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId],
+    )
+    expect(await entryOf()).toHaveProperty('song_requests', true)
+
+    // Off again with the module: the index says nothing about song requests.
+    await setModules(world.pool, world.tenantId, {
+      venueId: world.venueId,
+      modules: { song_requests: false },
+    })
+    expect(await entryOf()).not.toHaveProperty('song_requests')
+    await world.query('delete from restro.song_settings where venue_id = $1', [world.venueId])
   })
 
   it('a renamed venue is listed under its new name, with the old one leading to it', async () => {
