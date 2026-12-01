@@ -8,7 +8,13 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { MusicServiceError } from './errors'
-import { collapseDuplicates, DETAILS_REFS_PER_CALL, refreshSongs, searchMusic } from './search'
+import {
+  collapseDuplicates,
+  DETAILS_REFS_PER_CALL,
+  MAX_ANSWER_BYTES,
+  refreshSongs,
+  searchMusic,
+} from './search'
 import { loadRecording, noSleep, recordedFetcher, TEST_API_KEY } from './testing/index'
 
 const replay = (name: string) => ({
@@ -66,6 +72,69 @@ describe('the music service boundary, on recorded responses', () => {
     ).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(MusicServiceError)
     expect(failure).toMatchObject({ failure: 'quota', reason: 'quotaExceeded' })
+  })
+
+  it('does not retry a 429: one call, a `quota` failure (#708)', async () => {
+    const recorded = recordedFetcher(loadRecording('the-service-says-too-many-requests'))
+    let calls = 0
+    const fetcher = ((...args: Parameters<typeof fetch>) => {
+      calls += 1
+      return recorded(...args)
+    }) as typeof fetch
+    const failure = await searchMusic(
+      { query: 'yellow', apiKey: TEST_API_KEY, country: BG },
+      { fetcher, sleep: noSleep },
+    ).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(MusicServiceError)
+    expect(failure).toMatchObject({ failure: 'quota' })
+    expect(calls).toBe(1)
+  })
+
+  it('still retries a 503 once (#708)', async () => {
+    let calls = 0
+    const fetcher = (async () => {
+      calls += 1
+      return new Response('{}', { status: 503 })
+    }) as unknown as typeof fetch
+    const failure = await searchMusic(
+      { query: 'yellow', apiKey: TEST_API_KEY, country: BG },
+      { fetcher, sleep: noSleep },
+    ).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ failure: 'temporary' })
+    expect(calls).toBe(2)
+  })
+
+  it('refuses an oversized answer as malformed without reading the rest or parsing it (#708)', async () => {
+    const chunk = new TextEncoder().encode(`${' '.repeat(64 * 1024 - 1)}x`)
+    const chunks = Math.ceil(MAX_ANSWER_BYTES / chunk.byteLength) * 20
+    let pulled = 0
+    const realParse = JSON.parse
+    let parsed = 0
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+      parsed += 1
+      return realParse(...args)
+    }) as typeof JSON.parse
+    try {
+      const fetcher = (async () => {
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulled >= chunks) return controller.close()
+            pulled += 1
+            controller.enqueue(chunk)
+          },
+        })
+        return new Response(body, { status: 200 })
+      }) as unknown as typeof fetch
+      const failure = await searchMusic(
+        { query: 'yellow', apiKey: TEST_API_KEY, country: BG },
+        { fetcher, sleep: noSleep },
+      ).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ failure: 'malformed', reason: 'body_too_large' })
+    } finally {
+      JSON.parse = realParse
+    }
+    expect(pulled).toBeLessThan(chunks)
+    expect(parsed).toBe(0)
   })
 
   it('refreshes by id, reports what the service no longer returns, and ignores a country', async () => {

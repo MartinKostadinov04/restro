@@ -66,7 +66,54 @@ const CALL_BUDGET_MS = 10_000
 /** How long the one transient retry waits. */
 const RETRY_WAIT_MS = 250
 
+/**
+ * The most bytes of an answer we read. `fields` and `maxResults` keep a well-behaved answer to a
+ * few kilobytes (fifty details entries with their thumbnails are well under a hundred); this is
+ * the bound beyond which an answer is not the one we asked for, and it is refused unparsed.
+ */
+export const MAX_ANSWER_BYTES = 256 * 1024
+
 const ENDPOINT = 'https://www.googleapis.com/youtube/v3/'
+
+/**
+ * The body of an answer as text, read with a byte limit. A declared length over the limit is
+ * refused before a byte is read, and a stream that passes the limit is cancelled at once: the
+ * rest is never read, and nothing is parsed. Past the limit the answer is `malformed`.
+ */
+async function readCapped(response: Response): Promise<string> {
+  const tooBig = () => new MusicServiceError('malformed', 'body_too_large')
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+    await response.body?.cancel().catch(() => undefined)
+    throw tooBig()
+  }
+  if (response.body === null) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let received = 0
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    received += value.byteLength
+    if (received > MAX_ANSWER_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      throw tooBig()
+    }
+    text += decoder.decode(value, { stream: true })
+  }
+  return text + decoder.decode()
+}
+
+/** The capped body as JSON; anything that is not JSON is `malformed` too. */
+async function readJson(response: Response): Promise<unknown> {
+  const text = await readCapped(response)
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new MusicServiceError('malformed', 'not_json')
+  }
+}
 
 /** One song as the service describes it: what D173's writer takes, and all a guest is shown. */
 export interface FoundSong {
@@ -107,8 +154,11 @@ export interface CallDeps {
  * every ask, so the cautious direction is to stop asking.
  */
 function failureOf(status: number, reason: string): MusicFailure {
-  if (status === 429 || status >= 500) return 'temporary'
-  if (/quota|daily_?limit|rate_?limit/i.test(reason)) return 'quota'
+  // Rate-limit shaped comes first, and an HTTP 429 is one whatever reason it carries: it is never
+  // `temporary`, because a retry is a deliberate second call that costs a second point out of a
+  // bucket of about a hundred a day for the whole platform.
+  if (status === 429 || /quota|daily_?limit|rate_?limit/i.test(reason)) return 'quota'
+  if (status >= 500) return 'temporary'
   if (reason === 'invalidPageToken') return 'page'
   return 'configuration'
 }
@@ -135,7 +185,7 @@ async function call(
       }
       const response = await fetcher(url, { signal })
       if (!response.ok) {
-        const body = ErrorResponseSchema.safeParse(await response.json().catch(() => ({})))
+        const body = ErrorResponseSchema.safeParse(await readJson(response).catch(() => ({})))
         const error = body.success ? body.data.error : undefined
         // The service's ErrorInfo detail carries the specific restriction; the legacy errors[]
         // entry often says only "forbidden". Only that code is kept, and only as safe characters.
@@ -151,7 +201,7 @@ async function call(
         }
         throw new MusicServiceError(failure, reason)
       }
-      return await response.json()
+      return await readJson(response)
     } catch (error) {
       if (error instanceof MusicServiceError) throw error
       if (attempt === 0 && !signal.aborted) {
