@@ -1,12 +1,13 @@
 // The phone's bottom bar (#464): which destinations a person is shown at a venue. The rule is
 // the page guard's (`venueScreensOf`, D157) with the bar's own cut on top, so each row builds the
 // viewer the guard would see and reads the bar from the screens it opens.
-import { MODULES_BEFORE_THE_SWITCH, type VenueModules } from '@restro/core'
+import { MODULES_BEFORE_THE_SWITCH, type VenueModules, type VenueScreen } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import { type VenueViewer, venueScreensOf } from '@/server/venue-screen-rules'
 
-import { MAX_BEFORE_MORE, venueBarOf } from './venue-bar-defs'
+import { MAX_BEFORE_MORE, songsOfferedBy, venueBarOf } from './venue-bar-defs'
+import { sharedDeviceTabsOf } from './workspace-tab-defs'
 
 const OWNER: VenueViewer = {
   sharedDevice: false,
@@ -163,5 +164,54 @@ describe('who is shown a bar', () => {
 
   it('no role at the venue: no bar', () => {
     expect(shown({ ...OWNER, venueRole: false })).toBeNull()
+  })
+})
+
+describe('who already offers the song requests where Tonight links to them (#717)', () => {
+  const SONG_MODULES = modules({ ordering: true, reservations: true, song_requests: true })
+  const offeredTo = (viewer: VenueViewer, order?: readonly VenueScreen[]) =>
+    songsOfferedBy(
+      {
+        sharedDevice: viewer.sharedDevice,
+        deviceTabs: sharedDeviceTabsOf(
+          { reservations: viewer.reservations, songs: viewer.songs },
+          viewer.modules,
+        ),
+        screens: venueScreensOf(viewer),
+      },
+      order,
+    )
+  const SONG_OWNER: VenueViewer = { ...OWNER, songs: true, modules: SONG_MODULES }
+  const DEVICE: VenueViewer = { ...SONG_OWNER, sharedDevice: true }
+
+  it('a person whose bar holds the songs: the bar offers them', () => {
+    expect(offeredTo(SONG_OWNER)).toBe('bar')
+  })
+
+  it('where a fifth bar screen puts the songs under More: nothing offers them, so the link stays', () => {
+    const longer: readonly VenueScreen[] = ['reservations', 'tonight', 'tables', 'studio', 'songs']
+    expect(offeredTo(SONG_OWNER, longer)).toBeNull()
+  })
+
+  it('a person with no bar at all: nothing offers them', () => {
+    expect(offeredTo({ ...SONG_OWNER, venueRole: false })).toBeNull()
+  })
+
+  it('a shared device with a second screen: the row offers them', () => {
+    expect(offeredTo(DEVICE)).toBe('row')
+  })
+
+  it('a shared device whose account lacks the key: nothing offers them', () => {
+    expect(offeredTo({ ...DEVICE, songs: false })).toBeNull()
+  })
+
+  it('a shared device with the songs alone: no row (K10), so nothing offers them', () => {
+    const alone = { ...DEVICE, reservations: false, modules: modules({ song_requests: true }) }
+    expect(offeredTo(alone)).toBeNull()
+  })
+
+  it('a shared device of a venue with the module off: nothing offers them', () => {
+    const off = { ...DEVICE, modules: modules({ ordering: true, reservations: true }) }
+    expect(offeredTo(off)).toBeNull()
   })
 })
