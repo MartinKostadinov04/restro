@@ -296,9 +296,7 @@ function GreetingOnly({
   const empty = songs.standaloneGreeting.trim() === ''
   return (
     <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
-      <h2 className="sg-heading" id={`${id}-title`}>
-        {words.greetingOnly.title}
-      </h2>
+      <h2 id={`${id}-title`}>{words.greetingOnly.title}</h2>
       <div className="sg-field">
         <label className="sg-label" htmlFor={`${id}-greeting`}>
           {words.greetingOnly.label}
