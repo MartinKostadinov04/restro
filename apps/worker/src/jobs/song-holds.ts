@@ -265,7 +265,7 @@ async function hold(kit: SongHoldKit, { payment }: Read): Promise<void> {
 /**
  * `held`, taken: the amount the play-mark makes due, never above what the card holds. A capture
  * refused with the hold still standing gives the hold up: the song played, the venue lost the sale,
- * and the guest was never charged (D163's generous floor, read the other way around). It is given
+ * and nothing was taken (D163's generous floor, read the other way around). It is given
  * up and not settled - the payment is marked `cancelling`, and the release writes `released` only
  * once the provider has let the hold go: its own answer to the release call, or a reading that
  * shows the hold gone. Writing `released` here would say the card is free while it stays frozen

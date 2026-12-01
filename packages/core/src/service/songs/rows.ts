@@ -183,7 +183,7 @@ export const SONG_HOLD_REASONS = [
   'paying_unavailable',
   /**
    * The song played, the capture was refused, and the hold was let go: the venue lost the sale and
-   * the guest was never charged. D163 puts that loss on the venue on purpose.
+   * nothing was taken from the guest. D163 puts that loss on the venue on purpose.
    */
   'capture_refused',
 ] as const

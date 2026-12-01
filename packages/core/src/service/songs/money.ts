@@ -222,7 +222,7 @@ export interface SongHoldCheckedRequest {
  * - `hold_unknown`: the hold's own call had no answer (D127 3.9), so a hold may stand at the
  *   provider with nothing in Restro pointing at it.
  * - `capture_refused`: the song played, the provider refused the capture, and its reading still
- *   shows the hold standing (#523). The venue lost the sale and the guest was never charged - but
+ *   shows the hold standing (#523). The venue lost the sale and nothing was taken - but
  *   the card must not stay frozen for the provider's whole authorisation lifetime, so the hold is
  *   only *asked* to end here. The worker's release settles it `released` once the provider has let
  *   it go, by its own answer or by a reading: a pending release is never money already back.

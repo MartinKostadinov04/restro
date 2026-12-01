@@ -305,7 +305,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(poor.total).toBeLessThan(rich.total)
     expect(poor.rows).toBeLessThan(rich.rows)
 
-    // And it is the one in front: guests, not money, and not how many times a card was charged.
+    // And it is the one in front: guests, not money, and not how many times money was taken.
     const queue = (await readQueue()).queue.map((row) => row.id)
     expect(queue.indexOf(popular)).toBeLessThan(queue.indexOf(richer))
     expect(queue.indexOf(popular)).toBeGreaterThanOrEqual(0)
