@@ -136,7 +136,7 @@ test.describe('the owner works the night', () => {
     await openScreen(page)
     await expect(page.getByTestId('venue-screen-title')).toHaveText('Song requests')
     // The numbers sit on the control the DJ is about to tap, not in a tile of their own.
-    await expect(page.getByTestId('door-meta')).toHaveText('11 waiting · 2 played tonight')
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
     await expect(page.getByTestId('door-toggle')).toHaveText('Close requests')
     await expect(page.getByTestId('closed-banner')).toHaveCount(0)
     // The set has no order: its cards read in a neutral one, and none of them is placed.
@@ -174,7 +174,7 @@ test.describe('the owner works the night', () => {
     await toast(page, 'Marked played: Set A').getByRole('button', { name: 'Undo' }).click()
     await expect(toast(page, 'Mark undone')).toBeVisible()
     expect(rowOf('Set A')).toMatchObject({ settled: false })
-    await expect(page.getByTestId('door-meta')).toHaveText('11 waiting · 2 played tonight')
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
     await context.close()
   })
 
@@ -255,7 +255,7 @@ test.describe('the owner works the night', () => {
     await expect(page.getByTestId('closed-banner')).toBeVisible()
     await expect(page.getByTestId('door-toggle')).toHaveText('Open requests')
     // The numbers stay on the control, so closing was informed and opening is too.
-    await expect(page.getByTestId('door-meta')).toHaveText('11 waiting · 2 played tonight')
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
     await toast(page, 'Requests are closed').getByRole('button', { name: 'Undo' }).click()
     await expect(page.getByTestId('closed-banner')).toHaveCount(0)
     await expect(page.getByTestId('door-toggle')).toHaveText('Close requests')
@@ -312,7 +312,7 @@ test.describe('who opens it, and what they are shown', () => {
     night()
     const { context, page } = await open(browser, DJ_NO_DOOR)
     await openScreen(page)
-    await expect(page.getByTestId('door-meta')).toHaveText('11 waiting · 2 played tonight')
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
     // No control, not a disabled one.
     await expect(page.getByTestId('door-toggle')).toHaveCount(0)
     await expect(page.getByTestId('set-card')).toHaveCount(3)

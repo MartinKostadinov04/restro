@@ -178,8 +178,10 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
     greeting: { text: 'Happy birthday Boyan', state: 'approved' },
   })
   await request({ title: 'Set C', status: 'with_dj' })
+  // A free-standing greeting the DJ approved waits on its own list: it is never with the DJ in the
+  // awaiting-play set, and it is not a song in the night's count (D169).
   await request({
-    status: 'with_dj',
+    status: 'waiting',
     greeting: { text: 'Hello to the table by the window', state: 'approved' },
   })
   await request({
