@@ -19,8 +19,14 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { JOB_NAMES, serviceDate as serviceDateOf } from '@restro/core'
-import { applyService } from '@restro/core/service'
+import {
+  JOB_NAMES,
+  prepareJob,
+  serviceDate as serviceDateOf,
+  type TenantId,
+  type VenueId,
+} from '@restro/core'
+import { applyService, type ServiceOptions } from '@restro/core/service'
 import { authOrganization, type DbPool, withSystem, withTenant } from '@restro/db'
 import { sql } from 'drizzle-orm'
 
@@ -131,6 +137,31 @@ export async function unsweptSongNights(
   return due
 }
 
+/**
+ * What a night command owes: the payment steps and emails of `queueOwedJobs`, and the room's song
+ * queue file (#525) — a release and a sweep both take requests out of the queue the phones read, so
+ * the file is rewritten in the command's own transaction too.
+ */
+function queueNightJobs(
+  queue: JobQueue,
+  night: DueSongNight,
+): NonNullable<ServiceOptions['queueJobs']> {
+  const owedJobs = queueOwedJobs(queue)
+  return async (result, db, owed) => {
+    await owedJobs(result, db, owed)
+    const file = prepareJob(JOB_NAMES.publishSongQueue, {
+      tenantId: night.tenantId as TenantId,
+      venueId: night.venueId as VenueId,
+    })
+    await queue.send(JOB_NAMES.publishSongQueue, file.data, {
+      singletonKey: file.singletonKey,
+      group: file.group,
+      startAfter: file.startAfter,
+      db,
+    })
+  }
+}
+
 /** Runs one of the two night commands on one venue's night; answers whether it changed anything. */
 async function applyNight(
   pool: DbPool,
@@ -156,7 +187,7 @@ async function applyNight(
     },
     // The releases the command owes ride in its own transaction, so a settled request never ends up
     // with its hold left at the provider because the job was sent and the transaction rolled back.
-    queue === undefined ? {} : { queueJobs: queueOwedJobs(queue) },
+    queue === undefined ? {} : { queueJobs: queueNightJobs(queue, night) },
   )
   if (result.status !== 'accepted') return 0
   return Number(result.details[detail] ?? 0)

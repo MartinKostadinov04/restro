@@ -38,6 +38,7 @@ import { enqueueJobIn } from '../jobs'
 import { logError, logInfo } from '../log'
 import { rememberChosenSong } from './catalogue'
 import { readSongSession, songSessionCookie, songSessionOf } from './guest-session'
+import { queueSongQueueFileIn, type SongQueueFileScope } from './queue-file'
 
 /** What the handlers need; tests pass their own. */
 export interface SongsApiDeps {
@@ -98,12 +99,18 @@ async function bodyOf(request: Request): Promise<unknown | null> {
   }
 }
 
-/** The payment steps a command owed, queued in the command's own transaction. */
-function queueSteps(): NonNullable<Parameters<typeof askForSong>[1]['queueJobs']> {
+/**
+ * What a command owes the worker, queued in the command's own transaction: its payment steps, and
+ * the room's song queue file, which this ask or withdrawal has just moved (#525).
+ */
+function queueSteps(
+  scope: SongQueueFileScope,
+): NonNullable<Parameters<typeof askForSong>[1]['queueJobs']> {
   return async (_result, queue, owed) => {
     for (const step of owed.paymentSteps) {
       await enqueueJobIn(queue as never, JOB_NAMES.paymentPrepare, PaymentJobSchema.parse(step))
     }
+    await queueSongQueueFileIn(queue, scope)
   }
 }
 
@@ -163,7 +170,7 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       songId: chosen.songId,
       ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
       ...(form.greetingText === undefined ? {} : { greetingText: form.greetingText }),
-      queueJobs: queueSteps(),
+      queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
     if (result.status === 'accepted') {
@@ -202,7 +209,7 @@ export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): 
       venueId: form.venue,
       sessionHash: session.hash,
       songRequestId: form.songRequestId,
-      queueJobs: queueSteps(),
+      queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
     if (result.status === 'accepted') {
