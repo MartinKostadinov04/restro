@@ -3966,6 +3966,7 @@
       "undo_window_closed": "The minute to undo has passed.",
       "not_marked": "There is nothing to undo here.",
       "greeting_answered": "This greeting was already answered.",
+      "greeting_unanswered": "Check this greeting first: approve it before it is read out.",
       "no_greeting": "This request has no greeting.",
       "requests_off": "Song requests are switched off in the venue's settings. Switch them on there first.",
       "module_off": "Song requests are switched off for this venue.",

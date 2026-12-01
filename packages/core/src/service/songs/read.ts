@@ -238,6 +238,8 @@ export async function readSongQueue(
       // Neutral, never the order the set filled in: the DJ chooses (row 1.7).
       .orderBy(asc(songs.title), asc(songRequests.id))
 
+    // The songs behind the set. A free-standing greeting is never one of them: it has its own list
+    // (D169), and is no place in a queue.
     const behind = await tx
       .select(REQUEST_COLUMNS)
       .from(songRequests)
@@ -246,16 +248,40 @@ export async function readSongQueue(
         and(
           unsettled,
           eq(songRequests.status, 'waiting'),
+          eq(songRequests.kind, 'song'),
           sql`${songRequests.greetingState} is distinct from 'waiting'`,
         ),
       )
       .orderBy(...queueOrder())
       .limit(MAX_QUEUE_ROWS)
 
+    // The free-standing greetings he has approved and not yet read, oldest first (D169: one list,
+    // a tray and not a ranked queue). They are not in the awaiting-play set and never enter it.
+    const toRead = await tx
+      .select(REQUEST_COLUMNS)
+      .from(songRequests)
+      .leftJoin(songs, eq(songs.id, songRequests.songId))
+      .where(
+        and(
+          unsettled,
+          eq(songRequests.status, 'waiting'),
+          eq(songRequests.kind, 'greeting'),
+          eq(songRequests.greetingState, 'approved'),
+        ),
+      )
+      .orderBy(asc(songRequests.askedAt), asc(songRequests.id))
+      .limit(MAX_QUEUE_ROWS)
+
     const [waitingRow] = await tx
       .select({ total: count() })
       .from(songRequests)
-      .where(and(unsettled, inArray(songRequests.status, ['waiting', 'with_dj'])))
+      .where(
+        and(
+          unsettled,
+          eq(songRequests.kind, 'song'),
+          inArray(songRequests.status, ['waiting', 'with_dj']),
+        ),
+      )
     const [playedRow] = await tx
       .select({ total: count() })
       .from(songRequests)
@@ -264,6 +290,7 @@ export async function readSongQueue(
           eq(songRequests.venueId, venueId),
           eq(songRequests.serviceDate, night),
           eq(songRequests.status, 'played'),
+          eq(songRequests.kind, 'song'),
         ),
       )
 
@@ -278,10 +305,8 @@ export async function readSongQueue(
         autoStopped: door?.requestsOpen !== true && door?.autoStoppedAt != null,
         awaitingSetSize: settings?.awaitingSetSize ?? 3,
         toAnswer: toAnswer.map((row) => requestOf(row, showNames)),
-        set: setRows.filter((request) => request.kind === 'song'),
-        greetings: setRows
-          .filter((request) => request.kind === 'greeting')
-          .toSorted((a, b) => a.askedAt.getTime() - b.askedAt.getTime()),
+        set: setRows,
+        greetings: toRead.map((row) => requestOf(row, showNames)),
         queue: behind.map((row) => requestOf(row, showNames)),
         waiting: waitingRow?.total ?? 0,
         played: playedRow?.total ?? 0,

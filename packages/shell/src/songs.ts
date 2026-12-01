@@ -98,16 +98,22 @@ export const SongVenueQuerySchema = z.strictObject({
 /** The provider's id of a recording, as a search hands it to the page and back. */
 export const SongProviderRefSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 
-/** `POST /api/songs/ask`: one song, his optional name, his optional greeting. No table. */
-export const SongAskRequestSchema = z.strictObject({
-  organization: idSchema('tn'),
-  venue: idSchema('vn'),
-  /** One per tap: the same tap again is the same request (the page keeps it until it is answered). */
-  actionId: z.uuid(),
-  providerRef: SongProviderRefSchema,
-  guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
-  greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting).optional(),
-})
+/**
+ * `POST /api/songs/ask`: one song, his optional name, his optional greeting; or, with no song, a
+ * greeting on its own (D169). No table.
+ */
+export const SongAskRequestSchema = z
+  .strictObject({
+    organization: idSchema('tn'),
+    venue: idSchema('vn'),
+    /** One per tap: the same tap again is the same request (the page keeps it until it is answered). */
+    actionId: z.uuid(),
+    /** Left out for a free-standing greeting, which has no song under it. */
+    providerRef: SongProviderRefSchema.optional(),
+    guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
+    greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting).optional(),
+  })
+  .refine((ask) => ask.providerRef !== undefined || ask.greetingText !== undefined)
 
 export type SongAskRequest = z.output<typeof SongAskRequestSchema>
 
@@ -174,6 +180,8 @@ export const SongGuestRequestSchema = z.strictObject({
   status: z.string(),
   place: z.int().min(1).nullable(),
   greeting: z.enum(['waiting', 'approved', 'refused']).nullable(),
+  /** A free-standing greeting only: how many approved greetings are ahead of it (D169). */
+  ahead: z.int().min(0).nullable(),
   moneyState: z.string().nullable(),
   reason: z.string().nullable(),
   amountMinor: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -192,10 +200,12 @@ export const SongsStateSchema = z.strictObject({
     .strictObject({
       requestMinor: z.int().min(1),
       tiedGreetingMinor: z.int().min(1).nullable(),
+      freeGreetingMinor: z.int().min(1).nullable(),
       currency: z.string().regex(/^[A-Z]{3}$/),
     })
     .nullable(),
   tiedGreetings: z.boolean(),
+  freeStandingGreetings: z.boolean(),
   showNames: z.boolean(),
   releaseMinutes: z.int().min(1),
   /** The venue's own time zone (IANA), for the clock times the screen writes. */
@@ -299,6 +309,11 @@ export interface SongsBinding {
   readonly setName: (name: string) => void
   readonly greeting: string
   readonly setGreeting: (greeting: string) => void
+  /** The words of a greeting sent on its own, with no song (D169). */
+  readonly standaloneGreeting: string
+  readonly setStandaloneGreeting: (greeting: string) => void
+  /** Sends the greeting on its own; it shows only once the host reads it back as his. */
+  readonly askGreeting: () => void
   /** Sends the request; the screen shows it only once the host reads it back as his. */
   readonly ask: () => void
   readonly asking: boolean

@@ -95,6 +95,7 @@ export function useSongs(
   const [picked, setPicked] = useState<SongChoice | null>(null)
   const [name, setName] = useState('')
   const [greeting, setGreeting] = useState('')
+  const [standaloneGreeting, setStandaloneGreeting] = useState('')
   const [asking, setAsking] = useState(false)
   const [refusal, setRefusal] = useState<SongRefusal | null>(null)
   const [joined, setJoined] = useState(false)
@@ -260,53 +261,73 @@ export function useSongs(
     actionId.current = null
   }, [])
 
-  const ask = useCallback(() => {
-    if (organization === null || venue === null || picked === null) return
-    actionId.current ??= crypto.randomUUID()
-    setAsking(true)
-    setRefusal(null)
-    void (async () => {
-      try {
-        const response = await fetch('/api/songs/ask', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            organization,
-            venue,
-            actionId: actionId.current,
-            providerRef: picked.providerRef,
-            ...(name.trim() === '' ? {} : { guestName: name.trim() }),
-            ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
-          }),
-          cache: 'no-store',
-        })
-        const parsed = SongAskReplySchema.safeParse(await response.json())
-        if (!parsed.success) throw new Error('unreadable answer')
-        const answer: SongAskReply = parsed.data
-        if (answer.ok) {
-          setJoined(answer.supported)
-          if (answer.payment !== null) {
-            const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
-            writeKept(tabStorage(), venue, next)
-            setReply(null)
-            setKept(next)
+  // One send for both: a song (with its optional greeting) or a greeting on its own (D169).
+  const send = useCallback(
+    (what: { readonly providerRef?: string; readonly greetingText?: string }) => {
+      if (organization === null || venue === null) return
+      actionId.current ??= crypto.randomUUID()
+      setAsking(true)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              organization,
+              venue,
+              actionId: actionId.current,
+              ...(what.providerRef === undefined ? {} : { providerRef: what.providerRef }),
+              ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+              ...(what.greetingText === undefined ? {} : { greetingText: what.greetingText }),
+            }),
+            cache: 'no-store',
+          })
+          const parsed = SongAskReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          const answer: SongAskReply = parsed.data
+          if (answer.ok) {
+            setJoined(answer.supported)
+            if (answer.payment !== null) {
+              const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
+              writeKept(tabStorage(), venue, next)
+              setReply(null)
+              setKept(next)
+            }
+            if (what.providerRef === undefined) setStandaloneGreeting('')
+            else {
+              setPicked(null)
+              setQuery('')
+              setGreeting('')
+            }
+            actionId.current = null
+            refresh()
+          } else {
+            setRefusal(answer.refusal)
+            actionId.current = null
           }
-          setPicked(null)
-          setQuery('')
-          setGreeting('')
-          actionId.current = null
-          refresh()
-        } else {
-          setRefusal(answer.refusal)
-          actionId.current = null
+        } catch {
+          // The answer was lost: the same tap again is the same request (the action id stays).
+          setRefusal('unavailable')
         }
-      } catch {
-        // The answer was lost: the same tap again is the same request (the action id stays).
-        setRefusal('unavailable')
-      }
-      setAsking(false)
-    })()
-  }, [organization, venue, picked, name, greeting, refresh])
+        setAsking(false)
+      })()
+    },
+    [organization, venue, name, refresh],
+  )
+
+  const ask = useCallback(() => {
+    if (picked === null) return
+    send({
+      providerRef: picked.providerRef,
+      ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
+    })
+  }, [picked, greeting, send])
+
+  const askGreeting = useCallback(() => {
+    if (standaloneGreeting.trim() === '') return
+    send({ greetingText: standaloneGreeting.trim() })
+  }, [standaloneGreeting, send])
 
   const withdraw = useCallback(
     (songRequestId: string) => {
@@ -371,6 +392,9 @@ export function useSongs(
     setName,
     greeting,
     setGreeting,
+    standaloneGreeting,
+    setStandaloneGreeting,
+    askGreeting,
     ask,
     asking,
     refusal,

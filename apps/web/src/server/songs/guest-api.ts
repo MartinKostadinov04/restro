@@ -146,11 +146,15 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       sessionHash: null,
     })
     if (read === null || read.door !== 'open') return refusal('not_taking', 409)
-    const chosen = await (deps.chooseSong ?? rememberChosenSong)(deps.pool, {
-      providerRef: form.providerRef,
-      jobId: `songs-choose-${randomUUID()}`,
-    })
-    if (!chosen.ok) return refusal('unknown_song', 409)
+    // A greeting on its own names no song (D169), so the music service is not called for it.
+    const chosen =
+      form.providerRef === undefined
+        ? null
+        : await (deps.chooseSong ?? rememberChosenSong)(deps.pool, {
+            providerRef: form.providerRef,
+            jobId: `songs-choose-${randomUUID()}`,
+          })
+    if (chosen !== null && !chosen.ok) return refusal('unknown_song', 409)
 
     const session = songSessionOf(request, form.venue)
     const cookie =
@@ -160,7 +164,7 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       venueId: form.venue,
       actionId: form.actionId,
       sessionHash: session.hash,
-      songId: chosen.songId,
+      ...(chosen === null ? {} : { songId: chosen.songId }),
       ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
       ...(form.greetingText === undefined ? {} : { greetingText: form.greetingText }),
       queueJobs: queueSteps(),
@@ -168,7 +172,11 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
     })
     if (result.status === 'accepted') {
       const id = result.details.songRequestId
-      logInfo('song_asked', { venueId: form.venue, known: String(chosen.known) })
+      logInfo('song_asked', {
+        venueId: form.venue,
+        known: String(chosen?.known ?? false),
+        greetingOnly: String(chosen === null),
+      })
       return json(
         SongAskReplySchema.parse({
           ok: true,
