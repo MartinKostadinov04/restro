@@ -1178,47 +1178,20 @@ describe('one folder per module: no module imports another (#466)', () => {
     expect(lines.filter((line) => line.startsWith('modules-do-not-import-modules'))).toHaveLength(5)
   })
 
-  it('lets the ordering action rows import the reservation money dialog and nothing else', async () => {
-    const files = {
-      ...modules,
-      'apps/web/src/reservations/reservation-money.tsx': 'export const money = 1',
-    }
-    await expectRules(
-      {
-        ...files,
-        'apps/web/src/ordering/action-rows.tsx':
-          "import { money } from '@/reservations/reservation-money'\nexport const rows = money",
-      },
-      [],
-    )
-    await expectRules(
-      {
-        ...files,
-        'apps/web/src/ordering/action-rows.tsx':
-          "import { money } from '../reservations/reservation-money'\nexport const rows = money",
-      },
-      [],
-    )
-  })
-
-  it('still refuses any other module import from the action rows', async () => {
+  it('refuses the ordering action rows importing the reservation money file: no exception is left', async () => {
     const lines = await expectRules(
       {
         ...modules,
+        'apps/web/src/reservations/reservation-money.tsx': 'export const money = 1',
         'apps/web/src/ordering/action-rows.tsx': [
-          "import { b } from '@/reservations/b'",
-          "import { b as b2 } from '../reservations/b'",
-          "import { c } from '@/songs/c'",
-          "import { d } from '../venue-settings/d'",
-          'export const rows = [b, b2, c, d]',
+          "import { money } from '@/reservations/reservation-money'",
+          "import { money as money2 } from '../reservations/reservation-money'",
+          'export const rows = [money, money2]',
         ].join('\n'),
       },
-      ['action-rows-import-only-reservation-money'],
+      ['modules-do-not-import-modules'],
     )
-    // Three files: the alias and the relative import of reservations/b are one dependency now.
-    expect(
-      lines.filter((line) => line.startsWith('action-rows-import-only-reservation-money')),
-    ).toHaveLength(3)
+    expect(lines.filter((line) => line.startsWith('modules-do-not-import-modules'))).toHaveLength(1)
   })
 
   it('keeps shared ground free of modules: service/ imports none of them', async () => {
