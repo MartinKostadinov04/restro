@@ -18,6 +18,7 @@ import { loadSettingsAccess, type SettingsAccess } from '@/server/settings/acces
 import { payingOffered } from '@/server/settings/paying-offer'
 import { keepScreenAddress, type VenuePageContext } from '@/server/venue-page-guard'
 import { venueHasTill } from '@/server/venues'
+import { SongsSection } from '@/songs/settings/songs-section'
 import { StaffSection } from '@/venue-settings/staff-section'
 
 import { VenueScreenFrame } from './venue-screen-frame'
@@ -166,6 +167,22 @@ export function VenueSettingsScreen({
           ) : (
             skeleton
           ),
+          ...(rights.modules?.song_requests === true
+            ? {
+                songs: open('songs') ? (
+                  <Suspense fallback={skeleton}>
+                    <SongsSection
+                      tenantId={organization.id}
+                      venue={venue}
+                      canChange={held.includes('settings.songs')}
+                      email={user.email}
+                    />
+                  </Suspense>
+                ) : (
+                  skeleton
+                ),
+              }
+            : {}),
           ...(rights.paying === true
             ? {
                 paying: open('paying') ? (

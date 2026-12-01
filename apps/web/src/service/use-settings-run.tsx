@@ -81,6 +81,7 @@ const KNOWN = new Set([
   'closed_dates_full',
   'spot_missing',
   'module_off',
+  'no_price',
 ])
 
 /**

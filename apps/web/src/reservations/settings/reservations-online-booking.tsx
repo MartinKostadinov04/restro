@@ -13,11 +13,11 @@ import { useEffect, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { saveOnlineBookingAction } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
+import { SettingRow, SettingValue } from '@/service/settings-row'
 import type { useSettingsRun } from '@/service/use-settings-run'
 import { EmbedBlock } from './reservations-embed'
 import { OnlineGuestsRows } from './reservations-online-guests'
 import { OnlinePrepaymentRows } from './reservations-online-prepayment'
-import { SettingRow, SettingValue } from './settings-row'
 
 export function OnlineBookingCard({
   view,

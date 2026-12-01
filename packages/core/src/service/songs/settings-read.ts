@@ -1,0 +1,84 @@
+// What Settings › Song requests draws (ticket #529; D171, D162): the venue's song settings with
+// their defaults where the venue has never saved any, and its current prices. Read-only, on
+// `withTenant`; every write is a command through `applyService` (`settings.ts`). The row is created
+// by the first command that needs it, so a venue that has never opened the page has none, and this
+// read says what that venue gets: D171's stated defaults, which are the columns' own.
+
+import { type DbPool, songPrices, songSettings, withTenant } from '@restro/db'
+import { and, eq, isNull } from 'drizzle-orm'
+
+/** The venue's current prices, in the currency's minor units (rule 8). */
+export interface SongPricesView {
+  readonly requestMinor: number
+  /** A greeting tied to a song, or null where the venue takes none (D169). */
+  readonly tiedGreetingMinor: number | null
+  /** A free-standing greeting, or null where the venue takes none (D169). */
+  readonly freeGreetingMinor: number | null
+  readonly currency: string
+}
+
+/** The venue's song settings, as the screen shows them. */
+export interface SongSettingsView {
+  readonly requestsOn: boolean
+  readonly freeRequestsOn: boolean
+  /** How many requests sit with the DJ at once (D164). */
+  readonly awaitingSetSize: number
+  /** Requests stop this many minutes before the planned end of the night (0: never, D168). */
+  readonly autoStopMinutes: number
+  readonly sameSongMinutes: number
+  readonly releaseMinutes: number
+  readonly tiedGreetingsOn: boolean
+  readonly freeStandingGreetingsOn: boolean
+  readonly showGuestNames: boolean
+  /** The current prices, or null while the venue has set none. */
+  readonly prices: SongPricesView | null
+}
+
+/** D171's defaults: what a venue that has never opened the page has (the columns' own). */
+export const SONG_SETTINGS_DEFAULTS = {
+  requestsOn: false,
+  freeRequestsOn: false,
+  awaitingSetSize: 3,
+  autoStopMinutes: 30,
+  sameSongMinutes: 30,
+  releaseMinutes: 90,
+  tiedGreetingsOn: false,
+  freeStandingGreetingsOn: false,
+  showGuestNames: true,
+} as const
+
+/** The venue's song settings and current prices. */
+export async function readSongSettings(
+  pool: DbPool,
+  tenantId: string,
+  venueId: string,
+): Promise<SongSettingsView> {
+  return withTenant(pool, tenantId, async (tx) => {
+    const [row] = await tx.select().from(songSettings).where(eq(songSettings.venueId, venueId))
+    const [price] = await tx
+      .select()
+      .from(songPrices)
+      .where(and(eq(songPrices.venueId, venueId), isNull(songPrices.endedAt)))
+    return {
+      requestsOn: row?.requestsOn ?? SONG_SETTINGS_DEFAULTS.requestsOn,
+      freeRequestsOn: row?.freeRequestsOn ?? SONG_SETTINGS_DEFAULTS.freeRequestsOn,
+      awaitingSetSize: row?.awaitingSetSize ?? SONG_SETTINGS_DEFAULTS.awaitingSetSize,
+      autoStopMinutes: row?.autoStopMinutes ?? SONG_SETTINGS_DEFAULTS.autoStopMinutes,
+      sameSongMinutes: row?.sameSongMinutes ?? SONG_SETTINGS_DEFAULTS.sameSongMinutes,
+      releaseMinutes: row?.releaseMinutes ?? SONG_SETTINGS_DEFAULTS.releaseMinutes,
+      tiedGreetingsOn: row?.tiedGreetingsOn ?? SONG_SETTINGS_DEFAULTS.tiedGreetingsOn,
+      freeStandingGreetingsOn:
+        row?.freeStandingGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeStandingGreetingsOn,
+      showGuestNames: row?.showGuestNames ?? SONG_SETTINGS_DEFAULTS.showGuestNames,
+      prices:
+        price === undefined
+          ? null
+          : {
+              requestMinor: price.requestMinor,
+              tiedGreetingMinor: price.tiedGreetingMinor,
+              freeGreetingMinor: price.freeGreetingMinor,
+              currency: price.currency,
+            },
+    }
+  })
+}

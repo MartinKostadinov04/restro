@@ -1,0 +1,490 @@
+'use client'
+
+// Settings › Song requests (#529; D171, D162, D169): the venue's own song-request settings, in the
+// rows every settings list uses (`SettingRow`). Every control saves at once with Undo ("a single
+// reversible write"): nothing here is a form saved as a whole. Writes go through the song commands,
+// which need `settings.songs` and the person's own sign-in; a role without it sees the same values
+// as text. The price is typed as an amount and sent in minor units through the money module (rule
+// 8). Each save also rewrites the published queue file (`server/settings/songs-file.ts`): names and
+// the switch decide its contents.
+import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
+import { useTranslations } from 'next-intl'
+import { useEffect, useState } from 'react'
+
+import { FieldError } from '@/components/ui/field-error'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import {
+  saveSongPricesAction,
+  saveSongSetSizeAction,
+  saveSongSettingsAction,
+} from '@/server/settings/songs-actions'
+import type { SongsSettingsView } from '@/server/settings/songs-view'
+import { useMoney } from '@/service/money'
+import { ReadOnlyLine } from '@/service/section-notices'
+import { SettingRow, SettingValue } from '@/service/settings-row'
+import { useSettingsRun } from '@/service/use-settings-run'
+
+type Runner = ReturnType<typeof useSettingsRun>
+type Answer = Awaited<ReturnType<typeof saveSongSettingsAction>>
+
+/** The switches, by the key the command takes. */
+type SwitchKey =
+  | 'requestsOn'
+  | 'freeRequestsOn'
+  | 'tiedGreetingsOn'
+  | 'freeStandingGreetingsOn'
+  | 'showGuestNames'
+
+/** The numbers saved through `song_settings.set`, with the command's own bounds. */
+type NumberKey = 'autoStopMinutes' | 'sameSongMinutes' | 'releaseMinutes'
+const BOUNDS: Record<NumberKey | 'awaitingSetSize', { min: number; max: number }> = {
+  awaitingSetSize: { min: 1, max: 20 },
+  autoStopMinutes: { min: 0, max: 240 },
+  sameSongMinutes: { min: 0, max: 1440 },
+  releaseMinutes: { min: 5, max: 720 },
+}
+
+/** The words each setting goes by in a toast and in an error. */
+const NAMES: Record<SwitchKey | NumberKey | 'awaitingSetSize', string> = {
+  requestsOn: 'sg_on',
+  freeRequestsOn: 'sg_free',
+  tiedGreetingsOn: 'sg_tied_on',
+  freeStandingGreetingsOn: 'sg_alone_on',
+  showGuestNames: 'sg_names',
+  autoStopMinutes: 'sg_stop',
+  sameSongMinutes: 'sg_same',
+  releaseMinutes: 'sg_release',
+  awaitingSetSize: 'sg_set',
+}
+
+function SwitchRow({
+  id,
+  label,
+  description,
+  saved,
+  can,
+  pending,
+  onChange,
+}: {
+  id: string
+  label: string
+  description: string
+  saved: boolean
+  can: boolean
+  pending: boolean
+  onChange: (next: boolean, revert: () => void) => void
+}) {
+  const t = useTranslations('ownerSettings')
+  // The choice shows at once; it follows the saved value and returns to it if a save fails.
+  const [shown, setShown] = useState(saved)
+  useEffect(() => setShown(saved), [saved])
+  return (
+    <SettingRow label={label} htmlFor={id} description={description}>
+      {can ? (
+        <Switch
+          id={id}
+          checked={shown}
+          disabled={pending}
+          onCheckedChange={(next) => {
+            setShown(next)
+            onChange(next, () => setShown(saved))
+          }}
+          data-testid={id}
+        />
+      ) : (
+        <SettingValue testId={`${id}-value`}>{saved ? t('rs_on') : t('rs_off')}</SettingValue>
+      )}
+    </SettingRow>
+  )
+}
+
+function NumberRow({
+  id,
+  label,
+  description,
+  saved,
+  bounds,
+  can,
+  pending,
+  onSave,
+}: {
+  id: string
+  label: string
+  description: string
+  saved: number
+  bounds: { min: number; max: number }
+  can: boolean
+  pending: boolean
+  onSave: (value: number) => void
+}) {
+  const t = useTranslations('ownerSettings')
+  const [text, setText] = useState(String(saved))
+  const [problem, setProblem] = useState(false)
+  useEffect(() => {
+    setText(String(saved))
+    setProblem(false)
+  }, [saved])
+
+  function save() {
+    const typed = text.trim()
+    if (typed === String(saved)) {
+      setProblem(false)
+      return
+    }
+    const value = Number(typed)
+    if (typed === '' || !Number.isInteger(value) || value < bounds.min || value > bounds.max) {
+      setProblem(true)
+      return
+    }
+    setProblem(false)
+    onSave(value)
+  }
+
+  return (
+    <SettingRow label={label} htmlFor={id} description={description}>
+      {can ? (
+        <div className="grid grid-cols-1 gap-1">
+          <Input
+            id={id}
+            inputMode="numeric"
+            className="w-24 max-w-full"
+            value={text}
+            disabled={pending}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? `${id}-problem` : undefined}
+            data-testid={id}
+            onChange={(event) => {
+              setText(event.target.value)
+              setProblem(false)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') save()
+              if (event.key === 'Escape') {
+                setText(String(saved))
+                setProblem(false)
+              }
+            }}
+            onBlur={save}
+          />
+          <FieldError id={`${id}-problem`}>{problem ? t('sg_bad', bounds) : null}</FieldError>
+        </div>
+      ) : (
+        <SettingValue testId={`${id}-value`}>{saved}</SettingValue>
+      )}
+    </SettingRow>
+  )
+}
+
+/** One price, typed as an amount; an empty text is "not offered" where the price may be none. */
+function AmountRow({
+  id,
+  label,
+  description,
+  savedMinor,
+  optional,
+  currency,
+  can,
+  pending,
+  onSave,
+}: {
+  id: string
+  label: string
+  description: string
+  savedMinor: number | null
+  optional: boolean
+  currency: string
+  can: boolean
+  pending: boolean
+  onSave: (minor: number | null) => void
+}) {
+  const t = useTranslations('ownerSettings')
+  const money = useMoney()
+  const savedText = savedMinor === null ? '' : minorToDecimal(savedMinor)
+  const [text, setText] = useState(savedText)
+  const [problem, setProblem] = useState(false)
+  useEffect(() => {
+    setText(savedText)
+    setProblem(false)
+  }, [savedText])
+
+  function save() {
+    const typed = text.trim()
+    if (typed === savedText) {
+      setProblem(false)
+      return
+    }
+    if (typed === '') {
+      if (optional) {
+        setProblem(false)
+        onSave(null)
+      } else setProblem(true)
+      return
+    }
+    let minor: number
+    try {
+      minor = decimalToMinor(typed.replace(',', '.'))
+    } catch (error) {
+      if (!(error instanceof MoneyError)) throw error
+      setProblem(true)
+      return
+    }
+    if (minor < 1) {
+      setProblem(true)
+      return
+    }
+    setProblem(false)
+    onSave(minor)
+  }
+
+  return (
+    <SettingRow label={label} htmlFor={id} description={description}>
+      {can ? (
+        <div className="grid grid-cols-1 gap-1">
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              inputMode="decimal"
+              className="w-28 max-w-full"
+              value={text}
+              placeholder={optional ? t('sg_not_offered') : undefined}
+              disabled={pending}
+              aria-invalid={problem ? true : undefined}
+              aria-describedby={problem ? `${id}-problem` : undefined}
+              data-testid={id}
+              onChange={(event) => {
+                setText(event.target.value)
+                setProblem(false)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') save()
+                if (event.key === 'Escape') {
+                  setText(savedText)
+                  setProblem(false)
+                }
+              }}
+              onBlur={save}
+            />
+            <span className="text-sm text-muted-foreground">{currency}</span>
+          </div>
+          <FieldError id={`${id}-problem`}>{problem ? t('sg_price_bad') : null}</FieldError>
+        </div>
+      ) : (
+        <SettingValue testId={`${id}-value`}>
+          {savedMinor === null ? t('sg_not_offered') : money(savedMinor, currency)}
+        </SettingValue>
+      )}
+    </SettingRow>
+  )
+}
+
+export function SongsPanel({ view }: { view: SongsSettingsView }) {
+  const t = useTranslations('ownerSettings')
+  const runner: Runner = useSettingsRun(view.email)
+  const { pending, run } = runner
+  const money = useMoney()
+  const { settings, venueId } = view
+  const can = view.canChange
+  const prices = settings.prices
+
+  /** The refusals this screen words itself. */
+  const words = (error: string): string | undefined =>
+    error === 'no_price' ? t('sg_no_price') : undefined
+
+  function setSwitch(key: SwitchKey, next: boolean, revert: () => void) {
+    const previous = settings[key]
+    run(() => saveSongSettingsAction({ venueId, [key]: next }), {
+      done: t('sg_done', { name: t(NAMES[key]), value: t(next ? 'rs_on' : 'rs_off') }),
+      words,
+      // The switch shows the saved value again when the save was refused.
+      onFail: revert,
+      undo: () => saveSongSettingsAction({ venueId, [key]: previous }),
+    })
+  }
+
+  function setNumber(key: NumberKey, value: number) {
+    const previous = settings[key]
+    run(() => saveSongSettingsAction({ venueId, [key]: value }), {
+      done: t('sg_done', { name: t(NAMES[key]), value: t('st_min', { n: value }) }),
+      words,
+      undo: () => saveSongSettingsAction({ venueId, [key]: previous }),
+    })
+  }
+
+  function setSize(value: number) {
+    const previous = settings.awaitingSetSize
+    run(() => saveSongSetSizeAction({ venueId, awaitingSetSize: value }), {
+      done: t('sg_done', { name: t(NAMES.awaitingSetSize), value }),
+      words,
+      undo: () => saveSongSetSizeAction({ venueId, awaitingSetSize: previous }),
+    })
+  }
+
+  /** The prices go together: a change names the one that moved and keeps the others. */
+  function setPrices(
+    next: Partial<{
+      requestMinor: number
+      tiedGreetingMinor: number | null
+      freeGreetingMinor: number | null
+    }>,
+    name: string,
+    shown: string,
+  ) {
+    const now = {
+      requestMinor: prices?.requestMinor ?? null,
+      tiedGreetingMinor: prices?.tiedGreetingMinor ?? null,
+      freeGreetingMinor: prices?.freeGreetingMinor ?? null,
+    }
+    const merged = { ...now, ...next }
+    if (merged.requestMinor === null) {
+      // A greeting's price waits for the request's: nothing to price a greeting beside.
+      run(async () => ({ ok: false as const, error: 'no_price' }), { words })
+      return
+    }
+    run(() => saveSongPricesAction({ venueId, ...merged }), {
+      done: t('sg_done', { name, value: shown }),
+      words,
+      // The first price has nothing to go back to.
+      ...(now.requestMinor === null
+        ? {}
+        : { undo: (): Promise<Answer> => saveSongPricesAction({ venueId, ...now }) }),
+    })
+  }
+
+  const amount = (minor: number | null) =>
+    minor === null ? t('sg_not_offered') : money(minor, view.currency)
+
+  return (
+    <div className="grid grid-cols-1 gap-4" data-testid="songs-panel" aria-busy={pending}>
+      <h2 className="text-xl font-semibold tracking-tight">{t('sg_title')}</h2>
+      {can ? null : <ReadOnlyLine />}
+      <div className="grid grid-cols-1 divide-y rounded-lg border bg-card">
+        <SwitchRow
+          id="sg-on"
+          label={t('sg_on')}
+          description={t('sg_on_d')}
+          saved={settings.requestsOn}
+          can={can}
+          pending={pending}
+          onChange={(next, revert) => setSwitch('requestsOn', next, revert)}
+        />
+        <AmountRow
+          id="sg-price"
+          label={t('sg_price')}
+          description={t('sg_price_d')}
+          savedMinor={prices?.requestMinor ?? null}
+          optional={false}
+          currency={view.currency}
+          can={can}
+          pending={pending}
+          onSave={(minor) =>
+            minor !== null && setPrices({ requestMinor: minor }, t('sg_price'), amount(minor))
+          }
+        />
+        <SwitchRow
+          id="sg-free"
+          label={t('sg_free')}
+          description={t('sg_free_d')}
+          saved={settings.freeRequestsOn}
+          can={can}
+          pending={pending}
+          onChange={(next, revert) => setSwitch('freeRequestsOn', next, revert)}
+        />
+        <NumberRow
+          id="sg-set"
+          label={t('sg_set')}
+          description={t('sg_set_d')}
+          saved={settings.awaitingSetSize}
+          bounds={BOUNDS.awaitingSetSize}
+          can={can}
+          pending={pending}
+          onSave={setSize}
+        />
+        <NumberRow
+          id="sg-same"
+          label={t('sg_same')}
+          description={t('sg_same_d')}
+          saved={settings.sameSongMinutes}
+          bounds={BOUNDS.sameSongMinutes}
+          can={can}
+          pending={pending}
+          onSave={(value) => setNumber('sameSongMinutes', value)}
+        />
+        <NumberRow
+          id="sg-stop"
+          label={t('sg_stop')}
+          description={t('sg_stop_d')}
+          saved={settings.autoStopMinutes}
+          bounds={BOUNDS.autoStopMinutes}
+          can={can}
+          pending={pending}
+          onSave={(value) => setNumber('autoStopMinutes', value)}
+        />
+        <NumberRow
+          id="sg-release"
+          label={t('sg_release')}
+          description={t('sg_release_d')}
+          saved={settings.releaseMinutes}
+          bounds={BOUNDS.releaseMinutes}
+          can={can}
+          pending={pending}
+          onSave={(value) => setNumber('releaseMinutes', value)}
+        />
+        <SwitchRow
+          id="sg-names"
+          label={t('sg_names')}
+          description={t('sg_names_d')}
+          saved={settings.showGuestNames}
+          can={can}
+          pending={pending}
+          onChange={(next, revert) => setSwitch('showGuestNames', next, revert)}
+        />
+        <SwitchRow
+          id="sg-tied"
+          label={t('sg_tied_on')}
+          description={t('sg_tied_on_d')}
+          saved={settings.tiedGreetingsOn}
+          can={can}
+          pending={pending}
+          onChange={(next, revert) => setSwitch('tiedGreetingsOn', next, revert)}
+        />
+        <AmountRow
+          id="sg-tied-price"
+          label={t('sg_tied_price')}
+          description={t('sg_greeting_price_d')}
+          savedMinor={prices?.tiedGreetingMinor ?? null}
+          optional
+          currency={view.currency}
+          can={can}
+          pending={pending}
+          onSave={(minor) =>
+            setPrices({ tiedGreetingMinor: minor }, t('sg_tied_price'), amount(minor))
+          }
+        />
+        <SwitchRow
+          id="sg-alone"
+          label={t('sg_alone_on')}
+          description={t('sg_alone_on_d')}
+          saved={settings.freeStandingGreetingsOn}
+          can={can}
+          pending={pending}
+          onChange={(next, revert) => setSwitch('freeStandingGreetingsOn', next, revert)}
+        />
+        <AmountRow
+          id="sg-alone-price"
+          label={t('sg_alone_price')}
+          description={t('sg_greeting_price_d')}
+          savedMinor={prices?.freeGreetingMinor ?? null}
+          optional
+          currency={view.currency}
+          can={can}
+          pending={pending}
+          onSave={(minor) =>
+            setPrices({ freeGreetingMinor: minor }, t('sg_alone_price'), amount(minor))
+          }
+        />
+      </div>
+      {runner.dialog}
+    </div>
+  )
+}

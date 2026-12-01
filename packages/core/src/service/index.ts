@@ -854,6 +854,12 @@ export {
   songCaptureMinor,
   songPaymentStep,
 } from './songs/rows'
+export {
+  readSongSettings,
+  SONG_SETTINGS_DEFAULTS,
+  type SongPricesView,
+  type SongSettingsView,
+} from './songs/settings-read'
 export { MAX_REVEALED_PINS } from './staff'
 export {
   type DeviceView,

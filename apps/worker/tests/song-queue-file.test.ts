@@ -304,4 +304,43 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     // The request with the DJ is not touched by the ninety minutes: it is his to mark.
     expect(published_.with_dj).toHaveLength(1)
   })
+
+  it("takes a guest's name off the public file when the venue turns names off (D171, #529)", async () => {
+    // Names on, and a request with the DJ that carries one: the room can read it.
+    expect((await published()).with_dj[0]?.name).toBe('Мартин')
+    expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
+
+    // The settings save queues the file's job in its own transaction (the outbox, #592) ...
+    let queued = 0
+    const { result } = await applyService(
+      pool,
+      { type: 'song_settings.set', showGuestNames: false } as unknown as ServiceCommand,
+      staff(),
+      {
+        queueJobs: async () => {
+          queued += 1
+        },
+      },
+    )
+    expect(result.status).toBe('accepted')
+    expect(queued).toBe(1)
+
+    // ... and what the job writes has no name in it, for anyone: the venue withdrew its half.
+    await runQueueJob()
+    const file = await published()
+    expect(file.with_dj).toHaveLength(1)
+    expect(file.with_dj[0]?.name).toBeNull()
+    expect(await readFile(filePath(), 'utf8')).not.toContain('Мартин')
+
+    // Names back on: the guest's own choice is still there to publish (his half never moved).
+    await apply({ type: 'song_settings.set', showGuestNames: true } as unknown as ServiceCommand)
+    await runQueueJob()
+    expect((await published()).with_dj[0]?.name).toBe('Мартин')
+  })
+
+  it('publishes an empty queue when the venue stops taking requests (D171, #529)', async () => {
+    await apply({ type: 'song_settings.set', requestsOn: false } as unknown as ServiceCommand)
+    await runQueueJob()
+    expect(await published()).toMatchObject({ with_dj: [], waiting: [], waiting_total: 0 })
+  })
 })

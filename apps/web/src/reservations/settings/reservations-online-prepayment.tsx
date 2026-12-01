@@ -35,8 +35,8 @@ import {
 } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
 import { useMoney } from '@/service/money'
+import { SettingRow, SettingValue } from '@/service/settings-row'
 import type { useSettingsRun } from '@/service/use-settings-run'
-import { SettingRow, SettingValue } from './settings-row'
 
 /** The languages the booking page is worded in, each with its own field. */
 const LANGUAGES = ['bg', 'en'] as const

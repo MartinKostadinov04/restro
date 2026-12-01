@@ -19,8 +19,8 @@ import { useEffect, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { saveOnlineGuestsAction } from '@/server/settings/reservations-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
+import { SettingRow, SettingValue } from '@/service/settings-row'
 import type { useSettingsRun } from '@/service/use-settings-run'
-import { SettingRow, SettingValue } from './settings-row'
 
 /** The three choices, in the order the screen offers them (the command's own values). */
 const CHOICES: readonly GuestMay[] = ['night', 'area', 'spot']
