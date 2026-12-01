@@ -989,7 +989,18 @@ export async function purgeVersions(
   return { purged: gone.length }
 }
 
-/** Erases the deleted areas and tables of a venue that waited 30 days (D95), tombstoning their codes. */
+/**
+ * Erases the deleted areas and tables of a venue that waited 30 days (D95), tombstoning their
+ * codes.
+ *
+ * What holds one back (#706): a table is erased only while no row of another kind names it, and an
+ * area only while no table of it and no reservation that asked for it is left. Each of those keys
+ * is `on delete no action`, so a row left naming the parent does not erase anything wrongly — it
+ * aborts the whole step, which from outside looks exactly like nothing being due. A `not exists`
+ * per key is what keeps the step honest: the parent waits, visibly, for the row that names it.
+ * The areas are read **after** the tables went, so an area whose last table went in this run goes
+ * with it rather than a day later.
+ */
 export async function purgeTables(
   deps: { readonly purgePool: DbPool; readonly store: PublishStore },
   input: { readonly tenantId: string; readonly venueId: string; readonly now: Date },
@@ -1018,17 +1029,17 @@ export async function purgeTables(
           sql`not exists (select 1 from restro.payments s
                            where s.table_id = ${venueTables.id}
                               or s.payment_table_id = ${venueTables.id})`,
+          // One line of a split bill can name a table its own payment does not (D160 §2), so the
+          // payments guard above does not cover it: a line goes with its payment, at the money's
+          // own 18 months (`deleteDuePayments`), and the table waits for that.
+          sql`not exists (select 1 from restro.payment_lines s where s.table_id = ${venueTables.id})`,
+          // A spot of the floor plan keeps its table link while the plan has it (D134): the link
+          // is how orders at that spot reach a bill. Spots are the venue's own rows and go with
+          // the venue (D83), so a table a spot still names waits for the venue's purge.
+          sql`not exists (select 1 from restro.spots s where s.table_id = ${venueTables.id})`,
         ),
       )
-    const areaRows = await tx
-      .select({ id: areas.id })
-      .from(areas)
-      .where(
-        and(eq(areas.venueId, venueId), isNotNull(areas.archivedAt), lte(areas.archivedAt, due)),
-      )
     const tableIds = tableRows.map((row) => row.id)
-    const areaIds = areaRows.map((row) => row.id)
-    if (tableIds.length === 0 && areaIds.length === 0) return { tables: 0, areas: 0, files: [] }
     const counts: Counts = {}
     if (tableIds.length > 0) {
       count(
@@ -1056,6 +1067,27 @@ export async function purgeTables(
           .returning({ id: venueTables.id }),
       )
     }
+    // The areas, read once the tables of this run have gone: a table names its area with
+    // `on delete no action` and NOT NULL, so an area with a table left — one held back by a guard
+    // above — waits for it instead of aborting the step.
+    const areaRows = await tx
+      .select({ id: areas.id })
+      .from(areas)
+      .where(
+        and(
+          eq(areas.venueId, venueId),
+          isNotNull(areas.archivedAt),
+          lte(areas.archivedAt, due),
+          sql`not exists (select 1 from restro.tables t where t.area_id = ${areas.id})`,
+          // Where an online booking asked to sit (#580): the reservation is kept and says where
+          // the party asked for, so the area it names waits for the venue's own purge.
+          sql`not exists (select 1 from restro.reservations r where r.requested_area_id = ${areas.id})`,
+        ),
+      )
+    const areaIds = areaRows.map((row) => row.id)
+    // Nothing was due: no tombstone and no purge log row, as a run that erases nothing writes
+    // nothing.
+    if (tableIds.length === 0 && areaIds.length === 0) return { tables: 0, areas: 0, files: [] }
     if (areaIds.length > 0) {
       count(
         counts,
@@ -1250,11 +1282,12 @@ function idIn(column: string, ids: readonly string[]): SQL {
  * that was his hold; the request goes after them, because a payment names its request. The venue's
  * song settings stay: they are the venue's, not the night's, and go with the venue.
  *
- * Then the archived staff members past their `retain_until` that no `record` entry names any
- * more, with their assignments, and the push subscriptions revoked 31 days ago (by the account or
- * by the push service's 404/410; #83). An alert's delivery state is in its `details` and goes with
- * it. `service_days` keeps the totals. A run that erases anything
- * writes one content-free `purge_log` row of kind `service` with the counts.
+ * Then the archived staff members past their `retain_until` that nothing kept names any more —
+ * no `record` entry, no reservation they took, no private note of theirs, no shared device they
+ * were last on (#706) — with their assignments, and the push subscriptions revoked 31 days ago
+ * (by the account or by the push service's 404/410; #83). An alert's delivery state is in its
+ * `details` and goes with it. `service_days` keeps the totals. A run that erases anything writes
+ * one content-free `purge_log` row of kind `service` with the counts.
  */
 export async function purgeService(
   deps: { readonly purgePool: DbPool },
@@ -1449,13 +1482,25 @@ export async function purgeService(
         ),
       )
     }
-    // Archived staff members, once no record entry names them (as its actor or in its details).
+    // Archived staff members, once no record entry names them (as its actor or in its details)
+    // and no other kept row of the organisation names them either (#706). Each of those keys is
+    // `on delete no action`, so a row left naming the member does not erase anything wrongly — it
+    // aborts this whole step, and an aborted step looks from outside exactly like nothing being
+    // due. A `not exists` per key keeps the step running and holds the member back instead: the
+    // reservation he took, the private note he wrote and the device he was last on are all rows a
+    // decision keeps (D140: nothing about a guest is wiped on a timer), so the person's row waits
+    // for them, as it already waits for a record Log entry that names him.
     const archivedAndFree = sql`archived_at is not null and retain_until is not null
       and retain_until <= ${now}
       and not exists (select 1 from restro.log_entries l
                        where l.retention = 'record'
                          and (l.actor = 'staff:' || staff_members.id
-                              or l.details ->> 'staffMemberId' = staff_members.id))`
+                              or l.details ->> 'staffMemberId' = staff_members.id))
+      and not exists (select 1 from restro.reservations r where r.made_by = staff_members.id)
+      and not exists (select 1 from restro.guest_private_notes n
+                       where n.staff_member_id = staff_members.id)
+      and not exists (select 1 from restro.shared_devices d
+                       where d.person_staff_member_id = staff_members.id)`
     count(
       counts,
       'staff_assignments',

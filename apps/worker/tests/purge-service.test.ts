@@ -14,7 +14,13 @@
 // taken from the music service, keeps one a request or a cooldown names, and erases the search's
 // spent days past their quarter. And the whole purge's declared record of the keys into the tables
 // it erases from is checked against Postgres: every key named, none named that is not there, and
-// the keys no step answers for held at the baseline (D67).
+// the keys no step answers for held at the baseline, which is empty (D67).
+// The six keys #706 answered have a test each: an archived staff member is held back while a
+// reservation he took, a private note he wrote or a shared device he was last on names him, and
+// goes the moment that row does; a deleted table is held back while a payment line of a split bill
+// or a spot of the floor plan names it, and a deleted area while a table of it or a booking that
+// asked for it is left. In each case the step runs to its end — before #706 it aborted, and an
+// aborted step looks from outside exactly like nothing being due.
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -31,6 +37,7 @@ import {
   purgeCatalogue,
   purgeProviderNotices,
   purgeService,
+  purgeTables,
   purgeVenue,
   RATION_DAYS,
   SONG_CACHE_DAYS,
@@ -1069,6 +1076,175 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await exists('music_searches', recent, 'quota_date')).toBe(true)
   })
 
+  it('keeps an archived staff member while a reservation, a note or a device names him (#706, D67)', async () => {
+    const { venueId: v } = await venueWithTable('Leavers Bar')
+    // Four members archived long enough and past their 18 months. Three are named by one kept row
+    // each, of the three kinds `staff_members` is pointed at by and no step clears; the fourth is
+    // named by nothing. Before #706 the step aborted on the first of those keys and erased none of
+    // the four, which from outside looked exactly like nothing being due.
+    const byReservation = await archivedStaff(v, UNTIL_DUE)
+    const byNote = await archivedStaff(v, UNTIL_DUE)
+    const byDevice = await archivedStaff(v, UNTIL_DUE)
+    const free = await archivedStaff(v, UNTIL_DUE)
+
+    const reservation = newId('rv')
+    await query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          made_by, source, actor, job_id)
+       values ($1, $2, $3, $4, now(), 'booking', 'reserved', 2, 'Ivan', $5, $6, $7, $8)`,
+      [reservation, tenantId, v, OLD_DAY, byReservation, ...SEED],
+    )
+    const guest = newId('gu')
+    await query(
+      `insert into restro.guests
+         (id, tenant_id, venue_id, phone_key, name, source, actor, job_id)
+       values ($1, $2, $3, '359888000900', 'Regular', $4, $5, $6)`,
+      [guest, tenantId, v, ...SEED],
+    )
+    await query(
+      `insert into restro.guest_private_notes
+         (tenant_id, venue_id, guest_id, staff_member_id, note, source, actor, job_id)
+       values ($1, $2, $3, $4, 'Always asks for the corner booth', $5, $6, $7)`,
+      [tenantId, v, guest, byNote, ...SEED],
+    )
+    const device = newId('dv')
+    await query(
+      `insert into restro.shared_devices
+         (id, tenant_id, venue_id, name, session_id, person_staff_member_id, person_at,
+          source, actor, job_id)
+       values ($1, $2, $3, 'Bar tablet', $4, $5, now(), $6, $7, $8)`,
+      [device, tenantId, v, `session-${device}`, byDevice, ...SEED],
+    )
+
+    // The step runs and erases the one member nothing names; the three are held back, not lost.
+    const { counts } = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(counts).toMatchObject({ staff_members: 1 })
+    expect(await exists('staff_members', free)).toBe(false)
+    for (const held of [byReservation, byNote, byDevice]) {
+      expect(await exists('staff_members', held), held).toBe(true)
+    }
+    // Their assignments stay with them: a member held back is held back whole.
+    expect(await exists('staff_assignments', byReservation, 'staff_member_id')).toBe(true)
+
+    // And each goes the moment the row that named him does (here by hand; in a venue's life by
+    // that venue's own purge, which erases all three kinds).
+    await query('delete from restro.reservations where id = $1', [reservation])
+    await query('delete from restro.guest_private_notes where staff_member_id = $1', [byNote])
+    await query('delete from restro.shared_devices where id = $1', [device])
+    const after = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(after.counts).toMatchObject({ staff_members: 3 })
+    for (const held of [byReservation, byNote, byDevice]) {
+      expect(await exists('staff_members', held), held).toBe(false)
+    }
+  })
+
+  it('keeps a deleted table a payment line or a spot names, and an area a booking asked for (#706, D67)', async () => {
+    const { venueId: v, tableId: anchor } = await venueWithTable('Floor Bar')
+    const makeTable = async (areaId: string, number: string) => {
+      const made = await createTable(pool, tenantId, { areaId, name: null, number })
+      if (!made.ok) throw new Error(made.reason)
+      return made.table.id
+    }
+    const makeArea = async (name: string) => {
+      const made = await createArea(pool, tenantId, v, name)
+      if (!made.ok) throw new Error(made.reason)
+      return made.area.id
+    }
+    const hall = (
+      await query<{ area_id: string }>('select area_id from restro.tables where id = $1', [anchor])
+    )[0]?.area_id as string
+    const lineTable = await makeTable(hall, '2')
+    const freeTable = await makeTable(hall, '3')
+    const spotArea = await makeArea('Terrace')
+    const spotTable = await makeTable(spotArea, '4')
+    const freeArea = await makeArea('Garden')
+    const askedArea = await makeArea('Balcony')
+
+    // A payment on the anchor table with one line on another table: a split bill (D160 §2), the
+    // case `purgeTables`' guard on `payments` does not cover.
+    const s = await sitting(v, anchor, OLD_DAY, UNTIL_KEPT)
+    const so = await sentOrder(v, anchor, s, OLD_DAY, UNTIL_KEPT)
+    const pay = await payment(v, anchor, s, so)
+    await query(
+      `insert into restro.payment_lines
+         (tenant_id, venue_id, payment_id, table_id, position, quantity, pos_amount_minor,
+          display_name, source, actor, job_id)
+       values ($1, $2, $3, $4, 1, 1, 500, 'Rakia', $5, $6, $7)`,
+      [tenantId, v, pay, lineTable, ...SEED],
+    )
+    // A spot of the floor plan on a third table, and a booking that asked for an Area.
+    const plan = newId('fp')
+    await query(
+      `insert into restro.floor_plans
+         (id, tenant_id, venue_id, name, is_current, source, actor, job_id)
+       values ($1, $2, $3, 'Main floor', true, $4, $5, $6)`,
+      [plan, tenantId, v, ...SEED],
+    )
+    await query(
+      `insert into restro.spots
+         (id, tenant_id, venue_id, plan_id, name, kind, x, y, width, height, table_id,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 'Booth 1', 'booth', 10, 20, 60, 40, $5, $6, $7, $8)`,
+      [newId('sp'), tenantId, v, plan, spotTable, ...SEED],
+    )
+    const asked = newId('rv')
+    await query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          requested_area_id, source, actor, job_id)
+       values ($1, $2, $3, $4, now(), 'booking', 'reserved', 2, 'Mila', $5, $6, $7, $8)`,
+      [asked, tenantId, v, OLD_DAY, askedArea, ...SEED],
+    )
+
+    // All three tables and all three areas deleted 31 days before the purge's clock.
+    await query(
+      `update restro.tables set archived_at = $2::timestamptz - interval '31 days'
+        where id = any($1::text[])`,
+      [[lineTable, freeTable, spotTable], NOW],
+    )
+    await query(
+      `update restro.areas set archived_at = $2::timestamptz - interval '31 days'
+        where id = any($1::text[])`,
+      [[spotArea, freeArea, askedArea], NOW],
+    )
+
+    const root = await mkdtemp(path.join(tmpdir(), 'restro-table-keys-'))
+    try {
+      const store = new LocalPublishStore({ rootDir: root })
+      // One table and one area go; the rest are held back, and the step runs to its end.
+      expect(await purgeTables({ purgePool, store }, { tenantId, venueId: v, now: NOW })).toEqual({
+        tables: 1,
+        areas: 1,
+      })
+      expect(await exists('tables', freeTable)).toBe(false)
+      expect(await exists('areas', freeArea)).toBe(false)
+      expect(await exists('tables', lineTable)).toBe(true)
+      expect(await exists('tables', spotTable)).toBe(true)
+      // The Terrace waits for the table a spot holds: a table names its area NOT NULL, so erasing
+      // the area under a held-back table would abort the step.
+      expect(await exists('areas', spotArea)).toBe(true)
+      expect(await exists('areas', askedArea)).toBe(true)
+
+      // Once nothing names them, the table and its area go in the same run.
+      await query('delete from restro.payment_lines where payment_id = $1', [pay])
+      await query('delete from restro.spots where table_id = $1', [spotTable])
+      await query('delete from restro.reservations where id = $1', [asked])
+      expect(await purgeTables({ purgePool, store }, { tenantId, venueId: v, now: NOW })).toEqual({
+        tables: 2,
+        areas: 2,
+      })
+      expect(await exists('tables', lineTable)).toBe(false)
+      expect(await exists('tables', spotTable)).toBe(false)
+      expect(await exists('areas', spotArea)).toBe(false)
+      expect(await exists('areas', askedArea)).toBe(false)
+      // The anchor table is not deleted at all: the step never touches a live one.
+      expect(await exists('tables', anchor)).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('names every foreign key into a table it may erase, and no other (D67, #522)', async () => {
     // Both sides out of Postgres: the tables the purge role may delete from, and the keys that
     // point into them. A key with no answer aborts the step it falls in and erases nothing.
@@ -1086,7 +1262,10 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     ).map((row) => row.key.replace(/^restro\./, '').replace(/"/g, ''))
     expect(keys.length).toBeGreaterThan(100)
     expect(purgeKeysNotAccountedFor(keys)).toEqual({ missing: [], gone: [] })
-    // The baseline of keys no step answers for may shrink, never grow (D67).
+    // The baseline of keys no step answers for may shrink, never grow (D67), and #706 emptied it:
+    // every key now has a step that answers for it, so a new "no step names it" answer fails here
+    // rather than landing as a line in the record alone.
     expect(keysWithoutAStep()).toEqual([...KEYS_WITHOUT_A_STEP].sort())
+    expect(KEYS_WITHOUT_A_STEP).toEqual([])
   })
 })

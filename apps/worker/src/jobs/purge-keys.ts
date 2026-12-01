@@ -17,7 +17,8 @@
 //   guarded           the parent goes only while nothing refers to it (`not exists`).
 //   set null          the key is `on delete set null`: Postgres answers for it.
 //   same statement    both ends go in one `delete`, so the key is checked at its end.
-//   no step names it  nothing erases or guards the referring rows: `KEYS_WITHOUT_A_STEP` below.
+//   no step names it  nothing erases or guards the referring rows: `KEYS_WITHOUT_A_STEP` below,
+//                     empty since #706 answered the six #522 found, and meant to stay empty.
 
 import { TILL_PURGED_KEY_ANSWERS } from '@restro/core/connectors/purge-keys'
 
@@ -33,9 +34,9 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'menu_routes.menu_routes_area_fk':
     'children first: `purgeVenue` erases the routes of the venue before its areas, `purgeTables` the routes of the areas it erases',
   'reservations.reservations_requested_area_fk':
-    'no step names it: the venue purge erases the reservations first; `purgeTables` does not look at them',
+    'guarded: the venue purge erases the reservations first; `purgeTables` keeps an area a reservation asked for (`not exists`)',
   'tables.tables_area_fk':
-    'children first: deleting an area archives its tables with it, and both steps erase the tables before the areas',
+    'children first, then guarded: deleting an area archives its tables with it, both steps erase the tables before the areas, and `purgeTables` reads the areas after them, so one whose table is held back waits (`not exists`)',
   // `bars`, erased by the venue purge only, after the tables and the service rows that name a bar.
   'payments.payments_bar_fk':
     'children first: erased by `deleteVenueService` and the tables step, both before the bars',
@@ -148,13 +149,15 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   // `spots`, erased by the venue purge only (`VENUE_SERVICE_CHILD_TABLES` first).
   'reservation_spots.reservation_spots_spot_fk':
     "children first: the reservation's holds go before the spot",
-  // `staff_members`, erased by `purgeService`, 18 months after the member was archived and once no record Log entry names him.
+  // `staff_members`, erased by `purgeService`, 18 months after the member was archived and once
+  // nothing kept names him: no record Log entry, and none of the three rows below, which only the
+  // venue purge erases. The member waits for them (`not exists`), as he waits for a Log entry.
   'guest_private_notes.guest_private_notes_staff_fk':
-    'no step names it: only the venue purge erases the notes',
+    'guarded: only the venue purge erases the notes, so `purgeService` keeps the member who wrote one (`not exists`)',
   'reservations.reservations_made_by_fk':
-    'no step names it: only the venue purge erases the reservations',
+    'guarded: only the venue purge erases the reservations, so `purgeService` keeps the member who took one (`not exists`)',
   'shared_devices.shared_devices_person_fk':
-    'no step names it: only the venue purge erases the devices',
+    'guarded: only the venue purge erases the devices, so `purgeService` keeps the member a device was last used by (`not exists`)',
   'staff_assignments.staff_assignments_staff_member_fk':
     'children first: the assignments go in the statement before the member',
   // `tables`, erased by the venue purge (after every service row) and `purgeTables` (a table deleted 30 days ago).
@@ -163,7 +166,7 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'menu_routes.menu_routes_table_fk':
     'children first: the routes go in the statement before the tables',
   'payment_lines.payment_lines_table_fk':
-    'no step names it: `purgeTables` guards on `payments`, and a line of a split bill can name a table its payment does not',
+    "guarded: a line of a split bill can name a table its payment does not, so `purgeTables` keeps a table while any line names it (`not exists`); the line goes with its payment at the money's own 18 months",
   'payments.payments_payment_table_fk':
     'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
   'payments.payments_table_fk':
@@ -175,7 +178,7 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'sittings.sittings_table_fk':
     'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
   'spots.spots_table_fk':
-    'no step names it: a spot keeps its table id when the table is archived, and `purgeTables` does not look at the spots',
+    'guarded: a spot keeps its table id when the table is archived, so `purgeTables` keeps a table while a spot names it (`not exists`); the spots go with the venue',
   'table_orders.table_orders_table_fk':
     'guarded: `purgeTables` keeps a table while a row of this kind names it (`not exists`); the venue purge erases them first',
   'waiter_calls.waiter_calls_table_fk':
@@ -277,23 +280,21 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
 }
 
 /**
- * The keys above that no step of the purge answers for, found while writing this record (#522).
+ * The keys above that no step of the purge answers for. **Empty, and it stays empty** (#706).
  *
- * None of them can erase anything wrongly: each would abort the one step it falls in, which the
- * tick runs apart from the others, and each is a venue's own rows, so none can bite before a venue
- * has lived through a retention. They are written down so the test can hold the list where it is:
- * this baseline may shrink and never grow, as `scripts/vendor-words.baseline.json` only lowers
- * (D67). Each is in #522's report to the lead with a one-line fix; the fixes are another ticket's,
- * because each changes what a step of the purge keeps.
+ * #522 found six, written down here so the test could hold the list where it was: a baseline that
+ * may shrink and never grow, as `scripts/vendor-words.baseline.json` only lowers (D67). #706
+ * answered all six — three in `purgeTables`, which now keeps a table a payment line or a spot
+ * names and an area a reservation asked for, and three in `purgeService`, which now keeps an
+ * archived staff member a reservation, a private note or a shared device still names.
+ *
+ * The baseline is kept rather than deleted because the test reads it: `purge-service.test.ts`
+ * fails on an answer that says "no step names it" and on a baseline that is not empty, so the next
+ * table pointing into a purged one cannot be landed as a line here alone. A key that genuinely
+ * cannot be answered without keeping less than a decision says to keep is a stop-and-ask, never a
+ * new entry here.
  */
-export const KEYS_WITHOUT_A_STEP: readonly string[] = [
-  'guest_private_notes.guest_private_notes_staff_fk',
-  'payment_lines.payment_lines_table_fk',
-  'reservations.reservations_made_by_fk',
-  'reservations.reservations_requested_area_fk',
-  'shared_devices.shared_devices_person_fk',
-  'spots.spots_table_fk',
-]
+export const KEYS_WITHOUT_A_STEP: readonly string[] = []
 
 /**
  * Which of `keys` this record does not name, and which it names that are not in `keys`, sorted:
