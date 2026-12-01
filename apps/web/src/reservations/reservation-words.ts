@@ -12,7 +12,7 @@ import type { PayRule } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback } from 'react'
 import type { RvHistoryView, RvRowView, RvStatus } from '@/server/reservations/view'
-import { MONEY_SENTENCES, PREPAYMENT_SENTENCES } from '@/tonight/log-sentence'
+import { MONEY_SENTENCES, PREPAYMENT_SENTENCES } from '@/service/log-sentence'
 
 /** The state of one reservation, as its row and its sheet say it. */
 export function useStatusWord() {

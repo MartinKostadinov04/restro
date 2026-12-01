@@ -12,7 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { FormSection } from '@/components/ui/form-section'
 import { saveSystemsAction } from '@/server/integration/actions'
 import type { IntegrationErrorCode, SystemOption } from '@/server/integration/view'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 import { ErrorNote, Notice } from './error-note'
 

@@ -7,8 +7,8 @@
 import { formatMoney, type Locale } from '@restro/core'
 import type { CsvRow } from '@restro/core/service'
 
-import { logSentence } from '@/tonight/log-sentence'
-import { paymentStateWords } from '@/tonight/payment-state-words'
+import { logSentence } from '@/service/log-sentence'
+import { paymentStateWords } from '@/service/payment-state-words'
 
 import { sentCsvRow, tableText, whoText } from './night-csv'
 import type { LogLineView, SentRowView } from './night-view'

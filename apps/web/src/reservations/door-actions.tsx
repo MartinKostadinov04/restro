@@ -42,7 +42,7 @@ import {
   undoArrivalAction,
 } from '@/server/reservations/actions'
 import type { RvDoorTableView, RvFrame } from '@/server/reservations/view'
-import { ConfirmDialog } from './confirm-dialog'
+import { ConfirmDialog } from '@/service/confirm-dialog'
 import { SameGuestsDialog } from './door-dialogs'
 import { useSpotCalled, useTablesCalled } from './plan-words'
 import { type RvRunSpec, useSpotsLostLine } from './use-reservation-run'

@@ -29,7 +29,7 @@ describe('the staff worker and manifest stay off guest pages', () => {
       .filter((file) => MENTIONS.test(readFileSync(file, 'utf8')))
       .map(webFile)
       .sort()
-    expect(found).toEqual(['app/(admin)/layout.tsx', 'src/tonight/push-device.ts'])
+    expect(found).toEqual(['app/(admin)/layout.tsx', 'src/service/push-device.ts'])
   })
 
   it('the shell and the templates mention neither', () => {
@@ -56,7 +56,9 @@ describe('the staff worker and manifest stay off guest pages', () => {
     expect(guest.length).toBeGreaterThan(0)
     const importing = guest
       .filter((file) =>
-        /from '@\/tonight|push-control|push-device/.test(readFileSync(file, 'utf8')),
+        /from '@\/(?:tonight|ordering|service)|push-control|push-device/.test(
+          readFileSync(file, 'utf8'),
+        ),
       )
       .map(webFile)
     expect(importing).toEqual([])
@@ -68,13 +70,13 @@ describe('the staff worker and manifest stay off guest pages', () => {
         .concat(sourceFiles(join(WEB, 'app')))
         .filter((file) => word.test(readFileSync(file, 'utf8')))
         .map(webFile)
-    expect(users(/from '\.\/push-device'|tonight\/push-device/)).toEqual([
+    expect(users(/from '\.\/push-device'|service\/push-device/)).toEqual([
       'src/components/admin/user-menu.tsx',
       'src/components/auth/sign-out-button.tsx',
-      'src/tonight/push-control.tsx',
+      'src/ordering/push-control.tsx',
     ])
-    expect(users(/from '\.\/push-control'|tonight\/push-control/)).toEqual([
-      'src/tonight/tonight-panel.tsx',
+    expect(users(/from '\.\/push-control'|ordering\/push-control/)).toEqual([
+      'src/ordering/tonight-panel.tsx',
     ])
   })
 })

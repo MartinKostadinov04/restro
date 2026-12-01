@@ -5,7 +5,7 @@
 import { LOG_KIND_GROUP, LOG_KINDS } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
-import { SENTENCES } from '@/tonight/log-sentence'
+import { SENTENCES } from '@/service/log-sentence'
 
 describe('every kind of the Log has its place on the screen', () => {
   it('has a sentence for each kind of LOG_KINDS, and for no other', () => {

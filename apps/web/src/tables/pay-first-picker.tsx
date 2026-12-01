@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/select'
 import { savePayFirstAction } from '@/server/settings/paying-actions'
 import type { PayFirstShown } from '@/server/tables/view'
-import { useSettingsRun } from '@/settings/use-settings-run'
+import { useSettingsRun } from '@/service/use-settings-run'
 
 import type { RouteTarget } from './route-picker'
 

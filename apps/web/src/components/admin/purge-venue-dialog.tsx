@@ -25,7 +25,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { purgeVenueAction } from '@/server/venues-actions'
 import type { PurgeVenueError } from '@/server/venues-result'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 interface PurgeVenueDialogProps {
   readonly open: boolean

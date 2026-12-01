@@ -24,7 +24,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { deleteVenueAction } from '@/server/venues-actions'
 import type { DeleteVenueError } from '@/server/venues-result'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 const VENUES_PATH = '/venues'
 const DELETED_VENUES_PATH = '/settings/deleted-venues'

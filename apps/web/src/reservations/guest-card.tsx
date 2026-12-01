@@ -52,12 +52,11 @@ import {
   saveGuestAction,
 } from '@/server/reservations/actions'
 import type { RvFrame, RvGuestCardView } from '@/server/reservations/view'
-import { useSettingsRun } from '@/settings/use-settings-run'
-import { useDateText } from '@/tonight/day-picker'
-import { READ_FAILED, readAttempt } from '@/tonight/read-attempt'
-import { ReadFailed } from '@/tonight/tab-parts'
-
-import { ConfirmDialog } from './confirm-dialog'
+import { ConfirmDialog } from '@/service/confirm-dialog'
+import { useDateText } from '@/service/day-picker'
+import { READ_FAILED, readAttempt } from '@/service/read-attempt'
+import { ReadFailed } from '@/service/tab-parts'
+import { useSettingsRun } from '@/service/use-settings-run'
 import { useGuestsText, useSpotsText, useStatusWord } from './reservation-words'
 import { type RvRunSpec, useRvFailureText } from './use-reservation-run'
 

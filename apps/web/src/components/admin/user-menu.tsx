@@ -37,7 +37,7 @@ import {
   subscribeToTheme,
   THEME_CHOICES,
 } from '@/lib/theme'
-import { stopPushOnThisBrowser } from '@/tonight/push-device'
+import { stopPushOnThisBrowser } from '@/service/push-device'
 
 interface UserMenuProps {
   name: string

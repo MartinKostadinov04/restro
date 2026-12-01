@@ -44,10 +44,9 @@ import {
   setPrepaymentAmountAction,
 } from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
-import { useMoney } from '@/tonight/money'
-
+import { ConfirmDialog } from '@/service/confirm-dialog'
+import { useMoney } from '@/service/money'
 import type { PartyName } from './booking-actions'
-import { ConfirmDialog } from './confirm-dialog'
 import type { RvRunSpec } from './use-reservation-run'
 
 /** One change of the amount, as the sheet asks for it. */
