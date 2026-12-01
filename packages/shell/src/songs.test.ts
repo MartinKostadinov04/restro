@@ -270,7 +270,7 @@ describe('the song screen words', () => {
   })
 })
 
-describe('the money is taken, never charged (GLOSSARY "Taken")', () => {
+describe('the money is taken, never charged (GLOSSARY "Captured")', () => {
   it('says taken in every line about a song request’s money, in both languages', () => {
     for (const locale of ['en_US', 'bg_BG'] as const) {
       const songs = songStringsFor(locale)
