@@ -29,7 +29,7 @@ import {
   songTotalMinor,
   stringsFor,
 } from '@restro/shell'
-import { type CSSProperties, type ReactNode, useId } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react'
 
 import { EDITORIAL_CSS } from './css'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
@@ -105,7 +105,9 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
             ? words.search.hint
             : songs.searchStatus === 'done' && songs.hits.length === 0
               ? words.search.none
-              : ''
+              : songs.searchStatus === 'done'
+                ? words.search.found(songs.hits.length)
+                : ''
   return (
     <Panel label={words.search.label}>
       <div className="sg-field sg-top-0">
@@ -171,8 +173,15 @@ function Decide({
   readonly locale: SongsHostProps['view']['locale']
 }) {
   const id = useId()
+  const heading = useRef<HTMLHeadingElement>(null)
   const picked = songs.picked
   const price = state.price
+  const decided = picked !== null && price !== null
+  // The search gives way to the decision: the focus moves to the chosen song, so it is read and not
+  // lost (as the booking page does for its answer).
+  useEffect(() => {
+    if (decided) heading.current?.focus()
+  }, [decided])
   if (picked === null || price === null) return null
   const greetingOn = state.tiedGreetings && price.tiedGreetingMinor !== null
   const withGreeting = greetingOn && songs.greeting.trim() !== ''
@@ -180,7 +189,9 @@ function Decide({
   const total = songTotalMinor(price, withGreeting)
   return (
     <Panel label={words.decide.title}>
-      <h2 className="sg-chosen">{picked.title}</h2>
+      <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
+        {picked.title}
+      </h2>
       <p className="sg-artist">{picked.artist}</p>
       <button type="button" className="sg-quiet" onClick={() => songs.pick(null)}>
         {words.decide.change}
@@ -271,6 +282,8 @@ function Mine({
   const strings = stringsFor(locale)
   const paying = songs.payment?.requestId === request.id ? songs.payment : null
   const form = paying?.reply?.form ?? null
+  // The deadline as the venue's clock shows it, never the phone's zone.
+  const endsText = form === null ? null : songFormEndsText(form.endsAt, state.timeZone, locale)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
       <p className="sg-song">{request.title ?? words.mine.unknownSong}</p>
@@ -283,7 +296,7 @@ function Mine({
           ) : (
             <>
               <p>{words.card.text}</p>
-              <p className="sg-hint">{words.card.by(songFormEndsText(form.endsAt, locale))}</p>
+              {endsText === null ? null : <p className="sg-hint">{words.card.by(endsText)}</p>}
               {songs.payForm === undefined ? null : (
                 <div className="sg-form" data-testid="song-card-form">
                   <FormSlot
@@ -301,16 +314,20 @@ function Mine({
         </div>
       ) : null}
       {stage.kind === 'waiting' ? (
-        <p data-testid="song-place" className="sg-place">
+        <p data-testid="song-place" className="sg-place" role="status">
           {stage.place === null ? words.mine.waiting : words.mine.place(stage.place)}
         </p>
       ) : null}
       {stage.kind === 'with_dj' ? (
-        <p data-testid="song-place" className="sg-place">
+        <p data-testid="song-place" className="sg-place" role="status">
           {words.mine.withDj}
         </p>
       ) : null}
-      {stage.kind === 'played' ? <p className="sg-place">{words.mine.played}</p> : null}
+      {stage.kind === 'played' ? (
+        <p className="sg-place" role="status">
+          {words.mine.played}
+        </p>
+      ) : null}
       {request.greeting !== null && stage.kind !== 'ended' && stage.kind !== 'card' ? (
         <p>
           {request.greeting === 'waiting'
@@ -374,6 +391,16 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   const state = songs.state
   const open = state?.door === 'open'
   const canAsk = state !== null && open && state.price !== null && state.canPay
+  const page = useRef<HTMLElement>(null)
+  const picked = songs.picked
+  const wasPicked = useRef(picked !== null)
+  // Leaving the decision ("Choose another song", or a sent ask) puts the focus back on the search.
+  useEffect(() => {
+    if (wasPicked.current && picked === null) {
+      page.current?.querySelector<HTMLElement>('[data-song-search]')?.focus()
+    }
+    wasPicked.current = picked !== null
+  }, [picked])
 
   let body: ReactNode
   if (songs.stage === 'failed' || (songs.stage === 'ready' && state === null)) {
@@ -434,7 +461,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
           ) : null}
           {state.mine.length > 0 ? (
             <section aria-label={words.mine.title}>
-              <h2 className="sg-top-0">{words.mine.title}</h2>
+              <h2 className="sg-heading">{words.mine.title}</h2>
               <ul className="sg-mine">
                 {state.mine.map((request) => (
                   <Mine
@@ -472,7 +499,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
     >
       {/* biome-ignore lint/security/noDangerouslySetInnerHtml: constant stylesheets from css.ts and songs-css.ts, no user input; React would escape `>` and quotes in them */}
       <style dangerouslySetInnerHTML={{ __html: EDITORIAL_CSS + SONGS_CSS }} />
-      <main className="sg-page">
+      <main className="sg-page" ref={page}>
         {state === null ? null : <p className="sg-venue">{state.venueName}</p>}
         <h1 className="sg-title">{words.title}</h1>
         {body}

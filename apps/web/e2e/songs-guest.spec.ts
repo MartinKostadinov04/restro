@@ -253,7 +253,7 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
   // The release message carries the rule; it is a release and never a refund.
   await expect(again.getByTestId('hold-released')).toBeVisible()
   await expect(again).not.toContainText(/refund|връщ|върна/i)
-  await expect(again).toContainText(/nothing was charged|нищо не е удържано/i)
+  await expect(again).toContainText(/nothing was taken|нищо не е взето/i)
   await expectNoTimeEstimate(page)
 })
 

@@ -44,6 +44,7 @@ const STATE: SongsState = {
   tiedGreetings: true,
   showNames: true,
   releaseMinutes: 90,
+  timeZone: 'Europe/Sofia',
   canPay: true,
   mine: [],
 }
@@ -270,6 +271,78 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
   })
 })
 
+describe('focus and announcements', () => {
+  const view = { ...richView(), locale: 'en_US' as Locale }
+  const bound = (over: Partial<SongsBinding> = {}) => binding({ state: STATE, ...over })
+
+  it('moves the focus to the chosen song, and back to the search when he leaves the decision', () => {
+    const { rerender } = render(<EditorialMarketSongs view={view} songs={bound()} />)
+    // Nothing steals the focus when the page opens.
+    expect(document.activeElement).toBe(document.body)
+
+    rerender(<EditorialMarketSongs view={view} songs={bound({ picked: PICKED })} />)
+    expect(document.activeElement?.tagName).toBe('H2')
+    expect(document.activeElement?.textContent).toBe('Song A')
+
+    // "Choose another song", or a sent ask (which clears the pick): the search again.
+    rerender(<EditorialMarketSongs view={view} songs={bound({ picked: null })} />)
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+  })
+
+  it('announces the number of songs when the results arrive', () => {
+    draw('en_US', {
+      query: 'abc',
+      searchStatus: 'done',
+      hits: [
+        { providerRef: 'a', title: 'A', artist: 'B' },
+        { providerRef: 'b', title: 'C', artist: 'D' },
+      ],
+    })
+    const hint = document.querySelector('p[role="status"].sg-hint')
+    expect(hint?.textContent).toBe('Songs found: 2')
+  })
+
+  it('announces the place, "with the DJ now" and played in a status region', () => {
+    for (const [one, text] of [
+      [request(), 'You are number 3 in the queue.'],
+      [request({ status: 'with_dj', place: null, canWithdraw: false }), 'With the DJ now.'],
+      [
+        request({ status: 'played', moneyState: 'captured', canWithdraw: false }),
+        'Played. Thank you for asking.',
+      ],
+    ] as const) {
+      const { unmount } = draw('en_US', {}, { ...STATE, mine: [one] })
+      expect(screen.getAllByRole('status').map((node) => node.textContent)).toContain(text)
+      unmount()
+    }
+  })
+
+  it('writes the card deadline in the venue’s zone, never the phone’s', () => {
+    const mount = vi.fn(() => ({ update: vi.fn(), unmount: vi.fn() }))
+    const payment = {
+      requestId: request().id,
+      reply: {
+        state: 'form' as const,
+        reason: null,
+        form: { provider: 'sim', values: { a: 'b' }, endsAt: '2026-11-26T20:30:00Z' },
+      },
+    }
+    draw(
+      'en_US',
+      { payForm: { mount }, payment },
+      { ...STATE, timeZone: 'Europe/Sofia', mine: [request({ moneyState: 'awaiting_guest' })] },
+    )
+    expect(screen.getByText('Finish by 22:30.')).toBeTruthy()
+    cleanup()
+    draw(
+      'en_US',
+      { payForm: { mount }, payment },
+      { ...STATE, timeZone: 'UTC', mine: [request({ moneyState: 'awaiting_guest' })] },
+    )
+    expect(screen.getByText('Finish by 20:30.')).toBeTruthy()
+  })
+})
+
 describe('asking again', () => {
   it('offers "Ask for another song" on a played or ended request and focuses the search', () => {
     draw(
@@ -301,7 +374,9 @@ describe('what the screen sends and what it shows (D72)', () => {
 
   it('shows a refusal in words and keeps the screen filled', () => {
     draw('en_US', { picked: PICKED, refusal: 'already_supporting' })
-    expect(screen.getByRole('alert').textContent).toBe('You already support this request')
+    expect(screen.getByRole('alert').textContent).toBe(
+      'You already support this request. Choose another song.',
+    )
   })
 
   it('draws the host’s card form in the slot while the card step is open', () => {

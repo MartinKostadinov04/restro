@@ -293,11 +293,11 @@ export interface ServiceStrings {
  * words themselves, because its releases are what the guest reads.
  */
 export interface SongMoneyStrings {
-  /** The hold stands: the song is in the queue and the card has not been charged. */
+  /** The hold stands: the song is in the queue and nothing has been taken from the card. */
   readonly held: string
   /** The one path that takes the money (D163): the DJ marked the song played. */
   readonly charged: string
-  /** The DJ marked it not played, or refused it: nothing was charged. */
+  /** The DJ marked it not played, or refused it: nothing was taken. */
   readonly notPlayed: string
   /** The guest took his own support back while it was still waiting (D166). */
   readonly withdrawn: string
@@ -305,7 +305,7 @@ export interface SongMoneyStrings {
   readonly notInTime: string
   /** The night ended with the request still held (row 1.13). */
   readonly nightEnded: string
-  /** The card was never completed, or the hold never stood: nothing was charged. */
+  /** The card was never completed, or the hold never stood: nothing was taken. */
   readonly notCompleted: string
 }
 
@@ -534,6 +534,8 @@ export interface SongStrings {
     readonly narrowed: string
     readonly choose: (title: string, artist: string) => string
     readonly results: string
+    /** Announced when results arrive: how many songs were found (a numeral). */
+    readonly found: (count: number) => string
   }
   readonly decide: {
     readonly title: string
@@ -543,7 +545,6 @@ export interface SongStrings {
     readonly nameHint: string
     readonly greetingLabel: string
     readonly greetingHint: (price: string) => string
-    readonly total: (price: string) => string
     readonly send: (price: string) => string
     readonly sending: string
     readonly sameSong: string
@@ -1008,13 +1009,13 @@ const EN: Strings = {
     },
     refusedOther: 'That did not work. Try again.',
     songMoney: {
-      held: 'Held until your song plays · nothing charged yet',
+      held: 'Held until your song plays · nothing taken yet',
       charged: 'Played · paid',
-      notPlayed: 'Not played · nothing was charged',
-      withdrawn: 'You took it back · nothing was charged',
-      notInTime: 'Not played in time · nothing was charged',
-      nightEnded: 'The night ended · nothing was charged',
-      notCompleted: 'The payment wasn’t completed · nothing was charged',
+      notPlayed: 'Not played · nothing was taken',
+      withdrawn: 'You took it back · nothing was taken',
+      notInTime: 'Not played in time · nothing was taken',
+      nightEnded: 'The night ended · nothing was taken',
+      notCompleted: 'The payment wasn’t completed · nothing was taken',
     },
     paying: {
       billTitle: 'Your table’s bill',
@@ -1270,7 +1271,7 @@ const EN: Strings = {
     cannotPay: 'Paying isn’t available here right now, so requests can’t be taken.',
     search: {
       label: 'Search for a song',
-      placeholder: 'Song or artist',
+      placeholder: 'Song or artist…',
       hint: 'Type at least 3 letters.',
       searching: 'Searching…',
       none: 'No songs found. Try another spelling.',
@@ -1280,6 +1281,7 @@ const EN: Strings = {
       narrowed: 'Tonight the search only covers songs already asked for here.',
       choose: (title, artist) => `Choose ${title} by ${artist}`,
       results: 'Songs found',
+      found: (count) => `Songs found: ${count}`,
     },
     decide: {
       title: 'Your request',
@@ -1289,14 +1291,13 @@ const EN: Strings = {
       nameHint: 'The DJ sees it. Leave it empty to stay anonymous.',
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
-      total: (price) => `Total: ${price}`,
       send: (price) => `Request for ${price}`,
       sending: 'Sending…',
       sameSong: 'If someone already asked for this song, you join their request at the same price.',
     },
     hold: {
       rule: (minutes) =>
-        `Nothing is charged until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
+        `Nothing is taken until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
     },
     card: {
       title: 'Finish paying',
@@ -1320,15 +1321,15 @@ const EN: Strings = {
       another: 'Ask for another song',
       unknownSong: 'Song',
       releasedNotInTime: (minutes) =>
-        `It did not play within ${minutes} minutes, so we released the money. It was only held, never charged.`,
-      released: 'The money was only held, never charged, and it has been released.',
+        `It did not play within ${minutes} minutes, so we released the money. It was only held, never taken.`,
+      released: 'The money was only held, never taken, and it has been released.',
       joined: 'You joined a request somebody else already made, at the same price.',
     },
     source: { markAlt: 'developed with YouTube', terms: 'YouTube Terms of Service' },
     refusal: {
       not_taking: 'Song requests are closed right now.',
       song_on_cooldown: 'This song played a moment ago. Choose another one.',
-      already_supporting: 'You already support this request',
+      already_supporting: 'You already support this request. Choose another song.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
@@ -1622,13 +1623,13 @@ const BG: Strings = {
     },
     refusedOther: 'Не се получи. Опитайте отново.',
     songMoney: {
-      held: 'Запазена сума · още нищо не е удържано',
+      held: 'Запазена сума · още нищо не е взето',
       charged: 'Пусната · платено',
-      notPlayed: 'Не е пусната · нищо не е удържано',
-      withdrawn: 'Оттеглихте заявката · нищо не е удържано',
-      notInTime: 'Не е пусната навреме · нищо не е удържано',
-      nightEnded: 'Вечерта свърши · нищо не е удържано',
-      notCompleted: 'Плащането не беше завършено · нищо не е удържано',
+      notPlayed: 'Не е пусната · нищо не е взето',
+      withdrawn: 'Оттеглихте заявката · нищо не е взето',
+      notInTime: 'Не е пусната навреме · нищо не е взето',
+      nightEnded: 'Вечерта свърши · нищо не е взето',
+      notCompleted: 'Плащането не беше завършено · нищо не е взето',
     },
     paying: {
       billTitle: 'Сметката на масата',
@@ -1891,10 +1892,10 @@ const BG: Strings = {
       text: 'Тази страница не приема заявки за песни.',
     },
     noPrice: 'Заведението още не е определило цена за заявките, затова не могат да се приемат.',
-    cannotPay: 'В момента плащането не е налично, затова не може да се приемат заявки.',
+    cannotPay: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
     search: {
       label: 'Търсене на песен',
-      placeholder: 'Песен или изпълнител',
+      placeholder: 'Песен или изпълнител…',
       hint: 'Въведете поне 3 букви.',
       searching: 'Търсене…',
       none: 'Няма намерени песни. Опитайте с друго изписване.',
@@ -1904,6 +1905,7 @@ const BG: Strings = {
       narrowed: 'Тази вечер търсенето обхваща само песни, които вече са заявявани тук.',
       choose: (title, artist) => `Избери ${title} на ${artist}`,
       results: 'Намерени песни',
+      found: (count) => `Намерени песни: ${count}`,
     },
     decide: {
       title: 'Вашата заявка',
@@ -1913,7 +1915,6 @@ const BG: Strings = {
       nameHint: 'Диджеят го вижда. Оставете полето празно, за да останете анонимни.',
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
-      total: (price) => `Общо: ${price}`,
       send: (price) => `Заяви за ${price}`,
       sending: 'Изпращане…',
       sameSong:
@@ -1921,7 +1922,7 @@ const BG: Strings = {
     },
     hold: {
       rule: (minutes) =>
-        `Нищо не се удържа, докато диджеят не пусне песента или не прочете поздрава. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
+        `Нищо не се взема, докато диджеят не пусне песента или не прочете поздрава. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
     },
     card: {
       title: 'Довършете плащането',
@@ -1945,18 +1946,18 @@ const BG: Strings = {
       another: 'Заяви друга песен',
       unknownSong: 'Песен',
       releasedNotInTime: (minutes) =>
-        `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, никога удържана.`,
-      released: 'Сумата беше само запазена, никога удържана, и вече е освободена.',
+        `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
+      released: 'Сумата беше само запазена, не е взета, и вече е освободена.',
       joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
     },
     source: { markAlt: 'developed with YouTube', terms: 'Условия за ползване на YouTube' },
     refusal: {
       not_taking: 'В момента заявките са спрени.',
       song_on_cooldown: 'Тази песен току-що беше пусната. Изберете друга.',
-      already_supporting: 'Вече подкрепяте тази заявка',
+      already_supporting: 'Вече подкрепяте тази заявка. Изберете друга песен.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
       no_price: 'Заведението още не е определило цена за това.',
-      paying_unavailable: 'В момента плащането не е налично, затова не може да се приемат заявки.',
+      paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
       unknown_song: 'Не намерихме тази песен. Потърсете отново.',
       already_with_dj: 'Вече е при диджея, затова не може да се оттегли.',
       request_settled: 'Тази заявка вече приключи.',

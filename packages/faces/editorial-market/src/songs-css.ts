@@ -250,6 +250,17 @@ export const SONGS_CSS = `${TOKENS}
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
+.sg-chosen:focus:not(:focus-visible) {
+  outline: none;
+}
+.sg-heading {
+  margin: 0;
+  font-family: var(--rm-font-heading);
+  font-size: calc(22px * var(--rm-type));
+  font-weight: var(--rm-heading-weight);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
 .sg-artist {
   margin: 2px 0 0;
   color: var(--rm-muted);
@@ -263,7 +274,8 @@ export const SONGS_CSS = `${TOKENS}
   margin-top: 14px;
   padding: 12px 14px;
   border-radius: var(--rm-radius);
-  background: color-mix(in srgb, var(--rm-accent) 12%, var(--rm-surface));
+  border: 1px solid var(--rm-accent-text);
+  background: var(--rm-surface);
   color: var(--rm-text);
   overflow-wrap: anywhere;
 }

@@ -210,6 +210,8 @@ export interface GuestSongsRead {
   readonly showNames: boolean
   /** How long a request may wait unplayed before the hold is released (row 1.22). */
   readonly releaseMinutes: number
+  /** The venue's own time zone (IANA): the guest's clock times are the venue's. */
+  readonly timeZone: string
   /** The venue's payment account can take a payment now (D125). */
   readonly canPay: boolean
   readonly mine: readonly GuestSongRequest[]
@@ -346,6 +348,7 @@ export async function readGuestSongs(
       tiedGreetings: settings?.tiedGreetingsOn === true,
       showNames: settings?.showGuestNames !== false,
       releaseMinutes: settings?.releaseMinutes ?? 90,
+      timeZone: venue.timezone,
       canPay: account !== null,
       mine: mine.map((row): GuestSongRequest => {
         const withdrawn = row.withdrawnAt !== null

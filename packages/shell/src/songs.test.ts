@@ -2,7 +2,6 @@
 // place or none and never a time, and the provider's brand mark stands with its link and its terms
 // (D182 point 6). The mark's own file is checked by the web app's test of its public folder.
 import { describe, expect, it } from 'vitest'
-
 import {
   SONG_REFUSALS,
   SONG_SOURCE,
@@ -13,12 +12,14 @@ import {
   SongsStateSchema,
   SongWithdrawRequestSchema,
   songAmountText,
+  songFormEndsText,
   songRefusalOf,
   songSourceView,
   songStage,
   songStringsFor,
   songTotalMinor,
 } from './songs'
+import { stringsFor } from './strings'
 
 const ORG = 'tn_0123456789abcdefABCDEF'
 const VENUE = 'vn_0123456789abcdefABCDEF'
@@ -223,7 +224,17 @@ describe('the song screen words', () => {
       }
     }
     expect(songStringsFor('en_US').refusal.already_supporting).toBe(
-      'You already support this request',
+      'You already support this request. Choose another song.',
+    )
+    expect(songStringsFor('bg_BG').refusal.already_supporting).toBe(
+      'Вече подкрепяте тази заявка. Изберете друга песен.',
+    )
+    // The subject "заявки" is plural.
+    const plural = 'В момента плащането не е налично, затова не могат да се приемат заявки.'
+    expect(songStringsFor('bg_BG').cannotPay).toBe(plural)
+    expect(songStringsFor('bg_BG').refusal.paying_unavailable).toBe(plural)
+    expect(songStringsFor('bg_BG').refusal.already_with_dj).toBe(
+      'Вече е при диджея, затова не може да се оттегли.',
     )
     expect(songStringsFor('en_US').cannotPay).toBe(
       'Paying isn’t available here right now, so requests can’t be taken.',
@@ -246,6 +257,47 @@ describe('the song screen words', () => {
         expect(line).not.toMatch(/\d+\s*(min|мин|sec|сек)/i)
       }
     }
+  })
+})
+
+describe('the money is taken, never charged (GLOSSARY "Taken")', () => {
+  it('says taken in every line about a song request’s money, in both languages', () => {
+    for (const locale of ['en_US', 'bg_BG'] as const) {
+      const songs = songStringsFor(locale)
+      const lines = [
+        songs.hold.rule(90),
+        songs.mine.releasedNotInTime(90),
+        songs.mine.released,
+        ...Object.values(stringsFor(locale).services.songMoney),
+      ]
+      for (const line of lines) expect(line).not.toMatch(/charged|удържа|удържан/i)
+    }
+    expect(songStringsFor('en_US').mine.released).toBe(
+      'The money was only held, never taken, and it has been released.',
+    )
+    expect(songStringsFor('bg_BG').mine.released).toBe(
+      'Сумата беше само запазена, не е взета, и вече е освободена.',
+    )
+  })
+
+  it('announces the number of songs found, as a numeral', () => {
+    expect(songStringsFor('en_US').search.found(1)).toBe('Songs found: 1')
+    expect(songStringsFor('bg_BG').search.found(12)).toBe('Намерени песни: 12')
+    expect(songStringsFor('en_US').search.placeholder).toBe('Song or artist…')
+    expect(songStringsFor('bg_BG').search.placeholder).toBe('Песен или изпълнител…')
+  })
+})
+
+describe('the card deadline', () => {
+  it('is written in the venue’s zone, and null for a zone or an instant that is not one', () => {
+    expect(songFormEndsText('2026-11-26T20:30:00Z', 'Europe/Sofia', 'en_US')).toBe('22:30')
+    expect(songFormEndsText('2026-11-26T20:30:00Z', 'UTC', 'en_US')).toBe('20:30')
+    expect(songFormEndsText('2026-11-26T20:30:00Z', 'Not/AZone', 'en_US')).toBeNull()
+    expect(songFormEndsText('not a time', 'UTC', 'bg_BG')).toBeNull()
+  })
+
+  it('is part of what the phone reads: the venue’s time zone', () => {
+    expect(Object.keys(SongsStateSchema.shape)).toContain('timeZone')
   })
 })
 

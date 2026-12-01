@@ -1,8 +1,9 @@
 // The guest's song screen (#524; D162, D163, D165, D170, D182): the wire shapes of the three
 // guest endpoints, what stage a request is at, and the music provider's brand mark.
 //
-// Pure: no I/O, no React. The shell reads no database (rule 4) and ships no image; the host's
-// guest page draws the screen and the words come from the app's message files.
+// Pure: no I/O, no React. The shell reads no database (rule 4) and ships no image. The face draws
+// the screen from these shapes and the shell's own words (`stringsFor(locale).songs`); the host
+// only reads and writes them over the guest endpoints.
 //
 // **The request carries no table** (D170, decision log row 1.8). Nothing here names one: the
 // venue arrives with the page the guest already has (`organization` and `venue` of the address),
@@ -197,6 +198,8 @@ export const SongsStateSchema = z.strictObject({
   tiedGreetings: z.boolean(),
   showNames: z.boolean(),
   releaseMinutes: z.int().min(1),
+  /** The venue's own time zone (IANA), for the clock times the screen writes. */
+  timeZone: z.string().min(1).max(64),
   canPay: z.boolean(),
   mine: z.array(SongGuestRequestSchema).max(50),
 })
@@ -262,7 +265,11 @@ export function songStage(request: SongGuestRequest): SongStage {
 /** The shortest query the host sends: three letters (the ticket's own number). */
 export const SONG_MIN_LETTERS = 3
 
-/** One song a guest may choose, as the search hands it (the provider's own id stays in the host). */
+/**
+ * One song a guest may choose, as the search hands it. `providerRef` is the provider's own id of
+ * the recording: it travels from the search to the face and back with the pick, and is sent to the
+ * ask as it is.
+ */
 export interface SongChoice {
   readonly providerRef: string
   readonly title: string
@@ -333,13 +340,22 @@ export function songAmountText(minor: number, currency: string, locale: Locale):
 
 /**
  * The time a card step must be finished by (the form's own deadline, which the server states), as
- * the guest writes a clock time: hours and minutes in his language. Not a queue estimate.
+ * the venue's clock shows it, in the guest's language: hours and minutes. Not a queue estimate.
+ * Null when the instant or the zone is not one: the screen then leaves the line out and never
+ * falls back to the phone's own zone.
  */
-export function songFormEndsText(endsAt: string, locale: Locale): string {
-  return new Intl.DateTimeFormat(locale === 'bg_BG' ? 'bg-BG' : 'en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(endsAt))
+export function songFormEndsText(endsAt: string, timeZone: string, locale: Locale): string | null {
+  const at = new Date(endsAt)
+  if (Number.isNaN(at.getTime())) return null
+  try {
+    return new Intl.DateTimeFormat(locale === 'bg_BG' ? 'bg-BG' : 'en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone,
+    }).format(at)
+  } catch {
+    return null
+  }
 }
 
 /** What he pays: the request, and the greeting's own price when he adds one. Integer minor units. */
