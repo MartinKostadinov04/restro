@@ -3,8 +3,10 @@
 // two screens (D122 §7), the screen, and Tonight's Publish part at its foot (RR-80). Each screen is
 // a page of its own (`/venues/<id>/<screen>`); this is what they share, so the screen's page only
 // says what it draws. It is drawn after `venuePageGuard`, which answers first.
-import type { VenueScreen } from '@restro/core'
+import { type VenueScreen, venuePath } from '@restro/core'
+import { MusicIcon } from 'lucide-react'
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import type { ReactNode } from 'react'
 
@@ -25,6 +27,8 @@ export async function screenNameOf(screen: VenueScreen): Promise<string> {
   const t = await getTranslations()
   const module = settingsModuleOfScreen(screen)
   if (module !== null) return t(`nav.settingsOf.${module}`)
+  // The DJ's screen is no tab of the venue's page: its own name is the module's (#526).
+  if (screen === 'songs') return t('songs.title')
   const tab = tabOfScreen(screen)
   return tab === null ? '' : t(`workspace.tabs.${tab}`)
 }
@@ -54,9 +58,10 @@ export async function VenueScreenFrame({
   const { organization, venue, viewer } = context
   const sharedDevice = viewer.sharedDevice
   const tonight = screen === 'tonight'
-  const [guestPath, tNav] = await Promise.all([
+  const [guestPath, tNav, tSongs] = await Promise.all([
     guestPathOf(getPool(), organization.id, venue.slug),
     getTranslations('nav'),
+    getTranslations('songs'),
   ])
 
   // The open screen's name (the venue is in the breadcrumb and the sidebar's switcher, D161) and
@@ -92,10 +97,23 @@ export async function VenueScreenFrame({
           venueId={venue.id}
           guestPath={guestPath}
           canPublish={canPublishMenu(organization.role)}
-          offerPublish={!sharedDevice && !tonight}
+          offerPublish={!sharedDevice && !tonight && screen !== 'songs'}
           title={title}
         />
-        {sharedDevice ? (
+        {/* The DJ's screen is reached from Tonight (#526), for whoever holds the song queue where the
+            venue has song requests on; the sidebar keeps its seven entries. */}
+        {tonight && viewer.songs ? (
+          <Link
+            href={venuePath(venue.id, 'songs')}
+            className="inline-flex min-h-11 items-center gap-2 text-sm font-medium underline-offset-4 hover:underline"
+            data-testid="tonight-songs-link"
+          >
+            <MusicIcon aria-hidden className="size-4" />
+            {tSongs('title')}
+          </Link>
+        ) : null}
+        {/* The booth's own device has the one screen and no row to another (#526). */}
+        {sharedDevice && screen !== 'songs' ? (
           <DeviceScreenRow
             venueId={venue.id}
             current={screen}

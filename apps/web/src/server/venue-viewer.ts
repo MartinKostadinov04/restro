@@ -7,7 +7,12 @@
 // Restro's admin team keeps the reach it has today (it manages roles at any venue, D122 §7). Anyone
 // else holds what their one live assignment at the venue holds, and nothing without one.
 import { readModules, type VenueScreen } from '@restro/core'
-import { holdsStaffRightsOnly, readVenueAccess } from '@restro/core/service'
+import {
+  holdsSongRightsOnly,
+  holdsStaffRightsOnly,
+  readSongAccess,
+  readVenueAccess,
+} from '@restro/core/service'
 
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
@@ -63,28 +68,54 @@ async function venueRoleOf(
 }
 
 /**
+ * Whether the person holds the song queue at this venue, and nothing beyond the DJ's own rights
+ * (D171, #526). Read only where the module is on: a venue without song requests has no booth.
+ */
+async function songRightsOf(
+  person: VenuePerson,
+  venueId: string,
+  moduleOn: boolean,
+): Promise<Pick<VenueViewer, 'songs' | 'songsOnly'>> {
+  if (!moduleOn) return { songs: false, songsOnly: false }
+  const read = await readSongAccess(getPool(), {
+    tenantId: person.tenantId,
+    venueId,
+    actor: { kind: 'user', userId: person.userId, sessionId: person.sessionId },
+  })
+  if (!read.ok) return { songs: false, songsOnly: false }
+  return { songs: true, songsOnly: holdsSongRightsOnly(read.access.permissions) }
+}
+
+/**
  * Who `person` is at `venue`. `deviceVenueId` is the venue this session is a shared device of, or
  * null for a person's own sign-in; `everyVenue` is `reachesEveryVenue(person)`, read once per
- * request by a caller that asks for several venues.
+ * request by a caller that asks for several venues, which also reads `reservationsOfferedAt` once
+ * for all of them and passes its answer as `offeredReservations` (#467).
  */
 export async function venueViewerOf(
   person: VenuePerson,
   venue: { readonly id: string; readonly settings?: unknown },
   deviceVenueId: string | null,
   everyVenue: boolean,
+  offeredReservations?: ReadonlySet<string>,
 ): Promise<VenueViewer> {
-  const [role, reservations] = await Promise.all([
+  const modules = readModules(venue.settings)
+  const [role, reservations, songs] = await Promise.all([
     // A shared device is its own venue's and no other's (D122 §7), whoever's account it is.
     deviceVenueId !== null
       ? { venueRole: deviceVenueId === venue.id, staffOnly: false }
       : venueRoleOf(person, venue.id, everyVenue),
-    reservationsOffered({ ...person, venueId: venue.id }),
+    offeredReservations === undefined
+      ? reservationsOffered({ ...person, venueId: venue.id })
+      : offeredReservations.has(venue.id),
+    songRightsOf(person, venue.id, modules.song_requests),
   ])
   return {
     sharedDevice: deviceVenueId !== null,
     ...role,
     reservations,
-    modules: readModules(venue.settings),
+    ...songs,
+    modules,
   }
 }
 

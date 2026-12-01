@@ -204,17 +204,15 @@ describe('the dish page’s kind (D130)', () => {
         expect(document.body.style.overflow).toBe('hidden')
       })
 
-      it('holds the whole dish and the sticky name-and-price bar', () => {
+      it('holds the whole dish, its price once, in the title (#448)', () => {
         const { view, dialog } = open()
         expect(within(dialog).getByRole('heading', { name: 'Burger' })).toBeTruthy()
         expect(dialog.querySelector('.rm-detail-allergens')?.textContent).toBe(
           'Allergens: Gluten · Milk · Eggs',
         )
-        const bar = dialog.querySelector('.rm-detail-bar') as HTMLElement
-        expect(bar.textContent).toContain(burger(view).price?.text)
-        const lines = resolvedCss(CSS, ROOT, rootOf(view), [])
-        expect(lines).toContain('.rm-detail-bar { position: sticky }')
-        expect(lines).toContain('.rm-detail-bar { bottom: 0 }')
+        const price = burger(view).price?.text ?? ''
+        expect(dialog.querySelector('.rm-detail-title strong')?.textContent).toBe(price)
+        expect(dialog.textContent?.split(price)).toHaveLength(2)
       })
 
       it('closes with Back, with Escape and with the phone’s back button, the focus returning', async () => {

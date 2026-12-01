@@ -39,7 +39,7 @@ import { Label } from '@/components/ui/label'
 import { WRAPS } from '@/lib/wrapping'
 import { guestCardAction, guestListAction, saveGuestAction } from '@/server/reservations/actions'
 import type { RvFrame, RvGuestListView, RvGuestRowView } from '@/server/reservations/view'
-import { FailedBlock, NothingHere, RowsSkeleton } from '@/tonight/tab-parts'
+import { FailedBlock, NothingHere, RowsSkeleton } from '@/service/tab-parts'
 
 import { BookingForm, type BookingMode } from './booking-form'
 import { GuestCard } from './guest-card'

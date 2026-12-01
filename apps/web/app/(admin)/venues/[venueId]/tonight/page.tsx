@@ -2,9 +2,9 @@
 import { Suspense } from 'react'
 
 import { VenueScreenFrame, venueScreenMetadata } from '@/components/admin/venue-screen-frame'
+import { TonightSkeleton } from '@/ordering/tonight-skeleton'
+import { TonightTab } from '@/ordering/tonight-tab'
 import { keepScreenAddress, venuePageGuard } from '@/server/venue-page-guard'
-import { TonightSkeleton } from '@/tonight/tonight-skeleton'
-import { TonightTab } from '@/tonight/tonight-tab'
 
 export function generateMetadata({ params }: PageProps<'/venues/[venueId]/tonight'>) {
   return venueScreenMetadata(params, 'tonight')

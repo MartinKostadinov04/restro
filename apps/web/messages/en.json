@@ -461,6 +461,10 @@
     },
     "switchVenue": "Switch venue",
     "venueNav": "Venue navigation",
+    "venueBar": "Venue screens",
+    "songs": "Requests",
+    "more": "More",
+    "design": "Design",
     "deviceMenu": "Language, theme and sign out"
   },
   "organizationSwitcher": {
@@ -554,6 +558,19 @@
         "till_taken": "Not restored: its venue in the POS is linked to “{holder}” now.",
         "failed": "Restro couldn't restore the venue. Nothing changed; try again."
       }
+    }
+  },
+  "adminFrame": {
+    "notFound": {
+      "title": "Page not found",
+      "description": "This address opens nothing you can use. The venue may have been deleted, or it is not one of yours.",
+      "back": "Back to the venues"
+    },
+    "error": {
+      "title": "This page did not load",
+      "description": "Try again; if it keeps happening, tell the person who looks after Restro for you.",
+      "retry": "Try again",
+      "back": "Back to the venues"
     }
   },
   "venues": {
@@ -3257,7 +3274,6 @@
     "st_cancel": "Cancel",
     "st_saved": "Saved",
     "st_readonly": "Only someone with the right to change settings can change these.",
-    "st_own_signin": "Settings need your own sign-in.",
     "st_fail": "Couldn't load the settings. Check the connection; it tries again by itself.",
     "st_password_title": "Enter your password to change settings",
     "st_password_line": "You're signed in as {email}. Settings ask for the password again after 15 minutes.",
@@ -3868,5 +3884,93 @@
       "invalid_command": "Something in the change isn't right. Reload the page and try again."
     },
     "sf_pin_a_pay_rule": "The pay rule a party carries"
+  },
+  "songs": {
+    "title": "Song requests",
+    "loading": "Loading the requests…",
+    "noAccess": "This account doesn't work the song requests. Ask the owner for the right.",
+    "refreshFailed": "The requests could not be refreshed. Check the connection; the screen tries again by itself.",
+    "door": {
+      "meta": "{waiting, plural, one {# waiting} other {# waiting}} · {played} played tonight",
+      "stateOpen": "Taking requests",
+      "stateClosed": "Requests are closed",
+      "open": "Open requests",
+      "close": "Close requests",
+      "openedToast": "Requests are open",
+      "closedToast": "Requests are closed",
+      "closedBanner": "Requests are closed. Nobody can ask for a song until you open them.",
+      "autoStopped": "Closed automatically before the end of the night.",
+      "off": "Song requests are switched off in the venue's settings. Switch them on there before you open them."
+    },
+    "toAnswer": {
+      "title": "Greetings to check",
+      "tied": "Greeting with {song}",
+      "free": "Greeting on its own",
+      "approve": "Approve greeting",
+      "refuse": "Refuse greeting",
+      "refuseTied": "Refuse the greeting, keep the song",
+      "refuseFree": "Refuse the greeting, end the request",
+      "approvedToast": "Greeting approved",
+      "refusedTiedToast": "Greeting refused. The song stays in the queue.",
+      "refusedFreeToast": "Greeting refused. The request is closed and its money released."
+    },
+    "set": {
+      "title": "Your set",
+      "played": "Played",
+      "notPlayed": "Didn't play",
+      "notPlayedFor": "Didn't play: {song}",
+      "guests": "{count, plural, one {# guest} other {# guests}}",
+      "free": "Free",
+      "from": "From {name}",
+      "greeting": "Greeting: “{text}”",
+      "empty": "Nothing is with you right now."
+    },
+    "greetings": {
+      "title": "Greetings to read",
+      "read": "Read out",
+      "notRead": "Won't read",
+      "notReadFor": "Won't read this greeting"
+    },
+    "reasons": {
+      "not_my_set": "Doesn't fit my set",
+      "played_recently": "Played recently",
+      "not_for_tonight": "Not for tonight",
+      "not_in_library": "Not in my library"
+    },
+    "queue": {
+      "title": "Waiting",
+      "actions": "Actions for {song}",
+      "markPlayed": "Mark played",
+      "more": "{count, plural, one {# more request is not shown.} other {# more requests are not shown.}}"
+    },
+    "toasts": {
+      "played": "Marked played: {song}",
+      "notPlayed": "Marked as not played: {song}. The money is released.",
+      "undo": "Undo",
+      "undone": "Mark undone: {song} is back with you",
+      "greetingUnnamed": "greeting"
+    },
+    "song": {
+      "unknown": "Unknown song"
+    },
+    "empty": {
+      "title": "No requests yet",
+      "closed": "Open requests so guests can ask for songs. They show up here as soon as they do.",
+      "open": "Guests can ask now. Their requests show up here as soon as they do."
+    },
+    "errors": {
+      "failed": "That did not go through. Check the connection and tap again.",
+      "permission_denied": "This account can't do that. Ask the owner for the right.",
+      "request_settled": "This request is already done.",
+      "request_missing": "This request is no longer here. The screen refreshes.",
+      "undo_window_closed": "The minute to undo has passed.",
+      "not_marked": "There is nothing to undo here.",
+      "greeting_answered": "This greeting was already answered.",
+      "no_greeting": "This request has no greeting.",
+      "requests_off": "Song requests are switched off in the venue's settings. Switch them on there first.",
+      "module_off": "Song requests are switched off for this venue.",
+      "door_unchanged": "The requests were already like that. The screen refreshes.",
+      "venue_missing": "This venue isn't available any more."
+    }
   }
 }

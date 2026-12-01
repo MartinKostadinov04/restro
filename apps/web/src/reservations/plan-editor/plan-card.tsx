@@ -61,9 +61,8 @@ import {
   startPlanAction,
 } from '@/server/settings/plan-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
-import type { useSettingsRun } from '@/settings/use-settings-run'
-
-import { ConfirmDialog } from '../confirm-dialog'
+import { ConfirmDialog } from '@/service/confirm-dialog'
+import type { useSettingsRun } from '@/service/use-settings-run'
 import { KindSymbol } from '../plan-shape'
 import type { EditorKind, EditorSpot } from './editor-types'
 import { usePlanRefusalWords } from './editor-words'

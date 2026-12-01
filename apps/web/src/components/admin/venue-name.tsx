@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { renameVenueAction } from '@/server/venues-actions'
 import type { RenameVenueError } from '@/server/venues-result'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 /** The same limit as creating a venue (core's `MAX_VENUE_NAME_LENGTH`). */
 const MAX_NAME_LENGTH = 120

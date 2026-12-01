@@ -1,10 +1,10 @@
 'use client'
 
-// The Studio's subtabs, Structure and Design (D92, D129), with the same tab bar (large screens) and
-// select (small screens) as the workspace tabs and the Settings sections. Structure is what the tab
-// shows; Design is a page of its own, and choosing it leaves for that page. A whole page load, on
-// purpose: from then on the browser's Back leaves a document, so the page's warning about unsaved
-// edits fires for it too.
+// The Studio's subtabs, Structure and Design (D92, D129), with the same scrolling row of views as
+// the Settings sections (#464). Structure is what the tab shows;
+// Design is a page of its own, and choosing it leaves for that page. A whole page load, on purpose:
+// from then on the browser's Back leaves a document, so the page's warning about unsaved edits
+// fires for it too.
 import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'

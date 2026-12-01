@@ -24,7 +24,7 @@ import { FormSection } from '@/components/ui/form-section'
 import { connectorUi } from '@/connectors/ui'
 import { removeInstanceAction } from '@/server/integration/actions'
 import type { InstanceView, IntegrationErrorCode } from '@/server/integration/view'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 import { ConnectCard } from './connect-card'
 import { ErrorNote } from './error-note'

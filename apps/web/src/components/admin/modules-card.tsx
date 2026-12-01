@@ -13,7 +13,7 @@ import { FormSection } from '@/components/ui/form-section'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { type SwitchedModule, switchModuleAction } from '@/server/settings/modules-actions'
-import { useSettingsRun } from '@/settings/use-settings-run'
+import { useSettingsRun } from '@/service/use-settings-run'
 
 /** The card's sentence for each refusal the action can answer. */
 const REFUSALS: Readonly<Record<string, string>> = {

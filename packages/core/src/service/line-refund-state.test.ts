@@ -63,4 +63,29 @@ describe('lineRefundStanding', () => {
     const none = out.map((card) => ({ ...card, confirmedAt: null, failedAt: at }))
     expect(lineRefundStanding(none)).toMatchObject({ state: 'failed', amountMinor: 1_200 })
   })
+
+  it('reads a line of a bill that used the prepayment refunded only once the card and the booking are', () => {
+    // Ivan's €30 bottle: €10 to his card on the bill, €20 to the booking's prepayment (D181).
+    const parts = [
+      row({ refundId: 'rf_card', paymentId: 'py_bill', amountMinor: 1_000 }),
+      row({ refundId: 'rf_booking', paymentId: 'py_prepay', amountMinor: 2_000 }),
+    ]
+    expect(lineRefundStanding(parts)).toMatchObject({
+      state: 'sending',
+      amountMinor: 3_000,
+      first: { refundId: 'rf_card' },
+    })
+    const card = [{ ...(parts[0] as LineRefundRow), confirmedAt: at }, parts[1] as LineRefundRow]
+    expect(lineRefundStanding(card)?.state).toBe('sending')
+    expect(lineRefundStanding(parts.map((part) => ({ ...part, confirmedAt: at })))?.state).toBe(
+      'refunded',
+    )
+    // The booking's part retried: its new row stands over the failed one, the line still €30.
+    const retried = [
+      { ...(parts[0] as LineRefundRow), confirmedAt: at },
+      { ...(parts[1] as LineRefundRow), failedAt: at },
+      row({ refundId: 'rf_booking2', paymentId: 'py_prepay', amountMinor: 2_000, actor: 'system' }),
+    ]
+    expect(lineRefundStanding(retried)).toMatchObject({ state: 'sending', amountMinor: 3_000 })
+  })
 })

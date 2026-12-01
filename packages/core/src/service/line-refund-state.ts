@@ -4,7 +4,10 @@
 // A line paid with one card has one refund at a time. A line of a group payment has one refund row
 // per card that paid it (`hold_id`), and is "refunded" only once the provider confirmed every card
 // (D72: never a local success). On each card the row that stands is its newest one that did not
-// fail, else its newest (a failed card whose tries ran out).
+// fail, else its newest (a failed card whose tries ran out). A line of a bill that used a party's
+// prepayment (D181, #683) has its card's part on the bill and the rest on the booking's prepayment
+// (`paymentId`): each payment is a card of the line here, so the line is "refunded" only once both
+// parts are confirmed.
 
 import { addMinor } from '../money'
 import type { LineRefundState } from './bill'
@@ -12,6 +15,11 @@ import type { LineRefundState } from './bill'
 /** One `line` refund row of a line, as the reads need it. */
 export interface LineRefundRow {
   readonly refundId: string
+  /**
+   * The payment the row refunds, where a line's refund goes to more than one: the bill's card and
+   * the booking's prepayment (D181). Left out, the bill's.
+   */
+  readonly paymentId?: string
   /** The card of a group payment it went to; null on a payment with one card. */
   readonly holdId: string | null
   readonly amountMinor: number
@@ -40,7 +48,7 @@ export interface LineRefundStanding {
 export function lineRefundStanding(rows: readonly LineRefundRow[]): LineRefundStanding | null {
   const byCard = new Map<string, LineRefundRow>()
   for (const row of rows) {
-    const key = row.holdId ?? ''
+    const key = `${row.paymentId ?? ''}:${row.holdId ?? ''}`
     const standing = byCard.get(key)
     // A row that did not fail stands over any failed one; else the newest stands.
     if (standing === undefined || row.failedAt === null || standing.failedAt !== null) {

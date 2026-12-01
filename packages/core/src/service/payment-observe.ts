@@ -375,9 +375,13 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
     },
     refundedMinor,
     payment.refundedMinor,
+    // Restro's own refund of a not-served line's part (D181, #683): its row, named by its stamp.
+    refunds.added === 0 && refunds.confirmed > 0 ? 'line_refund' : 'provider_refund',
   )
-  // A refund while a card payment takes this prepayment off a bill (D181): the owners are told.
-  if (refundedMinor > payment.refundedMinor) {
+  // A refund made outside Restro while a card payment takes this prepayment off a bill (D181): the
+  // owners are told. Restro's own refund of a line's part on that very bill (#683) has its row and
+  // is no news; one with Restro's stamp and no row of ours is new here, and stops the route above.
+  if (refunds.added > 0) {
     await alertWhileDeducted(stx, prepayment.reservationId, PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND)
   }
   return accepted(null, {
