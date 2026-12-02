@@ -120,6 +120,16 @@ describe('the stage of a request', () => {
     expect(songStage(request({ moneyState: 'awaiting_guest' })).kind).toBe('card')
   })
 
+  it('is the card step for a supporter whose own hold does not stand, whoever asked (#747)', () => {
+    // The row a supporter's phone gets is built from his own support's payment, so the gate reads
+    // that guest's state and never the asker's: a lost answer leaves him on the card form.
+    const mine = { status: 'waiting', canWithdraw: true, withdrawn: false }
+    for (const moneyState of ['priced', 'awaiting_guest']) {
+      expect(songStage(request({ ...mine, moneyState, place: null })).kind, moneyState).toBe('card')
+    }
+    expect(songStage(request({ ...mine, moneyState: 'held' })).kind).toBe('waiting')
+  })
+
   it('is a place once the hold stands, and the place is a fact', () => {
     expect(songStage(request())).toEqual({ kind: 'waiting', place: 2 })
   })
