@@ -392,6 +392,12 @@ function TiedResend({
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const sending = songs.resendingTied === request.id
+  const field = useRef<HTMLTextAreaElement>(null)
+  // Opening the form removes the button that had focus from the document, so without this the
+  // focus falls to the page body: it follows him into the field he opened the form to type in.
+  useEffect(() => {
+    if (open) field.current?.focus()
+  }, [open])
   if (!open) {
     return (
       <button
@@ -414,6 +420,7 @@ function TiedResend({
       </label>
       <textarea
         id={`${id}-words`}
+        ref={field}
         className="sg-input sg-area"
         data-testid="greeting-resend-field"
         maxLength={SONG_LIMITS.greeting}

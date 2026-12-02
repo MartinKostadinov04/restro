@@ -220,6 +220,14 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
     expect(screen.queryByTestId('greeting-resend')).toBeNull()
   })
 
+  it('tied, opening the re-send form moves the focus into its field', () => {
+    // Pinned on purpose: the click removes the button from the document, so without this the focus
+    // falls to the page body and a keyboard or screen-reader user is left nowhere.
+    draw(locale, {}, { ...STATE, mine: [request({ greeting: 'refused' })] })
+    fireEvent.click(screen.getByTestId('greeting-resend'))
+    expect(document.activeElement).toBe(screen.getByTestId('greeting-resend-field'))
+  })
+
   it('tied, a free request in the queue: the retry line and the button, and no price on the form', () => {
     // A free request has no place by design, yet it is in the queue and has its one re-send.
     draw(
