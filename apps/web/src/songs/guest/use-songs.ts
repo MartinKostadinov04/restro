@@ -19,6 +19,7 @@
 
 import type { SongQueueFile } from '@restro/core'
 import {
+  type GuestSongRefusal,
   SONG_MIN_LETTERS,
   type SongAskReply,
   SongAskReplySchema,
@@ -26,7 +27,6 @@ import {
   type SongPaymentReply,
   SongPaymentReplySchema,
   type SongQueueView,
-  type SongRefusal,
   type SongSearchStatus,
   SongSupportReplySchema,
   type SongsBinding,
@@ -116,7 +116,7 @@ export function useSongs(
   const [standaloneGreeting, setStandaloneGreeting] = useState('')
   const [sentGreetings, setSentGreetings] = useState<Readonly<Record<string, string>>>({})
   const [asking, setAsking] = useState(false)
-  const [refusal, setRefusal] = useState<SongRefusal | null>(null)
+  const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
   const [joined, setJoined] = useState(false)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)

@@ -15,10 +15,9 @@
 
 import { formatMoney, idSchema, type Locale, type SongQueueFile } from '@restro/core'
 import { z } from 'zod'
-
+import { GUEST_SONG_REFUSALS, type GuestSongRefusal } from './guest-song-refusals'
 import type { PayFormSlot } from './services'
 import { type SongMoneyOutcome, songMoneyOutcome } from './song-money'
-import { SONG_REFUSALS, type SongRefusal } from './song-refusals'
 import { type SongStrings, stringsFor } from './strings'
 import type { ViewModel } from './view-model'
 
@@ -150,15 +149,15 @@ export const SongSupportReplySchema = z.discriminatedUnion('ok', [
     /** His own card step, as the ask's is: a handle of his own, never the asker's (D127 2.2). */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(SONG_REFUSALS) }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
 ])
 
 export type SongSupportReply = z.output<typeof SongSupportReplySchema>
 
-export { SONG_REFUSALS, type SongRefusal }
+export { GUEST_SONG_REFUSALS, type GuestSongRefusal }
 
 /** A command's refusal code as the screen's words know it; anything else is `unavailable`. */
-export function songRefusalOf(code: string): SongRefusal {
+export function guestSongRefusalOf(code: string): GuestSongRefusal {
   switch (code) {
     case 'requests_off':
     case 'requests_closed':
@@ -173,8 +172,8 @@ export function songRefusalOf(code: string): SongRefusal {
     case 'request_missing':
       return 'request_settled'
     default:
-      return (SONG_REFUSALS as readonly string[]).includes(code)
-        ? (code as SongRefusal)
+      return (GUEST_SONG_REFUSALS as readonly string[]).includes(code)
+        ? (code as GuestSongRefusal)
         : 'unavailable'
   }
 }
@@ -189,7 +188,7 @@ export const SongAskReplySchema = z.discriminatedUnion('ok', [
     /** The handle of the card form's payment, which the page keeps in its tab. Null on a free one. */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(SONG_REFUSALS) }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
 ])
 
 export type SongAskReply = z.output<typeof SongAskReplySchema>
@@ -197,7 +196,7 @@ export type SongAskReply = z.output<typeof SongAskReplySchema>
 /** The answer of `POST /api/songs/withdraw`. */
 export const SongWithdrawReplySchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true) }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(SONG_REFUSALS) }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
 ])
 
 export type SongWithdrawReply = z.output<typeof SongWithdrawReplySchema>
@@ -413,7 +412,7 @@ export interface SongsBinding {
   readonly ask: () => void
   readonly asking: boolean
   /** Why the last ask or withdrawal was refused, or null. */
-  readonly refusal: SongRefusal | null
+  readonly refusal: GuestSongRefusal | null
   /** The last ask joined a request somebody else made. */
   readonly joined: boolean
   readonly withdraw: (songRequestId: string) => void
