@@ -691,7 +691,7 @@ function Mine({
           </p>
           {request.isFree ? null : stage.outcome === 'notInTime' ? (
             <p data-testid="hold-released">
-              {/* The same defect one line lower (#765): the song's sentence says *played*. */}
+              {/* A greeting on its own needs its own sentence: the song's says *played*, in the feminine. */}
               {onItsOwn
                 ? words.mine.greetingReleasedNotInTime(state.releaseMinutes)
                 : words.mine.releasedNotInTime(state.releaseMinutes)}
