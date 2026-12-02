@@ -557,6 +557,7 @@ const SONG_KINDS = new Set<string>([
   'song_request.status',
   'song_request.greeting',
   'song_request.money',
+  'song_request.report',
   'songs.door',
   'songs.night_end',
   'song_settings.changed',

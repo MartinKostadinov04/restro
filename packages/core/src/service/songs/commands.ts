@@ -33,6 +33,7 @@
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
+import { SONG_REPORT_REASONS, SONG_REPORT_REPLY_MAX } from '../../song-report'
 import { type CommandDefinition, defineCommand } from '../definition'
 import { askSongRequest, resendSongGreeting, supportSongRequest, withdrawSongRequest } from './ask'
 import {
@@ -51,6 +52,7 @@ import {
   songHoldUnknown,
 } from './money'
 import { answerSongGreeting, markSongNotPlayed, markSongPlayed, undoSongMark } from './queue'
+import { replySongReport, reportSongRequest } from './reports'
 import { SONG_DJ_REASONS, SONG_MONEY_REASONS } from './rows'
 import { setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
 
@@ -185,6 +187,41 @@ export const SONG_COMMANDS = {
     permission: null,
     idempotency: 'by_nature',
     handle: resendSongGreeting,
+  }),
+  // A report on his own request, from a fixed list of reasons (#530, row 1.18). One tap, one action
+  // id; the same tap again is the same report. It writes an alert and a Log line and moves nothing
+  // the published queue carries.
+  'song_request.report': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('song_request.report'),
+      actionId: z.uuid(),
+      sessionHash,
+      songRequestId,
+      reason: z.enum(SONG_REPORT_REASONS),
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: reportSongRequest,
+  }),
+  // Staff look at a report, or close it; a close needs the written reply (#530). The key of the
+  // request queue, which the managers and owners who answer such a dispute hold. Not a quick tap on
+  // a shared device: the reply is a person's own words and the Log names him.
+  'songs.reply_report': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('songs.reply_report'),
+      alertId: idSchema('al'),
+      state: z.enum(['reviewing', 'closed']),
+      reply: z
+        .string()
+        .transform((text) => text.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').trim())
+        .refine((text) => text.length <= SONG_REPORT_REPLY_MAX)
+        .optional(),
+    }),
+    origins: ['staff'],
+    permission: 'songs.queue',
+    idempotency: 'by_nature',
+    handle: replySongReport,
   }),
 
   // --- The DJ's queue (D164, D167, D169) -----------------------------------------------------

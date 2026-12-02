@@ -112,6 +112,9 @@ interface Strings {
   readonly paymentAccountLost: (venue: string) => string
   readonly paymentAccountLostBody: (reason: 'access_removed' | 'account_restricted') => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
+  /** A guest reported a problem with his song request (#530): no reason, no name, no words. */
+  readonly songReport: (venue: string) => string
+  readonly songReportBody: string
   readonly refundAlarm: (venue: string) => string
   readonly refundAlarmBody: string
   /**
@@ -222,6 +225,8 @@ const EN: Strings = {
   prepaymentCaptureFailed: (venue) => `${venue}: a booking’s prepayment couldn’t be taken`,
   prepaymentCaptureFailedBody: 'Nothing was charged, and the card hold was released.',
   prepaymentStuck: (venue) => `${venue}: a booking’s prepayment is not moving on`,
+  songReport: (venue) => `${venue}: a guest reported a problem with a song request`,
+  songReportBody: 'Open the Log to read it beside the request.',
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -338,6 +343,8 @@ const BG: Strings = {
   prepaymentCaptureFailed: (venue) => `${venue}: предплащане по резервация не можа да бъде взето`,
   prepaymentCaptureFailedBody: 'Нищо не е таксувано, а задържането по картата е освободено.',
   prepaymentStuck: (venue) => `${venue}: предплащане по резервация не продължава`,
+  songReport: (venue) => `${venue}: гост съобщи за проблем с музикална заявка`,
+  songReportBody: 'Отворете Дневника, за да го прочетете до заявката.',
   refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
@@ -639,6 +646,8 @@ export function alertMessage(
         title: words.disputedWhileDeducted(venueName, table),
         body: words.disputedWhileDeductedBody(provider),
       }
+    case 'song_report':
+      return { title: words.songReport(venueName), body: words.songReportBody }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }
     case 'payment_refund_route_off':
