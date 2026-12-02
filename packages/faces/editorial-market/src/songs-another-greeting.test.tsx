@@ -210,4 +210,39 @@ describe.each(LANGUAGES)('in %s', (_name, locale, greetingLabel, songLabel) => {
     draw(locale, alone({ status: 'waiting', moneyState: 'held' }), {})
     expect(anotherButtons(greetingLabel, songLabel)).toEqual([])
   })
+
+  describe('an ended greeting on its own, panel drawn', () => {
+    const resend = stringsFor(locale).songs.mine.greetingResend
+    const refused = alone({ status: 'refused', moneyState: 'released', greeting: 'refused' })
+
+    it('refused: the re-send is there and the generic button gives way (D169)', () => {
+      draw(locale, refused, {})
+      // Two facts, not a count: a count would fail for the wrong reason once the row gains a control.
+      expect(screen.queryByRole('button', { name: resend })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: greetingLabel })).toBeNull()
+      expect(screen.queryByRole('button', { name: songLabel })).toBeNull()
+    })
+
+    it('refused: the re-send and the generic button are never drawn together', () => {
+      // Guards only that pair being one; the facts above are the real assertions.
+      draw(locale, refused, {})
+      const both = screen
+        .getAllByRole('button')
+        .filter((button) => [resend, greetingLabel].includes(button.textContent ?? ''))
+      expect(both).toHaveLength(1)
+    })
+
+    it.each([
+      ['swept, greeting waiting', { status: 'swept', greeting: 'waiting' }],
+      [
+        'withdrawn, greeting approved',
+        { status: 'withdrawn', greeting: 'approved', withdrawn: true },
+      ],
+      ['released, greeting approved', { status: 'released', greeting: 'approved' }],
+    ] as const)('not refused (%s): still offers another greeting', (_what, over) => {
+      draw(locale, alone({ moneyState: 'released', ...over }), {})
+      expect(screen.queryByRole('button', { name: greetingLabel })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: resend })).toBeNull()
+    })
+  })
 })

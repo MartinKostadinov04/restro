@@ -716,7 +716,9 @@ function Mine({
           ) : null}
         </div>
       ) : null}
-      {greetingPanelDrawn && (stage.kind === 'played' || stage.kind === 'ended') ? (
+      {greetingPanelDrawn &&
+      request.greeting !== 'refused' &&
+      (stage.kind === 'played' || stage.kind === 'ended') ? (
         <button
           type="button"
           className="sg-quiet"
