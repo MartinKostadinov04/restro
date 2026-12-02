@@ -295,6 +295,10 @@ describe.skipIf(!hasDatabase)('a refused tied greeting sent again (as the restro
     const id = await askSong('dan', 'Delta', WORDS)
     await accepted({ type: 'songs.refuse_greeting', songRequestId: id }, person(djId))
     expect(await resend('dan', id, NEW_WORDS)).toMatchObject({ status: 'accepted' })
+    // Pinned on purpose: the DJ's `toAnswer` list is the only thing that puts his eyes back on the
+    // new words. If it ever gains a filter that drops a re-sent greeting, the song hangs on
+    // `greeting_unanswered` and its hold lapses, while the rest of the suite stays green.
+    expect((await readQueue()).toAnswer.map((row) => row.id)).toContain(id)
     // It cannot be marked played on a refusal's say-so: the new words need the DJ's answer (#527).
     expect(await run({ type: 'songs.mark_played', songRequestId: id }, person(djId))).toMatchObject(
       { status: 'refused', code: 'greeting_unanswered' },
