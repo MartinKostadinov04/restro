@@ -165,6 +165,30 @@ describe.each(LANGUAGES)('an ended request whose release is in progress, in %s',
     expect(headline('cancelling')).toBe(headline('released'))
   })
 
+  // The commonest abandonment: the guest opened the card form and never finished it, so the request
+  // ends (the ninety minutes, or the night) with a payment that was never held.
+  it.each([
+    ['awaiting_guest', 'released'],
+    ['awaiting_guest', 'swept'],
+    [null, 'released'],
+    [null, 'swept'],
+  ] as const)('a payment never held (%s, %s) has no sub-line', (moneyState, status) => {
+    const over =
+      status === 'swept'
+        ? { status, reason: 'night_ended' }
+        : { status, reason: 'not_played_in_time' }
+    const head = (state: string | null) => {
+      const one = draw(locale, request({ ...over, moneyState: state }))
+      const text = one.querySelector('.sg-place')?.textContent
+      cleanup()
+      return text
+    }
+    const withMoney = head('released')
+    const one = draw(locale, request({ ...over, moneyState }))
+    expect(screen.queryByTestId('hold-released')).toBeNull()
+    expect(one.querySelector('.sg-place')?.textContent).toBe(withMoney)
+  })
+
   it.each(['held', 'cancelling', 'released'])(
     'a free request has no sub-line (%s)',
     (moneyState) => {

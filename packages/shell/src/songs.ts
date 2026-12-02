@@ -368,15 +368,17 @@ export type SongStage =
 
 /**
  * Where the release of an ended request's hold stands, answered once here so no face works it out
- * from `moneyState` (#770): `none` for a free request (nothing was held), `pending` while the
+ * from `moneyState` (#770): `none` for a free request, `pending` while the
  * payment is still `held` or `cancelling` (the request ends first and the worker lets the hold go
- * after), and `done` otherwise.
+ * after), `done` once the payment itself says released, and `none` for every other state: nothing was
+ * held (the card step never finished), so there is nothing to say about a release.
  */
 export type SongRelease = 'none' | 'pending' | 'done'
 
 function releaseOf(request: SongGuestRequest): SongRelease {
   if (request.isFree) return 'none'
-  return request.moneyState === 'held' || request.moneyState === 'cancelling' ? 'pending' : 'done'
+  if (request.moneyState === 'held' || request.moneyState === 'cancelling') return 'pending'
+  return request.moneyState === 'released' ? 'done' : 'none'
 }
 
 /** The request statuses that mean it is over without a play. */

@@ -702,7 +702,7 @@ function Mine({
               request.isFree,
             )}
           </p>
-          {request.isFree ? null : stage.outcome === 'notInTime' ? (
+          {stage.release === 'none' ? null : stage.outcome === 'notInTime' ? (
             <p data-testid="hold-released">
               {/* A greeting on its own needs its own sentence: the song's says *played*, in the feminine. */}
               {/* No role="status": the change from pending to done is quiet (#770). */}

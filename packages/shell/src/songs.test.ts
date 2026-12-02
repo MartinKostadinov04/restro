@@ -203,6 +203,11 @@ describe('the stage of a request', () => {
     expect(release({ moneyState: 'cancelling' })).toBe('pending')
     expect(release({ moneyState: 'released' })).toBe('done')
     expect(release({ isFree: true, moneyState: null })).toBe('none')
+    // Nothing was held while the card step was open: no release to speak of, so a new payment state
+    // cannot quietly become `done`.
+    for (const moneyState of ['awaiting_guest', 'priced', 'requested', null]) {
+      expect(release({ moneyState }), String(moneyState)).toBe('none')
+    }
     // A hold being let go with the request not yet marked ended is pending too.
     expect(songStage(request({ status: 'waiting', moneyState: 'cancelling' }))).toMatchObject({
       kind: 'ended',
