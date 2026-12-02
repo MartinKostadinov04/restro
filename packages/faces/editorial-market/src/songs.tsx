@@ -603,9 +603,6 @@ function Mine({
   // row's greeting buttons follow it, so neither promises a step the screen cannot take. With a song
   // open the panel is not drawn, so neither is a button.
   const greetingPanelDrawn = onItsOwn && greetingsOn && songs.picked === null
-  // The re-send button: the host puts his words back in the field where the phone still has them
-  // (not after a reload), and the focus goes to the field either way.
-  const canResend = greetingPanelDrawn
   // A tied greeting's one re-send (D185): refused, still in the queue, unused, and the venue still
   // takes tied greetings. Nothing else is offered the step, and nothing else's line names it.
   // Do not test `stage.place` here: a place is a paid-queue position and `songStage` nulls it for a
@@ -617,7 +614,7 @@ function Mine({
     request.greeting === 'refused' &&
     !request.greetingResent &&
     stage.kind === 'waiting'
-  const line = greetingLine(request, stage, words.mine, canResend, canRetryTied)
+  const line = greetingLine(request, stage, words.mine, greetingPanelDrawn, canRetryTied)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
       <p className="sg-song">
@@ -671,7 +668,7 @@ function Mine({
           {line}
         </p>
       )}
-      {canResend && request.greeting === 'refused' ? (
+      {greetingPanelDrawn && request.greeting === 'refused' ? (
         <button
           type="button"
           className="sg-quiet"
@@ -719,30 +716,27 @@ function Mine({
           ) : null}
         </div>
       ) : null}
-      {stage.kind === 'played' || stage.kind === 'ended' ? (
-        onItsOwn ? (
-          greetingPanelDrawn ? (
-            <button
-              type="button"
-              className="sg-quiet"
-              onClick={() => {
-                const field = document.querySelector<HTMLElement>('[data-song-greeting]')
-                field?.focus()
-                field?.scrollIntoView?.({ block: 'center' })
-              }}
-            >
-              {words.mine.anotherGreeting}
-            </button>
-          ) : null
-        ) : canAskAgain ? (
-          <button
-            type="button"
-            className="sg-quiet"
-            onClick={() => document.querySelector<HTMLElement>('[data-song-search]')?.focus()}
-          >
-            {words.mine.another}
-          </button>
-        ) : null
+      {greetingPanelDrawn && (stage.kind === 'played' || stage.kind === 'ended') ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          onClick={() => {
+            const field = document.querySelector<HTMLElement>('[data-song-greeting]')
+            field?.focus()
+            field?.scrollIntoView?.({ block: 'center' })
+          }}
+        >
+          {words.mine.anotherGreeting}
+        </button>
+      ) : null}
+      {!onItsOwn && canAskAgain && (stage.kind === 'played' || stage.kind === 'ended') ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          onClick={() => document.querySelector<HTMLElement>('[data-song-search]')?.focus()}
+        >
+          {words.mine.another}
+        </button>
       ) : null}
       {request.canWithdraw ? (
         <button
