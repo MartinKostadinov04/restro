@@ -16,6 +16,7 @@ The one place for what Restro knows about Stripe, the possible second payment pr
 - **V09**: the #117 agent on 11-09: **[SANDBOX]** check 6 of `2026-11-09-stripe-sandbox-checks-6.md` (3-D Secure through the app's own guest page and Stripe's Payment Element, on the connected account of "Restro Sandbox", API `2026-09-30.endive`), with the platform's restricted test key. Object and request ids are in that file.
 - **N09**: the #379 agent on 11-09: **[SANDBOX]** the guest's card form with and without `wallets: { link: 'never' }`, through the app's own guest page and Stripe's Payment Element on the connected account of "Restro Sandbox" (API `2026-09-30.endive`, Stripe.js loaded by `@stripe/stripe-js/pure`), with the platform's restricted test key. Object and request ids are in `2026-11-09-no-link-in-the-card-form.md`.
 - **R19**: the lead on 11-19, for #435: docs.stripe.com (each line names the page) and a re-reading of the recorded conformance cassette `packages/payments/stripe/fixtures/recordings/a-refund-in-the-venue-s-dashboard-reads-back-as-the-total-refunded-f054113c.json`, which L26 recorded on 10-26. No new sandbox call was made.
+- **F02**: the payments lead on 12-02, for #747 (one guest, one support): docs.stripe.com pages read through a fetch agent (each line names the page), and the Stripe provider package's own read (`packages/payments/stripe/src/provider.ts`, `mapping.ts`). No sandbox call was made.
 
 Tags: **[DOC]** developer documentation, **[SANDBOX]** what Stripe's sandbox answered, **[PRICE PAGE]** a stripe.com price page, **[READING]** our interpretation, **[NOT FOUND]** the docs don't say.
 
@@ -288,6 +289,20 @@ The three limits the refund alerts of #503 are built around (Martin 11-28, payme
 - 2026-11-19 · R19 [DOC] (refunds) What bites is the **balance**, not the clock. "Refunds use your available Stripe balance (not including pending amounts)." If it does not cover the refund, Stripe holds a **card** refund as pending (refunds of other methods fail outright) until the balance is enough; "If your balance is still insufficient 45 days after you create the refund, the refund fails with a `failure_reason` of `insufficient_funds` and you must refund your customer another way." For a direct charge the balance that pays is **the venue's**, never Restro's: "Stripe debits the connected account directly for refunds to direct charge payments."
 - 2026-11-19 · R19 [READING] So a club whose Stripe balance is thin early in a night can leave a guest's bill reading "refund being sent" (D72) for a long time — at worst 45 days, before it fails. The guest is long gone by then; the Log and the end-of-night page are what the owner sees, and the bill's third state, "Not served · please see the bar" (`packages/shell/src/strings.ts`), is what shows after a failure. Nothing to build now: a line to watch in the pilot's first month.
 - 2026-11-19 · R19 [DOC] (refunds) Three more facts the refund route should surprise nobody with: **Stripe's processing fees from the original payment are not returned** on a refund, so the venue loses them; a created card refund can be cancelled in the Dashboard **only within 30 minutes**; and a refund goes back **only to the original payment method**, never to another card or bank account.
+
+## Recognising the same card (12-02, #747)
+
+- 2026-12-02 · F02 [DOC] (api/payment_methods/object, `card.fingerprint`; api/charges/object, `payment_method_details.card.fingerprint`) The fingerprint "uniquely identifies this particular card number". The same page offers it to check whether two customers use the same card number.
+- 2026-12-02 · F02 [DOC] (same two fields) For Apple Pay and Google Pay, "the tokenized number might be provided instead of the underlying card number". So the same card paid through a wallet may carry a different fingerprint from the same card typed in. The pages don't say whether it always does, or whether two devices' wallets give two fingerprints.
+- 2026-12-02 · F02 [DOC] (changelog/2018-01-23, connect-platforms-identify-reused-cards-bank-accounts) "When viewed by a platform", cards created on behalf of connected accounts carry a fingerprint that is the same across all connected accounts.
+- 2026-12-02 · F02 [NOT FOUND] Neither the changelog nor the field pages say whether that holds for a direct charge made on the connected account (`Stripe-Account`), which is how Restro charges.
+- 2026-12-02 · F02 [DOC] (api/payment_intents/object, `latest_charge`) The charge "is `null` until PaymentIntent confirmation is attempted". The PaymentIntent's documented example has no payment method while its status is `requires_payment_method`.
+- 2026-12-02 · F02 [DOC] (payments/place-a-hold-on-a-payment-method) After the card is authorised, the PaymentIntent moves to `requires_capture`.
+- 2026-12-02 · F02 [READING] Our provider package already reads every payment with `expand[]=latest_charge` and maps `payment_method_details.card` (`provider.ts`, `mapping.ts`). So the fingerprint arrives on the same reading that says a hold stands, and on no earlier one.
+- 2026-12-02 · [READING] What this means for "one guest, one support":
+  - **The check runs only after the hold.** Restro can't know the card before the guest has submitted it and the bank has authorised it. A second support on the same card is therefore found when its hold already stands, and is let go (a release, not a refund).
+  - **The comparison stays inside one venue.** That is one connected account, so the question in the [NOT FOUND] line above doesn't arise.
+  - **Limits:** it can't catch the same card used once typed in and once through a wallet (or through two devices' wallets) if those fingerprints differ, and it never catches a second card of the same person.
 
 ## Open
 
