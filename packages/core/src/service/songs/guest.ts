@@ -473,7 +473,7 @@ export async function readGuestSongs(
 // The payment, by the page's own handle
 
 /** How one request's payment stands, as the page shows it. */
-export type SongPaymentStanding = 'preparing' | 'form' | 'held' | 'taken' | 'released'
+export type SongPaymentStanding = 'preparing' | 'form' | 'held' | 'taken' | 'releasing' | 'released'
 
 /** The page's payment, by its handle: how it stands, and the card form's values while it is open. */
 export interface SongPaymentRead {
@@ -489,11 +489,13 @@ export interface SongPaymentRead {
 }
 
 /** A payment state as the page shows it. */
-function standingOf(state: string, hasForm: boolean): SongPaymentStanding {
+export function standingOf(state: string, hasForm: boolean): SongPaymentStanding {
   if (state === 'awaiting_guest') return hasForm ? 'form' : 'preparing'
   if (state === 'held') return 'held'
   if (state === 'captured') return 'taken'
-  if (state === 'released' || state === 'cancelling') return 'released'
+  // A hold being let go is not yet let go (#770): `cancelling` is its own answer.
+  if (state === 'cancelling') return 'releasing'
+  if (state === 'released') return 'released'
   return 'preparing'
 }
 

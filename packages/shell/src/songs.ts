@@ -273,7 +273,7 @@ export type SongsState = z.output<typeof SongsStateSchema>
 
 /** `GET /api/songs/payment`: how one request's payment stands, and the card form while it is open. */
 export const SongPaymentReplySchema = z.strictObject({
-  state: z.enum(['preparing', 'form', 'held', 'taken', 'released']),
+  state: z.enum(['preparing', 'form', 'held', 'taken', 'releasing', 'released']),
   reason: z.string().nullable(),
   form: z
     .strictObject({
@@ -360,8 +360,24 @@ export type SongStage =
    * answer its null payment as `settling` (#762).
    */
   | { readonly kind: 'played'; readonly outcome: SongMoneyOutcome | null }
-  /** It ended without a play: which money line is true (a release, never a refund). */
-  | { readonly kind: 'ended'; readonly outcome: SongMoneyOutcome }
+  /**
+   * It ended without a play: which money line is true (a release, never a refund), and where the
+   * release itself stands (#770). The headline is true throughout; only the release sub-line cares.
+   */
+  | { readonly kind: 'ended'; readonly outcome: SongMoneyOutcome; readonly release: SongRelease }
+
+/**
+ * Where the release of an ended request's hold stands, answered once here so no face works it out
+ * from `moneyState` (#770): `none` for a free request (nothing was held), `pending` while the
+ * payment is still `held` or `cancelling` (the request ends first and the worker lets the hold go
+ * after), and `done` otherwise.
+ */
+export type SongRelease = 'none' | 'pending' | 'done'
+
+function releaseOf(request: SongGuestRequest): SongRelease {
+  if (request.isFree) return 'none'
+  return request.moneyState === 'held' || request.moneyState === 'cancelling' ? 'pending' : 'done'
+}
 
 /** The request statuses that mean it is over without a play. */
 const ENDED = ['withdrawn', 'released', 'swept', 'not_played', 'refused']
@@ -374,11 +390,15 @@ export function songStage(request: SongGuestRequest): SongStage {
     return { kind: 'played', outcome: request.isFree ? null : songMoneyOutcome(view) }
   }
   if (request.withdrawn || ENDED.includes(status)) {
-    return { kind: 'ended', outcome: songMoneyOutcome(view) }
+    return { kind: 'ended', outcome: songMoneyOutcome(view), release: releaseOf(request) }
   }
   // A hold being let go: the money line is the release's, not the waiting one.
   if (moneyState === 'released' || moneyState === 'cancelling') {
-    return { kind: 'ended', outcome: songMoneyOutcome({ ...view, moneyState: 'released' }) }
+    return {
+      kind: 'ended',
+      outcome: songMoneyOutcome({ ...view, moneyState: 'released' }),
+      release: releaseOf(request),
+    }
   }
   if (!request.isFree && moneyState !== 'held') return { kind: 'card' }
   if (status === 'with_dj') return { kind: 'with_dj' }

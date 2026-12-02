@@ -186,10 +186,10 @@ describe.each(LANGUAGES)('a request whose hold is being let go, in %s', (_name, 
       locale,
       request({ status: 'waiting', moneyState: 'cancelling', canWithdraw: false }),
     )
-    // `songStage` reads a cancelling hold as released: the line is the release's, and it never
-    // says the song is still held while the sub-line says the hold was let go.
+    // `songStage` reads a cancelling hold as ended with the release in progress (#770): the line is
+    // the release's, never the held one, and never says the hold was let go before it was.
     expect(one.textContent).toContain(strings.services.songMoney.notPlayed)
     expect(one.textContent).not.toContain(strings.services.songMoney.held)
-    expect(screen.getByTestId('hold-released').textContent).toBe(strings.songs.mine.released)
+    expect(screen.getByTestId('hold-released').textContent).toBe(strings.songs.mine.releasing)
   })
 })
