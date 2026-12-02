@@ -26,6 +26,8 @@ import {
   SONG_LIMITS,
   SONG_MIN_LETTERS,
   type SongGuestRequest,
+  type SongMoneyOutcome,
+  type SongMoneyStrings,
   type SongStrings,
   type SongsHostProps,
   songAmountText,
@@ -379,6 +381,27 @@ function greetingLine(
 }
 
 /**
+ * The headline money word of an ended row. A greeting on its own was never going to be *played*:
+ * the two outcomes whose song words say so are given the greeting's own wording (#765, D105), the
+ * ended-stage sibling of `greetingMoney`. The other three an ended row reaches — the guest's own
+ * act, the payment, the night — are true of either kind and are read from the shared set, because
+ * two strings saying one sentence is a trap and the gender problem is not in them.
+ *
+ * Nothing here reads `isFree`: a free request's ended line is its own ticket, with its own words.
+ */
+function endedMoneyWord(
+  outcome: SongMoneyOutcome,
+  songMoney: SongMoneyStrings,
+  words: Words['mine'],
+  onItsOwn: boolean,
+): string {
+  if (onItsOwn && (outcome === 'notInTime' || outcome === 'notPlayed')) {
+    return words.greetingEndedMoney[outcome]
+  }
+  return songMoney[outcome]
+}
+
+/**
  * The re-send of a refused tied greeting (D185), on the request's own row: an edit field filled
  * with the words he sent, never the free-standing box, and a send with no price on it, because the
  * song's standing hold already covers the greeting. The hint says before he commits that the song
@@ -663,7 +686,9 @@ function Mine({
       ) : null}
       {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
         <div>
-          <p className="sg-place">{strings.services.songMoney[stage.outcome]}</p>
+          <p className="sg-place">
+            {endedMoneyWord(stage.outcome, strings.services.songMoney, words.mine, onItsOwn)}
+          </p>
           {request.isFree ? null : stage.outcome === 'notInTime' ? (
             <p data-testid="hold-released">{words.mine.releasedNotInTime(state.releaseMinutes)}</p>
           ) : stage.outcome === 'notPlayed' ||

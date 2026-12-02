@@ -596,6 +596,20 @@ export interface SongStrings {
       readonly taken: string
       readonly playedNotTaken: string
     }
+    /**
+     * The money line of a paid greeting on its own that ended without being read out (#765, D105):
+     * the ended-stage sibling of `greetingMoney`, standing in place of `services.songMoney`.
+     *
+     * **Two keys only.** These are the two outcomes whose song words say *played* — wrong verb and
+     * wrong gender for a поздрав. The other three an ended row can reach (`withdrawn`,
+     * `notCompleted`, `nightEnded`) speak of the guest's act, the payment or the night, so they are
+     * already true of both kinds and must not be duplicated here. Row 1.18 binds these as it binds
+     * the song's: a release is a release, so neither may say refunded, given back or returned.
+     */
+    readonly greetingEndedMoney: {
+      readonly notInTime: string
+      readonly notPlayed: string
+    }
     /** The three refusals, one per stage (D169); the played one names no next step on purpose. */
     readonly greetingRefusedQueued: string
     /** With the DJ now: it does not promise the song will play, for he can still mark it not played. */
@@ -1404,6 +1418,10 @@ const EN: Strings = {
         taken: 'Read out · paid',
         playedNotTaken: 'Read out · nothing was taken',
       },
+      greetingEndedMoney: {
+        notInTime: 'Not read out in time · nothing was taken',
+        notPlayed: 'Not read out · nothing was taken',
+      },
       // Three refusals, one per stage. The played one names no next step on purpose: the song is
       // over and a new tied greeting would need a new request (D169). Do not make them match.
       greetingRefusedQueued: 'The DJ didn’t take your greeting. Your song is still in the queue.',
@@ -2079,6 +2097,10 @@ const BG: Strings = {
         settling: 'Прочетен · плащането се обработва',
         taken: 'Прочетен · платено',
         playedNotTaken: 'Прочетен · нищо не е взето',
+      },
+      greetingEndedMoney: {
+        notInTime: 'Не е прочетен навреме · нищо не е взето',
+        notPlayed: 'Не е прочетен · нищо не е взето',
       },
       greetingRefusedQueued: 'Диджеят не прие поздрава ви. Песента ви още е в опашката.',
       greetingRefusedWithDj:
