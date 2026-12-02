@@ -221,6 +221,51 @@ describe('the stage of a request', () => {
     })
   })
 
+  it('answers the headline from the Log, in step with the release sub-line (#774)', () => {
+    const ended = { status: 'released', moneyState: 'released', reason: 'not_played_in_time' }
+    // The hold never stood: the headline and the sub-line both say so, and cannot disagree.
+    expect(songStage(request({ ...ended, moneyWasHeld: false }))).toEqual({
+      kind: 'ended',
+      outcome: 'notCompleted',
+      release: 'none',
+    })
+    expect(
+      songStage(
+        request({
+          status: 'swept',
+          moneyState: 'released',
+          reason: 'night_ended',
+          moneyWasHeld: false,
+        }),
+      ),
+    ).toEqual({ kind: 'ended', outcome: 'notCompleted', release: 'none' })
+    // A hold that did stand keeps its waited-its-turn headline.
+    expect(songStage(request({ ...ended, moneyWasHeld: true }))).toEqual({
+      kind: 'ended',
+      outcome: 'notInTime',
+      release: 'done',
+    })
+    // An abandoned form being let go reads the same pair.
+    expect(
+      songStage(request({ status: 'waiting', moneyState: 'cancelling', moneyWasHeld: false })),
+    ).toMatchObject({ kind: 'ended', outcome: 'notCompleted', release: 'none' })
+  })
+
+  it('never gives a free request the payment line (#774, #767)', () => {
+    for (const reason of ['not_played_in_time', 'night_ended', null]) {
+      const stage = songStage(
+        request({
+          isFree: true,
+          moneyState: null,
+          moneyWasHeld: false,
+          status: reason === 'night_ended' ? 'swept' : 'released',
+          reason,
+        }),
+      )
+      expect(stage, String(reason)).not.toMatchObject({ outcome: 'notCompleted' })
+    }
+  })
+
   it('never throws on a word it does not know', () => {
     expect(() =>
       songStage(request({ status: 'something_new', moneyState: 'strange' })),
