@@ -2737,6 +2737,14 @@ export const PAYMENT_STATES = [
 ] as const
 
 /**
+ * The states in which a song's payment stands (#747, D166): the provider's authorisation holds, and
+ * the song's money was taken once it played. A song support counts toward the queue order only
+ * then; `cancelling` is left out although it may still be captured, because the guest's own screen
+ * already shows it as ended.
+ */
+export const SONG_STANDING_PAYMENT_STATES = ['held', 'captured'] as const
+
+/**
  * The states in which a payment may still hold the guest's email for the venue's electronic receipt
  * (D127, #186): up to and including `checked`, the state the close is attempted from. In any other
  * state the email is erased (trigger `payments_erase_receipt_email`, migration 0041).

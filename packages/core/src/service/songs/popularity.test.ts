@@ -29,6 +29,7 @@
 // (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
 
+import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { setModules } from '../../apply/modules'
@@ -37,6 +38,7 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
+import { readGuestSongs } from './guest'
 import { readSongQueue } from './read'
 
 /** A session hash as the guest page sends one: the sha-256 of its cookie, never the cookie. */
@@ -169,6 +171,35 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
       guest(),
     )
 
+  /** A new song for one test, so a test that runs many times never asks for the same one twice. */
+  async function freshSong(): Promise<string> {
+    const id = newId('sg')
+    await world.owner.query(
+      `insert into restro.songs
+         (id, provider_kind, provider_ref, title, artist, source, actor, job_id)
+       values ($1, 'sim-music', $2, $3, 'A Band', 'restro', 'system', 'test-seed')`,
+      [id, `ref-${id}`, `${id} Song`],
+    )
+    songs.set(id, id)
+    return id
+  }
+
+  /**
+   * The provider's answer that this guest's hold stands (#747), set by hand as the worker's check
+   * would. A support whose card was never entered stays `priced`: the abandoned tap.
+   */
+  async function stands(who: string, songRequestId: string, state = 'held') {
+    const done = await world.owner.query(
+      `update restro.payments set state = $3
+         where id = (select payment_id from restro.song_supports
+                      where song_request_id = $1 and guest_session_hash = $2)`,
+      [songRequestId, sessionOf(who), state],
+    )
+    expect(done.rowCount).toBe(1)
+  }
+
+  const indexIn = async (id: string) => (await readQueue()).queue.map((row) => row.id).indexOf(id)
+
   /** What the request's own row says, which is what the queue is ordered by. */
   const supportersOf = async (songRequestId: string) => {
     const [row] = await rows('select supporters from restro.song_requests where id = $1', [
@@ -287,6 +318,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await supportersOf(richer)).toBe(2)
     const rich = await moneyOf(richer)
     expect(rich).toEqual({ rows: 4, total: 2000 })
+    await stands('ann', richer)
+    await stands('bob', richer)
     const supports = await rows(
       `select guest_session_hash, withdrawn_at from restro.song_supports
          where song_request_id = $1`,
@@ -299,6 +332,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     const popular = await ask('dee', 'Three')
     expect((await support('eli', popular)).status).toBe('accepted')
     expect((await support('fay', popular)).status).toBe('accepted')
+    for (const who of ['dee', 'eli', 'fay']) await stands(who, popular)
     expect(await supportersOf(popular)).toBe(3)
     const poor = await moneyOf(popular)
     expect(poor).toEqual({ rows: 3, total: 1500 })
@@ -362,6 +396,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
   it('leaves a request with the DJ where it is while the queue below it reorders (D164)', async () => {
     const lower = await ask('kim', 'Lower')
     const upper = await ask('lee', 'Upper')
+    await stands('kim', lower)
+    await stands('lee', upper)
     // Asked later and behind, until two more guests stand behind it.
     let read = await readQueue()
     expect(read.queue.map((row) => row.id).indexOf(lower)).toBeLessThan(
@@ -371,6 +407,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
 
     expect((await support('mia', upper)).status).toBe('accepted')
     expect((await support('nel', upper)).status).toBe('accepted')
+    await stands('mia', upper)
+    await stands('nel', upper)
 
     read = await readQueue()
     const ids = read.queue.map((row) => row.id)
@@ -382,6 +420,143 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     const [park] = await rows('select status from restro.song_requests where id = $1', [parked])
     expect(park).toMatchObject({ status: 'with_dj' })
   })
+
+  // ---- #747 Part A: a support moves the order only once it is real ---------------------------
+
+  it('counts a tap that never became a hold as a guest, and does not move the song up (#747)', async () => {
+    const first = await ask('v1', await freshSong())
+    await stands('v1', first)
+    const second = await ask('v2', await freshSong())
+    await stands('v2', second)
+    // Both have one real supporter and the first asked earlier. Two guests tap Support on the
+    // second and never enter a card: it shows three guests behind it, and is no nearer the front.
+    expect((await support('v3', second)).status).toBe('accepted')
+    expect((await support('v4', second)).status).toBe('accepted')
+    expect(await supportersOf(second)).toBe(3)
+    expect(await indexIn(first)).toBeLessThan(await indexIn(second))
+    // Money is not what is read: those two taps each opened a priced payment row.
+    expect((await moneyOf(second)).total).toBe(1500)
+
+    // His hold stands after all: that one counts, and the song moves up.
+    await stands('v3', second)
+    expect(await supportersOf(second)).toBe(3)
+    expect(await indexIn(first)).toBeGreaterThan(await indexIn(second))
+  })
+
+  it('keeps a paid ask in the queue but behind the paid ones until its own hold stands (#747)', async () => {
+    const paid = await ask('w1', await freshSong())
+    await stands('w1', paid)
+    const unpaid = await ask('w2', await freshSong())
+    // Asked later, never paid: not hidden, not refused, one guest, and behind.
+    expect(await supportersOf(unpaid)).toBe(1)
+    const unpaidAt = await indexIn(unpaid)
+    expect(unpaidAt).toBeGreaterThanOrEqual(0)
+    expect(await indexIn(paid)).toBeLessThan(unpaidAt)
+
+    // Asked earlier than the other, so once both are real the tie goes to the earlier ask.
+    await stands('w2', unpaid)
+    expect(await indexIn(paid)).toBeLessThan(await indexIn(unpaid))
+  })
+
+  it('counts every free support at once, on a request with no payment rows at all (#747)', async () => {
+    const solo = await askFree('x1', await freshSong())
+    const crowd = await askFree('x2', await freshSong())
+    expect((await supportTap('x3', crowd, randomUUID(), false)).status).toBe('accepted')
+    expect(await moneyOf(crowd)).toEqual({ rows: 0, total: 0 })
+    expect(await supportersOf(crowd)).toBe(2)
+    // The crowd asked later and still leads: nobody counted as zero.
+    expect(await indexIn(crowd)).toBeLessThan(await indexIn(solo))
+    expect(await indexIn(solo)).toBeGreaterThanOrEqual(0)
+  })
+
+  it('leaves a withdrawn support out of the real count (#747)', async () => {
+    const first = await askFree('y1', await freshSong())
+    expect((await supportTap('y2', first, randomUUID(), false)).status).toBe('accepted')
+    const second = await askFree('y3', await freshSong())
+    for (const who of ['y4', 'y5']) {
+      expect((await supportTap(who, second, randomUUID(), false)).status).toBe('accepted')
+    }
+    // Counting the row he took back, the later request would have three and lead.
+    await withdraw('y5', second)
+    expect(await supportersOf(first)).toBe(2)
+    expect(await supportersOf(second)).toBe(2)
+    expect(await indexIn(first)).toBeLessThan(await indexIn(second))
+  })
+
+  it('does not count a hold that is being let go (#747)', async () => {
+    const first = await ask('z1', await freshSong())
+    await stands('z1', first)
+    const second = await ask('z2', await freshSong())
+    await stands('z2', second)
+    expect((await support('z3', second)).status).toBe('accepted')
+    await stands('z3', second)
+    expect(await indexIn(second)).toBeLessThan(await indexIn(first))
+    await stands('z3', second, 'cancelling')
+    expect(await indexIn(first)).toBeLessThan(await indexIn(second))
+  })
+
+  it('shows a supporter his own payment, so a lost answer leaves him at the card form (#747)', async () => {
+    const requestId = await ask('l1', await freshSong())
+    await stands('l1', requestId)
+    expect((await support('l2', requestId)).status).toBe('accepted')
+    const mine = async (who: string) => {
+      const read = await readGuestSongs(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        sessionHash: sessionOf(who),
+      })
+      return read?.mine.find((row) => row.id === requestId)
+    }
+    // The asker's hold stands. The supporter's never answered: his own row says so, not the asker's.
+    expect(await mine('l1')).toMatchObject({ moneyState: 'held', isFree: false })
+    expect(await mine('l2')).toMatchObject({ moneyState: 'priced', isFree: false })
+  })
+
+  it('never lets more money outrank more real supporters (property, D166, #747)', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 3 }),
+        fc.integer({ min: 1, max: 3 }),
+        fc.integer({ min: 0, max: 2 }),
+        fc.integer({ min: 0, max: 100_000 }),
+        async (fewer, more, abandoned, extraMinor) => {
+          const tag = randomUUID().slice(0, 8)
+          // `richer` has fewer real guests but more money, more rows and more taps; it asked first.
+          const richer = await ask(`pr-${tag}`, await freshSong())
+          await stands(`pr-${tag}`, richer)
+          for (let i = 0; i < fewer; i++) {
+            await accepted(
+              {
+                type: 'song_request.support',
+                actionId: randomUUID(),
+                sessionHash: sessionOf(`pr-${tag}-${i}`),
+                songRequestId: richer,
+                handleHash: handleOf(`pr-${tag}-${i}`),
+              },
+              guest(),
+            )
+            await stands(`pr-${tag}-${i}`, richer)
+          }
+          for (let i = 0; i < abandoned; i++) {
+            expect((await support(`pa-${tag}-${i}`, richer)).status).toBe('accepted')
+          }
+          await world.owner.query(
+            'update restro.payments set amount_minor = amount_minor + $2 where song_request_id = $1',
+            [richer, extraMinor],
+          )
+          const popular = await ask(`pp-${tag}`, await freshSong())
+          await stands(`pp-${tag}`, popular)
+          for (let i = 0; i < fewer + more; i++) {
+            expect((await support(`pq-${tag}-${i}`, popular)).status).toBe('accepted')
+            await stands(`pq-${tag}-${i}`, popular)
+          }
+          // popular: fewer + more real guests; richer: fewer + 1 real guests; more >= 1 so it leads.
+          expect(await indexIn(popular)).toBeLessThan(await indexIn(richer))
+        },
+      ),
+      { numRuns: 8 },
+    )
+  }, 120_000)
 
   it('answers the same tap twice on a free request instead of refusing it (#751)', async () => {
     const free = await askFree('ona', 'Free')

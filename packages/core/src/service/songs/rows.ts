@@ -22,6 +22,7 @@
 import {
   paymentAccounts,
   payments,
+  SONG_STANDING_PAYMENT_STATES,
   songAwaiting,
   songCooldowns,
   songNights,
@@ -550,14 +551,48 @@ export async function songPaymentAccountOf(
 // The queue and the awaiting-play set
 
 /**
+ * How many of a request's supporters are real (#747, D166): the supports not taken back whose
+ * payment stands (`held`, and `captured` once the song is played), and every such support of a
+ * free request, which has no payment to wait for (D162). A correlated count, derived on every
+ * read and stored nowhere; `song_supports_pkey` starts with the tenant and the request, so it is a
+ * primary-key range scan.
+ *
+ * It is the one place this rule is written. `supporters` itself, the number every screen shows, is
+ * not changed: it still counts every guest who stands behind the request, a tap that never became a
+ * hold included (the asker's own row too, written before any hold stands). Only the order moves.
+ *
+ * `cancelling` is left out on purpose, although a `cancelling` payment may still be captured
+ * (`CAPTURABLE_STATES`): the guest's own screen already shows it as ended (`songStage`), so it
+ * must not hold a place. `is_free` is tested and not `payment_id is null`: the check constraint
+ * `song_supports_payment` makes them the same, and `is_free` is the column that says it.
+ */
+function realSupporters() {
+  const standing = sql.join(
+    SONG_STANDING_PAYMENT_STATES.map((state) => sql`${state}`),
+    sql`, `,
+  )
+  return sql<number>`(
+    select count(*)::int
+      from ${songSupports}
+      left join ${payments}
+        on ${payments.tenantId} = ${songSupports.tenantId}
+       and ${payments.id} = ${songSupports.paymentId}
+     where ${songSupports.tenantId} = ${songRequests.tenantId}
+       and ${songSupports.songRequestId} = ${songRequests.id}
+       and ${songSupports.withdrawnAt} is null
+       and (${songSupports.isFree} or ${payments.state} in (${standing}))
+  )`
+}
+
+/**
  * The order the queue is read in (decision log row 1.10a point 2): every paid request before every
- * free one (D162: a free request is queued behind the paid), then the most distinct supporters
- * (D166), then the earliest ask. Computed on every read — no position is stored anywhere, so
- * popularity moving a request up is a fact about these three columns and never a number somebody
- * has to keep in step.
+ * free one (D162: a free request is queued behind the paid), then the most real supporters
+ * (D166, #747: distinct guests whose support stands, never money), then the earliest ask. Computed
+ * on every read, so popularity moving a request up is a fact about the rows and never a number
+ * somebody has to keep in step.
  */
 export function queueOrder() {
-  return [asc(songRequests.isFree), desc(songRequests.supporters), asc(songRequests.askedAt)]
+  return [asc(songRequests.isFree), desc(realSupporters()), asc(songRequests.askedAt)]
 }
 
 /**
