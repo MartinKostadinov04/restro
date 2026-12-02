@@ -51,6 +51,7 @@ const song = (over: Partial<Mine> = {}): Mine => ({
   currency: 'EUR',
   canWithdraw: false,
   withdrawn: false,
+  moneyWasHeld: true,
   ...over,
 })
 const alone = (over: Partial<Mine> = {}): Mine =>

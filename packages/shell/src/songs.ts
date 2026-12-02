@@ -238,6 +238,8 @@ export const SongGuestRequestSchema = z.strictObject({
   /** A free-standing greeting only: how many approved greetings are ahead of it (D169). */
   ahead: z.int().min(0).nullable(),
   moneyState: z.string().nullable(),
+  /** The Log says his own payment was held at some point: the proof that a release is a real one (#770). */
+  moneyWasHeld: z.boolean(),
   reason: z.string().nullable(),
   amountMinor: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.string().regex(/^[A-Z]{3}$/),
@@ -372,18 +374,28 @@ export type SongStage =
  * payment is still `held` or `cancelling` (the request ends first and the worker lets the hold go
  * after), `done` only when the payment itself says `released`, and `none` for anything else.
  *
- * `done` is the one narrow answer, so it holds over every state a payment can be in (fifteen today,
- * `PAYMENT_STATES` in the database schema) and over any added later. A card step that never finished
- * (`awaiting_guest`, `priced`) held nothing, and `unconfirmed`, `stranded` and `capture_failed` are
- * final states where we do not know what became of the hold: saying nothing about a release is the
- * only true thing to draw for those. Do not turn this into a list of the states that mean `none`:
- * a list is what lets a new state fall into `done`.
+ * `done` is the one narrow answer: the payment says `released` and the Log says it was held. The
+ * state alone is not enough, because the worker releases an abandoned card form (`awaiting_guest`,
+ * `priced`) through the same step as a real hold, and it then reads `released` too; `moneyWasHeld`
+ * is what tells the two apart. That answer depends on one Log line: `songHoldChecked` writes
+ * `song_request.money` with `toState: 'held'` in the same transaction that sets the payment to
+ * `held`, and any later path that sets `held` must write it too, or every release of that payment
+ * reads as nothing (`service-rows.test.ts` pins the line). The rule holds over every state a payment can be in (fifteen today,
+ * `PAYMENT_STATES` in the database schema) and any added later. `unconfirmed`, `stranded` and
+ * `capture_failed` are written by no song code today; if a later step writes them, they are final
+ * states where we do not know what became of the hold, and saying nothing about a release is the
+ * only true thing to draw. Do not turn this into a list of the states that mean `none`: a list is
+ * what lets a new state fall into `done`.
  */
 export type SongRelease = 'none' | 'pending' | 'done'
 
 function releaseOf(request: SongGuestRequest): SongRelease {
   if (request.isFree) return 'none'
-  if (request.moneyState === 'held' || request.moneyState === 'cancelling') return 'pending'
+  // `held` is its own proof that a hold stands. Every other state needs the Log's word that one ever
+  // did: an abandoned card form is released by the worker too, and reads `released` afterwards.
+  if (request.moneyState === 'held') return 'pending'
+  if (!request.moneyWasHeld) return 'none'
+  if (request.moneyState === 'cancelling') return 'pending'
   return request.moneyState === 'released' ? 'done' : 'none'
 }
 

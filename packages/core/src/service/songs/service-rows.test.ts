@@ -36,6 +36,7 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
+import { readGuestSongs } from './guest'
 
 /** A session hash as the guest page sends one: the sha-256 of its cookie, never the cookie. */
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -45,7 +46,19 @@ const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
 /** One song per ask in this file: a song already asked for tonight is supported, not asked twice. */
-const TITLES = ['Park', 'Two Rows', 'Capture', 'Tenancy', 'Stranger', 'Key', 'Gone', 'Late', 'End']
+const TITLES = [
+  'Park',
+  'Two Rows',
+  'Capture',
+  'Tenancy',
+  'Stranger',
+  'Key',
+  'Gone',
+  'Late',
+  'End',
+  'Held',
+  'Quit',
+]
 
 describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -285,6 +298,80 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     )
     expect(settled).toMatchObject({ state: 'captured', captured: 500 })
     expect(settled?.settled_at).not.toBeNull()
+  })
+
+  it('writes the Log line that proves a hold stood, and reads it back per payment (#770)', async () => {
+    const readMine = async (who: string) => {
+      const read = await readGuestSongs(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        sessionHash: sessionOf(who),
+      })
+      return read?.mine ?? []
+    }
+    const paymentOf = async (requestId: string) => {
+      const [payment] = await rows(
+        'select id, amount_minor::int as amount, currency from restro.payments where song_request_id = $1',
+        [requestId],
+      )
+      await world.owner.query(`update restro.payments set state = 'awaiting_guest' where id = $1`, [
+        payment?.id,
+      ])
+      return payment as { id: string; amount: number; currency: string }
+    }
+
+    // A hold that stood: the worker's check writes `held` and, in the same transaction, the Log
+    // line `releaseOf` takes as its proof. If a later path sets `held` without it, every release
+    // of that payment reads as nothing - so the line is pinned here.
+    const heldRequest = await ask('hel', 'Held')
+    const stood = await paymentOf(heldRequest)
+    await accepted(
+      {
+        type: 'songs.hold_checked',
+        paymentId: stood.id,
+        reading: {
+          ref: 'sim_held_ref',
+          status: 'held',
+          needsGuestAction: false,
+          currency: stood.currency,
+          amountMinor: stood.amount,
+          heldMinor: stood.amount,
+          capturedMinor: 0,
+          captureBefore: null,
+          threeDs: null,
+          authorisationCode: null,
+        },
+      },
+      worker(),
+    )
+    const logged = await rows(
+      `select kind, to_state, payment_id from restro.log_entries
+        where song_request_id = $1 and kind = 'song_request.money' and to_state = 'held'`,
+      [heldRequest],
+    )
+    expect(logged).toEqual([{ kind: 'song_request.money', to_state: 'held', payment_id: stood.id }])
+    expect((await readMine('hel'))[0]).toMatchObject({ moneyState: 'held', moneyWasHeld: true })
+    // Let go afterwards: it reads released, and the Log still says it stood.
+    await accepted(
+      { type: 'songs.release_hold', paymentId: stood.id, reason: 'not_played_in_time' },
+      worker(),
+    )
+    expect((await readMine('hel'))[0]).toMatchObject({
+      moneyState: 'released',
+      moneyWasHeld: true,
+    })
+
+    // An abandoned card form: the same release step settles it `released`, and no hold ever stood.
+    const quitRequest = await ask('qui', 'Quit')
+    const quit = await paymentOf(quitRequest)
+    await accepted(
+      { type: 'songs.release_hold', paymentId: quit.id, reason: 'card_not_completed' },
+      worker(),
+    )
+    expect((await readMine('qui'))[0]).toMatchObject({
+      moneyState: 'released',
+      moneyWasHeld: false,
+    })
   })
 
   it("keeps each venue's requests its own: another tenant's scope reads none (RLS)", async () => {

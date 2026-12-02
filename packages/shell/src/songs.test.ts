@@ -53,6 +53,7 @@ const request = (over: Record<string, unknown> = {}) =>
     currency: 'EUR',
     canWithdraw: true,
     withdrawn: false,
+    moneyWasHeld: true,
     ...over,
   })
 
@@ -208,6 +209,11 @@ describe('the stage of a request', () => {
     for (const moneyState of ['awaiting_guest', 'priced', 'requested', null]) {
       expect(release({ moneyState }), String(moneyState)).toBe('none')
     }
+    // `released` and `cancelling` are the worker's answer to an abandoned card form too: only the
+    // Log's word that a hold stood makes them a release.
+    expect(release({ moneyState: 'released', moneyWasHeld: false })).toBe('none')
+    expect(release({ moneyState: 'cancelling', moneyWasHeld: false })).toBe('none')
+    expect(release({ moneyState: 'held', moneyWasHeld: false })).toBe('pending')
     // A hold being let go with the request not yet marked ended is pending too.
     expect(songStage(request({ status: 'waiting', moneyState: 'cancelling' }))).toMatchObject({
       kind: 'ended',

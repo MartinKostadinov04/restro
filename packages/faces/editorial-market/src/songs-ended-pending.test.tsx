@@ -49,6 +49,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   currency: 'EUR',
   canWithdraw: false,
   withdrawn: false,
+  moneyWasHeld: true,
   ...over,
 })
 const alone = (over: Partial<Mine> = {}): Mine =>
@@ -165,28 +166,38 @@ describe.each(LANGUAGES)('an ended request whose release is in progress, in %s',
     expect(headline('cancelling')).toBe(headline('released'))
   })
 
-  // The commonest abandonment: the guest opened the card form and never finished it, so the request
-  // ends (the ninety minutes, or the night) with a payment that was never held.
+  // The commonest abandonment: the guest opened the card form and never finished it. The worker
+  // then releases that payment through the same step as a real hold, so it reads `released` (or
+  // `cancelling` on the way) afterwards: only the Log's word that a hold stood tells the two apart.
   it.each([
-    ['awaiting_guest', 'released'],
-    ['awaiting_guest', 'swept'],
-    [null, 'released'],
-    [null, 'swept'],
-  ] as const)('a payment never held (%s, %s) has no sub-line', (moneyState, status) => {
-    const over =
-      status === 'swept'
-        ? { status, reason: 'night_ended' }
-        : { status, reason: 'not_played_in_time' }
-    const head = (state: string | null) => {
-      const one = draw(locale, request({ ...over, moneyState: state }))
-      const text = one.querySelector('.sg-place')?.textContent
+    ['awaiting_guest, released, card never completed', 'released', 'card_not_completed'],
+    ['awaiting_guest, released after the ninety minutes', 'released', 'not_played_in_time'],
+    ['priced, cancelling, hold_unknown', 'cancelling', 'hold_unknown'],
+    ['cancelling with no held event', 'cancelling', 'not_played_in_time'],
+    ['awaiting_guest, left open when the night ended', 'awaiting_guest', 'night_ended'],
+    ['no payment row at all', null, 'not_played_in_time'],
+  ] as const)(
+    'never held (%s): no sub-line, headline as the paid row',
+    (_c, moneyState, reason) => {
+      const status = reason === 'night_ended' ? 'swept' : 'released'
+      const headline = (over: Partial<Mine>) => {
+        const one = draw(locale, request({ status, reason, ...over }))
+        return { text: one.querySelector('.sg-place')?.textContent, one }
+      }
+      const paid = headline({ moneyState: 'released', moneyWasHeld: true })
       cleanup()
-      return text
-    }
-    const withMoney = head('released')
-    const one = draw(locale, request({ ...over, moneyState }))
-    expect(screen.queryByTestId('hold-released')).toBeNull()
-    expect(one.querySelector('.sg-place')?.textContent).toBe(withMoney)
+      const never = headline({ moneyState, moneyWasHeld: false })
+      expect(screen.queryByTestId('hold-released')).toBeNull()
+      expect(never.text).toBe(paid.text)
+    },
+  )
+
+  it('a hold the Log says stood: cancelling is pending, released is done', () => {
+    draw(locale, request({ moneyState: 'cancelling', moneyWasHeld: true }))
+    expect(screen.getByTestId('hold-released').textContent).toBe(mine.releasingNotInTime(minutes))
+    cleanup()
+    draw(locale, request({ moneyState: 'released', moneyWasHeld: true }))
+    expect(screen.getByTestId('hold-released').textContent).toBe(mine.releasedNotInTime(minutes))
   })
 
   it.each(['held', 'cancelling', 'released'])(

@@ -54,6 +54,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   currency: 'EUR',
   canWithdraw: true,
   withdrawn: false,
+  moneyWasHeld: true,
   ...over,
 })
 
