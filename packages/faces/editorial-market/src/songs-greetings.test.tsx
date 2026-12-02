@@ -193,7 +193,8 @@ describe.each(LANGUAGES)('a greeting’s request row in %s', (_name, locale) => 
         ],
       },
     )
-    expect(line()).toBe(mine.greetingRead)
+    // Paid and taken: the money line replaces the headline (#762).
+    expect(line()).toBe(mine.greetingMoney.taken)
     expect(screen.getByTestId('song-request').textContent).not.toContain(mine.played)
   })
 })

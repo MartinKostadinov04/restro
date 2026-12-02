@@ -30,7 +30,6 @@ import {
   type SongsHostProps,
   songAmountText,
   songFormEndsText,
-  songMoneyWord,
   songSourceView,
   songStage,
   songTotalMinor,
@@ -357,7 +356,13 @@ function greetingLine(
     if (request.greeting === 'refused') {
       return canResend ? words.greetingRefusedAloneRetry : words.greetingRefusedAlone
     }
-    if (stage.kind === 'played') return words.greetingRead
+    if (stage.kind === 'played') {
+      // A paid greeting's money line replaces the headline (#762); a free one keeps it.
+      const { outcome } = stage
+      return outcome === 'settling' || outcome === 'taken' || outcome === 'playedNotTaken'
+        ? words.greetingMoney[outcome]
+        : words.greetingRead
+    }
     if (request.ahead === null) return words.greetingApproved
     return request.ahead === 0 ? words.greetingNext : words.greetingAhead(request.ahead)
   }
@@ -625,7 +630,7 @@ function Mine({
       ) : null}
       {stage.kind === 'played' && !onItsOwn ? (
         <p className="sg-place" role="status">
-          {words.mine.played}
+          {stage.outcome === null ? words.mine.played : strings.services.songMoney[stage.outcome]}
         </p>
       ) : null}
       {line === null ? null : (
@@ -658,13 +663,7 @@ function Mine({
       ) : null}
       {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
         <div>
-          <p className="sg-place">
-            {songMoneyWord(strings, {
-              status: request.status,
-              moneyState: request.moneyState,
-              reason: request.reason,
-            })}
-          </p>
+          <p className="sg-place">{strings.services.songMoney[stage.outcome]}</p>
           {request.isFree ? null : stage.outcome === 'notInTime' ? (
             <p data-testid="hold-released">{words.mine.releasedNotInTime(state.releaseMinutes)}</p>
           ) : stage.outcome === 'notPlayed' ||
