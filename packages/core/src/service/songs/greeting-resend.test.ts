@@ -288,6 +288,19 @@ describe.skipIf(!hasDatabase)('a refused tied greeting sent again (as the restro
     expect(final.place).toBe(before.place)
     const [kept] = await rows('select greeting_text from restro.song_requests where id = $1', [id])
     expect(kept?.greeting_text).toBe(NEW_WORDS)
+    // The other ending is pinned too: refused twice, the song played takes the song's price alone
+    // and the greeting's share is let go (approved, below, takes the whole 800).
+    const refusedTwice = {
+      status: 'played' as const,
+      markedAt: new Date(Date.now() - MARK_UNDO_MS - 1000),
+      greetingState: 'refused' as const,
+    }
+    const heldSupport = {
+      withdrawnAt: null,
+      amountMinor: final.supports[0].amount as number,
+      greetingMinor: final.supports[0].greeting as number,
+    }
+    expect(songCaptureMinor(refusedTwice, heldSupport)).toBe(500)
   })
 
   it('a re-sent greeting the DJ approves settles on its song’s marker, the whole amount taken', async () => {

@@ -561,16 +561,17 @@ function Mine({
   // and the focus goes to the field either way. With a song open the panel is not drawn, so
   // neither is the button.
   const canResend = onItsOwn && greetingsOn && songs.picked === null
-  // A tied greeting's one re-send (D185): refused, still in the queue (a place, which only a waiting
-  // request has), unused, and the venue still takes tied greetings. Nothing else is offered the
-  // step, and nothing else's line names it.
+  // A tied greeting's one re-send (D185): refused, still in the queue, unused, and the venue still
+  // takes tied greetings. Nothing else is offered the step, and nothing else's line names it.
+  // Do not test `stage.place` here: a place is a paid-queue position and `songStage` nulls it for a
+  // free request by design, so testing it would deny a free guest his one re-send. `stage.kind ===
+  // 'waiting'` already means in the queue and not with the DJ, which is what the service checks.
   const canRetryTied =
     !onItsOwn &&
     state.tiedGreetings &&
     request.greeting === 'refused' &&
     !request.greetingResent &&
-    stage.kind === 'waiting' &&
-    stage.place !== null
+    stage.kind === 'waiting'
   const line = greetingLine(request, stage, words.mine, canResend, canRetryTied)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">

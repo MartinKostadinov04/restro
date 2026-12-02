@@ -220,17 +220,29 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
     expect(screen.queryByTestId('greeting-resend')).toBeNull()
   })
 
-  it('tied, no place (a free request): the plain line, because the step needs a place', () => {
+  it('tied, a free request in the queue: the retry line and the button, and no price on the form', () => {
+    // A free request has no place by design, yet it is in the queue and has its one re-send.
     draw(
       locale,
       {},
       {
         ...STATE,
-        mine: [request({ greeting: 'refused', isFree: true, moneyState: null, amountMinor: 0 })],
+        mine: [
+          request({
+            greeting: 'refused',
+            isFree: true,
+            moneyState: null,
+            amountMinor: 0,
+            place: null,
+          }),
+        ],
       },
     )
-    expect(line()).toBe(mine.greetingRefusedQueued)
-    expect(screen.queryByTestId('greeting-resend')).toBeNull()
+    expect(line()).toBe(mine.greetingRefusedQueuedRetry)
+    fireEvent.click(screen.getByTestId('greeting-resend'))
+    const form = screen.getByTestId('greeting-resend-form')
+    expect(form.textContent).not.toMatch(/\d[.,]\d{2}|€|EUR|лв/)
+    expect(screen.getByTestId('greeting-resend-send').textContent).toBe(mine.resendSend)
   })
 
   it('tied, re-sent and waiting: says the new wording and the song wait for the DJ', () => {
