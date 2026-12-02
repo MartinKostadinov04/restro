@@ -177,18 +177,16 @@ describe.each(LANGUAGES)('an ended request whose release is in progress, in %s',
     ['awaiting_guest, left open when the night ended', 'awaiting_guest', 'night_ended'],
     ['no payment row at all', null, 'not_played_in_time'],
   ] as const)(
-    'never held (%s): no sub-line, headline as the paid row',
+    'never held (%s): no sub-line, and the headline says the payment was not completed (#774)',
     (_c, moneyState, reason) => {
       const status = reason === 'night_ended' ? 'swept' : 'released'
-      const headline = (over: Partial<Mine>) => {
-        const one = draw(locale, request({ status, reason, ...over }))
-        return { text: one.querySelector('.sg-place')?.textContent, one }
-      }
-      const paid = headline({ moneyState: 'released', moneyWasHeld: true })
-      cleanup()
-      const never = headline({ moneyState, moneyWasHeld: false })
+      const one = draw(locale, request({ status, reason, moneyState, moneyWasHeld: false }))
+      // The headline and the sub-line answer from the same fact: no hold stood, so no release is
+      // claimed and the request is not said to have waited its turn.
       expect(screen.queryByTestId('hold-released')).toBeNull()
-      expect(never.text).toBe(paid.text)
+      expect(one.querySelector('.sg-place')?.textContent).toBe(
+        stringsFor(locale).services.songMoney.notCompleted,
+      )
     },
   )
 
