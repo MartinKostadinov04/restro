@@ -370,8 +370,14 @@ export type SongStage =
  * Where the release of an ended request's hold stands, answered once here so no face works it out
  * from `moneyState` (#770): `none` for a free request, `pending` while the
  * payment is still `held` or `cancelling` (the request ends first and the worker lets the hold go
- * after), `done` once the payment itself says released, and `none` for every other state: nothing was
- * held (the card step never finished), so there is nothing to say about a release.
+ * after), `done` only when the payment itself says `released`, and `none` for anything else.
+ *
+ * `done` is the one narrow answer, so it holds over every state a payment can be in (fifteen today,
+ * `PAYMENT_STATES` in the database schema) and over any added later. A card step that never finished
+ * (`awaiting_guest`, `priced`) held nothing, and `unconfirmed`, `stranded` and `capture_failed` are
+ * final states where we do not know what became of the hold: saying nothing about a release is the
+ * only true thing to draw for those. Do not turn this into a list of the states that mean `none`:
+ * a list is what lets a new state fall into `done`.
  */
 export type SongRelease = 'none' | 'pending' | 'done'
 
