@@ -72,6 +72,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   endedEarly: false,
   reservationStatus: null,
   songStatus: null,
+  songReason: null,
   callKinds: [],
   callUndone: false,
   ...fields,
@@ -502,5 +503,34 @@ describe("a prepaid party's deduction in the POS (D180)", () => {
     const bg = context('bg', new Set())
     expect(logSentence(deducted, bg)).toContain('Maria')
     expect(logSentence(deducted, bg)).toContain(bg.source)
+  })
+})
+
+describe("a guest's song report (#530)", () => {
+  it('names what he reported in both languages, and never the reply', () => {
+    const texts = new Set<string>()
+    for (const locale of ['en', 'bg'] as const) {
+      for (const reason of ['song', 'greeting', 'money', 'other']) {
+        const text = logSentence(
+          line('song_request.report', { songStatus: 'open', songReason: reason }),
+          context(locale, new Set()),
+        )
+        expect(text, `${locale} ${reason}`).toBeTruthy()
+        expect(text).not.toMatch(/\{\w+\}|song_request/)
+        texts.add(`${locale}:${text}`)
+      }
+    }
+    // Four different sentences in each language: the reason is in the words.
+    expect(texts.size).toBe(8)
+  })
+
+  it('falls back to the plain sentence for a report with no reason, and words the later steps', () => {
+    const en = context('en', new Set())
+    expect(logSentence(line('song_request.report', { songStatus: 'open' }), en)).toBe(
+      'A guest reported a problem with this song request',
+    )
+    for (const step of ['reviewing', 'closed']) {
+      expect(logSentence(line('song_request.report', { songStatus: step }), en)).toBeTruthy()
+    }
   })
 })

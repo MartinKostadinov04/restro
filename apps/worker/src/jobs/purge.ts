@@ -1250,6 +1250,16 @@ const SELF_CLOSING_KINDS = Object.entries(ALERT_RULES)
   .filter(([, rule]) => rule.closesItself)
   .map(([kind]) => kind)
 
+/**
+ * The alert kinds only an answer closes (`closesByAnswer`): a card payment's question, and a
+ * guest's song report (#530), whose reply is kept on the alert alone. Erasing an unanswered one at
+ * 31 days would lose a question nobody has answered, so it stays while open; but nobody may answer
+ * one for ever, so it goes at the record cutoff like every other record of the night (D83).
+ */
+const ANSWER_CLOSING_KINDS = Object.entries(ALERT_RULES)
+  .filter(([, rule]) => rule.closesByAnswer && !rule.closesItself)
+  .map(([kind]) => kind)
+
 /** `id in (...)` over `ids`; false for none. */
 function idIn(column: string, ids: readonly string[]): SQL {
   if (ids.length === 0) return sql`false`
@@ -1265,7 +1275,8 @@ function idIn(column: string, ids: readonly string[]): SQL {
  * service day (`serviceRetentionCutoffs`: a day is due only once it ended that long ago):
  *
  *   - after 31 days: the notes, the waiter calls, the alerts (but an open one of a kind that ends
- *     by itself, a pause's, stays while it is open), the lifted pauses (an active pause is never
+ *     by itself, a pause's, stays while it is open, and so does one that closes by an answer, a
+ *     payment's question or a guest's report, until the 18-month cutoff), the lifted pauses (an active pause is never
  *     erased: it makes the menu more cautious, rule 5), the table orders of ended sittings, and
  *     the `night` Log entries;
  *   - after 18 months: the `record` Log entries;
@@ -1379,8 +1390,12 @@ export async function purgeService(
         'waiter_calls',
         await deleteRows(tx, 'waiter_calls', sql`${ofVenue} and service_date < ${night}`),
       )
-      // An open alert that ends by itself (a pause's) stays while it is open: erased under a pause
-      // still on, it would be raised again as new and told to everyone a second time.
+      // An open alert (`done_at is null`; nothing else says open) that ends by itself (a pause's)
+      // stays while it is open: erased under a pause still on, it would be raised again as new and
+      // told to everyone a second time. One only an answer closes (a payment's question, a guest's
+      // report) stays too, but only until the record cutoff: unanswered for 18 months it goes, so
+      // nothing is kept for ever. A report left at "reviewing" has no `done_at` and is kept;
+      // answered, it has one and goes at 31 days.
       count(
         counts,
         'alerts',
@@ -1388,7 +1403,9 @@ export async function purgeService(
           tx,
           'alerts',
           sql`${ofVenue} and service_date < ${night}
-              and (done_at is not null or not (${idIn('kind', SELF_CLOSING_KINDS)}))`,
+              and (done_at is not null
+                   or not (${idIn('kind', SELF_CLOSING_KINDS)}
+                           or (${idIn('kind', ANSWER_CLOSING_KINDS)} and service_date >= ${record})))`,
         ),
       )
       count(

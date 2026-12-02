@@ -112,11 +112,11 @@ interface Strings {
   readonly paymentAccountLost: (venue: string) => string
   readonly paymentAccountLostBody: (reason: 'access_removed' | 'account_restricted') => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
+  readonly refundAlarm: (venue: string) => string
+  readonly refundAlarmBody: string
   /** A guest reported a problem with his song request (#530): no reason, no name, no words. */
   readonly songReport: (venue: string) => string
   readonly songReportBody: string
-  readonly refundAlarm: (venue: string) => string
-  readonly refundAlarmBody: string
   /**
    * Restro's own refunds were stopped at the venue (148): a refund with Restro's mark and no row of
    * ours was made. Restro's team switches them back on after checking (#503); staff refund in the

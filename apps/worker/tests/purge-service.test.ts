@@ -29,6 +29,7 @@ import path from 'node:path'
 import { LocalPublishStore } from '@restro/assets'
 import { newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { PAYMENT_LINES_NOT_BACK_KIND, PAYMENT_UNCONFIRMED_KIND } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -744,6 +745,30 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await exists('pauses', onPause)).toBe(true)
     expect(await exists('alerts', open)).toBe(true)
     for (const id of [donePause, doneOther, openOther]) {
+      expect(await exists('alerts', id), id).toBe(false)
+    }
+  })
+
+  it('keeps an open alert only an answer closes past 31 days, until the record cutoff (#530)', async () => {
+    const { venueId: v } = await venueWithTable('Report Bar')
+    const fortyDaysAgo = '2026-09-16'
+    const twoYearsAgo = '2024-09-16'
+    // An open report (and an open payment question, the same rule, read from the flag) outlives the
+    // 31 days; a report left "reviewing" has no `done_at` either, so it is kept too.
+    const openReport = await alert(v, fortyDaysAgo, 'song_report', newId('sq'))
+    const openUnconfirmed = await alert(v, fortyDaysAgo, PAYMENT_UNCONFIRMED_KIND, newId('py'))
+    const openNotBack = await alert(v, fortyDaysAgo, PAYMENT_LINES_NOT_BACK_KIND, newId('py'))
+    // Answered, it goes at 31 days like any done alert.
+    const closedReport = await alert(v, fortyDaysAgo, 'song_report', newId('sq'), true)
+    // Open for longer than the record cutoff: nothing is kept for ever (D83).
+    const ancientReport = await alert(v, twoYearsAgo, 'song_report', newId('sq'))
+    const ancientQuestion = await alert(v, twoYearsAgo, PAYMENT_UNCONFIRMED_KIND, newId('py'))
+
+    await purgeService({ purgePool }, { tenantId, now: NOW })
+    for (const id of [openReport, openUnconfirmed, openNotBack]) {
+      expect(await exists('alerts', id), id).toBe(true)
+    }
+    for (const id of [closedReport, ancientReport, ancientQuestion]) {
       expect(await exists('alerts', id), id).toBe(false)
     }
   })

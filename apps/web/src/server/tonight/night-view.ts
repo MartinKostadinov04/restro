@@ -498,6 +498,11 @@ export interface LogLineView {
    * belongs to his own screen, not to this line. Null for every other kind.
    */
   readonly songStatus: string | null
+  /**
+   * A song-request report's reason code (#530: `song`, `greeting`, `money` or `other`), which the
+   * sentence names. A fixed code and never a note; null for every other line.
+   */
+  readonly songReason: string | null
   /** A waiter call entry's kinds (#180): the one asked for, or all of a call that ended. */
   readonly callKinds: readonly string[]
   /** The Undo of "Handled" (RR-58): a `waiter_call.done` line that opens the call again. */
@@ -687,6 +692,7 @@ export function logLineView(
     endedEarly: line.kind === 'night.closed' && line.reason === 'ended_early',
     reservationStatus: RESERVATION_KINDS.has(line.kind) ? line.toState : null,
     songStatus: SONG_KINDS.has(line.kind) ? line.toState : null,
+    songReason: line.kind === 'song_request.report' ? line.reason : null,
     callKinds: line.callKinds,
     callUndone: line.kind === 'waiter_call.done' && line.toState === 'open',
     ...(line.kind === 'receipt.brought'

@@ -170,6 +170,14 @@ export const SONG_MONEY_SENTENCES: Readonly<Record<string, string>> = {
   released: 'lg_sq_money_released',
 }
 
+/** What a guest reported, by his reason's code (#530): the four codes of the fixed list. */
+export const SONG_REPORT_REASON_SENTENCES: Readonly<Record<string, string>> = {
+  song: 'lg_sq_report_open_song',
+  greeting: 'lg_sq_report_open_greeting',
+  money: 'lg_sq_report_open_money',
+  other: 'lg_sq_report_open_other',
+}
+
 /** A guest's report on his request, and where it got to (#530): filed, looked at, closed. */
 export const SONG_REPORT_SENTENCES: Readonly<Record<string, string>> = {
   open: 'lg_sq_report_open',
@@ -462,10 +470,15 @@ export const SENTENCES = {
     c.say(
       (l.songStatus === null ? undefined : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
-  // A guest's report on his request (#530): never its reason or its reply, which the Log leaves out.
+  // A guest's report on his request (#530): the reason's code names what he reported, and the
+  // reply's words are never in the Log.
   'song_request.report': (l, c) =>
     c.say(
-      (l.songStatus === null ? undefined : SONG_REPORT_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+      (l.songStatus === 'open' && l.songReason !== null
+        ? SONG_REPORT_REASON_SENTENCES[l.songReason]
+        : undefined) ??
+        (l.songStatus === null ? undefined : SONG_REPORT_SENTENCES[l.songStatus]) ??
+        'lg_sq_other',
     ),
   // The door to new requests, opened or closed (D168).
   'songs.door': (l, c) =>
