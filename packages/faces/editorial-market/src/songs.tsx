@@ -387,14 +387,23 @@ function greetingLine(
  * act, the payment, the night — are true of either kind and are read from the shared set, because
  * two strings saying one sentence is a trap and the gender problem is not in them.
  *
- * Nothing here reads `isFree`: a free request's ended line is its own ticket, with its own words.
+ *
+ * A free request (#767, D105) has no payment, so its headline drops the money clause and keeps the
+ * request's own words. Free-or-paid is the same kind of choice as song-or-greeting, so it is made
+ * here, in this one helper. A free request reaches only `withdrawn`, `notPlayed` and `nightEnded`;
+ * `notInTime` and `notCompleted` are unreachable for it and have no free form.
  */
 function endedMoneyWord(
   outcome: SongMoneyOutcome,
   songMoney: SongMoneyStrings,
   words: Words['mine'],
   onItsOwn: boolean,
+  isFree: boolean,
 ): string {
+  if (outcome === 'withdrawn' && isFree) return words.endedFree.withdrawn
+  if ((outcome === 'notPlayed' || outcome === 'nightEnded') && isFree) {
+    return onItsOwn ? words.greetingEndedFree[outcome] : words.endedFree[outcome]
+  }
   if (onItsOwn && (outcome === 'notInTime' || outcome === 'notPlayed')) {
     return words.greetingEndedMoney[outcome]
   }
@@ -687,7 +696,13 @@ function Mine({
       {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
         <div>
           <p className="sg-place">
-            {endedMoneyWord(stage.outcome, strings.services.songMoney, words.mine, onItsOwn)}
+            {endedMoneyWord(
+              stage.outcome,
+              strings.services.songMoney,
+              words.mine,
+              onItsOwn,
+              request.isFree,
+            )}
           </p>
           {request.isFree ? null : stage.outcome === 'notInTime' ? (
             <p data-testid="hold-released">
