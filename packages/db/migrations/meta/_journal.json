@@ -505,6 +505,13 @@
       "when": 1796153546758,
       "tag": "0071_song_support_action_id",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796205398251,
+      "tag": "0072_song_greeting_resent",
+      "breakpoints": true
     }
   ]
 }

@@ -178,6 +178,35 @@ export async function withdrawSong(pool: DbPool, input: WithdrawSongInput): Prom
   return result
 }
 
+/** What a guest's phone sends to put new words on his own refused tied greeting (D185). */
+export interface ResendGreetingInput extends Scope {
+  readonly sessionHash: string
+  readonly songRequestId: string
+  readonly greetingText: string
+}
+
+/**
+ * Sends his refused tied greeting again with new words, once, while its song still waits (D185).
+ * It makes no payment handle: the re-send opens no payment and takes no hold.
+ */
+export async function resendGreeting(
+  pool: DbPool,
+  input: ResendGreetingInput,
+): Promise<ServiceResult> {
+  const { result } = await applyService(
+    pool,
+    {
+      type: 'song_request.resend_greeting',
+      sessionHash: input.sessionHash,
+      songRequestId: input.songRequestId,
+      greetingText: input.greetingText,
+    },
+    guestContext(input),
+    optionsOf(input),
+  )
+  return result
+}
+
 // ---------------------------------------------------------------------------------------------
 // What one phone reads
 
@@ -196,6 +225,8 @@ export interface GuestSongRequest {
   /** Where it stands among the waiting; null with the DJ now, on a free request, or once settled. */
   readonly place: number | null
   readonly greeting: 'waiting' | 'approved' | 'refused' | null
+  /** His refused greeting was already sent again once (D185): the second refusal is final. */
+  readonly greetingResent: boolean
   /**
    * A free-standing greeting's standing in its own list: how many greetings the DJ approved before
    * it still wait to be read. Null on a song, on a greeting nobody has approved, and once it is
@@ -313,6 +344,7 @@ export async function readGuestSongs(
               requestReason: songRequests.reason,
               settledAt: songRequests.settledAt,
               greetingState: songRequests.greetingState,
+              greetingResent: songRequests.greetingResent,
               supportAmount: songSupports.amountMinor,
               currency: songRequests.currency,
               withdrawnAt: songSupports.withdrawnAt,
@@ -423,6 +455,7 @@ export async function readGuestSongs(
           // set has no order inside it, so none is invented (D164).
           place: waitingNow && !row.isFree && row.kind === 'song' ? placeOf(row.id) : null,
           greeting: greetingOf(row.greetingState),
+          greetingResent: row.greetingResent,
           ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
           reason: withdrawn ? 'guest_withdrew' : (row.moneyReason ?? row.requestReason),

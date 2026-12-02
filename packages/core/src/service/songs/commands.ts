@@ -34,7 +34,7 @@ import { z } from 'zod'
 
 import { idSchema } from '../../ids'
 import { type CommandDefinition, defineCommand } from '../definition'
-import { askSongRequest, supportSongRequest, withdrawSongRequest } from './ask'
+import { askSongRequest, resendSongGreeting, supportSongRequest, withdrawSongRequest } from './ask'
 import {
   autoStopSongRequests,
   releaseExpiredSongRequests,
@@ -170,6 +170,21 @@ export const SONG_COMMANDS = {
     permission: null,
     idempotency: 'by_nature',
     handle: withdrawSongRequest,
+  }),
+  // A refused tied greeting sent again with new words, once, while its song still waits (D185).
+  // A state change: it opens no payment and takes no hold. The repeat of a lost answer finds the
+  // same words already waiting and says so, so no action id is needed.
+  'song_request.resend_greeting': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('song_request.resend_greeting'),
+      sessionHash,
+      songRequestId,
+      greetingText,
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: resendSongGreeting,
   }),
 
   // --- The DJ's queue (D164, D167, D169) -----------------------------------------------------

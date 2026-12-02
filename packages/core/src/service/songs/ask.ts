@@ -569,3 +569,84 @@ async function sameSongTooSoon(
   const since = stx.now.getTime() - cooldown.lastPlayedAt.getTime()
   return since < settings.sameSongMinutes * 60_000 ? 'song_on_cooldown' : null
 }
+
+// ---------------------------------------------------------------------------------------------
+
+/** What a guest's phone sends to put new words on a refused tied greeting (D185). */
+export interface ResendGreetingRequest {
+  readonly sessionHash: string
+  readonly songRequestId: string
+  readonly greetingText: string
+}
+
+/**
+ * Sends a refused tied greeting again with new words (D169's "change the wording and send it
+ * again", D185). A state change and nothing more: the words are replaced, the greeting waits for
+ * the DJ's eyes again, and the song's own hold, its place and its payment rows are not touched. The
+ * hold the request took at the ask still contains the greeting's share, because a refusal releases
+ * nothing until the song is marked (`answerSongGreeting`, `songPaymentStep`), so nothing is held or
+ * charged here.
+ *
+ * Two guards, both the service's own and neither a hidden button:
+ * - **Only while the request is still in the queue** (`greeting_with_dj`). A re-send on a song in
+ *   the DJ's set would put its greeting back to waiting, which takes the song out of the set
+ *   (`fillAwaitingSet`) and blocks its play-mark (`greeting_unanswered`), and a guest could repeat
+ *   that for ever and keep his own song unplayable.
+ * - **Once** (`greeting_resend_used`): the second refusal is final.
+ *
+ * Only the guest who asked may do it, on his own request.
+ */
+export async function resendSongGreeting(
+  stx: ServiceTx,
+  command: ResendGreetingRequest,
+): Promise<ServiceResult> {
+  const settings = await readSongSettings(stx)
+  if (settings === null) return refuse('requests_off')
+  const locked = await lockRequestOnItsNight(stx, command.songRequestId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { request } = locked
+  // Another guest's request reads as no request of his, as a missing one does.
+  if (request.guestSessionHash !== command.sessionHash) return refuse('request_missing')
+  if (request.settledAt !== null) return refuse('request_settled')
+  // Only a tied greeting waits on its song: a free-standing one refused is over (D169).
+  if (request.kind !== 'song' || request.greetingText === null || request.greetingState === null) {
+    return refuse('no_greeting')
+  }
+  // A repeat of the same tap (a lost answer) finds it done, and says so.
+  if (
+    request.greetingResent &&
+    request.greetingState === 'waiting' &&
+    request.greetingText === command.greetingText
+  ) {
+    return accepted(null, {
+      details: { songRequestId: request.id, greetingState: 'waiting', repeated: true },
+    })
+  }
+  if (request.status !== 'waiting') return refuse('greeting_with_dj')
+  if (request.greetingState === 'waiting') return refuse('greeting_unanswered')
+  if (request.greetingState === 'approved') return refuse('greeting_answered')
+  if (request.greetingResent) return refuse('greeting_resend_used')
+  if (!settings.tiedGreetingsOn) return refuse('greetings_off')
+
+  await stx.tx
+    .update(songRequests)
+    .set({
+      greetingText: command.greetingText,
+      greetingState: 'waiting',
+      greetingBy: null,
+      greetingAt: null,
+      greetingResent: true,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(songRequests.id, request.id))
+  // The words themselves are never in the Log (rule 3, D111): the state and the id, nothing else.
+  await stx.log({
+    kind: 'song_request.greeting',
+    songRequestId: request.id,
+    fromState: 'refused',
+    toState: 'waiting',
+    details: { requestKind: request.kind, resent: true },
+  })
+  return accepted(null, { details: { songRequestId: request.id, greetingState: 'waiting' } })
+}

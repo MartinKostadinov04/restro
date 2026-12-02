@@ -96,6 +96,13 @@ export const SONG_REFUSALS = [
   'greeting_answered',
   /** The greeting's words have not been through the DJ's eyes, so nothing of it can be read (D167). */
   'greeting_unanswered',
+  /**
+   * A refused tied greeting is sent again only while its song waits in the queue: once it is with the
+   * DJ, a re-send would pull it out of his set and keep it unplayable (D185 part 1).
+   */
+  'greeting_with_dj',
+  /** The one re-send of a refused greeting is already taken; the second refusal is final (D185 part 3). */
+  'greeting_resend_used',
   /** The request has no play-mark to undo. */
   'not_marked',
   /** The sixty seconds to undo the play-mark have passed (D164, row 1.20). */

@@ -596,6 +596,14 @@ export interface SongStrings {
     readonly greetingRefusedAlone: string
     readonly greetingRefusedAloneRetry: string
     readonly greetingResend: string
+    /** A refused tied greeting whose song is still in the queue and whose one re-send is unused (D185). */
+    readonly greetingRefusedQueuedRetry: string
+    /** The re-send form's hint, which says the consequence before he commits (D185 3.5). */
+    readonly resendHint: string
+    /** The re-send form's button: no price on it, the re-send costs nothing more. */
+    readonly resendSend: string
+    /** After the re-send: the new words wait for the DJ, and so does the song. */
+    readonly greetingResentWaiting: string
     readonly withdraw: string
     readonly withdrawing: string
     readonly another: string
@@ -1393,6 +1401,13 @@ const EN: Strings = {
       greetingRefusedAloneRetry:
         'The DJ didn’t take your greeting, and nothing was taken for it. You can change the wording and send it again.',
       greetingResend: 'Change and send again',
+      greetingRefusedQueuedRetry:
+        'The DJ didn’t take your greeting. Your song is still in the queue. You can change the wording and send it again.',
+      resendHint:
+        'Your song waits until the DJ checks the new wording. Sending it again costs nothing more, and you can do it only once.',
+      resendSend: 'Send again',
+      greetingResentWaiting:
+        'Your new wording is waiting for the DJ to check it. Your song waits until then.',
       withdraw: 'Withdraw request',
       withdrawing: 'Withdrawing…',
       another: 'Ask for another song',
@@ -1426,6 +1441,9 @@ const EN: Strings = {
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
       unknown_song: 'We couldn’t find that song. Search again.',
       already_with_dj: 'It is with the DJ now, so it can’t be taken back.',
+      greeting_with_dj: 'Your song is with the DJ now, so the greeting can’t be sent again.',
+      greeting_resend_used:
+        'This greeting was already sent again once, so it can’t be sent a third time.',
       request_settled: 'That request is already over.',
       rate_limited: 'Too many taps. Wait a minute and try again.',
       invalid_request: 'Check the name and the greeting, then try again.',
@@ -2052,6 +2070,13 @@ const BG: Strings = {
       greetingRefusedAloneRetry:
         'Диджеят не прие поздрава ви и за него нищо не е взето. Можете да промените текста и да го изпратите отново.',
       greetingResend: 'Промени и изпрати отново',
+      greetingRefusedQueuedRetry:
+        'Диджеят не прие поздрава ви. Песента ви още е в опашката. Можете да промените текста и да го изпратите отново.',
+      resendHint:
+        'Песента ви чака, докато диджеят прегледа новия текст. Повторното изпращане не струва нищо допълнително и може да стане само веднъж.',
+      resendSend: 'Изпрати отново',
+      greetingResentWaiting:
+        'Новият ви текст чака диджеят да го прегледа. Дотогава песента ви чака.',
       withdraw: 'Оттегли заявката',
       withdrawing: 'Оттегляне…',
       another: 'Заяви друга песен',
@@ -2085,6 +2110,10 @@ const BG: Strings = {
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
       unknown_song: 'Не намерихме тази песен. Потърсете отново.',
       already_with_dj: 'Вече е при диджея, затова не може да се оттегли.',
+      greeting_with_dj:
+        'Песента ви вече е при диджея, затова поздравът не може да се изпрати отново.',
+      greeting_resend_used:
+        'Този поздрав вече беше изпратен отново веднъж и не може да се изпрати трети път.',
       request_settled: 'Тази заявка вече приключи.',
       rate_limited: 'Твърде много натискания. Изчакайте минута и опитайте пак.',
       invalid_request: 'Проверете името и поздрава и опитайте пак.',

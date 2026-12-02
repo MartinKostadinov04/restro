@@ -27,6 +27,7 @@ import {
   type SongPaymentReply,
   SongPaymentReplySchema,
   type SongQueueView,
+  SongResendGreetingReplySchema,
   type SongSearchStatus,
   SongSupportReplySchema,
   type SongsBinding,
@@ -119,6 +120,7 @@ export function useSongs(
   const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
   const [joined, setJoined] = useState(false)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
+  const [resendingTied, setResendingTied] = useState<string | null>(null)
   const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
   const [queueReads, setQueueReads] = useState(0)
   const [supporting, setSupporting] = useState<string | null>(null)
@@ -354,11 +356,13 @@ export function useSongs(
               setReply(null)
               setKept(next)
             }
-            if (what.providerRef === undefined) {
-              // The words stay on this phone, by the request's id, so a refusal can offer them back
-              // for editing: the server never sends a greeting's text to the guest (D169, row 1.23).
-              const sent = what.greetingText ?? ''
+            // The words stay on this phone, by the request's id, so a refusal can offer them back
+            // for editing: the server never sends a greeting's text to the guest (D169, row 1.23).
+            if (what.greetingText !== undefined) {
+              const sent = what.greetingText
               setSentGreetings((now) => ({ ...now, [answer.songRequestId]: sent }))
+            }
+            if (what.providerRef === undefined) {
               setStandaloneGreeting('')
             } else {
               setPicked(null)
@@ -398,6 +402,46 @@ export function useSongs(
       actionId.current = null
     },
     [sentGreetings],
+  )
+
+  const sentGreetingWords = useCallback(
+    (songRequestId: string) => sentGreetings[songRequestId],
+    [sentGreetings],
+  )
+
+  /**
+   * Sends a refused tied greeting again with new words, on the request's standing hold (D185). A
+   * call of its own: no ask, no payment handle, no card step. The words he now sent stay on this
+   * phone for a possible edit, and the row changes only once the server's read says so (D72).
+   */
+  const resendTiedGreeting = useCallback(
+    (songRequestId: string, words: string) => {
+      if (organization === null || venue === null) return
+      const greetingText = words.trim()
+      if (greetingText === '') return
+      setResendingTied(songRequestId)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/resend-greeting', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organization, venue, songRequestId, greetingText }),
+            cache: 'no-store',
+          })
+          const parsed = SongResendGreetingReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          if (parsed.data.ok) {
+            setSentGreetings((now) => ({ ...now, [songRequestId]: greetingText }))
+          } else setRefusal(parsed.data.refusal)
+          refresh()
+        } catch {
+          setRefusal('unavailable')
+        }
+        setResendingTied(null)
+      })()
+    },
+    [organization, venue, refresh],
   )
 
   const askGreeting = useCallback(() => {
@@ -526,6 +570,9 @@ export function useSongs(
     setStandaloneGreeting,
     askGreeting,
     resendGreeting,
+    sentGreetingWords,
+    resendTiedGreeting,
+    resendingTied,
     ask,
     asking,
     refusal,
