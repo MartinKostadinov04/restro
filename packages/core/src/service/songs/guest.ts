@@ -25,6 +25,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 
 import {
   type DbPool,
+  logEntries,
   payments,
   songNights,
   songPrices,
@@ -35,7 +36,7 @@ import {
   venues,
   withTenant,
 } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm'
 
 import { readModules } from '../../modules'
 import { serviceDate } from '../../service-day'
@@ -235,6 +236,8 @@ export interface GuestSongRequest {
   readonly ahead: number | null
   /** This guest's own payment state (`held`, `captured`, `released`, …); null on a free request. */
   readonly moneyState: string | null
+  /** The Log says this guest's own payment was held at some point (#770): the proof a release is real. */
+  readonly moneyWasHeld: boolean
   /** The payment's reason where it has one, else the request's; null while nothing has ended. */
   readonly reason: string | null
   /** What this guest's own hold is for, in minor units; 0 on a free request (rule 8). */
@@ -350,6 +353,22 @@ export async function readGuestSongs(
               withdrawnAt: songSupports.withdrawnAt,
               moneyState: payments.state,
               moneyReason: payments.reason,
+              // The Log is the only record that the hold ever stood (#770): the same transaction that
+              // sets a payment to `held` writes this entry. Keyed on the request (its index) and on
+              // this supporter's own payment, so another supporter's hold proves nothing here.
+              moneyWasHeld: sql<boolean>`${exists(
+                tx
+                  .select({ one: logEntries.seq })
+                  .from(logEntries)
+                  .where(
+                    and(
+                      eq(logEntries.songRequestId, songRequests.id),
+                      eq(logEntries.paymentId, songSupports.paymentId),
+                      eq(logEntries.kind, 'song_request.money'),
+                      eq(logEntries.toState, 'held'),
+                    ),
+                  ),
+              )}`,
             })
             .from(songSupports)
             .innerJoin(
@@ -458,6 +477,7 @@ export async function readGuestSongs(
           greetingResent: row.greetingResent,
           ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
+          moneyWasHeld: row.moneyWasHeld,
           reason: withdrawn ? 'guest_withdrew' : (row.moneyReason ?? row.requestReason),
           amountMinor: shownMinorOf(row),
           currency: row.currency,
@@ -473,7 +493,7 @@ export async function readGuestSongs(
 // The payment, by the page's own handle
 
 /** How one request's payment stands, as the page shows it. */
-export type SongPaymentStanding = 'preparing' | 'form' | 'held' | 'taken' | 'released'
+export type SongPaymentStanding = 'preparing' | 'form' | 'held' | 'taken' | 'releasing' | 'released'
 
 /** The page's payment, by its handle: how it stands, and the card form's values while it is open. */
 export interface SongPaymentRead {
@@ -489,11 +509,13 @@ export interface SongPaymentRead {
 }
 
 /** A payment state as the page shows it. */
-function standingOf(state: string, hasForm: boolean): SongPaymentStanding {
+export function standingOf(state: string, hasForm: boolean): SongPaymentStanding {
   if (state === 'awaiting_guest') return hasForm ? 'form' : 'preparing'
   if (state === 'held') return 'held'
   if (state === 'captured') return 'taken'
-  if (state === 'released' || state === 'cancelling') return 'released'
+  // A hold being let go is not yet let go (#770): `cancelling` is its own answer.
+  if (state === 'cancelling') return 'releasing'
+  if (state === 'released') return 'released'
   return 'preparing'
 }
 

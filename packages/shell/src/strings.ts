@@ -666,6 +666,15 @@ export interface SongStrings {
     readonly unknownSong: string
     readonly releasedNotInTime: (minutes: number) => string
     readonly released: string
+    /**
+     * The same three release sub-lines while the release is still being made (#770): the request
+     * has ended and its payment is `held` or `cancelling`. Only the verb of the release changes,
+     * from done to in progress, so the guest reads one sentence that settles. They name no bank and
+     * no timing, and they are not `role="status"`: the change to the finished form is quiet.
+     */
+    readonly releasingNotInTime: (minutes: number) => string
+    readonly greetingReleasingNotInTime: (minutes: number) => string
+    readonly releasing: string
     readonly joined: string
   }
   /**
@@ -1492,6 +1501,11 @@ const EN: Strings = {
       releasedNotInTime: (minutes) =>
         `It did not play within ${minutes} minutes, so we released the money. It was only held, never taken.`,
       released: 'The money was only held, never taken, and it has been released.',
+      releasingNotInTime: (minutes) =>
+        `It did not play within ${minutes} minutes, so we are releasing the money. It was only held, never taken.`,
+      greetingReleasingNotInTime: (minutes) =>
+        `It was not read out within ${minutes} minutes, so we are releasing the money. It was only held, never taken.`,
+      releasing: 'The money was only held, never taken, and it is being released.',
       joined: 'You joined a request somebody else already made, at the same price.',
     },
     queue: {
@@ -2182,6 +2196,11 @@ const BG: Strings = {
       releasedNotInTime: (minutes) =>
         `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
       released: 'Сумата беше само запазена, не е взета, и вече е освободена.',
+      releasingNotInTime: (minutes) =>
+        `Не беше пусната в рамките на ${minutes} минути, затова освобождаваме сумата. Беше само запазена, не е взета.`,
+      greetingReleasingNotInTime: (minutes) =>
+        `Не беше прочетен в рамките на ${minutes} минути, затова освобождаваме сумата. Беше само запазена, не е взета.`,
+      releasing: 'Сумата беше само запазена, не е взета, и сега се освобождава.',
       joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
     },
     queue: {

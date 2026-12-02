@@ -702,17 +702,24 @@ function Mine({
               request.isFree,
             )}
           </p>
-          {request.isFree ? null : stage.outcome === 'notInTime' ? (
+          {stage.release === 'none' ? null : stage.outcome === 'notInTime' ? (
             <p data-testid="hold-released">
               {/* A greeting on its own needs its own sentence: the song's says *played*, in the feminine. */}
-              {onItsOwn
-                ? words.mine.greetingReleasedNotInTime(state.releaseMinutes)
-                : words.mine.releasedNotInTime(state.releaseMinutes)}
+              {/* No role="status": the change from pending to done is quiet (#770). */}
+              {stage.release === 'pending'
+                ? onItsOwn
+                  ? words.mine.greetingReleasingNotInTime(state.releaseMinutes)
+                  : words.mine.releasingNotInTime(state.releaseMinutes)
+                : onItsOwn
+                  ? words.mine.greetingReleasedNotInTime(state.releaseMinutes)
+                  : words.mine.releasedNotInTime(state.releaseMinutes)}
             </p>
           ) : stage.outcome === 'notPlayed' ||
             stage.outcome === 'withdrawn' ||
             stage.outcome === 'nightEnded' ? (
-            <p data-testid="hold-released">{words.mine.released}</p>
+            <p data-testid="hold-released">
+              {stage.release === 'pending' ? words.mine.releasing : words.mine.released}
+            </p>
           ) : null}
         </div>
       ) : null}

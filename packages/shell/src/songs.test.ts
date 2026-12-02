@@ -53,6 +53,7 @@ const request = (over: Record<string, unknown> = {}) =>
     currency: 'EUR',
     canWithdraw: true,
     withdrawn: false,
+    moneyWasHeld: true,
     ...over,
   })
 
@@ -175,15 +176,49 @@ describe('the stage of a request', () => {
       songStage(
         request({ status: 'released', moneyState: 'released', reason: 'not_played_in_time' }),
       ),
-    ).toEqual({ kind: 'ended', outcome: 'notInTime' })
+    ).toEqual({ kind: 'ended', outcome: 'notInTime', release: 'done' })
     expect(
       songStage(
         request({ status: 'released', moneyState: 'released', reason: 'card_not_completed' }),
       ),
-    ).toEqual({ kind: 'ended', outcome: 'notCompleted' })
+    ).toEqual({ kind: 'ended', outcome: 'notCompleted', release: 'done' })
     expect(
       songStage(request({ withdrawn: true, status: 'withdrawn', reason: 'guest_withdrew' })),
-    ).toEqual({ kind: 'ended', outcome: 'withdrawn' })
+    ).toEqual({ kind: 'ended', outcome: 'withdrawn', release: 'pending' })
+  })
+
+  it('the payment reply names a hold being let go apart from one let go (#770)', () => {
+    const reply = (state: string) =>
+      SongPaymentReplySchema.safeParse({ state, reason: null, form: null }).success
+    expect(reply('releasing')).toBe(true)
+    expect(reply('released')).toBe(true)
+  })
+
+  it('answers the release once: pending while held or cancelling, done once released (#770)', () => {
+    const ended = { status: 'released', reason: 'not_played_in_time' }
+    const release = (over: Record<string, unknown>) => {
+      const stage = songStage(request({ ...ended, ...over }))
+      return stage.kind === 'ended' ? stage.release : stage.kind
+    }
+    expect(release({ moneyState: 'held' })).toBe('pending')
+    expect(release({ moneyState: 'cancelling' })).toBe('pending')
+    expect(release({ moneyState: 'released' })).toBe('done')
+    expect(release({ isFree: true, moneyState: null })).toBe('none')
+    // Nothing was held while the card step was open: no release to speak of, so a new payment state
+    // cannot quietly become `done`.
+    for (const moneyState of ['awaiting_guest', 'priced', 'requested', null]) {
+      expect(release({ moneyState }), String(moneyState)).toBe('none')
+    }
+    // `released` and `cancelling` are the worker's answer to an abandoned card form too: only the
+    // Log's word that a hold stood makes them a release.
+    expect(release({ moneyState: 'released', moneyWasHeld: false })).toBe('none')
+    expect(release({ moneyState: 'cancelling', moneyWasHeld: false })).toBe('none')
+    expect(release({ moneyState: 'held', moneyWasHeld: false })).toBe('pending')
+    // A hold being let go with the request not yet marked ended is pending too.
+    expect(songStage(request({ status: 'waiting', moneyState: 'cancelling' }))).toMatchObject({
+      kind: 'ended',
+      release: 'pending',
+    })
   })
 
   it('never throws on a word it does not know', () => {
