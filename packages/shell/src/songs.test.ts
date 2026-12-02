@@ -150,6 +150,26 @@ describe('the stage of a request', () => {
     expect(songStage(request({ status: 'with_dj', moneyState: 'held' })).kind).toBe('with_dj')
   })
 
+  it('carries the played stage’s own money answer, and none for a free request (#762)', () => {
+    const played = { status: 'played', canWithdraw: false }
+    expect(songStage(request({ ...played, moneyState: 'captured' }))).toEqual({
+      kind: 'played',
+      outcome: 'taken',
+    })
+    expect(songStage(request({ ...played, moneyState: 'held' }))).toEqual({
+      kind: 'played',
+      outcome: 'settling',
+    })
+    expect(
+      songStage(request({ ...played, moneyState: 'released', reason: 'capture_refused' })),
+    ).toEqual({ kind: 'played', outcome: 'playedNotTaken' })
+    // A free request has a null payment, which songMoneyOutcome would answer as 'settling'.
+    expect(songStage(request({ ...played, isFree: true, moneyState: null }))).toEqual({
+      kind: 'played',
+      outcome: null,
+    })
+  })
+
   it('names the release, never a refund, when the hold is let go', () => {
     expect(
       songStage(

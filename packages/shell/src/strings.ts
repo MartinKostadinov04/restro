@@ -587,6 +587,15 @@ export interface SongStrings {
     /** Approved, with this many greetings ahead of it: a count, never a time (D165). */
     readonly greetingAhead: (count: number) => string
     readonly greetingRead: string
+    /**
+     * The money line of a paid greeting on its own that was read out (#762, D105): it replaces
+     * `greetingRead`. A greeting is read out, not played, so the song's lines cannot be reused.
+     */
+    readonly greetingMoney: {
+      readonly settling: string
+      readonly taken: string
+      readonly playedNotTaken: string
+    }
     /** The three refusals, one per stage (D169); the played one names no next step on purpose. */
     readonly greetingRefusedQueued: string
     /** With the DJ now: it does not promise the song will play, for he can still mark it not played. */
@@ -1390,6 +1399,11 @@ const EN: Strings = {
       greetingNext: 'Approved. Yours is next to be read out.',
       greetingAhead: (count) => `Approved. Greetings ahead of yours: ${count}.`,
       greetingRead: 'The DJ read out your greeting.',
+      greetingMoney: {
+        settling: 'Read out · the payment is being processed',
+        taken: 'Read out · paid',
+        playedNotTaken: 'Read out · nothing was taken',
+      },
       // Three refusals, one per stage. The played one names no next step on purpose: the song is
       // over and a new tied greeting would need a new request (D169). Do not make them match.
       greetingRefusedQueued: 'The DJ didn’t take your greeting. Your song is still in the queue.',
@@ -2061,6 +2075,11 @@ const BG: Strings = {
       greetingNext: 'Одобрен. Вашият поздрав ще бъде прочетен следващ.',
       greetingAhead: (count) => `Одобрен. Поздрави пред вашия: ${count}.`,
       greetingRead: 'Диджеят прочете поздрава ви.',
+      greetingMoney: {
+        settling: 'Прочетен · плащането се обработва',
+        taken: 'Прочетен · платено',
+        playedNotTaken: 'Прочетен · нищо не е взето',
+      },
       greetingRefusedQueued: 'Диджеят не прие поздрава ви. Песента ви още е в опашката.',
       greetingRefusedWithDj:
         'Диджеят не прие поздрава ви и за него нищо не е взето. Песента ви е още при диджея.',

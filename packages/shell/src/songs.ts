@@ -354,8 +354,12 @@ export type SongStage =
   | { readonly kind: 'waiting'; readonly place: number | null }
   /** In the DJ's awaiting-play set (D164): there is no order inside it, so no place. */
   | { readonly kind: 'with_dj' }
-  /** The DJ played it and the money was taken (D163: the one path). */
-  | { readonly kind: 'played' }
+  /**
+   * The DJ played it (or read the greeting out). `outcome` is which money line is true for a paid
+   * request, and null for a free one: a free request has no money, and `songMoneyOutcome` would
+   * answer its null payment as `settling` (#762).
+   */
+  | { readonly kind: 'played'; readonly outcome: SongMoneyOutcome | null }
   /** It ended without a play: which money line is true (a release, never a refund). */
   | { readonly kind: 'ended'; readonly outcome: SongMoneyOutcome }
 
@@ -366,7 +370,9 @@ const ENDED = ['withdrawn', 'released', 'swept', 'not_played', 'refused']
 export function songStage(request: SongGuestRequest): SongStage {
   const { status, moneyState, reason } = request
   const view = { status, moneyState, reason }
-  if (moneyState === 'captured' || status === 'played') return { kind: 'played' }
+  if (moneyState === 'captured' || status === 'played') {
+    return { kind: 'played', outcome: request.isFree ? null : songMoneyOutcome(view) }
+  }
   if (request.withdrawn || ENDED.includes(status)) {
     return { kind: 'ended', outcome: songMoneyOutcome(view) }
   }

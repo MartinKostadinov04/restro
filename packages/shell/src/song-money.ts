@@ -11,7 +11,7 @@
 // falls back to "not played · nothing was taken" — the safest thing to say about money nobody took.
 // SR-4 (#524) owns the song screen and places these lines; this file owns which line is true.
 
-import type { SongMoneyStrings, Strings } from './strings'
+import type { SongMoneyStrings } from './strings'
 
 /** Which of the money lines is true for a request. */
 export type SongMoneyOutcome = keyof SongMoneyStrings
@@ -81,9 +81,4 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
   if (view.status === 'withdrawn') return 'withdrawn'
   if (view.status === 'not_played' || view.status === 'refused') return 'notPlayed'
   return 'held'
-}
-
-/** The words themselves, in the guest's language. */
-export function songMoneyWord(strings: Strings, view: SongMoneyView): string {
-  return strings.services.songMoney[songMoneyOutcome(view)]
 }

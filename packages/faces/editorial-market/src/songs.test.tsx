@@ -319,10 +319,7 @@ describe('focus and announcements', () => {
     for (const [one, text] of [
       [request(), 'You are number 3 in the queue.'],
       [request({ status: 'with_dj', place: null, canWithdraw: false }), 'With the DJ now.'],
-      [
-        request({ status: 'played', moneyState: 'captured', canWithdraw: false }),
-        'Played. Thank you for asking.',
-      ],
+      [request({ status: 'played', moneyState: 'captured', canWithdraw: false }), 'Played · paid'],
     ] as const) {
       const { unmount } = draw('en_US', {}, { ...STATE, mine: [one] })
       expect(screen.getAllByRole('status').map((node) => node.textContent)).toContain(text)

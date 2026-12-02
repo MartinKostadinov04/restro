@@ -381,7 +381,6 @@ export {
   type SongMoneyOutcome,
   type SongMoneyView,
   songMoneyOutcome,
-  songMoneyWord,
 } from './song-money'
 export {
   GUEST_SONG_REFUSALS,
