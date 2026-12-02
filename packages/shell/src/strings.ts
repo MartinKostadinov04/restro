@@ -611,6 +611,28 @@ export interface SongStrings {
       readonly notPlayed: string
     }
     /**
+     * The headline of a FREE request that ended (#767, D105): the request's own words with the money
+     * clause taken off, because a free request has no payment and its ended row is never about money.
+     *
+     * **Three keys only.** A free request reaches `withdrawn`, `notPlayed` and `nightEnded`;
+     * `notInTime` is unreachable (no `releaseBy`, so the ninety-minute release never takes it) and
+     * `notCompleted` is unreachable (no payment). Neither may be given a free form: it would be dead
+     * copy. The sub-line stays gated on `isFree` in the face; this is the headline above it.
+     */
+    readonly endedFree: {
+      readonly withdrawn: string
+      readonly notPlayed: string
+      readonly nightEnded: string
+    }
+    /**
+     * The same headline for a greeting on its own, which is read out, not played. **No `withdrawn`
+     * key**: "You took it back" fits both kinds and is read from `endedFree`.
+     */
+    readonly greetingEndedFree: {
+      readonly notPlayed: string
+      readonly nightEnded: string
+    }
+    /**
      * The release sub-line of a greeting on its own that the release rule let go (#765, D105): it
      * stands in place of `releasedNotInTime`, whose first sentence says *played*, in the feminine.
      *
@@ -1431,6 +1453,15 @@ const EN: Strings = {
         notInTime: 'Not read out in time · nothing was taken',
         notPlayed: 'Not read out · nothing was taken',
       },
+      endedFree: {
+        withdrawn: 'You took it back',
+        notPlayed: 'Not played',
+        nightEnded: 'Not played · the night ended',
+      },
+      greetingEndedFree: {
+        notPlayed: 'Not read out',
+        nightEnded: 'Not read out · the night ended',
+      },
       greetingReleasedNotInTime: (minutes) =>
         `It was not read out within ${minutes} minutes, so we released the money. It was only held, never taken.`,
       // Three refusals, one per stage. The played one names no next step on purpose: the song is
@@ -2112,6 +2143,15 @@ const BG: Strings = {
       greetingEndedMoney: {
         notInTime: 'Не е прочетен навреме · нищо не е взето',
         notPlayed: 'Не е прочетен · нищо не е взето',
+      },
+      endedFree: {
+        withdrawn: 'Оттеглихте заявката',
+        notPlayed: 'Не е пусната',
+        nightEnded: 'Не е пусната · вечерта свърши',
+      },
+      greetingEndedFree: {
+        notPlayed: 'Не е прочетен',
+        nightEnded: 'Не е прочетен · вечерта свърши',
       },
       greetingReleasedNotInTime: (minutes) =>
         `Не беше прочетен в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
