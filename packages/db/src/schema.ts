@@ -4930,6 +4930,24 @@ export const songSupports = restro.table(
     guestSessionHash: text('guest_session_hash').notNull(),
     /** The name this guest chose to show, or null for none (D162). */
     guestName: text('guest_name'),
+    /**
+     * The phone's action id for the tap that wrote this row, which is what makes a lost answer
+     * harmless: the same tap again is answered with this row instead of being refused. It is the
+     * row's own key and not the payment's, because **a free support has no payment** to carry one
+     * (`payment_id` below) — reaching the support through its payment made the guarantee hold for a
+     * paid tap and not for a free one (#751). Null on a row written before migration `0071`.
+     *
+     * **A known limit, because this is one row per guest per request and not one row per tap.** A
+     * guest who takes his support back and stands behind the request again reuses this row, and the
+     * newest tap's id overwrites the one before it: so a stale replay of a tap older than the
+     * current one finds nothing and is refused `already_supporting`. The alternative, keeping the
+     * first tap's id, would leave the newest tap with no idempotency at all, and a row per tap is
+     * not worth a table for a corner two taps and a withdrawal deep. What must never happen is a
+     * replay reviving a support the guest deliberately withdrew, which is why the lookup in
+     * `core/service/songs/ask.ts` matches withdrawn rows too and answers from them rather than
+     * walking on into the insert.
+     */
+    actionId: text('action_id'),
     /** This guest's payment; null only on a free request, which has none (D162). */
     paymentId: text('payment_id'),
     /** Whether this support was free: the switch that says whether it has a payment. */
@@ -4957,6 +4975,10 @@ export const songSupports = restro.table(
       name: 'song_supports_pkey',
       columns: [t.tenantId, t.songRequestId, t.guestSessionHash],
     }),
+    // One tap writes one support, as it writes one request and one payment (`song_requests`,
+    // `payments`, `payment_holds`, `sent_orders` all declare the same pair). Nulls pass a unique
+    // constraint, so the rows written before `0071` need no backfill.
+    unique('song_supports_tenant_id_action_id_unique').on(t.tenantId, t.actionId),
     venueFk('song_supports', t),
     foreignKey({
       name: 'song_supports_request_fk',
@@ -4980,6 +5002,7 @@ export const songSupports = restro.table(
       sql`${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$'`,
     ),
     check('song_supports_guest_session_hash', sql`${t.guestSessionHash} ~ '^[0-9a-f]{64}$'`),
+    check('song_supports_action_id', sql`${t.actionId} is null or ${t.actionId} ~ ${NAME_PATTERN}`),
     check(
       'song_supports_guest_name',
       sql`${t.guestName} is null or length(btrim(${t.guestName})) between 1 and 40`,

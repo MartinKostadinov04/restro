@@ -13,6 +13,17 @@
 // 3. **A request already with the DJ does not move** while the queue below it reorders (D164: the
 //    awaiting-play set has no order inside it, and nothing may pull a request back out of it).
 //
+// And, since the support row's idempotency is read off the database and nowhere else, the three
+// cases of #751 (migration `0071`, which gave `song_supports` its own `action_id`):
+//
+// 4. **A free retry is answered, not refused.** The same tap twice on a free request is accepted
+//    both times. It used to be refused `already_supporting` on the second, because the support was
+//    reached through its payment's copy of the id and a free support has no payment (D162).
+// 5. **A replay never revives a support the guest took back.** The row is one per guest per
+//    request, so a stale replay of the tap that wrote it must answer from the row as it stands and
+//    stop there, rather than fall through and insert over a withdrawal.
+// 6. **The paying guest's retry is where it was.** The fix moved the key, not his behaviour.
+//
 // The set is sized to one and one request parks in it, so every request these tests make stays
 // `waiting`, the one state a guest may support or withdraw from. Skipped without a database
 // (`DATABASE_URL_OWNER`), as every integration test of this folder is.
@@ -35,7 +46,19 @@ const sessionOf = (name: string) => createHash('sha256').update(`session-${name}
 const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
-const TITLES = ['Park', 'Guests', 'Three', 'Settled', 'Race', 'Lower', 'Upper']
+const TITLES = [
+  'Park',
+  'Guests',
+  'Three',
+  'Settled',
+  'Race',
+  'Lower',
+  'Upper',
+  // The three nights of #751: a free retry, a free withdrawal replayed, and a paid retry.
+  'Free',
+  'Taken',
+  'Paid',
+]
 
 describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -98,6 +121,46 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
         handleHash: handleOf(who),
       },
       guest(),
+    )
+
+  /** A free request, where the venue allows one (D162): no price row and no payment handle. */
+  async function askFree(who: string, title: string): Promise<string> {
+    const details = await accepted(
+      {
+        type: 'song_request.ask',
+        actionId: randomUUID(),
+        sessionHash: sessionOf(who),
+        songId: songs.get(title),
+        free: true,
+      },
+      guest(),
+    )
+    return details.songRequestId as string
+  }
+
+  /**
+   * One named tap of the Support button (#751). The action id is the caller's, so the same tap can
+   * be sent twice as a phone back from a lost answer sends it. A free request's support carries no
+   * payment handle, which is exactly the case the old lookup could not find.
+   */
+  const supportTap = async (who: string, songRequestId: string, actionId: string, paid: boolean) =>
+    await run(
+      {
+        type: 'song_request.support',
+        actionId,
+        sessionHash: sessionOf(who),
+        songRequestId,
+        ...(paid ? { handleHash: handleOf(who) } : {}),
+      },
+      guest(),
+    )
+
+  /** This guest's own support row, as the database holds it. */
+  const supportRowsOf = async (songRequestId: string, who: string) =>
+    await rows(
+      `select action_id, payment_id, withdrawn_at from restro.song_supports
+         where song_request_id = $1 and guest_session_hash = $2`,
+      [songRequestId, sessionOf(who)],
     )
 
   const withdraw = async (who: string, songRequestId: string) =>
@@ -173,6 +236,9 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
       {
         type: 'song_settings.set',
         requestsOn: true,
+        // #751's nights are free ones, which a venue may turn on (D162). Every other test in this
+        // file asks and supports with a price, which this setting does not touch.
+        freeRequestsOn: true,
         tiedGreetingsOn: true,
         freeStandingGreetingsOn: true,
         releaseMinutes: 90,
@@ -315,5 +381,110 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(ids).not.toContain(parked)
     const [park] = await rows('select status from restro.song_requests where id = $1', [parked])
     expect(park).toMatchObject({ status: 'with_dj' })
+  })
+
+  it('answers the same tap twice on a free request instead of refusing it (#751)', async () => {
+    const free = await askFree('ona', 'Free')
+    const [asked] = await rows(
+      'select is_free, supporters from restro.song_requests where id = $1',
+      [free],
+    )
+    expect(asked).toMatchObject({ is_free: true, supporters: 1 })
+
+    const tap = randomUUID()
+    const first = await supportTap('pim', free, tap, false)
+    expect(first.status, JSON.stringify(first)).toBe('accepted')
+    expect(await supportersOf(free)).toBe(2)
+
+    // His phone lost that answer, so the same tap arrives again. Before `0071` this was refused
+    // `already_supporting`, because the only way to a prior support was through its payment and a
+    // free one has none. Now it is the support he already made.
+    const again = await supportTap('pim', free, tap, false)
+    expect(again, JSON.stringify(again)).toMatchObject({ status: 'accepted' })
+    expect((again as { details: Record<string, unknown> }).details).toMatchObject({
+      songRequestId: free,
+      supported: true,
+      repeated: true,
+    })
+
+    // One row, carrying that tap's own id and no payment, and the count never moved.
+    const mine = await supportRowsOf(free, 'pim')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]).toMatchObject({ action_id: tap, payment_id: null, withdrawn_at: null })
+    expect(await supportersOf(free)).toBe(2)
+    // A free support holds nothing: neither tap opened a payment row (D162).
+    expect(await moneyOf(free)).toEqual({ rows: 0, total: 0 })
+  })
+
+  it('never puts back a support the guest took away, when its tap is replayed (#751)', async () => {
+    const free = await askFree('rex', 'Taken')
+    const tap = randomUUID()
+    expect((await supportTap('sam', free, tap, false)).status).toBe('accepted')
+    expect(await supportersOf(free)).toBe(2)
+    await withdraw('sam', free)
+    expect(await supportersOf(free)).toBe(1)
+
+    // The stale tap arrives after he has taken his support back. The row is one per guest per
+    // request, so falling through here would insert straight over the withdrawal and hand him a
+    // support he gave up. It is answered from the row as it stands and goes no further.
+    const stale = await supportTap('sam', free, tap, false)
+    expect(stale, JSON.stringify(stale)).toMatchObject({ status: 'accepted' })
+    expect((stale as { details: Record<string, unknown> }).details).toMatchObject({
+      songRequestId: free,
+      supported: false,
+      repeated: true,
+    })
+    const mine = await supportRowsOf(free, 'sam')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]?.withdrawn_at).not.toBeNull()
+    expect(await supportersOf(free)).toBe(1)
+
+    // He decides to stand behind it again, which reuses that one row, and the newest tap's id goes
+    // onto it: a lost answer to *this* tap is the one a repeat is safe for.
+    const second = randomUUID()
+    expect((await supportTap('sam', free, second, false)).status).toBe('accepted')
+    expect(await supportersOf(free)).toBe(2)
+    const again = await supportTap('sam', free, second, false)
+    expect((again as { details: Record<string, unknown> }).details).toMatchObject({
+      songRequestId: free,
+      supported: true,
+      repeated: true,
+    })
+    expect(await supportRowsOf(free, 'sam')).toHaveLength(1)
+    expect(await supportersOf(free)).toBe(2)
+
+    // And the limit the column's own comment states, pinned rather than left to be discovered: the
+    // first tap's id is no longer on the row, so a replay of it that arrives now finds nothing and
+    // is refused. Closing that would take a row per tap, which is not worth a table.
+    expect(await supportTap('sam', free, tap, false)).toMatchObject({
+      status: 'refused',
+      code: 'already_supporting',
+    })
+    expect(await supportersOf(free)).toBe(2)
+  })
+
+  it('leaves the paying guest where he was: two taps of one support, one hold (#751)', async () => {
+    const paid = await ask('tom', 'Paid')
+    const before = await moneyOf(paid)
+    const tap = randomUUID()
+    expect((await supportTap('uma', paid, tap, true)).status).toBe('accepted')
+    const after = await moneyOf(paid)
+    expect(after).toEqual({ rows: before.rows + 1, total: before.total + 500 })
+
+    // The same tap again, with a fresh handle its page minted: the repeat owns no new payment, so
+    // the handle is not taken up and no second hold is opened (#528).
+    const again = await supportTap('uma', paid, tap, true)
+    expect(again, JSON.stringify(again)).toMatchObject({ status: 'accepted' })
+    expect((again as { details: Record<string, unknown> }).details).toMatchObject({
+      songRequestId: paid,
+      supported: true,
+      repeated: true,
+    })
+    expect(await moneyOf(paid)).toEqual(after)
+    const mine = await supportRowsOf(paid, 'uma')
+    expect(mine).toHaveLength(1)
+    expect(mine[0]).toMatchObject({ action_id: tap })
+    expect(mine[0]?.payment_id).not.toBeNull()
+    expect(await supportersOf(paid)).toBe(2)
   })
 })
