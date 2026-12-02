@@ -661,6 +661,8 @@ export interface SongStrings {
     readonly withdraw: string
     readonly withdrawing: string
     readonly another: string
+    /** A greeting sent on its own, once read out: his next step is another greeting, not a song (D105). */
+    readonly anotherGreeting: string
     readonly unknownSong: string
     readonly releasedNotInTime: (minutes: number) => string
     readonly released: string
@@ -1485,6 +1487,7 @@ const EN: Strings = {
       withdraw: 'Withdraw request',
       withdrawing: 'Withdrawing…',
       another: 'Ask for another song',
+      anotherGreeting: 'Send another greeting',
       unknownSong: 'Song',
       releasedNotInTime: (minutes) =>
         `It did not play within ${minutes} minutes, so we released the money. It was only held, never taken.`,
@@ -2174,6 +2177,7 @@ const BG: Strings = {
       withdraw: 'Оттегли заявката',
       withdrawing: 'Оттегляне…',
       another: 'Заяви друга песен',
+      anotherGreeting: 'Изпрати друг поздрав',
       unknownSong: 'Песен',
       releasedNotInTime: (minutes) =>
         `Не беше пусната в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
