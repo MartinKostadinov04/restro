@@ -4,6 +4,7 @@
 //   POST /api/songs/ask                                      one song, his optional name, his optional greeting
 //   POST /api/songs/support                                  a request somebody else asked for, at the same one price
 //   POST /api/songs/withdraw                                 his own request, while it is still waiting
+//   POST /api/songs/resend-greeting                          new words on his refused tied greeting, once, on its standing hold (D185)
 //   GET  /api/songs/payment?organization=&venue=             (handle in X-Restro-Payment) how his hold stands
 //   POST /api/songs/payment?organization=&venue=             (the guest is back from the card form)
 //
@@ -22,6 +23,7 @@ import {
   askForSong,
   readGuestSongs,
   readSongPayment,
+  resendGreeting,
   supportSong,
   withdrawSong,
 } from '@restro/core/service'
@@ -33,6 +35,8 @@ import {
   SongAskReplySchema,
   SongAskRequestSchema,
   SongPaymentReplySchema,
+  SongResendGreetingReplySchema,
+  SongResendGreetingRequestSchema,
   SongSupportReplySchema,
   SongSupportRequestSchema,
   SongsStateSchema,
@@ -290,6 +294,41 @@ export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): 
     return refusal(guestSongRefusalOf(result.code), 409)
   } catch (error) {
     logError('song_withdraw_failed', error)
+    return refusal('unavailable', 500)
+  }
+}
+
+/**
+ * `POST /api/songs/resend-greeting` (D185): his own refused tied greeting, with new words. It opens
+ * no payment and takes no hold, so no payment handle is made and none comes back. The words are
+ * never logged.
+ */
+export async function handleSongResendGreeting(
+  request: Request,
+  deps: SongsApiDeps,
+): Promise<Response> {
+  const parsed = SongResendGreetingRequestSchema.safeParse(await bodyOf(request))
+  if (!parsed.success) return refusal('invalid_request', 400)
+  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  const form = parsed.data
+  const session = readSongSession(request, form.venue)
+  // No cookie means no request of his: the same answer as one that is not his.
+  if (session === null) return refusal('request_settled', 409)
+  try {
+    const result = await resendGreeting(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      sessionHash: session.hash,
+      songRequestId: form.songRequestId,
+      greetingText: form.greetingText,
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status === 'accepted') {
+      return json(SongResendGreetingReplySchema.parse({ ok: true }))
+    }
+    return refusal(guestSongRefusalOf(result.code), 409)
+  } catch (error) {
+    logError('song_resend_greeting_failed', error)
     return refusal('unavailable', 500)
   }
 }

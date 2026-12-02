@@ -4784,6 +4784,12 @@ export const songRequests = restro.table(
     /** Who approved or refused the greeting (the service actor's text). */
     greetingBy: text('greeting_by'),
     greetingAt: timestamp('greeting_at', { withTimezone: true }),
+    /**
+     * True once the guest has sent a refused greeting again (D185 part 3): one re-send per request,
+     * and the second refusal is final. It has to be stored because nothing else tells it: after the
+     * re-send the greeting reads `waiting` again, and after the second refusal `refused` again.
+     */
+    greetingResent: boolean('greeting_resent').notNull().default(false),
     status: text('status').notNull().default('waiting'),
     /** The phone's action id (idempotency); cleared at the end of the service day. */
     actionId: text('action_id'),
@@ -4865,6 +4871,11 @@ export const songRequests = restro.table(
     check(
       'song_requests_greeting_answered',
       sql`(${t.greetingAt} is null) = (${t.greetingBy} is null) and (${t.greetingState} is null or ${t.greetingState} = 'waiting' or ${t.greetingAt} is not null)`,
+    ),
+    // A greeting is sent again only while it has words to send again.
+    check(
+      'song_requests_greeting_resent',
+      sql`not ${t.greetingResent} or ${t.greetingText} is not null`,
     ),
     check(
       'song_requests_greeting_by',

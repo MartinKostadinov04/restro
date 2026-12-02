@@ -45,6 +45,7 @@ const request = (over: Record<string, unknown> = {}) =>
     status: 'waiting',
     place: 2,
     greeting: null,
+    greetingResent: false,
     ahead: null,
     moneyState: 'held',
     reason: null,
@@ -169,6 +170,9 @@ describe('refusals', () => {
     expect(guestSongRefusalOf('song_on_cooldown')).toBe('song_on_cooldown')
     expect(guestSongRefusalOf('no_payment_handle')).toBe('paying_unavailable')
     expect(guestSongRefusalOf('something_unheard_of')).toBe('unavailable')
+    // The re-send's two refusals are named, never a generic error (D185 1.2, 3.1).
+    expect(guestSongRefusalOf('greeting_with_dj')).toBe('greeting_with_dj')
+    expect(guestSongRefusalOf('greeting_resend_used')).toBe('greeting_resend_used')
     for (const code of GUEST_SONG_REFUSALS) expect(guestSongRefusalOf(code)).toBe(code)
   })
 })

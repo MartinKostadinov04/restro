@@ -201,6 +201,28 @@ export const SongWithdrawReplySchema = z.discriminatedUnion('ok', [
 
 export type SongWithdrawReply = z.output<typeof SongWithdrawReplySchema>
 
+/**
+ * `POST /api/songs/resend-greeting` (D185): new words on his own refused tied greeting, once, while
+ * its song still waits in the queue. It names the request and the words and nothing about money:
+ * the re-send opens no payment and takes no hold. No table (D170).
+ */
+export const SongResendGreetingRequestSchema = z.strictObject({
+  organization: idSchema('tn'),
+  venue: idSchema('vn'),
+  songRequestId: idSchema('sq'),
+  greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting),
+})
+
+export type SongResendGreetingRequest = z.output<typeof SongResendGreetingRequestSchema>
+
+/** The answer of `POST /api/songs/resend-greeting`: sent again, or why not (D72: no local success). */
+export const SongResendGreetingReplySchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
+])
+
+export type SongResendGreetingReply = z.output<typeof SongResendGreetingReplySchema>
+
 /** One request of his own, as the page reads it back. */
 export const SongGuestRequestSchema = z.strictObject({
   id: idSchema('sq'),
@@ -211,6 +233,8 @@ export const SongGuestRequestSchema = z.strictObject({
   status: z.string(),
   place: z.int().min(1).nullable(),
   greeting: z.enum(['waiting', 'approved', 'refused']).nullable(),
+  /** His refused greeting was already sent again once (D185): the second refusal is final. */
+  greetingResent: z.boolean(),
   /** A free-standing greeting only: how many approved greetings are ahead of it (D169). */
   ahead: z.int().min(0).nullable(),
   moneyState: z.string().nullable(),
@@ -403,11 +427,27 @@ export interface SongsBinding {
   /** Sends the greeting on its own; it shows only once the host reads it back as his. */
   readonly askGreeting: () => void
   /**
+   * For a greeting sent on its own only (a refused one is over, so sending again is an ordinary new
+   * ask at that price, D169); a refused greeting tied to a song is `resendTiedGreeting`'s (D185).
    * Puts the words he sent back in the greeting field for editing, where this phone still has them
    * (the server never returns them, D169, row 1.23); the normal send follows. Without them the
    * field is left as it is, and the screen moves the focus to it all the same.
    */
   readonly resendGreeting: (songRequestId: string) => void
+  /**
+   * The words he sent with a tied greeting, where this phone still has them (the server never
+   * returns them, D169, row 1.23): they fill the edit field on the request's own row, never the
+   * free-standing box (D185). Undefined after a reload, and the field then opens empty.
+   */
+  readonly sentGreetingWords: (songRequestId: string) => string | undefined
+  /**
+   * Sends a refused tied greeting again with new words, on its standing hold (D185): no payment, no
+   * price. The row shows the change only once the host reads it back (D72). A refusal is named in
+   * `refusal`.
+   */
+  readonly resendTiedGreeting: (songRequestId: string, words: string) => void
+  /** The id of the request being sent again, or null. */
+  readonly resendingTied: string | null
   /** Sends the request; the screen shows it only once the host reads it back as his. */
   readonly ask: () => void
   readonly asking: boolean

@@ -46,6 +46,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   status: 'waiting',
   place: 3,
   greeting: null,
+  greetingResent: false,
   ahead: null,
   moneyState: 'held',
   reason: null,
@@ -80,6 +81,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   setStandaloneGreeting: vi.fn(),
   askGreeting: vi.fn(),
   resendGreeting: vi.fn(),
+  sentGreetingWords: () => undefined,
+  resendTiedGreeting: vi.fn(),
+  resendingTied: null,
   ask: vi.fn(),
   asking: false,
   refusal: null,
@@ -203,12 +207,68 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
     canWithdraw: false,
   }
 
-  it('tied, song still waiting: the song is in the queue, and no next step or button', () => {
-    // Even with the words still on the phone and the panel there, a tied greeting cannot be sent
-    // again (that command does not exist yet), so no button is drawn.
+  it('tied, song still waiting, the one re-send unused: names the step and gives it a button', () => {
     draw(locale, {}, { ...STATE, mine: [request({ greeting: 'refused' })] })
+    expect(line()).toBe(mine.greetingRefusedQueuedRetry)
+    expect(screen.getByTestId('greeting-resend').textContent).toBe(mine.greetingResend)
+  })
+
+  it('tied, the re-send is spent: the line that names no step, and no button (D185 3.4)', () => {
+    // Still in the queue, still refused, but the second refusal is final: the plain line.
+    draw(locale, {}, { ...STATE, mine: [request({ greeting: 'refused', greetingResent: true })] })
     expect(line()).toBe(mine.greetingRefusedQueued)
     expect(screen.queryByTestId('greeting-resend')).toBeNull()
+  })
+
+  it('tied, no place (a free request): the plain line, because the step needs a place', () => {
+    draw(
+      locale,
+      {},
+      {
+        ...STATE,
+        mine: [request({ greeting: 'refused', isFree: true, moneyState: null, amountMinor: 0 })],
+      },
+    )
+    expect(line()).toBe(mine.greetingRefusedQueued)
+    expect(screen.queryByTestId('greeting-resend')).toBeNull()
+  })
+
+  it('tied, re-sent and waiting: says the new wording and the song wait for the DJ', () => {
+    draw(locale, {}, { ...STATE, mine: [request({ greeting: 'waiting', greetingResent: true })] })
+    expect(line()).toBe(mine.greetingResentWaiting)
+    expect(screen.queryByTestId('greeting-resend')).toBeNull()
+  })
+
+  it('tied, the re-send form opens on the row with the refused words, not the free-standing box', () => {
+    const resendTiedGreeting = vi.fn()
+    draw(
+      locale,
+      { resendTiedGreeting, sentGreetingWords: () => 'Happy birthday Ana' },
+      { ...STATE, mine: [request({ greeting: 'refused' })] },
+    )
+    fireEvent.click(screen.getByTestId('greeting-resend'))
+    const field = screen.getByTestId('greeting-resend-field') as HTMLTextAreaElement
+    expect(field.value).toBe('Happy birthday Ana')
+    expect(field.closest('[data-testid="song-request"]')).not.toBeNull()
+    // The free-standing box is a different field, and it was not filled.
+    const box = screen.getByLabelText(stringsFor(locale).songs.greetingOnly.label, {
+      selector: '[data-song-greeting]',
+    }) as HTMLTextAreaElement
+    expect(box).not.toBe(field)
+    expect(box.value).toBe('')
+    // The consequence is said before he commits, and the send is for these words on this request.
+    expect(screen.getByTestId('greeting-resend-form').textContent).toContain(mine.resendHint)
+    fireEvent.change(field, { target: { value: 'Happy birthday, Ana!' } })
+    fireEvent.click(screen.getByTestId('greeting-resend-send'))
+    expect(resendTiedGreeting).toHaveBeenCalledWith(request().id, 'Happy birthday, Ana!')
+  })
+
+  it('tied, the re-send form shows no price anywhere', () => {
+    draw(locale, {}, { ...STATE, mine: [request({ greeting: 'refused' })] })
+    fireEvent.click(screen.getByTestId('greeting-resend'))
+    const form = screen.getByTestId('greeting-resend-form')
+    expect(form.textContent).not.toMatch(/\d[.,]\d{2}|€|EUR|лв/)
+    expect(screen.getByTestId('greeting-resend-send').textContent).toBe(mine.resendSend)
   })
 
   it('on its own, with a song open in the request panel: no button, the panel is not drawn', () => {

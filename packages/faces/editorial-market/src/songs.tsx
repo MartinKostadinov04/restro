@@ -36,7 +36,7 @@ import {
   songTotalMinor,
   stringsFor,
 } from '@restro/shell'
-import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { EDITORIAL_CSS } from './css'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
@@ -346,6 +346,8 @@ function greetingLine(
   stage: ReturnType<typeof songStage>,
   words: Words['mine'],
   canResend: boolean,
+  /** A tied greeting may be sent again now: refused, in the queue, the one re-send unused (D185). */
+  canRetryTied: boolean,
 ): string | null {
   if (request.greeting === null || stage.kind === 'card') return null
   if (request.kind === 'greeting') {
@@ -360,10 +362,81 @@ function greetingLine(
     return request.ahead === 0 ? words.greetingNext : words.greetingAhead(request.ahead)
   }
   if (stage.kind === 'ended') return null
-  if (request.greeting === 'waiting') return words.greetingWaiting
+  // After the one re-send the new words wait for the DJ and the song waits with them (D185 3.5).
+  if (request.greeting === 'waiting') {
+    return request.greetingResent ? words.greetingResentWaiting : words.greetingWaiting
+  }
   if (request.greeting === 'approved') return words.greetingApproved
   if (stage.kind === 'played') return words.greetingRefusedPlayed
-  return stage.kind === 'with_dj' ? words.greetingRefusedWithDj : words.greetingRefusedQueued
+  if (stage.kind === 'with_dj') return words.greetingRefusedWithDj
+  // Only the line that names a step is the one whose step he can take; every other says none.
+  return canRetryTied ? words.greetingRefusedQueuedRetry : words.greetingRefusedQueued
+}
+
+/**
+ * The re-send of a refused tied greeting (D185), on the request's own row: an edit field filled
+ * with the words he sent, never the free-standing box, and a send with no price on it, because the
+ * song's standing hold already covers the greeting. The hint says before he commits that the song
+ * waits for the DJ to check the new words and that the re-send is once only.
+ */
+function TiedResend({
+  request,
+  songs,
+  words,
+}: {
+  readonly request: SongGuestRequest
+  readonly songs: Binding
+  readonly words: Words
+}) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const sending = songs.resendingTied === request.id
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="sg-quiet"
+        data-testid="greeting-resend"
+        onClick={() => {
+          setText(songs.sentGreetingWords(request.id) ?? '')
+          setOpen(true)
+        }}
+      >
+        {words.mine.greetingResend}
+      </button>
+    )
+  }
+  return (
+    <div className="sg-field" data-testid="greeting-resend-form">
+      <label className="sg-label" htmlFor={`${id}-words`}>
+        {words.greetingOnly.label}
+      </label>
+      <textarea
+        id={`${id}-words`}
+        className="sg-input sg-area"
+        data-testid="greeting-resend-field"
+        maxLength={SONG_LIMITS.greeting}
+        rows={3}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        aria-describedby={`${id}-hint`}
+      />
+      <p id={`${id}-hint`} className="sg-hint">
+        {words.mine.resendHint}
+      </p>
+      <button
+        type="button"
+        className="sg-btn"
+        data-testid="greeting-resend-send"
+        disabled={sending || text.trim() === ''}
+        aria-busy={sending}
+        onClick={() => songs.resendTiedGreeting(request.id, text)}
+      >
+        {sending ? words.decide.sending : words.mine.resendSend}
+      </button>
+    </div>
+  )
 }
 
 /**
@@ -488,7 +561,17 @@ function Mine({
   // and the focus goes to the field either way. With a song open the panel is not drawn, so
   // neither is the button.
   const canResend = onItsOwn && greetingsOn && songs.picked === null
-  const line = greetingLine(request, stage, words.mine, canResend)
+  // A tied greeting's one re-send (D185): refused, still in the queue (a place, which only a waiting
+  // request has), unused, and the venue still takes tied greetings. Nothing else is offered the
+  // step, and nothing else's line names it.
+  const canRetryTied =
+    !onItsOwn &&
+    state.tiedGreetings &&
+    request.greeting === 'refused' &&
+    !request.greetingResent &&
+    stage.kind === 'waiting' &&
+    stage.place !== null
+  const line = greetingLine(request, stage, words.mine, canResend, canRetryTied)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
       <p className="sg-song">
@@ -560,6 +643,7 @@ function Mine({
           {words.mine.greetingResend}
         </button>
       ) : null}
+      {canRetryTied ? <TiedResend request={request} songs={songs} words={words} /> : null}
       {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
       !request.isFree ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
