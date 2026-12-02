@@ -19,7 +19,9 @@ export type SongMoneyOutcome = keyof SongMoneyStrings
 /** Every outcome, for a test or a preview that wants to show them all. */
 export const SONG_MONEY_OUTCOMES = [
   'held',
+  'settling',
   'taken',
+  'playedNotTaken',
   'notPlayed',
   'withdrawn',
   'notInTime',
@@ -48,7 +50,6 @@ const NEVER_STOOD = [
   'hold_expired',
   'hold_unknown',
   'paying_unavailable',
-  'capture_refused',
 ]
 
 /** Which line is true for this view. Pure; never throws, so a new code can never blank the screen. */
@@ -56,17 +57,27 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
   if (view.moneyState === 'captured') return 'taken'
   if (view.moneyState === 'released' || view.status === 'released' || view.status === 'swept') {
     const reason = view.reason ?? ''
+    // His own act is read first, and it is not a defensive branch: a supporter may take his support
+    // off a request that other guests keep alive (`core/service/songs/ask.ts` drops the request only
+    // once every supporter has gone), and that request then plays. For him the true line is his
+    // withdrawal, not a venue that failed to take his money.
+    if (reason === 'guest_withdrew') return 'withdrawn'
+    // Then the request's status, before any reason: a song the guest heard was played, whatever the
+    // money did afterwards. No reason code - today's `capture_refused`, a hold that lapsed before
+    // the capture, or one written later - may tell him his song did not happen.
+    if (view.status === 'played') return 'playedNotTaken'
     if (NEVER_STOOD.includes(reason)) return 'notCompleted'
     if (reason === 'not_played_in_time') return 'notInTime'
     if (reason === 'night_ended') return 'nightEnded'
-    if (reason === 'guest_withdrew') return 'withdrawn'
     // An unknown or missing reason falls back on what the request itself says: the night's sweep
     // where it was swept, and otherwise the safest true sentence - nothing was taken.
     if (view.status === 'swept') return 'nightEnded'
     if (view.status === 'withdrawn') return 'withdrawn'
     return 'notPlayed'
   }
-  if (view.status === 'played') return 'taken'
+  // Marked played with the money still in flight (the hold standing, or a refused capture being let
+  // go): the paid line comes from a captured payment alone, never from the play-mark (D72).
+  if (view.status === 'played') return 'settling'
   if (view.status === 'withdrawn') return 'withdrawn'
   if (view.status === 'not_played' || view.status === 'refused') return 'notPlayed'
   return 'held'

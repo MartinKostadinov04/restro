@@ -295,8 +295,15 @@ export interface ServiceStrings {
 export interface SongMoneyStrings {
   /** The hold stands: the song is in the queue and nothing has been taken from the card. */
   readonly held: string
+  /**
+   * The song played and the money is still in flight: the capture not yet made, or a refused one
+   * still being let go. True whichever way it ends, so it promises nothing (D72: no local success).
+   */
+  readonly settling: string
   /** The one path that takes the money (D163): the DJ marked the song played. */
   readonly taken: string
+  /** The song played and the money never moved: no reason given, there is nothing he can do. */
+  readonly playedNotTaken: string
   /** The DJ marked it not played, or refused it: nothing was taken. */
   readonly notPlayed: string
   /** The guest took his own support back while it was still waiting (D166). */
@@ -1058,7 +1065,9 @@ const EN: Strings = {
     refusedOther: 'That did not work. Try again.',
     songMoney: {
       held: 'Held until your song plays · nothing taken yet',
+      settling: 'Played · the payment is being processed',
       taken: 'Played · paid',
+      playedNotTaken: 'Played · nothing was taken',
       notPlayed: 'Not played · nothing was taken',
       withdrawn: 'You took it back · nothing was taken',
       notInTime: 'Not played in time · nothing was taken',
@@ -1706,7 +1715,9 @@ const BG: Strings = {
     refusedOther: 'Не се получи. Опитайте отново.',
     songMoney: {
       held: 'Запазена сума · още нищо не е взето',
+      settling: 'Пусната · плащането се обработва',
       taken: 'Пусната · платено',
+      playedNotTaken: 'Пусната · нищо не е взето',
       notPlayed: 'Не е пусната · нищо не е взето',
       withdrawn: 'Оттеглихте заявката · нищо не е взето',
       notInTime: 'Не е пусната навреме · нищо не е взето',
