@@ -217,6 +217,46 @@ describe.each(LANGUAGES)('a song that ended keeps its own words, in %s', (_name,
   })
 })
 
+describe.each(LANGUAGES)(
+  'a paid request whose card step was never finished, in %s (#774)',
+  (_name, locale) => {
+    const strings = stringsFor(locale)
+    const money = strings.services.songMoney
+    const never = { moneyWasHeld: false }
+
+    it.each([
+      ['the ninety minutes ran out', { reason: 'not_played_in_time' }],
+      ['the night’s sweep ended it', { status: 'swept', reason: 'night_ended' }],
+    ] as const)('%s: reads the payment line, never that it waited its turn', (_c, over) => {
+      const one = row(locale, request({ ...never, ...over }))
+      expect(moneyLine(one)?.textContent).toBe(money.notCompleted)
+      expect(one.textContent).not.toContain(money.notInTime)
+      expect(one.textContent).not.toContain(money.nightEnded)
+      // #773: no release was made, so no release is claimed.
+      expect(screen.queryByTestId('hold-released')).toBeNull()
+    })
+
+    it('the same on a greeting on its own, in the shared words', () => {
+      const one = row(locale, alone({ ...never, reason: 'not_played_in_time' }))
+      expect(moneyLine(one)?.textContent).toBe(money.notCompleted)
+      expect(screen.queryByTestId('hold-released')).toBeNull()
+    })
+
+    it('a hold that really stood keeps the waited-its-turn headline', () => {
+      const one = row(locale, request({ moneyWasHeld: true, reason: 'not_played_in_time' }))
+      expect(moneyLine(one)?.textContent).toBe(money.notInTime)
+    })
+
+    it('a free request never reads the payment line', () => {
+      const one = row(
+        locale,
+        request({ isFree: true, moneyState: null, amountMinor: 0, moneyWasHeld: false }),
+      )
+      expect(one.textContent).not.toContain(money.notCompleted)
+    })
+  },
+)
+
 describe('the strings Menu design wrote (#765, D105)', () => {
   it('the two money lines are these, character for character', () => {
     expect(stringsFor('en_US').songs.mine.greetingEndedMoney).toEqual({

@@ -238,7 +238,7 @@ export const SongGuestRequestSchema = z.strictObject({
   /** A free-standing greeting only: how many approved greetings are ahead of it (D169). */
   ahead: z.int().min(0).nullable(),
   moneyState: z.string().nullable(),
-  /** The Log says his own payment was held at some point: the proof that a release is a real one (#770). */
+  /** The Log says this guest's own payment was held at some point: the proof that a release is a real one (#770). */
   moneyWasHeld: z.boolean(),
   reason: z.string().nullable(),
   amountMinor: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -405,7 +405,13 @@ const ENDED = ['withdrawn', 'released', 'swept', 'not_played', 'refused']
 /** Which stage a request is at. Pure; never throws, so an unknown word can never blank the screen. */
 export function songStage(request: SongGuestRequest): SongStage {
   const { status, moneyState, reason } = request
-  const view = { status, moneyState, reason }
+  const view = {
+    status,
+    moneyState,
+    reason,
+    moneyWasHeld: request.moneyWasHeld,
+    isFree: request.isFree,
+  }
   if (moneyState === 'captured' || status === 'played') {
     return { kind: 'played', outcome: request.isFree ? null : songMoneyOutcome(view) }
   }

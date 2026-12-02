@@ -41,6 +41,13 @@ export interface SongMoneyView {
   readonly moneyState: string | null
   /** The payment's reason where it has one, else the request's; null while nothing has ended. */
   readonly reason: string | null
+  /**
+   * The Log says this guest's own payment was held at some point (#773). Left out, it is unknown,
+   * and unknown never earns the "payment wasn't completed" headline (D72).
+   */
+  readonly moneyWasHeld?: boolean
+  /** A free request has no payment, so no money line is ever about a hold that did not stand. */
+  readonly isFree?: boolean
 }
 
 /** The release reasons that say the hold never stood, so there was never anything to take. */
@@ -67,6 +74,13 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
     // the capture, or one written later - may tell him his song did not happen.
     if (view.status === 'played') return 'playedNotTaken'
     if (NEVER_STOOD.includes(reason)) return 'notCompleted'
+    // The same idea said through the Log instead of a reason, and the one the worker cannot fool:
+    // when the request is settled before the card check runs, the release is written with the
+    // request's own reason (`songReleaseReason`), so a payment that never held can carry
+    // `not_played_in_time` or `night_ended`. A paid request whose hold never stood never waited in
+    // the queue, and the headline answers from the same fact as the release sub-line (`releaseOf`).
+    // A free request has no payment, so `notCompleted` stays unreachable for it (`endedFree`).
+    if (view.isFree === false && view.moneyWasHeld === false) return 'notCompleted'
     if (reason === 'not_played_in_time') return 'notInTime'
     if (reason === 'night_ended') return 'nightEnded'
     // An unknown or missing reason falls back on what the request itself says: the night's sweep

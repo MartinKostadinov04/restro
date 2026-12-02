@@ -200,3 +200,126 @@ describe('which line is true for a song request', () => {
     }
   })
 })
+
+describe('a paid request whose hold never stood (#774)', () => {
+  // The Log's word, not the payment's reason: the worker stamps the request's own reason onto a
+  // payment when the request is settled before the card check runs.
+  const never = { moneyWasHeld: false, isFree: false } as const
+  const stood = { moneyWasHeld: true, isFree: false } as const
+
+  it('reads "the payment wasn’t completed" whatever reason the release was written with', () => {
+    for (const [status, reason] of [
+      ['released', 'not_played_in_time'],
+      ['swept', 'night_ended'],
+      ['released', null],
+      ['released', 'later_code'],
+    ] as const) {
+      expect(
+        songMoneyOutcome({ status, moneyState: 'released', reason, ...never }),
+        `${status} ${reason}`,
+      ).toBe('notCompleted')
+    }
+  })
+
+  it('keeps the waited-its-turn headline for a request whose hold really stood', () => {
+    expect(
+      songMoneyOutcome({
+        status: 'released',
+        moneyState: 'released',
+        reason: 'not_played_in_time',
+        ...stood,
+      }),
+    ).toBe('notInTime')
+    expect(
+      songMoneyOutcome({
+        status: 'swept',
+        moneyState: 'released',
+        reason: 'night_ended',
+        ...stood,
+      }),
+    ).toBe('nightEnded')
+  })
+
+  it('says nothing confident when the Log’s word is not given (D72)', () => {
+    expect(
+      songMoneyOutcome({
+        status: 'released',
+        moneyState: 'released',
+        reason: 'not_played_in_time',
+      }),
+    ).toBe('notInTime')
+    expect(
+      songMoneyOutcome({
+        status: 'swept',
+        moneyState: 'released',
+        reason: 'night_ended',
+        isFree: false,
+      }),
+    ).toBe('nightEnded')
+  })
+
+  it('never reaches a free request, which has no payment and so no hold (property)', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('released', 'swept', 'played', 'withdrawn', 'not_played', 'refused'),
+        fc.constantFrom('released', 'cancelling', null),
+        fc.oneof(
+          fc.constantFrom('not_played_in_time', 'night_ended', 'guest_withdrew', null),
+          fc.string({ maxLength: 20 }),
+        ),
+        (status, moneyState, reason) => {
+          const outcome = songMoneyOutcome({
+            status,
+            moneyState,
+            reason,
+            moneyWasHeld: false,
+            isFree: true,
+          })
+          // A free request reads what its own reason says: the new branch is not taken.
+          expect(outcome).toBe(
+            songMoneyOutcome({ status, moneyState, reason, moneyWasHeld: true, isFree: true }),
+          )
+        },
+      ),
+    )
+  })
+
+  it('leaves his own withdrawal and a played song first, as they were', () => {
+    expect(
+      songMoneyOutcome({
+        status: 'released',
+        moneyState: 'released',
+        reason: 'guest_withdrew',
+        ...never,
+      }),
+    ).toBe('withdrawn')
+    expect(
+      songMoneyOutcome({ status: 'played', moneyState: 'released', reason: null, ...never }),
+    ).toBe('playedNotTaken')
+    expect(
+      songMoneyOutcome({
+        status: 'played',
+        moneyState: 'released',
+        reason: 'not_played_in_time',
+        ...never,
+      }),
+    ).toBe('playedNotTaken')
+  })
+
+  it('keeps the five reasons that already said the hold never stood', () => {
+    for (const reason of [
+      'card_not_completed',
+      'hold_refused',
+      'hold_expired',
+      'hold_unknown',
+      'paying_unavailable',
+    ]) {
+      for (const flags of [never, stood, {}]) {
+        expect(
+          songMoneyOutcome({ status: 'waiting', moneyState: 'released', reason, ...flags }),
+          reason,
+        ).toBe('notCompleted')
+      }
+    }
+  })
+})

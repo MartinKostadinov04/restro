@@ -362,6 +362,7 @@ export async function readGuestSongs(
                   .from(logEntries)
                   .where(
                     and(
+                      eq(logEntries.tenantId, songSupports.tenantId),
                       eq(logEntries.songRequestId, songRequests.id),
                       eq(logEntries.paymentId, songSupports.paymentId),
                       eq(logEntries.kind, 'song_request.money'),
