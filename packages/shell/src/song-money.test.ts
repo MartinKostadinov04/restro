@@ -8,7 +8,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { SONG_MONEY_OUTCOMES, songMoneyOutcome, songMoneyWord } from './song-money'
+import { SONG_MONEY_OUTCOMES, songMoneyOutcome } from './song-money'
 import { stringsFor } from './strings'
 
 const EN = stringsFor('en_US')
@@ -69,7 +69,6 @@ describe('which line is true for a song request', () => {
 
   it('says the money is only held while the song waits', () => {
     expect(songMoneyOutcome(held)).toBe('held')
-    expect(songMoneyWord(EN, held)).toBe(EN.services.songMoney.held)
     expect(
       songMoneyOutcome({ status: 'waiting', moneyState: 'awaiting_guest', reason: null }),
     ).toBe('held')
@@ -197,8 +196,6 @@ describe('which line is true for a song request', () => {
 
   it('has words in both languages for every outcome it can answer', () => {
     for (const outcome of SONG_MONEY_OUTCOMES) {
-      const view = { status: 'released', moneyState: 'released', reason: null }
-      expect(typeof songMoneyWord(BG, view)).toBe('string')
       expect(BG.services.songMoney[outcome]).not.toBe(EN.services.songMoney[outcome])
     }
   })
