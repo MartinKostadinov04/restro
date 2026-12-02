@@ -690,7 +690,12 @@ function Mine({
             {endedMoneyWord(stage.outcome, strings.services.songMoney, words.mine, onItsOwn)}
           </p>
           {request.isFree ? null : stage.outcome === 'notInTime' ? (
-            <p data-testid="hold-released">{words.mine.releasedNotInTime(state.releaseMinutes)}</p>
+            <p data-testid="hold-released">
+              {/* The same defect one line lower (#765): the song's sentence says *played*. */}
+              {onItsOwn
+                ? words.mine.greetingReleasedNotInTime(state.releaseMinutes)
+                : words.mine.releasedNotInTime(state.releaseMinutes)}
+            </p>
           ) : stage.outcome === 'notPlayed' ||
             stage.outcome === 'withdrawn' ||
             stage.outcome === 'nightEnded' ? (

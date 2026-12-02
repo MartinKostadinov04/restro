@@ -610,6 +610,15 @@ export interface SongStrings {
       readonly notInTime: string
       readonly notPlayed: string
     }
+    /**
+     * The release sub-line of a greeting on its own that the release rule let go (#765, D105): it
+     * stands in place of `releasedNotInTime`, whose first sentence says *played*, in the feminine.
+     *
+     * Its second sentence stays feminine on purpose: that one is about the sum, not the greeting.
+     * `released`, the other release sub-line, is about the sum throughout and so is already true of
+     * either kind — it has no greeting form and must not be given one.
+     */
+    readonly greetingReleasedNotInTime: (minutes: number) => string
     /** The three refusals, one per stage (D169); the played one names no next step on purpose. */
     readonly greetingRefusedQueued: string
     /** With the DJ now: it does not promise the song will play, for he can still mark it not played. */
@@ -1422,6 +1431,8 @@ const EN: Strings = {
         notInTime: 'Not read out in time · nothing was taken',
         notPlayed: 'Not read out · nothing was taken',
       },
+      greetingReleasedNotInTime: (minutes) =>
+        `It was not read out within ${minutes} minutes, so we released the money. It was only held, never taken.`,
       // Three refusals, one per stage. The played one names no next step on purpose: the song is
       // over and a new tied greeting would need a new request (D169). Do not make them match.
       greetingRefusedQueued: 'The DJ didn’t take your greeting. Your song is still in the queue.',
@@ -2102,6 +2113,8 @@ const BG: Strings = {
         notInTime: 'Не е прочетен навреме · нищо не е взето',
         notPlayed: 'Не е прочетен · нищо не е взето',
       },
+      greetingReleasedNotInTime: (minutes) =>
+        `Не беше прочетен в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
       greetingRefusedQueued: 'Диджеят не прие поздрава ви. Песента ви още е в опашката.',
       greetingRefusedWithDj:
         'Диджеят не прие поздрава ви и за него нищо не е взето. Песента ви е още при диджея.',

@@ -3,6 +3,10 @@
 // both languages:
 //   - the two outcomes whose song words say "played" read in the greeting's own words: a поздрав is
 //     read out, not played, and it is masculine, so the feminine song line is wrong twice over;
+//   - the release sub-line under the headline reads the greeting's words too, and the whole row is
+//     checked for the song's verb, not just the headline: the first cut of this test checked only
+//     the headline and the sub-line underneath it still said "Не беше пусната";
+//   - the other release sub-line (`released`) is about the sum throughout, so it stays shared;
 //   - the other three ended outcomes (`withdrawn`, `notCompleted`, `nightEnded`) stay the shared
 //     ones: they speak of the guest's act, the payment or the night, and are true of both kinds, so
 //     this ticket must not duplicate them;
@@ -139,18 +143,17 @@ describe.each(LANGUAGES)('a greeting on its own that ended, in %s', (_name, loca
   const mine = strings.songs.mine
   const money = strings.services.songMoney
   /**
-   * The song's verb, in the feminine. It must stand nowhere in the money line. The row's release
-   * sub-line (`releasedNotInTime`) still carries it in Bulgarian — a separate gap, in a separate
-   * string set, which this ticket deliberately does not touch.
+   * The song's verb, in the feminine. It must stand nowhere on the row — not in the headline and
+   * not in the release sub-line beneath it, which carried it too until the sub-line got its own
+   * wording. Checking the whole row, not the one line, is what catches the next one of these.
    */
   const songWord = locale === 'en_US' ? 'played' : 'пусната'
 
   it.each(OWN_WORDS)('%s: the line is the greeting’s, not the song’s', (_c, over, outcome) => {
     const one = row(locale, alone(over))
-    const line = moneyLine(one)?.textContent ?? ''
-    expect(line).toBe(mine.greetingEndedMoney[outcome])
-    expect(line.toLowerCase()).not.toContain(songWord)
+    expect(moneyLine(one)?.textContent).toBe(mine.greetingEndedMoney[outcome])
     expect(one.textContent).not.toContain(money[outcome])
+    expect(one.textContent?.toLowerCase()).not.toContain(songWord)
   })
 
   it.each(SHARED)('%s: keeps the shared line, no greeting copy of it', (_c, over, outcome) => {
@@ -159,12 +162,19 @@ describe.each(LANGUAGES)('a greeting on its own that ended, in %s', (_name, loca
     expect(Object.keys(mine.greetingEndedMoney)).not.toContain(outcome)
   })
 
-  it('still says the hold was let go, never that money is coming back', () => {
+  it('still says the hold was let go, in the greeting’s words, never that money is coming back', () => {
     const one = row(locale, alone({ reason: 'not_played_in_time' }))
     expect(screen.getByTestId('hold-released').textContent).toBe(
-      mine.releasedNotInTime(STATE.releaseMinutes),
+      mine.greetingReleasedNotInTime(STATE.releaseMinutes),
     )
+    expect(one.textContent).not.toContain(mine.releasedNotInTime(STATE.releaseMinutes))
     expect(one.textContent).not.toMatch(/refund|back to your card|възстанов|връщ/i)
+  })
+
+  it('marked not read out: keeps the shared release sub-line, which is about the sum', () => {
+    const one = row(locale, alone({ status: 'not_played', reason: null }))
+    expect(screen.getByTestId('hold-released').textContent).toBe(mine.released)
+    expect(one.textContent?.toLowerCase()).not.toContain(songWord)
   })
 
   it('refused: no money line at all, only the refusal (#527)', () => {
@@ -195,10 +205,19 @@ describe.each(LANGUAGES)('a song that ended keeps its own words, in %s', (_name,
       expect(one.textContent).not.toContain(line)
     }
   })
+
+  it('let go by the release rule: keeps the song’s release sub-line', () => {
+    const one = row(locale, request({ reason: 'not_played_in_time' }))
+    const mine = strings.songs.mine
+    expect(screen.getByTestId('hold-released').textContent).toBe(
+      mine.releasedNotInTime(STATE.releaseMinutes),
+    )
+    expect(one.textContent).not.toContain(mine.greetingReleasedNotInTime(STATE.releaseMinutes))
+  })
 })
 
-describe('the four strings Menu design wrote (#765, D105)', () => {
-  it('are these, character for character', () => {
+describe('the strings Menu design wrote (#765, D105)', () => {
+  it('the two money lines are these, character for character', () => {
     expect(stringsFor('en_US').songs.mine.greetingEndedMoney).toEqual({
       notInTime: 'Not read out in time · nothing was taken',
       notPlayed: 'Not read out · nothing was taken',
@@ -207,5 +226,15 @@ describe('the four strings Menu design wrote (#765, D105)', () => {
       notInTime: 'Не е прочетен навреме · нищо не е взето',
       notPlayed: 'Не е прочетен · нищо не е взето',
     })
+  })
+
+  it('the release sub-line is this, character for character', () => {
+    expect(stringsFor('en_US').songs.mine.greetingReleasedNotInTime(90)).toBe(
+      'It was not read out within 90 minutes, so we released the money. It was only held, never taken.',
+    )
+    // Its second sentence is feminine on purpose: that one is about сумата, not about the поздрав.
+    expect(stringsFor('bg_BG').songs.mine.greetingReleasedNotInTime(90)).toBe(
+      'Не беше прочетен в рамките на 90 минути, затова освободихме сумата. Беше само запазена, не е взета.',
+    )
   })
 })
