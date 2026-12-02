@@ -124,9 +124,9 @@ describe('which line is true for a song request', () => {
     // is marked `cancelling` while the hold is let go, and only then is it `released`.
     const marked = { status: 'played', moneyState: 'held', reason: null }
     expect(songMoneyOutcome(marked)).toBe('settling')
-    expect(songMoneyOutcome({ ...marked, moneyState: 'cancelling', reason: 'capture_refused' })).toBe(
-      'settling',
-    )
+    expect(
+      songMoneyOutcome({ ...marked, moneyState: 'cancelling', reason: 'capture_refused' }),
+    ).toBe('settling')
     expect(songMoneyOutcome({ ...marked, moneyState: 'released', reason: 'capture_refused' })).toBe(
       'playedNotTaken',
     )
@@ -142,7 +142,7 @@ describe('which line is true for a song request', () => {
     ).toBe('withdrawn')
   })
 
-  it('tells every played release that nothing was taken, whatever the reason (property, #752)', () => {
+  it('tells every played release nothing was taken, whatever the reason (property)', () => {
     const reasons = fc.oneof(
       fc.constantFrom(
         'capture_refused',
