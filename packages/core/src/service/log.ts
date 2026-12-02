@@ -129,6 +129,9 @@ export const LOG_KINDS = {
   // written here as a refund, and the refund kinds above are never written by a song command: a
   // released hold was never captured, so there is nothing to refund (decision log row 1.18).
   'song_request.money': 'record',
+  // A guest's report on his own request, filed, being looked at, or closed with a reply (#530,
+  // row 1.18). The reason's code and the state only: never the reply's words.
+  'song_request.report': 'record',
   // The venue's door to new requests, opened or closed, by a person or by the automatic stop
   // (D168): the night's own, like every other pause of a night.
   'songs.door': 'night',

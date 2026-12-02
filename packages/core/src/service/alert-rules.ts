@@ -21,6 +21,11 @@ export const PAUSED_KIND = 'ordering_paused'
 export const PRE_OPENING_KIND = 'pre_opening_check'
 /** A network was blocked after 50 wrong table codes (#70; D122 §3). */
 export const TABLE_CODE_BLOCK_KIND = 'table_code_block'
+/**
+ * A guest reported his own song request (#530, row 1.18). Only a staff reply closes it, so neither
+ * Done nor the day's close can end it without one.
+ */
+export const SONG_REPORT_KIND = 'song_report'
 /** An item the POS says ran out (#80): a notice for Tonight, never pushed. */
 export const OUT_OF_STOCK_KIND = 'item_out_of_stock'
 /** A card payment's close could not be confirmed (#111): a manager or owner answers it. */
@@ -279,6 +284,15 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A guest's report on his song request (#530): the ticked accounts and the venue's group are told
+  // once, in service hours (D120), and the alert stays in the list until a reply closes it. No
+  // reminder, and no time is promised to the guest anywhere (row 1.18).
+  [SONG_REPORT_KIND]: {
+    ...NOBODY,
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    venueTelegram: venueGroup,
+    closesByAnswer: true,
+  },
   // Tonight is told about stock (#80); a phone is not.
   [OUT_OF_STOCK_KIND]: NOBODY,
   // Money the staff must act on (#111): an unconfirmed close (asked again when the items are not

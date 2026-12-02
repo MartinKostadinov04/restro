@@ -4,7 +4,8 @@
 //   POST /api/songs/ask                                      one song, his optional name, his optional greeting
 //   POST /api/songs/support                                  a request somebody else asked for, at the same one price
 //   POST /api/songs/withdraw                                 his own request, while it is still waiting
-//   POST /api/songs/resend-greeting                          new words on his refused tied greeting, once, on its standing hold (D185)
+//   POST /api/songs/report                                   one reason against his own request, one tap (#530)
+//   POST /api/songs/resend-greeting                         new words on his refused tied greeting, once, on its standing hold (D185)
 //   GET  /api/songs/payment?organization=&venue=             (handle in X-Restro-Payment) how his hold stands
 //   POST /api/songs/payment?organization=&venue=             (the guest is back from the card form)
 //
@@ -23,6 +24,7 @@ import {
   askForSong,
   readGuestSongs,
   readSongPayment,
+  reportSong,
   resendGreeting,
   supportSong,
   withdrawSong,
@@ -35,6 +37,9 @@ import {
   SongAskReplySchema,
   SongAskRequestSchema,
   SongPaymentReplySchema,
+  type SongReportRefusal,
+  SongReportReplySchema,
+  SongReportRequestSchema,
   SongResendGreetingReplySchema,
   SongResendGreetingRequestSchema,
   SongSupportReplySchema,
@@ -43,6 +48,7 @@ import {
   SongVenueQuerySchema,
   SongWithdrawReplySchema,
   SongWithdrawRequestSchema,
+  songReportRefusalOf,
 } from '@restro/shell'
 
 import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from '../guard/bad-codes'
@@ -369,4 +375,49 @@ export async function handleSongPayment(
     logError('song_payment_failed', error)
     return json({ code: 'failed' }, 500)
   }
+}
+
+/**
+ * `POST /api/songs/report` (#530, row 1.18): a guest reports his own request, one reason from the
+ * fixed list, one tap. The command alone decides (it refuses a second report, a reason that cannot
+ * apply to the request, and a request that is not his), and its action id makes the same tap again
+ * the same report.
+ *
+ * It queues **no job**: a report writes an alert and a Log line and no row the published queue
+ * file reads (`song_requests`, `song_supports`, `song_awaiting`), so there is no file to refresh
+ * and no payment step owed. It opens no payment, so no handle is made. Nothing he sent is logged.
+ */
+export async function handleSongReport(request: Request, deps: SongsApiDeps): Promise<Response> {
+  const parsed = SongReportRequestSchema.safeParse(await bodyOf(request))
+  if (!parsed.success) return reportRefusal('invalid_request', 400)
+  if (!allowed(deps.asks ?? songAsks, request)) return reportRefusal('rate_limited', 429)
+  const form = parsed.data
+  const session = readSongSession(request, form.venue)
+  // No cookie means no request of his: the same answer as one that is not his.
+  if (session === null) return reportRefusal('request_missing', 409)
+  try {
+    const result = await reportSong(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      actionId: form.actionId,
+      sessionHash: session.hash,
+      songRequestId: form.songRequestId,
+      reason: form.reason,
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status === 'accepted') {
+      logInfo('song_reported', { venueId: form.venue })
+      return json(
+        SongReportReplySchema.parse({ ok: true, songRequestId: form.songRequestId, state: 'open' }),
+      )
+    }
+    return reportRefusal(songReportRefusalOf(result.code), 409)
+  } catch (error) {
+    logError('song_report_failed', error)
+    return reportRefusal('unavailable', 500)
+  }
+}
+
+function reportRefusal(code: SongReportRefusal, status: number): Response {
+  return json({ ok: false, refusal: code }, status)
 }

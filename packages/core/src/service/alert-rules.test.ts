@@ -13,6 +13,7 @@ import {
   PAYMENT_REFUNDED_KIND,
   quietReceivers,
   ruleOf,
+  SONG_REPORT_KIND,
   serviceHoursWindow,
   TEAM_ALERT_KINDS,
 } from './alert-rules'
@@ -100,11 +101,15 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf('something_new', 'venue').push).not.toBeNull()
   })
 
-  it('closes by answer only the two payment questions a card hold waits on (#162)', () => {
+  it('closes by answer only the two payment questions a card hold waits on (#162) and a guest’s song report (#530)', () => {
     const byAnswer = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.closesByAnswer)
       .map(([kind]) => kind)
-    expect(byAnswer.sort()).toEqual(['payment_lines_not_back', 'payment_unconfirmed'])
+    expect(byAnswer.sort()).toEqual([
+      'payment_lines_not_back',
+      'payment_unconfirmed',
+      'song_report',
+    ])
     expect(ruleOf('something_new', 'venue').closesByAnswer).toBe(false)
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
@@ -176,5 +181,15 @@ describe('serviceHoursWindow', () => {
     const window = serviceHoursWindow(settings, SOFIA, '07:00', new Date('2026-10-21T20:00:00Z'))
     expect(window).toMatchObject({ date: '2026-10-21', opensAt: null, closesAt: null })
     expect(window.inService).toBe(false)
+  })
+})
+
+describe('a guest’s song report (#530)', () => {
+  it('is closed by an answer only, never by Done or the day’s close, and never reminds', () => {
+    const rule = ruleOf(SONG_REPORT_KIND, 'venue')
+    expect(rule).toMatchObject({ closesByAnswer: true, closesItself: false })
+    expect(rule.push?.reminder).toBeNull()
+    expect(rule.team).toBeNull()
+    expect(SONG_REPORT_KIND).toBe('song_report')
   })
 })

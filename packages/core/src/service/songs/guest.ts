@@ -40,6 +40,7 @@ import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm'
 
 import { readModules } from '../../modules'
 import { serviceDate } from '../../service-day'
+import type { SongReportReason } from '../../song-report'
 import { applyService } from '../apply-service'
 import type { ServiceOptions } from '../engine'
 import { hashPaymentHandle, type QueuePayment } from '../guest'
@@ -162,6 +163,34 @@ export async function supportSong(pool: DbPool, input: SupportSongInput): Promis
     optionsOf(input),
   )
   return madeAPayment(result) ? { ...result, paymentHandle: handle } : result
+}
+
+/** What a guest's phone sends to report his own request (#530, row 1.18). */
+export interface ReportSongInput extends Scope {
+  readonly actionId: string
+  readonly sessionHash: string
+  readonly songRequestId: string
+  readonly reason: SongReportReason
+}
+
+/**
+ * Files his report on his own request: one tap, one action id, so the same tap again is the same
+ * report. It opens no payment and moves nothing the published queue carries, so it queues no job.
+ */
+export async function reportSong(pool: DbPool, input: ReportSongInput): Promise<ServiceResult> {
+  const { result } = await applyService(
+    pool,
+    {
+      type: 'song_request.report',
+      actionId: input.actionId,
+      sessionHash: input.sessionHash,
+      songRequestId: input.songRequestId,
+      reason: input.reason,
+    },
+    guestContext(input),
+    optionsOf(input),
+  )
+  return result
 }
 
 /** Takes a guest's own request back while it is still waiting (row 1.15). */

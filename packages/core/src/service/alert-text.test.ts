@@ -607,3 +607,24 @@ describe('the stray-refund stop (#503)', () => {
     )
   })
 })
+
+describe('a song report’s alert (#530)', () => {
+  it('words it in both languages with no reason, name or reply, and no time', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const message = alertMessage(
+        {
+          kind: 'song_report',
+          details: { reason: 'money', reply: 'secret words', guestName: 'Ana' },
+        },
+        context(locale),
+        'new',
+      )
+      expect(message.title).toContain('Club Nova')
+      const text = `${message.title} ${message.body}`
+      for (const leak of ['money', 'secret words', 'Ana', 'song_report']) {
+        expect(text).not.toContain(leak)
+      }
+      expect(text).not.toMatch(/\d/)
+    }
+  })
+})

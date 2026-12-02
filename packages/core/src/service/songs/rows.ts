@@ -125,6 +125,16 @@ export const SONG_REFUSALS = [
   'door_unchanged',
   /** The automatic stop already closed this night once and the DJ reopened it: his hand wins (D168). */
   'already_auto_stopped',
+  /** The guest already reported this request: while it is open and after it is closed (#530). */
+  'report_open',
+  /** The reason cannot be a fact about this request (`song` on a greeting, `money` on a free one). */
+  'reason_not_applicable',
+  /** This venue has no such report. */
+  'report_missing',
+  /** The report is closed, with its reply: nothing moves it any more. */
+  'report_closed',
+  /** A report cannot be closed without a written reply. */
+  'reply_required',
   /** The night's intake was never opened, so there is nothing to close or to sweep. */
   'night_missing',
 ] as const
