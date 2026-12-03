@@ -12,7 +12,9 @@
 //      green within seconds instead of after the first cron tick, and one `seal-table-codes` run
 //      (#70) so a deploy moves the table codes still in plain at once, and one payment recovery
 //      pass (#112) so a payment a dead worker left goes on at once;
-//   5. the reveal endpoint, when REVEAL_SERVICE_TOKEN and the seal keys are set (reveal.ts);
+//   5. the reveal endpoint, when REVEAL_SERVICE_TOKEN and the seal keys are set (reveal.ts); with
+//      the same token, the payment connection endpoint where a provider is built, and the simulated
+//      provider's control only where the process runs that provider (#597);
 //   6. the Telegram long poll for Done presses, when TELEGRAM_BOT_TOKEN is set (#83);
 //   7. "worker started".
 //
@@ -32,7 +34,7 @@ import { createTelegramApi } from './alerts/telegram-link-api'
 import { type Poller, startTelegramPoller } from './alerts/telegram-poller'
 import type { WorkerConfig } from './config'
 import { APP_POOL_MAX, QUEUE_POOL_MAX, QUEUE_SCHEMA } from './connection'
-import { paymentProviders, simulatedForms } from './connectors'
+import { paymentProviders, simPayControl, simulatedForms } from './connectors'
 import { WorkerStatus } from './health'
 import { type HealthServer, startHealthServer } from './health-server'
 import { buildJobs } from './jobs'
@@ -80,6 +82,28 @@ function safeWarningData(data: unknown): Record<string, number | boolean> {
   )
 }
 
+/**
+ * Gives the simulated payment provider's control a route on the health server (#597), only where
+ * this process runs the simulated provider and the service token is set; true when it did. Anywhere
+ * else nothing is set, so the server has no route for it at all (D67: absent, not merely refused).
+ * In production with the simulator named it throws, as the provider does.
+ */
+export function mountSimPayControl(
+  health: Pick<HealthServer, 'setSimPayControlHandler'>,
+  env: NodeJS.ProcessEnv,
+  token: string | null,
+  log: Logger,
+): boolean {
+  const control = simPayControl(env, log)
+  if (control === null || token === null) return false
+  health.setSimPayControlHandler({
+    token,
+    handle: control,
+    failed: (error) => log.error({ err: error }, 'a simulated provider control request failed'),
+  })
+  return true
+}
+
 export async function startWorker(
   config: WorkerConfig,
   options: StartWorkerOptions,
@@ -97,6 +121,7 @@ export async function startWorker(
   /** Closes whatever was opened. Every step runs; the first failure is rethrown at the end. */
   async function closeAll(graceful: boolean): Promise<void> {
     health?.setRevealHandler(null)
+    health?.setSimPayControlHandler(null)
     const failures: unknown[] = []
     const attempt = async (what: string, close: () => Promise<unknown>) => {
       try {
@@ -189,6 +214,11 @@ export async function startWorker(
         failed: (error) => log.error({ err: error }, 'a payment connection request failed'),
       })
     }
+    // The simulated provider's control (#597): a walk or an e2e run makes its next hold, capture or
+    // release refuse, or the next card be declined, from outside this process. Only where this
+    // process runs the simulated provider (`simPayControl` is null anywhere else, and throws in
+    // production): elsewhere the route does not exist.
+    mountSimPayControl(health, process.env, config.revealToken, log)
     // "Done" from the venue's Telegram group (#83): long polling, so no public endpoint.
     const telegramToken = config.alerts?.telegramToken ?? null
     if (telegramToken !== null) {

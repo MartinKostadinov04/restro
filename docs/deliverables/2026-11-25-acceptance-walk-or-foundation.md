@@ -227,11 +227,19 @@ outline on the plan, and the waiter's card named one table (6.4).
 **Switching between venues** could not be exercised: the demo has one venue, so only the
 switcher's shape could be checked, not the switch.
 
-**A card the bank refuses** could not be walked. The simulator's refusals are scripted
+~~**A card the bank refuses** could not be walked. The simulator's refusals are scripted
 in-process (`engine.fault`), which only its own tests can reach; nothing outside the worker
 can play the guest at the form. The release was therefore walked through a guest who backs
 out, which is the same release call at the provider (`release` to `done`) and the more common
-case anyway. A refused card is covered by the package's own tests in CI.
+case anyway. A refused card is covered by the package's own tests in CI.~~
+
+*Struck 2026-12-03 (#597):* a refused card is now walked end to end. A worker that runs the
+simulated provider has a control on its health port (`POST /internal/sim-pay/control`, the
+service token as a bearer; absent on any other worker) that refuses the next hold, capture or
+release with a named code, or has the bank decline the next card. `apps/web/e2e/guest-pay-refused.spec.ts`
+walks it on the guest page: a hold refused, a card declined and another card taken at the same
+form, a capture refused, and one part of a shared bill refused and another declined while the
+first stays held.
 
 ---
 
