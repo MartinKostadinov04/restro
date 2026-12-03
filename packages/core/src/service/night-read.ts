@@ -61,7 +61,6 @@ import { type ReadServiceDayTotals, readStoredTotals, serviceDayTotals } from '.
 import { itemIdsOfLogEntry } from './sold-out-mark'
 import { withoutTipMinor } from './staff-amount'
 
-/** The states that never reached the bill: what "Not added" counts. */
 /**
  * The Log kinds that name a refund's own amount, which may hold the tip: those who read no tips never
  * see them (#222). A refund Restro sent for a line staff marked "Not served" is one (148).
@@ -72,6 +71,7 @@ const REFUND_LOG_KINDS = [
   'payment.refund_sent',
 ] as const
 
+/** The states that never reached the bill: what "Not added" counts. */
 export const NOT_ADDED_STATES = ['not_sent', 'unconfirmed'] as const
 
 /** The reasons the answer to an Unconfirmed sent order leaves on it (`sent-order-answer.ts`). */

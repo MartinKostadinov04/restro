@@ -2557,6 +2557,9 @@ export interface GuestEventsInput {
   readonly jobId?: string
 }
 
+/** How far apart this server's clock and the database's may be when a held event is placed. */
+const CLOCK_GRACE_MS = 5_000
+
 /**
  * Records what a phone reports of its own side of the night (`POST /api/guest/events`, D142): the
  * menu opened, an item opened, a language chosen. The table's code says where it belongs — the
@@ -2570,9 +2573,6 @@ export interface GuestEventsInput {
  * held while it was offline lands at the time it happened. Nothing personal is read or written:
  * there is no field for it, and the phone's own value in `X-Restro-Phone` is not asked for here.
  */
-/** How far apart this server's clock and the database's may be when a held event is placed. */
-const CLOCK_GRACE_MS = 5_000
-
 export async function reportGuestEvents(
   pool: DbPool,
   input: GuestEventsInput,
