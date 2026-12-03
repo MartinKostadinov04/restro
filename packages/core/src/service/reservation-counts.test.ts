@@ -328,6 +328,24 @@ describe.skipIf(!hasDatabase)('the door on the end of the night (as the restro_a
     expect(night.full).toBe(false)
     expect(night.money).toBeNull()
   })
+
+  it('leaves a request and a declined request out of the bookings and the covers booked (#786)', async () => {
+    const day = '2026-01-15'
+    await seedReservation(world, day, 'booking', 'reserved', 4)
+    await seedReservation(world, day, 'booking', 'requested', 6)
+    await seedReservation(world, day, 'booking', 'declined', 3)
+    await seedReservation(world, day, 'booking', 'cancelled', 2)
+    // Only the Reserved one was promised and not called off; of the other three, only the
+    // cancelled booking is counted anywhere, in Cancelled.
+    expect((await read(day)).reservations).toMatchObject({
+      resBookings: 1,
+      resCoversBooked: 4,
+      resCancelled: 1,
+      resNoShows: 0,
+      resArrived: 0,
+      resCoversSeated: 0,
+    })
+  })
 })
 
 describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app role)', () => {
