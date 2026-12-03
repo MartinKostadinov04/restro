@@ -476,8 +476,8 @@ export async function readGuestSongs(
 
     // His own reports, from the alert each one is (#530, row 1.18), in this same transaction. Read
     // only for the requests he asked for himself: a report belongs to the guest who asked, so one
-    // on a request he merely supports is nobody's business of his, and the venue's reply to it is
-    // never read here. The command looks an alert up by the same three columns.
+    // on a request he merely supports is none of his, and the venue's reply to it is never read
+    // here. The command looks an alert up by the same three columns.
     const ownAsks = mine.filter((row) => row.ownAsk).map((row) => row.id)
     const reports =
       ownAsks.length === 0

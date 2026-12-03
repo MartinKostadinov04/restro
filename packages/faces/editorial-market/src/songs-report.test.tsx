@@ -115,9 +115,7 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
 function draw(locale: Locale, row: Mine, over: Partial<SongsBinding> = {}) {
   const state: SongsState = { ...STATE, mine: [row] }
   const view = { ...richView(), locale }
-  const result = render(
-    <EditorialMarketSongs view={view} songs={binding({ state, ...over })} />,
-  )
+  const result = render(<EditorialMarketSongs view={view} songs={binding({ state, ...over })} />)
   return {
     ...result,
     /** The same screen again, with a changed row or binding: what a fresh reading brings. */
@@ -371,9 +369,13 @@ describe.each(LANGUAGES)('a refused report in %s', (_name, locale) => {
 
   it('is never drawn beside the venue’s reply either', () => {
     const id = request().id
-    draw(locale, request({ canReport: false, report: filed({ state: 'closed', reply: 'Sorted.' }) }), {
-      reportRefusal: { requestId: id, code: 'report_open' },
-    })
+    draw(
+      locale,
+      request({ canReport: false, report: filed({ state: 'closed', reply: 'Sorted.' }) }),
+      {
+        reportRefusal: { requestId: id, code: 'report_open' },
+      },
+    )
     expect(screen.queryByTestId('song-report-refusal')).toBeNull()
     expect(screen.getByTestId('song-report-reply').textContent).toContain(words.report.replied)
   })

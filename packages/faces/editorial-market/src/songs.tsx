@@ -610,9 +610,7 @@ function ReportBlock({
                 songs.report(request.id, reason)
               }}
             >
-              {sending && tapped === reason
-                ? words.decide.sending
-                : words.report.reasons[reason]}
+              {sending && tapped === reason ? words.decide.sending : words.report.reasons[reason]}
             </button>
           ))}
           <button
@@ -625,7 +623,7 @@ function ReportBlock({
           </button>
         </div>
       ) : null}
-      {hasReport && !closed ? (
+      {report !== null && !closed ? (
         <p
           ref={readBack}
           tabIndex={-1}
@@ -636,7 +634,7 @@ function ReportBlock({
           {words.report.open(words.report.reasons[report.reason])}
         </p>
       ) : null}
-      {closed ? (
+      {report !== null && closed ? (
         <div data-testid="song-report-reply">
           {/* Not a live region: the reply is read where it stands, and the open line it replaces
               was the one announcement this block makes. */}
