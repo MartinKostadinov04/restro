@@ -60,7 +60,7 @@ describe('createLogger', () => {
   it('redacts a table code by name, in a request path and in its headers (#70)', async () => {
     const out = capture()
     const log = await createLogger({ level: 'info', pretty: false, destination: out.destination })
-    const code = 'Ab3dEfGh1jKlMnOpQrStUv'
+    const code = 'fake_table_code_000001'
     log.info({ tableCode: code, result: { tableCodes: [code] } }, 'one')
     log.info(
       {

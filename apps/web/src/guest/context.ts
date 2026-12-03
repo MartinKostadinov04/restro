@@ -208,13 +208,6 @@ export interface ConfirmedTable {
 }
 
 /**
- * The table the shell may be told about (A5-F5). The code in the address is only a claim until
- * `t/<hash>.json` has answered for this venue; a well-formed but unknown code is the same as no
- * code at all. `found` is the answer to the lookup of `requested` (null while it is out, when the
- * code is unknown, belongs to another venue or could not be read); an answer for another code,
- * left over from before the address changed, counts for nothing.
- */
-/**
  * The code the tab should hold after a load, from what the load checked and the code the tab held
  * before it. A confirmed code is kept (a new one in the address replaces the old); an unknown one
  * is forgotten. A file that could not be read concludes nothing, so it keeps the code only when
@@ -231,6 +224,13 @@ export function tableToKeep(
   return checked.kind === 'unreadable' && checked.token === kept ? kept : null
 }
 
+/**
+ * The table the shell may be told about (A5-F5). The code in the address is only a claim until
+ * `t/<hash>.json` has answered for this venue; a well-formed but unknown code is the same as no
+ * code at all. `found` is the answer to the lookup of `requested` (null while it is out, when the
+ * code is unknown, belongs to another venue or could not be read); an answer for another code,
+ * left over from before the address changed, counts for nothing.
+ */
 export function confirmedTable(
   requested: string | null,
   found: ConfirmedTable | null,

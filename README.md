@@ -8,7 +8,7 @@ Status: Stage 1 — setting up the ground. Decisions: `docs/decisions.md`. Open 
 | Path | What |
 |---|---|
 | `docs/tracker.md` | History, frozen 2026-12-03: the October research facts, proposals and the T/Q numbers issues still cite (D188) |
-| `docs/architecture/` | Mirrors of the Menu Engine Data Architecture doc. The live doc wins: https://claude.ai/code/artifact/2f2ab8b4-61ce-45a3-986b-bf675d8b472a |
+| `docs/architecture/` | The one architecture source: `data-architecture.md` (data model, core rules, POS mapping, outbound, paying, modules) and `stack.md` (runtime, costs, repository and import rules, jobs, environments, monitoring) |
 | `docs/platform-reference.md` | What we port from the Synex Platform UI and what we fix |
 | `docs/agent-briefs/` | Briefs written before 10-16; tickets are GitHub issues now (`docs/agents/issue-tracker.md`) |
 | `docs/research/` | Market research (background) |

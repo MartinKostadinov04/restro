@@ -192,6 +192,23 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
     expect(after.itemMode).toBe('on_bill')
   })
 
+  it('reads its overview without two queries at once on one connection (#572)', async () => {
+    // pg warns (and in pg 9 fails) when a client is asked a second query while it runs one.
+    const warnings: string[] = []
+    const listen = (warning: Error) => warnings.push(warning.message)
+    process.on('warning', listen)
+    try {
+      await set({ table: tableB, value: false })
+      await set({ group: areaId, value: true })
+      await readPayFirstOverview(world.app, world.tenantId, world.venueId, await stored())
+      // `process` raises a warning's event on the next tick.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    } finally {
+      process.off('warning', listen)
+    }
+    expect(warnings.filter((text) => text.includes('already executing'))).toEqual([])
+  })
+
   it('drops a table the venue archived, and counts only live areas and tables', async () => {
     await set({ table: tableB, value: false })
     await set({ group: areaId, value: true })

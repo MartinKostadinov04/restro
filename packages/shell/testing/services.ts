@@ -6,6 +6,65 @@
 
 import type { CommandResult, GuestCommand, ServiceBinding } from '../src/services'
 import { EMPTY_SERVICE_STATE } from '../src/services'
+import type { SongsBinding } from '../src/songs'
+
+const noop = (): void => {}
+
+/**
+ * A song-screen binding for the contract suite: the venue takes requests, the search is idle with
+ * no results and nothing is asked. The screen draws the provider's mark wherever it draws the
+ * search (D182 point 6), so this is enough to see it.
+ */
+export function stubSongs(): SongsBinding {
+  return {
+    stage: 'ready',
+    state: {
+      venueName: 'Songs Club',
+      door: 'open',
+      price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
+      tiedGreetings: true,
+      freeStandingGreetings: false,
+      showNames: true,
+      releaseMinutes: 90,
+      timeZone: 'Europe/Sofia',
+      canPay: true,
+      mine: [],
+    },
+    retry: noop,
+    query: '',
+    setQuery: noop,
+    searchStatus: 'idle',
+    hits: [],
+    narrowed: false,
+    searchWider: noop,
+    picked: null,
+    pick: noop,
+    name: '',
+    setName: noop,
+    greeting: '',
+    setGreeting: noop,
+    standaloneGreeting: '',
+    setStandaloneGreeting: noop,
+    askGreeting: noop,
+    resendGreeting: noop,
+    sentGreetingWords: () => undefined,
+    resendTiedGreeting: noop,
+    resendingTied: null,
+    ask: noop,
+    asking: false,
+    refusal: null,
+    joined: null,
+    withdraw: noop,
+    withdrawing: null,
+    queue: null,
+    support: noop,
+    supporting: null,
+    report: noop,
+    reporting: null,
+    reportRefusal: null,
+    payment: null,
+  }
+}
 
 /** An empty state and a `dispatch` that answers `pending`. */
 export function stubServices(): ServiceBinding {

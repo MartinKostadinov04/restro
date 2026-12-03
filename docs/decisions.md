@@ -187,8 +187,10 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D180](decisions/D180.md) | A prepaid party's credit is reserved: the app never lets the party pay away the part already paid | firm (Martin 11-28); refines D127 and D137 |
 | [D181](decisions/D181.md) | Where the venue chooses and its POS can, the app takes a party's prepayment off the bill | firm (Martin 11-28); refines D175, D127 3.2 and D148; needs D180 |
 | [D182](decisions/D182.md) | The music search is its own layer: a server-side call in one folder of the web app, its key a server secret, and the provider named to guests because its licence says so | firm; answers open question 1 of #520; shaped on D127; needs D173 and D174 |
-| [D183](decisions/D183.md) | Staging keeps the address Coolify generates; the move to a subdomain of Martin's domain is dropped | firm (Martin 11-30); refines D172 (its Address point); whether the address survives a redeploy is unknown |
+| [D183](decisions/D183.md) | Staging keeps the address Coolify generates; the move to a subdomain of Martin's domain is dropped | firm (Martin 11-30); refines D172 (its Address point); whether the address survives a redeploy is unknown; address superseded by D184 |
+| [D184](decisions/D184.md) | Staging's address is https://restro.leventdev.com | firm (Martin 11-30); supersedes D183's address; refines D172 (Address) |
 | [D185](decisions/D185.md) | D169's edges: a refused greeting may be sent again only while its song still waits, once, and the played mark cannot stand in for the DJ's answer | firm (Martin 12-02); narrows D169 at three edges; needs D164; parts 1 and 3 built by #734, part 2 by #527 |
+| [D187](decisions/D187.md) | The provider's mark stays on the song screen in a nightclub: the screen asks for songs, not drinks | firm (Martin 12-03); closes a gap D182 left open; needed before song requests reach a guest |
 | [D188](decisions/D188.md) | The GitHub board is the one register of open items; `open-items.md` is a pointer and `tracker.md` frozen history | pending (Martin's OK, #377) |
 
 ## Not repeated here
