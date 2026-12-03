@@ -69,6 +69,7 @@ import { changeTables } from './change-tables'
 import { addClosedDate, ClosedDateSchema, removeClosedDate } from './closed-dates'
 import { cancelReservationByGuest } from './guest-link'
 import { eraseGuest, saveGuest, setGuestPrivateNote } from './guests'
+import { clearArchivedMakers } from './makers'
 import {
   DeductedAtPosSchema,
   deductedAtPos,
@@ -1002,5 +1003,15 @@ export const RESERVATION_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: sweepPassedNight,
+  }),
+  // D186 (#788): the daily purge tick clears the name of a staff member 18 months after the
+  // archiving (`retain_until`) off the bookings they took; the booking stays. Worker only, and a
+  // worker actor holds no permission.
+  'reservation_makers.clear': defineCommand({
+    schema: z.strictObject({ type: z.literal('reservation_makers.clear') }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: clearArchivedMakers,
   }),
 } as const satisfies Record<string, CommandDefinition>
