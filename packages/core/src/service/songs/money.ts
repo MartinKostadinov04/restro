@@ -255,6 +255,11 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
  * (#747): it is decided inside `songHoldChecked`, against the card behind the hold, and a command
  * that could ask for it from outside would put that label - and the guest's "this card already
  * supports this song" - on a hold nothing was ever compared for. `satisfies` keeps the two honest.
+ *
+ * `songs.release_hold` keeps the full `SONG_MONEY_REASONS` on purpose, and that is not a gap: the
+ * worker's release relays the label this transaction already decided (`releaseReason` ->
+ * `songReleaseReason` reads the payment's own reason first), so `same_card` has to be sendable
+ * there. What is closed here is the one place the worker could have *originated* it.
  */
 export const SONG_CANCELLING_ASKS = [
   'hold_unknown',
