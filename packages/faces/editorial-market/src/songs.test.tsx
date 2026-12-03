@@ -69,6 +69,8 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   canWithdraw: true,
   withdrawn: false,
   moneyWasHeld: true,
+  report: null,
+  canReport: false,
   ...over,
 })
 
@@ -104,6 +106,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   queue: null,
   support: vi.fn(),
   supporting: null,
+  report: vi.fn(),
+  reporting: null,
+  reportRefusal: null,
   payment: null,
   ...over,
 })

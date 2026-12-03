@@ -6,6 +6,11 @@
 // it is open and after it is closed; a reason that cannot apply to the request is refused; the same
 // tap twice is one report; a report moves nothing the published queue carries.
 //
+// Round two adds what his phone reads back (`readGuestSongs`): the report on the row of the guest
+// who asked, and **nothing at all** on the row of a guest who only supports that request, whose
+// list holds it too (#528) — the report and the venue's reply are the asker's. A stray `details`
+// field reads cautiously rather than blanking his screen.
+//
 // Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -20,6 +25,7 @@ import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readLog } from '../night-read'
 import { readTonight } from '../read'
+import { readGuestSongs } from './guest'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -425,6 +431,96 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
     // The rule says so: it closes by an answer only, which is what the day's close leaves alone.
     const { ruleOf } = await import('../alert-rules')
     expect(ruleOf('song_report', 'venue')).toMatchObject({ closesByAnswer: true })
+  })
+
+  it('reads back on the asker’s own row only, and never on a supporter’s (#530 round two)', async () => {
+    const id = await ask('asker')
+    // Another guest stands behind the same request (#528), so it is in his own list too.
+    await accepted(
+      {
+        type: 'song_request.support',
+        actionId: randomUUID(),
+        sessionHash: sessionOf('backer'),
+        songRequestId: id,
+        handleHash: handleOf('backer'),
+      },
+      guest(),
+    )
+    const rowOf = async (who: string) => {
+      const read = await readGuestSongs(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        sessionHash: sessionOf(who),
+      })
+      if (read === null) throw new Error('no venue')
+      const row = read.mine.find((one) => one.id === id)
+      if (row === undefined) throw new Error(`${who} does not have it`)
+      // The session hash is compared in the database and never selected, so it cannot ship.
+      expect(JSON.stringify(read)).not.toContain(sessionOf(who))
+      return row
+    }
+
+    // Before any report: his own row offers one, and the row of the guest who only supports it
+    // offers none, because only the guest who asked may report a request.
+    expect(await rowOf('asker')).toMatchObject({ report: null, canReport: true })
+    expect(await rowOf('backer')).toMatchObject({ report: null, canReport: false })
+
+    // Filed: his own row reads it back, with his reason and no reply yet.
+    expect(await report('asker', id, 'song')).toMatchObject({ status: 'accepted' })
+    expect(await rowOf('asker')).toMatchObject({
+      report: { state: 'open', reason: 'song', reply: null },
+      canReport: false,
+    })
+    // The supporter's row says nothing of it: not the state, not the reason.
+    expect(await rowOf('backer')).toMatchObject({ report: null, canReport: false })
+
+    // Being looked at.
+    const [alert] = await alertsOf(id)
+    const alertId = alert?.id as string
+    await accepted({ type: 'songs.reply_report', alertId, state: 'reviewing' }, person(djId))
+    expect(await rowOf('asker')).toMatchObject({
+      report: { state: 'reviewing', reason: 'song', reply: null },
+    })
+
+    // Closed with a written reply: his row carries it, and the supporter's never does.
+    const reply = 'The DJ’s list shows it played at 01:10.'
+    await accepted({ type: 'songs.reply_report', alertId, state: 'closed', reply }, person(ownerId))
+    expect(await rowOf('asker')).toMatchObject({
+      report: { state: 'closed', reason: 'song', reply },
+      canReport: false,
+    })
+    const backer = await rowOf('backer')
+    expect(backer.report).toBeNull()
+    expect(JSON.stringify(backer)).not.toContain('01:10')
+  })
+
+  it('reads a stray alert row cautiously rather than blanking his screen', async () => {
+    const id = await ask('stray')
+    expect(await report('stray', id, 'money')).toMatchObject({ status: 'accepted' })
+    const [alert] = await alertsOf(id)
+    const rowOf = async () => {
+      const read = await readGuestSongs(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        sessionHash: sessionOf('stray'),
+      })
+      const row = read?.mine.find((one) => one.id === id)
+      if (row === undefined) throw new Error('not his')
+      return row
+    }
+
+    // A state and a reason no version of the command writes, and a reply while it is not closed:
+    // the state reads as `open`, the reason as the catch-all, and the reply is left out.
+    await world.owner.query(
+      `update restro.alerts
+          set details = details || '{"state":"answered","reason":"the money","reply":"not yet"}'::jsonb
+        where id = $1`,
+      [alert?.id],
+    )
+    expect(await rowOf()).toMatchObject({
+      report: { state: 'open', reason: 'other', reply: null },
+      canReport: false,
+    })
   })
 
   it('moves nothing the published queue file carries', async () => {

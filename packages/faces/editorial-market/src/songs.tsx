@@ -18,6 +18,12 @@
 // none, because it no longer moves, and one he already stands behind says so instead (row 1.3:
 // popularity, never an auction).
 //
+// **His own report (#530, row 1.18).** Every one of his requests that has reached the queue carries
+// a quiet way to say something went wrong: a button on the row, a fixed list of reasons that opens
+// in place, one tap to file it. The reasons follow the request's kind and never its money state, the
+// row shows the report and the venue's reply only from the host's own reading (D72), and nothing in
+// the block states when an answer will come (D165).
+//
 // The music provider's brand mark, its link and its terms' link stand with the results (D182 point
 // 6): the shell owns the piece (`songSourceView`), this only draws it, and it is drawn whenever the
 // search is.
@@ -25,13 +31,16 @@
 import {
   SONG_LIMITS,
   SONG_MIN_LETTERS,
+  SONG_REPORT_REASONS,
   type SongGuestRequest,
   type SongMoneyOutcome,
   type SongMoneyStrings,
+  type SongReportReason,
   type SongStrings,
   type SongsHostProps,
   songAmountText,
   songFormEndsText,
+  songReportRefusalText,
   songSourceView,
   songStage,
   songTotalMinor,
@@ -483,6 +492,170 @@ function TiedResend({
 }
 
 /**
+ * The reasons this request's own report may name (#530, row 1.18), in Menu design's order. **The
+ * list follows the request's kind and never its money state**: a song with no greeting offers
+ * *song*, *money* and *other*; a tied greeting adds *greeting*; a greeting on its own has no song
+ * that could have not played; a free request took no money, so none can have been taken wrongly.
+ * These are exactly the three facts the command checks (`reasonCannotApply`), so the screen never
+ * offers a reason that would be refused.
+ */
+function reportReasons(request: SongGuestRequest): readonly SongReportReason[] {
+  return SONG_REPORT_REASONS.filter((reason) => {
+    if (reason === 'song') return request.kind !== 'greeting'
+    if (reason === 'greeting') return request.greeting !== null
+    if (reason === 'money') return !request.isFree
+    return true
+  })
+}
+
+/**
+ * His own report on this request, on the request's own row (#530, row 1.18): the button, the fixed
+ * list of reasons that opens in place, and afterwards what the server reads back.
+ *
+ * **One tap files it.** Each reason sends at once: no confirm step, no free typing and no text
+ * field anywhere in the block, which would invite personal data onto a screen that asks for none.
+ *
+ * **Nothing is drawn from a local success (D72).** The open line and the venue's reply come from
+ * the host's own reading of his requests (`request.report`); the tap itself draws neither.
+ *
+ * **One report per request, and the button goes for good**: none while a report is open, none after
+ * it is closed. The server says so (`canReport`), and a button that came back would invite a loop
+ * with no end.
+ *
+ * **A refusal leaves the list open and the focus where he put it.** The tapped reason is marked
+ * busy and keeps its words, and it is never `disabled`: a disabled button loses the focus to the
+ * document body, which is the one thing this rule forbids. A second tap while one is in flight is
+ * harmless by construction — the host keeps one action id per request, so the command answers the
+ * report it already has instead of filing another. Do not add `disabled` as a "fix".
+ *
+ * **A refusal never stands beside a report.** It is drawn only where the row reads none back, at
+ * render time and not only by what the host clears, because a render-time truth cannot race a
+ * refresh: `report_open` is refused precisely when the server already holds his report, and the
+ * next reading brings it back for the row to show alone.
+ */
+function ReportBlock({
+  request,
+  stage,
+  songs,
+  words,
+  locale,
+}: {
+  readonly request: SongGuestRequest
+  readonly stage: ReturnType<typeof songStage>
+  readonly songs: Binding
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
+  const [open, setOpen] = useState(false)
+  const [tapped, setTapped] = useState<SongReportReason | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const readBack = useRef<HTMLParagraphElement>(null)
+  const report = request.report
+  const sending = songs.reporting === request.id
+  const refusal =
+    songs.reportRefusal !== null && songs.reportRefusal.requestId === request.id
+      ? songs.reportRefusal.code
+      : null
+  // Only where there is something to report: a card step has had nothing happen yet, and a hold is
+  // not money taken. On every other stage it is offered — a guest who heard his song while the DJ
+  // never marked it can only say so from a waiting row, and one who reads his bank's pending hold
+  // as money taken reports it early; staff answer with the money's own history beside them.
+  // `report === null` is the server's own word too (`canReport` is false once one exists), and it is
+  // tested here as well so that the row can never draw a button beside a report it is showing.
+  const offered = request.canReport && request.report === null && stage.kind !== 'card'
+  // The venue's reply is what closes a report, so a closed one without it is drawn as still open
+  // rather than as an empty frame under "The venue replied:".
+  const closed = report !== null && report.state === 'closed' && report.reply !== null
+  const hasReport = report !== null
+  // Focus (#763's lesson): to the list's heading when it opens, back to the button on Close, and to
+  // the read-back line when the report arrives, because the list and the button go with it.
+  const before = useRef({ open: false, hasReport })
+  useEffect(() => {
+    const was = before.current
+    before.current = { open, hasReport }
+    if (hasReport && !was.hasReport) readBack.current?.focus()
+    else if (open && !was.open) heading.current?.focus()
+    else if (!open && was.open && !hasReport) button.current?.focus()
+  }, [open, hasReport])
+  if (!offered && !hasReport && refusal === null) return null
+  return (
+    <div data-testid="song-report">
+      {offered && !open ? (
+        <button
+          type="button"
+          ref={button}
+          className="sg-quiet"
+          data-testid="song-report-open"
+          onClick={() => setOpen(true)}
+        >
+          {words.report.button}
+        </button>
+      ) : null}
+      {offered && open ? (
+        <div className="sg-field" data-testid="song-report-list">
+          <h3 ref={heading} tabIndex={-1}>
+            {words.report.heading}
+          </h3>
+          {reportReasons(request).map((reason) => (
+            <button
+              key={reason}
+              type="button"
+              className="sg-quiet"
+              data-testid="song-report-reason"
+              data-reason={reason}
+              aria-busy={sending && tapped === reason}
+              onClick={() => {
+                setTapped(reason)
+                songs.report(request.id, reason)
+              }}
+            >
+              {sending && tapped === reason
+                ? words.decide.sending
+                : words.report.reasons[reason]}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="sg-quiet"
+            data-testid="song-report-close"
+            onClick={() => setOpen(false)}
+          >
+            {words.report.close}
+          </button>
+        </div>
+      ) : null}
+      {hasReport && !closed ? (
+        <p
+          ref={readBack}
+          tabIndex={-1}
+          role="status"
+          data-testid="song-report-filed"
+          data-report-state={report.state}
+        >
+          {words.report.open(words.report.reasons[report.reason])}
+        </p>
+      ) : null}
+      {closed ? (
+        <div data-testid="song-report-reply">
+          {/* Not a live region: the reply is read where it stands, and the open line it replaces
+              was the one announcement this block makes. */}
+          <p ref={readBack} tabIndex={-1} className="sg-hint">
+            {words.report.replied}
+          </p>
+          <p>{report.reply}</p>
+        </div>
+      ) : null}
+      {refusal !== null && !hasReport ? (
+        <p role="alert" className="sg-refusal" data-testid="song-report-refusal">
+          {songReportRefusalText(refusal, locale)}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
  * Tonight's queue, as the whole room reads it (#528; rows 1.3, 1.5, 1.10, D166). One button per
  * waiting request: supporting it costs the venue's same one price and moves it up, because the
  * queue is ordered by how many distinct guests stand behind a song.
@@ -758,6 +931,8 @@ function Mine({
           {songs.withdrawing === request.id ? words.mine.withdrawing : words.mine.withdraw}
         </button>
       ) : null}
+      {/* His own report, last on the row: the quiet way out when something went wrong (#530). */}
+      <ReportBlock request={request} stage={stage} songs={songs} words={words} locale={locale} />
     </li>
   )
 }

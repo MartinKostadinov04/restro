@@ -54,6 +54,8 @@ const request = (over: Record<string, unknown> = {}) =>
     canWithdraw: true,
     withdrawn: false,
     moneyWasHeld: true,
+    report: null,
+    canReport: false,
     ...over,
   })
 

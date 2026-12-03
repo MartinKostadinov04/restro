@@ -3,7 +3,15 @@
 // (it comes from the snapshot's localized texts). The shell is pure and has no next-intl, so the
 // tables for the two pilot languages (BG, EN) live here; every other locale reads the English one.
 
-import type { Allergen, DietaryLabel, Locale, MeasurementUnit } from '@restro/core'
+// `SongReportReason` comes from core and not from `song-report.ts`, which reads this file's words:
+// one direction only, so the words never depend on the module that picks from them.
+import type {
+  Allergen,
+  DietaryLabel,
+  Locale,
+  MeasurementUnit,
+  SongReportReason,
+} from '@restro/core'
 
 import type { ServiceKind } from './features'
 import type { GuestSongRefusal } from './guest-song-refusals'
@@ -702,6 +710,30 @@ export interface SongStrings {
     readonly hint: (price: string) => string
     /** How many wait beyond the ones listed: a count, never a time. */
     readonly more: (count: number) => string
+  }
+  /**
+   * His own report on one of his requests, on that request's own row (#530, row 1.18): the button,
+   * the fixed list of reasons he taps one of, and what the row says afterwards.
+   *
+   * **Nothing here promises a time** (D165, row 1.18): the open line names *where* the reply will
+   * show and never *when*, and there is no field on a report to state one from.
+   */
+  readonly report: {
+    readonly button: string
+    /** The heading of the list, which takes the focus when it opens. */
+    readonly heading: string
+    /** One sentence per reason, keyed by the code it sends; the list he sees follows his request's kind. */
+    readonly reasons: { readonly [R in SongReportReason]: string }
+    readonly close: string
+    /**
+     * Filed, and open: his reason back in his own words, and where the answer will appear. One
+     * line, and only once the server reads the report back (D72).
+     */
+    readonly open: (reason: string) => string
+    /** The frame above the venue's written reply, which closed the report. */
+    readonly replied: string
+    /** He has already reported this request (`report_open`): a second report is refused. */
+    readonly alreadyReported: string
   }
   /** The music provider's mark and terms (D182 point 6). */
   readonly source: { readonly markAlt: string; readonly terms: string }
@@ -1522,6 +1554,20 @@ const EN: Strings = {
         `Support a song for ${price}, the same price as a request. The more guests want a song, the higher it goes in the queue.`,
       more: (count) => `And ${count} more waiting.`,
     },
+    report: {
+      button: 'Report a problem',
+      heading: 'What went wrong?',
+      reasons: {
+        song: 'My song didn’t play',
+        greeting: 'My greeting wasn’t read out, or was read wrong',
+        money: 'Money was taken when it shouldn’t have been',
+        other: 'Something else',
+      },
+      close: 'Close',
+      open: (reason) => `You reported: “${reason}”. The staff’s reply will show here.`,
+      replied: 'The venue replied:',
+      alreadyReported: 'You already reported this request. The reply will show here.',
+    },
     source: { markAlt: 'developed with YouTube', terms: 'YouTube Terms of Service' },
     refusal: {
       not_taking: 'Song requests are closed right now.',
@@ -2216,6 +2262,20 @@ const BG: Strings = {
       hint: (price) =>
         `Подкрепата струва ${price}, колкото и заявката. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
       more: (count) => `И още ${count} в опашката.`,
+    },
+    report: {
+      button: 'Съобщи за проблем',
+      heading: 'Какво се обърка?',
+      reasons: {
+        song: 'Песента ми не беше пусната',
+        greeting: 'Поздравът ми не беше прочетен или беше прочетен грешно',
+        money: 'Взеха ми пари, а не трябваше',
+        other: 'Нещо друго',
+      },
+      close: 'Затвори',
+      open: (reason) => `Съобщихте: „${reason}“. Отговорът на персонала ще се появи тук.`,
+      replied: 'Заведението отговори:',
+      alreadyReported: 'Вече съобщихте за тази заявка. Отговорът ще се появи тук.',
     },
     source: { markAlt: 'developed with YouTube', terms: 'Условия за ползване на YouTube' },
     refusal: {

@@ -14,7 +14,9 @@
 // **What a phone reads is its own.** The guest's list is the requests this session supports on
 // tonight's service day, each with its place, whether it is with the DJ now, and how his own money
 // stands (never an amount that is anybody else's, D162). Nothing about another guest: not a name,
-// not a count of what they paid, not a hash.
+// not a count of what they paid, not a hash. A report and the venue's reply to it (#530, row 1.18)
+// are the asker's own, so they are read back only on the requests this session asked for itself,
+// and never on one it merely supports.
 //
 // **A place is a fact, a time never is** (D165). The place is where the request stands in the same
 // order the DJ's queue is read in (`queueOrder`); a request in the DJ's awaiting set has none ("with
@@ -24,6 +26,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 
 import {
+  alerts,
   type DbPool,
   logEntries,
   payments,
@@ -40,7 +43,13 @@ import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm'
 
 import { readModules } from '../../modules'
 import { serviceDate } from '../../service-day'
-import type { SongReportReason } from '../../song-report'
+import {
+  SONG_REPORT_REASONS,
+  SONG_REPORT_STATES,
+  type SongReportReason,
+  type SongReportState,
+} from '../../song-report'
+import { SONG_REPORT_KIND } from '../alert-rules'
 import { applyService } from '../apply-service'
 import type { ServiceOptions } from '../engine'
 import { hashPaymentHandle, type QueuePayment } from '../guest'
@@ -276,6 +285,20 @@ export interface GuestSongRequest {
   readonly canWithdraw: boolean
   /** His own support was taken back. */
   readonly withdrawn: boolean
+  /**
+   * His own report on this request, and the venue's reply once it is closed (#530, row 1.18); null
+   * where there is none. **Only on a request he asked for himself**: a request he merely supports is
+   * in his list too (`song_supports`, #528), and the report on it is the asker's, so another guest's
+   * report and the venue's reply to it never reach this screen. Nothing here states a time.
+   */
+  readonly report: {
+    readonly state: SongReportState
+    readonly reason: SongReportReason
+    /** The staff's written reply, kept only once the report is closed; null before that. */
+    readonly reply: string | null
+  } | null
+  /** He may report this request: his own ask, and no report on it yet (the command refuses the rest). */
+  readonly canReport: boolean
 }
 
 /** What a guest's phone reads about song requests at one venue. */
@@ -316,6 +339,28 @@ export function shownMinorOf(row: {
 /** True when `value` is one of a statuses list's words. */
 const greetingOf = (state: string | null): GuestSongRequest['greeting'] =>
   state === 'waiting' || state === 'approved' || state === 'refused' ? state : null
+
+/**
+ * One report alert's `details` as his phone reads it. `details` is jsonb, so every field is checked
+ * rather than trusted: a state that is not one of the three reads as `open`, a reason that is not
+ * one of the four reads as `other` (the catch-all cannot be wrong in kind), and the reply is kept
+ * only where the state says the report is closed. The command writes nothing else today; these are
+ * guards, so that a stray row can never blank his screen.
+ */
+function reportOf(details: Record<string, unknown>): NonNullable<GuestSongRequest['report']> {
+  const state = details.state
+  const reason = details.reason
+  const closed = state === 'closed'
+  return {
+    state: (SONG_REPORT_STATES as readonly unknown[]).includes(state)
+      ? (state as SongReportState)
+      : 'open',
+    reason: (SONG_REPORT_REASONS as readonly unknown[]).includes(reason)
+      ? (reason as SongReportReason)
+      : 'other',
+    reply: closed && typeof details.reply === 'string' ? details.reply : null,
+  }
+}
 
 /**
  * What a phone may read at this venue now, or null for a venue that is not one of this tenant's (or
@@ -374,6 +419,9 @@ export async function readGuestSongs(
               isFree: songRequests.isFree,
               status: songRequests.status,
               requestReason: songRequests.reason,
+              // His own ask, or somebody else's request he supports (#528). Compared in the
+              // database: the session hash itself is never selected, so it cannot reach the page.
+              ownAsk: sql<boolean>`${songRequests.guestSessionHash} = ${input.sessionHash}`,
               settledAt: songRequests.settledAt,
               greetingState: songRequests.greetingState,
               greetingResent: songRequests.greetingResent,
@@ -425,6 +473,28 @@ export async function readGuestSongs(
             )
             .orderBy(desc(songSupports.supportedAt))
             .limit(GUEST_SONG_REQUESTS_SHOWN)
+
+    // His own reports, from the alert each one is (#530, row 1.18), in this same transaction. Read
+    // only for the requests he asked for himself: a report belongs to the guest who asked, so one
+    // on a request he merely supports is nobody's business of his, and the venue's reply to it is
+    // never read here. The command looks an alert up by the same three columns.
+    const ownAsks = mine.filter((row) => row.ownAsk).map((row) => row.id)
+    const reports =
+      ownAsks.length === 0
+        ? []
+        : await tx
+            .select({ subjectId: alerts.subjectId, details: alerts.details })
+            .from(alerts)
+            .where(
+              and(
+                eq(alerts.venueId, input.venueId),
+                eq(alerts.kind, SONG_REPORT_KIND),
+                inArray(alerts.subjectId, ownAsks),
+              ),
+            )
+    const reportBySubject = new Map(
+      reports.map((row) => [row.subjectId, reportOf(row.details)] as const),
+    )
 
     // The waiting order, read the way the DJ's queue is (`queueOrder`), only when one of his is in
     // it: a place is where he stands in it, and nowhere else.
@@ -493,6 +563,8 @@ export async function readGuestSongs(
       mine: mine.map((row): GuestSongRequest => {
         const withdrawn = row.withdrawnAt !== null
         const waitingNow = row.status === 'waiting' && !withdrawn
+        // His own ask only, so a supporter reads neither the asker's report nor the venue's reply.
+        const report = row.ownAsk ? (reportBySubject.get(row.id) ?? null) : null
         return {
           id: row.id,
           kind: row.kind === 'greeting' ? 'greeting' : 'song',
@@ -513,6 +585,10 @@ export async function readGuestSongs(
           currency: row.currency,
           canWithdraw: waitingNow && row.settledAt === null,
           withdrawn,
+          report,
+          // What the command itself allows: his own ask, and no report on it yet. Anything else is
+          // refused (`request_missing`, `report_open`), so the screen offers nothing it cannot do.
+          canReport: row.ownAsk && report === null,
         }
       }),
     }

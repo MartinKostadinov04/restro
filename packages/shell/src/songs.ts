@@ -17,6 +17,7 @@ import { formatMoney, idSchema, type Locale, type SongQueueFile } from '@restro/
 import { z } from 'zod'
 import { GUEST_SONG_REFUSALS, type GuestSongRefusal } from './guest-song-refusals'
 import type { PayFormSlot } from './services'
+import { SongGuestReportSchema, type SongReportReason, type SongReportRefusal } from './song-report'
 import { type SongMoneyOutcome, songMoneyOutcome } from './song-money'
 import { type SongStrings, stringsFor } from './strings'
 import type { ViewModel } from './view-model'
@@ -245,6 +246,14 @@ export const SongGuestRequestSchema = z.strictObject({
   currency: z.string().regex(/^[A-Z]{3}$/),
   canWithdraw: z.boolean(),
   withdrawn: z.boolean(),
+  /**
+   * His own report on this request, and the venue's reply once it is closed (#530, row 1.18). It is
+   * read back only on a request he asked for himself: on one he merely supports it is always null,
+   * because the report is the asker's (the read's own rule, `readGuestSongs`).
+   */
+  report: SongGuestReportSchema.nullable(),
+  /** He may report this request: his own ask, with no report on it yet. */
+  canReport: z.boolean(),
 })
 
 export type SongGuestRequest = z.output<typeof SongGuestRequestSchema>
@@ -519,6 +528,23 @@ export interface SongsBinding {
   readonly support: (songRequestId: string) => void
   /** The id of the request being supported, or null. */
   readonly supporting: string | null
+  /**
+   * Reports a problem with one of his own requests: one reason from the fixed list, one tap, no free
+   * text (#530, row 1.18). The row shows the report only once the host reads it back (D72), and the
+   * same tap again is the same report (one action id per request, as `support` keeps one).
+   */
+  readonly report: (songRequestId: string, reason: SongReportReason) => void
+  /** The id of the request whose report is being sent, or null. */
+  readonly reporting: string | null
+  /**
+   * Why the last report was not taken, and which request it was about: the sentence belongs on that
+   * request's own row (`songReportRefusalText`), not on the screen's one refusal line, because
+   * every code of this list says something about one request.
+   */
+  readonly reportRefusal: {
+    readonly requestId: string
+    readonly code: SongReportRefusal
+  } | null
   /** The card step he is at: the request it is for, and how the server says it stands. */
   readonly payment: { readonly requestId: string; readonly reply: SongPaymentReply | null } | null
   /** The host's card form for the open card step, mounted into the screen (D127). */
