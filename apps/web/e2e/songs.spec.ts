@@ -281,8 +281,8 @@ test.describe('the owner works the night', () => {
     // The bar offers the requests, so the link would repeat it (#717).
     await expect(phone.page.getByTestId('tonight-songs-link')).toBeHidden()
     const names = (await bar.locator('a').allInnerTexts()).map((text) => text.trim())
-    expect(names.indexOf('Requests')).toBe(names.indexOf('Tonight') + 1)
-    await bar.getByRole('link', { name: 'Requests' }).click()
+    expect(names.indexOf('DJ')).toBe(names.indexOf('Tonight') + 1)
+    await bar.getByRole('link', { name: 'DJ', exact: true }).click()
     await expect(phone.page.getByTestId('dj-screen')).toBeVisible()
     await noSidewaysScroll(phone.page)
     await phone.context.close()
