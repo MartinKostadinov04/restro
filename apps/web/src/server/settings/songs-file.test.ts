@@ -25,10 +25,29 @@ describe('the song settings save queues the room’s queue file (#529)', () => {
     const options = queueSongSettingsFile({ tenantId, venueId })
     expect(options.queueJobs).toBeTypeOf('function')
     await options.queueJobs?.({ status: 'accepted', details: {} } as never, queue, [] as never)
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.name).toBe(JOB_NAMES.publishSongQueue)
-    expect(sent[0]?.data).toEqual({ tenantId, venueId })
+    const file = sent.find((job) => job.name === JOB_NAMES.publishSongQueue)
+    expect(file?.data).toEqual({ tenantId, venueId })
     // The outbox: saved with the change or not at all.
-    expect(sent[0]?.db).toBe(queue)
+    expect(file?.db).toBe(queue)
   })
+
+  // #728: `requestsOn` on or off flips the song_requests fact the organisation index carries, so
+  // every save also queues the index for the venue's tenant, in the same transaction.
+  it.each([true, false])(
+    'queues the organisation index for the tenant when requestsOn is saved as %s',
+    async (requestsOn) => {
+      sent.length = 0
+      const queue = { executeSql: async () => ({ rows: [] }) } as unknown as QueueExecutor
+      const options = queueSongSettingsFile({ tenantId, venueId })
+      await options.queueJobs?.(
+        { status: 'accepted', details: { requestsOn } } as never,
+        queue,
+        [] as never,
+      )
+      const index = sent.filter((job) => job.name === JOB_NAMES.publishOrganizationIndex)
+      expect(index).toHaveLength(1)
+      expect(index[0]?.data).toEqual({ tenantId })
+      expect(index[0]?.db).toBe(queue)
+    },
+  )
 })
