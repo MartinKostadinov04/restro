@@ -962,6 +962,8 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   const locale = view.locale
   const words = stringsFor(locale).songs
   const state = songs.state
+  // Computed once, so the note's presence and its text cannot drift apart (#784).
+  const note = state === null ? null : joinedNote(songs.joined, state.mine, words)
   const open = state?.door === 'open'
   const canAsk = state !== null && open && state.price !== null && state.canPay
   // A greeting on its own is sent from its own panel, which shows only where the venue takes them
@@ -1029,9 +1031,9 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
           {canAsk && songs.picked !== null ? (
             <Decide songs={songs} state={state} words={words} locale={locale} />
           ) : null}
-          {songs.picked === null && joinedNote(songs.joined, state.mine, words) !== null ? (
+          {songs.picked === null && note !== null ? (
             <p role="status" className="sg-note">
-              {joinedNote(songs.joined, state.mine, words)}
+              {note}
             </p>
           ) : null}
           {songs.refusal !== null && songs.picked === null ? (

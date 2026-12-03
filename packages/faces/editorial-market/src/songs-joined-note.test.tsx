@@ -128,6 +128,10 @@ describe.each(LANGUAGES)('the joined note, in %s', (_name, locale) => {
       'the same card was refused',
       { status: 'released', moneyState: 'released', reason: 'same_card' },
     ],
+    [
+      'the same card was refused and the hold is being let go',
+      { status: 'waiting', moneyState: 'cancelling', reason: 'same_card' },
+    ],
     ['it was withdrawn', { status: 'withdrawn', withdrawn: true, moneyState: 'released' }],
     ['the hold stands', { status: 'waiting', moneyState: 'held', moneyWasHeld: true }],
     ['it is with the DJ', { status: 'with_dj', moneyState: 'held', moneyWasHeld: true }],
