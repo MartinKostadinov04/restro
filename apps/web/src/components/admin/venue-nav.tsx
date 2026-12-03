@@ -322,16 +322,20 @@ function VenueGroups({ venue, screen, onNavigate }: VenueGroupsProps) {
         {group.entries.map((entry) => {
           const open = isOpen(entry)
           const Icon = entry.icon
-          // "Settings" says whose in its tooltip and its accessible name, which still begins with
-          // or holds the visible word (WCAG 2.5.3): never a bare "Settings" to a screen reader.
-          const fullName = entry.tooltipKey === undefined ? undefined : t(entry.tooltipKey)
+          // The visible label is the accessible name; the tooltip shows only when collapsed to icons.
           return (
             <SidebarMenuItem key={entry.key}>
-              <SidebarMenuButton asChild isActive={open} tooltip={fullName ?? t(entry.labelKey)}>
+              <SidebarMenuButton
+                asChild
+                isActive={open}
+                tooltip={t(entry.labelKey)}
+                // A long label ("Organisation settings") wraps instead of being cut, as the venue
+                // names do; folded to icons the button stays the sidebar's square.
+                className="h-auto min-h-8 phone:h-auto phone:min-h-11 group-data-[collapsible=icon]:min-h-8!"
+              >
                 <Link
                   href={venueEntryHref(venue.id, entry)}
                   aria-current={open ? 'page' : undefined}
-                  aria-label={fullName}
                   data-nav={entry.key}
                   onClick={(event) => {
                     // A modified or middle click opens another browser tab: this one stays put.
@@ -349,7 +353,10 @@ function VenueGroups({ venue, screen, onNavigate }: VenueGroupsProps) {
                   }}
                 >
                   <Icon aria-hidden />
-                  <span>{t(entry.labelKey)}</span>
+                  {/* `!`: the button's own rule cuts its last span to one line. */}
+                  <span className="whitespace-normal! [overflow-wrap:anywhere]">
+                    {t(entry.labelKey)}
+                  </span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>

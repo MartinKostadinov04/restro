@@ -59,6 +59,7 @@ interface Options {
   staffOnly?: boolean
   organizationSettings?: boolean
   organizations?: typeof ONE_ORGANIZATION
+  locale?: 'bg' | 'en'
 }
 
 function renderSidebar({
@@ -69,6 +70,7 @@ function renderSidebar({
   staffOnly = false,
   organizationSettings = true,
   organizations = ONE_ORGANIZATION,
+  locale = 'en',
 }: Options = {}) {
   navigation.pathname = pathname
   navigation.search = search
@@ -84,6 +86,7 @@ function renderSidebar({
         user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
       />
     </SidebarProvider>,
+    { locale },
   )
 }
 
@@ -273,13 +276,54 @@ describe('on a venue’s page (D161)', () => {
     expect(entry('studio').getAttribute('aria-current')).toBe('page')
   })
 
-  it('names each Settings by its module to a screen reader and in its tooltip', async () => {
-    renderSidebar({ pathname: '/venues/vn_beta', collapsed: true })
+  it('shows each Settings as its own full name, so no two items read alike (#790)', () => {
+    renderSidebar({ pathname: '/venues/vn_beta' })
+    expect(entry('settings-ordering').textContent).toBe('Ordering settings')
+    expect(entry('settings-reservations').textContent).toBe('Reservation settings')
+    expect(entry('settings-venue').textContent).toBe('Venue settings')
     expect(screen.getByRole('link', { name: 'Ordering settings' })).toBe(entry('settings-ordering'))
-    expect(screen.getByRole('link', { name: 'Reservation settings' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Venue settings' })).toBeTruthy()
-    await userEvent.hover(entry('settings-ordering'))
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Ordering settings')
+    // The visible name is the accessible name: no aria-label repeats it.
+    for (const key of ['settings-ordering', 'settings-reservations', 'settings-venue']) {
+      expect(entry(key).getAttribute('aria-label')).toBeNull()
+    }
+    const texts = screen
+      .getAllByRole('link')
+      .filter((link) => link.closest('[data-sidebar="sidebar"]') !== null)
+      .map((link) => link.textContent)
+    expect(new Set(texts).size).toBe(texts.length)
+  })
+
+  it('shows each Settings as its own full name in Bulgarian too, all four apart (#790)', () => {
+    renderSidebar({ pathname: '/venues/vn_beta', locale: 'bg' })
+    expect(entry('settings-ordering').textContent).toBe('Настройки на поръчките')
+    expect(entry('settings-reservations').textContent).toBe('Настройки на резервациите')
+    expect(entry('settings-venue').textContent).toBe('Настройки на заведението')
+    expect(screen.getByTestId('nav-settings').textContent).toBe('Настройки на организацията')
+    const settings = ['settings-ordering', 'settings-reservations', 'settings-venue']
+      .map((key) => entry(key).textContent)
+      .concat(screen.getByTestId('nav-settings').textContent)
+    expect(new Set(settings).size).toBe(4)
+  })
+
+  it('wraps a Settings label instead of cutting it', () => {
+    renderSidebar({ pathname: '/venues/vn_beta' })
+    const label = entry('settings-ordering').querySelector('span')
+    expect(label?.className).toContain('whitespace-normal!')
+  })
+
+  it('keeps a tooltip per Settings, naming it, when collapsed to icons', async () => {
+    // One render per entry: in jsdom a closing tooltip keeps the pointer's grace area, so a second
+    // hover in the same render never opens the next one.
+    for (const [key, name] of [
+      ['settings-ordering', 'Ordering settings'],
+      ['settings-reservations', 'Reservation settings'],
+      ['settings-venue', 'Venue settings'],
+    ] as const) {
+      const { unmount } = renderSidebar({ pathname: '/venues/vn_beta', collapsed: true })
+      await userEvent.hover(entry(key))
+      expect((await screen.findByRole('tooltip')).textContent).toBe(name)
+      unmount()
+    }
   })
 
   it('lists the night’s reservations only where the person works them (#326)', () => {
@@ -362,9 +406,10 @@ describe('the Organisation group', () => {
     expect(
       screen.getByText('Organisation', { selector: '[data-sidebar="group-label"]' }),
     ).toBeTruthy()
-    // Its accessible name and tooltip say whose Settings; the visible word is still in it.
+    // The visible text is its full name, which is also its accessible name (#790).
     const settings = screen.getByRole('link', { name: 'Organisation settings' })
-    expect(settings.textContent).toBe('Settings')
+    expect(settings.textContent).toBe('Organisation settings')
+    expect(settings.getAttribute('aria-label')).toBeNull()
     expect(settings.getAttribute('href')).toBe('/settings')
     expect(settings.getAttribute('aria-current')).toBeNull()
   })

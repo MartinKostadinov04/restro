@@ -22,11 +22,6 @@ export interface VenueNavEntry {
   readonly key: string
   /** next-intl key of the visible label. */
   readonly labelKey: string
-  /**
-   * next-intl key of the tooltip, when the label alone is not enough collapsed to icons ("Settings"
-   * names its module there: "Ordering settings").
-   */
-  readonly tooltipKey?: string
   readonly icon: LucideIcon
   /** The screen it opens. */
   readonly screen: VenueScreen
@@ -44,8 +39,8 @@ export interface VenueNavGroup {
 
 const settingsEntry = (module: SettingsModule): VenueNavEntry => ({
   key: `settings-${module}`,
-  labelKey: 'nav.settings',
-  tooltipKey: `nav.settingsOf.${module}`,
+  // The visible label is the full name ("Ordering settings"), so four Settings never read alike.
+  labelKey: `nav.settingsOf.${module}`,
   icon: SettingsIcon,
   screen: SETTINGS_SCREEN_OF[module],
 })

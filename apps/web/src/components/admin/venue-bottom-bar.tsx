@@ -96,8 +96,8 @@ function MoreMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="min-w-56">
         {more.map((entry) => {
-          // A Settings says whose it is, as the sidebar's does.
-          const name = tAll(entry.tooltipKey ?? entry.labelKey)
+          // A Settings' label already says whose it is, as the sidebar's does.
+          const name = tAll(entry.labelKey)
           return (
             <DropdownMenuItem key={entry.key} asChild>
               {entry.screen === 'design' ? (
