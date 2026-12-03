@@ -1244,6 +1244,20 @@ describe("paying a linked group's bill (#542, D160 §2)", () => {
     })
   })
 
+  it('marks one scope pressed: the whole bill alone once everything is ticked', () => {
+    const { sheet } = openPay(fakeHost(group()))
+    const pressed = () =>
+      [...sheet.querySelectorAll('[data-design-part="pay.scope"]')].map((button) =>
+        button.getAttribute('aria-pressed'),
+      )
+    expect(pressed()).toEqual(['false', 'false', 'false'])
+    fireEvent.click(payButton(sheet, 'The whole bill'))
+    expect(pressed()).toEqual(['true', 'false', 'false'])
+    // Un-ticking table 4 leaves table 7 as the one fully ticked table.
+    fireEvent.click(within(tableAt(sheet, 0)).getByRole('button', { name: w.wholeTable }))
+    expect(pressed()).toEqual(['false', 'false', 'true'])
+  })
+
   it("ticks one table's lines with Whole table, and leaves the other table's ticks alone", () => {
     const { sheet } = openPay(fakeHost(group()))
     const four = tableAt(sheet, 0)

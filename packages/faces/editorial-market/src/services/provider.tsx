@@ -16,6 +16,7 @@ import {
   type BagLine,
   type CommandResult,
   DUPLICATE_ASK_SECONDS,
+  freeLines,
   type GuestCommand,
   type GuestStrings,
   isOutOfStock,
@@ -369,9 +370,23 @@ function ActiveServices({
   // be able to take payments too. Every entry to Pay (the header, the bill, the progress line, the
   // sheet's address) reads `features.pay` from here, so none shows a button that leads nowhere.
   const payOffAtVenue = view.features.pay && payingOffHere(state)
+  // A table that is not open (the night has ended, the code is retired) with nothing left to pay and
+  // no payment of this phone under way has nothing to act on: the bill and card icons go from the
+  // header. A bill with lines still to pay, or where staff moved the party (the sheet says where the
+  // bill is), keeps them. Read from the table's state alone (rule 4).
+  const nothingToActOn =
+    state.ordering?.state === 'closed' &&
+    state.ordering.movedAway !== true &&
+    state.payment == null &&
+    (state.tableBill == null || freeLines(state.tableBill).length === 0)
   const features = useMemo(
-    () => (payOffAtVenue ? { ...view.features, pay: false } : view.features),
-    [view.features, payOffAtVenue],
+    () =>
+      nothingToActOn
+        ? { ...view.features, bill: false, pay: false }
+        : payOffAtVenue
+          ? { ...view.features, pay: false }
+          : view.features,
+    [view.features, payOffAtVenue, nothingToActOn],
   )
   const strings = stringsFor(view.locale)
   const words = strings.services

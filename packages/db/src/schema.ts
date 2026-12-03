@@ -4799,7 +4799,7 @@ export const songRequests = restro.table(
      */
     greetingResent: boolean('greeting_resent').notNull().default(false),
     status: text('status').notNull().default('waiting'),
-    /** The phone's action id (idempotency); cleared at the end of the service day. */
+    /** The phone's action id (idempotency); cleared by the night's sweep (`song_night.sweep`). */
     actionId: text('action_id'),
     /** Whether it was asked without paying (D162): queued behind every paid request. */
     isFree: boolean('is_free').notNull().default(false),
@@ -4965,6 +4965,9 @@ export const songSupports = restro.table(
      * replay reviving a support the guest deliberately withdrew, which is why the lookup in
      * `core/service/songs/ask.ts` matches withdrawn rows too and answers from them rather than
      * walking on into the insert.
+     *
+     * Cleared by the night's sweep (`song_night.sweep`), on every support of the night, free ones
+     * included; the same sweep clears `card_hash`.
      */
     actionId: text('action_id'),
     /** This guest's payment; null only on a free request, which has none (D162). */

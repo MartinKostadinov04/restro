@@ -17,7 +17,7 @@
 // minutes, `swept` for the night's end — and each one names its own reason.
 
 import { logEntries, songNights, songRequests, songSupports } from '@restro/db'
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
@@ -189,17 +189,19 @@ export async function sweepSongNight(
   }
   const open = await lockOpenNightRequests(stx, command.serviceDate)
   await settleRequests(stx, open, 'swept', 'night_ended')
-  // The card hash goes with the night (#747), on every support of it: a played request's too, or
-  // the one thing that can say "this card was here before" would survive on exactly the requests
-  // that succeeded. An update, never a delete. The night's lock, taken above, is the only lock
-  // this needs: the supports are written under it by every command that touches them.
+  // The card hash and the phone's action ids go with the night (#747, #755), on every support and
+  // request of it: a played request's too, or the one thing that can say "this card was here
+  // before" would survive on exactly the requests that succeeded. The guard matches a row with
+  // either column set: a free support has no payment and so no card hash, but it still carries the
+  // action id. Updates, never deletes. The night's lock, taken above, is the only lock this needs:
+  // these rows are written under it by every command that touches them.
   await stx.tx
     .update(songSupports)
-    .set({ cardHash: null, ...stx.provenance })
+    .set({ cardHash: null, actionId: null, ...stx.provenance })
     .where(
       and(
         eq(songSupports.venueId, stx.venueId),
-        isNotNull(songSupports.cardHash),
+        or(isNotNull(songSupports.cardHash), isNotNull(songSupports.actionId)),
         inArray(
           songSupports.songRequestId,
           stx.tx
@@ -212,6 +214,16 @@ export async function sweepSongNight(
               ),
             ),
         ),
+      ),
+    )
+  await stx.tx
+    .update(songRequests)
+    .set({ actionId: null, ...stx.provenance })
+    .where(
+      and(
+        eq(songRequests.venueId, stx.venueId),
+        eq(songRequests.serviceDate, command.serviceDate),
+        isNotNull(songRequests.actionId),
       ),
     )
   await stx.tx

@@ -4,13 +4,15 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { citationProblems, LONE_CITATION } from './decision-citations.ts'
+
 // The decisions guard (D67). Each decision is a file docs/decisions/D<n>.md; docs/decisions.md is
 // the index; code and docs cite decisions as "D<n>". This test fails when
 //   1. a decision file is not named D<n>.md, lacks the frontmatter `status:` line, or its
 //      "# D<n>:" heading number differs from its filename;
 //   2. the index lists a decision with no file, or a file is missing from the index;
 //   3. a decision number cited in apps/, packages/, scripts/, docs/, CLAUDE.md, GLOSSARY.md or
-//      .claude/skills/ has no file;
+//      .claude/skills/ has no file (both ends of a range such as D1-D153 need one);
 //   4. the highest number in the index is not the highest file;
 //   5. a decision log (docs/deliverables/*-decision-log.md, D114) has a row with a status outside
 //      firm / later / on request / out / open, a firm row that points to no binding text, or an
@@ -31,9 +33,11 @@ const IGNORED_DIRS = new Set([
   'playwright-report',
   'test-results',
 ])
-// "D76" but not a hex colour (#D76), an identifier (ID76, _D76, a.D76, D-76) or a longer word. Decisions
-// start at D1, so "D0" (JPEG marker names in packages/assets/src/inspect-image.ts) is no citation.
-const CITE = /(?<![#\w.-])D([1-9]\d{0,2})(?![\w-])/g
+// What counts as a citation is in ./decision-citations.ts: "D76" but not a hex colour (#D76), an
+// identifier (ID76, _D76, a.D76, D-76) or a longer word. Decisions start at D1, so "D0" (JPEG marker
+// names in packages/assets/src/inspect-image.ts) is no citation. A range is "D<a>", a dash of any kind
+// (-, en, em), then "D<b>" or a bare "<b>": a < b and both ends must have a file. A number from another
+// branch is written without the D ("decisions 1 to 153"). Hyphen ranges are checked too.
 
 const decisionsDir = join(repoRoot, 'docs/decisions')
 const deliverablesDir = join(repoRoot, 'docs/deliverables')
@@ -76,12 +80,19 @@ function readIndex(): number[] {
   })
 }
 
-/** Every decision number cited under the scanned paths, with one example file each. */
-function scanCitations(): Map<number, string> {
-  const cited = new Map<number, string>()
+/** The citation problems under the scanned paths, each with one example file; and how many lone citations there are. */
+function scanCitations(numbers: ReadonlySet<number>): { count: number; missing: string[] } {
+  const seen = new Set<string>()
+  const missing: string[] = []
+  let count = 0
   const read = (rel: string) => {
     const text = readFileSync(join(repoRoot, rel), 'utf8')
-    for (const m of text.matchAll(CITE)) if (!cited.has(Number(m[1]))) cited.set(Number(m[1]), rel)
+    count += [...text.matchAll(LONE_CITATION)].length
+    for (const problem of citationProblems(text, numbers)) {
+      if (seen.has(problem)) continue
+      seen.add(problem)
+      missing.push(`${problem} (${rel})`)
+    }
   }
   const walk = (rel: string) => {
     for (const entry of readdirSync(join(repoRoot, rel), { withFileTypes: true })) {
@@ -94,7 +105,7 @@ function scanCitations(): Map<number, string> {
   }
   for (const root of SCAN_ROOTS) walk(root)
   for (const file of SCAN_FILES) read(file)
-  return cited
+  return { count, missing }
 }
 
 describe('the decision files', () => {
@@ -119,11 +130,8 @@ describe('the decision files', () => {
   })
 
   it('exist for every D<n> cited in the code and docs', () => {
-    const cited = scanCitations()
-    expect(cited.size).toBeGreaterThan(50) // not vacuous
-    const missing = [...cited]
-      .filter(([n]) => !numbers.has(n))
-      .map(([n, file]) => `D${n} (${file})`)
+    const { count, missing } = scanCitations(numbers)
+    expect(count).toBeGreaterThan(50) // not vacuous
     expect(missing).toEqual([])
   })
 })

@@ -587,7 +587,8 @@ export function PaySheet() {
             className="ro-ghost"
             data-slot="pay.group.whole_table"
             data-design-part="pay.scope"
-            aria-pressed={tablePicked(picks, bill, table)}
+            // One scope reads active: with everything ticked that is "The whole bill" alone.
+            aria-pressed={!everything && tablePicked(picks, bill, table)}
             onClick={() => setPicks(pickTable(picks, bill, table))}
           >
             {w.wholeTable}

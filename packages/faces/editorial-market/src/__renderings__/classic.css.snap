@@ -1164,6 +1164,16 @@
 .rm .ro-lines input[type="checkbox"]:checked { border-color: currentColor }
 .rm .ro-lines input[type="checkbox"]:checked { background: var(--rm-accent) }
 .rm .ro-lines input[type="checkbox"]:checked { box-shadow: inset 0 0 0 3px var(--rm-bg) }
+.rm .ro-lines label input[type="checkbox"]:checked { box-shadow: none }
+.rm .ro-lines label input[type="checkbox"]:checked::after { content: "" }
+.rm .ro-lines label input[type="checkbox"]:checked::after { display: block }
+.rm .ro-lines label input[type="checkbox"]:checked::after { box-sizing: border-box }
+.rm .ro-lines label input[type="checkbox"]:checked::after { width: 7px }
+.rm .ro-lines label input[type="checkbox"]:checked::after { height: 12px }
+.rm .ro-lines label input[type="checkbox"]:checked::after { margin: 1px 0 0 6px }
+.rm .ro-lines label input[type="checkbox"]:checked::after { border: solid var(--rm-on-accent) }
+.rm .ro-lines label input[type="checkbox"]:checked::after { border-width: 0 3px 3px 0 }
+.rm .ro-lines label input[type="checkbox"]:checked::after { transform: rotate(45deg) }
 .rm .ro-line-main { display: grid }
 .rm .ro-line-main { gap: 4px }
 .rm .ro-line-main { min-width: 0 }
