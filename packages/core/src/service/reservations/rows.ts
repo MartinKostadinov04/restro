@@ -73,6 +73,11 @@ export const RESERVATION_REFUSALS = [
   'night_passed',
   /** The night has passed and the actor may not write one that has (D141). */
   'past_night_denied',
+  /**
+   * A walk-in is seated now (D137 3.21), so only onto tonight: a plan showing another night does
+   * not seat one there (#497), where tonight's list would never show it.
+   */
+  'not_tonight',
   /** The reservation is not out of the book, so there is nothing to restore. */
   'reservation_not_deleted',
   /** A party of this kind cannot do this (a block is never seated, a booking never queues). */
