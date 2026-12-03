@@ -31,21 +31,19 @@ Sections 2 to 5 below can be done before the merges; the first deploy (§6) wait
 
 ## 2. The address
 
-Staging uses the address Coolify generates for the `web` service, of the form
-`https://<letters>.<server IP>.sslip.io` (D183, Martin 11-30). It needs no DNS record, and there
-is no later move to another domain. Below, **`<staging address>`** means that address, starting
-`https://`.
+Staging's address is **`https://restro.leventdev.com`** (D184, Martin 11-30), a fixed domain
+Levente controls; its DNS already points at the server. Below, **`<staging address>`** means
+exactly that, with no slash at the end. It doesn't change on a redeploy.
 
-- It must start with **`https://`**, not `http://`: sign-in cookies, Stripe's notices and the
-  wallets all need HTTPS, and the web build refuses an `http://` address. If Coolify generated an
-  `http://` address, edit it to `https://` (Coolify then fetches a certificate for it).
-- Send the lead the address once Coolify shows it (§5): it goes into three variables in §5 and the
-  Turnstile widget, and the lead needs it to prepare the variables file.
-- **Not known yet:** whether the address stays the same after a redeploy (D183; Martin is
-  asking Levente). If it ever changes, update `BETTER_AUTH_URL`, `NEXT_PUBLIC_CDN_BASE_URL` and
-  `PUBLIC_BASE_URL` (§5), add the new host to the Turnstile widget, and redeploy. Then
-  tell the lead, who moves the Stripe endpoint (check 4) and registers the wallets again for the
-  new host (check 5).
+- It goes into `BETTER_AUTH_URL` and `PUBLIC_BASE_URL` as `https://restro.leventdev.com`, and
+  into `NEXT_PUBLIC_CDN_BASE_URL` as `https://restro.leventdev.com/cdn` (§5).
+- The Turnstile widget's host name is exactly `restro.leventdev.com`.
+- Check 4's Stripe endpoint and check 5's wallet registration use this host (§8).
+- It must be served over **HTTPS** with a real certificate. Sign-in cookies, Stripe's notices and
+  the wallets all need it, and the web build refuses an `http://` address. Coolify requests a
+  Let's Encrypt certificate once the `web` service has the domain and runs. Until then the host
+  shows Coolify's self-signed default (seen 11-30). If that's still there after the first
+  deploy, ask Levente to check the DNS record and ports 80 and 443.
 
 ## 3. The project (5 minutes)
 
@@ -70,10 +68,10 @@ projects on the same server.
 
 ## 5. The domain and the variables (15 minutes)
 
-**Domain.** Open the `web` service → **Domains**. Coolify has filled in a generated
-`sslip.io` address; make it `https://…sslip.io:3000` (https, and `:3000` at the end). The
-`:3000` tells Coolify which port inside the container the site answers on; visitors never see
-it. Send the lead the address without `:3000`: that is the `<staging address>`. Leave **`worker`** and **`sim-pos`** without a domain: they are reached only by the web app,
+**Domain.** Open the `web` service → **Domains**. Replace the generated `sslip.io` address
+with `https://restro.leventdev.com:3000` (https, and `:3000` at the end). The `:3000` tells
+Coolify which port inside the container the site answers on; visitors never see it, and the
+`<staging address>` is the same without it. Leave **`worker`** and **`sim-pos`** without a domain: they are reached only by the web app,
 over the project's private network. Add no port mappings anywhere.
 
 **Variables.** The lead fills a git-ignored file on this PC, `E:\Restro\.env.staging.local`,
@@ -168,13 +166,13 @@ repository.
 
 - **Check 4 (signed notices):** once staging runs, the lead connects a staging venue to a Stripe
   **test** connected account and adds a test-mode endpoint in Stripe at
-  `<staging address>/api/payments/notices/stripe`. Its signing secret becomes
+  `https://restro.leventdev.com/api/payments/notices/stripe` (D184). Its signing secret becomes
   `STRIPE_NOTICE_SECRET` (§5); you paste it and redeploy. Until then the route answers 503 on
   purpose and Stripe retries.
-- **Check 5 (Apple Pay and Google Pay):** no purchase is needed. The `<staging address>` is the
-  one host (D183), so check 5 runs on it as soon as staging runs. A wallet registration belongs
-  to one exact host: if the address ever changes (§2), the new host must be registered again.
-  An agent registers that exact host with Stripe for
+- **Check 5 (Apple Pay and Google Pay):** no purchase is needed. The host is
+  `restro.leventdev.com` (D184), so check 5 runs on it once staging runs with a real
+  certificate (§2). A wallet registration belongs to one exact host. An agent registers that
+  host with Stripe for
   test mode through the API; then you open the guest page on your phone and tap the wallet, with
   a real card already in it: with test keys Stripe does not charge it (`staging-deploy.md` §8).
 

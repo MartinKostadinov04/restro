@@ -18,7 +18,7 @@ Every source, the manual editor included, enters through `apply()`. Only the pub
 
 **Paying in the app, part 2 (Oct 25, 2026; D125–D127, spec #102)** added the `PaymentProvider` seam beside the service connector, the payment tables and the platform-level `provider_notices` inbox (all written only in `core/service`), the payment route with its failure rules, and the guest pay commands. It is described in Paying in the app, under Outbound: orders and tables. The platform sections name no provider: the first one is named only in the connector section at the end and in the decision records (build order, decisions list). Paying is built against `sim-pay`, a simulated payment provider that stays as the test double, and the first real provider must pass the same conformance suite in its sandbox.
 
-**Since then (to Dec 3, 2026)** the design record replaced the theme and the menus' layout (decisions 128 to 131), reservations (decisions 134 to 141) and song requests (decisions 162 to 174, and D182) were built as modules (D155), Restro may refund a line staff mark not served (D148), guest events got their own writer (D142), and staging moved to Coolify (D172, D179, D183). The sections below say where each sits.
+**Since then (to Dec 3, 2026)** the design record replaced the theme and the menus' layout (decisions 128 to 131), reservations (decisions 134 to 141) and song requests (decisions 162 to 174, and D182) were built as modules (D155), Restro may refund a line staff mark not served (D148), guest events got their own writer (D142), and staging moved to Coolify (D172, D179, D184). The sections below say where each sits.
 
 ## Core rules
 

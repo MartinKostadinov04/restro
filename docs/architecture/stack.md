@@ -4,7 +4,7 @@ Oct 8, 2026 · @Martin · brought up to date for ordering on Oct 22, 2026 (D110�
 
 **This file and `data-architecture.md` beside it are the one architecture source (Martin, 12-03).** The live document they used to mirror is retired. Where they and a decision differ, the decision wins; where they and the code on `staging` differ, say so in a pull request that fixes one or the other.
 
-Restro runs as one TypeScript repository deployed as two small Node processes, a Next.js web app and a pg-boss worker. Staging runs them on Coolify on Martin's own server in the EU (D172, D183); production's host is open (D172). Postgres holds both the data and the job queue, Cloudflare R2 is to serve menus, images and backups (staging keeps its files on a local volume, D172), and Cloudflare's free proxy is to guard the web app. At pilot traffic the platform should cost about $10–15 a month: every choice favours few moving parts and free tiers over scale, because traffic is low (Martin, 2026-10-08).
+Restro runs as one TypeScript repository deployed as two small Node processes, a Next.js web app and a pg-boss worker. Staging runs them on Coolify on Martin's own server in the EU (D172, D184); production's host is open (D172). Postgres holds both the data and the job queue, Cloudflare R2 is to serve menus, images and backups (staging keeps its files on a local volume, D172), and Cloudflare's free proxy is to guard the web app. At pilot traffic the platform should cost about $10–15 a month: every choice favours few moving parts and free tiers over scale, because traffic is low (Martin, 2026-10-08).
 
 ## Kickoff amendments (2026-10-08)
 
@@ -51,7 +51,7 @@ Each layer takes the most widely used tool that has a free or usage-priced tier,
 | Interface text | next-intl (BG, EN) | Interface strings only; menu text comes from snapshots | — |
 | Tests | Vitest, fast-check, Playwright, MSW with recorded Barsy responses, the `sim-pos` simulator, and `sim-pay` with the first provider's sandbox for payments | Agents can check their own work; property tests guard "more cautious than the till" | — |
 | Code checks | Biome (lint + format), `tsc --noEmit`, dependency-cruiser | One fast tool, import rules that enforce the architecture, and gitleaks so no secret is ever committed | ESLint + Prettier: more configuration |
-| Hosting | Staging: Coolify on Martin's own server in the EU, building from `staging` (D172, D179, D183). Production: open (D172) | Always-on processes for the queue. Cloudflare's free proxy is to sit in front: rate limits, Turnstile bot checks, and a cached static guest page that keeps menus up even if the host is down | Vercel: Hobby is non-commercial, Pro is $20 a seat plus a separate worker host. Railway was the kickoff's choice until D172 |
+| Hosting | Staging: Coolify on Martin's own server in the EU, building from `staging` (D172, D179, D184). Production: open (D172) | Always-on processes for the queue. Cloudflare's free proxy is to sit in front: rate limits, Turnstile bot checks, and a cached static guest page that keeps menus up even if the host is down | Vercel: Hobby is non-commercial, Pro is $20 a seat plus a separate worker host. Railway was the kickoff's choice until D172 |
 | Monitoring | Sentry (EU region, no personal data; chosen, not wired yet), guest events in our own Postgres, a Healthchecks.io watchdog, phone alerts by Telegram and Web Push | Errors; funnel data we own and Martin can query in SQL or Power BI (H1–H3); a phone alert within a minute when orders or money get stuck | PostHog: another vendor and a consent question; paid APM |
 
 ## UI libraries: in use, and considered but not adopted
@@ -198,7 +198,7 @@ Code reaches production only through a green pull request and a check on staging
 | --- | --- | --- | --- |
 | Local / agent | Node + Postgres (a container or a dev database) | Recorded fixtures (MSW) only | Building and tests |
 | CI | GitHub Actions with a Postgres service container | Recorded fixtures | Every pull request, and pushes to `main`, `staging` and any feature set's own branch (`<area>/foundation`) |
-| Staging | Coolify on Martin's own server in the EU, at the `sslip.io` address Coolify generates (D172, D183): web, worker and `sim-pos` from `docker-compose.staging.yml` | Reads: a pilot venue, through its own API user. Writes: the Barsy test installation only (D33). `sim-pos` runs beside it (Martin's OK, 11-25) | Builds from the `staging` branch (D179); Martin walks changes there before promoting them |
+| Staging | Coolify on Martin's own server in the EU, at `https://restro.leventdev.com`, a fixed domain Levente controls (D172, D184): web, worker and `sim-pos` from `docker-compose.staging.yml` | Reads: a pilot venue, through its own API user. Writes: the Barsy test installation only (D33). `sim-pos` runs beside it (Martin's OK, 11-25) | Builds from the `staging` branch (D179); Martin walks changes there before promoting them |
 | Production | Open (D172) | Pilot venues, one API user each | Live |
 
 `sim-pos` runs locally and in CI as the pilot POS's stand-in; source kind `sim` is refused by the worker in production and hidden from the source picker there.
