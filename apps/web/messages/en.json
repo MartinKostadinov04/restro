@@ -3920,7 +3920,8 @@
       "table_missing": "That Table is gone. Pick another, or “No Table”.",
       "invalid_command": "Something in the change isn't right. Reload the page and try again."
     },
-    "sf_pin_a_pay_rule": "The pay rule a party carries"
+    "sf_pin_a_pay_rule": "The pay rule a party carries",
+    "sf_pin_a_payment_link": "Send the payment link, or mark Paid in cash"
   },
   "songs": {
     "title": "Song requests",
