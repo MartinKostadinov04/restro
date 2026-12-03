@@ -88,6 +88,9 @@ export interface PrepaymentRowView {
   readonly dispute: string | null
 }
 
+/** The song request a song payment is of (#796), as its money rows name it. */
+export type SongView = PaymentSong
+
 /** One song request's card payment taken, on its request's night (#796): named by its song. */
 export interface SongPaymentRowView {
   readonly paymentId: string

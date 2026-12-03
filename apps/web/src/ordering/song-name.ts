@@ -2,11 +2,12 @@
 // How a song payment's money rows name its song request (#796): the song's title and artist, a
 // free-standing greeting as a greeting, and a song whose row has expired (D174) by the payment's
 // number. Never the guest's name and never a table: a song payment has neither.
-import type { PaymentSong } from '@restro/core/service'
 import { useTranslations } from 'next-intl'
 
+import type { SongView } from '@/server/tonight/payment-view'
+
 /** The words that name a song payment's song request. */
-export function useSongName(): (song: PaymentSong, paymentNumber: string) => string {
+export function useSongName(): (song: SongView, paymentNumber: string) => string {
   const t = useTranslations('tonight')
   return (song, paymentNumber) => {
     if (song.greeting) return t('sq_name_gr')
