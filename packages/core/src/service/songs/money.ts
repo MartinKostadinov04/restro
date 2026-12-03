@@ -35,13 +35,7 @@
 
 import { createHash } from 'node:crypto'
 
-import {
-  alerts,
-  payments,
-  SONG_STANDING_PAYMENT_STATES,
-  songRequests,
-  songSupports,
-} from '@restro/db'
+import { alerts, payments, SONG_STANDING_PAYMENT_STATES, songSupports } from '@restro/db'
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
@@ -58,7 +52,6 @@ import {
   type SongSupport,
   songCaptureMinor,
   songPaymentStep,
-  supportsOf,
 } from './rows'
 
 /**
@@ -420,14 +413,9 @@ export async function songHoldChecked(
     // key is judged by the session guard alone); a hash is compared and kept, never the key.
     const cardHash = read.cardKey === null ? null : cardHashOf(stx.venueId, read.cardKey)
     if (cardHash !== null && (await cardAlreadyStands(stx, request.id, payment.id, cardHash))) {
-      const letGo = await songHoldUnknown(stx, { paymentId: payment.id, reason: 'same_card' })
-      // Recomputed as `addSupport` does it, so the shown number never drifts from the rows.
-      const supporters = (await supportsOf(stx, request.id)).length
-      await stx.tx
-        .update(songRequests)
-        .set({ supporters, ...stx.provenance, updatedAt: sql`now()` })
-        .where(eq(songRequests.id, request.id))
-      return letGo
+      // The shown `supporters` does not change: the refused support is not withdrawn, and the
+      // order's count reads the payment's state, so there is nothing to recompute or write.
+      return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'same_card' })
     }
     if (cardHash !== null) {
       await stx.tx

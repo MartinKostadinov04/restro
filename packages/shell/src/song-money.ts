@@ -97,6 +97,11 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
   }
   // Marked played with the money still in flight (the hold standing, or a refused capture being let
   // go): the paid line comes from a captured payment alone, never from the play-mark (D72).
+  // His refused tap is read before the play-mark too (#747): a `same_card` hold is being let go,
+  // not processed, and `settling` would say the venue is still taking his money. `songStage`
+  // substitutes `released` for a `cancelling` payment everywhere else; the played path keeps the
+  // raw state, because a refused capture does read `settling` there.
+  if (view.reason === 'same_card') return 'sameCard'
   if (view.status === 'played') return 'settling'
   if (view.status === 'withdrawn') return 'withdrawn'
   if (view.status === 'not_played' || view.status === 'refused') return 'notPlayed'

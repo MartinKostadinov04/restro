@@ -147,6 +147,11 @@ describe('which line is true for a song request', () => {
     expect(
       songMoneyOutcome({ status: 'played', moneyState: 'released', reason: 'same_card' }),
     ).toBe('sameCard')
+    // The hold is still being let go when the song plays: `settling` would be about money the
+    // venue is taking, and nothing is being taken from him.
+    expect(
+      songMoneyOutcome({ status: 'played', moneyState: 'cancelling', reason: 'same_card' }),
+    ).toBe('sameCard')
     expect(
       songMoneyOutcome({ status: 'waiting', moneyState: 'released', reason: 'same_card' }),
     ).toBe('sameCard')
