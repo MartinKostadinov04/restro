@@ -492,6 +492,27 @@ function TiedResend({
 }
 
 /**
+ * The note for a request he joined (#784), or null. It is drawn only while it explains something the
+ * row beside it does not: a paid request's note while the card step is open, a free one's while the
+ * request is waiting or with the DJ. Once that ends, however it ends, the row's own line is the only
+ * thing speaking. The request is read from the host's list (D72); one not read back yet has no note.
+ */
+function joinedNote(
+  joinedId: string | null,
+  mine: readonly SongGuestRequest[],
+  words: { readonly mine: { readonly joined: string; readonly joinedFree: string } },
+): string | null {
+  if (joinedId === null) return null
+  const request = mine.find((one) => one.id === joinedId)
+  if (request === undefined) return null
+  const kind = songStage(request).kind
+  if (request.isFree) {
+    return kind === 'waiting' || kind === 'with_dj' ? words.mine.joinedFree : null
+  }
+  return kind === 'card' ? words.mine.joined : null
+}
+
+/**
  * The reasons this request's own report may name (#530, row 1.18), in Menu design's order. **The
  * list follows the request's kind and never its money state**: a song with no greeting offers
  * *song*, *money* and *other*; a tied greeting adds *greeting*; a greeting on its own has no song
@@ -1008,9 +1029,9 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
           {canAsk && songs.picked !== null ? (
             <Decide songs={songs} state={state} words={words} locale={locale} />
           ) : null}
-          {songs.joined && songs.picked === null ? (
+          {songs.picked === null && joinedNote(songs.joined, state.mine, words) !== null ? (
             <p role="status" className="sg-note">
-              {words.mine.joined}
+              {joinedNote(songs.joined, state.mine, words)}
             </p>
           ) : null}
           {songs.refusal !== null && songs.picked === null ? (

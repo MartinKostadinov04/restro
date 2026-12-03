@@ -121,7 +121,7 @@ export function useSongs(
   const [sentGreetings, setSentGreetings] = useState<Readonly<Record<string, string>>>({})
   const [asking, setAsking] = useState(false)
   const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
-  const [joined, setJoined] = useState(false)
+  const [joined, setJoined] = useState<string | null>(null)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [resendingTied, setResendingTied] = useState<string | null>(null)
   const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
@@ -335,7 +335,7 @@ export function useSongs(
   const pick = useCallback((song: SongChoice | null) => {
     setPicked(song)
     setRefusal(null)
-    setJoined(false)
+    setJoined(null)
     actionId.current = null
   }, [])
 
@@ -365,7 +365,7 @@ export function useSongs(
           if (!parsed.success) throw new Error('unreadable answer')
           const answer: SongAskReply = parsed.data
           if (answer.ok) {
-            setJoined(answer.supported)
+            setJoined(answer.supported ? answer.songRequestId : null)
             if (answer.payment !== null) {
               const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
               writeKept(tabStorage(), venue, next)

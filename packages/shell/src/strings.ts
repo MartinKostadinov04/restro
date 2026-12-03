@@ -690,6 +690,7 @@ export interface SongStrings {
     readonly greetingReleasingNotInTime: (minutes: number) => string
     readonly releasing: string
     readonly joined: string
+    readonly joinedFree: string
   }
   /**
    * Tonight's queue as the whole room reads it, and the one button that supports a request
@@ -1546,7 +1547,8 @@ const EN: Strings = {
       greetingReleasingNotInTime: (minutes) =>
         `It was not read out within ${minutes} minutes, so we are releasing the money. It was only held, never taken.`,
       releasing: 'The money was only held, never taken, and it is being released.',
-      joined: 'You joined a request somebody else already made, at the same price.',
+      joined: 'This song was already asked for, so you joined that request at the same price.',
+      joinedFree: 'This song was already asked for, so you joined that request.',
     },
     queue: {
       title: 'Tonight’s queue',
@@ -2257,7 +2259,8 @@ const BG: Strings = {
       greetingReleasingNotInTime: (minutes) =>
         `Не беше прочетен в рамките на ${minutes} минути, затова освобождаваме сумата. Беше само запазена, не е взета.`,
       releasing: 'Сумата беше само запазена, не е взета, и сега се освобождава.',
-      joined: 'Присъединихте се към заявка, която друг вече е направил, на същата цена.',
+      joined: 'Тази песен вече е заявена, затова се присъединихте към тази заявка на същата цена.',
+      joinedFree: 'Тази песен вече е заявена, затова се присъединихте към тази заявка.',
     },
     queue: {
       title: 'Опашката тази вечер',

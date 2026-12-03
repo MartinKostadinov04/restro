@@ -84,7 +84,7 @@ const binding = (one: Mine): SongsBinding =>
     ask: vi.fn(),
     asking: false,
     refusal: null,
-    joined: false,
+    joined: null,
     withdraw: vi.fn(),
     withdrawing: null,
     queue: null,
