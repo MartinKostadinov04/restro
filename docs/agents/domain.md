@@ -38,7 +38,7 @@ Every grilling keeps a **decision log** (D114): `docs/deliverables/<date>-<slug>
 - **Wiring, when the decisions are written up:**
   1. Every **firm** row points to binding text, never to the log alone. A decision too small for its own D-number is folded into the nearest D-file or ticket. `scripts/decisions.test.ts` checks this.
   2. Every new D-file names its log in its sources line, so a reader can go from the binding text to the decisions behind it.
-  3. Every **open**, **later** and **on request** row points to a ticket, a D-file or `docs/open-items.md`.
+  3. Every **open**, **later** and **on request** row points to a ticket (an issue on the board, D188) or a D-file.
   4. The resolution comment (wayfinder) and the map's pointer link the log.
 - **Closing:** a log is final once its ticket is resolved and its decisions are committed. After that it is kept as is (D114). A later change is a new D-number that supersedes the old one, and the log stays as the record of what was decided then.
 - **Revisiting:** when a D-number alone does not say enough, the `revisit-decision` skill reads its log and the deliverables behind it.

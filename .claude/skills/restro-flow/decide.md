@@ -12,8 +12,8 @@ Martin asks how something works today, or why it is the way it is.
 
 ## Decide
 
-A product or business decision that is Martin's to make: pricing, pilot order, a rule for owners, anything in `docs/open-items.md` under his name.
+A product or business decision that is Martin's to make: pricing, pilot order, a rule for owners, any item on the board with Owner `Martin` (D188, `docs/agents/issue-tracker.md` → The board).
 
 1. **Grill** with `grilling`, plus `domain-modeling` when the decision names or renames a concept, keeping the decision log (`build.md` Feature step 1). Every question carries a recommendation; the lead supplies the facts (research in `docs/deliverables/` and the older `docs/research/`, the code, the decisions already in force).
-2. **Record** the outcome as `domain-modeling`'s ADR: a new `docs/decisions/D<n>.md` with its index row (`docs/agents/domain.md`), or a one-line answer in `docs/open-items.md` when it does not meet the ADR bar (hard to reverse, surprising without context, a real trade-off). A decision that adds, changes or removes anything a guest can do in the menu revises `docs/guides/menu-template-functionality.md` in the same change.
+2. **Record** the outcome as `domain-modeling`'s ADR: a new `docs/decisions/D<n>.md` with its index row (`docs/agents/domain.md`), or the answer as a comment on its issue, which then closes or moves on the board, when it does not meet the ADR bar (hard to reverse, surprising without context, a real trade-off). A decision that adds, changes or removes anything a guest can do in the menu revises `docs/guides/menu-template-functionality.md` in the same change.
 3. **Tickets** only when the decision changes code: continue in `change.md` or `build.md`.
