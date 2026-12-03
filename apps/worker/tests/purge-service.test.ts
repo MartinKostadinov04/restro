@@ -8,8 +8,9 @@
 // row of the venue, and the hourly tick closes the ended service days. Skipped without a database
 // or the purge role.
 // Payments (#112) go 18 months after they settled (`retain_until`), with their lines and steps, and
-// none a moment before; one waiting for a manager's answer, with an open dispute or not settled
-// stays. A venue's purge waits while one of its payments is kept, and erases nothing meanwhile.
+// none a moment before, one waiting for a manager's answer among them; one with an open dispute or
+// not settled stays. A venue's purge waits while one of its payments is kept, and erases nothing
+// meanwhile; an unanswered one holds it only to its own 18 months.
 // The catalogue step (#522) erases a song row nothing refers to any more 30 days after it was last
 // taken from the music service, keeps one a request or a cooldown names, and erases the search's
 // spent days past their quarter. And the whole purge's declared record of the keys into the tables
@@ -800,9 +801,21 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       )
     await refund(due)
     await refund(later)
-    // Waiting for a manager's answer, or disputed and still open: kept, however old.
+    // Waiting for a manager's answer: due at its 18 months like any other payment, and none
+    // before (Martin 12-03): an unanswered question does not keep the money record for ever.
     const asking = await settledPayment(v, t, s, UNTIL_DUE, 'unconfirmed', 'close_unknown')
+    const askingLater = await settledPayment(v, t, s, UNTIL_KEPT, 'unconfirmed', 'lines_not_back')
+    // Disputed and still open: kept, however old, whether or not it also waits for an answer.
     const disputed = await settledPayment(v, t, s, UNTIL_DUE, 'released', 'cancelled', 'open')
+    const askingDisputed = await settledPayment(
+      v,
+      t,
+      s,
+      UNTIL_DUE,
+      'unconfirmed',
+      'close_unknown',
+      'open',
+    )
     // The due one never freed its payment table (R9): its lease goes with it; the kept one's stays.
     const lease = async (holder: string) => {
       const key = newId('tb')
@@ -820,9 +833,9 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       query('select holder from restro.locks where scope = $1 and key = $2', ['payment_table', key])
     const { counts } = await purgeService({ purgePool }, { tenantId, now: NOW })
     expect(counts).toMatchObject({
-      payments: 1,
-      payment_lines: 1,
-      payment_steps: 1,
+      payments: 2,
+      payment_lines: 2,
+      payment_steps: 2,
       payment_refunds: 1,
       locks: 1,
     })
@@ -834,26 +847,38 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     ).toHaveLength(1)
     expect(await leaseOf(dueLease)).toEqual([])
     expect(await leaseOf(laterLease)).toEqual([{ holder: later }])
-    expect(await exists('payments', due)).toBe(false)
-    expect(await query('select 1 from restro.payment_lines where payment_id = $1', [due])).toEqual(
-      [],
-    )
-    expect(await query('select 1 from restro.payment_steps where payment_id = $1', [due])).toEqual(
-      [],
-    )
-    for (const kept of [later, closedDispute, asking, disputed, ids.payment ?? '']) {
+    for (const gone of [due, asking]) {
+      expect(await exists('payments', gone)).toBe(false)
+      expect(
+        await query('select 1 from restro.payment_lines where payment_id = $1', [gone]),
+      ).toEqual([])
+      expect(
+        await query('select 1 from restro.payment_steps where payment_id = $1', [gone]),
+      ).toEqual([])
+    }
+    for (const kept of [
+      later,
+      askingLater,
+      closedDispute,
+      disputed,
+      askingDisputed,
+      ids.payment ?? '',
+    ]) {
       expect(await exists('payments', kept)).toBe(true)
     }
     expect(
       await query('select 1 from restro.payment_lines where payment_id = $1', [later]),
     ).toHaveLength(1)
-    // A second later, the next one goes.
+    // A second later, the next two go, the unanswered one among them; the open disputes stay.
     const next = await purgeService(
       { purgePool },
       { tenantId, now: new Date(NOW.getTime() + 2000) },
     )
-    expect(next.counts).toMatchObject({ payments: 1 })
+    expect(next.counts).toMatchObject({ payments: 2 })
     expect(await exists('payments', later)).toBe(false)
+    expect(await exists('payments', askingLater)).toBe(false)
+    expect(await exists('payments', disputed)).toBe(true)
+    expect(await exists('payments', askingDisputed)).toBe(true)
   })
 
   it('makes the purge of a venue wait while one of its payments is kept, erasing nothing', async () => {
@@ -880,6 +905,35 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       const second = await purgeVenue({ purgePool, pool, store }, { tenantId, venueId: v })
       expect(second.status).toBe('purged')
       expect(await exists('payments', kept)).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("purges a deleted venue whose last payment still waits for a manager's answer, at its 18 months", async () => {
+    // Nobody can answer a deleted venue's question any more: the payment is kept to its own 18
+    // months and no longer, so the venue's purge (D83) is not held for ever (Martin 12-03).
+    const { venueId: v, tableId: t } = await venueWithTable('Unanswered Bar')
+    const s = await sitting(v, t, OLD_DAY, UNTIL_DUE)
+    const keptUntil = new Date(Date.now() + 86_400_000).toISOString()
+    const asking = await settledPayment(v, t, s, keptUntil, 'unconfirmed', 'close_unknown')
+    await query(`update restro.venues set archived_at = now() - interval '31 days' where id = $1`, [
+      v,
+    ])
+    const root = await mkdtemp(path.join(tmpdir(), 'restro-unanswered-purge-'))
+    try {
+      const store = new LocalPublishStore({ rootDir: root })
+      const first = await purgeVenue({ purgePool, pool, store }, { tenantId, venueId: v })
+      expect(first.status).toBe('payments_kept')
+      expect(await exists('payments', asking)).toBe(true)
+      await query(
+        `update restro.payments set retain_until = now() - interval '1 second' where id = $1`,
+        [asking],
+      )
+      const second = await purgeVenue({ purgePool, pool, store }, { tenantId, venueId: v })
+      expect(second.status).toBe('purged')
+      expect(await exists('payments', asking)).toBe(false)
+      expect(await query('select 1 from restro.venues where id = $1', [v])).toEqual([])
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -1050,7 +1104,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
         `select count(*)::int as n from restro.${table}
           where payment_id in (select id from restro.payments p
                                 where p.retain_until is not null and p.retain_until <= $1
-                                  and p.settled_at is not null and p.state <> 'unconfirmed'
+                                  and p.settled_at is not null
                                   and (p.dispute is null or p.dispute <> 'open'))`,
         [NOW],
       )

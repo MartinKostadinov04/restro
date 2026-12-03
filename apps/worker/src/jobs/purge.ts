@@ -22,7 +22,9 @@
 //
 // A venue's payments are money records kept 18 months (D122 §9): a deleted venue is purged only
 // once every payment of it is due (#112, with D83), so its purge waits (`payments_kept`) while one
-// is not settled, waits for a manager's answer, has an open dispute, or is inside its 18 months.
+// is not settled, has an open dispute, or is inside its 18 months. One still waiting for a
+// manager's answer is due at its 18 months like the rest (Martin 12-03): a deleted venue's staff
+// can answer nothing, and the question would otherwise hold the venue's purge for ever.
 //
 // Every purge is one transaction on the purge role, scoped to the tenant (row-level security
 // applies to that role as to the app's), and ends with a content-free `purge_log` row. The files
@@ -452,12 +454,16 @@ export const PAYMENT_NAMING_TABLES: readonly string[] = [
 ]
 
 /**
- * A payment past its retention (#112): settled 18 months ago (`retain_until`), and neither waiting
- * for a manager's answer nor disputed and still open. Its lines and steps go with it.
+ * A payment past its retention (#112): settled 18 months ago (`retain_until`), and not disputed
+ * and still open. Its lines and steps go with it. One waiting for a manager's answer (`unconfirmed`)
+ * is due like any other (Martin 12-03): the 18 months cover the longest card dispute window, an
+ * unanswered question does not lengthen that purpose, and the venue's own records of the sale are
+ * its receipt and the provider's statement, not this row. Every move into `unconfirmed` sets
+ * `settled_at` (the `payments_settled` check) and `retain_until` with it.
  */
 function paymentDue(now: SQL | Date): SQL {
   return sql`settled_at is not null and retain_until is not null and retain_until <= ${now}
-    and state <> 'unconfirmed' and (dispute is null or dispute <> 'open')`
+    and (dispute is null or dispute <> 'open')`
 }
 
 /** True while a payment of the venue is not due: the venue's purge waits for it. */
@@ -1285,7 +1291,7 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *     any more. A row without `retain_until` is never due.
  *   - at their `retain_until` (18 months after they settled, #112): the payments with their lines
  *     and steps, first, so the sent orders and sittings they name may go in the same run. One
- *     waiting for a manager's answer or with an open dispute is kept.
+ *     with an open dispute is kept; one waiting for a manager's answer is not.
  *
  * The song requests (#521) go by the same two classes: the night's working set after 31 days (the
  * awaiting-play set, the cooldowns), one supporter's row and his request after 18 months, with the
