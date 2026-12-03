@@ -61,6 +61,8 @@ export const PIN_FALL_ACTIONS = [
   'block',
   /** Set or take away the pay rule a party carries (#334). */
   'pay_rule',
+  /** Send a booking's payment link, or record that it was paid in cash (#583, #699). */
+  'payment_link',
   /** End the night, with its preview. */
   'end_night',
 ] as const
@@ -94,6 +96,8 @@ export const DEFAULT_PIN_FALL: Readonly<Record<PinFallAction, PinFall>> = {
   block: 'pin',
   // The party's pay rule touches money, which is D141's own line for four digits (#334).
   pay_rule: 'pin',
+  // Sending the link and recording cash are manager acts on money, D141's line for four digits.
+  payment_link: 'pin',
   end_night: 'pin',
 }
 
@@ -217,15 +221,17 @@ export function pinFallActionOf(type: string, payload: unknown): PinFallAction |
     case 'block.remove':
       return 'block'
     // A booking's prepayment amount (#582) is money on a reservation: the pay rule's line and key.
-    // Sending the payment link and recording cash (#583) are money on a reservation too.
     case 'reservation.set_pay_rule':
     case 'reservation.prepayment_amount':
     case 'reservation.record_money':
-    case 'reservation.send_payment_link':
-    case 'reservation.paid_in_cash':
     // A prepaid party's deduction in the POS (D180) is money on a reservation too.
     case 'reservation.deducted_at_pos':
       return 'pay_rule'
+    // Sending the payment link and recording cash (#583) need `reservations.manage`, not the pay
+    // rule's key, so they have a line of their own: the screen names what it governs (#699).
+    case 'reservation.send_payment_link':
+    case 'reservation.paid_in_cash':
+      return 'payment_link'
     case 'night.end':
       return 'end_night'
     default:

@@ -41,6 +41,7 @@ export const PIN_FALL_ROWS = [
   { action: 'copy', fall: 'pin' },
   { action: 'block', fall: 'pin' },
   { action: 'pay_rule', fall: 'pin' },
+  { action: 'payment_link', fall: 'pin' },
   { action: 'end_night', fall: 'pin' },
 ] as const
 

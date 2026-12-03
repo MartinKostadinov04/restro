@@ -81,8 +81,8 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'prepayment.captured': null,
   // #583: the payment link and cash are money on a reservation; the guest's pay step and the
   // worker's warning nobody on staff taps.
-  'reservation.send_payment_link': 'pay_rule',
-  'reservation.paid_in_cash': 'pay_rule',
+  'reservation.send_payment_link': 'payment_link',
+  'reservation.paid_in_cash': 'payment_link',
   // D180: the deduction in the POS is money on a reservation.
   'reservation.deducted_at_pos': 'pay_rule',
   'reservation.guest_pay': null,
@@ -193,6 +193,20 @@ describe('where the PIN falls', () => {
     expect(status('finished')).toBe('status')
   })
 
+  it('gives the payment link and Paid in cash their own line, on the PIN (#699)', () => {
+    // They need `reservations.manage`, not the pay rule's key, so the pay rule's line cannot name them.
+    expect(RESERVATION_COMMANDS['reservation.send_payment_link'].permission).toBe(
+      'reservations.manage',
+    )
+    expect(RESERVATION_COMMANDS['reservation.paid_in_cash'].permission).toBe('reservations.manage')
+    expect(DEFAULT_PIN_FALL.payment_link).toBe('pin')
+    // Moving one line leaves the other where it was.
+    const chosen = storedPinActions({ payment_link: 'tap' })
+    expect(fallOf(chosen, 'payment_link')).toBe('tap')
+    expect(fallOf(chosen, 'pay_rule')).toBe('pin')
+    expect(PinActionsSchema.safeParse({ payment_link: 'tap' }).success).toBe(true)
+  })
+
   it('takes a venues own choice, and ignores a stored value it cannot read', () => {
     const chosen = storedPinActions({
       status: 'pin',
@@ -226,6 +240,7 @@ describe('where the PIN falls', () => {
       'copy',
       'block',
       'pay_rule',
+      'payment_link',
       'end_night',
     ])
     expect(actionsBehindPin({ status: 'pin', create: 'tap', edit: 'tap' })).toEqual([
@@ -238,6 +253,7 @@ describe('where the PIN falls', () => {
       'copy',
       'block',
       'pay_rule',
+      'payment_link',
       'end_night',
     ])
   })
