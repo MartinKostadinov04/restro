@@ -233,12 +233,34 @@ export const SONGS_CSS = `${TOKENS}
   max-width: 100%;
   height: auto;
 }
+/* The provider's two files, one per scheme, on the page's own background (no plate of ours). */
+.sg-source .sg-mark-dark {
+  display: none;
+}
+.rm[data-scheme="dark"] .sg-source .sg-mark-light {
+  display: none;
+}
+.rm[data-scheme="dark"] .sg-source .sg-mark-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  .rm[data-scheme="auto"] .sg-source .sg-mark-light {
+    display: none;
+  }
+  .rm[data-scheme="auto"] .sg-source .sg-mark-dark {
+    display: block;
+  }
+}
 .sg-source a:active {
   background: color-mix(in srgb, var(--rm-text) 10%, transparent);
 }
 .sg-terms {
+  margin: 0;
   color: var(--rm-muted);
   font-size: calc(14px * var(--rm-type));
+}
+.sg-terms a {
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
 }

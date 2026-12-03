@@ -83,7 +83,9 @@ export function faceContractSuite(name: string, options: FaceContractSuiteOption
           })
           const html = await songs({ view, songs: stubSongs() })
           const label = `${first.name}, ${channel}`
-          expect(html, label).toContain(`src="${SONG_SOURCE.markFiles[SONG_SOURCE.mark]}"`)
+          const files = SONG_SOURCE.markFiles[SONG_SOURCE.mark]
+          expect(html, label).toContain(`src="${files.light}"`)
+          expect(html, label).toContain(`src="${files.dark}"`)
           expect(html, label).toContain(`href="${SONG_SOURCE.markHref}"`)
           expect(html, label).toContain(`href="${SONG_SOURCE.termsHref}"`)
         }
