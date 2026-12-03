@@ -338,13 +338,13 @@ export interface Can {
   readonly endNight: boolean
 }
 
-/** Everything the Tonight screen draws. */
 /** Phone ordering tonight where it is not running: when it starts, or that it does not (S4). */
 export type PhoneOrders =
   | { readonly state: 'later'; readonly at: string }
   | { readonly state: 'none' }
   | null
 
+/** Everything the Tonight screen draws. */
 export interface TonightView {
   readonly venueId: string
   /** The POS' name for `{source}`. */
