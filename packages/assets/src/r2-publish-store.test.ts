@@ -68,7 +68,7 @@ describe('R2PublishStore', () => {
 
   it('deletes the key of a path, and refuses a path outside the shapes', async () => {
     const { store, send } = makeStore()
-    const file = tableTokenPath('Ab3dEfGh1jKlMnOpQrStUv')
+    const file = tableTokenPath('fake_table_code_000001')
     await store.delete(file)
     const command = send.mock.calls[0]?.[0] as DeleteObjectCommand
     expect(command).toBeInstanceOf(DeleteObjectCommand)
