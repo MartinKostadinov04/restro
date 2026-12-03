@@ -240,7 +240,7 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
         {
           tenantId: world.tenantId,
           venueId: 'vn_0000000000000000000000',
-          retired: ['Ab3dEfGh1jKlMnOpQrStUv'],
+          retired: ['fake_table_code_000001'],
         },
       ),
     ).toEqual({ status: 'unknown_venue' })

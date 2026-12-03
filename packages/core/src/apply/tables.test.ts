@@ -682,8 +682,8 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
         },
       })
       const resolved = readVenueQr(row?.settings, 'http://localhost:3000')
-      expect(qrAddress(resolved, 'Ab3dEfGh1jKlMnOpQrStUv')).toBe(
-        'https://menu.club.bg/t/Ab3dEfGh1jKlMnOpQrStUv',
+      expect(qrAddress(resolved, 'fake_table_code_000001')).toBe(
+        'https://menu.club.bg/t/fake_table_code_000001',
       )
 
       // Back to ours with the default base address: the pattern is kept.

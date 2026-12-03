@@ -5,7 +5,7 @@ import { SAMPLE_TILL_LABEL } from '@/fields/samples'
 import type { HallView, MenuShown, TableRowView, TablesView } from '@/server/tables/view'
 
 export const VENUE_ID = 'vn_0123456789ABCDEFGHIJKL'
-export const TOKEN_A = 'Ab3dEfGh1jKlMnOpQrStUv'
+export const TOKEN_A = 'fake_table_code_000001'
 export const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 3"><path d="M0 0h1v1H0z"/></svg>'
 

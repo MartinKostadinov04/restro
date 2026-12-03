@@ -115,18 +115,20 @@ export async function readPayFirstOverview(
     const possible = await payFirstPossibleAt(tx, venueId)
     const areaIds = Object.keys(settings.groups).filter((id) => id.startsWith('ar_'))
     const tableIds = Object.keys(settings.tables)
-    const [liveAreas, liveTables] = await Promise.all([
+    // One after the other: both run on this transaction's one connection (#572).
+    const liveAreas =
       areaIds.length === 0
         ? []
-        : tx
+        : await tx
             .select({ id: areas.id })
             .from(areas)
             .where(
               and(eq(areas.venueId, venueId), inArray(areas.id, areaIds), isNull(areas.archivedAt)),
-            ),
+            )
+    const liveTables =
       tableIds.length === 0
         ? []
-        : tx
+        : await tx
             .select({ id: venueTables.id })
             .from(venueTables)
             .where(
@@ -135,8 +137,7 @@ export async function readPayFirstOverview(
                 inArray(venueTables.id, tableIds),
                 isNull(venueTables.archivedAt),
               ),
-            ),
-    ])
+            )
     return {
       possible,
       settings: { itemMode: settings.itemMode, applies: settings.applies },

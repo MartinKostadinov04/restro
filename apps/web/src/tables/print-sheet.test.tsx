@@ -16,7 +16,7 @@ const card = (index: number, label = String(index)): PrintCard => ({
   id: `tb_${String(index).padStart(22, '0')}`,
   label,
   area: 'Terrace',
-  address: `http://192.168.1.20:3000/t/Ab3dEfGh1jKlMnOpQrSt${String(index).padStart(2, '0')}`,
+  address: `http://192.168.1.20:3000/t/fake_table_code_0000${String(index).padStart(2, '0')}`,
   qrSvg: SVG,
 })
 
@@ -78,7 +78,7 @@ describe('the print sheet', () => {
     expect(within(only).getByTestId('print-area').textContent).toBe('Terrace')
     expect(within(only).getByTestId('print-qr').tagName).toBe('IMG')
     expect(within(only).getByTestId('print-address').textContent).toBe(
-      '192.168.1.20:3000/t/Ab3dEfGh1jKlMnOpQrSt12',
+      '192.168.1.20:3000/t/fake_table_code_000012',
     )
     expect(within(only).getByText('Сканирайте за менюто / Scan for the menu')).toBeTruthy()
   })

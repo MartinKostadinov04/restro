@@ -225,8 +225,8 @@ describe('job names and payloads', () => {
   })
 
   describe('the table token job (S3-07)', () => {
-    const a = 'Ab3dEfGh1jKlMnOpQrStUv'
-    const b = 'Zz9yXwVuTsRqPoNmLkJiHg'
+    const a = 'fake_table_code_000001'
+    const b = 'fake_table_code_000002'
 
     it('is keyed by venue, and by the set of tokens it must remove', () => {
       const refresh = prepareJob(JOB_NAMES.publishTableTokens, { tenantId, venueId, retired: [] })
