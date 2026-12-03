@@ -174,6 +174,10 @@ export const COMMAND_MODULES = {
   'pin.reveal': null,
   'device.mark_shared': null,
   'device.revoke': null,
+  'device.code_issue': null,
+  'device.code_cancel': null,
+  'device.code_try': null,
+  'device.pair': null,
   'service_day.close': null,
   'service_day.report_sent': null,
 } as const satisfies Record<ServiceCommandType, Classified>

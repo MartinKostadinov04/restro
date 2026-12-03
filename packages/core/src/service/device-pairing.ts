@@ -1,0 +1,371 @@
+// A bar tablet paired with a one-time code (D153, ticket #311). The owner taps "Add a device" in
+// Settings › Team and gets a code; somebody types it on the tablet, and the tablet becomes the
+// venue's shared device, exactly as a browser a staff account marked shared does (RR-O35): every
+// check of the tablet mode (`grants.ts`, `identify.ts`, `shared-device.ts`) keys on the device's
+// session, so nothing there changes. What is new is how the device gets that session: its own
+// account, which no person signs in with, made by the web app when the code is right.
+//
+// The code (lead's choice from common practice: Square's device codes). Nine characters of
+// Crockford's base32 (no I, L, O or U), shown ABC-DEF-GHJ. The first three, the selector, find the
+// code's row; the other six (30 bits) are the secret part. Five wrong tries lock the code, and the
+// web app's per-network limiter and Better Auth's rate limit come on top, so guessing within the
+// window is hopeless. Valid five minutes: Square's Terminal API quickstart says a device code must
+// be used "within 5 minutes" of its creation. Only a keyed hash of the code is stored; a used,
+// expired, locked or cancelled code is marked, never deleted.
+//
+// Three commands, one per step:
+// - `device.code_issue` (the owner, Settings › Team): the code's row, with the device's id kept
+//   for it, so the Log names one device from the code to its removal.
+// - `device.code_try` (the tablet, before it has any identity, so a `guest` actor): checks the code
+//   and counts a wrong one against it; nothing is made yet.
+// - `device.pair` (the tablet's new account, with its session): checks the code again under its
+//   lock, uses it up and makes the shared device bound to that session and the device key's hash.
+// Stopping a paired device is `device.revoke`, as for every shared device (`staff.ts`).
+//
+// Nothing here sees, logs or returns the code, its secret part or the device key: the web app
+// hashes them and hands in the hashes.
+
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto'
+
+import {
+  authMember,
+  DEVICE_CODE_MAX_WRONG_TRIES,
+  devicePairingCodes,
+  sharedDevices,
+  staffMembers,
+} from '@restro/db'
+import { and, eq, isNull, lte, sql } from 'drizzle-orm'
+import { z } from 'zod'
+
+import { idSchema, newId } from '../ids'
+import { defineCommand, type ServiceTx } from './definition'
+import { accepted, refused, type ServiceResult } from './results'
+
+/** Crockford's base32: digits and capitals without I, L, O and U. */
+export const DEVICE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/** Characters in a code. */
+export const DEVICE_CODE_LENGTH = 9
+
+/** The leading characters that find a code's row. */
+export const DEVICE_CODE_SELECTOR_LENGTH = 3
+
+/**
+ * How long a code may be used after it is made: five minutes, Square's figure ("the seller must
+ * use the device code to sign in to a Square Terminal within 5 minutes", Terminal API quickstart,
+ * read 2026-12-04).
+ */
+export const DEVICE_CODE_VALID_SECONDS = 5 * 60
+
+export { DEVICE_CODE_MAX_WRONG_TRIES }
+
+const CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{9}$/
+const HEX64 = /^[0-9a-f]{64}$/
+
+/** A new random code (`crypto.randomInt`, uniform over the alphabet). */
+export function generateDeviceCode(): string {
+  let code = ''
+  for (let i = 0; i < DEVICE_CODE_LENGTH; i++) {
+    code += DEVICE_CODE_ALPHABET[randomInt(DEVICE_CODE_ALPHABET.length)]
+  }
+  return code
+}
+
+/**
+ * The code as typed, made canonical: upper case, spaces and dashes dropped, and the letters
+ * Crockford reads as digits (O as 0, I and L as 1) read so. Null when it can't be a code.
+ */
+export function normalizeDeviceCode(typed: string): string | null {
+  if (typed.length > 40) return null
+  const code = typed
+    .toUpperCase()
+    .replace(/[\s-]/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1')
+  return CODE_PATTERN.test(code) ? code : null
+}
+
+/** The code as the screen shows it: three groups of three. */
+export function formatDeviceCode(code: string): string {
+  return `${code.slice(0, 3)}-${code.slice(3, 6)}-${code.slice(6)}`
+}
+
+/** The part of a canonical code that finds its row. */
+export function deviceCodeSelector(code: string): string {
+  return code.slice(0, DEVICE_CODE_SELECTOR_LENGTH)
+}
+
+/**
+ * The stored hash of a canonical code: HMAC-SHA-256 under the server's key, so a copy of the
+ * database alone can't try the codes.
+ */
+export function deviceCodeHash(key: string, code: string): string {
+  if (key.length < 32) throw new TypeError('device code key too short')
+  return createHmac('sha256', key).update(`restro.device-code.v1|${code}`).digest('hex')
+}
+
+/** The stored hash of a device key (256 random bits, so a plain SHA-256 is enough). */
+export function deviceKeyHash(key: string): string {
+  return createHash('sha256').update(key).digest('hex')
+}
+
+/** True when two hex hashes are equal, in constant time. */
+function sameHash(a: string, b: string): boolean {
+  if (!HEX64.test(a) || !HEX64.test(b)) return false
+  return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
+}
+
+const SelectorSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{3}$/)
+const HashSchema = z.string().regex(HEX64)
+/** A device's name as the owner gives it. */
+const NameSchema = z
+  .string()
+  .min(1)
+  .max(40)
+  .refine((name) => name === name.trim())
+
+type CodeRow = typeof devicePairingCodes.$inferSelect
+
+/** Marks the venue's codes past their five minutes that nobody marked yet. */
+async function markExpired(stx: ServiceTx): Promise<void> {
+  await stx.tx
+    .update(devicePairingCodes)
+    .set({ endedAt: sql`now()`, endReason: 'expired', ...stx.provenance, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(devicePairingCodes.venueId, stx.venueId),
+        isNull(devicePairingCodes.endedAt),
+        lte(devicePairingCodes.expiresAt, sql`now()`),
+      ),
+    )
+}
+
+/** Ends one code with a reason. */
+async function endCode(stx: ServiceTx, code: CodeRow, reason: CodeRow['endReason']): Promise<void> {
+  await stx.tx
+    .update(devicePairingCodes)
+    .set({ endedAt: sql`now()`, endReason: reason, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(devicePairingCodes.deviceId, code.deviceId))
+}
+
+/** The venue's live code with this selector, locked, or null. */
+async function lockLiveCode(stx: ServiceTx, where: { selector?: string; deviceId?: string }) {
+  const [row] = await stx.tx
+    .select()
+    .from(devicePairingCodes)
+    .where(
+      and(
+        eq(devicePairingCodes.venueId, stx.venueId),
+        isNull(devicePairingCodes.endedAt),
+        where.selector === undefined ? undefined : eq(devicePairingCodes.selector, where.selector),
+        where.deviceId === undefined ? undefined : eq(devicePairingCodes.deviceId, where.deviceId),
+      ),
+    )
+    .for('update')
+  return row ?? null
+}
+
+/** True when the code's five minutes are over, by the database's clock. */
+async function expired(stx: ServiceTx, code: CodeRow): Promise<boolean> {
+  return code.expiresAt.getTime() <= (await stx.dbNow()).getTime()
+}
+
+/**
+ * `device.code_issue`: a new code for a new device of the venue. The caller made the code and
+ * hands in its selector and hash; a selector a live code of the organisation holds already is
+ * refused `code_taken`, and the caller makes another code (it never takes another code over).
+ * Only a person's own sign-in: which device sits on the bar is the venue's choice (D122 §7).
+ */
+export async function issueDeviceCode(
+  stx: ServiceTx,
+  command: { readonly name: string; readonly selector: string; readonly codeHash: string },
+): Promise<ServiceResult> {
+  if (stx.actor.kind !== 'user') return refused(null, 'own_session_required')
+  await markExpired(stx)
+  const deviceId = newId('dv')
+  const expiresAt = new Date((await stx.dbNow()).getTime() + DEVICE_CODE_VALID_SECONDS * 1000)
+  const [row] = await stx.tx
+    .insert(devicePairingCodes)
+    .values({
+      tenantId: stx.tenantId,
+      deviceId,
+      venueId: stx.venueId,
+      name: command.name,
+      selector: command.selector,
+      codeHash: command.codeHash,
+      expiresAt,
+      ...stx.provenance,
+    })
+    .onConflictDoNothing()
+    .returning({ deviceId: devicePairingCodes.deviceId })
+  if (row === undefined) return refused(null, 'code_taken')
+  await stx.log({ kind: 'device.changed', toState: 'code_issued', details: { deviceId } })
+  return accepted(null, { details: { deviceId, expiresAt: expiresAt.toISOString() } })
+}
+
+/** `device.code_cancel`: the owner takes back a code nobody has used yet. */
+export async function cancelDeviceCode(
+  stx: ServiceTx,
+  command: { readonly deviceId: string },
+): Promise<ServiceResult> {
+  const code = await lockLiveCode(stx, { deviceId: command.deviceId })
+  if (code === null) return accepted(null, { details: { deviceId: command.deviceId } })
+  await endCode(stx, code, 'cancelled')
+  await stx.log({
+    kind: 'device.changed',
+    toState: 'code_cancelled',
+    details: { deviceId: code.deviceId },
+  })
+  return accepted(null, { details: { deviceId: code.deviceId } })
+}
+
+/**
+ * `device.code_try`: the code typed on the tablet. Right: accepted with the device's id and name,
+ * and nothing written. Wrong: one more wrong try on the code its selector finds, kept although the
+ * answer is a refusal; the fifth locks the code. Past its five minutes: marked expired.
+ */
+export async function tryDeviceCode(
+  stx: ServiceTx,
+  command: { readonly selector: string; readonly codeHash: string },
+): Promise<ServiceResult> {
+  const code = await lockLiveCode(stx, { selector: command.selector })
+  if (code === null) return refused(null, 'code_wrong')
+  if (await expired(stx, code)) {
+    stx.keepOnRefusal(() => endCode(stx, code, 'expired'))
+    return refused(null, 'code_expired')
+  }
+  if (sameHash(code.codeHash, command.codeHash)) {
+    return accepted(null, { details: { deviceId: code.deviceId, name: code.name } })
+  }
+  const wrongTries = code.wrongTries + 1
+  const locked = wrongTries >= DEVICE_CODE_MAX_WRONG_TRIES
+  stx.keepOnRefusal(async () => {
+    await stx.tx
+      .update(devicePairingCodes)
+      .set({
+        wrongTries,
+        ...(locked ? { endedAt: sql`now()`, endReason: 'locked' as const } : {}),
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(devicePairingCodes.deviceId, code.deviceId))
+    if (locked) {
+      await stx.log({
+        kind: 'device.changed',
+        toState: 'code_locked',
+        reason: 'wrong_tries',
+        details: { deviceId: code.deviceId },
+      })
+    }
+  })
+  return refused(null, locked ? 'code_locked' : 'code_wrong')
+}
+
+/**
+ * `device.pair`: the tablet's own account, signed in with its new session, uses the code up. The
+ * code is checked again under its lock (another tablet may have been quicker), then the shared
+ * device is made, bound to the session and the device key's hash, and the code marked used. The
+ * account must be a device's: an organisation member with the plain `member` role and no staff
+ * row, never a person's.
+ */
+export async function pairDevice(
+  stx: ServiceTx,
+  command: {
+    readonly deviceId: string
+    readonly codeHash: string
+    readonly credentialHash: string
+  },
+): Promise<ServiceResult> {
+  if (stx.actor.kind !== 'user') return refused(null, 'device_account_required')
+  const userId = stx.actor.userId
+  const [member] = await stx.tx
+    .select({ role: authMember.role })
+    .from(authMember)
+    .where(and(eq(authMember.organizationId, stx.tenantId), eq(authMember.userId, userId)))
+  const [staff] = await stx.tx
+    .select({ id: staffMembers.id })
+    .from(staffMembers)
+    .where(eq(staffMembers.userId, userId))
+  const [used] = await stx.tx
+    .select({ id: sharedDevices.id })
+    .from(sharedDevices)
+    .where(eq(sharedDevices.accountUserId, userId))
+  if (member?.role !== 'member' || staff !== undefined || used !== undefined) {
+    return refused(null, 'device_account_required')
+  }
+
+  const code = await lockLiveCode(stx, { deviceId: command.deviceId })
+  if (code === null || !sameHash(code.codeHash, command.codeHash)) {
+    return refused(null, 'code_wrong')
+  }
+  if (await expired(stx, code)) {
+    stx.keepOnRefusal(() => endCode(stx, code, 'expired'))
+    return refused(null, 'code_expired')
+  }
+  const [row] = await stx.tx
+    .insert(sharedDevices)
+    .values({
+      id: code.deviceId,
+      tenantId: stx.tenantId,
+      venueId: stx.venueId,
+      name: code.name,
+      sessionId: stx.actor.sessionId,
+      accountUserId: userId,
+      credentialHash: command.credentialHash,
+      ...stx.provenance,
+    })
+    .onConflictDoNothing()
+    .returning({ id: sharedDevices.id })
+  if (row === undefined) return refused(null, 'already_shared')
+  await endCode(stx, code, 'used')
+  await stx.log({ kind: 'device.changed', toState: 'paired', details: { deviceId: code.deviceId } })
+  return accepted(null, { details: { deviceId: code.deviceId } })
+}
+
+/** The commands of pairing a device, for the registry. */
+export const DEVICE_PAIRING_COMMANDS = {
+  'device.code_issue': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('device.code_issue'),
+      name: NameSchema,
+      selector: SelectorSchema,
+      codeHash: HashSchema,
+    }),
+    origins: ['staff'],
+    permission: 'settings.roles',
+    freshSignIn: true,
+    idempotency: 'by_nature',
+    handle: issueDeviceCode,
+  }),
+  'device.code_cancel': defineCommand({
+    schema: z.strictObject({ type: z.literal('device.code_cancel'), deviceId: idSchema('dv') }),
+    origins: ['staff'],
+    permission: 'settings.roles',
+    freshSignIn: true,
+    idempotency: 'by_nature',
+    handle: cancelDeviceCode,
+  }),
+  'device.code_try': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('device.code_try'),
+      selector: SelectorSchema,
+      codeHash: HashSchema,
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: tryDeviceCode,
+  }),
+  'device.pair': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('device.pair'),
+      deviceId: idSchema('dv'),
+      codeHash: HashSchema,
+      credentialHash: HashSchema,
+    }),
+    origins: ['staff'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: pairDevice,
+  }),
+} as const
