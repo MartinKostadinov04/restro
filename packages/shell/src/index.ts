@@ -385,6 +385,10 @@ export {
 export {
   SONG_REPORT_REASONS,
   SONG_REPORT_REFUSALS,
+  SONG_REPORT_REPLY_MAX,
+  SONG_REPORT_STATES,
+  type SongGuestReport,
+  SongGuestReportSchema,
   type SongReportReason,
   SongReportReasonSchema,
   type SongReportRefusal,
@@ -392,7 +396,9 @@ export {
   SongReportReplySchema,
   type SongReportRequest,
   SongReportRequestSchema,
+  type SongReportState,
   songReportRefusalOf,
+  songReportRefusalText,
 } from './song-report'
 export {
   GUEST_SONG_REFUSALS,

@@ -45,6 +45,8 @@ const row = (over: Partial<Mine>): Mine => ({
   canWithdraw: true,
   withdrawn: false,
   moneyWasHeld: true,
+  report: null,
+  canReport: false,
   ...over,
 })
 
@@ -85,6 +87,9 @@ function labelOf(mine: Mine): string {
     queue: null,
     support: vi.fn(),
     supporting: null,
+    report: vi.fn(),
+    reporting: null,
+    reportRefusal: null,
     payForm: { mount },
     payment: {
       requestId: ID,

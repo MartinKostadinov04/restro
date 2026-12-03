@@ -1,8 +1,9 @@
 'use client'
 
 // The host's side of the guest's song screen (#524): what the venue takes and his own requests
-// (`GET /api/songs`), the search, the ask, the card step and the withdrawal. Nothing here is a
-// table: the venue is the page's own address (D170), and he is the server's cookie (D165).
+// (`GET /api/songs`), the search, the ask, the card step, the withdrawal and his own report on one
+// of his requests (#530). Nothing here is a table: the venue is the page's own address (D170), and
+// he is the server's cookie (D165).
 //
 // **Tonight's queue is a published file** (#525, rule 4): the room's list comes from
 // `q/<venue id>.json` on the CDN and never from the database, read again on the cadence of the
@@ -27,6 +28,8 @@ import {
   type SongPaymentReply,
   SongPaymentReplySchema,
   type SongQueueView,
+  type SongReportReason,
+  SongReportReplySchema,
   SongResendGreetingReplySchema,
   type SongSearchStatus,
   SongSupportReplySchema,
@@ -124,6 +127,8 @@ export function useSongs(
   const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
   const [queueReads, setQueueReads] = useState(0)
   const [supporting, setSupporting] = useState<string | null>(null)
+  const [reporting, setReporting] = useState<string | null>(null)
+  const [reportRefusal, setReportRefusal] = useState<SongsBinding['reportRefusal']>(null)
   const [kept, setKept] = useState<KeptPayment | null>(null)
   const [reply, setReply] = useState<SongPaymentReply | null>(null)
   const returned = useRef(false)
@@ -132,6 +137,8 @@ export function useSongs(
   const actionId = useRef<string | null>(null)
   /** The same, per request he is supporting: one unanswered support each (#528). */
   const supportActions = useRef(new Map<string, string>())
+  /** The same, per request he reports: the same tap again is the same report (#530). */
+  const reportActions = useRef(new Map<string, string>())
   const widerNext = useRef(false)
 
   const refresh = useCallback(() => setReads((n) => n + 1), [])
@@ -183,8 +190,17 @@ export function useSongs(
         const parsed = SongsStateSchema.safeParse(await response.json())
         if (!alive) return
         if (response.ok && parsed.success) {
-          setState(parsed.data)
+          const read = parsed.data
+          setState(read)
           setStage('ready')
+          // A row that now reads a report back has had its answer, so a refusal left on it is
+          // stale: the row shows the report alone. The face also refuses to draw one beside a
+          // report it can see, because a render-time truth cannot race this read (#530).
+          setReportRefusal((now) =>
+            now !== null && read.mine.some((row) => row.id === now.requestId && row.report !== null)
+              ? null
+              : now,
+          )
         } else setStage((now) => (now === 'ready' ? now : 'failed'))
       })
       .catch(() => {
@@ -528,6 +544,56 @@ export function useSongs(
     [organization, venue, name, refresh, refreshQueue],
   )
 
+  /**
+   * Reports a problem with one of his own requests (#530, row 1.18): one reason from the fixed list,
+   * one tap, nothing typed. One action id per request, kept until the server answers, exactly as
+   * `support` keeps one: a tap repeated because the answer was lost is **the same report**, which
+   * the command answers back (`repeated: true`) instead of filing a second one. That is why the
+   * screen's reason buttons need no `disabled` while one is in flight — do not add it, because a
+   * disabled button loses the focus the guest put on it.
+   *
+   * The row itself changes only once the server's own read says so (D72): nothing local is drawn
+   * here, so a refusal is all this call ever sets on the screen, and it names the request it is
+   * about, because every code of the report's list is about one request.
+   */
+  const report = useCallback(
+    (songRequestId: string, reason: SongReportReason) => {
+      if (organization === null || venue === null) return
+      let actionId = reportActions.current.get(songRequestId)
+      if (actionId === undefined) {
+        actionId = crypto.randomUUID()
+        reportActions.current.set(songRequestId, actionId)
+      }
+      setReporting(songRequestId)
+      setReportRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organization, venue, actionId, songRequestId, reason }),
+            cache: 'no-store',
+          })
+          const parsed = SongReportReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          reportActions.current.delete(songRequestId)
+          if (!parsed.data.ok) {
+            setReportRefusal({ requestId: songRequestId, code: parsed.data.refusal })
+          }
+          // The row draws the report from the server's read and from nothing else (D72), so a
+          // refreshed reading follows every answer, the refused ones included: a `report_open`
+          // means the server already holds his report, and that read is what brings it back.
+          refresh()
+        } catch {
+          // The answer was lost: the same tap again is the same report (the action id stays).
+          setReportRefusal({ requestId: songRequestId, code: 'unavailable' })
+        }
+        setReporting(null)
+      })()
+    },
+    [organization, venue, refresh],
+  )
+
   const cardReturned = useCallback(() => {
     returned.current = true
     setNudge((n) => n + 1)
@@ -582,6 +648,9 @@ export function useSongs(
     queue,
     support,
     supporting,
+    report,
+    reporting,
+    reportRefusal,
     payment: kept === null ? null : { requestId: kept.requestId, reply },
     cardReturned,
     markRedirect,
