@@ -522,6 +522,28 @@ describe.skipIf(!hasDatabase)(
         expect(await alertsFor(user(operatorId))).toEqual(team)
       })
 
+      it('names a device by its pairing code until it is paired (#311)', async () => {
+        const codeDay = '2026-01-06'
+        const deviceId = newId('dv')
+        await world.owner.query(
+          `insert into restro.device_pairing_codes
+           (tenant_id, device_id, venue_id, name, selector, code_hash, expires_at, source, actor, job_id)
+         values ($1, $2, $3, 'Terrace tablet', 'ABC', $4, now() + interval '5 minutes', $5, $6, $7)`,
+          [world.tenantId, deviceId, world.venueId, 'b'.repeat(64), ...seed],
+        )
+        await addLog({
+          kind: 'device.changed',
+          toState: 'code_issued',
+          details: { deviceId },
+          serviceDate: codeDay,
+        })
+        const read = await readLog(world.app, { ...input(user(managerUser)), day: codeDay })
+        if (!read.ok) throw new Error(read.code)
+        expect(read.page.rows.map((row) => [row.toState, row.subject])).toEqual([
+          ['code_issued', 'Terrace tablet'],
+        ])
+      })
+
       it('reads an earlier night by its date, and a future one as today', async () => {
         const earlier = await readLog(world.app, { ...input(user(managerUser)), day: yesterday })
         if (!earlier.ok) throw new Error(earlier.code)

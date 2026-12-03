@@ -18,6 +18,7 @@ import {
   authUser,
   bars,
   type DbPool,
+  devicePairingCodes,
   logEntries,
   pauses,
   payments,
@@ -884,6 +885,16 @@ export async function readLog(
         .from(sharedDevices)
         .where(inArray(sharedDevices.id, subjectIds.device))) {
         subjectName.set(device.id, device.name)
+      }
+      // A device whose code was issued but never used has no shared device: its code names it.
+      const unpaired = subjectIds.device.filter((id) => !subjectName.has(id))
+      if (unpaired.length > 0) {
+        for (const code of await tx
+          .select({ id: devicePairingCodes.deviceId, name: devicePairingCodes.name })
+          .from(devicePairingCodes)
+          .where(inArray(devicePairingCodes.deviceId, unpaired))) {
+          subjectName.set(code.id, code.name)
+        }
       }
     }
     const names = await whoOf(
