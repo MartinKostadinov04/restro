@@ -743,7 +743,13 @@ export interface SongStrings {
     readonly alreadyReported: string
   }
   /** The music provider's mark and terms (D182 point 6). */
-  readonly source: { readonly markAlt: string; readonly terms: string }
+  readonly source: {
+    readonly markAlt: string
+    /** The sentence around the terms' link: before, the link's own text (`terms`), after. */
+    readonly termsBefore: string
+    readonly terms: string
+    readonly termsAfter: string
+  }
   readonly refusal: { readonly [R in GuestSongRefusal]: string }
 }
 
@@ -1578,7 +1584,12 @@ const EN: Strings = {
       replied: 'The venue replied:',
       alreadyReported: 'You already reported this request. The reply will show here.',
     },
-    source: { markAlt: 'developed with YouTube', terms: 'YouTube Terms of Service' },
+    source: {
+      markAlt: 'developed with YouTube',
+      termsBefore: 'By using song requests, you agree to be bound by the ',
+      terms: 'YouTube Terms of Service',
+      termsAfter: '.',
+    },
     refusal: {
       not_taking: 'Song requests are closed right now.',
       song_on_cooldown: 'This song played a moment ago. Choose another one.',
@@ -2290,7 +2301,12 @@ const BG: Strings = {
       replied: 'Заведението отговори:',
       alreadyReported: 'Вече съобщихте за тази заявка. Отговорът ще се появи тук.',
     },
-    source: { markAlt: 'developed with YouTube', terms: 'Условия за ползване на YouTube' },
+    source: {
+      markAlt: 'developed with YouTube',
+      termsBefore: 'Като използвате заявките за песни, вие се съгласявате да бъдете обвързани от ',
+      terms: 'Условия за ползване на YouTube',
+      termsAfter: '.',
+    },
     refusal: {
       not_taking: 'В момента заявките са спрени.',
       song_on_cooldown: 'Тази песен току-що беше пусната. Изберете друга.',

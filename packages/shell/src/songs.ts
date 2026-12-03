@@ -39,6 +39,12 @@ export const SONG_SOURCE_MARKS = ['developed_with', 'logo', 'icon'] as const
 /** One of the provider's published marks. */
 export type SongSourceMark = (typeof SONG_SOURCE_MARKS)[number]
 
+/** One mark's file for each colour scheme the guest page draws. */
+export interface SongSourceFiles {
+  readonly light: string
+  readonly dark: string
+}
+
 /**
  * What must stand next to the song results. `mark` is the one in use: the guidelines' own test
  * ("removing the functionality would render the application nonfunctional or not useful") points
@@ -51,12 +57,24 @@ export const SONG_SOURCE = {
   mark: 'developed_with' as SongSourceMark,
   /** Each mark's file, served from this app's own `public/provider/` and never from a venue's assets. */
   markFiles: {
-    developed_with: '/provider/developed-with-youtube.svg',
-    logo: '/provider/youtube-logo.svg',
-    icon: '/provider/youtube-icon.svg',
-  } satisfies Record<SongSourceMark, string>,
-  /** The mark's size on the page (its own proportions; the guidelines forbid distorting it). */
-  markSize: { width: 154, height: 24 },
+    developed_with: {
+      // Google names these files after the logo's own ink colour, not the background: `-dark.png` is
+      // the near-black wordmark rgb(40,40,40), `-light.png` the white one. So the LIGHT scheme gets
+      // `-dark.png` and the DARK scheme `-light.png`; the other way round is white on white.
+      light: '/provider/developed-with-youtube-dark.png',
+      dark: '/provider/developed-with-youtube-light.png',
+    },
+    // Gap: these two files are not in the repo (follow-up of #726), so both schemes name one path.
+    // Unreachable while `mark` is `developed_with`.
+    logo: { light: '/provider/youtube-logo.svg', dark: '/provider/youtube-logo.svg' },
+    icon: { light: '/provider/youtube-icon.svg', dark: '/provider/youtube-icon.svg' },
+  } satisfies Record<SongSourceMark, SongSourceFiles>,
+  /**
+   * The mark's size on the page. The file is 700x250 with the provider's clear space baked in
+   * (2.80:1), so 227 wide draws their wordmark at about 160x20, over the brand site's 20 dp
+   * minimum. 81 rounds 81.07; the face draws `height: auto`, so the rounding distorts nothing.
+   */
+  markSize: { width: 227, height: 81 },
   /** The mark links back to the provider (Developer Policies F.2(a)). */
   markHref: 'https://www.youtube.com',
   /** A link to the provider's Terms of Service, shown with the results (III.A.1). */
@@ -66,7 +84,14 @@ export const SONG_SOURCE = {
 /** The provider's mark, its link and its terms' link, as the screen draws them. */
 export interface SongSourceView {
   readonly name: string
-  readonly mark: { readonly src: string; readonly width: number; readonly height: number }
+  readonly mark: {
+    /** The file for the light scheme. */
+    readonly src: string
+    /** The file for the dark scheme. */
+    readonly srcDark: string
+    readonly width: number
+    readonly height: number
+  }
   readonly markHref: string
   readonly termsHref: string
 }
@@ -75,7 +100,11 @@ export interface SongSourceView {
 export function songSourceView(): SongSourceView {
   return {
     name: SONG_SOURCE.name,
-    mark: { src: SONG_SOURCE.markFiles[SONG_SOURCE.mark], ...SONG_SOURCE.markSize },
+    mark: {
+      src: SONG_SOURCE.markFiles[SONG_SOURCE.mark].light,
+      srcDark: SONG_SOURCE.markFiles[SONG_SOURCE.mark].dark,
+      ...SONG_SOURCE.markSize,
+    },
     markHref: SONG_SOURCE.markHref,
     termsHref: SONG_SOURCE.termsHref,
   }
