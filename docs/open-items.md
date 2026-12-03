@@ -5,8 +5,8 @@ For the lead: every open question and open task, one line each, grouped by owner
 Owner is the group heading. None blocks the current stages unless a brief says so.
 
 **Payment provider and the lawyer, for song requests and deposits (T80)**
-- Q74 lawyer: does an in-venue card payment through the app need the venue's fiscal device, or the Н-18 alternative regime; its conditions. Prepared in `docs/deliverables/2026-10-17-fiscal-rules-in-app-payments.md` (questions L1–L4, L7, L9, L11, L12).
-- Q75 lawyer: deposits and paid song requests: document, VAT timing, who issues. Prepared in `docs/deliverables/2026-10-17-fiscal-rules-in-app-payments.md` (questions L4–L8, L10).
+- Q74 lawyer: does an in-venue card payment through the app need the venue's fiscal device, or the Н-18 alternative regime; its conditions. Prepared in `docs/deliverables/2026-10-17-fiscal-rules-in-app-payments.md` (questions L1–L4, L7, L9, L11, L12); re-read 12-03 against Stripe holds and the payment table in `docs/research/2026-12-03-fiscal-rules-in-app-payments.md` (questions L30, L35, L36).
+- Q75 lawyer: deposits and paid song requests: document, VAT timing, who issues. Prepared in `docs/deliverables/2026-10-17-fiscal-rules-in-app-payments.md` (questions L4–L8, L10); re-read 12-03 in `docs/research/2026-12-03-fiscal-rules-in-app-payments.md` (questions L30–L34, L36: song requests have no receipt route today; card refunds may need no storno).
 - Q76 Martin → myPOS, parked: Stripe is the first provider (D126), so ask only if myPOS comes back (Restro writes through myPOS's contact form): holds in the embedded form or only on myPOS's page, hold length, partial completion, how a platform connects and limits its key, notification retries, sandbox, payer receipts, the Zamboo link, venue onboarding.
 - Q82 Lukanet: seven open points from the signed-in API reading (part payment on an open bill, refusing a row, our id on a bill, approval in the status, offline docs); send with Q79.
 - Q79 Lukanet: is barsy NRA-listed sales software; can it take Restro's orders as an Annex 42 import before acceptance (fiscal research 10-17, L11); with Q8 and Q24.
