@@ -35,6 +35,7 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   venueRoles: 'venue_roles',
   staffAssignments: 'staff_assignments',
   sharedDevices: 'shared_devices',
+  devicePairingCodes: 'device_pairing_codes',
   pushSubscriptions: 'push_subscriptions',
   operators: 'operators',
   // Paying (D127, #104): no code writes them yet; the tickets that do add them to
@@ -149,6 +150,8 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'venueRoles',
   'staffAssignments',
   'sharedDevices',
+  // #311: a bar tablet's one-time pairing codes (issued, tried, used, cancelled, locked).
+  'devicePairingCodes',
   'alerts',
   'waiterCalls',
   // #83: a signed-in account registers an installed device for Web Push; the worker ends one the

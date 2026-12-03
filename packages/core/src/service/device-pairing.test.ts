@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { withTenant } from '@restro/db'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { provisionVenue } from '../apply/provision'
 import { hasDatabase, testSlug } from '../apply/test-database'
@@ -19,6 +19,7 @@ import {
   DEVICE_ACCOUNT_NAME,
   DEVICE_CODE_ALPHABET,
   DEVICE_CODE_LENGTH,
+  DEVICE_CODE_LIVE_MAX,
   DEVICE_CODE_MAX_WRONG_TRIES,
   DEVICE_CODE_VALID_SECONDS,
   deviceCodeHash,
@@ -86,7 +87,7 @@ describe('the pairing code', () => {
       expect(definition.freshSignIn, type).toBe(true)
     }
     expect(SERVICE_COMMANDS['device.code_try'].origins).toEqual(['guest'])
-    expect(SERVICE_COMMANDS['device.pair'].origins).toEqual(['staff'])
+    expect(SERVICE_COMMANDS['device.pair'].origins).toEqual(['guest'])
   })
 })
 
@@ -116,6 +117,16 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     await elsewhere?.close()
   }, 60_000)
 
+  // Each test starts with no code waiting in the organisation, so the cap of live codes (five)
+  // never meets one an earlier test left.
+  beforeEach(async () => {
+    await world.owner.query(
+      `update restro.device_pairing_codes set ended_at = now(), end_reason = 'cancelled'
+        where tenant_id = $1 and ended_at is null`,
+      [world.tenantId],
+    )
+  })
+
   const context = (
     at: { tenantId: string; venueId: string },
     origin: 'staff' | 'guest',
@@ -135,7 +146,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     actor: ServiceActor,
     at = here(),
   ) => (await applyService(world.app, command, context(at, origin, actor))).result
-  const owner = (): ServiceActor => ({
+  const owner = (): ServiceActor & { kind: 'user' } => ({
     kind: 'user',
     userId: ownerId,
     sessionId: `sess-${randomUUID()}`,
@@ -180,7 +191,13 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     ])
     return { kind: 'user', userId, sessionId: `sess-${randomUUID()}` }
   }
-  const pair = (actor: ServiceActor, deviceId: string, code: string, key = randomUUID()) => {
+  /** The tablet pairs as a guest, naming the account and session the server just made for it. */
+  const pair = (
+    account: ServiceActor & { kind: 'user' },
+    deviceId: string,
+    code: string,
+    key = randomUUID(),
+  ) => {
     secrets.push(key, deviceKeyHash(key))
     return run(
       {
@@ -188,9 +205,11 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
         deviceId: deviceId as `dv_${string}`,
         codeHash: deviceCodeHash(KEY, code),
         credentialHash: deviceKeyHash(key),
+        accountUserId: account.userId,
+        sessionId: account.sessionId,
       },
-      'staff',
-      actor,
+      'guest',
+      guest,
     )
   }
   const codeRow = async (deviceId: string) =>
@@ -320,6 +339,79 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     expect(await pair(await tablet(), deviceId, code)).toMatchObject({ status: 'refused' })
   })
 
+  it('counts every wrong try made at once, and locks the code at the fifth of them', async () => {
+    const { code, deviceId } = await issue()
+    const selector = code.slice(0, 3)
+    const wrongs = ['000000', '000001', '000002', '000003', '000004', '000005', '000006', '000007']
+      .map((rest) => `${selector}${rest}`)
+      .filter((wrong) => wrong !== code)
+    // Three at once: each read the same count, and each is counted.
+    await world.saveTogether(wrongs.slice(0, 3).map((wrong) => () => tryCode(wrong)))
+    expect(await codeRow(deviceId)).toMatchObject({ wrong_tries: 3, ended_at: null })
+    // Four more at once: the fifth try locks the code, the rest find it ended.
+    await world.saveTogether(wrongs.slice(3, 7).map((wrong) => () => tryCode(wrong)))
+    expect(await codeRow(deviceId)).toMatchObject({
+      wrong_tries: DEVICE_CODE_MAX_WRONG_TRIES,
+      end_reason: 'locked',
+    })
+    const locks = await world.owner.query(
+      `select 1 from restro.log_entries
+        where tenant_id = $1 and to_state = 'code_locked' and details ->> 'deviceId' = $2`,
+      [world.tenantId, deviceId],
+    )
+    expect(locks.rowCount).toBe(1)
+    expect(await tryCode(code)).toMatchObject({ status: 'refused', code: 'code_wrong' })
+  })
+
+  it('keeps at most five codes waiting per organisation, at any of its venues', async () => {
+    const waiting = []
+    for (let i = 0; i < DEVICE_CODE_LIVE_MAX; i++) waiting.push(await issue(`Tablet ${i + 1}`))
+    const next = generateDeviceCode()
+    const issueAt = (at = here()) =>
+      run(
+        {
+          type: 'device.code_issue',
+          name: 'One too many',
+          selector: deviceCodeSelector(next),
+          codeHash: deviceCodeHash(KEY, next),
+        },
+        'staff',
+        owner(),
+        at,
+      )
+    expect(await issueAt()).toMatchObject({ status: 'refused', code: 'too_many_codes' })
+    expect(await issueAt({ tenantId: world.tenantId, venueId: otherVenue })).toMatchObject({
+      status: 'refused',
+      code: 'too_many_codes',
+    })
+    // Another organisation's codes are its own count.
+    const theirs = generateDeviceCode()
+    expect(
+      (
+        await applyService(
+          elsewhere.app,
+          {
+            type: 'device.code_issue',
+            name: 'Their tablet',
+            selector: deviceCodeSelector(theirs),
+            codeHash: deviceCodeHash(KEY, theirs),
+          },
+          context({ tenantId: elsewhere.tenantId, venueId: elsewhere.venueId }, 'staff', {
+            kind: 'user',
+            userId: otherOwnerId,
+            sessionId: `sess-${randomUUID()}`,
+          }),
+        )
+      ).result,
+    ).toMatchObject({ status: 'accepted' })
+    // A code past its five minutes no longer counts.
+    await world.owner.query(
+      "update restro.device_pairing_codes set expires_at = now() - interval '1 second' where device_id = $1",
+      [waiting[0]?.deviceId],
+    )
+    expect(await issueAt()).toMatchObject({ status: 'accepted' })
+  })
+
   it('refuses a cancelled code', async () => {
     const { code, deviceId } = await issue()
     expect(await run({ type: 'device.code_cancel', deviceId }, 'staff', owner())).toMatchObject({
@@ -387,9 +479,11 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
           deviceId,
           codeHash: deviceCodeHash(KEY, code),
           credentialHash: deviceKeyHash('k'),
+          accountUserId: account.userId,
+          sessionId: account.sessionId,
         },
-        'staff',
-        account,
+        'guest',
+        guest,
         { tenantId: world.tenantId, venueId: otherVenue },
       ),
     ).toMatchObject({ status: 'refused', code: 'code_wrong' })
@@ -411,7 +505,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
       code: 'device_account_required',
     })
     // A plain member with no staff row is still a person: a device's account carries the domain.
-    const person: ServiceActor = {
+    const person: ServiceActor & { kind: 'user' } = {
       kind: 'user',
       userId: await world.addUser('member'),
       sessionId: `sess-${randomUUID()}`,
@@ -484,8 +578,8 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
       expect(states, state).toContain(state)
     }
     for (const row of rows) expect(Object.keys(row.details)).toEqual(['deviceId'])
-    // The tablet's own account is the pairing's actor.
-    expect(rows.find((row) => row.to_state === 'paired')?.actor).toMatch(/^user:/)
+    // The tablet pairs as a guest (it is nobody until then); its account acts from then on.
+    expect(rows.find((row) => row.to_state === 'paired')?.actor).toBe('guest')
     const everything = JSON.stringify(
       (
         await world.owner.query('select * from restro.log_entries where venue_id = $1', [

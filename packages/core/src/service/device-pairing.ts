@@ -35,7 +35,7 @@ import {
   sharedDevices,
   staffMembers,
 } from '@restro/db'
-import { and, eq, isNull, lte, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -56,6 +56,7 @@ export const DEVICE_ACCOUNT_NAME = 'Restro device'
 export function isDeviceAccountEmail(email: string): boolean {
   return email.toLowerCase().endsWith(`@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`)
 }
+
 /** Crockford's base32: digits and capitals without I, L, O and U. */
 export const DEVICE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -71,6 +72,9 @@ export const DEVICE_CODE_SELECTOR_LENGTH = 3
  * read 2026-12-04).
  */
 export const DEVICE_CODE_VALID_SECONDS = 5 * 60
+
+/** The most codes an organisation may have waiting for a tablet at once. */
+export const DEVICE_CODE_LIVE_MAX = 5
 
 export { DEVICE_CODE_MAX_WRONG_TRIES }
 
@@ -112,12 +116,12 @@ export function deviceCodeSelector(code: string): string {
  */
 export function deviceCodeHash(key: string, code: string): string {
   if (key.length < 32) throw new TypeError('device code key too short')
-  return createHmac('sha256', key).update(`restro.device-code.v1|${code}`).digest('hex')
+  return createHmac('sha256', key).update(`restro.device-code.v1|${code}`, 'utf8').digest('hex')
 }
 
 /** The stored hash of a device key (256 random bits, so a plain SHA-256 is enough). */
 export function deviceKeyHash(key: string): string {
-  return createHash('sha256').update(key).digest('hex')
+  return createHash('sha256').update(key, 'utf8').digest('hex')
 }
 
 /** True when two hex hashes are equal, in constant time. */
@@ -128,6 +132,8 @@ function sameHash(a: string, b: string): boolean {
 
 const SelectorSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{3}$/)
 const HashSchema = z.string().regex(HEX64)
+/** A Better Auth id (the device's account, its session), as the Log's actor text allows one. */
+const AuthIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 /** A device's name as the owner gives it. */
 const NameSchema = z
   .string()
@@ -193,6 +199,19 @@ export async function issueDeviceCode(
 ): Promise<ServiceResult> {
   if (stx.actor.kind !== 'user') return refused(null, 'own_session_required')
   await markExpired(stx)
+  // At most a few live codes per organisation, so no one fills the selectors (a 1 in 32,768
+  // space shared by every organisation). Counted under a lock of the organisation's own, so two
+  // codes made at once can't both be the one over.
+  await stx.tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`restro:device-codes:${stx.tenantId}`}, 0))`,
+  )
+  const [live] = await stx.tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(devicePairingCodes)
+    .where(and(isNull(devicePairingCodes.endedAt), gt(devicePairingCodes.expiresAt, sql`now()`)))
+  if ((live?.count ?? 0) >= DEVICE_CODE_LIVE_MAX) {
+    return refused(null, 'too_many_codes', { max: DEVICE_CODE_LIVE_MAX })
+  }
   const deviceId = newId('dv')
   const expiresAt = new Date((await stx.dbNow()).getTime() + DEVICE_CODE_VALID_SECONDS * 1000)
   const [row] = await stx.tx
@@ -263,19 +282,28 @@ export async function tryDeviceCode(
   if (sameHash(code.codeHash, command.codeHash)) {
     return accepted(null, { details: { deviceId: code.deviceId, name: code.name } })
   }
-  const wrongTries = code.wrongTries + 1
-  const locked = wrongTries >= DEVICE_CODE_MAX_WRONG_TRIES
+  // The answer is told from the count this command read; the count itself is raised in SQL. The
+  // row lock above is taken inside the handler's savepoint, and the refusal's rollback releases it
+  // before this kept write runs, so a parallel try may have read the same count: `wrong_tries + 1`
+  // counts every try, and the code is locked by the one that reaches five, whichever it is.
+  const locked = code.wrongTries + 1 >= DEVICE_CODE_MAX_WRONG_TRIES
   stx.keepOnRefusal(async () => {
-    await stx.tx
+    const [counted] = await stx.tx
       .update(devicePairingCodes)
       .set({
-        wrongTries,
-        ...(locked ? { endedAt: sql`now()`, endReason: 'locked' as const } : {}),
+        wrongTries: sql`${devicePairingCodes.wrongTries} + 1`,
+        endedAt: sql`case when ${devicePairingCodes.wrongTries} + 1 >= ${DEVICE_CODE_MAX_WRONG_TRIES}
+          then now() else ${devicePairingCodes.endedAt} end`,
+        endReason: sql`case when ${devicePairingCodes.wrongTries} + 1 >= ${DEVICE_CODE_MAX_WRONG_TRIES}
+          then 'locked' else ${devicePairingCodes.endReason} end`,
         ...stx.provenance,
         updatedAt: sql`now()`,
       })
-      .where(eq(devicePairingCodes.deviceId, code.deviceId))
-    if (locked) {
+      .where(
+        and(eq(devicePairingCodes.deviceId, code.deviceId), isNull(devicePairingCodes.endedAt)),
+      )
+      .returning({ endReason: devicePairingCodes.endReason })
+    if (counted?.endReason === 'locked') {
       await stx.log({
         kind: 'device.changed',
         toState: 'code_locked',
@@ -288,11 +316,13 @@ export async function tryDeviceCode(
 }
 
 /**
- * `device.pair`: the tablet's own account, signed in with its new session, uses the code up. The
- * code is checked again under its lock (another tablet may have been quicker), then the shared
- * device is made, bound to the session and the device key's hash, and the code marked used. The
- * account must be a device's: an organisation member with the plain `member` role, the device
- * email domain and no staff row, never a person's.
+ * `device.pair`: the code is used up for the tablet's own account and its new session, both made
+ * by the server a moment before and named in the command. It comes from the tablet, which is
+ * nobody until this succeeds, so it is a guest's command, as the try before it is: the account
+ * holds no permission, and the code is the only proof. The code is checked again under its lock
+ * (another tablet may have been quicker), then the shared device is made, bound to the session and
+ * the device key's hash, and the code marked used. The account must be a device's: an organisation
+ * member with the plain `member` role, the device email domain and no staff row, never a person's.
  */
 export async function pairDevice(
   stx: ServiceTx,
@@ -300,10 +330,11 @@ export async function pairDevice(
     readonly deviceId: string
     readonly codeHash: string
     readonly credentialHash: string
+    readonly accountUserId: string
+    readonly sessionId: string
   },
 ): Promise<ServiceResult> {
-  if (stx.actor.kind !== 'user') return refused(null, 'device_account_required')
-  const userId = stx.actor.userId
+  const userId = command.accountUserId
   const [member] = await stx.tx
     .select({ role: authMember.role, email: authUser.email })
     .from(authMember)
@@ -341,7 +372,7 @@ export async function pairDevice(
       tenantId: stx.tenantId,
       venueId: stx.venueId,
       name: code.name,
-      sessionId: stx.actor.sessionId,
+      sessionId: command.sessionId,
       accountUserId: userId,
       credentialHash: command.credentialHash,
       ...stx.provenance,
@@ -394,8 +425,10 @@ export const DEVICE_PAIRING_COMMANDS = {
       deviceId: idSchema('dv'),
       codeHash: HashSchema,
       credentialHash: HashSchema,
+      accountUserId: AuthIdSchema,
+      sessionId: AuthIdSchema,
     }),
-    origins: ['staff'],
+    origins: ['guest'],
     permission: null,
     idempotency: 'by_nature',
     handle: pairDevice,
