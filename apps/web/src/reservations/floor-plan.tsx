@@ -259,6 +259,8 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
   const mayBook = writable && frame.can.tonight && !plan.tooOld && plan.planId !== null
   /** The door is open on the night being worked, for a role that works tonight's reservations. */
   const maySeat = writable && frame.can.tonight && !plan.tooOld
+  /** A walk-in is here now (D137 3.21): only tonight's plan seats one (#497). */
+  const mayWalkIn = maySeat && plan.day === frame.today
 
   /**
    * The parties still to come tonight, nearest hour first, read off the plan itself: every hold on
@@ -592,7 +594,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
               : null
           }
           onWalkIn={
-            maySeat
+            mayWalkIn
               ? (until) =>
                   door.walkIn({
                     reservationId: null,

@@ -301,8 +301,14 @@ describe('the provider’s brand mark (D182 point 6)', () => {
 
   it('is one of the provider’s three published marks, served from this app, never a venue asset', () => {
     expect(SONG_SOURCE_MARKS).toContain(SONG_SOURCE.mark)
-    expect(source.mark.src).toMatch(/^\/provider\/[a-z-]+\.svg$/)
+    expect(source.mark.src).toMatch(/^\/provider\/[a-z-]+\.png$/)
+    expect(source.mark.srcDark).toMatch(/^\/provider\/[a-z-]+\.png$/)
     expect(source.mark.src).not.toMatch(/^\/a\/|as_/)
+  })
+
+  it('gives each scheme the file whose ink reads on it: light gets -dark.png, dark gets -light.png', () => {
+    expect(source.mark.src).toMatch(/-dark\.png$/)
+    expect(source.mark.srcDark).toMatch(/-light\.png$/)
   })
 
   it('links back to the provider, and links to its terms, over https', () => {
@@ -310,8 +316,13 @@ describe('the provider’s brand mark (D182 point 6)', () => {
     expect(source.termsHref).toMatch(/^https:\/\/www\.youtube\.com\/t\/terms$/)
   })
 
+  it('draws the mark 227 by 81, over the brand site’s 20 dp minimum', () => {
+    expect(source.mark.width).toBe(227)
+    expect(source.mark.height).toBe(81)
+  })
+
   it('keeps the mark’s own proportions: no stretching', () => {
-    expect(source.mark.width / source.mark.height).toBeCloseTo(154 / 24, 1)
+    expect(source.mark.width / source.mark.height).toBeCloseTo(700 / 250, 1)
   })
 })
 

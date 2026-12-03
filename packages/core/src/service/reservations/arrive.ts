@@ -653,6 +653,9 @@ export async function seatWalkIn(
 ): Promise<ServiceResult> {
   const night = await peekNight(stx, command.serviceDate)
   if (!night.ok) return refuse(night.code)
+  // A walk-in is here now (D137 3.21): written onto another night, it would hold that night's spots
+  // from tonight's hour, open its tables tonight, and be on no list tonight (#497).
+  if (command.serviceDate !== stx.serviceDate) return refuse('not_tonight')
   if (command.spotIds.length === 0) return refuse('spot_missing')
   const tables = await tablesOfSpots(stx, command.spotIds)
   if (!tables.allFound) return refuse('spot_missing')

@@ -101,21 +101,32 @@ function SongSource({ words }: { readonly words: Words }) {
         data-testid="song-source-mark"
       >
         <img
+          className="sg-mark-light"
           src={source.mark.src}
           alt={words.source.markAlt}
           width={source.mark.width}
           height={source.mark.height}
         />
+        <img
+          className="sg-mark-dark"
+          src={source.mark.srcDark}
+          alt={words.source.markAlt}
+          width={source.mark.width}
+          height={source.mark.height}
+        />
       </a>
-      <a
-        href={source.termsHref}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-testid="song-source-terms"
-        className="sg-terms"
-      >
-        {words.source.terms}
-      </a>
+      <p className="sg-terms" data-testid="song-source-sentence">
+        {words.source.termsBefore}
+        <a
+          href={source.termsHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="song-source-terms"
+        >
+          {words.source.terms}
+        </a>
+        {words.source.termsAfter}
+      </p>
     </div>
   )
 }

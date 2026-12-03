@@ -3095,6 +3095,7 @@
       "settings_missing": "Reservations need a turn time first. Set it in Settings › Reservations.",
       "night_passed": "The night has passed. It can be read, not changed.",
       "past_night_denied": "The night has passed, and your role does not change one that has.",
+      "not_tonight": "A walk-in can only be seated tonight.",
       "kind_not_allowed": "Not saved. Reload the page and try again.",
       "phone_required": "A phone number is needed. Add one, or make it optional in Settings › Reservations.",
       "invalid_phone": "Check the phone number: it needs 6 to 20 digits.",
