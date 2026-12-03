@@ -6,7 +6,7 @@ Restro is a QR-to-phone menu and ordering web app for venues (pilot: Bulgarian n
 Read only what your task needs; the big documents are for looking things up (Martin 10-11).
 1. **Decisions** are binding: `docs/decisions/D<n>.md`, indexed in `docs/decisions.md`. Read those your ticket names or the code you change cites; when one alone is unclear, use `revisit-decision`.
 2. **Your ticket** (a GitHub issue) and the `docs/adjustments/` and `docs/deliverables/` files it names. For a T-number still open, search `docs/tracker.md` for `T<n>.`; never read it whole.
-3. **Architecture:** only the sections of `docs/architecture/data-architecture.md` and `stack.md` your ticket names; the live doc they mirror wins: https://claude.ai/code/artifact/2f2ab8b4-61ce-45a3-986b-bf675d8b472a.
+3. **Architecture:** only the sections of `docs/architecture/data-architecture.md` and `stack.md` your ticket names. These repo files are the one architecture source (Martin 12-03); a pull request that changes what they describe updates them.
 4. **Platform:** the Platform files your ticket names, through `docs/platform-reference.md` (read-only `C:\Platform`; port a pattern with its listed fixes).
 5. **`GLOSSARY.md`** whenever you name a domain concept (code, interface text, reports): use its term.
 6. **Folder rules:** in `apps/web`, `packages/faces`, `packages/db` or `packages/barsy`, that folder's `CLAUDE.md` applies too; database tests and migrations in any package follow `packages/db/CLAUDE.md`.
