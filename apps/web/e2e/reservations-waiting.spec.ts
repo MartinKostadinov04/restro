@@ -133,6 +133,9 @@ async function writeDown(page: Page, party: { name: string; phone: string }, gue
 
 test.beforeAll(async ({ browser }) => {
   seed('seed')
+  // An empty night first: no sitting or sent order of another spec is open on Table 1, so its tile
+  // reads closed until the party is seated, and seating asks no same-party question.
+  seed('night', 'empty')
   seed('book', 'book')
   owner = await person(browser, TONIGHT_OWNER_EMAIL, TABLET)
   await owner.page
