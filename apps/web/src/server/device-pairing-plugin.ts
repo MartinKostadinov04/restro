@@ -175,8 +175,6 @@ export function devicePairing() {
         },
       ),
     },
-    rateLimit: [
-      { pathMatcher: (path: string) => path === DEVICE_PAIR_PATH, window: 60, max: 10 },
-    ],
+    rateLimit: [{ pathMatcher: (path: string) => path === DEVICE_PAIR_PATH, window: 60, max: 10 }],
   } satisfies BetterAuthPlugin
 }

@@ -27,7 +27,7 @@ import {
   normalizeDeviceCode,
 } from './device-pairing'
 import { resolveGrants } from './grants'
-import { applyService, type ServiceCommand, SERVICE_COMMANDS } from './index'
+import { applyService, SERVICE_COMMANDS, type ServiceCommand } from './index'
 
 const KEY = 'a-test-device-code-key-of-32-characters-or-more'
 
@@ -305,22 +305,20 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
 
   it('refuses a cancelled code', async () => {
     const { code, deviceId } = await issue()
-    expect(
-      await run({ type: 'device.code_cancel', deviceId }, 'staff', owner()),
-    ).toMatchObject({ status: 'accepted' })
+    expect(await run({ type: 'device.code_cancel', deviceId }, 'staff', owner())).toMatchObject({
+      status: 'accepted',
+    })
     expect(await codeRow(deviceId)).toMatchObject({ end_reason: 'cancelled' })
     expect(await tryCode(code)).toMatchObject({ status: 'refused', code: 'code_wrong' })
     // Cancelling again leaves it so; a device id the venue never issued is refused.
+    expect(await run({ type: 'device.code_cancel', deviceId }, 'staff', owner())).toMatchObject({
+      status: 'accepted',
+    })
     expect(
-      await run({ type: 'device.code_cancel', deviceId }, 'staff', owner()),
-    ).toMatchObject({ status: 'accepted' })
-    expect(
-      await run(
-        { type: 'device.code_cancel', deviceId },
-        'staff',
-        owner(),
-        { tenantId: world.tenantId, venueId: otherVenue },
-      ),
+      await run({ type: 'device.code_cancel', deviceId }, 'staff', owner(), {
+        tenantId: world.tenantId,
+        venueId: otherVenue,
+      }),
     ).toMatchObject({ status: 'refused', code: 'device_missing' })
   })
 
@@ -462,9 +460,11 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     // The tablet's own account is the pairing's actor.
     expect(rows.find((row) => row.to_state === 'paired')?.actor).toMatch(/^user:/)
     const everything = JSON.stringify(
-      (await world.owner.query('select * from restro.log_entries where venue_id = $1', [
-        world.venueId,
-      ])).rows,
+      (
+        await world.owner.query('select * from restro.log_entries where venue_id = $1', [
+          world.venueId,
+        ])
+      ).rows,
     )
     for (const secret of secrets) expect(everything).not.toContain(secret)
   })

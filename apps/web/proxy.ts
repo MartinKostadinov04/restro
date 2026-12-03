@@ -66,7 +66,10 @@ function keepDeviceCookies(request: NextRequest, response: NextResponse): void {
   for (const name of SESSION_COOKIES) {
     const value = request.cookies.get(name)?.value
     if (value === undefined || value === '') continue
-    response.cookies.set(name, value, { ...options, secure: secure || name.startsWith('__Secure-') })
+    response.cookies.set(name, value, {
+      ...options,
+      secure: secure || name.startsWith('__Secure-'),
+    })
   }
   response.cookies.set(DEVICE_KEY_COOKIE, key, { ...options, secure })
 }

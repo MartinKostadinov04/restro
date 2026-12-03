@@ -91,7 +91,12 @@ export function PairForm() {
         />
       </div>
       {error ? (
-        <p id="pair-error" className="text-sm text-destructive" role="alert" data-testid="pair-error">
+        <p
+          id="pair-error"
+          className="text-sm text-destructive"
+          role="alert"
+          data-testid="pair-error"
+        >
           {t(`error.${error}`)}
         </p>
       ) : null}

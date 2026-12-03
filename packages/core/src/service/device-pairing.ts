@@ -77,11 +77,7 @@ export function generateDeviceCode(): string {
  */
 export function normalizeDeviceCode(typed: string): string | null {
   if (typed.length > 40) return null
-  const code = typed
-    .toUpperCase()
-    .replace(/[\s-]/g, '')
-    .replace(/O/g, '0')
-    .replace(/[IL]/g, '1')
+  const code = typed.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1')
   return CODE_PATTERN.test(code) ? code : null
 }
 

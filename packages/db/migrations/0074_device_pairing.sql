@@ -11,7 +11,8 @@
 -- `shared_devices` gains two columns that move together: the device's own account (a Better Auth
 -- user nobody signs in with) and the SHA-256 of the device key the tablet holds in its cookie.
 -- Both stay null for a browser a staff account marked shared itself, so every existing row is
--- valid as it is and no backfill runs.
+-- valid as it is and no backfill runs. A partial unique index keeps one device per device account
+-- (`getAccess` finds a tablet's device by its account on every request).
 CREATE TABLE "restro"."device_pairing_codes" (
 	"tenant_id" text NOT NULL,
 	"device_id" text NOT NULL,
@@ -47,6 +48,7 @@ ALTER TABLE "restro"."device_pairing_codes" ADD CONSTRAINT "device_pairing_codes
 CREATE UNIQUE INDEX "device_pairing_codes_live_selector" ON "restro"."device_pairing_codes" USING btree ("tenant_id","selector") WHERE "restro"."device_pairing_codes"."ended_at" is null;--> statement-breakpoint
 CREATE INDEX "device_pairing_codes_venue_id_idx" ON "restro"."device_pairing_codes" USING btree ("venue_id");--> statement-breakpoint
 ALTER TABLE "restro"."shared_devices" ADD CONSTRAINT "shared_devices_account_user_id_auth_user_id_fk" FOREIGN KEY ("account_user_id") REFERENCES "restro"."auth_user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "shared_devices_account_user_id_key" ON "restro"."shared_devices" USING btree ("account_user_id") WHERE "restro"."shared_devices"."account_user_id" is not null;--> statement-breakpoint
 ALTER TABLE "restro"."shared_devices" ADD CONSTRAINT "shared_devices_paired_pair" CHECK (("restro"."shared_devices"."account_user_id" is null) = ("restro"."shared_devices"."credential_hash" is null));--> statement-breakpoint
 ALTER TABLE "restro"."shared_devices" ADD CONSTRAINT "shared_devices_credential_hash" CHECK ("restro"."shared_devices"."credential_hash" is null or "restro"."shared_devices"."credential_hash" ~ '^[0-9a-f]{64}$');--> statement-breakpoint
 SELECT restro.enable_tenant_rls('restro.device_pairing_codes');

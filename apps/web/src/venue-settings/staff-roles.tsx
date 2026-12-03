@@ -519,8 +519,7 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                   disabled={pending}
                   onClick={() =>
                     run(
-                      () =>
-                        cancelDeviceCodeAction({ venueId: view.venueId, deviceId: device.id }),
+                      () => cancelDeviceCodeAction({ venueId: view.venueId, deviceId: device.id }),
                       { done: t('st_saved') },
                     )
                   }

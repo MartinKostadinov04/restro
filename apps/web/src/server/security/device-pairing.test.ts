@@ -75,7 +75,10 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     for (const line of response.headers.getSetCookie()) {
       const [pairPart = ''] = line.split(';')
       const at = pairPart.indexOf('=')
-      cookies.set(pairPart.slice(0, at), { value: decodeURIComponent(pairPart.slice(at + 1)), line })
+      cookies.set(pairPart.slice(0, at), {
+        value: decodeURIComponent(pairPart.slice(at + 1)),
+        line,
+      })
     }
     return { answer: (await response.json()) as Paired['answer'], cookies }
   }
@@ -164,7 +167,10 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
           and split_part(value, ' ', 1) = any($1)`,
       [tenants],
     )
-    await removeOrgs(owner, [a, b].filter((org) => org !== undefined))
+    await removeOrgs(
+      owner,
+      [a, b].filter((org) => org !== undefined),
+    )
     await owner.query('delete from restro.auth_session where user_id = any($1)', [devices])
     await owner.query('delete from restro.auth_account where user_id = any($1)', [devices])
     await owner.query('delete from restro.auth_user where id = any($1)', [devices])
@@ -173,7 +179,9 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
 
   it('pairs once: its own account and session, kept by a key only its hash of is stored', async () => {
     const added = await addAt(a, 'Bar tablet')
-    expect(added.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3}$/)
+    expect(added.code).toMatch(
+      /^[0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3}$/,
+    )
     const left = Date.parse(added.expiresAt) - Date.now()
     expect(left).toBeGreaterThan(4 * 60_000)
     expect(left).toBeLessThanOrEqual(5 * 60_000)
@@ -199,7 +207,9 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
 
     // The tablet's session is Better Auth's own, for the device's account (no person's).
     const found = await auth.api.getSession({
-      headers: new Headers({ cookie: `restro.session_token=${encodeURIComponent(session?.value ?? '')}` }),
+      headers: new Headers({
+        cookie: `restro.session_token=${encodeURIComponent(session?.value ?? '')}`,
+      }),
     })
     expect(found?.user.id).toBe(row?.account_user_id)
     expect(found?.session.id).toBe(row?.session_id)
@@ -297,9 +307,9 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect(
       await revokeSharedDeviceAction({ venueId: a.venues[0].id, deviceId: device.deviceId }),
     ).toMatchObject({ ok: false })
-    expect(
-      await addDeviceAction({ venueId: a.venues[0].id, name: 'Into A' }),
-    ).toMatchObject({ ok: false })
+    expect(await addDeviceAction({ venueId: a.venues[0].id, name: 'Into A' })).toMatchObject({
+      ok: false,
+    })
     expect((await deviceRow(device.deviceId))?.revoked_at).toBeNull()
     expect(await codeRow(pending.deviceId)).toMatchObject({ ended_at: null })
     expect(
@@ -413,7 +423,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect((await deviceRow(added.deviceId))?.account_user_id ?? null).toBeNull()
   }, 60_000)
 
-  it("blocks a network at its tenth wrong code, whatever codes they were", async () => {
+  it('blocks a network at its tenth wrong code, whatever codes they were', async () => {
     const from = network()
     const answers: string[] = []
     for (let i = 0; i < 10; i++) {

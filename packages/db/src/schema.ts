@@ -2639,6 +2639,11 @@ export const sharedDevices = restro.table(
     uniqueIndex('shared_devices_session_unique')
       .on(t.tenantId, t.sessionId)
       .where(sql`${t.revokedAt} is null`),
+    // One device per device account (#311): `getAccess` finds a tablet's device by its account on
+    // every request, and the account of a removed device is never another device's.
+    uniqueIndex('shared_devices_account_user_id_key')
+      .on(t.accountUserId)
+      .where(sql`${t.accountUserId} is not null`),
     foreignKey({
       name: 'shared_devices_person_fk',
       columns: [t.tenantId, t.personStaffMemberId],

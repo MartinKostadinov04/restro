@@ -236,7 +236,9 @@ export async function pairedDeviceIdsOf(tenantId: string, venueId: string): Prom
     tx
       .select({ id: sharedDevices.id })
       .from(sharedDevices)
-      .where(and(eq(sharedDevices.venueId, venueId), sql`${sharedDevices.accountUserId} is not null`)),
+      .where(
+        and(eq(sharedDevices.venueId, venueId), sql`${sharedDevices.accountUserId} is not null`),
+      ),
   )
   return new Set(rows.map((row) => row.id))
 }
@@ -283,10 +285,7 @@ export async function signOutDeviceAccount(userId: string): Promise<void> {
 }
 
 /** The account a paired device of the venue was made with, or null for any other device. */
-export async function deviceAccountOf(
-  tenantId: string,
-  deviceId: string,
-): Promise<string | null> {
+export async function deviceAccountOf(tenantId: string, deviceId: string): Promise<string | null> {
   const [device] = await withTenant(getPool(), tenantId, (tx) =>
     tx
       .select({ accountUserId: sharedDevices.accountUserId })

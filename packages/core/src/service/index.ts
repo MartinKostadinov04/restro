@@ -162,6 +162,19 @@ export {
 } from './context'
 export type { CommandHandler, Idempotency, ServiceTx } from './definition'
 export {
+  DEVICE_CODE_ALPHABET,
+  DEVICE_CODE_LENGTH,
+  DEVICE_CODE_MAX_WRONG_TRIES,
+  DEVICE_CODE_SELECTOR_LENGTH,
+  DEVICE_CODE_VALID_SECONDS,
+  deviceCodeHash,
+  deviceCodeSelector,
+  deviceKeyHash,
+  formatDeviceCode,
+  generateDeviceCode,
+  normalizeDeviceCode,
+} from './device-pairing'
+export {
   type DisputeEvidenceInput,
   disputeEvidenceText,
   type EvidenceWho,
@@ -221,19 +234,6 @@ export {
   type QueuePayment,
   reportGuestEvents,
 } from './guest'
-export {
-  DEVICE_CODE_ALPHABET,
-  DEVICE_CODE_LENGTH,
-  DEVICE_CODE_MAX_WRONG_TRIES,
-  DEVICE_CODE_SELECTOR_LENGTH,
-  DEVICE_CODE_VALID_SECONDS,
-  deviceCodeHash,
-  deviceCodeSelector,
-  deviceKeyHash,
-  formatDeviceCode,
-  generateDeviceCode,
-  normalizeDeviceCode,
-} from './device-pairing'
 export { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
 export { identifyStaffByPin, type PinIdentity } from './identify'
 export {
