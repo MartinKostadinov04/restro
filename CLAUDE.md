@@ -15,9 +15,9 @@ Read only what your task needs; the big documents are for looking things up (Mar
 Fact precedence: official POS docs (barsy: docs.lukanet.com) > the architecture doc > the tracker.
 
 ## Scope right now
-QR → phone only (D38). Current phase (D79): ordering from the menu is open (Martin 10-21, map #29). Part 1, ordering onto the table's bill and the Tonight screen, is built from spec #64 and its tickets, against the simulated POS (`sim-pos`) until Mistral answers. Paying in the app (part 2) follows its own spec, with Stripe as the provider (D126, D125). Parked: the connector foundation (CF-05 to CF-08) and the Mistral connector (#48). Never: POS webhooks or POS-registration code (D41; a payment provider's notices are fine, D125), or any write to a live venue's POS (rule 7).
-
-The guest template's service screens (bag, bill, call a waiter, pay, receipt) exist in the face (D71). Guests see them only once the platform supports them, and they follow D72: no local success.
+QR → phone only (D38). Built in `staging`, which Martin walks and promotes to `main` (D179): the menu, ordering onto the table's bill and the Tonight screen against the simulated POS (`sim-pos`), paying in the app through Stripe (D126, D125), and the modules a venue switches on (D155): ordering, reservations and song requests. Guest service screens follow D72: no local success.
+Parked: the connector foundation (CF-05 to CF-08) and the Mistral connector (#48). Never: POS webhooks or POS-registration code (D41; a payment provider's notices are fine, D125), or any write to a live venue's POS (rule 7).
+What is open and what comes next is on the board: https://github.com/users/MartinKostadinov04/projects/1.
 
 ## Three layers (keep them apart)
 1. **Platform:** everything once the data is in our own model (venues, menus, composer, design, tables, publishing, the guest page); no vendor name, no POS-specific field.
@@ -60,7 +60,7 @@ The guest template's service screens (bag, bill, call a waiter, pay, receipt) ex
 Put the question in your report, with your recommendation, when: a rule or doc section is ambiguous or conflicts; a POS behaviour is undocumented; you need a new dependency or a schema change beyond your ticket; a UX choice is unspecified; a test can only pass by weakening a rule. State unknowns as unknowns.
 
 ## Testing, and when a task is done
-**Done** = `pnpm lint && pnpm typecheck && pnpm deps:check` pass locally, plus CI green on your pull request. **Tests run in GitHub's CI (Martin 10-28):** locally, run only the test files you are writing or changing (`pnpm vitest run --project <package dir> <paths> --reporter=dot`); the rest of each package's tests and every Playwright spec run in CI. Open your pull request early (a draft is fine) and push; wait for the result with `gh pr checks <n> --watch` in the background (never a foreground poll loop), read failures with `gh run view <run> --log-failed`, and fix them in the same pull request. CI (`.github/workflows/ci.yml`) runs on every pull request: the full gate, or only its docs checks for a change to `docs/`, Markdown or `.claude/` alone. Its last job, `checks`, is the one result branch rules require.
+**Done** = `pnpm lint && pnpm typecheck && pnpm deps:check` pass locally, plus CI green on your pull request. **Tests run in GitHub's CI (Martin 10-28):** locally, run only the test files you are writing or changing (`pnpm vitest run --project <package dir> <paths> --reporter=dot`); the rest of each package's tests and every Playwright spec run in CI. Open your pull request early (a draft is fine) and push; wait for the result by its commit, because `gh pr checks <n> --watch` can report green while the real run is still queued: `gh run list --branch <branch> --json databaseId,headSha,status,conclusion` finds the run whose `headSha` is the commit you pushed, `gh run watch <run> --exit-status` waits for it in the background (never a foreground poll loop), and `gh pr view <n> --json headRefOid` confirms the head did not move meanwhile. Read failures with `gh run view <run> --log-failed` and fix them in the same pull request. CI (`.github/workflows/ci.yml`) runs on every pull request: the full gate, or only its docs checks for a change to `docs/`, Markdown or `.claude/` alone. Its last job, `checks`, is the one result branch rules require.
 
 **Fallback, only when GitHub's Actions minutes stop being free** (the repo is public, so they are; a check that fails at once with zero steps means billing, read its annotations): the old local gate. Run the tests of every package you touched and any Playwright spec you wrote or changed (`pnpm --filter @restro/web run test:e2e e2e/<spec>.spec.ts --reporter=line`; it builds first), with at most two agents running tests at once (`docs/agents/lead.md`), and tell the lead.
 
@@ -69,7 +69,7 @@ The full `pnpm test`, `pnpm build` and the whole Playwright suite are CI's job, 
 - **A test that times out on a busy machine** (known: T75's worker queue tests, the composer keyboard reorder e2e): run it alone once; if it passes alone, say so and move on.
 - **Always go through `pnpm`:** `use-node-version` pins Node 24.21.0, and bare `node` picks the system's Node 22.
 - **Guardrails only tighten (D67).** A guardrail test, dependency rule or the vendor-word baseline (`scripts/vendor-words.baseline.json`) that blocks your task is a stop-and-ask, never something to weaken, delete or skip. Vendor names (barsy, Mistral…) stay where `scripts/vendor-words.config.ts` allows them; D83's purge role is the one approved exception. After you remove some, `pnpm vendor-words:baseline` lowers the baseline (it refuses to raise one).
-- **Line endings:** files are LF. Editing from Python on Windows, open files with `newline=''`.
+- **Line endings:** files are LF. Edit with the file tools or with Node (`pnpm exec node`); `python3` is not on this PC's PATH (it opens the Microsoft Store). If you do use Python, open files with `newline=''`.
 
 ## Conventions
 - **Zod at every boundary** (POS responses, change sets, snapshots, server-action inputs).
