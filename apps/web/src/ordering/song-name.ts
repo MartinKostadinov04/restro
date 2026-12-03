@@ -12,6 +12,8 @@ export function useSongName(): (song: SongView, paymentNumber: string) => string
   return (song, paymentNumber) => {
     if (song.greeting) return t('sq_name_gr')
     if (song.title === null) return t('sq_name_none', { n: paymentNumber })
-    return t('sq_name', { title: song.title, artist: song.artist ?? '' })
+    // A song with no artist is named by its title alone, with no dangling dash.
+    if (song.artist === null || song.artist === '') return t('sq_name_title', { title: song.title })
+    return t('sq_name', { title: song.title, artist: song.artist })
   }
 }

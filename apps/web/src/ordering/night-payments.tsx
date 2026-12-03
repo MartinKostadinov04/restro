@@ -124,7 +124,7 @@ export function NightPayFixRows({
             // payment's names its song request (#796).
             table:
               entry.song != null
-                ? t('sq_bk', { song: songName(entry.song, entry.paymentNumber) })
+                ? t('sq_bk_in', { song: songName(entry.song, entry.paymentNumber) })
                 : entry.booking === null
                   ? tableName(entry.table, entry.numbered)
                   : t('st_bk', { party: entry.booking }),
@@ -497,7 +497,7 @@ export function NightDisputes({
                   amt: money(dispute.amountMinor ?? 0, dispute.currency),
                   table:
                     dispute.song != null
-                      ? t('sq_bk', { song: songName(dispute.song, dispute.paymentNumber) })
+                      ? t('sq_bk_in', { song: songName(dispute.song, dispute.paymentNumber) })
                       : dispute.booking == null
                         ? tableName(dispute.table, dispute.numbered)
                         : t('nt_bk_at', {
