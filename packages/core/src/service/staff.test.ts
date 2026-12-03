@@ -416,6 +416,56 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(await devices()).toBe((before ?? 0) + 1)
   })
 
+  describe("linking a person's own sign-in (#311: never a paired device's account)", () => {
+    /** A paired tablet's own account and its shared device, live or removed. */
+    const deviceAccount = async (removed: boolean): Promise<string> => {
+      const userId = await world.addUser('member')
+      await world.owner.query(
+        `insert into restro.shared_devices
+           (id, tenant_id, venue_id, name, session_id, account_user_id, credential_hash,
+            revoked_at, source, actor, job_id)
+         values ($1, $2, $3, 'Bar tablet', $4, $5, $6,
+                 case when $7 then now() else null end, 'restro', 'system', 'test-seed')`,
+        [
+          `dv_${randomUUID().replaceAll('-', '')}`,
+          world.tenantId,
+          world.venueId,
+          `sess-${randomUUID()}`,
+          userId,
+          'a'.repeat(64),
+          removed,
+        ],
+      )
+      return userId
+    }
+    const link = async (userId: string) => {
+      const { staffMemberId } = await accepted({
+        type: 'staff.add',
+        displayName: 'Linked person',
+        roleId: 'staff',
+      })
+      return run({ type: 'staff.link_account', staffMemberId: sm(staffMemberId), userId })
+    }
+
+    it("links a member's account", async () => {
+      expect(await link(await world.addUser('member'))).toMatchObject({ status: 'accepted' })
+    })
+
+    it("refuses to link a live device's account", async () => {
+      expect(await link(await deviceAccount(false))).toMatchObject({
+        status: 'refused',
+        code: 'account_unknown',
+      })
+    })
+
+    it("refuses to link a removed device's account (shared_devices row removed, account_user_id kept)", async () => {
+      expect(await link(await deviceAccount(true))).toMatchObject({
+        status: 'refused',
+        code: 'account_unknown',
+      })
+    })
+  })
+
   it('asks a shared device for a PIN; the PIN never unlocks settings', async () => {
     const barId = await world.addUser('member')
     const barSession = `sess-${randomUUID()}`

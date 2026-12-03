@@ -723,6 +723,13 @@ export async function linkStaffAccount(
         and(eq(authMember.organizationId, stx.tenantId), eq(authMember.userId, command.userId)),
       )
     if (membership === undefined) return refused(null, 'account_unknown')
+    // A paired tablet's own account (#311) is a device's, never a person's sign-in: refused
+    // whether the device is live or removed, so a removed device's account can't come back.
+    const [device] = await stx.tx
+      .select({ id: sharedDevices.id })
+      .from(sharedDevices)
+      .where(eq(sharedDevices.accountUserId, command.userId))
+    if (device !== undefined) return refused(null, 'account_unknown')
     const [other] = await stx.tx
       .select({ id: staffMembers.id })
       .from(staffMembers)
