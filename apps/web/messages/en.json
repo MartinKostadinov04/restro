@@ -3020,7 +3020,7 @@
     "d_seated": "Seated: {party}.",
     "d_seated_walk_in": "Party seated at {spot}.",
     "d_seated_walk_in_bare": "Party seated.",
-    "d_open": "The table is open for phones.",
+    "d_open": "{n, plural, one {The table is open} other {# tables are open}} for phones.",
     "d_closed": "The table stayed closed for phones. Ask someone who may open it.",
     "d_undone": "The arrival is undone and the table is closed again.",
     "d_walk_in_undone": "The seating is undone and the spot is free again.",
