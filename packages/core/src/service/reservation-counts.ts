@@ -9,9 +9,10 @@
 //   - covers = the party size of the parties that arrived; a cancelled, no-show or not-seated
 //     party is not a cover;
 //   - booked (`resBookings`, `resCoversBooked`) = what was promised and not called off: a cancelled
-//     booking is out of both (#786), counted in `resCancelled` alone, so bookings + cancelled is
-//     every booking of the night. A no-show and a party not seated stay in: they were promised and
-//     did not come.
+//     booking, a request and a declined request are out of both (#786). A request nobody accepted
+//     was never promised (the night's end declines one, D138). Of the three, only a cancelled
+//     booking is counted elsewhere, in `resCancelled`. A no-show and a party not seated stay in:
+//     they were promised and did not come.
 //
 // The three definitions above are fixed here and nowhere else, and each has its reason, because a
 // club must not read a different number from ours than from its last system (D144):
@@ -123,7 +124,8 @@ export async function reservationCounts(
 ): Promise<ReservationDayNumbers> {
   const result = await tx.execute<Record<keyof ReservationDayNumbers, string | null>>(sql`
     select
-      count(*) filter (where kind = 'booking' and status <> 'cancelled') as "resBookings",
+      count(*) filter (where kind = 'booking'
+                         and status not in ('cancelled', 'requested', 'declined')) as "resBookings",
       count(*) filter (where kind = 'walk_in') as "resWalkIns",
       count(*) filter (where kind <> 'block' and status in ('seated', 'finished')) as "resArrived",
       count(*) filter (where kind = 'booking' and status in ('seated', 'finished'))
@@ -131,7 +133,8 @@ export async function reservationCounts(
       count(*) filter (where kind <> 'block' and status = 'no_show') as "resNoShows",
       count(*) filter (where kind <> 'block' and status = 'cancelled') as "resCancelled",
       count(*) filter (where kind <> 'block' and status = 'not_seated') as "resNotSeated",
-      coalesce(sum(party_size) filter (where kind = 'booking' and status <> 'cancelled'), 0)
+      coalesce(sum(party_size) filter (where kind = 'booking'
+                                         and status not in ('cancelled', 'requested', 'declined')), 0)
         as "resCoversBooked",
       coalesce(sum(party_size) filter (where kind <> 'block' and status in ('seated', 'finished')), 0)
         as "resCoversSeated",
