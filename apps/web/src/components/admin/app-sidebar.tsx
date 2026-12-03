@@ -107,16 +107,20 @@ export function AppSidebar({
                   asChild
                   isActive={inSettings}
                   tooltip={t('settingsOf.organization')}
+                  // The full name wraps instead of being cut; folded to icons it stays the square.
+                  className="h-auto min-h-8 phone:h-auto phone:min-h-11 group-data-[collapsible=icon]:min-h-8!"
                 >
                   <Link
                     href={SETTINGS_PATH}
                     aria-current={inSettings ? 'page' : undefined}
-                    aria-label={t('settingsOf.organization')}
                     data-testid="nav-settings"
                     onClick={closeSheet}
                   >
                     <SettingsIcon aria-hidden />
-                    <span>{t('settings')}</span>
+                    {/* `!`: the button's own rule cuts its last span to one line. */}
+                    <span className="whitespace-normal! [overflow-wrap:anywhere]">
+                      {t('settingsOf.organization')}
+                    </span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

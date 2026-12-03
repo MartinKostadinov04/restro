@@ -477,6 +477,42 @@ test('creates a section of our own, nests it under another and hides it', async 
   expect(await topSections()).not.toContain(renamed)
 })
 
+test('the menu name is not cut at phone width, beside its live mark (#787)', async () => {
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  try {
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      const trigger = page.getByTestId('menu-switcher')
+      const value = trigger.locator('[data-slot=select-value]')
+      const name = value.locator('span').first()
+      await expect(name).toBeVisible()
+      // Nothing is clipped: the name is whole, never ellipsised, and its box holds all its text.
+      const clipped = await name.evaluate((element) => {
+        const box = element as HTMLElement
+        return {
+          ellipsis: getComputedStyle(box).textOverflow === 'ellipsis',
+          wide: box.scrollWidth > box.clientWidth + 1,
+          valueClamp: getComputedStyle(box.parentElement as HTMLElement).webkitLineClamp,
+        }
+      })
+      expect(clipped).toEqual({ ellipsis: false, wide: false, valueClamp: 'none' })
+      // The mark sits beside the name or below it, never over it; the trigger holds both.
+      const live = value.locator('[data-slot=badge]')
+      if ((await live.count()) > 0) {
+        const nameBox = await name.boundingBox()
+        const liveBox = await live.boundingBox()
+        if (!nameBox || !liveBox) throw new Error('no boxes')
+        expect(liveBox.x >= nameBox.x + nameBox.width - 1 || liveBox.y >= nameBox.y + nameBox.height - 1).toBe(true)
+      }
+      const overflow = await trigger.evaluate((element) => element.scrollWidth - element.clientWidth)
+      expect(overflow).toBeLessThanOrEqual(0)
+    }
+  } finally {
+    await page.setViewportSize(size)
+  }
+})
+
 test('saves the screenshots of the brief when SCREENSHOT_DIR is set', async ({ browser }) => {
   test.skip(!process.env.SCREENSHOT_DIR, 'SCREENSHOT_DIR is not set')
   const state = await page.context().storageState()
