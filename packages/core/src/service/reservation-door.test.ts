@@ -258,7 +258,8 @@ describe.skipIf(!hasDatabase)('the door in the night’s totals (as the restro_a
     await close(NIGHT)
     const totals = await totalsOf(NIGHT)
     expect(totals).toMatchObject({
-      resBookings: 6,
+      // The cancelled booking is in Cancelled alone (#786).
+      resBookings: 5,
       resWalkIns: 3,
       resBlocks: 2,
       // B1-B4 and the two seated walk-ins; blocks are never counted.
@@ -267,8 +268,9 @@ describe.skipIf(!hasDatabase)('the door in the night’s totals (as the restro_a
       resNoShows: 1,
       resCancelled: 1,
       resNotSeated: 1,
-      // Booked: every booking (4+6+2+3+2+5); seated: those that arrived, blocks out of both.
-      resCoversBooked: 22,
+      // Booked: every booking but the cancelled one (4+6+2+3+5); seated: those that arrived,
+      // blocks out of both.
+      resCoversBooked: 20,
       resCoversSeated: 20,
       // Asked: the two taken and the one let go; taken: two, 7500 minor units.
       resPrepayAsked: 3,
@@ -368,7 +370,7 @@ describe.skipIf(!hasDatabase)('the door in the night’s totals (as the restro_a
       addedMinor: 4200,
       posAnswerSeconds: 77,
       languageChosen: { bg: 3 },
-      resBookings: 5,
+      resBookings: 4,
       resPrepayTaken: 1,
       resPrepayMinor: 2500,
       // Sat is now 7200, 5400, 3600, 7200; late 0, 1200, -600.
@@ -402,7 +404,7 @@ describe.skipIf(!hasDatabase)('the door in the night’s totals (as the restro_a
       resCancelLeadSeconds: null,
     })
     // The nine it did write still read as they were.
-    expect(night.reservations?.resBookings).toBe(5)
+    expect(night.reservations?.resBookings).toBe(4)
   })
 
   describe('the sweep’s mark on the parties it ends', () => {
