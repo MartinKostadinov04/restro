@@ -312,13 +312,18 @@ describe('on a venue’s page (D161)', () => {
   })
 
   it('keeps a tooltip per Settings, naming it, when collapsed to icons', async () => {
-    renderSidebar({ pathname: '/venues/vn_beta', collapsed: true })
-    await userEvent.hover(entry('settings-ordering'))
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Ordering settings')
-    await userEvent.unhover(entry('settings-ordering'))
-    await userEvent.hover(entry('settings-reservations'))
-    expect(await screen.findByRole('tooltip')).toBeTruthy()
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Reservation settings')
+    // One render per entry: in jsdom a closing tooltip keeps the pointer's grace area, so a second
+    // hover in the same render never opens the next one.
+    for (const [key, name] of [
+      ['settings-ordering', 'Ordering settings'],
+      ['settings-reservations', 'Reservation settings'],
+      ['settings-venue', 'Venue settings'],
+    ] as const) {
+      const { unmount } = renderSidebar({ pathname: '/venues/vn_beta', collapsed: true })
+      await userEvent.hover(entry(key))
+      expect((await screen.findByRole('tooltip')).textContent).toBe(name)
+      unmount()
+    }
   })
 
   it('lists the night’s reservations only where the person works them (#326)', () => {
