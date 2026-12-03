@@ -184,7 +184,7 @@ export const SongAskReplySchema = z.discriminatedUnion('ok', [
   z.strictObject({
     ok: z.literal(true),
     songRequestId: idSchema('sq'),
-    /** He joined a request somebody else asked for, at the same price (row 1.5, D166). */
+    /** He joined a request that was already made, at the same price (row 1.5, D166). */
     supported: z.boolean(),
     /** The handle of the card form's payment, which the page keeps in its tab. Null on a free one. */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
@@ -514,8 +514,11 @@ export interface SongsBinding {
   readonly asking: boolean
   /** Why the last ask or withdrawal was refused, or null. */
   readonly refusal: GuestSongRefusal | null
-  /** The last ask joined a request somebody else made. */
-  readonly joined: boolean
+  /**
+   * The id of the request the last ask joined, or null. The face reads that request's stage to decide
+   * whether the note still explains anything (#784); it is held in state, not kept across a reload.
+   */
+  readonly joined: string | null
   readonly withdraw: (songRequestId: string) => void
   /** The id of the request being withdrawn, or null. */
   readonly withdrawing: string | null
