@@ -30,6 +30,7 @@ const held = {
   captureBefore: '2026-11-01T21:00:00.000Z',
   threeDs: 'authenticated',
   authorisationCode: 'A1B2C3',
+  cardKey: null,
 }
 
 describe('the provider payment', () => {

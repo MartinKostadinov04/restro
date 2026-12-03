@@ -4987,6 +4987,15 @@ export const songSupports = restro.table(
     supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
     /** When this guest took his own support back (D166), leaving the others' standing. */
     withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+    /**
+     * The sha-256 of the card key behind this support's hold (#747), so a second support on the same
+     * card behind one request can be told from a second guest. A hash, never the key; backend only
+     * (never in a log line, the queue file, a snapshot or the guest API); compared only within one
+     * venue's request; null where the key was null (no charge yet, or the provider did not say),
+     * for a free support, and once the night's sweep has cleared it. No unique index: one card may
+     * legitimately stand behind two different requests.
+     */
+    cardHash: text('card_hash'),
     ...serviceProvenance(),
   },
   (t) => [
@@ -5021,6 +5030,10 @@ export const songSupports = restro.table(
       sql`${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$'`,
     ),
     check('song_supports_guest_session_hash', sql`${t.guestSessionHash} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'song_supports_card_hash',
+      sql`${t.cardHash} is null or ${t.cardHash} ~ '^[0-9a-f]{64}$'`,
+    ),
     check('song_supports_action_id', sql`${t.actionId} is null or ${t.actionId} ~ ${NAME_PATTERN}`),
     check(
       'song_supports_guest_name',

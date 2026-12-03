@@ -118,6 +118,13 @@ describe('what the phone reads back', () => {
 })
 
 describe('the stage of a request', () => {
+  it('reads a refused same-card tap as ended while the hold is still being let go (#747)', () => {
+    // `songStage` substitutes `released` for a `cancelling` payment; pinned against a later edit.
+    expect(
+      songStage(request({ status: 'waiting', moneyState: 'cancelling', reason: 'same_card' })),
+    ).toMatchObject({ kind: 'ended', outcome: 'sameCard' })
+  })
+
   it('is the card step until the hold stands', () => {
     expect(songStage(request({ moneyState: 'priced' })).kind).toBe('card')
     expect(songStage(request({ moneyState: 'awaiting_guest' })).kind).toBe('card')

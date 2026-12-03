@@ -1,0 +1,3 @@
+-- A support's card hash (#747): the sha-256 of the provider's key for the card behind its hold, so a second support on the same card behind one request can be told from a second guest. Nullable, no unique index (one card may stand behind two requests), no backfill. Cleared by the night's sweep.
+ALTER TABLE "restro"."song_supports" ADD COLUMN "card_hash" text;--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD CONSTRAINT "song_supports_card_hash" CHECK ("restro"."song_supports"."card_hash" is null or "restro"."song_supports"."card_hash" ~ '^[0-9a-f]{64}$');

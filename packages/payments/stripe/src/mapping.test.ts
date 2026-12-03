@@ -130,9 +130,32 @@ describe('providerPayment', () => {
         dispute: null,
         captureBefore: new Date(1_793_000_000 * 1000).toISOString(),
         authorisationCode: '123456',
+        cardKey: null,
         needsGuestAction: false,
       }),
     })
+  })
+
+  it("reads the card's fingerprint as the card key, and none where the field is absent (#747)", () => {
+    const withCard = (card: Record<string, unknown>) =>
+      charge({
+        payment_method_details: { card: { capture_before: 1_793_000_000, ...card } },
+      })
+    const keyOf = (c: StripeCharge | null) => {
+      const mapped = providerPayment(
+        intent({ status: 'requires_capture', amount_capturable: 1050 }),
+        c,
+        null,
+      )
+      if (!mapped.ok) throw new Error(mapped.reason)
+      return mapped.value.cardKey
+    }
+    expect(keyOf(withCard({ fingerprint: 'fp_one' }))).toBe('fp_one')
+    // A key without Payment Methods Read sends no field; no charge yet means no card either.
+    expect(keyOf(withCard({}))).toBeNull()
+    expect(keyOf(withCard({ fingerprint: null }))).toBeNull()
+    expect(keyOf(withCard({ fingerprint: '' }))).toBeNull()
+    expect(keyOf(null)).toBeNull()
   })
 
   it('reads what the hold can capture, not what was asked', () => {

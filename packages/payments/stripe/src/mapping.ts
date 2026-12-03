@@ -196,6 +196,7 @@ export function providerPayment(
   const card = charge?.payment_method_details?.card ?? null
   const captureBefore = card?.capture_before ?? null
   const authorisationCode = card?.authorization_code ?? null
+  const fingerprint = card?.fingerprint ?? null
   const parsed = ProviderPaymentSchema.safeParse({
     ref: providerRef(intent.id),
     paymentId,
@@ -214,6 +215,11 @@ export function providerPayment(
     authorisationCode:
       authorisationCode !== null && authorisationCode.length > 0 && authorisationCode.length <= 64
         ? authorisationCode
+        : null,
+    // Null is "no charge yet" or "no field" (a key without Payment Methods Read): it never matches.
+    cardKey:
+      fingerprint !== null && fingerprint.length > 0 && fingerprint.length <= 200
+        ? fingerprint
         : null,
   })
   if (!parsed.success) {

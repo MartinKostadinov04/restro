@@ -192,6 +192,13 @@ export const ProviderPaymentSchema = z
     threeDs: z.enum(THREE_DS_RESULTS).nullable(),
     /** The bank's authorisation code, dispute evidence; null where none (yet). */
     authorisationCode: z.string().min(1).max(64).nullable(),
+    /**
+     * An opaque, stable key for the card behind this payment (#747): the same card gives the same
+     * key, another card another. Null before the guest has paid (no charge yet) and where the
+     * provider does not say. A null key never equals anything. Backend only: it is never shown,
+     * logged or stored as it is (`songs.hold_checked` keeps a hash of it, and only for the night).
+     */
+    cardKey: z.string().min(1).max(200).nullable(),
   })
   .superRefine((payment, ctx) => {
     const problem = (message: string, path: string) =>

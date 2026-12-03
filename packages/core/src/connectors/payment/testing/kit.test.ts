@@ -114,6 +114,7 @@ function toyHarness(bug?: Bug): PaymentHarness {
           captureBefore: null,
           threeDs: null,
           authorisationCode: null,
+          cardKey: null,
         })
         return {
           kind: 'done',

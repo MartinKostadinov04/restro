@@ -45,7 +45,7 @@ import {
 import {
   captureSongHold,
   releaseSongHold,
-  SONG_CANCELLING_REASONS,
+  SONG_CANCELLING_ASKS,
   SONG_HOLD_READING_STATUSES,
   songHoldChecked,
   songHoldCreated,
@@ -117,6 +117,8 @@ const holdReading = z.strictObject({
   captureBefore: z.iso.datetime({ offset: true }).nullable(),
   threeDs: code.nullable(),
   authorisationCode: z.string().min(1).max(64).nullable(),
+  /** The provider's opaque key for the card behind it, or null: backend only (#747). */
+  cardKey: z.string().min(1).max(200).nullable(),
 })
 
 export const SONG_COMMANDS = {
@@ -410,7 +412,7 @@ export const SONG_COMMANDS = {
     schema: z.strictObject({
       type: z.literal('songs.hold_unknown'),
       paymentId,
-      reason: z.enum(SONG_CANCELLING_REASONS).optional(),
+      reason: z.enum(SONG_CANCELLING_ASKS).optional(),
     }),
     origins: ['worker'],
     permission: null,
