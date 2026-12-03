@@ -101,6 +101,8 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'block.remove': 'block',
   'night.end': 'end_night',
   'reservation_night.sweep': null,
+  // D186: the purge tick's clearing of an archived maker's name; no person taps it.
+  'reservation_makers.clear': null,
 }
 
 describe('where the PIN falls', () => {
