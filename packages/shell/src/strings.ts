@@ -2304,7 +2304,7 @@ const BG: Strings = {
     source: {
       markAlt: 'developed with YouTube',
       termsBefore: 'Като използвате заявките за песни, вие се съгласявате да бъдете обвързани от ',
-      terms: 'Условия за ползване на YouTube',
+      terms: 'Условията за ползване на YouTube',
       termsAfter: '.',
     },
     refusal: {
