@@ -42,6 +42,7 @@ The guest template's service screens (bag, bill, call a waiter, pay, receipt) ex
 - A face imports only its own package, `react`, `react-dom` and `@restro/shell` (not `@restro/core`, not `@restro/shell/testing` outside tests); guest pages never import a face's `/preview`, and only a face's `preview/` folder may use `@restro/shell/money`.
 - Only `core/apply` imports the write side of `db`.
 - Only `apps/worker` imports a connector package (`barsy`) or a payment provider package. The web app checks a provider's notice signatures and loads its card form only through `apps/web/src/connectors/<kind>/` (D127).
+- Only `apps/web/src/music/` and `apps/worker` import a music-provider package (`packages/music/*`); it is not a connector and not a payment provider (D182).
 - Packages never import apps.
 
 ## Never
