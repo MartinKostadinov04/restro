@@ -639,7 +639,6 @@ export const SERVICES_CSS = `
 /* A ticked line shows a checkmark (the walk's cosmetic finding): the accent fills the box, the mark
    is the accent's own "on" colour, so it reads on both themes. Its own rules, the plain ones stay. */
 .rm .ro-lines label input[type="checkbox"]:checked {
-  border-color: var(--rm-accent);
   box-shadow: none;
 }
 .rm .ro-lines label input[type="checkbox"]:checked::after {
