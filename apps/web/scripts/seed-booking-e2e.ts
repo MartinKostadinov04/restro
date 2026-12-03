@@ -3,9 +3,9 @@
 //
 //   seed   an organisation "Booking Club" of its own with Demo Bar (scripts/lib/seed-demo-bar-table.ts:
 //          the menu published in the Editorial Style, which draws the booking page), open every
-//          night 22:00–05:00, its reservation rules with online booking on or off, and one closed
-//          date three nights from today; then the venue's booking file, written as the worker's
-//          `publish-booking` job writes it.
+//          night 22:00–05:00, its reservation rules with online booking on or off, one closed
+//          date three nights from today and the club's own website (`e2eVenueWebsite`, #609); then
+//          the venue's booking file, written as the worker's `publish-booking` job writes it.
 //          With `area` or `spot` (#580) it also draws the plan "Ground floor": "Table 1" on Demo
 //          Bar's Table 1 (in the Area "Main hall"), and the bar stools "Bar 1" and "Bar 2" and the
 //          long thin "Bar counter" with no Table (scripts/e2e/booking-plan.ts). Guests then choose an Area, or pick their own spot with bookings that confirm
@@ -46,6 +46,7 @@ import pg from 'pg'
 
 import { guestLinkOf } from '../../worker/src/guest-email/link'
 import { writeBookingFile } from '../../worker/src/publish/booking'
+import { e2eVenueWebsite } from '../e2e/support'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
@@ -98,7 +99,14 @@ async function seed(simHost: string, on: boolean, guestMay: GuestMay): Promise<v
     await seedBookingSettings(
       owner,
       { tenantId: TENANT_ID, venueId: venue.id },
-      { bookingPage: on, closedDates: [closed], guestMay, autoConfirm: guestMay === 'spot' },
+      {
+        bookingPage: on,
+        closedDates: [closed],
+        guestMay,
+        autoConfirm: guestMay === 'spot',
+        // Every run names the same site (#609), so every booking spec publishes the same file.
+        websites: [e2eVenueWebsite()],
+      },
     )
   } finally {
     await owner.end()

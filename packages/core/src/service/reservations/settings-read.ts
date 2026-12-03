@@ -60,6 +60,8 @@ export interface ReservationSettingsView {
   }
   /** One-off closed service days, newest first. */
   readonly closedDates: readonly string[]
+  /** The club's own websites that may show the booking page in a frame (#609), as added. */
+  readonly websites: readonly string[]
   /** The venue's spots still on a plan, by name. */
   readonly spots: readonly SettingsSpot[]
 }
@@ -75,6 +77,7 @@ const NOT_SAVED = {
   guestMay: 'night',
   autoConfirm: false,
   closedDates: [],
+  websites: [],
 } as const
 
 /** A venue with no row: no prepayment, nothing off the bill. */
@@ -166,6 +169,7 @@ export async function readReservationSettings(
       },
       bookingOffer,
       closedDates: closedDatesOf(row.closedDates).reverse(),
+      websites: online.websites,
       spots: list,
     }
   })

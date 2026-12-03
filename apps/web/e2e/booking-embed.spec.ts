@@ -9,12 +9,26 @@
 //   - the booking page and a guest's own link send that policy, keep no referrer, and the link
 //     stays out of every cache.
 //
+// The club's own website (#609) joins them: the fixture names `https://127.0.0.1:<PORT + 5>` in the
+// venue's settings (`e2eVenueWebsite`), its booking file publishes it, and the proxy reads it from
+// there. A second server serves the club's page on that origin over https, with a certificate made
+// for the run (`openssl`, the browser told to accept it), and:
+//
+//   - on the venue's own address, the booking page shows inside the frame;
+//   - on another origin (`localhost` on that port), the browser refuses the frame.
+//
 // The fixture is scripts/seed-booking-e2e.ts (Booking Club's Demo Bar, online booking on).
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
+import { e2eVenueWebsite } from './support'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -26,6 +40,13 @@ const BOOKING_ORIGIN = `http://127.0.0.1:${PORT}`
 const ALLOWED = `http://127.0.0.1:${FRAME_HOST_PORT}`
 /** The same server under another name: another origin, which nothing allows. */
 const OTHER = `http://localhost:${FRAME_HOST_PORT}`
+/** The club's own website (#609), which the venue's booking file names. */
+const VENUE_SITE = e2eVenueWebsite(PORT)
+const VENUE_SITE_PORT = Number(new URL(VENUE_SITE).port)
+/** The club's server under another name: another origin, which nothing allows. */
+const OTHER_SECURE = `https://localhost:${VENUE_SITE_PORT}`
+/** The booking page's framing rule: its own origin, the configured site, the club's own. */
+const POLICY = `frame-ancestors 'self' ${ALLOWED} ${VENUE_SITE}`
 
 /** Cloudflare's script, stubbed: the page loads it, and nothing here sends a request. */
 const TURNSTILE_STUB = `window.turnstile = {
@@ -87,10 +108,10 @@ test.describe('the booking page in another site’s frame', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   })
 
-  test('the booking page and a guest link name their own origin and the configured site, and keep no referrer', async ({
+  test('the booking page and a guest link name their own origin, the configured site and the club’s own, and keep no referrer', async ({
     request,
   }) => {
-    const policy = `frame-ancestors 'self' ${ALLOWED}`
+    const policy = POLICY
     const page = await request.get(path)
     expect(page.status()).toBe(200)
     expect(framingRules(page.headers()['content-security-policy'])).toEqual([policy])
@@ -133,9 +154,93 @@ test.describe('the booking page in another site’s frame', () => {
     await page.goto(`${OTHER}/`)
     await expect(page.getByRole('heading', { name: 'Club site' })).toBeVisible()
     // The booking page answered, and the browser would not show it there.
-    expect(framingRules((await framed).headers()['content-security-policy'])).toEqual([
-      `frame-ancestors 'self' ${ALLOWED}`,
-    ])
+    expect(framingRules((await framed).headers()['content-security-policy'])).toEqual([POLICY])
+    await refused
+    await expect(page.frameLocator('iframe').locator('[data-page="booking"]')).toHaveCount(0)
+  })
+})
+
+/** A certificate for this machine's names, made for the run: the club's site is served over https. */
+function selfSignedCertificate(): { key: Buffer; cert: Buffer } {
+  const folder = mkdtempSync(join(tmpdir(), 'restro-e2e-site-'))
+  try {
+    const key = join(folder, 'key.pem')
+    const cert = join(folder, 'cert.pem')
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=127.0.0.1',
+        '-addext',
+        'subjectAltName=IP:127.0.0.1,DNS:localhost',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+      ],
+      { stdio: 'ignore' },
+    )
+    return { key: readFileSync(key), cert: readFileSync(cert) }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+test.describe('the booking page in the club’s own website’s frame (#609)', () => {
+  // The certificate is the run's own, not one a browser knows.
+  test.use({ ignoreHTTPSErrors: true })
+
+  let path = ''
+  let server: ReturnType<typeof createHttpsServer>
+
+  test.beforeAll(async () => {
+    path = seededPath()
+    server = createHttpsServer(selfSignedCertificate(), (_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      response.end(framingPage(`${BOOKING_ORIGIN}${path}?lang=en`))
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(VENUE_SITE_PORT, resolve)
+    })
+  })
+
+  test.afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+
+  test('a page on the venue’s own address shows the booking page in its frame', async ({
+    page,
+  }) => {
+    const refusals: string[] = []
+    page.on('console', (message) => {
+      if (message.text().includes('frame-ancestors')) refusals.push(message.text())
+    })
+    await stubTurnstile(page)
+    await page.goto(`${VENUE_SITE}/`)
+    const frame = page.frameLocator('iframe')
+    await expect(frame.locator('[data-page="booking"]')).toBeVisible({ timeout: 20_000 })
+    await expect(frame.getByRole('heading', { level: 1, name: 'Book a table' })).toBeVisible()
+    expect(refusals).toEqual([])
+  })
+
+  test('a page on another origin is refused by the browser', async ({ page }) => {
+    await stubTurnstile(page)
+    const refused = page.waitForEvent('console', {
+      predicate: (message) => message.text().includes('frame-ancestors'),
+      timeout: 20_000,
+    })
+    const framed = page.waitForResponse((response) => response.url().startsWith(BOOKING_ORIGIN))
+    await page.goto(`${OTHER_SECURE}/`)
+    await expect(page.getByRole('heading', { name: 'Club site' })).toBeVisible()
+    expect(framingRules((await framed).headers()['content-security-policy'])).toEqual([POLICY])
     await refused
     await expect(page.frameLocator('iframe').locator('[data-page="booking"]')).toHaveCount(0)
   })

@@ -48,3 +48,13 @@ export const TONIGHT_VENUE_NAME = 'Tonight Club Sofia'
 export const TONIGHT_PIN_PEPPER = 'e2e-only-pin-pepper-not-used-anywhere-else-0123456789'
 /** The guest link's key (#579) of the test servers: the spec works a booking's token out with it. */
 export const E2E_GUEST_LINK_KEY = 'e2e-only-guest-link-key-not-used-anywhere-else-0123456789'
+
+/**
+ * Booking Club's own website (#609): a made-up `https://` origin on this machine, on a port of its
+ * own (the test servers' port + 5, moving with E2E_PORT). The booking fixture names it in the
+ * venue's settings every time it runs, so every booking spec publishes the same booking file;
+ * booking-embed.spec.ts serves a page on it over https and frames the booking page from there.
+ */
+export function e2eVenueWebsite(port = Number(process.env.E2E_PORT ?? 3100)): string {
+  return `https://127.0.0.1:${port + 5}`
+}

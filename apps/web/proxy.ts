@@ -8,12 +8,15 @@
 // `BOOKING_FRAME_ANCESTORS` names. It is sent here, per request, because the config's `headers()`
 // are fixed when the image is built, and this setting belongs to the environment the image runs in.
 // The page holds a card form too (a booking's prepayment, #582), so that one header also carries
-// the card form's policy, which next.config.ts made when the image was built (`env`).
+// the card form's policy, which next.config.ts made when the image was built (`env`). The club's own
+// websites (#609) join those sites: the venue's published booking file names them, which the proxy
+// reads through the published files (`venueFrameSites`, rule 4), never the database.
 import { getSessionCookie } from 'better-auth/cookies'
 import { type NextRequest, NextResponse } from 'next/server'
 
 import { bookingPagePolicy } from '@/frame-headers'
 import { LAST_VENUE_COOKIE, LAST_VENUE_MAX_AGE_SECONDS } from '@/lib/last-venue'
+import { bookingAddressOf, venueFrameSites } from '@/server/booking-frame-sites'
 import { AUTH_COOKIE_PREFIX } from '@/server/cookie-prefix'
 import { bookingFrameAncestors } from '@/server/env'
 
@@ -41,17 +44,26 @@ function rememberVenue(request: NextRequest, response: NextResponse): void {
   })
 }
 
-export function proxy(request: NextRequest) {
-  if (request.nextUrl.pathname.startsWith('/book/')) {
-    const response = NextResponse.next()
-    // Read literally, so the build puts next.config.ts's value in (`CARD_FORM_POLICY_KEY`).
-    const cardFormPolicy = process.env.RESTRO_CARD_FORM_POLICY ?? ''
-    response.headers.set(
-      'Content-Security-Policy',
-      bookingPagePolicy(cardFormPolicy, bookingFrameAncestors()),
-    )
-    return response
-  }
+/**
+ * The booking page's one policy: the card form's, then its framing rule, which names its own
+ * origin, the sites configuration names and the club's own websites, each once.
+ */
+async function bookingPage(request: NextRequest): Promise<NextResponse> {
+  const configured = bookingFrameAncestors()
+  const address = bookingAddressOf(request.nextUrl.pathname)
+  const venues = address === null ? [] : await venueFrameSites(address)
+  const response = NextResponse.next()
+  // Read literally, so the build puts next.config.ts's value in (`CARD_FORM_POLICY_KEY`).
+  const cardFormPolicy = process.env.RESTRO_CARD_FORM_POLICY ?? ''
+  response.headers.set(
+    'Content-Security-Policy',
+    bookingPagePolicy(cardFormPolicy, [...new Set([...configured, ...venues])]),
+  )
+  return response
+}
+
+export function proxy(request: NextRequest): NextResponse | Promise<NextResponse> {
+  if (request.nextUrl.pathname.startsWith('/book/')) return bookingPage(request)
   if (getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) {
     const response = NextResponse.next()
     rememberVenue(request, response)
