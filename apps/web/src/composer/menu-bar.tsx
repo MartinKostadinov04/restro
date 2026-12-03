@@ -82,15 +82,19 @@ export function MenuBar({
           <Select value={currentId} onValueChange={openMenu}>
             <SelectTrigger
               id={`${ids}-menu`}
-              className="w-full min-w-0 sm:w-72"
+              // A long menu name wraps beside its live mark instead of being cut to "Club Bi…" (#787):
+              // the trigger grows from its usual height, and the name takes the room the mark leaves.
+              className="w-full min-w-0 data-[size=default]:h-auto data-[size=default]:min-h-9 phone:data-[size=default]:h-auto phone:data-[size=default]:min-h-11 sm:w-72 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:text-left"
               data-testid="menu-switcher"
             >
               <SelectValue>
                 {current === undefined ? undefined : (
                   <>
-                    <span className="truncate">{nameOf(current)}</span>
+                    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+                      {nameOf(current)}
+                    </span>
                     {current.live ? (
-                      <Badge variant="success" className="ml-1">
+                      <Badge variant="success" className="ml-1 shrink-0">
                         {t('live')}
                       </Badge>
                     ) : null}
@@ -101,9 +105,9 @@ export function MenuBar({
             <SelectContent>
               {menus.map((menu) => (
                 <SelectItem key={menu.id} value={menu.id} data-testid="menu-option">
-                  <span className="truncate">{nameOf(menu)}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(menu)}</span>
                   {menu.live ? (
-                    <Badge variant="success" className="ml-1" data-testid="menu-live">
+                    <Badge variant="success" className="ml-1 shrink-0" data-testid="menu-live">
                       {t('live')}
                     </Badge>
                   ) : null}

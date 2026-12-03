@@ -92,7 +92,7 @@ test('the sidebar lists the venues by name, then All venues, New venue and Setti
     'Организация',
   ])
   await expect(newVenueItem(page)).toHaveText('Ново заведение')
-  await expect(settingsItem(page)).toHaveText('Настройки')
+  await expect(settingsItem(page)).toHaveText('Настройки на организацията')
   await expect(page.getByTestId('venue-nav-all')).toHaveText('Всички заведения')
 
   // English from here on.
@@ -103,7 +103,7 @@ test('the sidebar lists the venues by name, then All venues, New venue and Setti
   await expect(venueItems(page)).toHaveText([/Aurora Bar$/, /Boulevard Club$/, /zenith Lounge$/])
   await expect(page.getByTestId('venue-nav-all')).toHaveText('All venues')
   await expect(newVenueItem(page)).toHaveText('New venue')
-  await expect(settingsItem(page)).toHaveText('Settings')
+  await expect(settingsItem(page)).toHaveText('Organisation settings')
   await expect(settingsItem(page)).toHaveAttribute('href', '/settings')
   // On the overview "All venues" is lit and no venue is.
   await expect(page.getByTestId('venue-nav-all')).toHaveAttribute('aria-current', 'page')

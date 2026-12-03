@@ -37,6 +37,14 @@ describe('MenuBar', () => {
     expect(trigger).toContain('Opens by default')
   })
 
+  it('lets a long name wrap beside its live mark instead of cutting it (#787)', () => {
+    const trigger = /<button[^>]*data-testid="menu-switcher".*?<\/button>/s.exec(html('mn_a'))?.[0]
+    expect(trigger).not.toContain('truncate')
+    expect(trigger).toContain('line-clamp-none')
+    expect(trigger).toContain('data-[size=default]:h-auto')
+    expect(trigger).toContain('shrink-0')
+  })
+
   it('names another menu without the live mark', () => {
     const trigger = /<button[^>]*data-testid="menu-switcher".*?<\/button>/s.exec(html('mn_b'))?.[0]
     expect(trigger).toContain('Brunch')

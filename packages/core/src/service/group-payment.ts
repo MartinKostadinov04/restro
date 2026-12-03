@@ -805,8 +805,9 @@ const HoldReadingSchema = z.strictObject({
 /**
  * `share.hold_check`: the provider's reading of a hold at the card form. A hold for exactly its
  * amount → `held`, and the share is covered once the held parts sum to the shared amount. A hold
- * the provider dropped → released. Past its deadline with no step asked of the guest → let go:
- * the other guests may still cover the share in its 10 minutes.
+ * the provider dropped → released. A declined card leaves the form open for another (#597). Past
+ * its deadline with nothing the guest can do → let go: the other guests may still cover the share
+ * in its 10 minutes.
  */
 export function shareHoldCheck() {
   return defineCommand({
@@ -852,23 +853,27 @@ export function shareHoldCheck() {
         if (!covered) await touchPaymentTables(stx, payment)
         return at(command, payment, covered ? 'held' : payment.state, true, { holdState: 'held' })
       }
-      if (read.status === 'released' || read.status === 'failed') {
+      if (read.status === 'released') {
         await setHold(stx, hold, 'released', { reason: 'expired' })
         await logHold(stx, payment, hold, 'released', 'expired')
         await touchPaymentTables(stx, payment)
         await settleIfLetGo(stx, payment)
         return at(command, payment, payment.state, true, { holdState: 'released' })
       }
+      // Not held (yet): the deadlines decide, as for a payment of the whole bill (`payment.check`).
+      // While the guest can still act, the deadline stretches to the gathering's end: the bank
+      // asks for a step, or the card form stands open after a declined card the guest may replace
+      // with another (#597). A part nobody touched is let go at its deadline.
+      const guestCanAct = read.needsGuestAction || read.status === 'failed'
       const now = (await stx.dbNow()).getTime()
       const ends = payment.gatheringEndsAt?.getTime() ?? Number.POSITIVE_INFINITY
       const confirmOver = hold.confirmBy !== null && now >= hold.confirmBy.getTime()
-      // While the guest's bank asks for a step, the deadline stretches to the gathering's end.
-      if (now >= ends || (confirmOver && !read.needsGuestAction)) {
+      if (now >= ends || (confirmOver && !guestCanAct)) {
         await letGo(stx, payment, hold, 'expired')
         await touchPaymentTables(stx, payment)
         return at(command, payment, payment.state, true, { holdState: 'releasing' })
       }
-      if (confirmOver && read.needsGuestAction && payment.gatheringEndsAt !== null) {
+      if (confirmOver && guestCanAct && payment.gatheringEndsAt !== null) {
         await stx.tx
           .update(paymentHolds)
           .set({ confirmBy: payment.gatheringEndsAt, ...stx.provenance, updatedAt: sql`now()` })

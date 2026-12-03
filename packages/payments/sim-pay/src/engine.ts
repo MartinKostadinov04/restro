@@ -16,7 +16,9 @@
 //     and is read back by its hold; the payment's id alone concludes nothing about a group payment;
 //   - a refund or a dispute happens outside Restro (`venue`, `bank`, test controls), leaves a
 //     notice in the outbox (`takeNotices`), and reads back as it stands now (#108);
-//   - the guest's card held or declined at the form leaves a `payment.*` notice too (#110).
+//   - the guest's card held or declined at the form leaves a `payment.*` notice too (#110); a
+//     declined card leaves the form open, so the guest may try another card (#597), as a real
+//     provider's form does.
 
 import {
   addMinor,
@@ -188,6 +190,7 @@ export class SimPayEngine {
   #outbox: SimPayEvent[] = []
   #failReads = false
   #nextHoldNeedsStep = false
+  #nextCardDeclined = false
   #counter = 0
   /** Put inside every ref this engine makes, so a restarted engine never reuses a stored one. */
   readonly #run: string
@@ -311,10 +314,19 @@ export class SimPayEngine {
     this.#nextHoldNeedsStep = true
   }
 
+  /**
+   * The next card the guest presents at the form is declined by the bank (#597): `guest.pay`, or the
+   * card `guestCardAccepted` presents as the hold is made. Once, like a scripted fault.
+   */
+  declineNextCard(): void {
+    this.#nextCardDeclined = true
+  }
+
   clearFaults(): void {
     this.#faults.clear()
     this.#failReads = false
     this.#nextHoldNeedsStep = false
+    this.#nextCardDeclined = false
   }
 
   /** The notices sent since the last call, oldest first; the outbox is emptied. */
@@ -412,6 +424,10 @@ export class SimPayEngine {
      */
     pay: (paymentRef: ProviderRef, card?: string): void => {
       const payment = this.#guestPayment(paymentRef)
+      if (this.#takeNextCardDeclined()) {
+        this.#decline(payment)
+        return
+      }
       payment.card = card ?? null
       if (payment.needsStep) {
         payment.needsGuestAction = true
@@ -425,13 +441,9 @@ export class SimPayEngine {
       if (!payment.needsGuestAction) throw new Error('the bank asked for no step')
       this.#hold(payment, 'authenticated')
     },
-    /** A card the bank declines. */
+    /** A card the bank declines: the form stays open for another card. */
     decline: (paymentRef: ProviderRef): void => {
-      const payment = this.#guestPayment(paymentRef)
-      payment.status = 'failed'
-      payment.needsGuestAction = false
-      payment.threeDs = 'failed'
-      this.#send('payment.failed', payment.account, payment.ref.provider, true)
+      this.#decline(this.#guestPayment(paymentRef))
     },
   }
 
@@ -501,9 +513,11 @@ export class SimPayEngine {
       })
       // `guestCardAccepted`: nobody outside this process can play the guest at the form, so the
       // bank accepts a card at once. The payment goes on through the same `held` state as always.
+      // A card declined by a scripted fault (`declineNextCard`) is declined here instead.
       if (this.switches.guestCardAccepted) {
         const made = this.#payments.get(ref.provider)
-        if (made !== undefined && !made.needsStep) this.#hold(made, 'authenticated')
+        if (made !== undefined && this.#takeNextCardDeclined()) this.#decline(made)
+        else if (made !== undefined && !made.needsStep) this.#hold(made, 'authenticated')
       }
       return done({ paymentRef: ref, form: formValues(account.ref, ref) })
     })
@@ -722,6 +736,12 @@ export class SimPayEngine {
     return needs
   }
 
+  #takeNextCardDeclined(): boolean {
+    const declined = this.#nextCardDeclined
+    this.#nextCardDeclined = false
+    return declined
+  }
+
   #newAccount(): SimAccount {
     const account: SimAccount = {
       ref: providerRef(`simacct_${this.#tag()}`),
@@ -768,14 +788,27 @@ export class SimPayEngine {
     return event
   }
 
+  /**
+   * A payment the guest can act on at the form: one waiting for a card, or one whose card the bank
+   * declined, which waits for another (#597), as a real provider's form takes another card after a
+   * decline.
+   */
   #guestPayment(ref: ProviderRef): SimPayment {
     const payment = this.#payments.get(ref.provider)
     if (payment === undefined) throw new Error(`no payment ${ref.provider}`)
     this.#expire(payment)
-    if (payment.status !== 'awaiting_guest') {
+    if (payment.status !== 'awaiting_guest' && payment.status !== 'failed') {
       throw new Error(`the guest cannot pay a payment that is ${payment.status}`)
     }
     return payment
+  }
+
+  /** The bank declines the card: the payment reads `failed` and the provider says so. */
+  #decline(payment: SimPayment): void {
+    payment.status = 'failed'
+    payment.needsGuestAction = false
+    payment.threeDs = 'failed'
+    this.#send('payment.failed', payment.account, payment.ref.provider, true)
   }
 
   #hold(payment: SimPayment, threeDs: ThreeDsResult): void {

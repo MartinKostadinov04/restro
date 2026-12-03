@@ -159,15 +159,17 @@ describe.skipIf(!hasDatabase)('the door’s counts at the close (as the restro_a
   it('writes them into the night’s totals at the close, once', async () => {
     expect(await close()).toMatchObject({ status: 'accepted', details: { changed: true } })
     const totals = await readTotals()
+    // The cancelled booking (2) is in Cancelled alone: neither a booking nor booked covers (#786);
+    // the no-show (6) stays in both, promised and not come.
     expect(totals).toMatchObject({
-      resBookings: 3,
+      resBookings: 2,
       resWalkIns: 2,
       resArrived: 2,
       resBookingsArrived: 1,
       resNoShows: 1,
       resCancelled: 1,
       resNotSeated: 1,
-      resCoversBooked: 12,
+      resCoversBooked: 10,
       resCoversSeated: 7,
     })
     // 1 no-show of (1 no-show + 1 booking that arrived); the walk-in and the Not seated are out.
@@ -197,7 +199,8 @@ describe.skipIf(!hasDatabase)('the door’s counts at the close (as the restro_a
       if (result.status !== 'accepted') throw new Error(`${type}: ${result.code}`)
     }
 
-    // The cancelled booking is taken out of the book: bookings, cancelled and covers booked move.
+    // The cancelled booking is taken out of the book: only Cancelled moves, since it was never in
+    // the bookings or the covers booked (#786).
     await run('reservation.delete', ids.cancelled as string)
     expect(await readTotals()).toMatchObject({
       ...others,
@@ -216,18 +219,18 @@ describe.skipIf(!hasDatabase)('the door’s counts at the close (as the restro_a
       resArrived: 2,
       resCoversSeated: 7,
     })
-    // And the cancelled one is put back: counted again, whole.
+    // And the cancelled one is put back: counted again, whole, as Cancelled and nothing else.
     await run('reservation.restore', ids.cancelled as string)
     const after = await readTotals()
     expect(after).toMatchObject({
       ...others,
-      resBookings: 2,
+      resBookings: 1,
       resCancelled: 1,
       resNoShows: 0,
-      resCoversBooked: 6,
+      resCoversBooked: 4,
     })
     // Before the edits the night said otherwise; the same keys are there after, none dropped.
-    expect(before).toMatchObject({ resBookings: 3, resNoShows: 1, resCancelled: 1 })
+    expect(before).toMatchObject({ resBookings: 2, resNoShows: 1, resCancelled: 1 })
     expect(Object.keys(after ?? {}).sort()).toEqual(
       [...new Set([...Object.keys(before ?? {}), ...Object.keys(others)])].sort(),
     )
@@ -241,9 +244,10 @@ describe.skipIf(!hasDatabase)('the door’s counts at the close (as the restro_a
     })
     if (!read.ok) throw new Error(read.code)
     expect(read.night.reservations).toMatchObject({
-      resBookings: 2,
+      resBookings: 1,
       resCancelled: 1,
       resNoShows: 0,
+      resCoversBooked: 4,
     })
   })
 })
@@ -489,10 +493,12 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       expect(await totalsOf(NIGHT_A)).toMatchObject({ resBookings: 2, resCancelled: 0 })
       // The row is written with an `updated_at` from years ago: the old match on `now()` missed it.
       expect(await write(true, changed)).toBe('accepted')
+      // Cancelled, the changed booking leaves the bookings and the covers booked (#786).
       expect(await totalsOf(NIGHT_A)).toMatchObject({
-        resBookings: 2,
+        resBookings: 1,
         resArrived: 1,
         resCancelled: 1,
+        resCoversBooked: 2,
         resCoversSeated: 2,
       })
       expect(await statusOf(kept)).toBe('finished')
