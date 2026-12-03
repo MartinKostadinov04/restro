@@ -386,8 +386,7 @@ const BG: Strings = {
     `${table}: направено е връщане в ${provider}. Направете сторно в ${source}.`,
   prepaymentRefunded: (provider, source) =>
     `Предплащане по резервация е върнато в ${provider}. Направете сторно в ${source}.`,
-  songPaymentRefunded: (provider) =>
-    `Картово плащане за музикална заявка е върнато в ${provider}.`,
+  songPaymentRefunded: (provider) => `Картово плащане за музикална заявка е върнато в ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: направено е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
       refund.time === null || refund.nightly ? '' : ` в ${refund.time}`

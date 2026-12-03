@@ -58,7 +58,10 @@ export interface RefundLocked {
  * table it does not have.
  */
 export function refundPlaceOf(
-  payment: Pick<RefundPayment, 'kind' | 'tableId' | 'sittingId' | 'reservationId' | 'songRequestId'>,
+  payment: Pick<
+    RefundPayment,
+    'kind' | 'tableId' | 'sittingId' | 'reservationId' | 'songRequestId'
+  >,
 ): { tableId?: string; sittingId?: string; reservationId?: string; songRequestId?: string } {
   const prepayment = prepaymentOf(payment)
   if (prepayment !== null) return { reservationId: prepayment.reservationId }
