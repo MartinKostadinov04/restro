@@ -29,6 +29,7 @@ import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto'
 
 import {
   authMember,
+  authUser,
   DEVICE_CODE_MAX_WRONG_TRIES,
   devicePairingCodes,
   sharedDevices,
@@ -41,6 +42,20 @@ import { idSchema, newId } from '../ids'
 import { defineCommand, type ServiceTx } from './definition'
 import { accepted, refused, type ServiceResult } from './results'
 
+/**
+ * The reserved domain of every paired tablet's own account (`.invalid` reaches nobody, RFC 2606).
+ * It lives on the account itself, so a device's account is told from a person's even once its
+ * shared device row is gone (a removed device, a purged venue).
+ */
+export const DEVICE_ACCOUNT_EMAIL_DOMAIN = 'devices.restro.invalid'
+
+/** The name every device account carries: never the owner's name for the tablet (venue data). */
+export const DEVICE_ACCOUNT_NAME = 'Restro device'
+
+/** True for a paired tablet's own account, never a person's. */
+export function isDeviceAccountEmail(email: string): boolean {
+  return email.toLowerCase().endsWith(`@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`)
+}
 /** Crockford's base32: digits and capitals without I, L, O and U. */
 export const DEVICE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -276,8 +291,8 @@ export async function tryDeviceCode(
  * `device.pair`: the tablet's own account, signed in with its new session, uses the code up. The
  * code is checked again under its lock (another tablet may have been quicker), then the shared
  * device is made, bound to the session and the device key's hash, and the code marked used. The
- * account must be a device's: an organisation member with the plain `member` role and no staff
- * row, never a person's.
+ * account must be a device's: an organisation member with the plain `member` role, the device
+ * email domain and no staff row, never a person's.
  */
 export async function pairDevice(
   stx: ServiceTx,
@@ -290,8 +305,9 @@ export async function pairDevice(
   if (stx.actor.kind !== 'user') return refused(null, 'device_account_required')
   const userId = stx.actor.userId
   const [member] = await stx.tx
-    .select({ role: authMember.role })
+    .select({ role: authMember.role, email: authUser.email })
     .from(authMember)
+    .innerJoin(authUser, eq(authUser.id, authMember.userId))
     .where(and(eq(authMember.organizationId, stx.tenantId), eq(authMember.userId, userId)))
   const [staff] = await stx.tx
     .select({ id: staffMembers.id })
@@ -301,7 +317,12 @@ export async function pairDevice(
     .select({ id: sharedDevices.id })
     .from(sharedDevices)
     .where(eq(sharedDevices.accountUserId, userId))
-  if (member?.role !== 'member' || staff !== undefined || used !== undefined) {
+  if (
+    member?.role !== 'member' ||
+    !isDeviceAccountEmail(member.email) ||
+    staff !== undefined ||
+    used !== undefined
+  ) {
     return refused(null, 'device_account_required')
   }
 

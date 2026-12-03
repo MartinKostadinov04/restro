@@ -34,6 +34,7 @@ import { logError, logWarn } from './log'
 import {
   type CodePlace,
   codePlacesOf,
+  DEVICE_ACCOUNT_NAME,
   DEVICE_COOKIE_MAX_AGE_SECONDS,
   DEVICE_KEY_COOKIE,
   DEVICE_SESSION_YEARS,
@@ -106,11 +107,10 @@ export function devicePairing() {
             return answer({ ok: false, error: 'failed' })
           }
           const deviceId = String(tried.details?.deviceId ?? '')
-          const name = String(tried.details?.name ?? '')
 
           try {
             const user = await ctx.context.internalAdapter.createUser(
-              { name, email: deviceAccountEmail(), emailVerified: false },
+              { name: DEVICE_ACCOUNT_NAME, email: deviceAccountEmail(), emailVerified: false },
               { method: 'device-pairing' },
             )
             await getAuthDb()

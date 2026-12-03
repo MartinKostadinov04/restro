@@ -16,6 +16,7 @@ import { getPool } from '../db'
 import {
   addDeviceAction,
   cancelDeviceCodeAction,
+  linkAccountAction,
   revokeSharedDeviceAction,
 } from '../settings/staff-actions'
 import { loadStaffView } from '../settings/staff-view'
@@ -214,7 +215,8 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect(found?.user.id).toBe(row?.account_user_id)
     expect(found?.session.id).toBe(row?.session_id)
     expect(isDeviceAccountEmail(found?.user.email ?? '')).toBe(true)
-    expect(found?.user.name).toBe('Bar tablet')
+    // The account carries no venue data: the tablet's name is on the device row only.
+    expect(found?.user.name).toBe('Restro device')
     expect(found?.session.expiresAt.getTime()).toBeGreaterThan(Date.now() + 50 * 365 * 86_400_000)
 
     const holds = (over: Partial<Parameters<typeof deviceAccountHolds>[0]> = {}) =>
@@ -379,6 +381,49 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     // No row at all.
     await owner.query('delete from restro.shared_devices where id = $1', [device.deviceId])
     expect(await holds()).toBe(false)
+  }, 60_000)
+
+  it("keeps an orphaned device account (its venue's rows purged) out of Team and unlinkable", async () => {
+    const device = await pairedAt(a, 'Purged with the venue')
+    // What a venue purge leaves (#863): the account and its member row, no device or code row.
+    await owner.query('delete from restro.shared_devices where id = $1', [device.deviceId])
+    await owner.query('delete from restro.device_pairing_codes where device_id = $1', [
+      device.deviceId,
+    ])
+    const user = await owner.query<{ name: string; email: string }>(
+      'select name, email from restro.auth_user where id = $1',
+      [device.userId],
+    )
+    expect(user.rows[0]?.name).toBe('Restro device')
+    expect(JSON.stringify(user.rows)).not.toContain('Purged with the venue')
+    as(a, 'owner')
+    const view = await loadStaffView({
+      tenantId: a.tenantId,
+      venueId: a.venues[0].id,
+      venueName: a.venues[0].name,
+      userId: a.ownerId,
+      sessionId: `s-${a.ownerId}`,
+      email: `${a.ownerId}@example.test`,
+      held: [],
+      role: 'owner',
+    })
+    expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
+    expect(view?.roles.find((role) => role.defaultKind === 'owner')?.people).toBe(1)
+    expect(
+      await linkAccountAction({
+        venueId: a.venues[0].id,
+        staffMemberId: a.venues[0].staff,
+        userId: device.userId,
+      }),
+    ).toMatchObject({ ok: false, error: 'account_unknown' })
+    expect(
+      await deviceAccountHolds({
+        tenantId: a.tenantId,
+        userId: device.userId,
+        sessionId: device.sessionId,
+        deviceKey: device.key,
+      }),
+    ).toBe(false)
   }, 60_000)
 
   it('refuses an expired code, and a cancelled one', async () => {

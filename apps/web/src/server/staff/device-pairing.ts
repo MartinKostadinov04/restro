@@ -9,9 +9,11 @@
 // (`shared_devices.credential_hash`): a request of a device account is let in only with the key
 // whose hash matches its live, unremoved device. Anything else signs the account out.
 //
-// The device's account is a Better Auth user nobody signs in as: no password, a name the owner
-// gave the device, and an email on a reserved domain that reaches nobody (`.invalid`, RFC 2606),
-// which is how every screen tells it from a person. It is a plain `member` of the organisation
+// The device's account is a Better Auth user nobody signs in as: no password, the fixed name
+// "Restro device" (the owner's name for the tablet stays on the device and code rows, which the
+// venue purge erases), and an email on a reserved domain that reaches nobody (`.invalid`,
+// RFC 2606), which is how every screen and core's link guard tell it from a person, even once
+// its device row is gone. It is a plain `member` of the organisation
 // with no staff row, so it holds nothing on its own: what it does, it does as the venue's shared
 // device (the tablet mode of RR-O35), or with a person's PIN.
 //
@@ -22,6 +24,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
+  DEVICE_ACCOUNT_EMAIL_DOMAIN,
   DEVICE_CODE_VALID_SECONDS,
   deviceCodeHash,
   deviceCodeSelector,
@@ -43,17 +46,11 @@ import { serverEnv } from '../env'
 import { BadCodeLimiter } from '../guard/bad-codes'
 import { runSettingsCommand, type SettingsResult, type SettingsScope } from '../settings/command'
 
-/** The reserved domain of every device account's email: `.invalid` never reaches anyone. */
-export const DEVICE_EMAIL_DOMAIN = 'devices.restro.invalid'
-
-/** True for a device account's email, never a person's. */
-export function isDeviceAccountEmail(email: string): boolean {
-  return email.toLowerCase().endsWith(`@${DEVICE_EMAIL_DOMAIN}`)
-}
+export { DEVICE_ACCOUNT_NAME, isDeviceAccountEmail } from '@restro/core/service'
 
 /** A new device account's email: random, on the reserved domain. */
 export function deviceAccountEmail(): string {
-  return `device-${randomBytes(12).toString('hex')}@${DEVICE_EMAIL_DOMAIN}`
+  return `device-${randomBytes(12).toString('hex')}@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`
 }
 
 export { DEVICE_COOKIE_MAX_AGE_SECONDS, DEVICE_KEY_COOKIE } from '../cookie-prefix'

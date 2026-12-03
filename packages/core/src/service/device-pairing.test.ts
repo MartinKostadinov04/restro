@@ -15,6 +15,8 @@ import { hasDatabase, testSlug } from '../apply/test-database'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import {
+  DEVICE_ACCOUNT_EMAIL_DOMAIN,
+  DEVICE_ACCOUNT_NAME,
   DEVICE_CODE_ALPHABET,
   DEVICE_CODE_LENGTH,
   DEVICE_CODE_MAX_WRONG_TRIES,
@@ -24,6 +26,7 @@ import {
   deviceKeyHash,
   formatDeviceCode,
   generateDeviceCode,
+  isDeviceAccountEmail,
   normalizeDeviceCode,
 } from './device-pairing'
 import { resolveGrants } from './grants'
@@ -58,6 +61,16 @@ describe('the pairing code', () => {
     expect(hash).not.toBe(deviceCodeHash(`${KEY}!`, 'ABCDEFGHJ'))
     expect(() => deviceCodeHash('short', 'ABCDEFGHJ')).toThrow()
     expect(deviceKeyHash('k')).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("marks a device's account on the account itself: its email domain, and a name of no venue", () => {
+    expect(isDeviceAccountEmail(`device-1a2b@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`)).toBe(true)
+    expect(isDeviceAccountEmail(`DEVICE-1A2B@${DEVICE_ACCOUNT_EMAIL_DOMAIN.toUpperCase()}`)).toBe(
+      true,
+    )
+    expect(isDeviceAccountEmail('ana@example.test')).toBe(false)
+    expect(isDeviceAccountEmail(`ana@not${DEVICE_ACCOUNT_EMAIL_DOMAIN}`)).toBe(false)
+    expect(DEVICE_ACCOUNT_NAME).toBe('Restro device')
   })
 
   it("lasts five minutes, Square's figure, and allows five wrong tries", () => {
@@ -157,12 +170,16 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
       guest,
       at,
     )
-  /** The tablet's own account, as the web app makes it: a plain member, no staff row. */
-  const tablet = async (): Promise<ServiceActor & { kind: 'user' }> => ({
-    kind: 'user',
-    userId: await world.addUser('member'),
-    sessionId: `sess-${randomUUID()}`,
-  })
+  /** The tablet's own account, as the web app makes it: a plain member on the device domain. */
+  const tablet = async (): Promise<ServiceActor & { kind: 'user' }> => {
+    const userId = await world.addUser('member')
+    await world.owner.query('update restro.auth_user set email = $2, name = $3 where id = $1', [
+      userId,
+      `device-${userId}@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`,
+      DEVICE_ACCOUNT_NAME,
+    ])
+    return { kind: 'user', userId, sessionId: `sess-${randomUUID()}` }
+  }
   const pair = (actor: ServiceActor, deviceId: string, code: string, key = randomUUID()) => {
     secrets.push(key, deviceKeyHash(key))
     return run(
@@ -390,6 +407,16 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
       code: 'device_account_required',
     })
     expect(await pair(owner(), deviceId, code)).toMatchObject({
+      status: 'refused',
+      code: 'device_account_required',
+    })
+    // A plain member with no staff row is still a person: a device's account carries the domain.
+    const person: ServiceActor = {
+      kind: 'user',
+      userId: await world.addUser('member'),
+      sessionId: `sess-${randomUUID()}`,
+    }
+    expect(await pair(person, deviceId, code)).toMatchObject({
       status: 'refused',
       code: 'device_account_required',
     })

@@ -12,6 +12,7 @@ import { hasDatabase } from '../apply/test-database'
 import { PinGuard } from '../pin-guard'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
+import { DEVICE_ACCOUNT_EMAIL_DOMAIN } from './device-pairing'
 import { identifyStaffByPin } from './identify'
 import {
   applyService,
@@ -463,6 +464,15 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
         status: 'refused',
         code: 'account_unknown',
       })
+    })
+
+    it('refuses to link an orphaned device account (its shared_devices row gone with a purged venue)', async () => {
+      const userId = await world.addUser('member')
+      await world.owner.query('update restro.auth_user set email = $2 where id = $1', [
+        userId,
+        `device-${userId}@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`,
+      ])
+      expect(await link(userId)).toMatchObject({ status: 'refused', code: 'account_unknown' })
     })
   })
 

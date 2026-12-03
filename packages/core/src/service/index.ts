@@ -162,6 +162,8 @@ export {
 } from './context'
 export type { CommandHandler, Idempotency, ServiceTx } from './definition'
 export {
+  DEVICE_ACCOUNT_EMAIL_DOMAIN,
+  DEVICE_ACCOUNT_NAME,
   DEVICE_CODE_ALPHABET,
   DEVICE_CODE_LENGTH,
   DEVICE_CODE_MAX_WRONG_TRIES,
@@ -172,6 +174,7 @@ export {
   deviceKeyHash,
   formatDeviceCode,
   generateDeviceCode,
+  isDeviceAccountEmail,
   normalizeDeviceCode,
 } from './device-pairing'
 export {
