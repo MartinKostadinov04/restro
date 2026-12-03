@@ -242,6 +242,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: erased by a step of the venue purge before the venue row',
   'shared_devices.shared_devices_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
+  'device_pairing_codes.device_pairing_codes_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
   'sittings.sittings_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'snapshots.snapshots_venue_fk':

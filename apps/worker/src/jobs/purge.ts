@@ -372,6 +372,8 @@ const VENUE_SERVICE_TABLES = [
   'staff_assignments',
   'venue_roles',
   'shared_devices',
+  // A bar tablet's pairing codes (D153, #311): they name the venue alone.
+  'device_pairing_codes',
   // Reservations (#361): children before the rows they name.
   'guest_private_notes',
   'reservations',
