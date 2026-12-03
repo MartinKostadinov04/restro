@@ -42,6 +42,8 @@ describe('proxy (the optimistic sign-in gate)', () => {
     }
     for (const path of [
       '/login',
+      // A tablet pairs before it has any sign-in (#311).
+      '/pair',
       '/api/auth/sign-in/email',
       '/api/health',
       '/_next/static/chunks/a.js',
@@ -60,6 +62,31 @@ describe('proxy (the optimistic sign-in gate)', () => {
     ]) {
       expect(matcher.test(path), path).toBe(false)
     }
+  })
+})
+
+describe("proxy (a paired tablet's cookies, #311)", () => {
+  const YEAR_AND_MORE = 400 * 24 * 60 * 60
+
+  it('sets the session and device-key cookies again, as they are, for 400 days', () => {
+    const response = proxy(
+      request('/venues', 'restro.session_token=abc.d%2Bef; restro.device_key=key-123'),
+    )
+    expect(response.headers.get('x-middleware-next')).toBe('1')
+    const session = response.cookies.get('restro.session_token')
+    expect(session?.value).toBe('abc.d+ef')
+    expect(session?.maxAge).toBe(YEAR_AND_MORE)
+    expect(session?.httpOnly).toBe(true)
+    const key = response.cookies.get('restro.device_key')
+    expect(key?.value).toBe('key-123')
+    expect(key?.maxAge).toBe(YEAR_AND_MORE)
+    expect(response.headers.get('set-cookie')).toContain('restro.session_token=abc.d%2Bef')
+  })
+
+  it("leaves a person's sign-in alone: no device key, no cookie set", () => {
+    const response = proxy(request('/venues', 'restro.session_token=abc.def'))
+    expect(response.cookies.get('restro.session_token')).toBeUndefined()
+    expect(response.cookies.get('restro.device_key')).toBeUndefined()
   })
 })
 

@@ -916,6 +916,17 @@ export const ATTACKS: readonly Attack[] = [
       return staff.revokeSharedDeviceAction({ venueId: x.id, deviceId: x.device })
     },
   },
+  {
+    action: 'addDeviceAction',
+    call: (v) => staff.addDeviceAction({ venueId: v.venues[0].id, name: 'attack' }),
+  },
+  {
+    action: 'cancelDeviceCodeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.cancelDeviceCodeAction({ venueId: x.id, deviceId: x.device })
+    },
+  },
 
   // Tables.
   {
@@ -2416,6 +2427,11 @@ export const MIXED: readonly Attack[] = [
     action: 'revokeSharedDeviceAction',
     call: (v, a) =>
       staff.revokeSharedDeviceAction({ venueId: a.venues[0].id, deviceId: v.venues[0].device }),
+  },
+  {
+    action: 'cancelDeviceCodeAction',
+    call: (v, a) =>
+      staff.cancelDeviceCodeAction({ venueId: a.venues[0].id, deviceId: v.venues[0].device }),
   },
   {
     action: 'revealCodesAction',

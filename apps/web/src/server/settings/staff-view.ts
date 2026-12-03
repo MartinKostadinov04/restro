@@ -15,6 +15,12 @@ import { eq } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
 import { canDeleteVenue } from '../roles'
+import {
+  isDeviceAccountEmail,
+  type PendingDevice,
+  pairedDeviceIdsOf,
+  pendingDevicesOf,
+} from '../staff/device-pairing'
 import { isOperator } from '../staff/service'
 
 /** One role as the screen draws it. */
@@ -65,6 +71,8 @@ export interface StaffDeviceView {
   readonly name: string
   readonly since: string
   readonly isThisSession: boolean
+  /** Paired with a one-time code (#311), rather than a staff account's browser marked shared. */
+  readonly paired: boolean
 }
 
 /** Everything the Staff and roles section draws. */
@@ -75,6 +83,10 @@ export interface StaffView {
   readonly people: readonly StaffPersonView[]
   readonly accounts: readonly StaffAccountView[]
   readonly devices: readonly StaffDeviceView[]
+  /** Codes made for a tablet and not used yet (#311): never the code itself. */
+  readonly pendingDevices: readonly PendingDevice[]
+  /** True for the organisation's owner, who adds and removes paired tablets (#311). */
+  readonly canPairDevices: boolean
   /** What the actor holds: a tick the actor doesn't hold can't be given. */
   readonly held: readonly Permission[]
   /** True for Restro's admin team: it may give any right and never shares a device. */
@@ -88,10 +100,26 @@ export interface StaffView {
   readonly email: string
 }
 
-/** The accounts of the organisation, by name. */
-async function organizationAccounts(
-  tenantId: string,
-): Promise<{ userId: string; name: string; email: string; role: string }[]> {
+/** An account of the organisation as read. */
+interface AccountRow {
+  readonly userId: string
+  readonly name: string
+  readonly email: string
+  readonly role: string
+}
+
+/**
+ * The people's accounts among the organisation's, by name: a paired tablet's own account (#311) is
+ * a device's, never a person's, so it is in no list of people, no count and no picker.
+ */
+export function peopleAccounts(rows: readonly AccountRow[]): AccountRow[] {
+  return rows
+    .filter((row) => !isDeviceAccountEmail(row.email))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+/** The people's accounts of the organisation, by name. */
+async function organizationAccounts(tenantId: string): Promise<AccountRow[]> {
   const rows = await getAuthDb()
     .select({
       userId: authUser.id,
@@ -102,7 +130,7 @@ async function organizationAccounts(
     .from(authMember)
     .innerJoin(authUser, eq(authUser.id, authMember.userId))
     .where(eq(authMember.organizationId, tenantId))
-  return rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  return peopleAccounts(rows)
 }
 
 /** The default role that holds everything `needed` does, lowest first, or null if none does. */
@@ -129,6 +157,9 @@ export async function buildStaffView(input: {
   readonly operator: boolean
   readonly email: string
   readonly pinFall: PinFallSettings
+  readonly pendingDevices?: readonly PendingDevice[]
+  readonly pairedDeviceIds?: ReadonlySet<string>
+  readonly canPairDevices?: boolean
 }): Promise<StaffView> {
   const { settings } = input
   const count = new Map<string, number>()
@@ -183,7 +214,10 @@ export async function buildStaffView(input: {
       name: device.name,
       since: device.createdAt.toISOString(),
       isThisSession: device.isThisSession,
+      paired: input.pairedDeviceIds?.has(device.id) ?? false,
     })),
+    pendingDevices: input.pendingDevices ?? [],
+    canPairDevices: input.canPairDevices ?? false,
     held: input.held,
     operator: input.operator,
     pinFall: input.pinFall,
@@ -200,6 +234,8 @@ export async function loadStaffView(input: {
   readonly sessionId: string
   readonly email: string
   readonly held: readonly Permission[]
+  /** The person's role in the organisation: its owner pairs tablets (#311). */
+  readonly role: string
 }): Promise<StaffView | null> {
   const operator = await isOperator(input.userId)
   const read = await readStaffSettings(getPool(), {
@@ -210,10 +246,11 @@ export async function loadStaffView(input: {
       : { kind: 'user', userId: input.userId, sessionId: input.sessionId },
   }).catch(() => null)
   if (read === null || !read.ok) return null
-  const pinFall = await readPinFallSettings(getPool(), {
-    tenantId: input.tenantId,
-    venueId: input.venueId,
-  })
+  const [pinFall, pendingDevices, pairedDeviceIds] = await Promise.all([
+    readPinFallSettings(getPool(), { tenantId: input.tenantId, venueId: input.venueId }),
+    pendingDevicesOf(input.tenantId, input.venueId),
+    pairedDeviceIdsOf(input.tenantId, input.venueId),
+  ])
   return buildStaffView({
     tenantId: input.tenantId,
     venueId: input.venueId,
@@ -223,5 +260,8 @@ export async function loadStaffView(input: {
     operator,
     pinFall,
     email: input.email,
+    pendingDevices,
+    pairedDeviceIds,
+    canPairDevices: canDeleteVenue(input.role),
   })
 }

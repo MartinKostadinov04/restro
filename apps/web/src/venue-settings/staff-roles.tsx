@@ -12,7 +12,8 @@
 // names stay as Restro ships them, so a venue that wants its own name copies one, which is what
 // copying is still for. Nobody gives what they don't hold: such a tick is shown unticked and
 // read-only. A shared device is listed and stopped here; it is made on the bar tablet itself, by a
-// staff-only account, from Tonight (RR-O35).
+// staff-only account, from Tonight (RR-O35), or paired with a one-time code the owner gets here
+// with "Add a device" (D153, #311), shown once and never again.
 import { ChevronRightIcon } from 'lucide-react'
 import { useFormatter, useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -37,7 +38,9 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import {
+  addDeviceAction,
   archiveRoleAction,
+  cancelDeviceCodeAction,
   copyRoleAction,
   resetRoleAction,
   revokeSharedDeviceAction,
@@ -450,29 +453,81 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
   const format = useFormatter()
   const { pending, run } = runner
   const [stopping, setStopping] = useState<StaffView['devices'][number] | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  // The code, shown once (#311): kept only in this dialog's state, never stored or sent again.
+  const [code, setCode] = useState<{ readonly code: string; readonly expiresAt: string } | null>(
+    null,
+  )
+  const [address, setAddress] = useState('/pair')
+  useEffect(() => setAddress(`${window.location.origin}/pair`), [])
+  const time = (at: string) => format.dateTime(new Date(at), { timeStyle: 'short' })
+  const closeAdding = () => {
+    setAdding(false)
+    setCode(null)
+    setName('')
+  }
 
   return (
     <section className="grid grid-cols-1 gap-3" aria-labelledby="staff-devices">
-      <h3 id="staff-devices" className="text-lg font-medium">
-        {t('sf_devices')}
-      </h3>
-      {view.devices.length === 0 ? null : (
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 id="staff-devices" className="flex-1 text-lg font-medium">
+          {t('sf_devices')}
+        </h3>
+        {view.canPairDevices ? (
+          <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
+            {t('sf_dev_add')}
+          </Button>
+        ) : null}
+      </div>
+      {view.devices.length === 0 && view.pendingDevices.length === 0 ? null : (
         <ul className="divide-y rounded-lg border bg-card" data-testid="staff-devices">
           {view.devices.map((device) => (
             <li key={device.id} className="flex flex-wrap items-center gap-3 p-3">
               <div className="min-w-0 flex-1 basis-40">
                 <p className="break-words font-medium">{device.name}</p>
                 <p className="text-xs text-muted-foreground">
+                  {device.paired ? `${t('sf_dev_paired')} · ` : ''}
                   {t('sf_dev_since', {
                     date: format.dateTime(new Date(device.since), { dateStyle: 'medium' }),
                   })}
                 </p>
               </div>
-              {device.isThisSession ? null : (
+              {device.isThisSession || (device.paired && !view.canPairDevices) ? null : (
                 <Button variant="outline" size="sm" onClick={() => setStopping(device)}>
-                  {t('sf_dev_stop')}
+                  {device.paired ? t('sf_dev_remove') : t('sf_dev_stop')}
                 </Button>
               )}
+            </li>
+          ))}
+          {view.pendingDevices.map((device) => (
+            <li
+              key={device.id}
+              className="flex flex-wrap items-center gap-3 p-3"
+              data-testid="staff-device-pending"
+            >
+              <div className="min-w-0 flex-1 basis-40">
+                <p className="break-words font-medium">{device.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('sf_dev_waiting', { time: time(device.expiresAt) })}
+                </p>
+              </div>
+              {view.canPairDevices ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() =>
+                    run(
+                      () =>
+                        cancelDeviceCodeAction({ venueId: view.venueId, deviceId: device.id }),
+                      { done: t('st_saved') },
+                    )
+                  }
+                >
+                  {t('sf_dev_cancel')}
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -482,14 +537,75 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
         {t('sf_dev_how')}
       </p>
 
+      <Dialog open={adding} onOpenChange={(open) => !open && closeAdding()}>
+        <DialogContent>
+          {code === null ? (
+            <form
+              className="grid gap-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                run(() => addDeviceAction({ venueId: view.venueId, name: name.trim() }), {
+                  onOk: (answer) => {
+                    if (answer.ok) setCode({ code: answer.code, expiresAt: answer.expiresAt })
+                  },
+                })
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>{t('sf_dev_add')}</DialogTitle>
+                <DialogDescription>{t('sf_dev_add_body')}</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-2">
+                <Label htmlFor="device-name">{t('sf_dev_name')}</Label>
+                <Input
+                  id="device-name"
+                  value={name}
+                  maxLength={40}
+                  placeholder={t('sf_dev_example')}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={closeAdding}>
+                  {t('st_cancel')}
+                </Button>
+                <Button type="submit" disabled={pending || name.trim() === ''}>
+                  {t('sf_dev_add_go')}
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t('sf_dev_code_title')}</DialogTitle>
+                <DialogDescription>
+                  {t('sf_dev_code_body', { address, time: time(code.expiresAt) })}
+                </DialogDescription>
+              </DialogHeader>
+              <p
+                className="text-center font-mono text-3xl font-semibold tracking-widest"
+                data-testid="staff-device-code"
+              >
+                {code.code}
+              </p>
+              <DialogFooter>
+                <Button onClick={closeAdding}>{t('sf_dev_code_done')}</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={stopping !== null} onOpenChange={(open) => !open && setStopping(null)}>
         <DialogContent>
           {stopping === null ? null : (
             <>
               <DialogHeader>
-                <DialogTitle>{t('sf_dev_stop')}</DialogTitle>
+                <DialogTitle>{stopping.paired ? t('sf_dev_remove') : t('sf_dev_stop')}</DialogTitle>
                 <DialogDescription>
-                  {t('sf_dev_stop_body', { device: stopping.name })}
+                  {stopping.paired
+                    ? t('sf_dev_remove_body', { device: stopping.name })
+                    : t('sf_dev_stop_body', { device: stopping.name })}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -508,7 +624,7 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                     )
                   }}
                 >
-                  {t('sf_dev_stop')}
+                  {stopping.paired ? t('sf_dev_remove') : t('sf_dev_stop')}
                 </Button>
               </DialogFooter>
             </>

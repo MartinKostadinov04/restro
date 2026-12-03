@@ -5,12 +5,18 @@
 // an organisation the signed-in person is a member of, read from the database.
 import { authMember, authOrganization } from '@restro/db'
 import { asc, eq } from 'drizzle-orm'
-import { headers } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
 
 import { getAuth } from './auth'
 import { assertAuthRoleIsSafe, getAuthDb } from './db'
+import {
+  DEVICE_KEY_COOKIE,
+  deviceAccountHolds,
+  isDeviceAccountEmail,
+  signOutDeviceAccount,
+} from './staff/device-pairing'
 
 /** An organisation the person belongs to. `id` is the tenant id (`tn_…`). */
 export interface Organization {
@@ -56,6 +62,10 @@ async function organizationsOf(userId: string): Promise<Organization[]> {
 /**
  * The signed-in person, or null. The active organisation is the one the session names if the
  * person is still a member of it, else the first one they joined.
+ *
+ * A paired tablet's own account (#311) gets in only while its device is live and the tablet sends
+ * the device key whose hash the device holds; a removed device, a missing row or a wrong key signs
+ * the account out here, at its next request, and it never holds a member's access meanwhile.
  */
 export const getAccess = cache(async (): Promise<Access | null> => {
   await assertAuthRoleIsSafe()
@@ -64,6 +74,18 @@ export const getAccess = cache(async (): Promise<Access | null> => {
   const organizations = await organizationsOf(session.user.id)
   const activeId = session.session.activeOrganizationId
   const organization = organizations.find((org) => org.id === activeId) ?? organizations[0] ?? null
+  if (isDeviceAccountEmail(session.user.email)) {
+    const holds = await deviceAccountHolds({
+      tenantId: organization?.id ?? null,
+      userId: session.user.id,
+      sessionId: session.session.id,
+      deviceKey: (await cookies()).get(DEVICE_KEY_COOKIE)?.value,
+    })
+    if (!holds) {
+      await signOutDeviceAccount(session.user.id)
+      return null
+    }
+  }
   return {
     user: { id: session.user.id, name: session.user.name, email: session.user.email },
     sessionId: session.session.id,

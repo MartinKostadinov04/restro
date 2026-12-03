@@ -14,7 +14,11 @@ import { type NextRequest, NextResponse } from 'next/server'
 
 import { bookingPagePolicy } from '@/frame-headers'
 import { LAST_VENUE_COOKIE, LAST_VENUE_MAX_AGE_SECONDS } from '@/lib/last-venue'
-import { AUTH_COOKIE_PREFIX } from '@/server/cookie-prefix'
+import {
+  AUTH_COOKIE_PREFIX,
+  DEVICE_COOKIE_MAX_AGE_SECONDS,
+  DEVICE_KEY_COOKIE,
+} from '@/server/cookie-prefix'
 import { bookingFrameAncestors } from '@/server/env'
 
 const VENUE_PAGE = /^\/venues\/(vn_[0-9A-Za-z]{22})(?:\/|$)/
@@ -41,6 +45,32 @@ function rememberVenue(request: NextRequest, response: NextResponse): void {
   })
 }
 
+// A paired tablet (D153, #311) is signed in until the owner removes it, but a browser keeps no
+// cookie longer than 400 days. So each of its page requests sets its session and device-key
+// cookies again, as they are, for another 400 days. Nothing is checked here: the values are the
+// browser's own, and every page checks them (`getAccess`).
+const SESSION_COOKIES = [
+  `__Secure-${AUTH_COOKIE_PREFIX}.session_token`,
+  `${AUTH_COOKIE_PREFIX}.session_token`,
+]
+function keepDeviceCookies(request: NextRequest, response: NextResponse): void {
+  const key = request.cookies.get(DEVICE_KEY_COOKIE)?.value
+  if (key === undefined || key === '') return
+  const secure = process.env.NODE_ENV === 'production'
+  const options = {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
+  }
+  for (const name of SESSION_COOKIES) {
+    const value = request.cookies.get(name)?.value
+    if (value === undefined || value === '') continue
+    response.cookies.set(name, value, { ...options, secure: secure || name.startsWith('__Secure-') })
+  }
+  response.cookies.set(DEVICE_KEY_COOKIE, key, { ...options, secure })
+}
+
 export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith('/book/')) {
     const response = NextResponse.next()
@@ -55,6 +85,7 @@ export function proxy(request: NextRequest) {
   if (getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) {
     const response = NextResponse.next()
     rememberVenue(request, response)
+    keepDeviceCookies(request, response)
     return response
   }
 
@@ -65,14 +96,14 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except: the sign-in page, Better Auth's own API and the health check, Next.js
+  // Everything except: the sign-in page, the tablet's pairing page (#311), Better Auth's own API and the health check, Next.js
   // internals and static files, the development-only field preview (it 404s in production) and
   // `/cdn/`, the published menus and photos, which are public by design (src/server/publish/cdn.ts),
   // and the guest's own pages: `/m/<venue>` (the menu), `/t/<token>` (a table's QR code) and
   // `/book/<organisation>/<venue>` (the booking page, #577), which the second entry matches for its
   // framing header alone (#581).
   matcher: [
-    '/((?!login|api/|_next/|dev/|cdn/|m/|t/|book/|favicon\\.ico|.*\\.[a-zA-Z0-9]+$).*)',
+    '/((?!login|pair|api/|_next/|dev/|cdn/|m/|t/|book/|favicon\\.ico|.*\\.[a-zA-Z0-9]+$).*)',
     '/book/:path+',
   ],
 }
