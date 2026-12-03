@@ -208,7 +208,7 @@ describe('Settings › Reservations', () => {
   it('says under the code which sites may show the page, or that none may yet (#609)', () => {
     const { unmount } = renderWithIntl(<ReservationsPanel view={view({ bookingPage: true })} />)
     expect(screen.getByTestId('rs-embed-sites').textContent).toBe(
-      'No site is allowed to show the booking page yet. Add your website above.',
+      'No website is allowed to show the booking page yet. Add your website above.',
     )
     unmount()
     renderWithIntl(
@@ -220,7 +220,7 @@ describe('Settings › Reservations', () => {
       />,
     )
     expect(screen.getByTestId('rs-embed-sites').textContent).toBe(
-      'Sites allowed to show the booking page: https://club.example and https://www.club.example.',
+      'Websites allowed to show the booking page: https://club.example and https://www.club.example.',
     )
   })
 
@@ -712,10 +712,10 @@ describe("the club's own website (#609)", () => {
   it('invites the first one when there are none', () => {
     renderWithIntl(<ReservationsPanel view={view()} />)
     const block = screen.getByTestId('rs-web')
-    expect(within(block).getByRole('heading', { name: 'Your website' })).toBeTruthy()
+    expect(within(block).getByRole('heading', { name: 'Your websites' })).toBeTruthy()
     const empty = screen.getByTestId('rs-web-empty')
     expect(empty.textContent).toContain('Add your website so it can show the booking page')
-    expect(within(empty).getByRole('button', { name: 'Add your website' })).toBeTruthy()
+    expect(within(empty).getByRole('button', { name: 'Add a website' })).toBeTruthy()
   })
 
   it('adds a site through the one-field dialog as its origin, with Undo that removes it', async () => {
@@ -752,7 +752,7 @@ describe("the club's own website (#609)", () => {
       await user.type(screen.getByLabelText('Website address'), address)
       await user.click(screen.getByTestId('rs-web-confirm'))
       expect((await screen.findAllByRole('alert'))[0]?.textContent).toBe(
-        'Use an address that starts with https:// and has nothing after the domain.',
+        'Enter only the main address, like https://club.bg: it starts with https:// and has nothing after it.',
       )
       expect(addWebsiteAction).not.toHaveBeenCalled()
     },
@@ -765,7 +765,7 @@ describe("the club's own website (#609)", () => {
     await user.type(screen.getByLabelText('Website address'), 'https://club.example')
     await user.click(screen.getByTestId('rs-web-confirm'))
     expect((await screen.findAllByRole('alert'))[0]?.textContent).toBe(
-      'That site is already on the list.',
+      'That website is already on the list.',
     )
     expect(addWebsiteAction).not.toHaveBeenCalled()
   })
@@ -801,7 +801,7 @@ describe("the club's own website (#609)", () => {
     renderWithIntl(<ReservationsPanel view={view({ websites })} />)
     expect(screen.queryByTestId('rs-web-add')).toBeNull()
     expect(screen.getByTestId('rs-web-full').textContent).toBe(
-      "That's three sites, the most a venue can add. Remove one to add another.",
+      "That's three websites, the most a venue can add. Remove one to add another.",
     )
   })
 
