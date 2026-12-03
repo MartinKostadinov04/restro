@@ -214,6 +214,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
         requestsOn: true,
         tiedGreetingsOn: true,
         freeStandingGreetingsOn: true,
+        freeRequestsOn: true,
         releaseMinutes: 90,
         sameSongMinutes: 0,
       },
@@ -395,7 +396,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
   })
 
   // The night's sweep closes the door, so this runs last.
-  it('clears the hash on every support of the night, a played request included', async () => {
+  it('clears the hash and the action ids on every support of the night, a played request included', async () => {
     const open = await ask('own9')
     await checked('own9', open, 'card-G')
     const played = await ask('own10')
@@ -408,6 +409,33 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
         where id = $1`,
       [played, `user:${djId}`],
     )
+    // A free request: its support has no payment, so no card hash, but it carries the action id.
+    const free = await accepted(
+      {
+        type: 'song_request.ask',
+        actionId: randomUUID(),
+        sessionHash: sessionOf('own11free'),
+        songId: await freshSong(),
+        free: true,
+      },
+      guest(),
+    )
+    const freeRequest = free.songRequestId as string
+    const actionIds = async () =>
+      await rows(
+        `select 'request' as kind, r.action_id, r.is_free, null as card_hash from restro.song_requests r
+          where r.venue_id = $1 and r.service_date = $2
+         union all
+         select 'support', s.action_id, s.is_free, s.card_hash from restro.song_supports s
+           join restro.song_requests r on r.tenant_id = s.tenant_id and r.id = s.song_request_id
+          where r.venue_id = $1 and r.service_date = $2`,
+        [world.venueId, night],
+      )
+    const standing = await actionIds()
+    expect(standing.filter((row) => row.action_id === null)).toHaveLength(0)
+    expect(
+      standing.some((row) => row.kind === 'support' && row.is_free === true && row.card_hash === null),
+    ).toBe(true)
     const before = await rows(
       `select count(*)::int as n from restro.song_supports s
          join restro.song_requests r on r.tenant_id = s.tenant_id and r.id = s.song_request_id
@@ -422,6 +450,19 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
       [world.venueId],
     )
     expect(after[0]?.n).toBe(0)
+    // The action ids go too, on requests and supports alike, the free one's support included.
+    const swept = await actionIds()
+    expect(swept.length).toBeGreaterThan(standing.length - 1)
+    expect(swept.filter((row) => row.action_id !== null)).toHaveLength(0)
+    const [freeSupport] = await rows(
+      'select action_id from restro.song_supports where song_request_id = $1',
+      [freeRequest],
+    )
+    expect(freeSupport?.action_id).toBeNull()
+    // A second sweep of the swept night changes nothing and says so.
+    expect(await accepted({ type: 'song_night.sweep', serviceDate: night }, worker())).toMatchObject(
+      { already: true },
+    )
     const [still] = await rows('select status from restro.song_requests where id = $1', [played])
     expect(still?.status).toBe('played')
   })
