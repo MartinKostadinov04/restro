@@ -861,15 +861,19 @@ async function moneySections(
     .where(
       and(
         eq(paymentRefunds.venueId, venue.id),
-        inArray(payments.kind, SHOWN_KINDS),
         or(
-          eq(paymentRefunds.serviceDate, day),
-          // A prepayment's refund is of its booking's night, whenever it was seen (#690).
-          and(eq(payments.kind, 'prepayment'), eq(payments.serviceDate, day)),
           and(
-            lt(paymentRefunds.serviceDate, day),
-            sql`${paymentRefunds.stornoAt} is null and ${paymentRefunds.failedAt} is null`,
+            isTablePaymentKind(),
+            or(
+              eq(paymentRefunds.serviceDate, day),
+              and(
+                lt(paymentRefunds.serviceDate, day),
+                sql`${paymentRefunds.stornoAt} is null and ${paymentRefunds.failedAt} is null`,
+              ),
+            ),
           ),
+          // A prepayment's refund is of its booking's night only, whenever it was seen (#690).
+          and(eq(payments.kind, 'prepayment'), eq(payments.serviceDate, day)),
         ),
       ),
     )
@@ -974,7 +978,8 @@ async function moneySections(
         currency: row.currency,
         receiptNumber: row.receiptNumber,
         serviceDate: row.serviceDate,
-        earlier: row.serviceDate < day,
+        // A prepayment's refund is listed on its booking's night only, never as an earlier one.
+        earlier: row.reservationId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
         requestedBy: row.origin === 'line' ? (stornoNames.get(row.actor) ?? RESTRO) : null,
         sending: row.origin === 'line' && row.failedAt === null && row.confirmedAt === null,

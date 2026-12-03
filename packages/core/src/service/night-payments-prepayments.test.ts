@@ -50,7 +50,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment in the night's payments", 
       `insert into restro.reservations
          (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
           source, actor, job_id)
-       values ($1, $2, $3, $4::date, $4::date + time '20:00', 'booking', 'reserved', 4, $5,
+       values ($1, $2, $3, $4::date, ($4::date + time '20:00') at time zone 'UTC', 'booking', 'reserved', 4, $5,
                'restro', 'system', 'test-seed')`,
       [booking, world.tenantId, world.venueId, night, label],
     )
@@ -63,7 +63,9 @@ describe.skipIf(!hasDatabase)("a booking's prepayment in the night's payments", 
           provider_payment_ref, settled_at, dispute, dispute_opened_at, dispute_due_at,
           source, actor, job_id)
        values ($1, $2, $3, $4, $5::date, 'prepayment', 'captured', $6, 3000, 0, 3000, 0, 'EUR',
-               'sim-pay', $7, now(), $8, null,
+               'sim-pay', $7, now(), $8,
+               -- A dispute is opened late on its booking's night (23:00 in Sofia).
+               case when $8::text is null then null else ($5::date + time '21:00') at time zone 'UTC' end,
                $9::timestamptz, 'guest', 'guest', 'test-seed')`,
       [
         id,
@@ -151,11 +153,13 @@ describe.skipIf(!hasDatabase)("a booking's prepayment in the night's payments", 
     ])
     expect(refunds[0]?.amountMinor).toBe(3000)
     expect(refunds[0]?.table).toBe('')
-    // Seen on the later day, it is that day's refund too, and not an "earlier" one.
-    const later = await read(managerUser, '2026-11-22')
-    expect(later.money?.refunds.map((refund) => [refund.paymentId, refund.earlier])).toEqual([
-      [ids.cancelled, false],
-    ])
+    expect(refunds[0]?.earlier).toBe(false)
+    // It belongs to its booking's night only: not to the day it was seen, and it never waits on a
+    // later page as an earlier night's refund (a prepayment has no storno to wait for).
+    for (const day of ['2026-11-22', '2026-11-25']) {
+      const later = await read(managerUser, day)
+      expect(later.money?.refunds).toEqual([])
+    }
     // Neither night's page has it twice, and a night with no such booking has none.
     const other = await read(managerUser, OTHER_NIGHT)
     expect(other.money?.refunds).toEqual([])
