@@ -25,6 +25,11 @@
 // tells the guest. Its dispute (#656) is kept as a table payment's is, on the payment's own columns:
 // when it opened and closed, the answer-by date, the retention, the Log entry and the venue group's
 // alert, raised once when it opens. The alert and the entry name its reservation, never a table.
+//
+// A song request's payment (#796, D163) has no table either: a supporter's card captured when the
+// DJ marked the song played. Its refunds and its dispute are kept the same way as a prepayment's,
+// with the same alerts, which name the song request; there is no reservation to give anything back
+// to. Before #796 its reading was refused `payment_missing` and the notice was dropped.
 
 import { alerts, PAYMENT_DISPUTE_STATES, paymentHolds, payments } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
@@ -40,7 +45,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, refusedLock } from './pay-route'
-import { prepaymentOf, tablePaymentOnly } from './payment-kind'
+import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
   closeAlertRows,
   FOLLOW_UP_ALERT_PERMISSION,
@@ -122,7 +127,8 @@ export function paymentObserve() {
         PAYMENT_DISPUTED_KIND,
       ])
       if (refusedLock(route)) return route
-      if (prepaymentOf(route.payment) !== null) return observePrepayment(stx, route, command)
+      // A payment with no table: a booking's prepayment or a song request's payment (#796).
+      if (tablePaymentOf(route.payment) === null) return observeOffTable(stx, route, command)
       const locked: Locked = {
         ...route,
         leases: new Map(),
@@ -304,14 +310,18 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
 }
 
 /**
- * The provider's reading of a booking's prepayment (#584): its refunds kept by id like any payment's
- * (the storno to-do and the alert with them), its refunded total, and its reservation's money record
- * (`recordPrepaymentRefund`). Its dispute is kept as a table payment's is (#656, `observeDispute`).
+ * The provider's reading of a payment with no table: a booking's prepayment (#584) or a song
+ * request's payment (#796). Its refunds are kept by id like any payment's, with the alert, and its
+ * refunded total. A prepayment's reservation money record follows too (`recordPrepaymentRefund`).
+ * Its dispute is kept as a table payment's is (#656, `observeDispute`). Any other kind with no table
+ * is refused `payment_missing`, which the worker keeps waiting and logs as an error.
  */
-async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: ObserveCommand) {
+async function observeOffTable(stx: ServiceTx, locked: RefundLocked, command: ObserveCommand) {
   const { payment } = locked
   const prepayment = prepaymentOf(payment)
-  if (prepayment === null) return refused(null, 'payment_missing')
+  if (prepayment === null && songPaymentOf(payment) === null) {
+    return refused(null, 'payment_missing')
+  }
   if (
     payment.providerKind !== command.providerKind ||
     payment.providerPaymentRef !== command.providerPaymentRef
@@ -365,24 +375,30 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
       updatedAt: sql`now()`,
     })
     .where(eq(payments.id, payment.id))
-  await recordPrepaymentRefund(
-    stx,
-    {
-      id: payment.id,
-      reservationId: prepayment.reservationId,
-      capturedMinor: payment.capturedMinor,
-      currency: payment.currency,
-    },
-    refundedMinor,
-    payment.refundedMinor,
-    // Restro's own refund of a not-served line's part (D181, #683): its row, named by its stamp.
-    refunds.added === 0 && refunds.confirmed > 0 ? 'line_refund' : 'provider_refund',
-  )
-  // A refund made outside Restro while a card payment takes this prepayment off a bill (D181): the
-  // owners are told. Restro's own refund of a line's part on that very bill (#683) has its row and
-  // is no news; one with Restro's stamp and no row of ours is new here, and stops the route above.
-  if (refunds.added > 0) {
-    await alertWhileDeducted(stx, prepayment.reservationId, PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND)
+  if (prepayment !== null) {
+    await recordPrepaymentRefund(
+      stx,
+      {
+        id: payment.id,
+        reservationId: prepayment.reservationId,
+        capturedMinor: payment.capturedMinor,
+        currency: payment.currency,
+      },
+      refundedMinor,
+      payment.refundedMinor,
+      // Restro's own refund of a not-served line's part (D181, #683): its row, named by its stamp.
+      refunds.added === 0 && refunds.confirmed > 0 ? 'line_refund' : 'provider_refund',
+    )
+    // A refund made outside Restro while a card payment takes this prepayment off a bill (D181): the
+    // owners are told. Restro's own refund of a line's part on that very bill (#683) has its row and
+    // is no news; one with Restro's stamp and no row of ours is new here, and stops the route above.
+    if (refunds.added > 0) {
+      await alertWhileDeducted(
+        stx,
+        prepayment.reservationId,
+        PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+      )
+    }
   }
   return accepted(null, {
     details: {
@@ -403,7 +419,8 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
  * What a dispute reading changes on the payment (decision log 5.9–5.11): when it opened, when it
  * closed, the answer-by date, and the retention. The to-do is read from the payment's state; the
  * alert for the venue's group is raised once when a dispute opens and closes when it ends. A
- * booking's prepayment (#656) has no table: its alert and Log entry name its reservation instead.
+ * booking's prepayment (#656) has no table: its alert and Log entry name its reservation instead,
+ * and a song request's payment (#796) its request.
  */
 async function observeDispute(
   stx: ServiceTx,
@@ -436,6 +453,7 @@ async function observeDispute(
         paymentId: payment.id,
         tableId: payment.tableId,
         ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
+        ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
         paymentDate: payment.serviceDate,
         providerKind: payment.providerKind,
       },

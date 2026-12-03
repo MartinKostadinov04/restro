@@ -449,6 +449,44 @@ describe('the refund and dispute alerts (#222)', () => {
     )
   })
 
+  it('words a song request’s payment refund and dispute without a table or a storno (#796)', () => {
+    const details = {
+      paymentId: 'py_1',
+      songRequestId: 'sq_1',
+      tableId: null,
+      paymentDate: '2026-12-05',
+      providerKind: 'stripe',
+      amountMinor: 500,
+    }
+    const refundedSong = { kind: 'payment_refunded', details: { ...details, refundId: 'rf_9' } }
+    const disputedSong = { kind: 'payment_disputed', details }
+    const noTable = (locale: AlertLocale) => ({
+      ...context(locale),
+      tableLabel: null,
+      provider: 'Stripe',
+    })
+    expect(alertMessage(refundedSong, noTable('en'), 'new').title).toBe(
+      'A song request’s card payment was refunded in Stripe.',
+    )
+    expect(alertMessage(refundedSong, noTable('bg'), 'new').title).toBe(
+      'Картово плащане за музикална заявка е върнато в Stripe.',
+    )
+    expect(alertMessage(disputedSong, noTable('en'), 'new').title).toBe(
+      'Card dispute on a song request’s payment of 5 Dec 2026. Answer it in Stripe.',
+    )
+    expect(alertMessage(disputedSong, noTable('bg'), 'new').title).toBe(
+      'Спор по картово плащане за музикална заявка от 05.12.2026. Отговорете в Stripe.',
+    )
+    for (const alert of [refundedSong, disputedSong]) {
+      for (const locale of ['en', 'bg'] as const) {
+        const message = alertMessage(alert, noTable(locale), 'new')
+        expect(`${message.title}${message.body}`).not.toMatch(
+          /Table|Маса|storno|сторно|reservation|резерваци|500|5\.00/i,
+        )
+      }
+    }
+  })
+
   it('tells the group the table and the payment’s day, with no amount', () => {
     expect(alertMessage(disputed, context('en'), 'new').title).toBe(
       'Table 7: card dispute on a payment of 28 Oct 2026. A manager sees the evidence in Restro.',

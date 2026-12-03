@@ -76,6 +76,15 @@ export const ACCOUNT_NOTICE_GRACE_MS = 10 * 60 * 1000
 /** Refusals that a later run may get past: a lock held elsewhere, our capture not recorded yet. */
 const TRANSIENT_REFUSALS: readonly string[] = ['busy', 'payment_not_captured']
 
+/**
+ * Refusals that mean Restro has no way to record a payment the provider found ours (#796): a kind of
+ * payment `payment.observe` has no path for. Before #796 a song request's payment was refused so
+ * and its dispute dropped with one warning. Such a notice is never marked handled: it waits, with a
+ * warning on each run like any notice that waits, and an error once it has waited a day
+ * (`NOTICE_LATE_MS`), so a dispute or a refund the venue must know of is not lost.
+ */
+const UNRECORDABLE_REFUSALS: readonly string[] = ['payment_missing']
+
 /** The providers this worker reads notices back from, by kind (#107 adds the first real one). */
 export type NoticeProviders = ReadonlyMap<
   string,
@@ -335,6 +344,13 @@ export async function handleProviderNotice(
     return handled(result.details.changed === true ? 'recorded' : 'unchanged')
   }
   if (TRANSIENT_REFUSALS.includes(result.code)) return 'waiting'
+  if (UNRECORDABLE_REFUSALS.includes(result.code)) {
+    log.warn(
+      { ...about, paymentId: payment.paymentId, code: result.code },
+      "a provider notice's payment has no way to be recorded; it waits",
+    )
+    return 'waiting'
+  }
   log.warn(
     { ...about, code: result.code, reason: result.details.reason ?? null },
     "a provider notice's reading was refused; marked handled",
