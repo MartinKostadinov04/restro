@@ -42,10 +42,10 @@ const STATUS_BADGE = {
   failed: { variant: 'danger', icon: XCircleIcon },
 } as const
 
-/** Runs of kinds the platform names itself; every other kind is named by the system's connector. */
-const NEUTRAL_RUN_KINDS = ['places_read', 'floor_read'] as const
-
-/** Runs that read a venue's tables, not its menu: a venue's Menu source card never sums up with one. */
+/**
+ * Runs of kinds the platform names itself (every other kind is named by the system's connector).
+ * They read a venue's tables, not its menu: a venue's Menu source card never sums up with one.
+ */
 const TABLE_RUN_KINDS: readonly string[] = ['places_read', 'floor_read']
 
 interface HistoryProps {
@@ -70,7 +70,7 @@ function useRunKindLabel(connector: string): (kind: string) => string {
   const t = useTranslations('integration.history')
   const connectors = useTranslations('connectors')
   return (kind) => {
-    if ((NEUTRAL_RUN_KINDS as readonly string[]).includes(kind)) return t(`kind.${kind}`)
+    if (TABLE_RUN_KINDS.includes(kind)) return t(`kind.${kind}`)
     const key = `${connector}.runKinds.${kind}`
     return connectors.has(key) ? connectors(key) : t('kind.other')
   }
