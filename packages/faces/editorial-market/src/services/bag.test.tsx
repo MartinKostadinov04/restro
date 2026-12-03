@@ -175,7 +175,9 @@ describe('putting a dish on the table’s order', () => {
     expect(call?.command).toMatchObject({ itemId: hummus.id, optionIds: [], qty: 1, note: '' })
     expect(call?.command.actionId).toMatch(UUID)
     // The uuid is random hex and can hold "700": check everything but it.
-    expect(JSON.stringify({ ...call?.command, actionId: undefined })).not.toMatch(/price|minor|700|€/)
+    expect(JSON.stringify({ ...call?.command, actionId: undefined })).not.toMatch(
+      /price|minor|700|€/,
+    )
     // No local line: the "+" stays, and there is no bag button until the host's order has the line.
     await act(async () => call?.answer())
     expect(bagButton()).toBeNull()
@@ -586,7 +588,9 @@ describe('Send: no local success (test 3)', () => {
     ])
     expect(call?.command.confirmDuplicateOf).toBeUndefined()
     // The uuid is random hex and can hold "1700": check everything but it.
-    expect(JSON.stringify({ ...call?.command, actionId: undefined })).not.toMatch(/price|minor|1700|€/)
+    expect(JSON.stringify({ ...call?.command, actionId: undefined })).not.toMatch(
+      /price|minor|1700|€/,
+    )
   })
 
   it('shows pending until the host answers, and then changes nothing itself: the order is the host’s', async () => {
