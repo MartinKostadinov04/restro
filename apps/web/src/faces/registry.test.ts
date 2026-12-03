@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FONT_STACKS } from '@/fonts'
-import { DEFAULT_FACE_ID, FACES, faceEntry, visibleFaces } from './registry'
+import { DEFAULT_FACE_ID, FACES, faceEntry, songsLoader, visibleFaces } from './registry'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -106,6 +106,13 @@ describe('the stylesheets', () => {
   })
 })
 
+/**
+ * The faces whose contract suite was given a song screen to check. It is filled by the
+ * `describe.each` below from `songsLoader`, the register of which faces have the screen, so a face
+ * that has one cannot be left out of the check; the test after it makes that a failure.
+ */
+const SONG_CHECKED: string[] = []
+
 describe.each(FACES.map((entry) => [entry.id, entry] as const))('the %s entry', (_id, entry) => {
   it('is registered under the face name of its manifest', () => {
     expect(entry.id).toBe(entry.manifest.face)
@@ -118,9 +125,22 @@ describe.each(FACES.map((entry) => [entry.id, entry] as const))('the %s entry', 
   // The shell's suite: manifest valid (R6, R7, R9, R11, R15), the contract on every fixture and
   // channel, and a stylesheet that takes every colour from the theme (R13). The face is drawn the
   // way the guest page draws it, with every host prop set: the contract has to hold dressed too.
+  // A face with a song screen (it is in the songs register) also has to draw the provider's mark,
+  // its link and its terms' link on it (D182 point 6): the option is passed for every such face.
+  const loadSongs = songsLoader(entry.id)
+  if (loadSongs !== undefined) SONG_CHECKED.push(entry.id)
+
   faceContractSuite(`registry: ${entry.id}`, {
     manifest: entry.manifest,
     css: STYLESHEETS[entry.id] ?? '',
+    ...(loadSongs === undefined
+      ? {}
+      : {
+          songs: async (props) => {
+            const Songs = await loadSongs()
+            return renderToStaticMarkup(createElement(Songs, props))
+          },
+        }),
     render: async (view, host) => {
       const Face = await entry.load()
       return renderToStaticMarkup(
@@ -137,5 +157,15 @@ describe.each(FACES.map((entry) => [entry.id, entry] as const))('the %s entry', 
         }),
       )
     },
+  })
+})
+
+describe('the song screens', () => {
+  it('are checked for the provider\u2019s attribution on every template that has one', () => {
+    const withScreen = FACES.filter((entry) => songsLoader(entry.id) !== undefined).map(
+      (entry) => entry.id,
+    )
+    expect(withScreen.length).toBeGreaterThan(0)
+    expect([...SONG_CHECKED].sort()).toEqual(withScreen.sort())
   })
 })

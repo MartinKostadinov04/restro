@@ -122,6 +122,17 @@ describe('the door, after an arrival', () => {
     )
   })
 
+  it('says "tables are open" when the party opened more than one', async () => {
+    const en = await arrive('en', party({ spotIds: ['sp_7', 'sp_8'] }))
+    expect(told(en, { opened: 'tb_7', tablesOpen: 2 })).toBe(
+      'Seated: Ivanova. 2 tables are open for phones.',
+    )
+    const bg = await arrive('bg', party({ spotIds: ['sp_7', 'sp_8'] }))
+    expect(told(bg, { opened: 'tb_7', tablesOpen: 2 })).toBe(
+      'Настанени: Ivanova. 2 маси са отворени за телефони.',
+    )
+  })
+
   it('names a spot that is only a number as a spot, never a bare count', async () => {
     const spec = await arrive('bg', party({ onSpot: '9', spotIds: ['sp_9'] }))
     expect(told(spec, { tablesOpen: 0 })).toBe('Настанени: Ivanova на място 9.')
