@@ -76,6 +76,7 @@ const read = (fixes: readonly NightPayFix[]): NightPayments => ({
   stornoFix: [],
   rows: [],
   prepayments: [],
+  songPayments: [],
   hasMore: false,
   paying: null,
   providerKind: null,

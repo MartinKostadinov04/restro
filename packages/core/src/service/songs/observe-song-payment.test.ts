@@ -1,7 +1,8 @@
 // A provider's notice on a captured song request's payment (#796): its dispute and its refunds are
 // recorded by `payment.observe` as a prepayment's are, with the same alerts, which name the song
 // request and never a table. Before #796 the reading was refused `payment_missing` and the worker
-// dropped the notice.
+// dropped the notice. The night's money report then lists the payment, its refund and its dispute
+// on the request's night, named by the song and never by a table or a guest (#796, half 1).
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -12,6 +13,7 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
+import { readNightPayments } from '../night-payments'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -120,7 +122,12 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
       [world.tenantId, world.venueId, `simacct_${randomUUID().replaceAll('-', '')}`],
     )
     await accepted(
-      { type: 'song_prices.set', requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400 },
+      {
+        type: 'song_prices.set',
+        requestMinor: 500,
+        tiedGreetingMinor: 300,
+        freeGreetingMinor: 400,
+      },
       person(ownerId),
     )
     await accepted(
@@ -240,6 +247,78 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
       outsideRestro: true,
     })
     expect(await accepted(reading, worker())).toMatchObject({ changed: false })
+  })
+
+  it("lists the payment, its refund and its dispute in its night's report, named by the song", async () => {
+    const target = await capturedSongPayment()
+    await accepted(
+      observe(target, {
+        refunds: [{ ref: 're_796_night', amountMinor: 150, failed: false }],
+        dispute: 'open',
+        disputeDueAt: '2026-12-21T12:00:00.000Z',
+      }),
+      worker(),
+    )
+    const [{ service_date: day }] = (
+      await world.owner.query(
+        `select to_char(service_date, 'YYYY-MM-DD') as service_date from restro.payments where id = $1`,
+        [target.id],
+      )
+    ).rows as [{ service_date: string }]
+    const result = await readNightPayments(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: { kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` },
+      day,
+    })
+    if (!result.ok) throw new Error(`the night did not read: ${result.code}`)
+    const night = result.payments
+    const song = {
+      songRequestId: requestOf.get(target.id),
+      greeting: false,
+      title: 'Alpha',
+      artist: 'A Band',
+    }
+
+    // The night's song payments: this one, by its song, with its refund and dispute.
+    expect(night.songPayments.find((row) => row.id === target.id)).toMatchObject({
+      song,
+      amountMinor: 500,
+      refundedMinor: 150,
+      dispute: 'open',
+    })
+    // A song payment is not one of the night's table payments.
+    expect(night.rows.some((row) => row.id === target.id)).toBe(false)
+
+    const refund = night.money?.refunds.find((row) => row.paymentId === target.id)
+    expect(refund).toMatchObject({
+      song,
+      booking: null,
+      table: '',
+      amountMinor: 150,
+      earlier: false,
+    })
+    const dispute = night.money?.disputes.rows.find((row) => row.paymentId === target.id)
+    expect(dispute).toMatchObject({ song, booking: null, table: '', state: 'open' })
+    expect(dispute?.dueAt?.toISOString()).toBe('2026-12-21T12:00:00.000Z')
+
+    // Every open dispute at the venue is counted, a song payment's included.
+    const [{ n }] = (
+      await world.owner.query(
+        `select count(*)::int as n from restro.payments where venue_id = $1 and dispute = 'open'`,
+        [world.venueId],
+      )
+    ).rows as [{ n: number }]
+    expect(n).toBeGreaterThan(0)
+    expect(night.money?.disputes.openCount).toBe(n)
+
+    // On today's page, its refund waits for its storno like any other, named by its song.
+    if (day === night.day && night.stornoFix.length > 0) {
+      expect(night.stornoFix.find((row) => row.paymentId === target.id)).toMatchObject({
+        song,
+        booking: null,
+      })
+    }
   })
 
   it('refuses a reading for another amount, and changes nothing', async () => {

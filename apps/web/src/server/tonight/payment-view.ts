@@ -11,6 +11,7 @@ import {
   type NightPaymentRow,
   type NightPayments,
   type PaymentDetail,
+  type PaymentSong,
   paymentNumberOf,
 } from '@restro/core/service'
 
@@ -87,6 +88,20 @@ export interface PrepaymentRowView {
   readonly dispute: string | null
 }
 
+/** One song request's card payment taken, on its request's night (#796): named by its song. */
+export interface SongPaymentRowView {
+  readonly paymentId: string
+  readonly paymentNumber: string
+  readonly song: PaymentSong
+  readonly amountMinor: number | null
+  readonly refundedMinor: number
+  readonly currency: string
+  /** The dispute's state (`open`, `won`, `lost`); null for none. */
+  readonly dispute: string | null
+  /** When it was paid, on the venue's clock. */
+  readonly time: string
+}
+
 /** One money alert and its answer (section 4). */
 export interface MoneyAlertView {
   readonly alertId: string
@@ -117,6 +132,8 @@ export interface MoneySectionsView {
     readonly numbered: boolean
     /** The booking whose prepayment is disputed (no table then), #690. */
     readonly booking?: BookingView | null
+    /** The song request whose payment is disputed (no table then), #796. */
+    readonly song?: PaymentSong | null
     readonly amountMinor: number | null
     readonly currency: string
     readonly state: string
@@ -137,6 +154,8 @@ export interface RefundRowView {
   readonly numbered: boolean
   /** The booking whose prepayment this refund is of (no table then), #690. */
   readonly booking?: BookingView | null
+  /** The song request whose payment this refund is of (no table then), #796. */
+  readonly song?: PaymentSong | null
   readonly amountMinor: number
   readonly currency: string
   readonly receiptNumber: string | null
@@ -182,10 +201,14 @@ export interface PaymentsView {
     readonly numbered: boolean
     /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
+    /** The song request of a song payment that was refunded (#796); null or absent otherwise. */
+    readonly song?: PaymentSong | null
   }[]
   readonly rows: readonly PaymentRowView[]
   /** The night's bookings' prepayments, named by their booking (#690). */
   readonly prepayments?: readonly PrepaymentRowView[]
+  /** The night's song requests' card payments, named by their song (#796). */
+  readonly songPayments?: readonly SongPaymentRowView[]
   readonly hasMore: boolean
   readonly paying: NightPayments['paying']
   /** The payment provider's name for `{provider}`, or null where it is not known. */
@@ -265,6 +288,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       table: fix.table,
       numbered: fix.numbered,
       booking: fix.booking,
+      song: fix.song,
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
     prepayments: read.prepayments.map((prepayment) => ({
@@ -275,6 +299,16 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       refundedMinor: prepayment.refundedMinor,
       currency: prepayment.currency,
       dispute: prepayment.dispute,
+    })),
+    songPayments: read.songPayments.map((payment) => ({
+      paymentId: payment.id,
+      paymentNumber: payment.paymentNumber,
+      song: payment.song,
+      amountMinor: payment.amountMinor,
+      refundedMinor: payment.refundedMinor,
+      currency: payment.currency,
+      dispute: payment.dispute,
+      time: clock(payment.at) ?? '',
     })),
     hasMore: read.hasMore,
     paying: read.paying,
@@ -313,6 +347,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 table: refund.table,
                 numbered: refund.numbered,
                 booking: bookingView(refund.booking, clock),
+                song: refund.song,
                 amountMinor: refund.amountMinor,
                 currency: refund.currency,
                 receiptNumber: refund.receiptNumber,
@@ -343,6 +378,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
               table: dispute.table,
               numbered: dispute.numbered,
               booking: bookingView(dispute.booking, clock),
+              song: dispute.song,
               amountMinor: dispute.amountMinor,
               currency: dispute.currency,
               state: dispute.state,
