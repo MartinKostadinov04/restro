@@ -939,6 +939,70 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(alerts[0]?.details).toMatchObject({ amountMinor: 6_000, holdId: first.holdId })
   })
 
+  it('keeps a part whose card was declined at the card form, until another card holds it (#597)', async () => {
+    const id = await shared()
+    const first = await holding(id, 4_000)
+    // The bank declines the second guest's card: the part stays at the form, the first held.
+    engine.declineNextCard()
+    const second = await carded(id, 3_000)
+    await checkPayment(env(), target(id), deps())
+    const awaiting = () => holdsOf(id).then((holds) => holds.find((h) => h.id === second.holdId))
+    expect(await awaiting()).toMatchObject({ state: 'awaiting_guest', reason: null })
+    expect((await holdsOf(id)).find((h) => h.id === first.holdId)).toMatchObject({ state: 'held' })
+    expect(await seen()).toMatchObject({ state: 'awaiting_guest', heldMinor: 4_000, holds: 2 })
+    // Past its own deadline the declined part still waits for the guest: the bank answered, the
+    // guest may try another card until the gathering ends.
+    await query(
+      `update restro.payment_holds set confirm_by = now() - interval '1 second' where id = $1`,
+      [second.holdId],
+    )
+    await checkPayment(env(), target(id), deps())
+    expect(await awaiting()).toMatchObject({ state: 'awaiting_guest' })
+    // Another card at the same form: held.
+    const ref = (await awaiting())?.provider_payment_ref ?? ''
+    engine.guest.pay(providerRef(ref))
+    await checkPayment(env(), target(id), deps())
+    expect(await awaiting()).toMatchObject({ state: 'held' })
+    expect(await seen()).toMatchObject({ heldMinor: 7_000, leftMinor: 3_000 })
+  })
+
+  it('lets a declined part go with the gathering, nothing charged (#597)', async () => {
+    const before = rowsOn(POS_TABLE)
+    const id = await shared()
+    await holding(id, 4_000)
+    engine.declineNextCard()
+    await carded(id, 3_000)
+    await checkPayment(env(), target(id), deps())
+    await overdue(id)
+    await checkPayment(env(), target(id), deps())
+    await drive(id)
+    await nothingCharged(id, 'expired', before)
+  })
+
+  it('leaves the other parts held when the provider refuses one part’s hold (#597)', async () => {
+    const id = await shared()
+    const first = await holding(id, 4_000)
+    engine.fault('createHold', { kind: 'refuse', code: 'not_supported' })
+    const answer = await askHold(id, 3_000)
+    if (!answer.ok || answer.result.status !== 'accepted') throw new Error('refused')
+    await preparePayment(env(), target(id), deps())
+    await preparePayment(env(), target(id), deps())
+    const holds = await holdsOf(id)
+    expect(holds.find((h) => h.id === first.holdId)).toMatchObject({ state: 'held' })
+    expect(holds.filter((h) => h.id !== first.holdId)).toEqual([
+      expect.objectContaining({ state: 'released', reason: 'hold_refused' }),
+    ])
+    // The share still gathers: what was refused is left to pay, and another part can be asked.
+    expect(await stored(id)).toMatchObject({ state: 'awaiting_guest' })
+    expect(await seen()).toMatchObject({
+      state: 'awaiting_guest',
+      heldMinor: 4_000,
+      leftMinor: 6_000,
+    })
+    await holding(id, 'rest')
+    expect(await stored(id)).toMatchObject({ state: 'held', amount_minor: '10000' })
+  })
+
   it('carries the share in the state answer, whole and unchanged (#596)', async () => {
     // Earlier tests' shares ended long ago.
     await query(
