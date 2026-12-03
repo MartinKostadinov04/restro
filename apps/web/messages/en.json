@@ -2525,6 +2525,7 @@
     "pb_who": "Someone allowed to connect payments reconnects it in Settings, Paying.",
     "nt_pay": "Payments",
     "nt_pay_sum": "{n} payments · {c} charged · {r} released · {u} not confirmed",
+    "nt_pre_row": "Prepayment of {amt} · {booking} at {time}",
     "nt_pay_none": "No card payments on this night.",
     "nt_pay_meta": "{table} · paid at {payTable} · {bar} · receipt {rcpt}",
     "nt_pay_tip": "tip {tip}",
