@@ -22,7 +22,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { provisionVenue } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { type Id, newId } from '../../ids'
-import { serviceDate as serviceDateOf } from '../../service-day'
+import { addDaysToDay, serviceDate as serviceDateOf } from '../../service-day'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
@@ -30,6 +30,7 @@ import type { ServiceCommand } from '../index'
 import { readTonight } from '../read'
 import { readArrivalChecks, readTablesTonight } from './arrive-checks'
 import { readFloorPlan } from './plan-read'
+import { readReservationNight } from './read'
 
 /** The venue's turn time in these tests: ninety minutes, as a club's would be. */
 const TURN = 90
@@ -531,6 +532,41 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
     ).toMatchObject({ status: 'accepted' })
 
     await accept({ type: 'reservation.release_spots', reservationId: first })
+  })
+
+  // #497: «18:54 Без име» in a spot's sheet, and nowhere on the night's list. The plan keeps the
+  // night it shows in its own state, the list opens on tonight every time (D135), and the walk-in
+  // was written onto the night the plan showed with tonight's hour. A walk-in happens now (D137
+  // 3.21): no other night can seat one.
+  it('seats a walk-in on tonight only, never onto the night another plan shows (#497)', async () => {
+    const tomorrow = addDaysToDay(today, 1)
+    const result = await run({
+      type: 'reservation.seat_walk_in',
+      serviceDate: tomorrow,
+      spotIds: [spotId('D3')],
+      partySize: 2,
+    } as ServiceCommand)
+    const reader = {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: { kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` },
+    } as const
+    const plan = await readFloorPlan(world.app, { ...reader, day: tomorrow })
+    const list = await readReservationNight(world.app, reader)
+    if (!plan.ok) throw new Error(plan.code)
+    if (!list.ok) throw new Error(list.code)
+    const walkInId = result.status === 'accepted' ? result.details.reservationId : null
+    expect({
+      result: { status: result.status, code: result.status === 'refused' ? result.code : null },
+      onThatNightsPlan: plan.plan.spots.find((spot) => spot.id === spotId('D3'))?.holds.length ?? 0,
+      onTonightsList: list.night.rows.some((row) => row.id === walkInId),
+      tableOpened: (await openSittingOf(tableOf('D3'))) !== null,
+    }).toEqual({
+      result: { status: 'refused', code: 'not_tonight' },
+      onThatNightsPlan: 0,
+      onTonightsList: false,
+      tableOpened: false,
+    })
   })
 
   it('takes the hour she chose when a party is seated early', async () => {
