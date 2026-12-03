@@ -153,10 +153,18 @@ interface WorkerJob {
  * machine, one test at a time) spent most of its 30 s on starts, not on the worker.
  */
 interface WorkerHelper {
-  /** Asks for the `worker` report and waits for it. */
+  /** Asks for the `worker` report and waits for it, at most WORKER_ANSWER_MS. */
   ask: () => Promise<WorkerJob[]>
   stop: () => void
 }
+
+/**
+ * How long the helper may take to answer one request. A healthy answer takes a second or two (the
+ * worker's job for the few tables the tab queued); without a bound, a helper that took the request
+ * and neither answered nor ended would hang the test until its whole budget ran out, and the report
+ * would name the test, not the helper (#591).
+ */
+const WORKER_ANSWER_MS = 60_000
 
 function startWorkerHelper(): WorkerHelper {
   const child = startScript('./scripts/seed-tables-e2e.ts', 'serve')
@@ -164,7 +172,8 @@ function startWorkerHelper(): WorkerHelper {
   child.stderr.on('data', (chunk) => {
     stderr += String(chunk)
   })
-  // The helper answers in the order it was asked.
+  // The helper answers in the order it was asked. A request that ran out of time stays in the
+  // queue, settled already, so a late answer to it is not taken for the next request's.
   const waiting: { resolve: (jobs: WorkerJob[]) => void; reject: (error: Error) => void }[] = []
   let jobs: WorkerJob[] = []
   let ended = false
@@ -190,7 +199,23 @@ function startWorkerHelper(): WorkerHelper {
     ask: () =>
       new Promise<WorkerJob[]>((resolve, reject) => {
         if (ended) return reject(new Error(`the worker helper ended: ${stderr}`))
-        waiting.push({ resolve, reject })
+        const timer = setTimeout(() => {
+          reject(
+            new Error(
+              `the worker helper did not answer the request "worker" within ${WORKER_ANSWER_MS / 1000} s: ${stderr}`,
+            ),
+          )
+        }, WORKER_ANSWER_MS)
+        waiting.push({
+          resolve: (jobs) => {
+            clearTimeout(timer)
+            resolve(jobs)
+          },
+          reject: (error) => {
+            clearTimeout(timer)
+            reject(error)
+          },
+        })
         child.stdin.write('worker\n')
       }),
     stop: () => {
@@ -226,12 +251,16 @@ async function guestPhone(browserContext: BrowserContext): Promise<Page> {
 }
 
 test.beforeAll(async ({ browser }) => {
+  // Its own budget, as the other signing-in specs have: a seed, the helper's start and a sign-in,
+  // which may wait for Better Auth's limiter (sign-in.ts allows it 90 s at most).
+  test.setTimeout(120_000)
   runScript('./scripts/seed-tables-e2e.ts', 'seed')
   workerHelper = startWorkerHelper()
   venue = await addressOfVenue({ slug: GUEST_SLUG })
   context = await browser.newContext({ viewport: { width: 1280, height: 1100 }, locale: 'bg-BG' })
   page = await context.newPage()
-  // The other specs signed in just before: `signIn` waits out Better Auth's limit.
+  // With a session kept from an earlier spec, or through the form (`signInAs` waits for room in
+  // Better Auth's limit when it has to).
   await signIn(page, ADMIN_EMAIL)
   // By name: a database seeded with `pnpm db:seed:dev` also lists a Demo Bar, and it sorts first.
   await page

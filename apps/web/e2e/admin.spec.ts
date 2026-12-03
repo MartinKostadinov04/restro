@@ -39,7 +39,8 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   page,
 }) => {
   // --- sign in ----------------------------------------------------------------------------
-  await signInAs(page, ADMIN_EMAIL, { lands: /\/venues$/ })
+  // Through the form, not with a session kept from an earlier spec: signing in is what this covers.
+  await signInAs(page, ADMIN_EMAIL, { lands: /\/venues$/, fresh: true })
 
   // --- venue grid: only this organisation's venue -------------------------------------------
   await expect(page.getByRole('heading', { name: 'Заведения', level: 1 })).toBeVisible()
