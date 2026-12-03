@@ -124,7 +124,10 @@ describe.each(LANGUAGES)('the joined note, in %s', (_name, locale) => {
       { status: 'released', moneyState: 'released', reason: 'card_not_completed' },
     ],
     ['the hold was refused', { status: 'refused', moneyState: 'released', reason: 'hold_refused' }],
-    ['the same card was refused', { status: 'released', moneyState: 'released', reason: 'same_card' }],
+    [
+      'the same card was refused',
+      { status: 'released', moneyState: 'released', reason: 'same_card' },
+    ],
     ['it was withdrawn', { status: 'withdrawn', withdrawn: true, moneyState: 'released' }],
     ['the hold stands', { status: 'waiting', moneyState: 'held', moneyWasHeld: true }],
     ['it is with the DJ', { status: 'with_dj', moneyState: 'held', moneyWasHeld: true }],
@@ -149,14 +152,11 @@ describe.each(LANGUAGES)('the joined note, in %s', (_name, locale) => {
     expect(notes()).not.toContain(mine.joined)
   })
 
-  it.each([['played'], ['withdrawn'], ['not_played']])(
-    'a free join is gone once %s',
-    (status) => {
-      draw(locale, free({ status, withdrawn: status === 'withdrawn' }))
-      expect(notes()).not.toContain(mine.joinedFree)
-      expect(notes()).not.toContain(mine.joined)
-    },
-  )
+  it.each([['played'], ['withdrawn'], ['not_played']])('a free join is gone once %s', (status) => {
+    draw(locale, free({ status, withdrawn: status === 'withdrawn' }))
+    expect(notes()).not.toContain(mine.joinedFree)
+    expect(notes()).not.toContain(mine.joined)
+  })
 
   it('is not drawn when the joined request is not among his read requests', () => {
     draw(locale, paid({ id: 'sq_ZZZZZZZZZZZZZZZZZZZZZZ' as Mine['id'] }))
