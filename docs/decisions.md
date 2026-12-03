@@ -189,6 +189,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D182](decisions/D182.md) | The music search is its own layer: a server-side call in one folder of the web app, its key a server secret, and the provider named to guests because its licence says so | firm; answers open question 1 of #520; shaped on D127; needs D173 and D174 |
 | [D183](decisions/D183.md) | Staging keeps the address Coolify generates; the move to a subdomain of Martin's domain is dropped | firm (Martin 11-30); refines D172 (its Address point); whether the address survives a redeploy is unknown |
 | [D185](decisions/D185.md) | D169's edges: a refused greeting may be sent again only while its song still waits, once, and the played mark cannot stand in for the DJ's answer | firm (Martin 12-02); narrows D169 at three edges; needs D164; parts 1 and 3 built by #734, part 2 by #527 |
+| [D188](decisions/D188.md) | The GitHub board is the one register of open items; `open-items.md` is a pointer and `tracker.md` frozen history | pending (Martin's OK, #377) |
 
 ## Not repeated here
-`CLAUDE.md` holds the nine rules, the import boundaries, the testing rules and the report format; `docs/agents/lead.md` the lead workflow; `docs/open-items.md` the open questions and tasks. Proposals (P…), engineering notes, research facts and acceptance runs stay in `docs/tracker.md`.
+`CLAUDE.md` holds the nine rules, the import boundaries, the testing rules and the report format; `docs/agents/lead.md` the lead workflow; the board (https://github.com/users/MartinKostadinov04/projects/1) the open questions and tasks (D188). Proposals (P…), engineering notes, research facts and acceptance runs stay in `docs/tracker.md`, frozen as history on 2026-12-03.
