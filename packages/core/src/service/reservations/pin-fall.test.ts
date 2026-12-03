@@ -39,6 +39,9 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'reservation_online.set': null,
   // #580: what guests may choose and the self-confirm switch are settings-class too.
   'reservation_online_guests.set': null,
+  // #609: the club's own websites are settings-class too.
+  'reservation_website.add': null,
+  'reservation_website.remove': null,
   'reservation.request': null,
   // #579: the guest's own link has no PIN either.
   'reservation.guest_cancel': null,

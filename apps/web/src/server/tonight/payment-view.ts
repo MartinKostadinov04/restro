@@ -6,6 +6,7 @@
 import {
   type DisputeEvidenceInput,
   disputeEvidenceText,
+  type NightBooking,
   type NightPayFix,
   type NightPaymentRow,
   type NightPayments,
@@ -56,6 +57,36 @@ export function paymentRowView(
   }
 }
 
+/**
+ * The booking a prepayment, its refund or its dispute is of (#690): the party's name and the hour
+ * the booking starts on the venue's clock, as Tonight's booking sheet names it. No phone, no email.
+ */
+export interface BookingView {
+  readonly party: string
+  readonly time: string
+}
+
+export function bookingView(
+  booking: NightBooking | null,
+  clock: ReturnType<typeof clockIn>,
+): BookingView | null {
+  return booking === null
+    ? null
+    : { party: booking.partyLabel, time: clock(booking.startsAt) ?? '' }
+}
+
+/** One booking's prepayment taken online, on the night of its booking (#690). */
+export interface PrepaymentRowView {
+  readonly paymentId: string
+  readonly paymentNumber: string
+  readonly booking: BookingView
+  readonly amountMinor: number | null
+  readonly refundedMinor: number
+  readonly currency: string
+  /** The dispute's state (`open`, `won`, `lost`); null for none. */
+  readonly dispute: string | null
+}
+
 /** One money alert and its answer (section 4). */
 export interface MoneyAlertView {
   readonly alertId: string
@@ -84,6 +115,8 @@ export interface MoneySectionsView {
     readonly paymentNumber: string
     readonly table: string
     readonly numbered: boolean
+    /** The booking whose prepayment is disputed (no table then), #690. */
+    readonly booking?: BookingView | null
     readonly amountMinor: number | null
     readonly currency: string
     readonly state: string
@@ -102,6 +135,8 @@ export interface RefundRowView {
   readonly paymentNumber: string
   readonly table: string
   readonly numbered: boolean
+  /** The booking whose prepayment this refund is of (no table then), #690. */
+  readonly booking?: BookingView | null
   readonly amountMinor: number
   readonly currency: string
   readonly receiptNumber: string | null
@@ -149,6 +184,8 @@ export interface PaymentsView {
     readonly booking: string | null
   }[]
   readonly rows: readonly PaymentRowView[]
+  /** The night's bookings' prepayments, named by their booking (#690). */
+  readonly prepayments?: readonly PrepaymentRowView[]
   readonly hasMore: boolean
   readonly paying: NightPayments['paying']
   /** The payment provider's name for `{provider}`, or null where it is not known. */
@@ -230,6 +267,15 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       booking: fix.booking,
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
+    prepayments: read.prepayments.map((prepayment) => ({
+      paymentId: prepayment.id,
+      paymentNumber: prepayment.paymentNumber,
+      booking: bookingView(prepayment.booking, clock) as BookingView,
+      amountMinor: prepayment.amountMinor,
+      refundedMinor: prepayment.refundedMinor,
+      currency: prepayment.currency,
+      dispute: prepayment.dispute,
+    })),
     hasMore: read.hasMore,
     paying: read.paying,
     provider: providerDisplayName(read.providerKind),
@@ -266,6 +312,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 paymentNumber: refund.paymentNumber,
                 table: refund.table,
                 numbered: refund.numbered,
+                booking: bookingView(refund.booking, clock),
                 amountMinor: refund.amountMinor,
                 currency: refund.currency,
                 receiptNumber: refund.receiptNumber,
@@ -295,6 +342,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
               paymentNumber: dispute.paymentNumber,
               table: dispute.table,
               numbered: dispute.numbered,
+              booking: bookingView(dispute.booking, clock),
               amountMinor: dispute.amountMinor,
               currency: dispute.currency,
               state: dispute.state,

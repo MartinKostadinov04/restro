@@ -226,9 +226,11 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
 
   const { counts } = initial
   const rows = all?.view?.rows ?? initial.rows
+  const prepayments = initial.prepayments ?? []
+  const money = useMoney()
   return (
     <div className="space-y-3">
-      {counts.all === 0 ? (
+      {counts.all === 0 && prepayments.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="night-pay-none">
           {t('nt_pay_none')}
         </p>
@@ -255,6 +257,23 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
         <ul className="divide-y rounded-lg border" data-testid="night-pay-list">
           {rows.map((row) => (
             <PaymentLine key={row.id} row={row} onOpen={setOpen} />
+          ))}
+        </ul>
+      )}
+      {prepayments.length === 0 ? null : (
+        <ul className="divide-y rounded-lg border" data-testid="night-prepayments-list">
+          {prepayments.map((prepayment) => (
+            <li
+              key={prepayment.paymentId}
+              className="p-3 text-sm [overflow-wrap:anywhere]"
+              data-testid="night-prepayment"
+            >
+              {t('nt_pre_row', {
+                amt: money(prepayment.amountMinor ?? 0, prepayment.currency),
+                booking: t('st_bk', { party: prepayment.booking.party }),
+                time: prepayment.booking.time,
+              })}
+            </li>
           ))}
         </ul>
       )}
@@ -384,10 +403,15 @@ export function NightRefunds({
                 type="button"
                 className="min-h-11 w-full text-left [overflow-wrap:anywhere]"
                 data-testid="night-refund"
+                // A booking's prepayment has no payment sheet (it has no table): the row only reads.
+                disabled={refund.booking != null}
                 onClick={() => setOpen(refund.paymentId)}
               >
                 {joinedMeta(t.raw('nt_rf_row'), {
-                  table: tableName(refund.table, refund.numbered),
+                  table:
+                    refund.booking == null
+                      ? tableName(refund.table, refund.numbered)
+                      : t('nt_rf_bk', { party: refund.booking.party, time: refund.booking.time }),
                   rcpt: refund.receiptNumber,
                   amt: money(refund.amountMinor, refund.currency),
                   storno: state,
@@ -435,13 +459,17 @@ export function NightDisputes({
               type="button"
               className="min-h-11 w-full space-y-0.5 text-left"
               data-testid="night-dispute"
+              disabled={dispute.booking != null}
               onClick={() => setOpen(dispute.paymentId)}
             >
               <span className="block font-medium">{t('d_t')}</span>
               <span className="block text-muted-foreground [overflow-wrap:anywhere]">
                 {t('d_d', {
                   amt: money(dispute.amountMinor ?? 0, dispute.currency),
-                  table: tableName(dispute.table, dispute.numbered),
+                  table:
+                    dispute.booking == null
+                      ? tableName(dispute.table, dispute.numbered)
+                      : t('nt_bk_at', { party: dispute.booking.party, time: dispute.booking.time }),
                   date: dateText(dispute.serviceDate || day),
                 })}
               </span>

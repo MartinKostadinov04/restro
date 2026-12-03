@@ -294,6 +294,7 @@ export {
   nightMessage,
 } from './night-export'
 export {
+  type NightBooking,
   type NightDispute,
   type NightMoneyAlert,
   type NightMoneySections,
@@ -301,6 +302,7 @@ export {
   type NightPaymentRow,
   type NightPayments,
   type NightPayProblem,
+  type NightPrepayment,
   type NightRefund,
   PAYMENT_ALERT_KINDS,
   PAYMENTS_PAGE_SIZE,

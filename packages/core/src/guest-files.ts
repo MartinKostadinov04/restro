@@ -31,6 +31,7 @@ import { idSchema } from './ids'
 import { WEEKDAYS, type Weekday } from './ordering-settings'
 import { PUBLIC_ID_PATTERN } from './public-id'
 import { PLAN_GRID, SPOT_SHAPES, SPOT_SYMBOLS } from './spot-shapes'
+import { VENUE_WEBSITES_MAX, WebsiteOriginSchema } from './website-origin'
 
 /** Venue slugs: lower-case kebab-case, 1 to 63 characters (`demo-club`). */
 export const VENUE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -301,6 +302,14 @@ export const BookingFileSchema = z.strictObject({
     })
     .nullable()
     .default(null),
+  /**
+   * The club's own websites (#609): up to three `https://` origins that may show the booking page
+   * in a frame, besides its own origin and the sites configuration names (#581). The booking
+   * page's `frame-ancestors` reads them from here, never from the database (rule 4). Public by
+   * nature: the header names them to anyone who asks. Left out where the venue names none, so a
+   * file without websites is the bytes it always was.
+   */
+  websites: z.array(WebsiteOriginSchema).min(1).max(VENUE_WEBSITES_MAX).optional(),
 })
 /** The content of `b/<venue id>.json`. */
 export type BookingFile = z.output<typeof BookingFileSchema>

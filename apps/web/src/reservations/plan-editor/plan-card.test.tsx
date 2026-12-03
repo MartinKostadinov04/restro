@@ -96,6 +96,7 @@ function view(plan: Plan, canChange = true): ReservationsView {
       autoConfirm: false,
       bookingOffer: { spots: false, areas: false },
       closedDates: [],
+      websites: [],
       spots: [],
       prepayment: {
         on: false,

@@ -134,6 +134,9 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
   // The prepayment taken off the bill when guests pay in the app (D181, #682).
   prepayment_off_bill_on: 'lg_rv_set_off_bill_on',
   prepayment_off_bill_off: 'lg_rv_set_off_bill_off',
+  // The club's own websites, which may show the booking page in a frame (#609).
+  website_added: 'lg_rv_set_web_added',
+  website_removed: 'lg_rv_set_web_removed',
 }
 
 /**

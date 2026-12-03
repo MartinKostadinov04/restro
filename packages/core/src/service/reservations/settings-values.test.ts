@@ -34,6 +34,7 @@ describe("part 2's values", () => {
       prepaymentWording: {},
       refundWording: {},
       prepaymentOffBill: false,
+      websites: [],
     })
   })
 
@@ -70,7 +71,7 @@ describe("part 2's values", () => {
     const literal = /ALTER COLUMN "online" SET DEFAULT '(\{.*?\})'::jsonb/.exec(sql)?.[1]
     expect(literal, 'the migration sets the default of `online`').toBeDefined()
     // The column's default is #325's object: every key it holds is one of the schema's, and a key
-    // added since (#577's `bookingPage`, #682's `prepaymentOffBill`) reads as its own default, so a
+    // added since (#577's `bookingPage`, #682's `prepaymentOffBill`, #609's `websites`) reads as its own default, so a
     // row made by the database means exactly what a row made by the settings command means.
     const stored = JSON.parse(literal as string)
     expect(OnlineSettingsSchema.safeParse(stored).success).toBe(true)
@@ -79,6 +80,7 @@ describe("part 2's values", () => {
       ...stored,
       bookingPage: false,
       prepaymentOffBill: false,
+      websites: [],
     })
   })
 })
@@ -115,6 +117,9 @@ describe("ticket #325's commands", () => {
     'reservation_online.set',
     // #580: what guests may choose, and bookings that confirm themselves.
     'reservation_online_guests.set',
+    // #609: the club's own websites.
+    'reservation_website.add',
+    'reservation_website.remove',
   ] as const
 
   it('need the reservation settings and the password again, from a person only', () => {

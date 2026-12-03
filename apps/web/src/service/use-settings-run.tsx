@@ -79,6 +79,7 @@ const KNOWN = new Set([
   'staff_account_required',
   'settings_missing',
   'closed_dates_full',
+  'websites_full',
   'spot_missing',
   'module_off',
   'no_price',

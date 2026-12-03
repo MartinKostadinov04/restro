@@ -664,6 +664,21 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       reservations.saveOnlineGuestsAction({ venueId: v.venues[0].id, guestMay: 'night' }),
   },
+  // The club's own website (#609): B may not let its own site frame A's booking page, nor take
+  // A's site away.
+  {
+    action: 'addWebsiteAction',
+    call: (v) =>
+      reservations.addWebsiteAction({
+        venueId: v.venues[0].id,
+        origin: 'https://attacker.example',
+      }),
+  },
+  {
+    action: 'removeWebsiteAction',
+    call: (v) =>
+      reservations.removeWebsiteAction({ venueId: v.venues[0].id, origin: 'https://club.example' }),
+  },
   // A booking's prepayment (#582): B may not ask A's guests for money, or set how much.
   {
     action: 'saveOnlinePrepaymentAction',

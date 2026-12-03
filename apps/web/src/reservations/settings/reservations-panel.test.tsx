@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   addClosedDateAction,
+  addWebsiteAction,
   removeClosedDateAction,
+  removeWebsiteAction,
   saveOnlineBookingAction,
   saveOnlineGuestsAction,
   saveOnlinePrepaymentAction,
@@ -27,6 +29,8 @@ vi.mock('@/server/settings/reservations-actions', () => ({
   saveOnlineGuestsAction: vi.fn(),
   saveOnlinePrepaymentAction: vi.fn(),
   savePrepaymentOffBillAction: vi.fn(),
+  addWebsiteAction: vi.fn(),
+  removeWebsiteAction: vi.fn(),
 }))
 vi.mock('@/server/settings/plan-actions', () => ({
   startPlanAction: vi.fn(),
@@ -64,6 +68,7 @@ function view(
       autoConfirm: false,
       bookingOffer: { spots: false, areas: false },
       closedDates: [],
+      websites: [],
       spots: [],
       prepayment: {
         on: false,
@@ -93,6 +98,8 @@ beforeEach(() => {
     saveOnlineGuestsAction,
     saveOnlinePrepaymentAction,
     savePrepaymentOffBillAction,
+    addWebsiteAction,
+    removeWebsiteAction,
   ]) {
     vi.mocked(action).mockReset()
     vi.mocked(action).mockResolvedValue(OK)
@@ -196,6 +203,25 @@ describe('Settings › Reservations', () => {
 
     await user.click(screen.getByRole('button', { name: 'Copy Embed code' }))
     expect(writeText).toHaveBeenLastCalledWith(code)
+  })
+
+  it('says under the code which sites may show the page, or that none may yet (#609)', () => {
+    const { unmount } = renderWithIntl(<ReservationsPanel view={view({ bookingPage: true })} />)
+    expect(screen.getByTestId('rs-embed-sites').textContent).toBe(
+      'No website is allowed to show the booking page yet. Add your website above.',
+    )
+    unmount()
+    renderWithIntl(
+      <ReservationsPanel
+        view={view({
+          bookingPage: true,
+          websites: ['https://club.example', 'https://www.club.example'],
+        })}
+      />,
+    )
+    expect(screen.getByTestId('rs-embed-sites').textContent).toBe(
+      'Websites allowed to show the booking page: https://club.example and https://www.club.example.',
+    )
   })
 
   it('says what to do when the browser does not copy (#581)', async () => {
@@ -679,6 +705,115 @@ describe('closed dates', () => {
     await waitFor(() =>
       expect(addClosedDateAction).toHaveBeenCalledWith({ venueId: VENUE, date: '2026-12-31' }),
     )
+  })
+})
+
+describe("the club's own website (#609)", () => {
+  it('invites the first one when there are none', () => {
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    const block = screen.getByTestId('rs-web')
+    expect(within(block).getByRole('heading', { name: 'Your websites' })).toBeTruthy()
+    const empty = screen.getByTestId('rs-web-empty')
+    expect(empty.textContent).toContain('Add your website so it can show the booking page')
+    expect(within(empty).getByRole('button', { name: 'Add a website' })).toBeTruthy()
+  })
+
+  it('adds a site through the one-field dialog as its origin, with Undo that removes it', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    await user.click(screen.getByTestId('rs-web-add'))
+    await user.type(screen.getByLabelText('Website address'), 'HTTPS://Club.Example/')
+    await user.click(screen.getByTestId('rs-web-confirm'))
+    await waitFor(() =>
+      expect(addWebsiteAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        origin: 'https://club.example',
+      }),
+    )
+    expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe('Website added')
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void }
+    }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(removeWebsiteAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        origin: 'https://club.example',
+      }),
+    )
+  })
+
+  it.each(['http://club.example', 'https://club.example/book', 'club.example'])(
+    'refuses %s in a line that names the fix, and sends nothing',
+    async (address) => {
+      const user = userEvent.setup()
+      renderWithIntl(<ReservationsPanel view={view()} />)
+      await user.click(screen.getByTestId('rs-web-add'))
+      await user.type(screen.getByLabelText('Website address'), address)
+      await user.click(screen.getByTestId('rs-web-confirm'))
+      expect((await screen.findAllByRole('alert'))[0]?.textContent).toBe(
+        'Enter only the main address, like https://club.bg: it starts with https:// and has nothing after it.',
+      )
+      expect(addWebsiteAction).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not add a site already listed, so Undo never removes it', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<ReservationsPanel view={view({ websites: ['https://club.example'] })} />)
+    await user.click(screen.getByTestId('rs-web-add'))
+    await user.type(screen.getByLabelText('Website address'), 'https://club.example')
+    await user.click(screen.getByTestId('rs-web-confirm'))
+    expect((await screen.findAllByRole('alert'))[0]?.textContent).toBe(
+      'That website is already on the list.',
+    )
+    expect(addWebsiteAction).not.toHaveBeenCalled()
+  })
+
+  it('removes a site in a tap, with Undo that adds it back', async () => {
+    const user = userEvent.setup()
+    const websites = ['https://club.example', 'https://www.club.example']
+    renderWithIntl(<ReservationsPanel view={view({ websites })} />)
+    const rows = screen.getAllByTestId('rs-web-row')
+    expect(rows.map((row) => row.getAttribute('data-origin'))).toEqual(websites)
+    await user.click(screen.getByRole('button', { name: 'Remove https://www.club.example' }))
+    await waitFor(() =>
+      expect(removeWebsiteAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        origin: 'https://www.club.example',
+      }),
+    )
+    expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe('Website removed')
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+      action: { onClick: () => void }
+    }
+    options.action.onClick()
+    await waitFor(() =>
+      expect(addWebsiteAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        origin: 'https://www.club.example',
+      }),
+    )
+  })
+
+  it('offers no fourth: three is the most, and the block says so', () => {
+    const websites = ['https://a.example', 'https://b.example', 'https://c.example']
+    renderWithIntl(<ReservationsPanel view={view({ websites })} />)
+    expect(screen.queryByTestId('rs-web-add')).toBeNull()
+    expect(screen.getByTestId('rs-web-full').textContent).toBe(
+      "That's three websites, the most a venue can add. Remove one to add another.",
+    )
+  })
+
+  it('shows a read-only role the list without controls', () => {
+    renderWithIntl(
+      <ReservationsPanel
+        view={view({ websites: ['https://club.example'] }, { canChange: false })}
+      />,
+    )
+    expect(screen.getByTestId('rs-web-row').textContent).toBe('https://club.example')
+    expect(screen.queryByTestId('rs-web-add')).toBeNull()
+    expect(screen.queryByTestId('rs-web-remove')).toBeNull()
   })
 })
 
