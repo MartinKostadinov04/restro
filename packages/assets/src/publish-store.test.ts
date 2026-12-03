@@ -188,8 +188,8 @@ describe('LocalPublishStore', () => {
   })
 
   it('deletes a file, leaves its neighbours, and deleting what is not there is a no-op', async () => {
-    const one = tableTokenPath('Ab3dEfGh1jKlMnOpQrStUv')
-    const two = tableTokenPath('Zz9yXwVuTsRqPoNmLkJiHg')
+    const one = tableTokenPath('fake_table_code_000001')
+    const two = tableTokenPath('fake_table_code_000002')
     await store.put(one, BYTES, publishPutOptions(one))
     await store.put(two, BYTES, publishPutOptions(two))
     await store.delete(one)

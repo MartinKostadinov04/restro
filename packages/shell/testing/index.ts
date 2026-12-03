@@ -83,5 +83,5 @@ export {
   shareScenarios,
   shareView,
 } from './paying'
-export { stubServices } from './services'
+export { stubServices, stubSongs } from './services'
 export { type FaceContractSuiteOptions, faceContractSuite } from './suite'
