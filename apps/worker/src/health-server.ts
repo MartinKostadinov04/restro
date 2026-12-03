@@ -6,9 +6,11 @@
 // endpoint (`POST /internal/reveal`, reveal.ts, #70) and the Telegram link endpoint
 // (`POST /internal/telegram`, alerts/telegram-link-api.ts, #87) and the payment connection
 // endpoint (`POST /internal/payments/connection`, payments/connection-api.ts, #109). Each exists once the worker has set
-// its handler (after the database pool is open) and only with REVEAL_SERVICE_TOKEN set. Nothing
-// else is served, and no body carries host names, versions or ids. No request line or header is
-// logged here.
+// its handler (after the database pool is open) and only with REVEAL_SERVICE_TOKEN set. One more
+// exists only in a process that runs the simulated payment provider: its control
+// (`POST /internal/sim-pay/control`, payments/sim-pay-control.ts, #597); with no control set there
+// is no route for it at all, and the path is answered as any unknown one. Nothing else is served,
+// and no body carries host names, versions or ids. No request line or header is logged here.
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -27,6 +29,13 @@ import {
   ConnectionRequestSchema,
   MAX_CONNECTION_BODY_BYTES,
 } from './payments/connection-api'
+import {
+  MAX_SIM_PAY_CONTROL_BODY_BYTES,
+  SIM_PAY_CONTROL_PATH,
+  type SimPayControlAnswer,
+  type SimPayControlRequest,
+  SimPayControlRequestSchema,
+} from './payments/sim-pay-control'
 import {
   hasServiceToken,
   isPrivateHost,
@@ -63,6 +72,14 @@ export interface ConnectionHandler {
   failed(error: unknown): void
 }
 
+/** What answers the simulated payment provider's control, in a process that runs it (#597). */
+export interface SimPayControlHandler {
+  readonly token: string
+  handle(request: SimPayControlRequest): Promise<SimPayControlAnswer>
+  /** Called when a request throws; must not log the request. */
+  failed(error: unknown): void
+}
+
 export interface HealthServer {
   /** The port actually listening (differs from the requested one only for port 0). */
   readonly port: number
@@ -72,6 +89,11 @@ export interface HealthServer {
   setTelegramHandler(handler: TelegramLinkHandler | null): void
   /** Turns the payment connection endpoint on (a handler) or off (null). */
   setConnectionHandler(handler: ConnectionHandler | null): void
+  /**
+   * Gives the simulated payment provider's control a route (a handler), or takes the route away
+   * (null). Never called where the process does not run the simulated provider.
+   */
+  setSimPayControlHandler(handler: SimPayControlHandler | null): void
   /** Stops listening and drops open connections. Resolves when the port is free. */
   close(): Promise<void>
 }
@@ -169,6 +191,7 @@ export function startHealthServer(
   let revealHandler: RevealHandler | null = null
   let telegramHandler: TelegramLinkHandler | null = null
   let connectionHandler: ConnectionHandler | null = null
+  let simPayControlHandler: SimPayControlHandler | null = null
 
   const server = createServer((request, response) => {
     const path = (request.url ?? '').split('?')[0]
@@ -222,6 +245,19 @@ export function startHealthServer(
         run: (parsed: ConnectionRequest) => (handler as ConnectionHandler).handle(parsed),
         failure: 'request failed',
       })
+    } else if (simPayControlHandler !== null && path === SIM_PAY_CONTROL_PATH) {
+      // Only while a control is set: otherwise this path falls through to "not found" below.
+      const handler = simPayControlHandler
+      answer({
+        handler,
+        parse: (value) => {
+          const result = SimPayControlRequestSchema.safeParse(value)
+          return result.success ? result.data : null
+        },
+        limit: MAX_SIM_PAY_CONTROL_BODY_BYTES,
+        run: (parsed: SimPayControlRequest) => handler.handle(parsed),
+        failure: 'request failed',
+      })
     } else if (path !== HEALTH_PATH) {
       send(404, { error: 'not found' })
     } else if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -246,6 +282,9 @@ export function startHealthServer(
         },
         setConnectionHandler(handler) {
           connectionHandler = handler
+        },
+        setSimPayControlHandler(handler) {
+          simPayControlHandler = handler
         },
         close: () =>
           new Promise<void>((done) => {
