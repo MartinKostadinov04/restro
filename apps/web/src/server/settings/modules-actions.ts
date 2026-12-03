@@ -19,6 +19,8 @@ import { canSwitchModules } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
 
+import { queueIndexForModules } from './modules-index'
+
 /** The modules the card switches: song requests are not built yet (T82). */
 export type SwitchedModule = 'ordering' | 'reservations'
 
@@ -60,10 +62,11 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
     // Only the one module: the writer merges it with the row it locks, so two people switching
     // different modules at once both keep their change.
-    const modules = await setModules(getPool(), organization.id, {
-      venueId,
-      modules: { [module]: on },
-    })
+    const submitted = { [module]: on }
+    const modules = await setModules(getPool(), organization.id, { venueId, modules: submitted })
+    // The organisation index carries song_requests and no other module (#728): a late file is
+    // not a failed switch, so the answer does not change if it cannot be queued.
+    await queueIndexForModules(organization.id, submitted)
     revalidateVenueScreens(venueId)
     return { ok: true, modules }
   } catch (error) {
