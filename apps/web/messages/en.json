@@ -2606,6 +2606,8 @@
     "st_d_sq": "Refund of {amt} of a song request’s card payment ({song}), night of {date}.",
     "d_d_sq": "Card payment of {amt} for a song request ({song}), night of {date}.",
     "nt_sq_row": "Song request of {amt} · {song} at {time}",
+    "nt_bk_at": "{party}’s reservation at {time}",
+    "nt_rf_bk": "{party}’s reservation at {time}",
     "ma_t": "Money on a cancelled booking: answer it",
     "ma_t_deleted": "Money on a deleted booking: answer it",
     "ma_d": "{amt} on {party}’s reservation, night of {date}. Say what became of it.",
