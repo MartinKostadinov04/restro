@@ -14,11 +14,13 @@
 //   stored beside it);
 // - the club's prepayment wording and refund wording, which the page shows before a guest pays. One
 //   text per language, because a club's page speaks every language the venue has;
-// - and, from D181 (#682), whether the prepayment comes off the bill when guests pay in the app.
+// - from D181 (#682), whether the prepayment comes off the bill when guests pay in the app;
+// - and, from #609 (story 31), the club's own websites, which may show the booking page in a frame.
 
 import { z } from 'zod'
 
 import { BOOKING_GUEST_MAY } from '../../guest-files'
+import { VenueWebsitesSchema } from '../../website-origin'
 
 /** What a guest may do on the booking page (D136, 12.7, 2.32). */
 export const GUEST_MAY_VALUES = BOOKING_GUEST_MAY
@@ -63,6 +65,12 @@ export const OnlineSettingsSchema = z.strictObject({
    * where the venue asks for a prepayment and its POS declares `advanceDiscountOnClose`.
    */
   prepaymentOffBill: z.boolean().default(false),
+  /**
+   * The club's own websites (#609): up to three `https://` origins with no path, which may show
+   * the booking page in a frame. None by default: only the page's own origin and the sites
+   * configuration names may (#581).
+   */
+  websites: VenueWebsitesSchema.default([]),
 })
 
 /** The part-2 values of a venue. */

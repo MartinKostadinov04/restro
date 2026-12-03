@@ -5,8 +5,8 @@
 // sign-in of the last 15 minutes, which the service write path checks (a PIN never reaches it) and
 // the screen words. Nothing here is saved as a whole form. A change the booking page shows (the
 // online booking switch, a closed date, what guests may choose) queues the venue's booking file
-// with it (#577, #580).
-import { idSchema, prepaymentsAllowed } from '@restro/core'
+// with it (#577, #580), and so does a website the page may be framed by (#609).
+import { idSchema, prepaymentsAllowed, WEBSITE_ORIGIN_MAX_LENGTH } from '@restro/core'
 import { GUEST_MAY_VALUES } from '@restro/core/service'
 import { z } from 'zod'
 import { prepaymentTermsOf } from '@/server/prepayment-terms'
@@ -61,6 +61,12 @@ const OnlinePrepayment = z.strictObject({
 
 /** "Take the prepayment off the bill when guests pay in the app" (D181, #682). */
 const PrepaymentOffBill = z.strictObject({ venueId, on: z.boolean() })
+
+/**
+ * One of the club's own websites (#609): the command checks its shape (`WebsiteOriginSchema`, an
+ * `https://` origin with no path) and stores it as the browser writes it.
+ */
+const Website = z.strictObject({ venueId, origin: z.string().max(WEBSITE_ORIGIN_MAX_LENGTH) })
 
 /**
  * Runs one command at the venue and refreshes the page on success; `booking` queues the venue's
@@ -144,6 +150,32 @@ export async function saveOnlineGuestsAction(input: unknown): Promise<SettingsRe
   const { venueId: venue, ...change } = parsed.data
   if (change.guestMay === undefined && change.autoConfirm === undefined) return INVALID
   return runAt(venue, { type: 'reservation_online_guests.set', ...change }, true)
+}
+
+/**
+ * Adds a website that may show the booking page in a frame (#609). The booking file is queued with
+ * it: the page's framing rule names the site once the file is published. Undo is the screen
+ * removing it again.
+ */
+export async function addWebsiteAction(input: unknown): Promise<SettingsResult> {
+  const parsed = Website.safeParse(input)
+  if (!parsed.success) return INVALID
+  return runAt(
+    parsed.data.venueId,
+    { type: 'reservation_website.add', origin: parsed.data.origin },
+    true,
+  )
+}
+
+/** Removes a website (#609); Undo is the screen adding it again. */
+export async function removeWebsiteAction(input: unknown): Promise<SettingsResult> {
+  const parsed = Website.safeParse(input)
+  if (!parsed.success) return INVALID
+  return runAt(
+    parsed.data.venueId,
+    { type: 'reservation_website.remove', origin: parsed.data.origin },
+    true,
+  )
 }
 
 /**

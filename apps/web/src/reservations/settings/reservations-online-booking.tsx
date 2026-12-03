@@ -5,8 +5,9 @@
 // like the rules above it. A role without `settings.reservations` sees the value as text; the
 // switch waits for the hold time like the other rules (the command needs the settings row).
 // Under it, what guests may do and whether bookings confirm themselves (#580, `OnlineGuestsRows`),
-// the booking's prepayment where the platform allows one (#582, `OnlinePrepaymentRows`), then the
-// page's address and embed code (#581, `EmbedBlock`).
+// the booking's prepayment where the platform allows one (#582, `OnlinePrepaymentRows`), the club's
+// own websites that may show the page in a frame (#609, `WebsitesBlock`), then the page's address
+// and embed code (#581, `EmbedBlock`), which says which of those sites may show it.
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
 
@@ -18,6 +19,7 @@ import type { useSettingsRun } from '@/service/use-settings-run'
 import { EmbedBlock } from './reservations-embed'
 import { OnlineGuestsRows } from './reservations-online-guests'
 import { OnlinePrepaymentRows } from './reservations-online-prepayment'
+import { WebsitesBlock } from './reservations-websites'
 
 export function OnlineBookingCard({
   view,
@@ -67,8 +69,9 @@ export function OnlineBookingCard({
         <OnlineGuestsRows view={view} runner={runner} enabled={enabled} />
         {/* A booking's prepayment (#582): shown only where the platform allows it. */}
         <OnlinePrepaymentRows view={view} runner={runner} enabled={enabled} />
+        <WebsitesBlock view={view} runner={runner} enabled={enabled} />
         {view.bookingAddress === null ? null : (
-          <EmbedBlock address={view.bookingAddress} on={shown} />
+          <EmbedBlock address={view.bookingAddress} on={shown} websites={view.settings.websites} />
         )}
       </div>
     </section>

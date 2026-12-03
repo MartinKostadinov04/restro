@@ -46,6 +46,8 @@ const SIM_PORT = PORT + 3
 // the browser must refuse). It moves with E2E_PORT. Not in the build's environment: the web server
 // reads it when it runs, which is what the spec proves.
 const FRAME_HOST_PORT = PORT + 4
+// PORT + 5 is Booking Club's own website (#609, `e2eVenueWebsite` in e2e/support.ts): the fixture
+// names it in the venue's settings, and the embed spec serves the club's page there over https.
 
 const serverEnvironment = (origin: string) => ({
   ...(process.env as Record<string, string>),

@@ -2,7 +2,8 @@
 //
 // - `readBookingFile` — what the worker publishes as `b/<venue id>.json`: the venue's name, whether
 //   its page takes requests, its clock, each weekday's opening and closing, and its closed dates
-//   from today on. Public fields only; the publisher walks it for forbidden values (rule 3).
+//   from today on, and the club's own websites that may frame it (#609). Public fields only; the
+//   publisher walks it for forbidden values (rule 3).
 // - `readBookingNight` — the one narrow answer the page asks the server for: can this night be
 //   booked, and if not, why (past, outside the hours, too far, a closed date, the page off). Nothing
 //   else: no count, no spot, no reservation (story 32).
@@ -165,7 +166,15 @@ export async function readBookingFile(
             })),
           })),
     prepayment: prepaymentOfFile(found, options.prepaymentsAllowed === true),
+    // The club's own websites (#609), which the page's framing rule reads; left out when none.
+    ...websitesOfFile(found.settings?.online),
   }
+}
+
+/** The file's websites (#609): the venue's own, where it names any. */
+function websitesOfFile(online: unknown): Pick<BookingFile, 'websites'> {
+  const websites = readOnlineSettings(online).websites
+  return websites.length === 0 ? {} : { websites: [...websites] }
 }
 
 /** The file's prepayment (#582): the venue's amount and wording, where a booking asks for one. */

@@ -45,6 +45,7 @@ import { z } from 'zod'
 
 import { idSchema } from '../../ids'
 import { SPOT_PLACE_FIELDS, SPOT_SYMBOLS, spotPlaceIssues } from '../../spot-shapes'
+import { WebsiteOriginSchema } from '../../website-origin'
 import { type CommandDefinition, defineCommand } from '../definition'
 import { endTheNightNow } from '../night-end'
 import { confirmReservation, declineReservation } from './answer'
@@ -135,6 +136,7 @@ import {
   setReservationStatus,
   undoPutBack,
 } from './tonight'
+import { addWebsite, removeWebsite } from './websites'
 
 const reservationId = idSchema('rv')
 const spotId = idSchema('sp')
@@ -363,6 +365,32 @@ export const RESERVATION_COMMANDS = {
     venueLock: 'update',
     idempotency: 'by_nature',
     handle: setOnlineGuests,
+  }),
+  // The club's own websites, which may show the booking page in a frame (#609; story 31): a list
+  // of up to three, settings-class and locked like the switch above. Undo is the other command.
+  'reservation_website.add': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation_website.add'),
+      origin: WebsiteOriginSchema,
+    }),
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: addWebsite,
+  }),
+  'reservation_website.remove': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('reservation_website.remove'),
+      origin: WebsiteOriginSchema,
+    }),
+    origins: ['staff'],
+    permission: 'settings.reservations',
+    freshSignIn: true,
+    venueLock: 'update',
+    idempotency: 'by_nature',
+    handle: removeWebsite,
   }),
   // --- The guest records (D140) ----------------------------------------------------------------
   'guest.save': defineCommand({
