@@ -44,6 +44,49 @@ describe('an account named by the caller', () => {
   })
 })
 
+describe('the card behind a payment (#747)', () => {
+  async function paidWith(card?: string, shared = simPay()) {
+    const { engine, provider } = shared
+    const accountRef = engine.addAccount()
+    const paymentId = newId('py')
+    const created = await provider.createHold({
+      paymentId,
+      accountRef,
+      amountMinor: 500,
+      currency: 'EUR',
+      idempotencyKey: `${paymentId}:hold`,
+      description: 'Test Bar',
+    })
+    if (created.kind !== 'done') throw new Error(`createHold answered ${created.kind}`)
+    const read = async () => {
+      const answer = await provider.readPayment(accountRef, created.result.paymentRef)
+      if (!answer.complete) throw new Error('unread')
+      return answer.value.cardKey
+    }
+    const before = await read()
+    engine.guest.pay(created.result.paymentRef, card)
+    return { before, after: await read() }
+  }
+
+  it('has no key before the guest pays, and the same key for the same named card', async () => {
+    const one = await paidWith('visa-1')
+    const two = await paidWith('visa-1')
+    const other = await paidWith('visa-2')
+    expect(one.before).toBeNull()
+    expect(one.after).not.toBeNull()
+    expect(two.after).toBe(one.after)
+    expect(other.after).not.toBe(one.after)
+  })
+
+  it('makes each payment its own card unless the guest names one', async () => {
+    const shared = simPay()
+    const one = await paidWith(undefined, shared)
+    const two = await paidWith(undefined, shared)
+    expect(one.after).not.toBeNull()
+    expect(two.after).not.toBe(one.after)
+  })
+})
+
 describe('a card the bank accepts at the hold (guestCardAccepted)', () => {
   it('holds without anyone playing the guest, and still captures as always', () => {
     const engine = new SimPayEngine({

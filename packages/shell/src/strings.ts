@@ -322,6 +322,12 @@ export interface SongMoneyStrings {
   readonly nightEnded: string
   /** The card was never completed, or the hold never stood: nothing was taken. */
   readonly notCompleted: string
+  /**
+   * His own tap was refused because this card already supports this song (#747): his hold was let
+   * go and nothing was taken. Menu design's wording (D105): it says *this card*, never *you*, because
+   * a card shared by two people reads as one, and it names the way out.
+   */
+  readonly sameCard: string
 }
 
 /**
@@ -1178,6 +1184,8 @@ const EN: Strings = {
       notInTime: 'Not played in time · nothing was taken',
       nightEnded: 'The night ended · nothing was taken',
       notCompleted: 'The payment wasn’t completed · nothing was taken',
+      sameCard:
+        'This card already supports this song, so nothing was taken. To support it too, pay with another card.',
     },
     paying: {
       billTitle: 'Your table’s bill',
@@ -1878,6 +1886,8 @@ const BG: Strings = {
       notInTime: 'Не е пусната навреме · нищо не е взето',
       nightEnded: 'Вечерта свърши · нищо не е взето',
       notCompleted: 'Плащането не беше завършено · нищо не е взето',
+      sameCard:
+        'С тази карта вече е подкрепена тази песен, затова нищо не е взето. За да я подкрепите и вие, платете с друга карта.',
     },
     paying: {
       billTitle: 'Сметката на масата',

@@ -164,6 +164,7 @@ function readingOf(read: ProviderPayment) {
     captureBefore: read.captureBefore,
     threeDs: read.threeDs,
     authorisationCode: read.authorisationCode,
+    cardKey: read.cardKey,
   }
 }
 
@@ -527,6 +528,21 @@ export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcom
     providerRef(payment.providerPaymentRef),
   )
   if (!read_.complete) throw kit.retry('a song request’s payment could not be read')
+  // The same-card rule's silent case (#747): a hold the rule would judge, with no card key to judge
+  // it by. It is silent when the provider key has Payment Methods Read, because every key is then
+  // filled, and it speaks exactly when that permission is missing: a misconfiguration detector that
+  // costs nothing in the healthy case. Do not delete it as noise. Ids only: no card data, no
+  // fingerprint, no hash of one.
+  if (
+    payment.state === 'awaiting_guest' &&
+    read_.value.status === 'held' &&
+    read_.value.cardKey === null
+  ) {
+    kit.log.warn(
+      { paymentId: payment.id, songRequestId: request.id },
+      'a song hold carries no card key, so the same-card rule could not judge it',
+    )
+  }
   const checked = await kit.apply({
     type: 'songs.hold_checked',
     paymentId: payment.id,

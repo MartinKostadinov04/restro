@@ -249,6 +249,7 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
         captureBefore: '2026-11-02T20:00:00.000Z',
         threeDs: 'authenticated',
         authorisationCode: '123456',
+        cardKey: null,
         ...overrides,
       },
     })
@@ -391,6 +392,7 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
           captureBefore: null,
           threeDs: null,
           authorisationCode: null,
+          cardKey: null,
         },
       },
       {

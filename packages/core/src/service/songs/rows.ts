@@ -185,7 +185,8 @@ export type SongReason = (typeof SONG_REASONS)[number]
  * Why a *hold* ended, where the request itself says nothing (ticket #523). These are the provider's
  * own endings, and they are kept apart from `SONG_REASONS` on purpose: those eight answer "why did
  * the song not play", which is what the DJ's screen and the guest's message read; these six answer
- * "why is this card no longer held", which only the money's own Log entry reads. Every one of them
+ * "why is this card no longer held", which only the money's own Log entry reads (`same_card`, #747,
+ * is also read by the guest's own line, because it is his tap that was refused). Every one of them
  * is still a release and never a refund (decision log row 1.18).
  */
 export const SONG_HOLD_REASONS = [
@@ -204,6 +205,11 @@ export const SONG_HOLD_REASONS = [
    * nothing was taken from the guest. D163 puts that loss on the venue on purpose.
    */
   'capture_refused',
+  /**
+   * Another support's hold, or the asker's own, already stands on this card behind the same
+   * request (#747): this one does not count, and its hold is let go. Nothing was taken.
+   */
+  'same_card',
 ] as const
 
 /**

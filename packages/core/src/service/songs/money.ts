@@ -33,8 +33,16 @@
 //   cancelling      a hold that may stand with nobody to ask (`hold_unknown`): found, let go,
 //                   released
 
-import { alerts, payments, songSupports } from '@restro/db'
-import { and, eq, sql } from 'drizzle-orm'
+import { createHash } from 'node:crypto'
+
+import {
+  alerts,
+  payments,
+  SONG_STANDING_PAYMENT_STATES,
+  songRequests,
+  songSupports,
+} from '@restro/db'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
 import { PAYMENT_STUCK_KIND } from '../alert-rules'
@@ -50,6 +58,7 @@ import {
   type SongSupport,
   songCaptureMinor,
   songPaymentStep,
+  supportsOf,
 } from './rows'
 
 /**
@@ -201,6 +210,8 @@ export interface SongHoldReading {
   readonly captureBefore: string | null
   readonly threeDs: string | null
   readonly authorisationCode: string | null
+  /** The provider's key for the card behind it (#747); null never matches anything. */
+  readonly cardKey: string | null
 }
 
 /** The hold the worker made at the provider, and the values the guest's card form needs. */
@@ -230,6 +241,11 @@ export interface SongHoldCheckedRequest {
 const CANCELLING_FROM = {
   hold_unknown: ['priced', 'awaiting_guest'],
   capture_refused: ['held'],
+  /**
+   * The same card already stands behind this request (#747): the hold is read as held at the
+   * provider, but it does not count, so it is only *asked* to end here and the release settles it.
+   */
+  same_card: ['awaiting_guest'],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
 /** Why a hold is handed to the release without being settled. */
@@ -398,6 +414,29 @@ export async function songHoldChecked(
     read.amountMinor === payment.amountMinor &&
     read.currency === payment.currency
   ) {
+    // The same-card rule (#747). The locks `lockSongPayment` took (the payment, then the night and
+    // the request) already order two holds on one card reaching `held` together, so the first to
+    // get here keeps the place and the second reads it. A null key never matches (a hold with no
+    // key is judged by the session guard alone); a hash is compared and kept, never the key.
+    const cardHash = read.cardKey === null ? null : cardHashOf(stx.venueId, read.cardKey)
+    if (cardHash !== null && (await cardAlreadyStands(stx, request.id, payment.id, cardHash))) {
+      const letGo = await songHoldUnknown(stx, { paymentId: payment.id, reason: 'same_card' })
+      // Recomputed as `addSupport` does it, so the shown number never drifts from the rows.
+      const supporters = (await supportsOf(stx, request.id)).length
+      await stx.tx
+        .update(songRequests)
+        .set({ supporters, ...stx.provenance, updatedAt: sql`now()` })
+        .where(eq(songRequests.id, request.id))
+      return letGo
+    }
+    if (cardHash !== null) {
+      await stx.tx
+        .update(songSupports)
+        .set({ cardHash, ...stx.provenance })
+        .where(
+          and(eq(songSupports.songRequestId, request.id), eq(songSupports.paymentId, payment.id)),
+        )
+    }
     await stx.tx
       .update(payments)
       .set({
@@ -526,6 +565,46 @@ async function tellRestro(
 }
 
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * The sha-256 of a provider's card key, scoped to the venue so one card is never the same value in
+ * two venues (#747). This is all that is ever stored of the key, and it never leaves the backend.
+ */
+function cardHashOf(venueId: string, cardKey: string): string {
+  return createHash('sha256').update(`${venueId}\u0000${cardKey}`).digest('hex')
+}
+
+/**
+ * True when another support of this request, not taken back, already has a hold that stands
+ * (`SONG_STANDING_PAYMENT_STATES`) on the card with this hash. The asker's own support is one of
+ * the rows compared. A hold that was let go no longer stands, so its card is free to try again.
+ */
+async function cardAlreadyStands(
+  stx: ServiceTx,
+  requestId: string,
+  paymentId: string,
+  cardHash: string,
+): Promise<boolean> {
+  const rows = await stx.tx
+    .select({ paymentId: songSupports.paymentId })
+    .from(songSupports)
+    .innerJoin(
+      payments,
+      and(eq(payments.tenantId, songSupports.tenantId), eq(payments.id, songSupports.paymentId)),
+    )
+    .where(
+      and(
+        eq(songSupports.tenantId, stx.tenantId),
+        eq(songSupports.songRequestId, requestId),
+        eq(songSupports.cardHash, cardHash),
+        ne(songSupports.paymentId, paymentId),
+        isNull(songSupports.withdrawnAt),
+        inArray(payments.state, [...SONG_STANDING_PAYMENT_STATES]),
+      ),
+    )
+    .limit(1)
+  return rows.length > 0
+}
 
 /**
  * Locks the payment, then its request's night, then its request, in the fixed order

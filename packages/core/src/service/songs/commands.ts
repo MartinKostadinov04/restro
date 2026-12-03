@@ -117,6 +117,8 @@ const holdReading = z.strictObject({
   captureBefore: z.iso.datetime({ offset: true }).nullable(),
   threeDs: code.nullable(),
   authorisationCode: z.string().min(1).max(64).nullable(),
+  /** The provider's opaque key for the card behind it, or null: backend only (#747). */
+  cardKey: z.string().min(1).max(200).nullable(),
 })
 
 export const SONG_COMMANDS = {

@@ -141,6 +141,29 @@ describe('which line is true for a song request', () => {
     ).toBe('withdrawn')
   })
 
+  it('reads a refused same-card tap beside his own act, before the played check (#747)', () => {
+    // The song then plays for the others: his own refused tap is still what he must read, not
+    // "Played · nothing was taken", which tells him nothing about it.
+    expect(
+      songMoneyOutcome({ status: 'played', moneyState: 'released', reason: 'same_card' }),
+    ).toBe('sameCard')
+    expect(
+      songMoneyOutcome({ status: 'waiting', moneyState: 'released', reason: 'same_card' }),
+    ).toBe('sameCard')
+    expect(songMoneyOutcome({ status: 'swept', moneyState: 'released', reason: 'same_card' })).toBe(
+      'sameCard',
+    )
+  })
+
+  it("says Menu design's two sentences, character for character (D105)", () => {
+    expect(EN.services.songMoney.sameCard).toBe(
+      'This card already supports this song, so nothing was taken. To support it too, pay with another card.',
+    )
+    expect(BG.services.songMoney.sameCard).toBe(
+      'С тази карта вече е подкрепена тази песен, затова нищо не е взето. За да я подкрепите и вие, платете с друга карта.',
+    )
+  })
+
   it('tells every played release nothing was taken, whatever the reason (property)', () => {
     const reasons = fc.oneof(
       fc.constantFrom(
@@ -159,7 +182,7 @@ describe('which line is true for a song request', () => {
     )
     fc.assert(
       fc.property(
-        reasons.filter((reason) => reason !== 'guest_withdrew'),
+        reasons.filter((reason) => reason !== 'guest_withdrew' && reason !== 'same_card'),
         (reason) => {
           expect(
             songMoneyOutcome({ status: 'played', moneyState: 'released', reason }),
