@@ -7,7 +7,11 @@
 //   - no-show rate = no-shows ÷ (no-shows + bookings that arrived): reservations, not covers;
 //     walk-ins and Not seated are out of both sides (a walk-in cannot fail to arrive, D138);
 //   - covers = the party size of the parties that arrived; a cancelled, no-show or not-seated
-//     party is not a cover.
+//     party is not a cover;
+//   - booked (`resBookings`, `resCoversBooked`) = what was promised and not called off: a cancelled
+//     booking is out of both (#786), counted in `resCancelled` alone, so bookings + cancelled is
+//     every booking of the night. A no-show and a party not seated stay in: they were promised and
+//     did not come.
 //
 // The three definitions above are fixed here and nowhere else, and each has its reason, because a
 // club must not read a different number from ours than from its last system (D144):
@@ -16,7 +20,7 @@
 //     (D138). The two counts are stored (`resNoShows`, `resBookingsArrived`) and a reader divides:
 //     a stored rate could not be summed over a month;
 //   - covers are the seated, so a booked-but-absent party is never a cover (the two covers keys
-//     differ on purpose: booked is what was promised, seated is what came);
+//     differ on purpose: booked is what was promised and not called off, seated is what came);
 //   - how long a party sat (`resSatSeconds`) is `seated_at → ended_at` of a Finished party, named as
 //     itself and never "turn time" (that is the venue's setting for how long a table is held). A
 //     party the night's sweep finished (`reservations.ended_by_night`) is left out: its end says
@@ -119,7 +123,7 @@ export async function reservationCounts(
 ): Promise<ReservationDayNumbers> {
   const result = await tx.execute<Record<keyof ReservationDayNumbers, string | null>>(sql`
     select
-      count(*) filter (where kind = 'booking') as "resBookings",
+      count(*) filter (where kind = 'booking' and status <> 'cancelled') as "resBookings",
       count(*) filter (where kind = 'walk_in') as "resWalkIns",
       count(*) filter (where kind <> 'block' and status in ('seated', 'finished')) as "resArrived",
       count(*) filter (where kind = 'booking' and status in ('seated', 'finished'))
@@ -127,7 +131,8 @@ export async function reservationCounts(
       count(*) filter (where kind <> 'block' and status = 'no_show') as "resNoShows",
       count(*) filter (where kind <> 'block' and status = 'cancelled') as "resCancelled",
       count(*) filter (where kind <> 'block' and status = 'not_seated') as "resNotSeated",
-      coalesce(sum(party_size) filter (where kind = 'booking'), 0) as "resCoversBooked",
+      coalesce(sum(party_size) filter (where kind = 'booking' and status <> 'cancelled'), 0)
+        as "resCoversBooked",
       coalesce(sum(party_size) filter (where kind <> 'block' and status in ('seated', 'finished')), 0)
         as "resCoversSeated",
       count(*) filter (where kind = 'block') as "resBlocks",
