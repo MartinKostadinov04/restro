@@ -310,6 +310,18 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     ).toMatchObject({ status: 'accepted' })
     expect(await codeRow(deviceId)).toMatchObject({ end_reason: 'cancelled' })
     expect(await tryCode(code)).toMatchObject({ status: 'refused', code: 'code_wrong' })
+    // Cancelling again leaves it so; a device id the venue never issued is refused.
+    expect(
+      await run({ type: 'device.code_cancel', deviceId }, 'staff', owner()),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await run(
+        { type: 'device.code_cancel', deviceId },
+        'staff',
+        owner(),
+        { tenantId: world.tenantId, venueId: otherVenue },
+      ),
+    ).toMatchObject({ status: 'refused', code: 'device_missing' })
   })
 
   it('refuses a selector a live code holds, so the web app makes another code', async () => {

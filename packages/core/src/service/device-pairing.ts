@@ -203,13 +203,28 @@ export async function issueDeviceCode(
   return accepted(null, { details: { deviceId, expiresAt: expiresAt.toISOString() } })
 }
 
-/** `device.code_cancel`: the owner takes back a code nobody has used yet. */
+/**
+ * `device.code_cancel`: the owner takes back a code nobody has used yet. A code of the venue that
+ * ended already is left as it is; a device id the venue never issued a code for is refused.
+ */
 export async function cancelDeviceCode(
   stx: ServiceTx,
   command: { readonly deviceId: string },
 ): Promise<ServiceResult> {
   const code = await lockLiveCode(stx, { deviceId: command.deviceId })
-  if (code === null) return accepted(null, { details: { deviceId: command.deviceId } })
+  if (code === null) {
+    const [ended] = await stx.tx
+      .select({ deviceId: devicePairingCodes.deviceId })
+      .from(devicePairingCodes)
+      .where(
+        and(
+          eq(devicePairingCodes.venueId, stx.venueId),
+          eq(devicePairingCodes.deviceId, command.deviceId),
+        ),
+      )
+    if (ended === undefined) return refused(null, 'device_missing')
+    return accepted(null, { details: { deviceId: command.deviceId } })
+  }
   await endCode(stx, code, 'cancelled')
   await stx.log({
     kind: 'device.changed',
