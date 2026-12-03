@@ -250,6 +250,17 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
   ...SongCancellingReason[],
 ]
 
+/**
+ * The reasons the **worker** may ask for, for the command's schema. `same_card` is not one of them
+ * (#747): it is decided inside `songHoldChecked`, against the card behind the hold, and a command
+ * that could ask for it from outside would put that label - and the guest's "this card already
+ * supports this song" - on a hold nothing was ever compared for. `satisfies` keeps the two honest.
+ */
+export const SONG_CANCELLING_ASKS = [
+  'hold_unknown',
+  'capture_refused',
+] as const satisfies readonly SongCancellingReason[]
+
 /** A hold that may still stand at the provider: it is found and let go. */
 export interface SongHoldUnknownRequest {
   readonly paymentId: string

@@ -45,7 +45,7 @@ import {
 import {
   captureSongHold,
   releaseSongHold,
-  SONG_CANCELLING_REASONS,
+  SONG_CANCELLING_ASKS,
   SONG_HOLD_READING_STATUSES,
   songHoldChecked,
   songHoldCreated,
@@ -412,7 +412,7 @@ export const SONG_COMMANDS = {
     schema: z.strictObject({
       type: z.literal('songs.hold_unknown'),
       paymentId,
-      reason: z.enum(SONG_CANCELLING_REASONS).optional(),
+      reason: z.enum(SONG_CANCELLING_ASKS).optional(),
     }),
     origins: ['worker'],
     permission: null,

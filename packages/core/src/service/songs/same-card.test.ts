@@ -282,6 +282,21 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
     expect(money).toContainEqual({ to_state: 'cancelling', reason: 'same_card' })
   })
 
+  // The guardrail that keeps `songs.hold_unknown`'s enum narrow: `same_card` is decided inside
+  // `songs.hold_checked`, against the card behind the hold. Asked for from outside, it would tell a
+  // guest "this card already supports this song" about a hold nothing was compared for.
+  it('refuses `same_card` asked for through songs.hold_unknown', async () => {
+    const request = await ask('own11')
+    const payment = await atTheForm('own11', request)
+    expect(
+      await run(
+        { type: 'songs.hold_unknown', paymentId: payment.id, reason: 'same_card' },
+        worker(),
+      ),
+    ).toMatchObject({ status: 'refused', code: 'invalid_command' })
+    expect(await paymentOf('own11', request)).toMatchObject({ state: 'awaiting_guest' })
+  })
+
   it("counts the asker's own card as one of the cards behind the request", async () => {
     const request = await ask('own2')
     await support('sup2', request)
