@@ -36,6 +36,13 @@
 // table has a waiter's sent order (table 2: one 2001), both read, and table 2's code is in the ready
 // line too (`code2`).
 //
+// With `WORKER_PAYMENTS_SIM=on` (apps/web/e2e/guest-pay-refused.spec.ts, #597) the run's card side
+// is the process's shared simulated provider, the one the simulated provider's control on this
+// worker's health port sets (`payments/sim-pay-control.ts`, with `REVEAL_SERVICE_TOKEN` as its
+// bearer): the ready line names that port (`control`), so a spec can refuse the next hold, capture or
+// release, or have the bank decline the next card, from outside this process. `pay` and `holds` then
+// say what the guest's card did (`status`): a declined part is pressed again by the next `holds`.
+//
 // It refuses a database that is not on this machine, and the simulated provider refuses
 // production. Its own log goes to stderr, so stdout carries only the JSON lines.
 import { randomUUID } from 'node:crypto'
@@ -76,7 +83,7 @@ import { STRIPE_KIND } from '@restro/stripe'
 import pg from 'pg'
 
 import { loadConfig } from '../config'
-import { paymentProviders } from '../connectors'
+import { paymentProviders, sharedSimPayEngine } from '../connectors'
 import { InstanceBudgets, readFloorOf } from '../jobs/floor'
 import { createPaymentJobs } from '../jobs/payments'
 import { createReadingJobs, ReadingBudgets, readTableOf } from '../jobs/readings'
@@ -153,11 +160,15 @@ async function main(): Promise<void> {
     (await owner.query(sql, values)).rows as Row[]
   const sim = createSimServer({ scenario: SCENARIO, print: () => {} })
   const host = `127.0.0.1:${await sim.listen(0)}`
-  // A run of its own: the refs of an earlier run on the same database stay unique.
-  const engine = new SimPayEngine({
-    clock: { now: () => new Date() },
-    run: randomUUID().replaceAll('-', ''),
-  })
+  // A run of its own: the refs of an earlier run on the same database stay unique. With the
+  // simulated provider on in this process, the process's shared one, which the control sets (#597).
+  const controlled = sharedSimPayEngine(process.env)
+  const engine =
+    controlled ??
+    new SimPayEngine({
+      clock: { now: () => new Date() },
+      run: randomUUID().replaceAll('-', ''),
+    })
   const provider = createSimPayProvider({ env: config.sim.env, engine })
 
   // 1. The organisation, its venue on the POS, the floor, table 1 and the account.
@@ -323,8 +334,15 @@ async function main(): Promise<void> {
     itemId,
     ...(second === null ? {} : { code2: second.code }),
     ...(PAGE ? { path: menuPath({ slug: venue.slug, publicId: venue.publicId }) } : {}),
+    ...(controlled === null ? {} : { control: worker.healthPort }),
   })
-  // Every part's provider payment this run has already pressed, so `holds` presses each one once.
+  /** What the guest's card did at the provider: `held`, `failed` (declined) and so on. */
+  const statusOf = (ref: string) => {
+    const reading = engine.readPayment(account, providerRef(ref))
+    return reading.complete ? reading.value.status : 'unread'
+  }
+  // Every part's provider payment this run has had held, so `holds` presses each one once; a part
+  // whose card was declined is pressed again the next time.
   const paidRefs = new Set<string>()
   const lines = createInterface({ input: process.stdin })
   lines.on('line', (line) => {
@@ -348,13 +366,20 @@ async function main(): Promise<void> {
           [paymentId],
         )
         let paid = 0
+        let declined = 0
         for (const row of rows) {
           if (row.ref === null || paidRefs.has(row.ref)) continue
-          paidRefs.add(row.ref)
+          // A part let go meanwhile (withdrawn, or the share ended) has no form to finish.
+          if (!['awaiting_guest', 'failed'].includes(statusOf(row.ref))) continue
           engine.guest.pay(providerRef(row.ref))
+          if (statusOf(row.ref) === 'failed') {
+            declined += 1
+            continue
+          }
+          paidRefs.add(row.ref)
           paid += 1
         }
-        print({ event: 'pay_harness_holds_paid', paymentId, paid, holds: rows.length })
+        print({ event: 'pay_harness_holds_paid', paymentId, paid, declined, holds: rows.length })
       })().catch((error: unknown) => {
         print({ event: 'pay_harness_failed', paymentId, why: String(error) })
       })
@@ -371,7 +396,7 @@ async function main(): Promise<void> {
         return
       }
       engine.guest.pay(providerRef(row.ref))
-      print({ event: 'pay_harness_paid', paymentId })
+      print({ event: 'pay_harness_paid', paymentId, status: statusOf(row.ref) })
     })().catch((error: unknown) => {
       print({ event: 'pay_harness_failed', paymentId, why: String(error) })
     })
