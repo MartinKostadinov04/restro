@@ -537,35 +537,57 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
   // #497: «18:54 Без име» in a spot's sheet, and nowhere on the night's list. The plan keeps the
   // night it shows in its own state, the list opens on tonight every time (D135), and the walk-in
   // was written onto the night the plan showed with tonight's hour. A walk-in happens now (D137
-  // 3.21): no other night can seat one.
+  // 3.21): no other night seats one, a night still to come or a passed one the venue may write.
   it('seats a walk-in on tonight only, never onto the night another plan shows (#497)', async () => {
-    const tomorrow = addDaysToDay(today, 1)
-    const result = await run({
-      type: 'reservation.seat_walk_in',
-      serviceDate: tomorrow,
-      spotIds: [spotId('D3')],
-      partySize: 2,
-    } as ServiceCommand)
-    const reader = {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor: { kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` },
-    } as const
-    const plan = await readFloorPlan(world.app, { ...reader, day: tomorrow })
-    const list = await readReservationNight(world.app, reader)
-    if (!plan.ok) throw new Error(plan.code)
-    if (!list.ok) throw new Error(list.code)
-    const walkInId = result.status === 'accepted' ? result.details.reservationId : null
-    expect({
-      result: { status: result.status, code: result.status === 'refused' ? result.code : null },
-      onThatNightsPlan: plan.plan.spots.find((spot) => spot.id === spotId('D3'))?.holds.length ?? 0,
-      onTonightsList: list.night.rows.some((row) => row.id === walkInId),
-      tableOpened: (await openSittingOf(tableOf('D3'))) !== null,
-    }).toEqual({
+    const reader = () =>
+      ({
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: { kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` },
+      }) as const
+    const seatOn = async (night: string) => {
+      const result = await run({
+        type: 'reservation.seat_walk_in',
+        serviceDate: night,
+        spotIds: [spotId('D3')],
+        partySize: 2,
+      } as ServiceCommand)
+      const plan = await readFloorPlan(world.app, { ...reader(), day: night })
+      const list = await readReservationNight(world.app, reader())
+      if (!plan.ok) throw new Error(plan.code)
+      if (!list.ok) throw new Error(list.code)
+      const walkInId = result.status === 'accepted' ? result.details.reservationId : null
+      return {
+        result: { status: result.status, code: result.status === 'refused' ? result.code : null },
+        onThatNightsPlan:
+          plan.plan.spots.find((spot) => spot.id === spotId('D3'))?.holds.length ?? 0,
+        onTonightsList: list.night.rows.some((row) => row.id === walkInId),
+        tableOpened: (await openSittingOf(tableOf('D3'))) !== null,
+      }
+    }
+    const refusedAndNothingWritten = {
       result: { status: 'refused', code: 'not_tonight' },
       onThatNightsPlan: 0,
       onTonightsList: false,
       tableOpened: false,
+    }
+
+    expect(await seatOn(addDaysToDay(today, 1))).toEqual(refusedAndNothingWritten)
+
+    // A passed night the venue lets the owner write (D135) is still not now.
+    await accept({ type: 'reservation_settings.set', editPastNights: true } as ServiceCommand)
+    try {
+      expect(await seatOn(addDaysToDay(today, -1))).toEqual(refusedAndNothingWritten)
+    } finally {
+      await accept({ type: 'reservation_settings.set', editPastNights: false } as ServiceCommand)
+    }
+
+    // Tonight seats them, and tonight's list has them.
+    expect(await seatOn(today)).toMatchObject({
+      result: { status: 'accepted' },
+      onThatNightsPlan: 1,
+      onTonightsList: true,
+      tableOpened: true,
     })
   })
 
