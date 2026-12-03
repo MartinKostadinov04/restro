@@ -122,6 +122,24 @@ describe('S10, S17 and S19: a table closed for phones shows the menu read-only',
     expect(W.orderingClosed).toBe('This table isn’t open for phone orders. Ask a waiter.')
   })
 
+  it('offers neither the bill nor the card in the header once there is nothing to act on', () => {
+    drawFace(fakeHost({ ordering: { state: 'closed', notesAndOptions: true }, paying: payingOf() }))
+    expect(document.querySelector('[data-slot="menu.bill"]')).toBeNull()
+    expect(document.querySelector('[data-slot="menu.pay"]')).toBeNull()
+  })
+
+  it('keeps them while the closed table still has lines to pay', () => {
+    drawFace(
+      fakeHost({
+        ordering: { state: 'closed', notesAndOptions: true },
+        tableBill: tableBillOf(),
+        paying: payingOf(),
+      }),
+    )
+    expect(document.querySelector('[data-slot="menu.bill"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="menu.pay"]')).not.toBeNull()
+  })
+
   it('draws no order on the dish page either', () => {
     drawFace(closed())
     fireEvent.click(screen.getByRole('button', { name: /^Hummus/ }))

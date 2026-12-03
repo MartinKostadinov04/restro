@@ -544,6 +544,9 @@ const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
     /^\.rm-overlay(?::has\(\.is-detail\))? \{ background: color-mix\(in srgb, var\(--rm-(?:text|d-background)\) (?:72|40)%, transparent\) \}$/.test(
       line,
     ),
+  // A ticked line of the pay sheet draws a checkmark (the acceptance walk's cosmetic finding): its own
+  // rules, on the ticked checkbox of a line.
+  (line, added) => added && line.startsWith('.rm .ro-lines label input[type="checkbox"]:checked'),
   // The arrow after a name is drawn by its own span after the last letter, in room the name keeps
   // free, and nudges only under a real hover (S11, 11-18 review): exactly these lines.
   (line, added) => (added ? ARROW_ADDED : ARROW_REMOVED).includes(line),
