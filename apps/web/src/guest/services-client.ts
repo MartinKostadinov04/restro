@@ -63,6 +63,7 @@ import {
   LOCATION_CONSENT_VERSION,
   type OrderEdit,
   orderLineIdFor,
+  sumSignedMinor,
   type TableOrderDraft,
   type TableOrderLine,
   UNDO_WINDOW_MS,
@@ -96,6 +97,7 @@ import {
   type PayingView,
   type PaymentView,
   paymentIsFinal,
+  prepaidOffOf,
   type RequestView,
   type SentOrderView,
   type ServiceState,
@@ -314,12 +316,17 @@ function tableBillOf(bill: GuestTableState['bill'], at: number, now: number): Ta
     parts: partsOf(bill.parts),
     paidLines: bill.paidLines,
     ...(bill.prepaidMinor === undefined ? {} : { prepaidMinor: bill.prepaidMinor }),
+    ...(bill.prepaidOffBill === true ? { prepaidOffBill: true as const } : {}),
   }
 }
 
-/** The party's prepaid credit a Pay or a split carries (D180). */
+/**
+ * The party's prepaid credit a Pay or a split carries (D180), and whether this phone showed it
+ * taken off the picked lines (D181).
+ */
 interface PrepaidSeen {
   readonly prepaidMinor: number
+  readonly prepaidDeducts: boolean
 }
 
 /** The table's linked group's bill as the face draws it (#319), or null in none. */
@@ -1141,12 +1148,19 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   }
 
   /**
-   * A Pay or a split carries the party's prepaid credit as this phone was shown it (D180): the
-   * server's knock refuses `bill_changed` where it moved since. The face never sets it.
+   * A Pay or a split carries the party's prepaid credit as this phone was shown it (D180), and
+   * whether it showed it taken off the picked lines (D181, `prepaidOffOf` on the lines it saw): the
+   * server's knock refuses `bill_changed` where either moved since. The face never sets them.
    */
   function withPrepaid(command: GuestCommand): GuestCommand | (GuestCommand & PrepaidSeen) {
     if (command.kind !== 'pay.start' && command.kind !== 'share.start') return command
-    return { ...command, prepaidMinor: server?.bill?.prepaidMinor ?? 0 }
+    const bill = server?.bill ?? null
+    const itemsMinor = sumSignedMinor(command.seen.map((line) => line.amountMinor))
+    return {
+      ...command,
+      prepaidMinor: bill?.prepaidMinor ?? 0,
+      prepaidDeducts: prepaidOffOf(bill, itemsMinor) > 0,
+    }
   }
 
   async function post(command: GuestCommand, ageMs: number, check: GuestCheck): Promise<Response> {

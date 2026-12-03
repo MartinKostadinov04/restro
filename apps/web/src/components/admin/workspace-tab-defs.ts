@@ -24,6 +24,7 @@ import {
   LayoutListIcon,
   ListChecksIcon,
   type LucideIcon,
+  MusicIcon,
   QrCodeIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
@@ -71,6 +72,8 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTabValue {
  */
 export interface WorkspaceRights {
   readonly reservations: boolean
+  /** `songs.queue` (D171, #526): the song requests are a shared device's third screen (#717). */
+  readonly songs?: boolean
 }
 
 /** No keys: what the screens offered assume until the page has read them. */
@@ -103,21 +106,46 @@ export function workspaceTabOf(
 }
 
 /**
- * The tabs a shared device offers (D122 §7, RR-83, RR-84, RR-85): Tonight, where it opens, and
+ * The song requests as a shared device's screen (#717). They are no tab of the venue's page, so
+ * they are not in `WORKSPACE_TAB_DEFS`; the label is the bar's (`nav.songs`).
+ */
+export const SONGS_DEVICE_TAB_DEF = {
+  value: 'songs',
+  labelKey: 'nav.songs',
+  icon: MusicIcon,
+} as const satisfies WorkspaceTabDef
+
+/** A tab of a shared device's row: a tab of the venue's page, or the song requests. */
+export type DeviceTabValue = WorkspaceTabValue | 'songs'
+
+/** The screen a tab of a shared device's row opens. */
+export function screenOfDeviceTab(tab: DeviceTabValue): VenueScreen {
+  return tab === 'songs' ? 'songs' : screenOfTab(tab)
+}
+
+/**
+ * The tabs a shared device offers (D122 §7, RR-83, RR-84, RR-85): Tonight, where it opens,
  * Reservations where the device's own account works them (D141, #326) — a tablet on the door is
- * what the night's list is for. The Studio, Tables & QR and Settings need the person's own
- * sign-in, so they are not there at all.
+ * what the night's list is for — and the song requests after them where the venue has the module
+ * on and the account holds `songs.queue` (#717), so the DJ's screen has a way back. The Studio,
+ * Tables & QR and Settings need the person's own sign-in, so they are not there at all.
  */
 export function sharedDeviceTabsOf(
   rights: WorkspaceRights = NO_WORKSPACE_RIGHTS,
-  modules: Pick<VenueModules, 'ordering' | 'reservations'> = MODULES_BEFORE_THE_SWITCH,
-): readonly WorkspaceTabDef[] {
+  modules: Pick<VenueModules, 'ordering' | 'reservations'> &
+    Partial<Pick<VenueModules, 'song_requests'>> = MODULES_BEFORE_THE_SWITCH,
+): readonly (WorkspaceTabDef & { readonly value: DeviceTabValue })[] {
   // A module the venue switched off (D155, #461) takes its tab with it.
-  return workspaceTabsOf(rights).filter(
+  const own = (
+    workspaceTabsOf(rights) as readonly (WorkspaceTabDef & { readonly value: WorkspaceTabValue })[]
+  ).filter(
     (tab) =>
       (tab.value === 'tonight' && modules.ordering) ||
       (tab.value === 'reservations' && modules.reservations),
   )
+  return rights.songs === true && modules.song_requests === true
+    ? [...own, SONGS_DEVICE_TAB_DEF]
+    : own
 }
 
 /**
@@ -139,6 +167,7 @@ export const SETTINGS_SECTION_DEFS = [
   { value: 'paying', labelKey: 'ownerSettings.pa_title', icon: CreditCardIcon },
   { value: 'alerts', labelKey: 'ownerSettings.al_title', icon: BellIcon },
   { value: 'reservations', labelKey: 'ownerSettings.rs_title', icon: CalendarCheckIcon },
+  { value: 'songs', labelKey: 'ownerSettings.sg_title', icon: MusicIcon },
 ] as const satisfies readonly WorkspaceTabDef[]
 
 export type SettingsSectionValue = (typeof SETTINGS_SECTION_DEFS)[number]['value']
@@ -163,6 +192,9 @@ export const SETTINGS_MODULE_OF: Readonly<Record<SettingsSectionValue, SettingsM
   paying: 'ordering',
   alerts: 'ordering',
   reservations: 'reservations',
+  // Song requests have no Settings screen of their own: the section is the venue's, shown while the
+  // module is on (#529).
+  songs: 'venue',
 }
 
 /** The section a module's "Settings" opens: one every role is offered. */
@@ -232,7 +264,8 @@ export interface SettingsRights {
    * The venue's modules (D155): where Hours is shown, and which module's sections are offered.
    * Left out, as before the switch.
    */
-  readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'>
+  readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'> &
+    Partial<Pick<VenueModules, 'song_requests'>>
 }
 
 /** No rights: what the Settings tab assumes until the page has read them. */
@@ -257,6 +290,8 @@ export function settingsSectionsOf(
     if (value === 'staff') return rights.roles
     if (value === 'alerts') return rights.alerts
     if (value === 'paying') return rights.paying === true
+    // Song requests' settings show only where the module is on (D155).
+    if (value === 'songs') return modules.song_requests === true
     return true
   })
 }

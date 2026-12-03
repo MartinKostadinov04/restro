@@ -32,7 +32,12 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
-import { PAYMENT_DISPUTED_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
+import {
+  PAYMENT_DISPUTED_KIND,
+  PAYMENT_REFUNDED_KIND,
+  PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
+  PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+} from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, tablePaymentOnly } from './payment-kind'
@@ -49,6 +54,7 @@ import {
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
 import { recordPrepaymentRefund } from './reservations/money'
+import { alertWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
 
 // The service path imports nothing under connectors/ (no-outbound.test.ts), so the reading's shape
@@ -369,7 +375,15 @@ async function observePrepayment(stx: ServiceTx, locked: RefundLocked, command: 
     },
     refundedMinor,
     payment.refundedMinor,
+    // Restro's own refund of a not-served line's part (D181, #683): its row, named by its stamp.
+    refunds.added === 0 && refunds.confirmed > 0 ? 'line_refund' : 'provider_refund',
   )
+  // A refund made outside Restro while a card payment takes this prepayment off a bill (D181): the
+  // owners are told. Restro's own refund of a line's part on that very bill (#683) has its row and
+  // is no news; one with Restro's stamp and no row of ours is new here, and stops the route above.
+  if (refunds.added > 0) {
+    await alertWhileDeducted(stx, prepayment.reservationId, PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND)
+  }
   return accepted(null, {
     details: {
       changed: true,
@@ -429,6 +443,11 @@ async function observeDispute(
       updatedAt: sql`now()`,
     })
     await logDispute(stx, locked, 'open')
+    // A booking's prepayment whose credit a card payment holds to take off a bill (D181): the
+    // owners are told once, as for a refund.
+    if (payment.kind === 'prepayment' && payment.reservationId !== null) {
+      await alertWhileDeducted(stx, payment.reservationId, PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND)
+    }
     return { disputeOpenedAt: now, disputeClosedAt: null, disputeDueAt: dueAt }
   }
   // `won` or `lost`: the to-do leaves, and the payment is kept six months from now (M6).

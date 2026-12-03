@@ -14,6 +14,9 @@ export const workspaceParents = [
   'packages/faces',
   'packages/connectors',
   'packages/payments',
+  // The music search's provider packages (D182): its own kind of folder, because the package is
+  // neither a POS connector nor a payment provider and must not be listed as either.
+  'packages/music',
 ]
 
 /** Package folders (relative, with "/") that have a package.json, found under `workspaceParents`. */

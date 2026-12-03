@@ -4,20 +4,22 @@
 import { Suspense } from 'react'
 
 import { VenueSettingsGeneral } from '@/components/admin/venue-settings-general'
+import { AlertsSection } from '@/ordering/settings/alerts-section'
+import { OrderingSection } from '@/ordering/settings/ordering-section'
+import { PayingSection } from '@/ordering/settings/paying-section'
 import {
   PublishSettingsSection,
   SettingsSectionSkeleton,
   VersioningSection,
 } from '@/publish/settings-sections'
+import { ReservationsSection } from '@/reservations/settings/reservations-section'
+import { canManageIntegration } from '@/server/roles'
 import { loadSettingsAccess, type SettingsAccess } from '@/server/settings/access'
 import { payingOffered } from '@/server/settings/paying-offer'
 import { keepScreenAddress, type VenuePageContext } from '@/server/venue-page-guard'
 import { venueHasTill } from '@/server/venues'
-import { AlertsSection } from '@/settings/alerts-section'
-import { OrderingSection } from '@/settings/ordering-section'
-import { PayingSection } from '@/settings/paying-section'
-import { ReservationsSection } from '@/settings/reservations-section'
-import { StaffSection } from '@/settings/staff-section'
+import { SongsSection } from '@/songs/settings/songs-section'
+import { StaffSection } from '@/venue-settings/staff-section'
 
 import { VenueScreenFrame } from './venue-screen-frame'
 import {
@@ -130,6 +132,7 @@ export function VenueSettingsScreen({
                 hasPos={hasTill}
                 canChange={held.includes('settings.guards')}
                 canEditLegal={held.includes('settings.connect_payments')}
+                canEditGuests={canManageIntegration(organization.role)}
                 email={user.email}
               />
             </Suspense>
@@ -145,6 +148,7 @@ export function VenueSettingsScreen({
                 hasPos={hasTill}
                 canChange={held.includes('settings.guards')}
                 canEditLegal={held.includes('settings.connect_payments')}
+                canEditGuests={canManageIntegration(organization.role)}
                 email={user.email}
               />
             </Suspense>
@@ -163,6 +167,22 @@ export function VenueSettingsScreen({
           ) : (
             skeleton
           ),
+          ...(rights.modules?.song_requests === true
+            ? {
+                songs: open('songs') ? (
+                  <Suspense fallback={skeleton}>
+                    <SongsSection
+                      tenantId={organization.id}
+                      venue={venue}
+                      canChange={held.includes('settings.songs')}
+                      email={user.email}
+                    />
+                  </Suspense>
+                ) : (
+                  skeleton
+                ),
+              }
+            : {}),
           ...(rights.paying === true
             ? {
                 paying: open('paying') ? (

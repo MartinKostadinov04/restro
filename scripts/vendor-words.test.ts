@@ -56,7 +56,11 @@ function folderExists(root: string, pattern: string): boolean {
   return walk(root, pattern.split('/'))
 }
 
-describe('the real repository', () => {
+// The scans below walk every tracked file and are synchronous: a timer cannot stop one part-way,
+// so on a loaded CI runner Vitest's 5 s default only turned a finished, clean scan into a failure
+// on elapsed time (#758). 60 s is about the time budget, not the checks: every assertion below is
+// unchanged and still fails on the first violation.
+describe('the real repository', { timeout: 60_000 }, () => {
   const baselinePath = join(repoRoot, BASELINE_FILE)
   const baselineAtStart = existsSync(baselinePath) ? readFileSync(baselinePath, 'utf8') : ''
   const baseline = readBaseline(repoRoot)

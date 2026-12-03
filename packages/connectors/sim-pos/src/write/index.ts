@@ -51,6 +51,8 @@ export function closeBill(
   body: {
     readonly payments: readonly { readonly type?: string; readonly amount: string }[]
     readonly receiptEmail?: string
+    /** A booking's advance taken off the bill (D181): the part-payment article and the amount. */
+    readonly advance?: { readonly article: string; readonly amount: string }
   },
   signal: AbortSignal,
 ): Promise<Sent> {

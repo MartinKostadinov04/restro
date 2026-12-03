@@ -13,6 +13,7 @@ import * as soldOut from '@/composer/sold-out-actions'
 import * as tags from '@/composer/tag-actions'
 import * as simPay from '@/connectors/sim-pay/onboarding-actions'
 import * as i18n from '@/i18n/actions'
+import * as music from '@/music/actions'
 import * as switching from '@/server/actions'
 import * as guestFeatures from '@/server/composer/guest-features-actions'
 import * as design from '@/server/design/actions'
@@ -29,7 +30,9 @@ import * as paying from '@/server/settings/paying-actions'
 import { payingInstallation, payingReturnAddress } from '@/server/settings/paying-addresses'
 import * as planEditor from '@/server/settings/plan-actions'
 import * as reservations from '@/server/settings/reservations-actions'
+import * as songSettings from '@/server/settings/songs-actions'
 import * as staff from '@/server/settings/staff-actions'
+import * as songs from '@/server/songs/actions'
 import * as tables from '@/server/tables/actions'
 import * as tonight from '@/server/tonight/actions'
 import * as night from '@/server/tonight/night-actions'
@@ -76,6 +79,14 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'revokePushAction',
     call: (v) => tonight.revokePushAction({ venueId: v.venues[0].id, endpoint: v.pushEndpoint }),
+  },
+  // The guest song search (#522; D182). It takes a table code rather than a session, and the
+  // ration behind it is one key's for the whole platform: a code of a venue that is not taking
+  // requests must buy nothing — no unit spent, no song named, whoever is holding the code.
+  {
+    action: 'searchSongsAction',
+    call: (v) =>
+      music.searchSongsAction({ tableCode: v.venues[0].tableCode, query: 'edno na sto' }),
   },
   // The composer.
   {
@@ -662,6 +673,33 @@ export const ATTACKS: readonly Attack[] = [
         prepayment: true,
         prepaymentMinor: 2000,
       }),
+  },
+  // The prepayment taken off the bill (D181, #682): B may not change how A's guests pay.
+  {
+    action: 'savePrepaymentOffBillAction',
+    call: (v) => reservations.savePrepaymentOffBillAction({ venueId: v.venues[0].id, on: true }),
+  },
+  // The venue's song settings and prices (#529): B may not turn A's requests on, show A's guests'
+  // names, set A's prices or change the size of A's DJ set.
+  {
+    action: 'saveSongSettingsAction',
+    call: (v) =>
+      songSettings.saveSongSettingsAction({ venueId: v.venues[0].id, showGuestNames: false }),
+  },
+  {
+    action: 'saveSongPricesAction',
+    call: (v) =>
+      songSettings.saveSongPricesAction({
+        venueId: v.venues[0].id,
+        requestMinor: 1,
+        tiedGreetingMinor: null,
+        freeGreetingMinor: null,
+      }),
+  },
+  {
+    action: 'saveSongSetSizeAction',
+    call: (v) =>
+      songSettings.saveSongSetSizeAction({ venueId: v.venues[0].id, awaitingSetSize: 20 }),
   },
   {
     action: 'startPlanAction',
@@ -1263,6 +1301,44 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
 
+  // The DJ's screen (#526): the night's read and its five writes. The victim's request ids are not
+  // seeded, so each write names a made-up one in the victim's venue: the venue is another
+  // organisation's, and every one of them answers as no venue at all.
+  {
+    action: 'songQueueAction',
+    call: (v) => songs.songQueueAction({ venueId: v.venues[0].id }),
+  },
+  {
+    action: 'markPlayedAction',
+    call: (v) => songs.markPlayedAction({ venueId: v.venues[0].id, songRequestId: newId('sq') }),
+  },
+  {
+    action: 'markNotPlayedAction',
+    call: (v) =>
+      songs.markNotPlayedAction({
+        venueId: v.venues[0].id,
+        songRequestId: newId('sq'),
+        reason: 'not_my_set',
+      }),
+  },
+  {
+    action: 'undoMarkAction',
+    call: (v) => songs.undoMarkAction({ venueId: v.venues[0].id, songRequestId: newId('sq') }),
+  },
+  {
+    action: 'answerGreetingAction',
+    call: (v) =>
+      songs.answerGreetingAction({
+        venueId: v.venues[0].id,
+        songRequestId: newId('sq'),
+        approve: false,
+      }),
+  },
+  {
+    action: 'setDoorAction',
+    call: (v) => songs.setDoorAction({ venueId: v.venues[0].id, open: false }),
+  },
+
   // The floor plan (#327): two reads and two writes. The seeded plan and spot carry the
   // organisation's marker, so A's floor reaching B's answer shows as a name, and the block pair
   // must leave A's reservations untouched.
@@ -1567,6 +1643,17 @@ export const ATTACKS: readonly Attack[] = [
         venueId: x.id,
         reservationId: x.reservation,
         amountMinor: 100,
+      })
+    },
+  },
+  {
+    action: 'closeUnresolvedPrepaymentAction',
+    how: "the victim's prepayment closed as unresolved",
+    call: (v) => {
+      const x = v.venues[0]
+      return nightBook.closeUnresolvedPrepaymentAction({
+        venueId: x.id,
+        reservationId: x.reservation,
       })
     },
   },
@@ -2857,6 +2944,17 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         reservationId: v.venues[0].reservation,
         amountMinor: 100,
+      }),
+  },
+  {
+    action: 'closeUnresolvedPrepaymentAction',
+    // The attacker is his own venue's owner on a fresh sign-in, so the refusal is the victim's
+    // booking not being found in the attacker's venue, never a missing permission.
+    refusal: 'reservation_missing',
+    call: (v, a) =>
+      nightBook.closeUnresolvedPrepaymentAction({
+        venueId: a.venues[0].id,
+        reservationId: v.venues[0].reservation,
       }),
   },
   {

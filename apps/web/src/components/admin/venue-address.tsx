@@ -19,7 +19,7 @@ import { suggestSlug } from '@/lib/slug'
 import { WRAPS_FORM } from '@/lib/wrapping'
 import { renameVenueSlugAction } from '@/server/venues-actions'
 import type { RenameVenueSlugError } from '@/server/venues-result'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 interface VenueAddressProps {
   readonly venueId: string

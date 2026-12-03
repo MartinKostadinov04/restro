@@ -33,17 +33,27 @@
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
+import { SONG_REPORT_REASONS, SONG_REPORT_REPLY_MAX } from '../../song-report'
 import { type CommandDefinition, defineCommand } from '../definition'
-import { askSongRequest, supportSongRequest, withdrawSongRequest } from './ask'
+import { askSongRequest, resendSongGreeting, supportSongRequest, withdrawSongRequest } from './ask'
 import {
   autoStopSongRequests,
   releaseExpiredSongRequests,
   setSongDoor,
   sweepSongNight,
 } from './door'
-import { captureSongHold, releaseSongHold } from './money'
+import {
+  captureSongHold,
+  releaseSongHold,
+  SONG_CANCELLING_ASKS,
+  SONG_HOLD_READING_STATUSES,
+  songHoldChecked,
+  songHoldCreated,
+  songHoldUnknown,
+} from './money'
 import { answerSongGreeting, markSongNotPlayed, markSongPlayed, undoSongMark } from './queue'
-import { SONG_DJ_REASONS, SONG_REASONS } from './rows'
+import { replySongReport, reportSongRequest } from './reports'
+import { SONG_DJ_REASONS, SONG_MONEY_REASONS } from './rows'
 import { setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
 
 const songRequestId = idSchema('sq')
@@ -80,6 +90,36 @@ const greetingText = z
 
 /** Money as integer minor units (rule 8): never a decimal, never a float. */
 const minor = z.number().int().min(0).max(1_000_000)
+
+/** *Backend*: a provider's id, in the database's pattern (rule 3: it never reaches a guest). */
+const providerRefText = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/)
+
+/** A short code, as the database names one. */
+const code = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)
+
+/** The card form's values: opaque, kept only while the guest is at the form (`pay.ts`). */
+const formValues = z
+  .record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), z.string().min(1).max(2000))
+  .refine((values) => Object.keys(values).length <= 16)
+
+/**
+ * The provider's reading of one song payment, restated field by field as a booking's prepayment
+ * restates it: the platform never passes a provider's own response object into a command.
+ */
+const holdReading = z.strictObject({
+  ref: providerRefText,
+  status: z.enum(SONG_HOLD_READING_STATUSES),
+  needsGuestAction: z.boolean(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  amountMinor: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  heldMinor: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  capturedMinor: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  captureBefore: z.iso.datetime({ offset: true }).nullable(),
+  threeDs: code.nullable(),
+  authorisationCode: z.string().min(1).max(64).nullable(),
+  /** The provider's opaque key for the card behind it, or null: backend only (#747). */
+  cardKey: z.string().min(1).max(200).nullable(),
+})
 
 export const SONG_COMMANDS = {
   // --- The guest's phone (D162, D165, D166, D169, D170) ---------------------------------------
@@ -134,6 +174,56 @@ export const SONG_COMMANDS = {
     permission: null,
     idempotency: 'by_nature',
     handle: withdrawSongRequest,
+  }),
+  // A refused tied greeting sent again with new words, once, while its song still waits (D185).
+  // A state change: it opens no payment and takes no hold. The repeat of a lost answer finds the
+  // same words already waiting and says so, so no action id is needed.
+  'song_request.resend_greeting': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('song_request.resend_greeting'),
+      sessionHash,
+      songRequestId,
+      greetingText,
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: resendSongGreeting,
+  }),
+  // A report on his own request, from a fixed list of reasons (#530, row 1.18). One tap, one action
+  // id; the same tap again is the same report. It writes an alert and a Log line and moves nothing
+  // the published queue carries.
+  'song_request.report': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('song_request.report'),
+      actionId: z.uuid(),
+      sessionHash,
+      songRequestId,
+      reason: z.enum(SONG_REPORT_REASONS),
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: reportSongRequest,
+  }),
+  // Staff look at a report, or close it; a close needs the written reply (#530). The key of the
+  // request queue, which the managers and owners who answer such a dispute hold. Not a quick tap on
+  // a shared device: the reply is a person's own words and the Log names him.
+  'songs.reply_report': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('songs.reply_report'),
+      alertId: idSchema('al'),
+      state: z.enum(['reviewing', 'closed']),
+      reply: z
+        .string()
+        .transform((text) => text.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').trim())
+        .refine((text) => text.length <= SONG_REPORT_REPLY_MAX)
+        .optional(),
+    }),
+    origins: ['staff'],
+    permission: 'songs.queue',
+    idempotency: 'by_nature',
+    handle: replySongReport,
   }),
 
   // --- The DJ's queue (D164, D167, D169) -----------------------------------------------------
@@ -288,6 +378,47 @@ export const SONG_COMMANDS = {
     idempotency: 'by_state',
     handle: sweepSongNight,
   }),
+  // --- The hold at the provider (#523; D125, D126, D127) --------------------------------------
+  // The worker's own steps, each one only writing down what the provider answered. None of them
+  // can reach a capture: `songs.hold_checked` hands a reading that says the money was taken to
+  // `songs.capture_hold`'s own handler, which refuses unless the play-mark makes it due.
+  'songs.hold_created': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('songs.hold_created'),
+      paymentId,
+      providerPaymentRef: providerRefText,
+      formValues,
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: songHoldCreated,
+  }),
+  'songs.hold_checked': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('songs.hold_checked'),
+      paymentId,
+      reading: holdReading,
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: songHoldChecked,
+  }),
+  // A hold that may still stand at the provider, handed to the release: the hold's own call had no
+  // answer, or a capture was refused with the hold still standing (#523). Either way the payment is
+  // only marked `cancelling`; the release settles it on a reading.
+  'songs.hold_unknown': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('songs.hold_unknown'),
+      paymentId,
+      reason: z.enum(SONG_CANCELLING_ASKS).optional(),
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: songHoldUnknown,
+  }),
   // What the provider answered. The capture is refused unless the request was marked played and the
   // undo window has closed — the one road to a capture in the whole feature (#521's acceptance).
   'songs.capture_hold': defineCommand({
@@ -306,7 +437,9 @@ export const SONG_COMMANDS = {
     schema: z.strictObject({
       type: z.literal('songs.release_hold'),
       paymentId,
-      reason: z.enum(SONG_REASONS),
+      // Why the song did not play, or why the hold itself ended (`SONG_HOLD_REASONS`): a release
+      // is a release whichever it is, and never a refund (row 1.18).
+      reason: z.enum(SONG_MONEY_REASONS),
     }),
     origins: ['worker'],
     permission: null,

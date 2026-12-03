@@ -395,9 +395,12 @@ export {
 export {
   foundByTable,
   isPrepayment,
+  isSongPayment,
   isTablePaymentKind,
   type Prepayment,
   prepaymentOf,
+  type SongPayment,
+  songPaymentOf,
   type TablePayment,
   type TablePaymentKind,
   tablePaymentOf,
@@ -414,6 +417,7 @@ export {
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
   EDITABLE_DEFAULT_ROLE_KINDS,
+  holdsSongRightsOnly,
   holdsStaffRightsOnly,
   isEditableDefaultKind,
   isPermission,
@@ -633,9 +637,11 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
+  CLOSED_UNRESOLVED,
   hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
+  PREPAYMENT_UNRESOLVED_AFTER_MS,
   type PrepaymentStep,
   paidAnotherWay,
   prepaymentAccountOf,
@@ -643,6 +649,8 @@ export {
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentNotTaken,
+  prepaymentUnresolved,
+  prepaymentUnresolvedFrom,
 } from './reservations/prepayment'
 export {
   confirmOffersLink,
@@ -657,6 +665,7 @@ export {
   prepaymentWanted,
   prepaymentWarnAt,
   prepaymentWarnDue,
+  recordMoneyOffered,
 } from './reservations/prepayment-life'
 export {
   PREPAYMENT_RECEIPT_DUE_REASONS,
@@ -689,6 +698,7 @@ export {
   readReservationAccess,
   readReservationDetail,
   readReservationNight,
+  readReservationsOfferedAt,
   reservationDayOf,
 } from './reservations/read'
 export {
@@ -790,6 +800,70 @@ export {
   SHARED_DEVICE_IDLE_SECONDS,
 } from './shared-device'
 export { SITTING_END_REASONS, type SittingEndReason } from './sittings'
+// Song requests (#521, #523; D162 to D171): what the worker needs to drive one supporter's hold.
+// A guest's phone and the song requests (#524; D165, D170): the door the web app's guest routes use.
+export {
+  type AskForSongInput,
+  askForSong,
+  GUEST_SONG_REQUESTS_SHOWN,
+  type GuestSongRequest,
+  type GuestSongResult,
+  type GuestSongsDoor,
+  type GuestSongsRead,
+  type ReportSongInput,
+  type ResendGreetingInput,
+  readGuestSongs,
+  readSongPayment,
+  reportSong,
+  resendGreeting,
+  type SongPaymentRead,
+  type SongPaymentStanding,
+  type SupportSongInput,
+  supportSong,
+  type WithdrawSongInput,
+  withdrawSong,
+} from './songs/guest'
+export {
+  SONG_FORM_MS,
+  SONG_RECONCILE_BEFORE_MS,
+  type SongCancellingReason,
+  type SongHoldReading,
+  songHoldReconcileAt,
+  songHoldReconcileDue,
+  songReleaseReason,
+} from './songs/money'
+// The queue the guests read (#525; D165): the published file `q/<venue id>.json`.
+export {
+  readSongQueueFile,
+  type SongQueueFileInput,
+  type SongQueueFileRow,
+  songQueueBackendValues,
+  songQueueFileOf,
+} from './songs/queue-file'
+export {
+  MAX_QUEUE_ROWS,
+  readSongAccess,
+  readSongQueue,
+  type SongAccess,
+  type SongQueueRead,
+  type SongQueueRequest,
+  type SongReadRefusal,
+} from './songs/read'
+export {
+  MARK_UNDO_MS,
+  SONG_HOLD_REASONS,
+  SONG_MONEY_REASONS,
+  type SongMoneyReason,
+  type SongReason,
+  songCaptureMinor,
+  songPaymentStep,
+} from './songs/rows'
+export {
+  readSongSettings,
+  SONG_SETTINGS_DEFAULTS,
+  type SongPricesView,
+  type SongSettingsView,
+} from './songs/settings-read'
 export { MAX_REVEALED_PINS } from './staff'
 export {
   type DeviceView,

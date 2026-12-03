@@ -37,6 +37,19 @@
   }
 }
 
+/* The phone's bottom bar (D161, #464): its height, and, while a venue's page has one below 48rem, what
+   the page keeps clear of it: a fixed control (the Studio's selection bar) lifts by the offset, and
+   focus is scrolled clear of the bar (WCAG 2.4.11). 3.5rem is the bar's row, 1px its border. */
+:root {
+  --venue-bar-height: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px));
+}
+@media (width < 48rem) {
+  html:has([data-venue-bottom-bar]) {
+    --venue-bar-offset: var(--venue-bar-height);
+    scroll-padding-bottom: var(--venue-bar-height);
+  }
+}
+
 /*
   Semantic tokens (D, U9). Every colour the admin uses is one of these; components never hold a
   literal colour. Each surface has a readable text-on-colour partner (`x` and `x-foreground`).

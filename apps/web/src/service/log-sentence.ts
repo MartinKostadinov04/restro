@@ -1,0 +1,539 @@
+// The Log's sentences (Log plan §8): one per kind of `LOG_KINDS`, made from the semantic parts of
+// a line (`LogLineView`) and the plan's strings. Pure: the translator, the table's name and the
+// money are passed in. `lease.taken_over` and `payment.hold_unread` have no sentence and never show
+// (D120); every other kind has one, and the compiler and a test both fail when a kind has none, so "Something
+// happened (kind)" can never be drawn.
+import type { LogLineView } from '@/server/tonight/night-view'
+
+import { callKindsText } from './call-kinds'
+
+/** One kind of Log entry (core's `LogKind`, as the view carries it). */
+type LogKind = LogLineView['kind']
+
+/** The translator of the `tonight` messages. */
+export type Say = (key: string, values?: Record<string, string | number>) => string
+
+/** What a sentence needs besides the line. */
+export interface SentenceContext {
+  readonly say: Say
+  /** The line's table as the screen words it ("Table 7"), or "the table". */
+  readonly table: (line: LogLineView) => string
+  /** A person's name, Restro or a guest's phone, with " · via Telegram" where it applies. */
+  readonly who: (by: LogLineView['by']) => string
+  readonly money: (minor: number) => string
+  readonly source: string
+  /**
+   * Part 2's words for a payment's state (#115), by state code. Empty until it fills them: a
+   * payment step with no word is worded without a state, never with a raw code.
+   */
+  readonly paymentStates: Readonly<Record<string, string>>
+}
+
+type Sentence = (line: LogLineView, c: SentenceContext) => string
+
+const ref = (line: LogLineView) => line.reference ?? ''
+
+function scopeText(line: LogLineView, c: SentenceContext): string {
+  const scope = line.scope
+  if (scope === null || scope.kind === 'venue') return c.say('p_all')
+  if (scope.kind === 'bar') return scope.name ?? c.say('p_all')
+  if (scope.kind === 'table') return c.table(line)
+  return c.say('lg_sc_conn', { source: c.source })
+}
+
+function causeText(line: LogLineView, c: SentenceContext): string | null {
+  switch (line.cause) {
+    case 'staff':
+      return c.say('lg_cz_staff', { who: c.who(line.by) })
+    case 'unconfirmed':
+      return c.say('lg_cz_unconfirmed')
+    case 'guard':
+      return c.say('lg_cz_guard')
+    case 'vanished':
+      return c.say('lg_cz_vanished', { source: c.source })
+    case 'unreachable':
+      return c.say('rs_unreachable', { source: c.source })
+    default:
+      return null
+  }
+}
+
+function stateText(line: LogLineView, c: SentenceContext): string {
+  const word = line.state === null ? '' : stateWordText(line.state, c)
+  return line.reason === null
+    ? word
+    : `${word} (${c.say(`rs_${line.reason}`, { source: c.source })})`
+}
+
+function stateWordText(state: NonNullable<LogLineView['state']>, c: SentenceContext): string {
+  return state === 'approval' ? c.say('st_approval', { source: c.source }) : c.say(`st_${state}`)
+}
+
+/** The Log's word for each answer a manager gives: the receipt's or the till's own, never swapped. */
+const PAYMENT_ANSWER_LOG_WORDS = {
+  receipt_printed: 'lg_pay_ok',
+  no_receipt: 'lg_pay_no',
+  on_till: 'lg_pay_till',
+  not_on_till: 'lg_pay_notill',
+} as const
+
+/**
+ * The word for what a reservation became (#323): the party's status, or "changed" for a code the
+ * screen has no word for, so a raw code is never drawn. "Not seated" is its own word and is never
+ * worded as a no-show (D140).
+ */
+const RESERVATION_STATE_WORDS: Readonly<Record<string, string>> = {
+  reserved: 'lg_rv_s_reserved',
+  waiting: 'lg_rv_s_waiting',
+  seated: 'lg_rv_s_seated',
+  finished: 'lg_rv_s_finished',
+  no_show: 'lg_rv_s_no_show',
+  cancelled: 'lg_rv_s_cancelled',
+  not_seated: 'lg_rv_s_not_seated',
+  requested: 'lg_rv_s_requested',
+  declined: 'lg_rv_s_declined',
+  deleted: 'lg_rv_s_deleted',
+}
+
+function reservationStateText(line: LogLineView, c: SentenceContext): string {
+  const key =
+    line.reservationStatus === null ? undefined : RESERVATION_STATE_WORDS[line.reservationStatus]
+  return c.say(key ?? 'lg_rv_s_other')
+}
+
+/** What a change to the floor plan's spots was: a spot of the plan, or a kind of spot (#323). */
+const SPOT_SENTENCES: Readonly<Record<string, string>> = {
+  created: 'lg_spot_added',
+  removed: 'lg_spot_removed',
+  kind_saved: 'lg_spot_kind',
+  kind_removed: 'lg_spot_kind_removed',
+  seats: 'lg_spot_seats',
+}
+
+/** Which reservation rule a settings change moved, when it was one (#325). */
+const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
+  turn_time: 'lg_rv_set_turn_time',
+  phone_required: 'lg_rv_set_phone',
+  edit_past: 'lg_rv_set_past',
+  private_list: 'lg_rv_set_private',
+  closed_date_added: 'lg_rv_set_closed_added',
+  closed_date_removed: 'lg_rv_set_closed_removed',
+  booking_page_on: 'lg_rv_set_booking_on',
+  booking_page_off: 'lg_rv_set_booking_off',
+  guests_may_night: 'lg_rv_set_guests_night',
+  guests_may_area: 'lg_rv_set_guests_area',
+  guests_may_spot: 'lg_rv_set_guests_spot',
+  auto_confirm_on: 'lg_rv_set_auto_on',
+  auto_confirm_off: 'lg_rv_set_auto_off',
+  // A booking's prepayment (#582).
+  prepayment_on: 'lg_rv_set_prepay_on',
+  prepayment_off: 'lg_rv_set_prepay_off',
+  prepayment_amount: 'lg_rv_set_prepay_amount',
+  prepayment_wording: 'lg_rv_set_prepay_wording',
+  refund_wording: 'lg_rv_set_refund_wording',
+  // The prepayment taken off the bill when guests pay in the app (D181, #682).
+  prepayment_off_bill_on: 'lg_rv_set_off_bill_on',
+  prepayment_off_bill_off: 'lg_rv_set_off_bill_off',
+}
+
+/**
+ * Each move of a booking's prepayment (#582, D136), and its pending life (#583): the link sent, the
+ * money recorded paid in cash, the 48-hour warning. A reservation's sheet says the same sentences.
+ */
+/**
+ * A song request's own states (#521), as the Log's codes. `support_withdrawn` is one guest leaving a
+ * request others still hold; `withdrawn` is the last one leaving, which ends it. A release and a
+ * sweep are never a refund (D163, row 1.18): nothing was taken, so the words never say "given
+ * back".
+ */
+export const SONG_STATUS_SENTENCES: Readonly<Record<string, string>> = {
+  waiting: 'lg_sq_waiting',
+  with_dj: 'lg_sq_with_dj',
+  played: 'lg_sq_played',
+  not_played: 'lg_sq_not_played',
+  withdrawn: 'lg_sq_withdrawn',
+  support_withdrawn: 'lg_sq_support_withdrawn',
+  refused: 'lg_sq_refused',
+  released: 'lg_sq_released',
+  swept: 'lg_sq_swept',
+}
+
+/** What the DJ said to a greeting (D167): it may be read out, or it may not. */
+export const SONG_GREETING_SENTENCES: Readonly<Record<string, string>> = {
+  approved: 'lg_sq_greet_approved',
+  refused: 'lg_sq_greet_refused',
+}
+
+/** One supporter's money on a request: taken after it played, or let go. */
+export const SONG_MONEY_SENTENCES: Readonly<Record<string, string>> = {
+  captured: 'lg_sq_money_captured',
+  released: 'lg_sq_money_released',
+}
+
+/** What a guest reported, by his reason's code (#530): the four codes of the fixed list. */
+export const SONG_REPORT_REASON_SENTENCES: Readonly<Record<string, string>> = {
+  song: 'lg_sq_report_open_song',
+  greeting: 'lg_sq_report_open_greeting',
+  money: 'lg_sq_report_open_money',
+  other: 'lg_sq_report_open_other',
+}
+
+/** A guest's report on his request, and where it got to (#530): filed, looked at, closed. */
+export const SONG_REPORT_SENTENCES: Readonly<Record<string, string>> = {
+  open: 'lg_sq_report_open',
+  reviewing: 'lg_sq_report_reviewing',
+  closed: 'lg_sq_report_closed',
+}
+
+/** The door to new requests (D168): the DJ's own, or the venue's automatic stop. */
+export const SONG_DOOR_SENTENCES: Readonly<Record<string, string>> = {
+  open: 'lg_sq_door_open',
+  closed: 'lg_sq_door_closed',
+}
+
+/** Which song settings changed (D171): the venue's, the DJ's set size, or the prices. */
+export const SONG_SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
+  settings: 'lg_sq_settings',
+  awaiting_set_size: 'lg_sq_settings_set_size',
+  prices: 'lg_sq_settings_prices',
+}
+
+export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
+  link_sent: 'lg_rv_prepay_link_sent',
+  cash: 'lg_rv_prepay_cash',
+  warned: 'lg_rv_prepay_warned',
+  asked: 'lg_rv_prepay_asked',
+  held: 'lg_rv_prepay_held',
+  due: 'lg_rv_prepay_due',
+  taken: 'lg_rv_prepay_taken',
+  released: 'lg_rv_prepay_released',
+  not_held: 'lg_rv_prepay_not_held',
+  not_taken: 'lg_rv_prepay_not_taken',
+  amount: 'lg_rv_prepay_amount',
+}
+
+/** Each move of a prepayment's receipt (#585, D175): never its number or the guest's address. */
+const PREPAYMENT_RECEIPT_SENTENCES: Readonly<Record<string, string>> = {
+  issued: 'lg_rv_prepay_rcpt_issued',
+  due: 'lg_rv_prepay_rcpt_due',
+  entered: 'lg_rv_prepay_rcpt_entered',
+}
+
+/** Each change of the money on a reservation (#584): what became of it, never an amount. */
+export const MONEY_SENTENCES: Readonly<Record<string, string>> = {
+  recorded: 'lg_rv_money_recorded',
+  kept: 'lg_rv_money_kept',
+  to_give_back: 'lg_rv_money_to_give_back',
+  given_back: 'lg_rv_money_given_back',
+  refunded: 'lg_rv_money_refunded',
+  refunded_all: 'lg_rv_money_refunded_all',
+  refund_undone: 'lg_rv_money_refund_undone',
+  none: 'lg_rv_money_none',
+  deducted_at_pos: 'lg_rv_money_deducted_at_pos',
+}
+
+/** The word for each pay rule a reservation can carry (#334); no rule reads as the club's own. */
+const PAY_RULE_SENTENCES: Readonly<Record<string, string>> = {
+  venue: 'lg_rv_pr_venue',
+  on_bill: 'lg_rv_pr_on_bill',
+  pay_first: 'lg_rv_pr_pay_first',
+}
+
+/** What a change to a guest's record was; its details are never in the sentence (D140). */
+const GUEST_SENTENCES: Readonly<Record<string, string>> = {
+  archived: 'lg_guest_archived',
+  note_kept: 'lg_guest_note',
+  note_cleared: 'lg_guest_note_cleared',
+}
+
+/** The sentence of each shown kind; `null` is a kind that never shows. */
+export const SENTENCES = {
+  'sitting.opened': (l, c) => c.say('lg_opened', { table: c.table(l) }),
+  'sitting.ended': (l, c) => c.say('lg_ended', { table: c.table(l) }),
+  'sent_order.state': (l, c) =>
+    l.answer !== null
+      ? c.say('lg_so_answer', {
+          ref: ref(l),
+          answer: c.say(l.answer === 'found' ? 's_ok' : 's_no'),
+        })
+      : c.say('lg_so_state', { ref: ref(l), state: stateText(l, c) }),
+  'sent_order.landed_late': (l, c) => c.say('lg_so_late', { ref: ref(l) }),
+  'pause.started': (l, c) => {
+    const cause = causeText(l, c)
+    const base = c.say('lg_paused', { scope: scopeText(l, c) })
+    return cause === null ? base : `${base} · ${cause}`
+  },
+  'pause.lifted': (l, c) => c.say('lg_lifted', { scope: scopeText(l, c) }),
+  'alert.raised': (l, c) => c.say('lg_alert', { alert: l.alertTitle ?? '' }),
+  'alert.done': (l, c) => c.say('lg_alert_done', { alert: l.alertTitle ?? '' }),
+  'alert.cleared': (l, c) => c.say('lg_alert_cleared', { alert: l.alertTitle ?? '' }),
+  // A call's requests are named: the one this entry added, or every kind the call held (#180).
+  'waiter_call.called': (l, c) =>
+    c.say('lg_call', { table: c.table(l), kinds: callKindsText(c.say, l.callKinds) }),
+  'waiter_call.done': (l, c) =>
+    l.callUndone
+      ? c.say('lg_call_undone', { who: c.who(l.by), table: c.table(l) })
+      : c.say('lg_call_done', { table: c.table(l), kinds: callKindsText(c.say, l.callKinds) }),
+  'waiter_call.lapsed': (l, c) =>
+    c.say('lg_call_lapsed', { table: c.table(l), kinds: callKindsText(c.say, l.callKinds) }),
+  // Screen 1's `r_toast` for the mark, as Martin confirmed for the Log (#200); its Undo has its
+  // own words, chosen by the state the line carries (the lead's words, awaiting Martin).
+  'receipt.brought': (l, c) =>
+    l.receipt?.undone === true
+      ? c.say('lg_receipt_unbrought', { who: c.who(l.by), n: l.receipt.paymentNumber ?? '' })
+      : c.say('lg_receipt_brought', { table: c.table(l) }),
+  'service_day.closed': (l, c) => c.say('lg_day_closed', { n: l.sentOrdersOfDay ?? 0 }),
+  'guard.tripped': (l, c) => c.say('lg_guard', { what: c.say(`lg_g_${l.guard ?? 'other'}`) }),
+  // Which settings changed, by their part of Settings (S15): "Settings changed: ordering hours".
+  'settings.changed': (l, c) =>
+    c.say('lg_settings', {
+      what: (l.setting.length === 0 ? ['setting'] : l.setting)
+        .map((word) => c.say(`lg_w_${word}`))
+        .join(', '),
+    }),
+  // A role change names the role and how many abilities it holds now (#366): a default role the
+  // venue ticked is read in the Log like any other, and the keys themselves are in the entry.
+  'role.changed': (l, c) => {
+    const role = l.subject ?? c.say('lg_someone')
+    return l.heldCount === null
+      ? c.say('lg_role', { role })
+      : c.say('lg_role_holds', { role, n: l.heldCount })
+  },
+  // A person getting or losing a role is a change of staff (no sentence of its own in the plan).
+  'assignment.changed': (l, c) => c.say('lg_staff', { who: l.subject ?? c.say('lg_someone') }),
+  'staff.changed': (l, c) => c.say('lg_staff', { who: l.subject ?? c.say('lg_someone') }),
+  'pin.changed': (l, c) => c.say('lg_pin', { who: l.subject ?? c.say('lg_someone') }),
+  'pin.revealed': (l, c) => c.say('lg_pin_seen', { who: l.subject ?? c.say('lg_someone') }),
+  'device.changed': (l, c) => c.say('lg_device', { device: l.subject ?? c.say('lg_someone') }),
+  'table_code.reissued': (l, c) => c.say('lg_code_new', { table: c.table(l) }),
+  'table_code.revealed': (l, c) =>
+    l.codeCount !== null && l.codeCount > 1
+      ? c.say('lg_code_seen_many', { count: l.codeCount })
+      : c.say('lg_code_seen', { table: c.table(l) }),
+  'payment.state': (l, c) => {
+    // A step that is no new state of the money says what it was, never the charge again (S20).
+    if (l.paymentReason !== null) {
+      return c.say(l.paymentReason === 'table_freed' ? 'lg_pay_freed' : 'lg_pay_release_refused', {
+        table: c.table(l),
+      })
+    }
+    const word = l.paymentState === null ? undefined : c.paymentStates[l.paymentState]
+    return word === undefined || l.amountMinor === null
+      ? c.say('lg_pay_plain', { table: c.table(l) })
+      : c.say('lg_pay_state', { table: c.table(l), amount: c.money(l.amountMinor), state: word })
+  },
+  'payment.answered': (l, c) =>
+    c.say('lg_pay_answer', {
+      table: c.table(l),
+      answer: c.say(PAYMENT_ANSWER_LOG_WORDS[l.paymentAnswer ?? 'no_receipt']),
+    }),
+  // A refund the venue made at its provider (#222). A refund that did not go through says so, in
+  // the sheet's words; the storno taken back by Undo has the lead's words, awaiting Martin.
+  'payment.refund_seen': (l, c) => {
+    const provider = l.provider ?? c.say('pb_provider_none')
+    return l.refundFailed
+      ? c.say('py_refund_failed', { provider })
+      : c.say('lg_pay_refund', { amt: c.money(l.amountMinor ?? 0), provider })
+  },
+  // A refund Restro sends for a line staff marked "Not served" (148): who asked, then each step.
+  'payment.refund_requested': (l, c) =>
+    c.say('lg_ref_requested', {
+      who: c.who(l.by),
+      amt: c.money(l.amountMinor ?? 0),
+      table: c.table(l),
+    }),
+  'payment.refund_sent': (l, c) => {
+    const values = {
+      amt: c.money(l.amountMinor ?? 0),
+      provider: l.provider ?? c.say('pb_provider_none'),
+    }
+    return c.say(
+      l.refundStep === 'failed'
+        ? 'lg_ref_failed'
+        : l.refundStep === 'confirmed'
+          ? 'lg_ref_confirmed'
+          : 'lg_ref_sent',
+      values,
+    )
+  },
+  // "Got it" on a refund that did not go through, and its Undo (#234; the Undo's words: Martin 10-30).
+  'payment.refund_failed_seen': (l, c) =>
+    c.say(l.refundSeenUndone ? 'lg_pay_refund_seen_undone' : 'lg_pay_refund_seen'),
+  'payment.storno': (l, c) => c.say(l.stornoUndone ? 'lg_pay_storno_undone' : 'lg_pay_storno'),
+  'payment.dispute': (l, c) =>
+    c.say('lg_pay_dispute', {
+      state: c.say(
+        l.disputeState === 'open' || l.disputeState === null
+          ? 'py_disputed'
+          : l.disputeState === 'lost'
+            ? 'd_lost'
+            : 'd_won',
+      ),
+    }),
+  // Reservations (#323; D141: they write to the same Log as ordering). A line says what happened
+  // to the booking, never who the guest is: his name and number stay in his record (D140).
+  'reservation.created': (l, c) => c.say('lg_rv_created', { state: reservationStateText(l, c) }),
+  'reservation.changed': (l, c) => c.say('lg_rv_changed', { state: reservationStateText(l, c) }),
+  'reservation.status': (l, c) => c.say('lg_rv_status', { state: reservationStateText(l, c) }),
+  'reservation.restored': (l, c) => c.say('lg_rv_restored', { state: reservationStateText(l, c) }),
+  // Held, freed, or moved by Change tables (#331) — with a bill left behind on the table it left.
+  'reservation.spots': (l, c) =>
+    c.say(
+      l.reservationStatus === 'released'
+        ? 'lg_rv_freed'
+        : l.reservationStatus === 'moved'
+          ? 'lg_rv_moved'
+          : l.reservationStatus === 'moved_bill'
+            ? 'lg_rv_moved_bill'
+            : 'lg_rv_held',
+    ),
+  // The pay rule a party carries (#334, D135): the rule it became, never an amount (D136).
+  'reservation.pay_rule': (l, c) =>
+    c.say('lg_rv_pay_rule', {
+      rule: c.say(
+        (l.reservationStatus === null ? undefined : PAY_RULE_SENTENCES[l.reservationStatus]) ??
+          'lg_rv_pr_venue',
+      ),
+    }),
+  // A booking's prepayment (#582): asked, held, taken or let go. An owner's "Close as unresolved"
+  // (#661) names who closed it.
+  'reservation.prepayment': (l, c) =>
+    l.reservationStatus === 'unresolved'
+      ? c.say('lg_rv_prepay_unresolved', { who: c.who(l.by) })
+      : c.say(
+          (l.reservationStatus === null ? undefined : PREPAYMENT_SENTENCES[l.reservationStatus]) ??
+            'lg_rv_prepay_other',
+        ),
+  // A prepayment's receipt (#585): the POS issued it, the till owes it, or staff typed its number.
+  'prepayment.receipt': (l, c) =>
+    c.say(
+      (l.reservationStatus === null
+        ? undefined
+        : PREPAYMENT_RECEIPT_SENTENCES[l.reservationStatus]) ?? 'lg_rv_prepay_other',
+      { who: c.who(l.by), source: c.source },
+    ),
+  // The money on a reservation (#584): recorded by hand, kept, to be given back or given back.
+  // "Deducted in the POS" (D180) names who said it.
+  'reservation.money': (l, c) =>
+    l.reservationStatus === 'deducted_at_pos'
+      ? c.say('lg_rv_money_deducted_by', { who: c.who(l.by), source: c.source })
+      : c.say(
+          (l.reservationStatus === null ? undefined : MONEY_SENTENCES[l.reservationStatus]) ??
+            'lg_rv_money_other',
+        ),
+  // The night's end (#332; D138): at the closing hour, or an admin's early end, with the bills it
+  // found still open — the closing hour's warning, counted and named here.
+  'night.closed': (l, c) =>
+    l.endedEarly
+      ? c.say('lg_night_ended_early', { who: c.who(l.by), n: l.openBills ?? 0 })
+      : c.say('lg_night_ended', { n: l.openBills ?? 0 }),
+  'plan.changed': (l, c) =>
+    c.say(l.reservationStatus === 'removed' ? 'lg_plan_removed' : 'lg_plan_changed'),
+  'spot.changed': (l, c) =>
+    c.say(
+      (l.reservationStatus === null ? undefined : SPOT_SENTENCES[l.reservationStatus]) ??
+        'lg_spot_changed',
+    ),
+  'reservation_settings.changed': (l, c) =>
+    c.say(
+      (l.reservationStatus === null ? undefined : SETTINGS_SENTENCES[l.reservationStatus]) ??
+        'lg_rv_settings',
+    ),
+  'guest.changed': (l, c) =>
+    c.say(
+      (l.reservationStatus === null ? undefined : GUEST_SENTENCES[l.reservationStatus]) ??
+        'lg_guest_changed',
+    ),
+  'guest.erased': (_l, c) => c.say('lg_guest_erased'),
+  // The sweep of the parties nobody seated, which the worker does when a night ends unclosed.
+  'night.swept': (_l, c) => c.say('lg_rv_night_swept'),
+  // An item marked sold out for the night, or put back on sale (D147, #437): in Tonight or in the
+  // Studio (#516), naming the items by the guest menu's names (#514).
+  'sold_out.marked': (l, c) => soldOutText(l, c, 'marked'),
+  'sold_out.cleared': (l, c) => soldOutText(l, c, 'cleared'),
+  // A guest asked for a song or a greeting (#521, D162).
+  'song_request.asked': (_l, c) => c.say('lg_sq_asked'),
+  // Another guest put himself behind a request already waiting (D166): his own money, his own row.
+  'song_request.supported': (_l, c) => c.say('lg_sq_supported'),
+  // Where a request got to: with the DJ, played, not played, withdrawn, released or swept.
+  'song_request.status': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_STATUS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  // What the DJ said to a greeting (D167).
+  'song_request.greeting': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  // One supporter's money: taken once the request played, or let go.
+  'song_request.money': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  // A guest's report on his request (#530): the reason's code names what he reported, and the
+  // reply's words are never in the Log.
+  'song_request.report': (l, c) =>
+    c.say(
+      (l.songStatus === 'open' && l.songReason !== null
+        ? SONG_REPORT_REASON_SENTENCES[l.songReason]
+        : undefined) ??
+        (l.songStatus === null ? undefined : SONG_REPORT_SENTENCES[l.songStatus]) ??
+        'lg_sq_other',
+    ),
+  // The door to new requests, opened or closed (D168).
+  'songs.door': (l, c) =>
+    c.say((l.songStatus === null ? undefined : SONG_DOOR_SENTENCES[l.songStatus]) ?? 'lg_sq_other'),
+  // The night's end swept up whatever was still waiting (row 1.13).
+  'songs.night_end': (_l, c) => c.say('lg_sq_night_end'),
+  // The venue's song settings or its prices (D171, D162).
+  'song_settings.changed': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_SETTINGS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
+  'lease.taken_over': null,
+  'payment.hold_unread': null,
+  'payment.hold': null,
+} as const satisfies Record<LogKind, Sentence | null>
+
+/** At most this many item names in one sold-out line; the rest read "and N more". */
+const SOLD_OUT_NAMES_SHOWN = 3
+
+/** The sentence of each sold-out line, by what was done and where, without and with its items. */
+const SOLD_OUT_SENTENCES = {
+  marked: {
+    tonight: ['lg_sold_out', 'lg_sold_out_items'],
+    studio: ['lg_sold_out_studio', 'lg_sold_out_studio_items'],
+  },
+  cleared: {
+    tonight: ['lg_back_on_sale', 'lg_sold_out_cleared_items'],
+    studio: ['lg_sold_out_cleared_studio', 'lg_sold_out_cleared_studio_items'],
+  },
+} as const
+
+/**
+ * A sold-out line: "Marked sold out tonight: Mojito", "… in the Studio: Mojito, Gin and 4 more".
+ * An item no published menu holds any more is counted, never named by its id (rule 3); a line
+ * whose one item is gone says what was done without it.
+ */
+function soldOutText(line: LogLineView, c: SentenceContext, done: 'marked' | 'cleared'): string {
+  const items = line.soldOut
+  const [bare, withItems] = SOLD_OUT_SENTENCES[done][items?.studio === true ? 'studio' : 'tonight']
+  if (items === undefined) return c.say(bare)
+  const shown = items.names.slice(0, SOLD_OUT_NAMES_SHOWN)
+  const more = items.names.length - shown.length + items.unnamed
+  if (shown.length === 0) {
+    return more > 1
+      ? c.say(withItems, { items: c.say('lg_sold_out_count', { n: more }) })
+      : c.say(bare)
+  }
+  const names = shown.join(', ')
+  return c.say(withItems, {
+    items: more === 0 ? names : c.say('lg_sold_out_more', { names, n: more }),
+  })
+}
+
+/** The sentence of a line; null for the kind that never shows. */
+export function logSentence(line: LogLineView, c: SentenceContext): string | null {
+  const make: Sentence | null = SENTENCES[line.kind]
+  return make === null ? null : make(line, c)
+}

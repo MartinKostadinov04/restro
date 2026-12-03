@@ -96,6 +96,10 @@ export const COMMAND_MODULES = {
   'prepayment.settle': null,
   'prepayment.captured': null,
   'prepayment.warn': null,
+  'prepayment.stuck': null,
+  // Closing an unresolved prepayment ends money in flight: it must work with reservations off too,
+  // or the venue could be neither archived nor disconnected from its provider (#661).
+  'reservation.prepayment_close_unresolved': null,
 
   // Song requests (#521; D162 to D171): the guest's ask, his support and his withdrawal, the
   // DJ's taps on the queue and on the greetings, the door, the size of the awaiting-play set, and
@@ -103,8 +107,12 @@ export const COMMAND_MODULES = {
   // as ordering's sweep does: they finish the night the venue asked for, and naming them keeps the
   // record honest about which module each command belongs to.
   ...allIn(SONG_COMMANDS, 'song_requests'),
-  // The two that answer the provider are money already moving: a hold taken after the DJ marked a
-  // song played, or let go, must land wherever the switch stands by then.
+  // The ones that answer the provider are money already moving: a hold made, read, taken after the
+  // DJ marked a song played, or let go, must land wherever the switch stands by then. A venue that
+  // switches song requests off mid-night still has every hold of that night ended properly (#523).
+  'songs.hold_created': null,
+  'songs.hold_checked': null,
+  'songs.hold_unknown': null,
   'songs.capture_hold': null,
   'songs.release_hold': null,
 

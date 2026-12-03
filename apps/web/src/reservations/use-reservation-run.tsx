@@ -19,7 +19,7 @@ import { type ReactNode, useCallback, useState } from 'react'
 import { toast } from 'sonner'
 
 import type { RvWriteResult } from '@/server/reservations/write'
-import { PinSheet } from '@/tonight/pin-sheet'
+import { PinSheet } from '@/service/pin-sheet'
 
 /** A refusal of one of the plan's writes. */
 export type RvRefused = Extract<RvWriteResult, { ok: false }>

@@ -1,0 +1,268 @@
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+import { devices, expect, type Page, test } from '@playwright/test'
+
+import { runScript } from './global-setup'
+
+// The guest's song flow (#524; D162, D163, D165, D170, D182), on a production build, on a 390 px
+// phone: Songs Guest Club (scripts/seed-songs-guest-e2e.ts, scripts/e2e/songs-guest.ts). A guest at
+// the venue's song address searches, picks, gives a name and a greeting, finishes the card step
+// against the simulated provider (whose bank accepts the card as the hold is made, see the worker's
+// settings in playwright.config.ts), and is shown his place.
+//
+// What it holds, beside the walk:
+//   - the provider's mark, its link and its terms' link stand with the results (D182 point 6);
+//   - the hold wording is on the screen where he decides and on the waiting screen, and in the
+//     release message once he takes the request back;
+//   - nothing on any screen of the walk is a time estimate (rows 1.11, 1.14);
+//   - the request carries no table: the song tables have no column for one, and the payment the
+//     request opened names no table and no sitting (D170, row 1.8);
+//   - a refresh keeps his request (D121's session, D165), with no account;
+//   - a closed door shows no search.
+//
+// The walk starts where a guest does: the venue's menu, whose "Ask for a song" entry is the face's own
+// (venue links, row 1.24), with a table code in the address and without one. The venue-level address
+// itself is also a way in (a code on the club's screens), asserted by a closed door's page below.
+test.use({ ...devices['Pixel 7'], viewport: { width: 390, height: 844 } })
+test.describe.configure({ mode: 'serial' })
+test.setTimeout(180_000)
+
+const PORT = Number(process.env.E2E_PORT ?? 3100)
+const SIM = `127.0.0.1:${PORT + 3}`
+
+let path = ''
+let menuPath = ''
+let tableCode = ''
+
+function lastLine<T>(output: string, event: string): T {
+  const line = output
+    .split('\n')
+    .reverse()
+    .find((candidate) => candidate.includes(event))
+  if (!line) throw new Error(`the seed printed no ${event}:\n${output}`)
+  return JSON.parse(line) as T
+}
+
+interface Read {
+  readonly requests: readonly {
+    readonly title: string
+    readonly status: string
+    readonly greeting_text: string | null
+    readonly greeting_state: string | null
+    readonly guest_name: string | null
+    readonly amount_minor: number
+  }[]
+  readonly payments: readonly {
+    readonly state: string
+    readonly table_id: string | null
+    readonly sitting_id: string | null
+    readonly amount_minor: number
+  }[]
+  readonly columns: readonly string[]
+}
+
+const read = (): Read => {
+  const printed =
+    runScript('./scripts/e2e/songs-guest.ts', 'read').trim().split('\n').at(-1) ?? '{}'
+  return JSON.parse(printed) as Read
+}
+
+/** Anything that reads as a number of minutes, seconds or hours (a time promise). */
+const DURATION = /\d+\s*(min|мин|sec|сек|hour|час)/i
+const PROMISE = /\b(about|around|approx|roughly|eta|soon|shortly)\b|около|приблизително|скоро|~|≈/i
+
+/**
+ * The page's text without the hold wording, whose "minutes" are the venue's release rule, and without
+ * the face's own inline stylesheet and scripts (a detached copy's `innerText` reads them as text; no
+ * guest does).
+ */
+async function textOutsideTheHoldWording(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const copy = document.body.cloneNode(true) as HTMLElement
+    for (const node of copy.querySelectorAll(
+      '[data-testid="hold-rule"], [data-testid="hold-released"], style, script',
+    )) {
+      node.remove()
+    }
+    return copy.innerText
+  })
+}
+
+async function expectNoTimeEstimate(page: Page): Promise<void> {
+  const text = await textOutsideTheHoldWording(page)
+  expect(text).not.toMatch(DURATION)
+  expect(text).not.toMatch(PROMISE)
+}
+
+let harness: ChildProcessWithoutNullStreams | undefined
+
+// The e2e worker runs with the POS sync off, which leaves it no payment jobs: this spec runs its own
+// worker with only those, through the simulated provider (apps/worker/src/e2e/songs-harness.ts).
+async function startHarness(): Promise<void> {
+  const workerDir = fileURLToPath(new URL('../../worker/', import.meta.url))
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/e2e/songs-harness.ts'], {
+    cwd: workerDir,
+    env: { ...process.env, LOG_LEVEL: 'warn' },
+  })
+  harness = child
+  let said = ''
+  let stderr = ''
+  let exited: number | null = null
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (chunk: string) => {
+    said += chunk
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    stderr += chunk
+  })
+  child.on('exit', (code) => {
+    exited = code ?? 1
+  })
+  await expect
+    .poll(() => said.includes('songs_harness_ready') || exited !== null, { timeout: 120_000 })
+    .toBe(true)
+  if (!said.includes('songs_harness_ready')) {
+    throw new Error(`the songs harness did not start (exit ${String(exited)}): ${stderr}`)
+  }
+}
+
+test.afterAll(async () => {
+  if (harness === undefined || harness.exitCode !== null) return
+  harness.stdin.end()
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  if (harness.exitCode === null) harness.kill()
+})
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000)
+  const seeded = lastLine<{ path: string; menuPath: string; tableCode: string }>(
+    runScript('./scripts/seed-songs-guest-e2e.ts', 'seed', SIM),
+    'seed_songs_guest_e2e_done',
+  )
+  path = seeded.path
+  menuPath = seeded.menuPath
+  tableCode = seeded.tableCode
+  runScript('./scripts/e2e/songs-guest.ts', 'night')
+  // The menu's entry is drawn from the organisation's published index (rule 4): written again now
+  // that the venue takes requests.
+  runScript('./scripts/seed-songs-guest-e2e.ts', 'index')
+  if (harness === undefined || harness.exitCode !== null) await startHarness()
+})
+
+test('the menu carries the entry with a table code and without one, and never writes the table into it', async ({
+  page,
+}) => {
+  for (const query of ['?lang=en', `?lang=en&t=${tableCode}`]) {
+    await page.goto(`${menuPath}${query}`)
+    const entry = page.getByRole('link', { name: 'Ask for a song' })
+    await expect(entry).toBeVisible()
+    await expect(entry).toHaveAttribute('href', path)
+    expect(await entry.getAttribute('href')).not.toContain(tableCode)
+    const box = await entry.boundingBox()
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+  }
+})
+
+test('a guest searches, picks, names himself, adds a greeting, finishes the card, sees his place, keeps it over a refresh and takes it back', async ({
+  page,
+}) => {
+  // From the menu, with the table's code in the address: one tap on the entry opens the song page.
+  await page.goto(`${menuPath}?lang=en&t=${tableCode}`)
+  await page.getByRole('link', { name: 'Ask for a song' }).click()
+  await expect(page).toHaveURL(new RegExp(`${path}$`))
+  const search = page.getByRole('searchbox')
+  await expect(search).toBeVisible()
+
+  // Three letters: the results, one tap to choose, and the provider's mark beside them.
+  await search.fill('Mid')
+  const results = page.getByRole('list', { name: /songs found|намерени песни/i })
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  const source = page.getByTestId('song-source')
+  await expect(source).toBeVisible()
+  await expect(source.getByTestId('song-source-mark')).toHaveAttribute('href', /^https:\/\//)
+  await expect(source.getByTestId('song-source-mark').locator('img')).toBeVisible()
+  await expect(source.getByTestId('song-source-terms')).toHaveAttribute('href', /terms/)
+  await expectNoTimeEstimate(page)
+
+  await results.getByRole('button', { name: /Midnight Drive/ }).click()
+
+  // The decision: one price before he commits, the hold wording in the flow, a name and a greeting.
+  await expect(page.getByTestId('hold-rule')).toBeVisible()
+  await expect(page.getByTestId('hold-rule')).toContainText('90')
+  await page.getByLabel(/your name|вашето име/i).fill('Ana')
+  const button = page.getByRole('button', { name: /request for|заяви за/i })
+  await expect(button).toContainText(/5[.,]00/)
+  await page.getByLabel(/greeting|поздрав/i).fill('Happy birthday, Mira')
+  await expect(button).toContainText(/8[.,]00/)
+  await expectNoTimeEstimate(page)
+  await button.click()
+
+  // The card step: the simulated provider's form is a single button.
+  const request = page.getByTestId('song-request')
+  await expect(request).toHaveAttribute('data-stage', 'card')
+  const pay = page.locator('[data-slot="pay.form.submit"]')
+  await expect(pay).toBeVisible({ timeout: 60_000 })
+  await pay.click()
+
+  // Waiting: his place, a fact; the hold wording again; no time estimate; a way to take it back.
+  await expect(request).toHaveAttribute('data-stage', 'waiting', { timeout: 60_000 })
+  await expect(page.getByTestId('song-place')).toHaveText(/number 1|място 1/i)
+  await expect(request.getByTestId('hold-rule')).toBeVisible()
+  await expect(request.getByRole('button', { name: /withdraw|оттегли/i })).toBeVisible()
+  await expectNoTimeEstimate(page)
+
+  // No sideways scroll on the narrowest phone.
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(overflow).toBeLessThanOrEqual(0)
+
+  // What was written: his request, his name and greeting, his one price plus the greeting's.
+  const written = read()
+  expect(written.requests).toHaveLength(1)
+  expect(written.requests[0]).toMatchObject({
+    title: 'Midnight Drive',
+    status: 'waiting',
+    greeting_text: 'Happy birthday, Mira',
+    guest_name: 'Ana',
+    amount_minor: 500,
+  })
+  // The request carries no table, although the venue has one: no column for it, and the payment it
+  // opened names no table and no sitting (D170, row 1.8).
+  expect(written.columns.filter((name) => /table|sitting/i.test(name))).toEqual([])
+  expect(written.payments).toHaveLength(1)
+  expect(written.payments[0]).toMatchObject({
+    table_id: null,
+    sitting_id: null,
+    state: 'held',
+    amount_minor: 800,
+  })
+
+  // A refresh keeps his request (D121's session, D165), with no account: the same browser context,
+  // as a guest's own phone is one.
+  await page.reload()
+  const again = page.getByTestId('song-request')
+  await expect(again).toHaveAttribute('data-stage', 'waiting')
+  await expect(page.getByTestId('song-place')).toHaveText(/number 1|място 1/i)
+
+  // Taking it back releases the money in plain words.
+  await again.getByRole('button', { name: /withdraw|оттегли/i }).click()
+  await expect(again).toHaveAttribute('data-stage', 'ended')
+  // The release message carries the rule; it is a release and never a refund.
+  await expect(again.getByTestId('hold-released')).toBeVisible()
+  await expect(again).not.toContainText(/refund|връщ|върна/i)
+  await expect(again).toContainText(/nothing was taken|нищо не е взето/i)
+  await expectNoTimeEstimate(page)
+})
+
+test('a closed door shows no search, and says so', async ({ page }) => {
+  runScript('./scripts/e2e/songs-guest.ts', 'closed')
+  await page.goto(`${path}?lang=en`)
+  await expect(
+    page.getByRole('heading', { name: /requests are closed|заявките са спрени/i }),
+  ).toBeVisible()
+  await expect(page.getByRole('searchbox')).toHaveCount(0)
+  await expectNoTimeEstimate(page)
+})

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
-
+import { DeviceScreenRow } from './device-screen-row'
 import {
   canonicalScreenAddress,
   FIRST_SECTION_OF,
@@ -16,6 +16,7 @@ import {
   SETTINGS_MODULE_OF,
   type SettingsModule,
   screenAddressRedirect,
+  screenOfDeviceTab,
   screenOfTab,
   settingsSectionOf,
   settingsSectionsOf,
@@ -34,7 +35,7 @@ const navigation = vi.hoisted(() => ({
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: navigation.replace }),
+  useRouter: () => ({ replace: navigation.replace, push: vi.fn() }),
   usePathname: () => navigation.pathname,
   useSearchParams: () => new URLSearchParams(navigation.search),
 }))
@@ -68,6 +69,23 @@ describe('the venue’s screens, declared once', () => {
     expect(tabs(false, false)).toEqual([])
   })
 
+  it('adds the song requests after Tonight and Reservations, only with the module and the key (#717)', () => {
+    const on = { ordering: true, reservations: true, song_requests: true }
+    const tabs = (rights: { reservations: boolean; songs?: boolean }, modules = on) =>
+      sharedDeviceTabsOf(rights, modules).map((tab) => tab.value)
+    expect(tabs({ reservations: true, songs: true })).toEqual(['tonight', 'reservations', 'songs'])
+    // No `songs.queue`: no song-requests tab.
+    expect(tabs({ reservations: true, songs: false })).toEqual(['tonight', 'reservations'])
+    expect(tabs({ reservations: true })).toEqual(['tonight', 'reservations'])
+    // The module off: the key alone gives nothing.
+    expect(tabs({ reservations: true, songs: true }, { ...on, song_requests: false })).toEqual([
+      'tonight',
+      'reservations',
+    ])
+    expect(screenOfDeviceTab('songs')).toBe('songs')
+    expect(screenOfDeviceTab('tonight')).toBe('tonight')
+  })
+
   it('reads an old tab where its content went (D97, D129, CF-09b)', () => {
     expect(workspaceTabOf('publishing')).toBe('settings')
     expect(workspaceTabOf('integration')).toBe('settings')
@@ -76,6 +94,42 @@ describe('the venue’s screens, declared once', () => {
     expect(workspaceTabOf('reservations')).toBe('studio')
     expect(workspaceTabOf('reservations', { reservations: true })).toBe('reservations')
     expect(workspaceTabOf('nonsense')).toBe('studio')
+  })
+})
+
+describe('DeviceScreenRow: a shared device’s row (#717)', () => {
+  const modules = { ordering: true, reservations: true, song_requests: true }
+
+  it('shows the three screens on the song screen too, with the song requests selected', () => {
+    renderWithIntl(
+      <DeviceScreenRow
+        venueId="vn_demo"
+        current="songs"
+        rights={{ reservations: true, songs: true }}
+        modules={modules}
+      >
+        <p>the song screen</p>
+      </DeviceScreenRow>,
+    )
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs).toHaveLength(3)
+    expect(tabs[2]?.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText('the song screen')).toBeTruthy()
+  })
+
+  it('has no row for a device with one screen (K10)', () => {
+    renderWithIntl(
+      <DeviceScreenRow
+        venueId="vn_demo"
+        current="songs"
+        rights={{ reservations: false, songs: true }}
+        modules={{ ordering: false, reservations: false, song_requests: true }}
+      >
+        <p>the song screen</p>
+      </DeviceScreenRow>,
+    )
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.getByText('the song screen')).toBeTruthy()
   })
 })
 
@@ -176,6 +230,19 @@ describe('SettingsSections: one module’s sections in the URL (D97, D156)', () 
       expect(SETTINGS_MODULE_OF[first]).toBe(module)
       expect(settingsSectionsOf(false, undefined, module as SettingsModule)).toContain(first)
     }
+  })
+
+  it('offers Song requests among the venue’s sections only while the module is on (#529)', () => {
+    const modules = { ordering: true, reservations: true, song_requests: true }
+    expect(settingsSectionsOf(false, { roles: false, alerts: false, modules }, 'venue')).toEqual([
+      'general',
+      'versioning',
+      'songs',
+    ])
+    expect(settingsSectionsOf(false, { roles: false, alerts: false }, 'venue')).toEqual([
+      'general',
+      'versioning',
+    ])
   })
 
   it('writes a choice to the URL, leaving Paying’s provider return behind', async () => {

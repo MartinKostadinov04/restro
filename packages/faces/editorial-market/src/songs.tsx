@@ -1,0 +1,1097 @@
+// The song screen of the Editorial Market face (#524; D162, D163, D165, D170, D182): a guest finds
+// a song, decides, pays by card and waits. It draws the host's song binding in the venue's Style
+// (the menu's theme and design, the same root as the menu) and nothing else.
+//
+// **No local success (D72):** a request is drawn only from the host's own read of his requests;
+// the ask only starts the card step, and the card form is the host's slot (the face loads no
+// provider library, D127). **One price, shown before he commits (D162):** the decision names the
+// request's price, the greeting's own price and the total on the button. **The hold wording**
+// (decision log row 1.22) stands at three points, in the flow and not in small print: where he
+// decides, on the waiting screen, and in the release message. **No time estimate, ever (D165):** a
+// place is a fact, "with the DJ now" is another, and the one number of minutes on the screen is the
+// venue's own release rule, inside the hold wording. **No table (D170):** nothing here asks for one.
+//
+// **Tonight's queue, and one button (#528).** The room's own list comes from the host (the
+// published file of #525) and carries no amount of anybody's: a request's place and how many
+// distinct guests stand behind it, which is what the queue is ordered by (D166, row 1.5). Each
+// waiting request offers one support at the venue's same one price; a request with the DJ offers
+// none, because it no longer moves, and one he already stands behind says so instead (row 1.3:
+// popularity, never an auction).
+//
+// **His own report (#530, row 1.18).** Every one of his requests that has reached the queue carries
+// a quiet way to say something went wrong: a button on the row, a fixed list of reasons that opens
+// in place, one tap to file it. The reasons follow the request's kind and never its money state, the
+// row shows the report and the venue's reply only from the host's own reading (D72), and nothing in
+// the block states when an answer will come (D165).
+//
+// The music provider's brand mark, its link and its terms' link stand with the results (D182 point
+// 6): the shell owns the piece (`songSourceView`), this only draws it, and it is drawn whenever the
+// search is.
+
+import {
+  SONG_LIMITS,
+  SONG_MIN_LETTERS,
+  SONG_REPORT_REASONS,
+  type SongGuestRequest,
+  type SongMoneyOutcome,
+  type SongMoneyStrings,
+  type SongReportReason,
+  type SongStrings,
+  type SongsHostProps,
+  songAmountText,
+  songFormEndsText,
+  songReportRefusalText,
+  songSourceView,
+  songStage,
+  songTotalMinor,
+  stringsFor,
+} from '@restro/shell'
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+
+import { EDITORIAL_CSS } from './css'
+import { bcp47, designAttributes, designVariables, themeVariables } from './model'
+import { FormSlot } from './services/pay-sheet'
+import { SONGS_CSS } from './songs-css'
+
+/** What the host gives the song screen: the same props for every face that has one. */
+export type EditorialMarketSongsProps = SongsHostProps
+
+type Words = SongStrings
+type Binding = SongsHostProps['songs']
+type State = NonNullable<Binding['state']>
+
+/** The hold's wording (row 1.22): the same sentence where he decides and while he waits. */
+function HoldRule({ words, minutes }: { readonly words: Words; readonly minutes: number }) {
+  return (
+    <div className="sg-hold">
+      <p data-testid="hold-rule">{words.hold.rule(minutes)}</p>
+    </div>
+  )
+}
+
+function Panel({
+  children,
+  label,
+  labelledBy,
+}: {
+  readonly children: ReactNode
+  readonly label: string
+  /** The id of the panel's own heading, when it has one: it names the region once, not twice. */
+  readonly labelledBy?: string
+}) {
+  return (
+    <section
+      {...(labelledBy === undefined ? { 'aria-label': label } : { 'aria-labelledby': labelledBy })}
+      className="sg-panel"
+    >
+      {children}
+    </section>
+  )
+}
+
+/** The provider's mark, its link and its terms' link: one piece, never trimmed (D182 point 6). */
+function SongSource({ words }: { readonly words: Words }) {
+  const source = songSourceView()
+  return (
+    <div data-testid="song-source" className="sg-source">
+      <a
+        href={source.markHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="song-source-mark"
+      >
+        <img
+          src={source.mark.src}
+          alt={words.source.markAlt}
+          width={source.mark.width}
+          height={source.mark.height}
+        />
+      </a>
+      <a
+        href={source.termsHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="song-source-terms"
+        className="sg-terms"
+      >
+        {words.source.terms}
+      </a>
+    </div>
+  )
+}
+
+function Search({ songs, words }: { readonly songs: Binding; readonly words: Words }) {
+  const id = useId()
+  const typed = songs.query.trim().length
+  const status =
+    songs.searchStatus === 'searching'
+      ? words.search.searching
+      : songs.searchStatus === 'failed'
+        ? words.search.failed
+        : songs.searchStatus === 'closed'
+          ? words.search.closed
+          : typed < SONG_MIN_LETTERS
+            ? words.search.hint
+            : songs.searchStatus === 'done' && songs.hits.length === 0
+              ? words.search.none
+              : songs.searchStatus === 'done'
+                ? words.search.found(songs.hits.length)
+                : ''
+  return (
+    <Panel label={words.search.label}>
+      <div className="sg-field sg-top-0">
+        <label className="sg-label" htmlFor={`${id}-search`}>
+          {words.search.label}
+        </label>
+        <input
+          id={`${id}-search`}
+          className="sg-input"
+          type="search"
+          data-song-search=""
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          placeholder={words.search.placeholder}
+          value={songs.query}
+          onChange={(event) => songs.setQuery(event.target.value)}
+          aria-describedby={`${id}-hint`}
+        />
+      </div>
+      <p id={`${id}-hint`} role="status" className="sg-hint sg-top-8">
+        {status}
+      </p>
+      {songs.hits.length > 0 ? (
+        <ul aria-label={words.search.results} className="sg-results">
+          {songs.hits.map((song) => (
+            <li key={song.providerRef}>
+              <button
+                type="button"
+                className="sg-result"
+                aria-label={words.search.choose(song.title, song.artist)}
+                onClick={() => songs.pick(song)}
+              >
+                <span className="sg-result-title">{song.title}</span>
+                <span className="sg-result-artist">{song.artist}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {songs.narrowed && songs.hits.length > 0 ? (
+        <p className="sg-hint sg-top-8">{words.search.narrowed}</p>
+      ) : null}
+      {songs.searchStatus === 'done' && typed >= SONG_MIN_LETTERS ? (
+        <button type="button" className="sg-quiet" onClick={songs.searchWider}>
+          {words.search.wider}
+        </button>
+      ) : null}
+      <SongSource words={words} />
+    </Panel>
+  )
+}
+
+function Decide({
+  songs,
+  state,
+  words,
+  locale,
+}: {
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
+  const id = useId()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const picked = songs.picked
+  const price = state.price
+  const decided = picked !== null && price !== null
+  // The search gives way to the decision: the focus moves to the chosen song, so it is read and not
+  // lost (as the booking page does for its answer).
+  useEffect(() => {
+    if (decided) heading.current?.focus()
+  }, [decided])
+  if (picked === null || price === null) return null
+  const greetingOn = state.tiedGreetings && price.tiedGreetingMinor !== null
+  const withGreeting = greetingOn && songs.greeting.trim() !== ''
+  // Money is integer minor units (rule 8): the total is a sum of two of them, never a float.
+  const total = songTotalMinor(price, withGreeting)
+  return (
+    <Panel label={words.decide.title}>
+      <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
+        {picked.title}
+      </h2>
+      <p className="sg-artist">{picked.artist}</p>
+      <button type="button" className="sg-quiet" onClick={() => songs.pick(null)}>
+        {words.decide.change}
+      </button>
+      <p className="sg-price">
+        {words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
+      </p>
+      {state.showNames ? (
+        <div className="sg-field">
+          <label className="sg-label" htmlFor={`${id}-name`}>
+            {words.decide.nameLabel}
+          </label>
+          <input
+            id={`${id}-name`}
+            className="sg-input"
+            maxLength={SONG_LIMITS.name}
+            autoComplete="off"
+            value={songs.name}
+            onChange={(event) => songs.setName(event.target.value)}
+            aria-describedby={`${id}-name-hint`}
+          />
+          <p id={`${id}-name-hint`} className="sg-hint">
+            {words.decide.nameHint}
+          </p>
+        </div>
+      ) : null}
+      {greetingOn ? (
+        <div className="sg-field">
+          <label className="sg-label" htmlFor={`${id}-greeting`}>
+            {words.decide.greetingLabel}
+          </label>
+          <textarea
+            id={`${id}-greeting`}
+            className="sg-input sg-area"
+            maxLength={SONG_LIMITS.greeting}
+            rows={3}
+            value={songs.greeting}
+            onChange={(event) => songs.setGreeting(event.target.value)}
+            aria-describedby={`${id}-greeting-hint`}
+          />
+          <p id={`${id}-greeting-hint`} className="sg-hint">
+            {words.decide.greetingHint(
+              songAmountText(price.tiedGreetingMinor ?? 0, price.currency, locale),
+            )}
+          </p>
+        </div>
+      ) : null}
+      <p className="sg-hint sg-top-14">{words.decide.sameSong}</p>
+      <HoldRule words={words} minutes={state.releaseMinutes} />
+      {songs.refusal !== null ? (
+        <p role="alert" className="sg-refusal">
+          {words.refusal[songs.refusal]}
+        </p>
+      ) : null}
+      <button
+        type="button"
+        className="sg-btn"
+        disabled={songs.asking}
+        aria-busy={songs.asking}
+        onClick={songs.ask}
+      >
+        {songs.asking
+          ? words.decide.sending
+          : words.decide.send(songAmountText(total, price.currency, locale))}
+      </button>
+    </Panel>
+  )
+}
+
+/**
+ * A greeting on its own (D169): words and a price, no song. It is the host's own binding that sends
+ * it, and it shows as his only once the host reads it back (D72). The DJ checks the words before
+ * anything is read out, which the hint says in place, where he decides.
+ */
+function GreetingOnly({
+  songs,
+  state,
+  words,
+  locale,
+}: {
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
+  const id = useId()
+  const price = state.price
+  if (price === null || price.freeGreetingMinor === null) return null
+  const priceText = songAmountText(price.freeGreetingMinor, price.currency, locale)
+  const empty = songs.standaloneGreeting.trim() === ''
+  return (
+    <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
+      <h2 id={`${id}-title`}>{words.greetingOnly.title}</h2>
+      <div className="sg-field">
+        <label className="sg-label" htmlFor={`${id}-greeting`}>
+          {words.greetingOnly.label}
+        </label>
+        <textarea
+          id={`${id}-greeting`}
+          className="sg-input sg-area"
+          data-song-greeting=""
+          maxLength={SONG_LIMITS.greeting}
+          rows={3}
+          value={songs.standaloneGreeting}
+          onChange={(event) => songs.setStandaloneGreeting(event.target.value)}
+          aria-describedby={`${id}-greeting-hint`}
+        />
+        <p id={`${id}-greeting-hint`} className="sg-hint">
+          {words.greetingOnly.hint(priceText)}
+        </p>
+      </div>
+      <HoldRule words={words} minutes={state.releaseMinutes} />
+      <button
+        type="button"
+        className="sg-btn"
+        disabled={songs.asking || empty}
+        aria-busy={songs.asking}
+        onClick={songs.askGreeting}
+      >
+        {songs.asking ? words.decide.sending : words.greetingOnly.send(priceText)}
+      </button>
+    </Panel>
+  )
+}
+
+/**
+ * What a greeting's own state says on its request's row (D169): the three refusals are one line
+ * each, because what is true differs by stage. Null where the row says nothing of the greeting
+ * (the money line says it all once a request has ended).
+ */
+function greetingLine(
+  request: SongGuestRequest,
+  stage: ReturnType<typeof songStage>,
+  words: Words['mine'],
+  canResend: boolean,
+  /** A tied greeting may be sent again now: refused, in the queue, the one re-send unused (D185). */
+  canRetryTied: boolean,
+): string | null {
+  if (request.greeting === null || stage.kind === 'card') return null
+  if (request.kind === 'greeting') {
+    // Over without a refusal (withdrawn, let go): the money line says it, and nothing was read.
+    if (stage.kind === 'ended' && request.greeting !== 'refused') return null
+    if (request.greeting === 'waiting') return words.greetingWaiting
+    if (request.greeting === 'refused') {
+      return canResend ? words.greetingRefusedAloneRetry : words.greetingRefusedAlone
+    }
+    if (stage.kind === 'played') {
+      // A paid greeting's money line replaces the headline (#762); a free one keeps it.
+      const { outcome } = stage
+      return outcome === 'settling' || outcome === 'taken' || outcome === 'playedNotTaken'
+        ? words.greetingMoney[outcome]
+        : words.greetingRead
+    }
+    if (request.ahead === null) return words.greetingApproved
+    return request.ahead === 0 ? words.greetingNext : words.greetingAhead(request.ahead)
+  }
+  if (stage.kind === 'ended') return null
+  // After the one re-send the new words wait for the DJ and the song waits with them (D185 3.5).
+  if (request.greeting === 'waiting') {
+    return request.greetingResent ? words.greetingResentWaiting : words.greetingWaiting
+  }
+  if (request.greeting === 'approved') return words.greetingApproved
+  if (stage.kind === 'played') return words.greetingRefusedPlayed
+  if (stage.kind === 'with_dj') return words.greetingRefusedWithDj
+  // Only the line that names a step is the one whose step he can take; every other says none.
+  return canRetryTied ? words.greetingRefusedQueuedRetry : words.greetingRefusedQueued
+}
+
+/**
+ * The headline money word of an ended row. A greeting on its own was never going to be *played*:
+ * the two outcomes whose song words say so are given the greeting's own wording (#765, D105), the
+ * ended-stage sibling of `greetingMoney`. The other three an ended row reaches — the guest's own
+ * act, the payment, the night — are true of either kind and are read from the shared set, because
+ * two strings saying one sentence is a trap and the gender problem is not in them.
+ *
+ * A free request (#767, D105) has no payment, so its headline drops the money clause and keeps the
+ * request's own words. Free-or-paid is the same kind of choice as song-or-greeting, so it is made
+ * here, in this one helper. A free request reaches only `withdrawn`, `notPlayed` and `nightEnded`;
+ * `notInTime` and `notCompleted` are unreachable for it and have no free form.
+ */
+function endedMoneyWord(
+  outcome: SongMoneyOutcome,
+  songMoney: SongMoneyStrings,
+  words: Words['mine'],
+  onItsOwn: boolean,
+  isFree: boolean,
+): string {
+  if (outcome === 'withdrawn' && isFree) return words.endedFree.withdrawn
+  if ((outcome === 'notPlayed' || outcome === 'nightEnded') && isFree) {
+    return onItsOwn ? words.greetingEndedFree[outcome] : words.endedFree[outcome]
+  }
+  if (onItsOwn && (outcome === 'notInTime' || outcome === 'notPlayed')) {
+    return words.greetingEndedMoney[outcome]
+  }
+  return songMoney[outcome]
+}
+
+/**
+ * The re-send of a refused tied greeting (D185), on the request's own row: an edit field filled
+ * with the words he sent, never the free-standing box, and a send with no price on it, because the
+ * song's standing hold already covers the greeting. The hint says before he commits that the song
+ * waits for the DJ to check the new words and that the re-send is once only.
+ */
+function TiedResend({
+  request,
+  songs,
+  words,
+}: {
+  readonly request: SongGuestRequest
+  readonly songs: Binding
+  readonly words: Words
+}) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const sending = songs.resendingTied === request.id
+  const field = useRef<HTMLTextAreaElement>(null)
+  // Opening the form removes the button that had focus from the document, so without this the
+  // focus falls to the page body: it follows him into the field he opened the form to type in.
+  useEffect(() => {
+    if (open) field.current?.focus()
+  }, [open])
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="sg-quiet"
+        data-testid="greeting-resend"
+        onClick={() => {
+          setText(songs.sentGreetingWords(request.id) ?? '')
+          setOpen(true)
+        }}
+      >
+        {words.mine.greetingResend}
+      </button>
+    )
+  }
+  return (
+    <div className="sg-field" data-testid="greeting-resend-form">
+      <label className="sg-label" htmlFor={`${id}-words`}>
+        {words.greetingOnly.label}
+      </label>
+      <textarea
+        id={`${id}-words`}
+        ref={field}
+        className="sg-input sg-area"
+        data-testid="greeting-resend-field"
+        maxLength={SONG_LIMITS.greeting}
+        rows={3}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        aria-describedby={`${id}-hint`}
+      />
+      <p id={`${id}-hint`} className="sg-hint">
+        {words.mine.resendHint}
+      </p>
+      <button
+        type="button"
+        className="sg-btn"
+        data-testid="greeting-resend-send"
+        disabled={sending || text.trim() === ''}
+        aria-busy={sending}
+        onClick={() => songs.resendTiedGreeting(request.id, text)}
+      >
+        {sending ? words.decide.sending : words.mine.resendSend}
+      </button>
+    </div>
+  )
+}
+
+/**
+ * The note for a request he joined (#784), or null. It is drawn only while it explains something the
+ * row beside it does not: a paid request's note while the card step is open, a free one's while the
+ * request is waiting or with the DJ. Once that ends, however it ends, the row's own line is the only
+ * thing speaking. The request is read from the host's list (D72); one not read back yet has no note.
+ */
+function joinedNote(
+  joinedId: string | null,
+  mine: readonly SongGuestRequest[],
+  words: { readonly mine: { readonly joined: string; readonly joinedFree: string } },
+): string | null {
+  if (joinedId === null) return null
+  const request = mine.find((one) => one.id === joinedId)
+  if (request === undefined) return null
+  const kind = songStage(request).kind
+  if (request.isFree) {
+    return kind === 'waiting' || kind === 'with_dj' ? words.mine.joinedFree : null
+  }
+  return kind === 'card' ? words.mine.joined : null
+}
+
+/**
+ * The reasons this request's own report may name (#530, row 1.18), in Menu design's order. **The
+ * list follows the request's kind and never its money state**: a song with no greeting offers
+ * *song*, *money* and *other*; a tied greeting adds *greeting*; a greeting on its own has no song
+ * that could have not played; a free request took no money, so none can have been taken wrongly.
+ * These are exactly the three facts the command checks (`reasonCannotApply`), so the screen never
+ * offers a reason that would be refused.
+ */
+function reportReasons(request: SongGuestRequest): readonly SongReportReason[] {
+  return SONG_REPORT_REASONS.filter((reason) => {
+    if (reason === 'song') return request.kind !== 'greeting'
+    if (reason === 'greeting') return request.greeting !== null
+    if (reason === 'money') return !request.isFree
+    return true
+  })
+}
+
+/**
+ * His own report on this request, on the request's own row (#530, row 1.18): the button, the fixed
+ * list of reasons that opens in place, and afterwards what the server reads back.
+ *
+ * **One tap files it.** Each reason sends at once: no confirm step, no free typing and no text
+ * field anywhere in the block, which would invite personal data onto a screen that asks for none.
+ *
+ * **Nothing is drawn from a local success (D72).** The open line and the venue's reply come from
+ * the host's own reading of his requests (`request.report`); the tap itself draws neither.
+ *
+ * **One report per request, and the button goes for good**: none while a report is open, none after
+ * it is closed. The server says so (`canReport`), and a button that came back would invite a loop
+ * with no end.
+ *
+ * **A refusal leaves the list open and the focus where he put it.** The tapped reason is marked
+ * busy and keeps its words, and it is never `disabled`: a disabled button loses the focus to the
+ * document body, which is the one thing this rule forbids. A second tap while one is in flight is
+ * harmless by construction — the host keeps one action id per request, so the command answers the
+ * report it already has instead of filing another. Do not add `disabled` as a "fix".
+ *
+ * **A refusal never stands beside a report.** It is drawn only where the row reads none back, at
+ * render time and not only by what the host clears, because a render-time truth cannot race a
+ * refresh: `report_open` is refused precisely when the server already holds his report, and the
+ * next reading brings it back for the row to show alone.
+ */
+function ReportBlock({
+  request,
+  stage,
+  songs,
+  words,
+  locale,
+}: {
+  readonly request: SongGuestRequest
+  readonly stage: ReturnType<typeof songStage>
+  readonly songs: Binding
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
+  const [open, setOpen] = useState(false)
+  const [tapped, setTapped] = useState<SongReportReason | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const readBack = useRef<HTMLParagraphElement>(null)
+  const report = request.report
+  const sending = songs.reporting === request.id
+  const refusal =
+    songs.reportRefusal !== null && songs.reportRefusal.requestId === request.id
+      ? songs.reportRefusal.code
+      : null
+  // Only where there is something to report: a card step has had nothing happen yet, and a hold is
+  // not money taken. On every other stage it is offered — a guest who heard his song while the DJ
+  // never marked it can only say so from a waiting row, and one who reads his bank's pending hold
+  // as money taken reports it early; staff answer with the money's own history beside them.
+  // `report === null` is the server's own word too (`canReport` is false once one exists), and it is
+  // tested here as well so that the row can never draw a button beside a report it is showing.
+  const offered = request.canReport && request.report === null && stage.kind !== 'card'
+  // The venue's reply is what closes a report, so a closed one without it is drawn as still open
+  // rather than as an empty frame under "The venue replied:".
+  const closed = report !== null && report.state === 'closed' && report.reply !== null
+  const hasReport = report !== null
+  // Focus (#763's lesson): to the list's heading when it opens, back to the button on Close, and to
+  // the read-back line when the report arrives, because the list and the button go with it.
+  const before = useRef({ open: false, hasReport })
+  useEffect(() => {
+    const was = before.current
+    before.current = { open, hasReport }
+    if (hasReport && !was.hasReport) readBack.current?.focus()
+    else if (open && !was.open) heading.current?.focus()
+    else if (!open && was.open && !hasReport) button.current?.focus()
+  }, [open, hasReport])
+  if (!offered && !hasReport && refusal === null) return null
+  return (
+    <div data-testid="song-report">
+      {offered && !open ? (
+        <button
+          type="button"
+          ref={button}
+          className="sg-quiet"
+          data-testid="song-report-open"
+          onClick={() => setOpen(true)}
+        >
+          {words.report.button}
+        </button>
+      ) : null}
+      {offered && open ? (
+        <div className="sg-field" data-testid="song-report-list">
+          <h3 ref={heading} tabIndex={-1}>
+            {words.report.heading}
+          </h3>
+          {reportReasons(request).map((reason) => (
+            <button
+              key={reason}
+              type="button"
+              className="sg-quiet"
+              data-testid="song-report-reason"
+              data-reason={reason}
+              aria-busy={sending && tapped === reason}
+              onClick={() => {
+                setTapped(reason)
+                songs.report(request.id, reason)
+              }}
+            >
+              {sending && tapped === reason ? words.decide.sending : words.report.reasons[reason]}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="sg-quiet"
+            data-testid="song-report-close"
+            onClick={() => setOpen(false)}
+          >
+            {words.report.close}
+          </button>
+        </div>
+      ) : null}
+      {report !== null && !closed ? (
+        <p
+          ref={readBack}
+          tabIndex={-1}
+          role="status"
+          data-testid="song-report-filed"
+          data-report-state={report.state}
+        >
+          {words.report.open(words.report.reasons[report.reason])}
+        </p>
+      ) : null}
+      {report !== null && closed ? (
+        <div data-testid="song-report-reply">
+          {/* Not a live region: the reply is read where it stands, and the open line it replaces
+              was the one announcement this block makes. */}
+          <p ref={readBack} tabIndex={-1} className="sg-hint">
+            {words.report.replied}
+          </p>
+          <p>{report.reply}</p>
+        </div>
+      ) : null}
+      {refusal !== null && !hasReport ? (
+        <p role="alert" className="sg-refusal" data-testid="song-report-refusal">
+          {songReportRefusalText(refusal, locale)}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Tonight's queue, as the whole room reads it (#528; rows 1.3, 1.5, 1.10, D166). One button per
+ * waiting request: supporting it costs the venue's same one price and moves it up, because the
+ * queue is ordered by how many distinct guests stand behind a song.
+ *
+ * **No amount belongs to a request here** (row 1.3): no entry carries one, there is no total and
+ * nothing says what anybody paid. The one figure on the panel is the venue's own price, said once
+ * in the line above the list, where he is about to commit to it.
+ *
+ * **A request with the DJ is not offered a button.** It no longer moves (that set has no order
+ * inside it, D164), so a button there would take money for a place that cannot change.
+ *
+ * **A guest counts once** (D166): a request he already stands behind says so instead of offering
+ * him a second support, and the command refuses one anyway (`already_supporting`).
+ */
+function Queue({
+  songs,
+  state,
+  words,
+  locale,
+  canSupport,
+}: {
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+  /** The venue is taking requests and can take a payment: without that nothing may be supported. */
+  readonly canSupport: boolean
+}) {
+  const id = useId()
+  const queue = songs.queue
+  if (queue === null) return null
+  const price = state.price
+  const listed = queue.withDj.length + queue.waiting.length
+  const beyond = queue.waitingTotal - queue.waiting.length
+  return (
+    <Panel label={words.queue.title} labelledBy={`${id}-title`}>
+      <h2 id={`${id}-title`}>{words.queue.title}</h2>
+      {listed === 0 ? <p className="sg-note sg-top-8">{words.queue.empty}</p> : null}
+      {canSupport && price !== null && queue.waiting.length > 0 ? (
+        <p className="sg-hint sg-top-8">
+          {words.queue.hint(songAmountText(price.requestMinor, price.currency, locale))}
+        </p>
+      ) : null}
+      {listed === 0 ? null : (
+        <ul className="sg-queue">
+          {[...queue.withDj, ...queue.waiting].map((item) => {
+            const withDj = item.place === null
+            return (
+              <li key={item.id} data-testid="queue-item" className="sg-queue-item">
+                <p className="sg-song">{item.title}</p>
+                <p className="sg-artist">{item.artist}</p>
+                {/* Not a live region: the whole room's list refreshes, and a reader announcing every
+                    row of it says nothing useful. His own request's lines keep theirs. */}
+                <p className="sg-place">
+                  {withDj ? words.queue.withDj : words.queue.place(item.place ?? 1)}
+                </p>
+                <p className="sg-hint">{words.queue.wanted(item.supporters)}</p>
+                {item.mine ? (
+                  <p data-testid="queue-mine" className="sg-hint">
+                    {words.queue.mine}
+                  </p>
+                ) : null}
+                {canSupport && !withDj && !item.mine ? (
+                  <button
+                    type="button"
+                    className="sg-quiet"
+                    data-testid="queue-support"
+                    aria-label={words.queue.supportSong(item.title, item.artist)}
+                    disabled={songs.supporting !== null}
+                    aria-busy={songs.supporting === item.id}
+                    onClick={() => songs.support(item.id)}
+                  >
+                    {songs.supporting === item.id ? words.queue.supporting : words.queue.support}
+                  </button>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {beyond > 0 ? <p className="sg-hint sg-top-8">{words.queue.more(beyond)}</p> : null}
+      {canSupport && queue.waiting.length > 0 ? (
+        <HoldRule words={words} minutes={state.releaseMinutes} />
+      ) : null}
+    </Panel>
+  )
+}
+
+/** One of his own requests, drawn from the stage the host's reading puts it at. */
+function Mine({
+  request,
+  songs,
+  state,
+  words,
+  view,
+  canAskAgain,
+  greetingsOn,
+}: {
+  readonly canAskAgain: boolean
+  /** The venue still takes greetings on their own, at a price: a refused one may be sent again. */
+  readonly greetingsOn: boolean
+  readonly request: SongGuestRequest
+  readonly songs: Binding
+  readonly state: State
+  readonly words: Words
+  readonly view: SongsHostProps['view']
+}) {
+  const stage = songStage(request)
+  const locale = view.locale
+  const strings = stringsFor(locale)
+  const paying = songs.payment?.requestId === request.id ? songs.payment : null
+  const form = paying?.reply?.form ?? null
+  // The deadline as the venue's clock shows it, never the phone's zone.
+  const endsText = form === null ? null : songFormEndsText(form.endsAt, state.timeZone, locale)
+  // A greeting with no song under it: its own heading and lines, and no song's place or "played".
+  const onItsOwn = request.kind === 'greeting'
+  // Is the free-standing greeting panel on the screen right now, for a row that is one? Both of the
+  // row's greeting buttons follow it, so neither promises a step the screen cannot take. With a song
+  // open the panel is not drawn, so neither is a button.
+  const greetingPanelDrawn = onItsOwn && greetingsOn && songs.picked === null
+  // A tied greeting's one re-send (D185): refused, still in the queue, unused, and the venue still
+  // takes tied greetings. Nothing else is offered the step, and nothing else's line names it.
+  // Do not test `stage.place` here: a place is a paid-queue position and `songStage` nulls it for a
+  // free request by design, so testing it would deny a free guest his one re-send. `stage.kind ===
+  // 'waiting'` already means in the queue and not with the DJ, which is what the service checks.
+  const canRetryTied =
+    !onItsOwn &&
+    state.tiedGreetings &&
+    request.greeting === 'refused' &&
+    !request.greetingResent &&
+    stage.kind === 'waiting'
+  const line = greetingLine(request, stage, words.mine, greetingPanelDrawn, canRetryTied)
+  return (
+    <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
+      <p className="sg-song">
+        {request.kind === 'greeting'
+          ? words.mine.greetingTitle
+          : (request.title ?? words.mine.unknownSong)}
+      </p>
+      {request.artist !== null ? <p className="sg-artist">{request.artist}</p> : null}
+      {stage.kind === 'card' ? (
+        <div>
+          <h3>{words.card.title}</h3>
+          {form === null ? (
+            <p role="status">{words.card.preparing}</p>
+          ) : (
+            <>
+              <p>{words.card.text}</p>
+              {endsText === null ? null : <p className="sg-hint">{words.card.by(endsText)}</p>}
+              {songs.payForm === undefined ? null : (
+                <div className="sg-form" data-testid="song-card-form">
+                  <FormSlot
+                    slot={songs.payForm}
+                    label={words.card.pay(
+                      songAmountText(request.amountMinor, request.currency, locale),
+                    )}
+                    locale={locale}
+                    failedText={words.card.failed}
+                  />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ) : null}
+      {stage.kind === 'waiting' && !onItsOwn ? (
+        <p data-testid="song-place" className="sg-place" role="status">
+          {stage.place === null ? words.mine.waiting : words.mine.place(stage.place)}
+        </p>
+      ) : null}
+      {stage.kind === 'with_dj' ? (
+        <p data-testid="song-place" className="sg-place" role="status">
+          {words.mine.withDj}
+        </p>
+      ) : null}
+      {stage.kind === 'played' && !onItsOwn ? (
+        <p className="sg-place" role="status">
+          {stage.outcome === null ? words.mine.played : strings.services.songMoney[stage.outcome]}
+        </p>
+      ) : null}
+      {line === null ? null : (
+        <p data-testid="greeting-line" data-greeting={request.greeting} role="status">
+          {line}
+        </p>
+      )}
+      {greetingPanelDrawn && request.greeting === 'refused' ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          data-testid="greeting-resend"
+          onClick={() => {
+            songs.resendGreeting(request.id)
+            // The words are back in the field: the focus follows them, so he can edit at once.
+            setTimeout(() => {
+              const field = document.querySelector<HTMLElement>('[data-song-greeting]')
+              field?.focus()
+              field?.scrollIntoView?.({ block: 'center' })
+            }, 0)
+          }}
+        >
+          {words.mine.greetingResend}
+        </button>
+      ) : null}
+      {canRetryTied ? <TiedResend request={request} songs={songs} words={words} /> : null}
+      {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
+      !request.isFree ? (
+        <HoldRule words={words} minutes={state.releaseMinutes} />
+      ) : null}
+      {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
+        <div>
+          <p className="sg-place">
+            {endedMoneyWord(
+              stage.outcome,
+              strings.services.songMoney,
+              words.mine,
+              onItsOwn,
+              request.isFree,
+            )}
+          </p>
+          {stage.release === 'none' ? null : stage.outcome === 'notInTime' ? (
+            <p data-testid="hold-released">
+              {/* A greeting on its own needs its own sentence: the song's says *played*, in the feminine. */}
+              {/* No role="status": the change from pending to done is quiet (#770). */}
+              {stage.release === 'pending'
+                ? onItsOwn
+                  ? words.mine.greetingReleasingNotInTime(state.releaseMinutes)
+                  : words.mine.releasingNotInTime(state.releaseMinutes)
+                : onItsOwn
+                  ? words.mine.greetingReleasedNotInTime(state.releaseMinutes)
+                  : words.mine.releasedNotInTime(state.releaseMinutes)}
+            </p>
+          ) : stage.outcome === 'notPlayed' ||
+            stage.outcome === 'withdrawn' ||
+            stage.outcome === 'nightEnded' ? (
+            <p data-testid="hold-released">
+              {stage.release === 'pending' ? words.mine.releasing : words.mine.released}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {greetingPanelDrawn &&
+      request.greeting !== 'refused' &&
+      (stage.kind === 'played' || stage.kind === 'ended') ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          onClick={() => {
+            const field = document.querySelector<HTMLElement>('[data-song-greeting]')
+            field?.focus()
+            field?.scrollIntoView?.({ block: 'center' })
+          }}
+        >
+          {words.mine.anotherGreeting}
+        </button>
+      ) : null}
+      {!onItsOwn && canAskAgain && (stage.kind === 'played' || stage.kind === 'ended') ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          onClick={() => document.querySelector<HTMLElement>('[data-song-search]')?.focus()}
+        >
+          {words.mine.another}
+        </button>
+      ) : null}
+      {request.canWithdraw ? (
+        <button
+          type="button"
+          className="sg-quiet"
+          disabled={songs.withdrawing === request.id}
+          aria-busy={songs.withdrawing === request.id}
+          onClick={() => songs.withdraw(request.id)}
+        >
+          {songs.withdrawing === request.id ? words.mine.withdrawing : words.mine.withdraw}
+        </button>
+      ) : null}
+      {/* His own report, last on the row: the quiet way out when something went wrong (#530). */}
+      <ReportBlock request={request} stage={stage} songs={songs} words={words} locale={locale} />
+    </li>
+  )
+}
+
+/** The Editorial Market song screen. */
+export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
+  const { view, songs, fontStacks, scheme = 'auto' } = props
+  const locale = view.locale
+  const words = stringsFor(locale).songs
+  const state = songs.state
+  // Computed once, so the note's presence and its text cannot drift apart (#784).
+  const note = state === null ? null : joinedNote(songs.joined, state.mine, words)
+  const open = state?.door === 'open'
+  const canAsk = state !== null && open && state.price !== null && state.canPay
+  // A greeting on its own is sent from its own panel, which shows only where the venue takes them
+  // at a price; the refused line's button follows the same condition (D169).
+  const greetingsOn =
+    canAsk && state.freeStandingGreetings && state.price?.freeGreetingMinor != null
+  const page = useRef<HTMLElement>(null)
+  const picked = songs.picked
+  const wasPicked = useRef(picked !== null)
+  // Leaving the decision ("Choose another song", or a sent ask) puts the focus back on the search.
+  useEffect(() => {
+    if (wasPicked.current && picked === null) {
+      page.current?.querySelector<HTMLElement>('[data-song-search]')?.focus()
+    }
+    wasPicked.current = picked !== null
+  }, [picked])
+
+  let body: ReactNode
+  if (songs.stage === 'failed' || (songs.stage === 'ready' && state === null)) {
+    body = (
+      <div className="sg-stack">
+        <p role="alert">{words.loadFailed}</p>
+        <button type="button" className="sg-btn sg-top-0" onClick={songs.retry}>
+          {words.retry}
+        </button>
+      </div>
+    )
+  } else if (state === null) {
+    body = (
+      <p role="status" className="sg-note sg-top-16">
+        {stringsFor(locale).guest.loading}
+      </p>
+    )
+  } else {
+    body = (
+      <>
+        {state.door === 'off' ? null : <p className="sg-intro">{words.intro}</p>}
+        <div className="sg-stack">
+          {state.door === 'off' ? (
+            <Panel label={words.off.title}>
+              <h2>{words.off.title}</h2>
+              <p>{words.off.text}</p>
+            </Panel>
+          ) : null}
+          {state.door === 'closed' ? (
+            <Panel label={words.closed.title}>
+              <h2>{words.closed.title}</h2>
+              <p>{words.closed.text}</p>
+            </Panel>
+          ) : null}
+          {open && state.price === null ? (
+            <p role="status" className="sg-note">
+              {words.noPrice}
+            </p>
+          ) : null}
+          {open && state.price !== null && !state.canPay ? (
+            <p role="status" className="sg-note">
+              {words.cannotPay}
+            </p>
+          ) : null}
+          {canAsk && songs.picked === null ? <Search songs={songs} words={words} /> : null}
+          {greetingsOn && songs.picked === null ? (
+            <GreetingOnly songs={songs} state={state} words={words} locale={locale} />
+          ) : null}
+          {canAsk && songs.picked !== null ? (
+            <Decide songs={songs} state={state} words={words} locale={locale} />
+          ) : null}
+          {songs.picked === null && note !== null ? (
+            <p role="status" className="sg-note">
+              {note}
+            </p>
+          ) : null}
+          {songs.refusal !== null && songs.picked === null ? (
+            <p role="alert" className="sg-refusal sg-top-0">
+              {words.refusal[songs.refusal]}
+            </p>
+          ) : null}
+          {state.mine.length > 0 ? (
+            <section aria-label={words.mine.title}>
+              <h2 className="sg-heading">{words.mine.title}</h2>
+              <ul className="sg-mine">
+                {state.mine.map((request) => (
+                  <Mine
+                    key={request.id}
+                    request={request}
+                    songs={songs}
+                    state={state}
+                    words={words}
+                    view={view}
+                    canAskAgain={canAsk && songs.picked === null}
+                    greetingsOn={greetingsOn}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {/* The room's own list, and the one button that supports a song already asked for
+              (#528). Not drawn while he is deciding on a song: that screen is his alone. */}
+          {state.door !== 'off' && songs.picked === null ? (
+            <Queue songs={songs} state={state} words={words} locale={locale} canSupport={canAsk} />
+          ) : null}
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <div
+      className="rm"
+      data-face="editorial-market"
+      data-page="songs"
+      data-scheme={scheme}
+      {...designAttributes(view.design)}
+      lang={bcp47(locale)}
+      style={
+        {
+          ...themeVariables(view.theme, fontStacks),
+          ...designVariables(view.design, fontStacks),
+        } as CSSProperties
+      }
+    >
+      {/* biome-ignore lint/security/noDangerouslySetInnerHtml: constant stylesheets from css.ts and songs-css.ts, no user input; React would escape `>` and quotes in them */}
+      <style dangerouslySetInnerHTML={{ __html: EDITORIAL_CSS + SONGS_CSS }} />
+      <main className="sg-page" ref={page}>
+        {state === null ? null : <p className="sg-venue">{state.venueName}</p>}
+        <h1 className="sg-title">{words.title}</h1>
+        {body}
+      </main>
+    </div>
+  )
+}

@@ -28,6 +28,14 @@ export function guestMenuPath(address: GuestAddressParts): string {
 }
 
 /**
+ * The path of a venue's song requests (#524, D170): `/m/<organisation>/<venue>/songs`, the menu's own
+ * path with one more part. It names no table. Parts that are not slugs throw.
+ */
+export function guestSongsPath(address: GuestAddressParts): string {
+  return `${guestMenuPath(address)}/songs`
+}
+
+/**
  * The path of a venue's booking page (#577): `/book/<organisation>/<venue>`, the same two names as
  * its menu's. Parts that are not slugs throw.
  */

@@ -7,7 +7,9 @@
 // - **By hand:** "Record money…" (`reservation.record_money`), the pay rule's own key
 //   (`reservations.pay_rule`, Manager-class, which a venue may give a hostess): an amount and how it
 //   came, and later whether it was given back. Money that came online is the provider's to state:
-//   its amount and method are not typed over (`money_online`), only what became of it.
+//   its amount and method are not typed over (`money_online`), only what became of it. On a closed
+//   booking whose prepayment is still pending (#669), the money recorded ends the pending
+//   prepayment, as "Paid in cash" does while the party is still to come (#583).
 // - **Online:** the booking's prepayment marks it by itself when it is taken (`recordCaptured` in
 //   `prepayment.ts`), and a refund the venue made in its provider's dashboard marks it given back
 //   (`recordPrepaymentRefund`, from `payment.observe`). Nothing is emailed: the venue refunded, and
@@ -33,17 +35,29 @@
 // The record is never deleted (CLAUDE.md's never-list): an answer replaces the one before, and the
 // Log keeps every one.
 
-import { guests, PAYMENT_DISPUTE_STATES, payments, type ReadTx, reservations } from '@restro/db'
-import { and, asc, eq, isNotNull, ne, or, sql } from 'drizzle-orm'
+import {
+  guests,
+  PAYMENT_DISPUTE_STATES,
+  paymentRefunds,
+  payments,
+  type ReadTx,
+  reservations,
+} from '@restro/db'
+import { and, asc, eq, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
-import { subtractMinor } from '../../money'
+import { addMinor, subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
-import { type PrepaymentLife, prepaymentLife, prepaymentWanted } from './prepayment-life'
+import {
+  type PrepaymentLife,
+  prepaymentLife,
+  prepaymentWanted,
+  recordMoneyOffered,
+} from './prepayment-life'
 import { lockReservation, type Reservation, refuse } from './rows'
 
 /** How money recorded by hand came: the closed list less `online`, which only the provider marks. */
@@ -198,16 +212,64 @@ export function moneyHeldMinor(
 
 // The prepaid party's credit (D180; the reserve is `prepaid-credit.ts`).
 
-/** Nothing deducted yet: the automatic deduction is D181's, and stores nothing today. */
+/** Nothing deducted: a reservation no payment took its prepayment off a bill for. */
 export const NOTHING_DEDUCTED_MINOR = 0
 
 /**
- * What was deducted of a party's prepayment in the POS, minor units. D181's seam: until the
- * automatic deduction is built nothing is deducted by us. "Deducted in the POS" on Tonight only
- * writes the Log (D180) and lifts nothing, so it is not read here.
+ * The payment states that let a claimed advance go (D181, #682): the payment ended without a close,
+ * so no discount reached the POS. Every other state keeps it: one on the way to the close, a closed
+ * or captured one, and `unconfirmed` (D127 3.10: the close may have landed). The partial unique
+ * index `payments_advance_reservation_unique` uses the same list.
  */
-export function deductedMinorOf(_reservationId: string): number {
-  return NOTHING_DEDUCTED_MINOR
+export const ADVANCE_FREEING_STATES = ['released', 'stranded'] as const
+
+/**
+ * What was taken off a bill of a party's prepayment through the app, minor units (D181, #682): the
+ * advance of the payment that claimed it, while that payment holds it (claimed with the lines, or
+ * closed). A released or stranded payment never closed and lowers nothing. "Deducted in the POS"
+ * on Tonight only writes the Log (D180) and lifts nothing, so it is not read here.
+ *
+ * Less what Restro gave back to the prepayment for that bill's not-served lines (#683), once the
+ * provider's reading confirmed it: that money is in the prepayment's refunded amount from the same
+ * reading, so it leaves what was deducted exactly when it enters what was refunded, and the credit
+ * (`prepaidCreditMinor`: held less deducted) never subtracts it twice. A part still being sent is in
+ * neither. Never below nothing.
+ */
+export async function deductedMinorOf(
+  tx: Pick<ReadTx, 'select'>,
+  reservationId: string,
+): Promise<number> {
+  const rows = await tx
+    .select({ advanceMinor: payments.advanceMinor })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.advanceReservationId, reservationId),
+        notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
+      ),
+    )
+  const advanceMinor = rows.reduce(
+    (sum, row) => addMinor(sum, row.advanceMinor),
+    NOTHING_DEDUCTED_MINOR,
+  )
+  if (advanceMinor === NOTHING_DEDUCTED_MINOR) return NOTHING_DEDUCTED_MINOR
+  const [back] = await tx
+    .select({ total: sql<string>`coalesce(sum(${paymentRefunds.amountMinor}), 0)` })
+    .from(paymentRefunds)
+    .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .where(
+      and(
+        eq(payments.kind, 'prepayment'),
+        eq(payments.reservationId, reservationId),
+        eq(paymentRefunds.origin, 'line'),
+        isNotNull(paymentRefunds.confirmedAt),
+        isNull(paymentRefunds.failedAt),
+      ),
+    )
+  const givenBackMinor = Number(back?.total ?? 0)
+  return givenBackMinor >= advanceMinor
+    ? NOTHING_DEDUCTED_MINOR
+    : subtractMinor(advanceMinor, givenBackMinor)
 }
 
 /**
@@ -297,7 +359,8 @@ export async function answerMoney(
 /**
  * Where the booking's prepayment stands now, as #583's prepayment life reads it (one definition):
  * the reservation's `prepay_` columns, its payment's state, reason and capture deadline, and the
- * database's clock. A plain read of the payment under the reservation's lock.
+ * database's clock. A plain read of the payment under the reservation's lock; `unsettled` says its
+ * payment is not final yet (the worker may still move it).
  */
 async function prepaymentLifeNow(
   stx: ServiceTx,
@@ -306,7 +369,7 @@ async function prepaymentLifeNow(
     readonly prepayMethod: string | null
     readonly prepayPaymentId: string | null
   },
-): Promise<PrepaymentLife> {
+): Promise<{ readonly life: PrepaymentLife; readonly unsettled: boolean }> {
   const [payment] =
     reservation.prepayPaymentId === null
       ? []
@@ -315,10 +378,11 @@ async function prepaymentLifeNow(
             state: payments.state,
             reason: payments.reason,
             captureBefore: payments.captureBefore,
+            settledAt: payments.settledAt,
           })
           .from(payments)
           .where(and(eq(payments.id, reservation.prepayPaymentId), eq(payments.kind, 'prepayment')))
-  return prepaymentLife(
+  const life = prepaymentLife(
     {
       prepayState: reservation.prepayState,
       prepayMethod: reservation.prepayMethod,
@@ -326,21 +390,29 @@ async function prepaymentLifeNow(
     },
     await stx.dbNow(),
   )
+  return { life, unsettled: payment !== undefined && payment.settledAt === null }
 }
 
 /**
  * "Record money…" (`reservation.record_money`): fills the record in by hand, or says what became of
  * the money. An amount comes with how it came. Refused `kind_not_allowed` on a block,
- * `prepayment_pending` while the prepayment is pending (asked, or its hold lapsed: cash is then
- * recorded only through "Paid in cash", #583), `prepayment_open` while the guest's card holds it
- * (its amount is the provider's to settle), `money_online` for an amount or method typed over money
- * that came online, `money_missing` for an answer about money nobody recorded, and `money_refunded`
- * for an answer other than given back on online money the provider gave back whole. On a booking
- * taken out of the book only the answer may change (a sum to be given back is still given back
- * later): an amount typed there is refused `reservation_missing`.
+ * `prepayment_pending` while the prepayment is pending (asked, or its hold lapsed) and the party is
+ * still to come (cash is then recorded through "Paid in cash", #583), `prepayment_open` while the
+ * guest's card holds it (its amount is the provider's to settle), `prepayment_busy` on a closed
+ * booking whose pending prepayment the worker has not let go yet (a lapsed hold the check has not
+ * read, a card form still open, a release under way), `money_online` for an amount or method typed
+ * over money that came online, `money_missing` for an answer about money nobody recorded, and
+ * `money_refunded` for an answer other than given back on online money the provider gave back
+ * whole. On a booking taken out of the book only the answer may change (a sum to be given back is
+ * still given back later): an amount typed there is refused `reservation_missing`.
+ *
+ * On a closed booking (an end status) whose prepayment is still pending, the money recorded ends it
+ * (#669): `prepay_state` goes back to none, as "Paid in cash" leaves it, so the booking no longer
+ * reads "Prepayment pending" or "Card hold ended" and leaves the prepayment filter.
  *
  * The night is not opened: the money outlives its night (a sum given back a week later is written
- * then), and no column a night counts moves.
+ * then). Its counts are touched, since a pending prepayment ending moves what a closed night's
+ * totals count (#669).
  */
 export async function recordMoney(
   stx: ServiceTx,
@@ -351,10 +423,16 @@ export async function recordMoney(
   if (reservation === null) return refuse('reservation_missing')
   if (reservation.deletedAt !== null && typed) return refuse('reservation_missing')
   if (reservation.kind === 'block') return refuse('kind_not_allowed')
-  const life = await prepaymentLifeNow(stx, reservation)
-  // Cash for money asked and not in goes through "Paid in cash" (#583), never here.
-  if (prepaymentWanted(life)) return refuse('prepayment_pending')
-  if (life === 'held') return refuse('prepayment_open')
+  const { life, unsettled } = await prepaymentLifeNow(stx, reservation)
+  // Money asked and not in goes through "Paid in cash" (#583) while the party is still to come; on
+  // a closed booking, where that is no longer offered, it is recorded here (#669).
+  if (!recordMoneyOffered(life, reservation.status)) {
+    return refuse(life === 'held' ? 'prepayment_open' : 'prepayment_pending')
+  }
+  // Recording it ends the pending prepayment. Never beside a payment the worker may still move:
+  // money on the record lets a hold go (`paidAnotherWay`), and the next tap finds it settled.
+  const ending = prepaymentWanted(life)
+  if (ending && unsettled) return refuse('prepayment_busy')
   if (typed && reservation.prepayMethod === 'online') return refuse('money_online')
   if (!typed && reservation.prepayMethod === null) return refuse('money_missing')
   // What the provider gave back whole is its to state (story 25): no hand reads it otherwise.
@@ -397,6 +475,8 @@ export async function recordMoney(
       prepayCurrency: currency,
       prepayMethod: method,
       prepayReturn: returned,
+      // The pending prepayment ends, as "Paid in cash" ends it: nothing waits for the guest's card.
+      ...(ending ? { prepayState: 'none' } : {}),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
@@ -414,6 +494,7 @@ export async function recordMoney(
     fromMinor: reservation.prepayMinor,
     fromMethod: reservation.prepayMethod,
     fromReturned: reservation.prepayReturn,
+    ...(ending ? { endedPrepayState: reservation.prepayState } : {}),
   })
   return accepted(null, { details: { ...details, changed: true } })
 }
@@ -436,7 +517,7 @@ export async function deductedAtPos(
   if (reservation.kind === 'block') return refuse('kind_not_allowed')
   if (reservation.status !== 'seated') return refuse('party_not_seated')
   const money = await readMoney(stx.tx, reservation)
-  const creditMinor = prepaidCreditMinor(money, deductedMinorOf(reservation.id))
+  const creditMinor = prepaidCreditMinor(money, await deductedMinorOf(stx.tx, reservation.id))
   if (money === null || creditMinor === 0) return refuse('money_missing')
   await logMoney(stx, reservation, 'deducted_at_pos', {
     amountMinor: creditMinor,
@@ -453,6 +534,13 @@ export async function deductedAtPos(
  * `payment.observe` (story 25): the money record reads given back once the refunds reach what was
  * taken, and the Log says what was refunded either way. Called under the prepayment's lock, which
  * ranks before the reservation's. Emails nothing: the provider tells the guest.
+ *
+ * Restro's own refund of a not-served line's part on a bill that took this prepayment off (D181,
+ * #683; `line_refund`) is read the same way: what went back to the guest is the record's refunded
+ * amount, and lines that give back the whole of it read given back, because all of it was. It
+ * stays a line's refund (D136's whole-payment refund stays in the dashboard): the Log's reason says
+ * which. What it gave back also leaves what was deducted (`deductedMinorOf`), so the credit never
+ * counts it twice.
  */
 export async function recordPrepaymentRefund(
   stx: ServiceTx,
@@ -464,6 +552,7 @@ export async function recordPrepaymentRefund(
   },
   refundedMinor: number,
   beforeMinor: number,
+  reason: 'provider_refund' | 'line_refund' = 'provider_refund',
 ): Promise<void> {
   if (refundedMinor === beforeMinor) return
   const reservation = await lockReservation(stx, payment.reservationId)
@@ -498,7 +587,7 @@ export async function recordPrepaymentRefund(
       currency: payment.currency,
       fromReturned: reservation.prepayReturn,
     },
-    'provider_refund',
+    reason,
   )
 }
 

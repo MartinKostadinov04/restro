@@ -16,7 +16,7 @@ import {
   startPlanAction,
 } from '@/server/settings/plan-actions'
 import type { ReservationsView } from '@/server/settings/reservations-view'
-import { useSettingsRun } from '@/settings/use-settings-run'
+import { useSettingsRun } from '@/service/use-settings-run'
 import { renderWithIntl } from '@/test-utils'
 
 import { PlanCard } from './plan-card'
@@ -97,7 +97,14 @@ function view(plan: Plan, canChange = true): ReservationsView {
       bookingOffer: { spots: false, areas: false },
       closedDates: [],
       spots: [],
-      prepayment: { on: false, amountMinor: null, wording: {}, refundWording: {} },
+      prepayment: {
+        on: false,
+        amountMinor: null,
+        wording: {},
+        refundWording: {},
+        offBill: false,
+        offBillOffered: false,
+      },
     },
     bookingAddress: null,
     prepayment: { allowed: false, payingOn: false, currency: 'EUR', minimumMinor: 50 },

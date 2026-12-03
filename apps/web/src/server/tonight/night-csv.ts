@@ -6,7 +6,7 @@
 // short code; no POS id, no guest data.
 import type { CsvRow } from '@restro/core/service'
 
-import { PAYMENT_STATE_WORDS, releaseReasonWord } from '@/tonight/payment-state-words'
+import { PAYMENT_STATE_WORDS, releaseReasonWord } from '@/service/payment-state-words'
 
 import type { NightView, SentRowView, WhoView } from './night-view'
 import type { MoneySectionsView, PaymentRowView } from './payment-view'

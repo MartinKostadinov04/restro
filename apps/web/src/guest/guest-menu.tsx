@@ -18,6 +18,7 @@
 
 import {
   guestMenuPath,
+  guestSongsPath,
   type LiveOverlay,
   type Locale,
   localeToBcp47,
@@ -224,6 +225,14 @@ export function GuestMenu(props: GuestMenuProps) {
   const table = confirmedTable(requestedToken, found)
   const tableToken = table?.token ?? null
   const tableLabel = table?.label ?? null
+
+  // The menu's entry to the venue's song requests (#524): only where the organisation's published
+  // index says the venue has them on, and the same with or without a table code (D170). The path is
+  // the venue's names, never the table.
+  const songLink =
+    loaded?.songRequests === true && canonicalOrganization !== null && canonicalVenue !== null
+      ? guestSongsPath({ organization: canonicalOrganization, venue: canonicalVenue })
+      : null
 
   // --- keeping fresh ----------------------------------------------------------------------
   const ready = phase.kind === 'ready'
@@ -458,6 +467,7 @@ export function GuestMenu(props: GuestMenuProps) {
       scheme={view.theme.scheme}
       {...(loadedPublicId === null ? {} : { layoutMemory: loadedPublicId })}
       onOpenDishChange={onOpenDishChange}
+      {...(songLink === null ? {} : { venueLinks: { songRequests: songLink } })}
       {...(services === undefined ? {} : { services })}
     />
   )

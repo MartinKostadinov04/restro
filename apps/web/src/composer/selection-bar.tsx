@@ -53,7 +53,7 @@ export function SelectionBar() {
     <section
       aria-label={t('label')}
       data-testid="selection-bar"
-      className="fixed inset-x-0 bottom-4 z-40 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center justify-center gap-2 rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg"
+      className="fixed inset-x-0 bottom-[calc(1rem+var(--venue-bar-offset,0px))] z-40 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center justify-center gap-2 rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg"
     >
       <span className="px-2 text-sm font-medium" data-testid="selection-count" aria-live="polite">
         {t('count', { count: items.length })}

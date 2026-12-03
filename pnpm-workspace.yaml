@@ -4,6 +4,8 @@ packages:
   - packages/faces/*
   - packages/connectors/*
   - packages/payments/*
+  # The music service's boundary (D182): neither a POS connector nor a payment provider.
+  - packages/music/*
 
 # pnpm 10 does not run dependency install scripts unless they are listed here.
 # Add a package only after checking why it needs a build step.

@@ -86,6 +86,16 @@ export const SERVICE_CAPABILITIES = [
    * confirmed, in writing, a sale with no table (M1) and a device reachable at that hour (M3).
    */
   'prepaymentReceipt',
+  /**
+   * Take a booking's prepayment off the table's bill on the close (D181, #682): the close request
+   * carries the advance (`advanceMinor`) and the POS puts it on the closed bill as one discount
+   * line equal to the advance, the way a waiter applies a booking's advance at the close (Н-18
+   * чл. 26а: the final receipt shows what was already paid). The closed bill read back shows it
+   * (`ClosedBill.advanceMinor`). Undeclared, a close with an advance above 0 is refused
+   * `not_supported` before any write, and the venue cannot turn the deduction on. No real POS
+   * declares it until its provider has confirmed, in writing, that its API applies the discount (M4).
+   */
+  'advanceDiscountOnClose',
 ] as const
 
 /** One service capability. */

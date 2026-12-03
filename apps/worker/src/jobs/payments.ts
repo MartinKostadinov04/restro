@@ -61,6 +61,7 @@
 
 import {
   addMinor,
+  type ClosedBill,
   ClosedBillSchema,
   CURRENCIES,
   type Currency,
@@ -160,6 +161,7 @@ import { toOrderLine } from './order-send'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
+import { checkSongHold, prepareSongHold, type SongHoldKit } from './song-holds'
 import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
 
 export type { PaymentProviders }
@@ -317,6 +319,35 @@ function prepaymentKit(
     queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
     retry: (message) => new PaymentStepRetry(message),
     receipt: prepaymentReceiptKit(env, target, deps),
+  }
+}
+
+/**
+ * One supporter's song-request hold (#523): the same helpers as the prepayment's, bound to the
+ * job's payment. It needs no guest email, no POS and no platform gate — a request the venue's
+ * module switch has closed is never asked for, and a hold already made is ended whatever the switch
+ * says afterwards (`command-modules.ts`).
+ */
+function songHoldKit(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  deps: PaymentJobDeps,
+): SongHoldKit {
+  return {
+    pool: env.pool,
+    log: env.log,
+    now: env.now,
+    target,
+    apply: (command) => apply(env, target, command),
+    recordStep: (step, key) => recordStep(env, target, step, key),
+    latestStep: (step) => latestStep(env, target, step),
+    providerKey: (step) => providerKey(env, target, step),
+    provider: (kind) => providerFor(env, target, deps, kind),
+    account: () => accountOf(env, target),
+    currency: (code) => currencyOf({ currency: code }),
+    queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
+    queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
+    retry: (message) => new PaymentStepRetry(message),
   }
 }
 
@@ -626,6 +657,7 @@ async function price(
 
   let lines: { pos: string; quantity: string; amountMinor: number }[] = []
   let tipAllowed = false
+  let advanceAllowed = false
   if (pos !== null) {
     if (pos.paused) throw new PaymentStepRetry('the connection is paused')
     // A pay-first sent order is not on the POS yet: priced at Send, it is never read here (#113).
@@ -633,6 +665,8 @@ async function price(
     if (payment.kind === 'on_bill')
       lines = await sourceLines(await sourcesOf(env, target, payment, pos))
     tipAllowed = pos.connector.capabilities.recordTipOnClose
+    // A party's prepayment taken off the close as one discount (D181).
+    advanceAllowed = pos.connector.capabilities.advanceDiscountOnClose
   }
   // No POS table (any more): the picked lines are gone, which `payment.price` releases.
   await apply(env, target, {
@@ -641,6 +675,7 @@ async function price(
     lines,
     providerMinimumMinor: provider.capabilities.minimumMinor(currency),
     tipAllowed,
+    advanceAllowed,
   })
 }
 
@@ -1833,9 +1868,47 @@ async function closeProofOf(
   target: PaymentJob,
   payment: PaymentRow,
   deps: PaymentJobDeps,
-): Promise<{ readonly receiptNumber: string | null } | null> {
+): Promise<{ readonly receiptNumber: string | null; readonly advanceMinor: number | null } | null> {
   if (payment.amountMinor === null) return null
   const { amountMinor } = payment
+  const read = await closedBillOf(env, target, payment, deps)
+  if (read === null) return null
+  const proof = closeProof(read.bill, {
+    // What Restro puts on a POS line: a sent order's id, a pay-first sent order's or a tip's
+    // reference.
+    refs: new Set([...read.sentOrders, `${payment.id}-enter`, `${payment.id}-close`]),
+    amountMinor,
+  })
+  return proof === null ? null : { ...proof, advanceMinor: read.bill?.advanceMinor ?? null }
+}
+
+/**
+ * The prepayment discount the closed bill shows, read back after a proven close (D181): what
+ * `payment.closed` checks against the payment's advance. Null where the payment took none (nothing
+ * to check) or the bill could not be read, or its POS does not report it.
+ */
+async function closedAdvanceOf(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<number | null> {
+  if (payment.advanceMinor === 0) return null
+  const read = await closedBillOf(env, target, payment, deps)
+  return read?.bill?.advanceMinor ?? null
+}
+
+/**
+ * The bill the close was sent for (its `attempting` row's answer), read closed where the connector
+ * declares `readClosedBills`, with the sitting's sent orders (their ids are Restro's marks on POS
+ * lines). Null for everything else, a read that failed too. Never throws.
+ */
+async function closedBillOf(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<{ readonly bill: ClosedBill | null; readonly sentOrders: readonly string[] } | null> {
   try {
     const found = await placeOf(env, target, payment.tableId)
     if (found === null) return null
@@ -1880,15 +1953,10 @@ async function closeProofOf(
     if (answer.kind !== 'answered') return null
     const parsed = readingSchema(ClosedBillSchema.nullable()).safeParse(answer.value)
     if (!parsed.success || !parsed.data.complete) return null
-    return closeProof(parsed.data.value, {
-      // What Restro puts on a POS line: a sent order's id, a pay-first sent order's or a tip's reference.
-      refs: new Set([
-        ...sittingSentOrders.map((sentOrder) => sentOrder.id),
-        `${payment.id}-enter`,
-        `${payment.id}-close`,
-      ]),
-      amountMinor,
-    })
+    return {
+      bill: parsed.data.value,
+      sentOrders: sittingSentOrders.map((sentOrder) => sentOrder.id),
+    }
   } catch (error) {
     env.log.warn({ paymentId: payment.id, err: error }, 'the closed bills could not be read')
     return null
@@ -1916,6 +1984,7 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
       // A `done` close's answer is its receipt number, when the POS gave one (R8).
       receiptNumber: close.outcome === 'done' ? close.answer : null,
       fiscalMemoryNumber: null,
+      advanceMinor: proof ? await closedAdvanceOf(env, target, payment, deps) : null,
     })
     return 'next'
   }
@@ -1945,6 +2014,8 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
         // A receipt number longer than Restro keeps is left out rather than cut.
         receiptNumber: receiptNumber !== null && receiptNumber.length <= 64 ? receiptNumber : null,
         fiscalMemoryNumber: null,
+        // The same closed bill shows the prepayment discount, where the payment took one (D181).
+        advanceMinor: payment.advanceMinor === 0 ? null : proof.advanceMinor,
         step: { outcome: 'done', answer: null, idempotencyKey: `${payment.id}-close` },
       })
       return 'next'
@@ -2118,6 +2189,8 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
         tipMinor,
         // The card payment type: the connector picks its card type (no venue setting yet, #111).
         paymentType: null,
+        // A party's prepayment taken off the bill as one discount (D181): the payment's own advance.
+        ...(now.advanceMinor > 0 ? { advanceMinor: now.advanceMinor } : {}),
         ...(receiptEmail === null ? {} : { receiptEmail }),
         ...(closePayments === null ? {} : { payments: closePayments }),
         ref,
@@ -2140,6 +2213,8 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
   // A receipt number longer than Restro keeps is left out rather than cut.
   const receiptNumber = receipt !== null && receipt.length <= 64 ? receipt : null
   const answer = outcome.kind === 'refused' ? outcome.refusal.code : null
+  // The closed bill read back for the prepayment discount (D181), where the payment took one.
+  const advanceMinor = proof ? await closedAdvanceOf(env, target, now, deps) : null
   try {
     // The close's answer and its state in one transaction, the receipt number with them (F4).
     await route(env, target, {
@@ -2149,6 +2224,7 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
       receiptNumber: proof ? receiptNumber : null,
       // The seam carries no fiscal memory number yet (#111 open question).
       fiscalMemoryNumber: null,
+      advanceMinor,
       step: { outcome: outcome.kind, answer, idempotencyKey: ref },
     })
   } catch (error) {
@@ -3341,8 +3417,9 @@ export function hasNextStep(payment: RouteState): boolean {
 /** The step a payment takes next, or null where it waits for the guest, staff or nothing. */
 function routeStep(payment: RouteState): RouteStep | null {
   const { state, reason } = payment
-  // A prepayment never takes the bill's route: its own is `./prepayments.ts` (#582).
-  if (payment.kind === 'prepayment') return null
+  // A prepayment never takes the bill's route: its own is `./prepayments.ts` (#582); nor does a
+  // song request's hold, whose route is `./song-holds.ts` (#523).
+  if (payment.kind === 'prepayment' || payment.kind === 'song_request') return null
   if (state === 'requested') return stepOf(price)
   if (state === 'priced') return stepOf(hold)
   const shared = payment.sharedMinor !== undefined && payment.sharedMinor !== null
@@ -3435,6 +3512,8 @@ export async function preparePayment(
   const stored = await storedPayment(env, target)
   // A booking's prepayment has no table and no POS step: its own route (#582).
   if (stored?.kind === 'prepayment') return preparePrepayment(prepaymentKit(env, target, deps))
+  // One supporter's song-request hold, likewise (#523): held at the ask, taken on the play-mark.
+  if (stored?.kind === 'song_request') return prepareSongHold(songHoldKit(env, target, deps))
   let last: string | null = null
   const started = env.now().getTime()
   // A covered share's holds let go before the cover are released whatever step comes next (#543).
@@ -3491,6 +3570,9 @@ export async function checkPayment(
   const stored = await storedPayment(env, target)
   // A booking's prepayment: its own check (#582).
   if (stored?.kind === 'prepayment') return checkPrepayment(prepaymentKit(env, target, deps))
+  // A song request's hold: its own check (#523), which also reads a standing hold back before the
+  // provider's authorisation deadline.
+  if (stored?.kind === 'song_request') return checkSongHold(songHoldKit(env, target, deps))
   const payment = stored === null ? null : tablePaymentOf(stored)
   if (payment === null) return { kind: 'missing' }
   if (payment.state === 'cancelling') {

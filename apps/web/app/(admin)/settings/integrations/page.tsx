@@ -19,8 +19,6 @@ export async function generateMetadata() {
 // things, the others see it read-only (the actions check the role again).
 export default async function SettingsIntegrationsPage() {
   const tenant = await organizationSettingsGuard()
-  // A shared device: the Settings frame says what it takes instead (RR-85).
-  if (tenant === null) return null
   const { organization } = tenant
   const t = await getTranslations('settings')
   const view = await loadIntegrationsView(

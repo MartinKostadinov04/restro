@@ -21,6 +21,11 @@ export const PAUSED_KIND = 'ordering_paused'
 export const PRE_OPENING_KIND = 'pre_opening_check'
 /** A network was blocked after 50 wrong table codes (#70; D122 §3). */
 export const TABLE_CODE_BLOCK_KIND = 'table_code_block'
+/**
+ * A guest reported his own song request (#530, row 1.18). Only a staff reply closes it, so neither
+ * Done nor the day's close can end it without one.
+ */
+export const SONG_REPORT_KIND = 'song_report'
 /** An item the POS says ran out (#80): a notice for Tonight, never pushed. */
 export const OUT_OF_STOCK_KIND = 'item_out_of_stock'
 /** A card payment's close could not be confirmed (#111): a manager or owner answers it. */
@@ -89,6 +94,22 @@ export const PAYMENT_REFUND_ALARM_KIND = 'payment_refund_alarm'
  * route back on after checking (#503); owners cannot.
  */
 export const PAYMENT_REFUND_ROUTE_OFF_KIND = 'payment_refund_route_off'
+/**
+ * A card payment took a party's prepayment off its table's bill (D181, #682), and the closed bill
+ * read back does not show that discount for exactly the credit: the receipt may be wrong. The
+ * payment closed and is captured as held; owners check the receipt in the POS.
+ */
+export const PREPAYMENT_DEDUCTION_UNPROVEN_KIND = 'prepayment_deduction_unproven'
+/**
+ * A booking's prepayment was refunded in the provider's dashboard while a card payment holds its
+ * credit to take off a bill (D181, #682): the party may get the money back twice. Owners check.
+ */
+export const PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND = 'prepayment_refunded_while_deducted'
+/**
+ * A card dispute opened on a booking's prepayment (#656) while a card payment holds its credit to
+ * take off a bill (D181, #682): the guest's bank may take it back as well. Owners check.
+ */
+export const PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND = 'prepayment_disputed_while_deducted'
 /**
  * A card payment was disputed with the guest's bank (#222; decision log 5.11): the group is told
  * once, with the table and the payment's day and no amount. It closes when the dispute closes.
@@ -214,6 +235,13 @@ const ownersMoney: KindRule = {
   team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
 }
 
+/** Told once to the venue's owners and Restro's team (D181's two prepayment signals). */
+const ownersOnce: KindRule = {
+  ...NOBODY,
+  push: { firstDelayMs: 0, minGapMs: 0, reminder: null, ownersOnly: true },
+  team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+}
+
 /** The rule of every kind this ticket knows; {@link ruleOf} falls back by audience. */
 export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // Unconfirmed orders reach the ticked accounts grouped: the first after 10 s, then one push a
@@ -256,6 +284,15 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A guest's report on his song request (#530): the ticked accounts and the venue's group are told
+  // once, in service hours (D120), and the alert stays in the list until a reply closes it. No
+  // reminder, and no time is promised to the guest anywhere (row 1.18).
+  [SONG_REPORT_KIND]: {
+    ...NOBODY,
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    venueTelegram: venueGroup,
+    closesByAnswer: true,
+  },
   // Tonight is told about stock (#80); a phone is not.
   [OUT_OF_STOCK_KIND]: NOBODY,
   // Money the staff must act on (#111): an unconfirmed close (asked again when the items are not
@@ -318,6 +355,13 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
+  // A prepayment taken off a bill (D181) that the closed bill does not prove, or that was refunded
+  // in the provider's dashboard or disputed by the guest's bank meanwhile: a signal for the owners
+  // to look, pushed to them once, and the team once. None blocks anything; a person presses Done
+  // once they have looked.
+  [PREPAYMENT_DEDUCTION_UNPROVEN_KIND]: ownersOnce,
+  [PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND]: ownersOnce,
+  [PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND]: ownersOnce,
   [PAYMENT_DISPUTED_KIND]: { ...NOBODY, venueTelegram: venueGroup },
   [PAYMENT_ACCOUNT_LOST_KIND]: {
     ...NOBODY,

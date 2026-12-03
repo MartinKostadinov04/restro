@@ -461,6 +461,10 @@
     },
     "switchVenue": "Switch venue",
     "venueNav": "Venue navigation",
+    "venueBar": "Venue screens",
+    "songs": "Requests",
+    "more": "More",
+    "design": "Design",
     "deviceMenu": "Language, theme and sign out"
   },
   "organizationSwitcher": {
@@ -554,6 +558,19 @@
         "till_taken": "Not restored: its venue in the POS is linked to “{holder}” now.",
         "failed": "Restro couldn't restore the venue. Nothing changed; try again."
       }
+    }
+  },
+  "adminFrame": {
+    "notFound": {
+      "title": "Page not found",
+      "description": "This address opens nothing you can use. The venue may have been deleted, or it is not one of yours.",
+      "back": "Back to the venues"
+    },
+    "error": {
+      "title": "This page did not load",
+      "description": "Try again; if it keeps happening, tell the person who looks after Restro for you.",
+      "retry": "Try again",
+      "back": "Back to the venues"
     }
   },
   "venues": {
@@ -845,31 +862,11 @@
       "restore": "Restore {name}",
       "restoreShort": "Restore"
     },
-    "guestFeatures": {
-      "title": "Guest features",
-      "description": "What guests can use on the menu on their phone. Changes reach guests with the next publish.",
-      "groups": {
-        "menu": "Menu",
-        "service": "Service at the table"
-      },
+    "menuFilters": {
+      "title": "Menu filters",
+      "description": "Whether guests can filter the menu on their phone. Changes reach guests with the next publish.",
       "filters": "Filters (diet and tags)",
       "allergensAlways": "Allergen information is always shown",
-      "callWaiter": "Call a waiter",
-      "kinds": {
-        "legend": "Requests a guest can send",
-        "waiter": "Waiter",
-        "bill": "The bill",
-        "ice": "Ice",
-        "water": "Water",
-        "glasses": "Glasses",
-        "clean_table": "Clean the table",
-        "terminal": "Card terminal"
-      },
-      "bill": "Show the table's bill",
-      "ordering": "Order from the phone",
-      "pay": "Pay from the phone",
-      "needsPos": "Guests see this once the venue's POS is connected",
-      "needsCard": "Guests see this once card payments are connected for the venue",
       "save": "Save",
       "saved": "Saved. Guests see it after the next publish",
       "readOnly": "Only owners and admins can change these.",
@@ -2505,6 +2502,8 @@
     "mf_d": "{table}, {amt}: the bill is closed in {source}, but the card wasn't charged.",
     "mf_storno": "If the guest pays another way: storno for operator error on the payment type (Н-18 чл. 31, ал. 3–4), by the 7th of next month, then a new receipt.",
     "mf_gone": "If the guest has left: check with your accountant what to do.",
+    "mf_pp_t": "Prepayment not taken",
+    "mf_pp_d": "The prepayment of {amt} for {name} couldn't be taken. Nothing was charged, and the card hold was released.",
     "mf_ok": "Sorted",
     "mf_toast": "Marked sorted",
     "mh_t": "A card hold ran out before anyone answered",
@@ -2668,6 +2667,8 @@
     "lg_rv_pr_pay_first": "pay first",
     "lg_rv_set_prepay_on": "Prepayment for online bookings switched on",
     "lg_rv_set_prepay_off": "Prepayment for online bookings switched off",
+    "lg_rv_set_off_bill_on": "Prepayment taken off the bill when guests pay in the app: switched on",
+    "lg_rv_set_off_bill_off": "Prepayment taken off the bill when guests pay in the app: switched off",
     "lg_rv_set_prepay_amount": "Prepayment amount changed",
     "lg_rv_set_prepay_wording": "Prepayment wording changed",
     "lg_rv_set_refund_wording": "Refund wording changed",
@@ -2696,6 +2697,7 @@
     "lg_rv_money_other": "Money changed",
     "lg_rv_prepay_link_sent": "Payment link sent to the guest",
     "lg_rv_prepay_cash": "Prepayment paid in cash",
+    "lg_rv_prepay_unresolved": "{who} closed the prepayment as unresolved: check it in the payment provider's dashboard",
     "lg_rv_prepay_warned": "The card hold ends within 48 hours",
     "a_prepay_warn": "The card hold for {name} ends {date} at {time}",
     "a_prepay_warn_soon": "The card hold for {name} ends soon",
@@ -2740,6 +2742,13 @@
     "lg_sq_greet_refused": "Greeting not read out: only its money goes back",
     "lg_sq_money_captured": "Song request: the money was taken",
     "lg_sq_money_released": "Song request: the money was let go, nothing taken",
+    "lg_sq_report_open": "A guest reported a problem with this song request",
+    "lg_sq_report_open_song": "A guest reported on this song request: the song was not played",
+    "lg_sq_report_open_greeting": "A guest reported on this song request: the greeting was not read out, or was read wrong",
+    "lg_sq_report_open_money": "A guest reported on this song request: money was taken that should not have been",
+    "lg_sq_report_open_other": "A guest reported on this song request: something else went wrong",
+    "lg_sq_report_reviewing": "The report on this song request is being looked at",
+    "lg_sq_report_closed": "The report on this song request was closed with a reply",
     "lg_sq_door_open": "Song requests open",
     "lg_sq_door_closed": "Song requests closed",
     "lg_sq_night_end": "The night ended: the song requests still waiting were let go",
@@ -3225,6 +3234,7 @@
     "pp_pending": "Prepayment pending · {amount}",
     "pp_lapsed": "The hold on the card has ended — send a payment link",
     "pp_cash": "{amount} paid in cash",
+    "pp_unresolved": "Closed as unresolved · check the payment in your payment provider's dashboard",
     "rw_prepay_pending": "Prepayment pending",
     "rw_prepay_lapsed": "Card hold ended",
     "pp_link": "Send payment link",
@@ -3251,7 +3261,13 @@
     "pp_cash_done": "{amount} paid in cash · {party}",
     "pp_cash_pin": "Paid in cash for {party}",
     "pp_cash_changed": "The amount is now {amount}: check it and try again.",
-    "pp_cant_pending": "Only someone who sets the pay rule sends a payment link or records cash.",
+    "pp_cant_pending": "Only someone who manages reservations sends a payment link or records cash.",
+    "pp_unres_do": "Close as unresolved",
+    "pp_unres_t": "Close {party}'s prepayment as unresolved?",
+    "pp_unres_b": "The app never learnt how the payment of {amount} ended. Closing it here sends nothing to the payment provider and is recorded under your name. Check the payment in your payment provider's dashboard.",
+    "pp_unres_keep": "Keep it open",
+    "pp_unres_done": "Prepayment closed as unresolved · {party}",
+    "pp_unres_early": "A prepayment can be closed as unresolved only 7 days after the card hold's deadline.",
     "pr_pin": "Set {party}’s pay rule",
     "pr_follows": "The rule follows them.",
     "pr_new_guests": "New guests — the club’s rule."
@@ -3265,7 +3281,6 @@
     "st_cancel": "Cancel",
     "st_saved": "Saved",
     "st_readonly": "Only someone with the right to change settings can change these.",
-    "st_own_signin": "Settings need your own sign-in.",
     "st_fail": "Couldn't load the settings. Check the connection; it tries again by itself.",
     "st_password_title": "Enter your password to change settings",
     "st_password_line": "You're signed in as {email}. Settings ask for the password again after 15 minutes.",
@@ -3307,6 +3322,26 @@
     "md_booking_page_on": "Turn the booking page off first.",
     "md_bookings_to_come": "There are reservations for nights to come.",
     "md_no_bill": "This venue cannot take orders onto a bill.",
+    "gf_title": "For guests",
+    "gf_line": "What guests can use at their table. Guests see a change after the next publish.",
+    "gf_read_only": "Only owners and admins can change these.",
+    "gf_call_waiter": "Call a waiter",
+    "gf_kinds_legend": "Requests a guest can send",
+    "gf_kind_waiter": "Waiter",
+    "gf_kind_bill": "The bill",
+    "gf_kind_ice": "Ice",
+    "gf_kind_water": "Water",
+    "gf_kind_glasses": "Glasses",
+    "gf_kind_clean_table": "Clean the table",
+    "gf_kind_terminal": "Card terminal",
+    "gf_bill": "Show the table's bill",
+    "gf_ordering": "Order from the phone",
+    "gf_pay": "Pay from the phone",
+    "gf_needs_pos": "Guests see this once the venue's POS is connected",
+    "gf_needs_card": "Guests see this once card payments are connected for the venue",
+    "gf_saved": "Saved. Guests see it after the next publish",
+    "gf_forbidden": "Only owners and admins can change what guests can use.",
+    "gf_ordering_off": "Switch Ordering on in Settings › General › Modules first.",
     "err": {
       "failed": "Couldn't save. Check the connection and try again.",
       "invalid": "That didn't work. Check what you entered.",
@@ -3340,8 +3375,38 @@
       "settings_missing": "Set how long a spot is held first.",
       "closed_dates_full": "That's the most closed dates a venue can keep. Remove an old one first.",
       "spot_missing": "That spot is gone. The list reloads.",
-      "module_off": "This part of Restro is off for the venue. Its owner switches it on in Settings › General › Modules."
+      "module_off": "This part of Restro is off for the venue. Its owner switches it on in Settings › General › Modules.",
+      "no_price": "Set the price of a request first, then switch requests on."
     },
+    "sg_title": "Song requests",
+    "sg_on": "Take song requests",
+    "sg_on_d": "Guests ask for songs from their phones. Set the price first.",
+    "sg_price": "Price of a request",
+    "sg_price_d": "A new price applies to new requests. Those already waiting keep the price they were asked at.",
+    "sg_free": "Free requests",
+    "sg_free_d": "A free request waits behind every paid one and shows no place. Leave it off if the night is busy.",
+    "sg_set": "Requests with the DJ at once",
+    "sg_set_d": "How many requests sit with the DJ at once. Lower it and the ones already with the DJ stay.",
+    "sg_same": "Same song again after",
+    "sg_same_d": "Minutes before a song can be asked again. 0 means no wait.",
+    "sg_stop": "Stop requests before the end of the night",
+    "sg_stop_d": "Minutes before the planned end. 0 means never. The DJ can still open them again.",
+    "sg_release": "Release a request not played after",
+    "sg_release_d": "Minutes. Then the guests' money goes back.",
+    "sg_names": "Show guests' names",
+    "sg_names_d": "Off, no name appears on the room's list, even for guests who gave one.",
+    "sg_tied_on": "Greetings with a song",
+    "sg_tied_on_d": "A guest may add a greeting to a request. The DJ reads it before it reaches the room.",
+    "sg_tied_price": "Price of a greeting with a song",
+    "sg_alone_on": "Greetings on their own",
+    "sg_alone_on_d": "A guest may send a greeting with no song.",
+    "sg_alone_price": "Price of a greeting on its own",
+    "sg_greeting_price_d": "Leave empty to take none.",
+    "sg_not_offered": "Not offered",
+    "sg_bad": "Enter a whole number from {min} to {max}.",
+    "sg_price_bad": "Enter an amount, like 5.00.",
+    "sg_done": "{name}: {value}",
+    "sg_no_price": "Set the price of a request first, then switch requests on.",
     "sf_title": "Staff and roles",
     "sf_people": "People",
     "sf_roles": "Roles",
@@ -3435,7 +3500,7 @@
       },
       "reservations": {
         "tonight": "Work tonight's reservations: arrivals, walk-ins, the waiting list; take, change, copy and cancel bookings; confirm or decline online requests",
-        "manage": "Manage reservations: delete someone else's, bring back, put back what the night's end marked",
+        "manage": "Manage reservations: delete someone else's, bring back, put back what the night's end marked; send a payment link and mark a prepayment paid in cash",
         "pay_rule": "Set a reservation's pay rule",
         "block": "Block and unblock spots",
         "edit_past": "Write a night that has passed",
@@ -3603,7 +3668,7 @@
     "st_pace": "Most orders per table in 15 minutes",
     "st_off": "Off",
     "st_call": "A waiter call waits",
-    "st_call_where": "Call a waiter is switched on in the Studio, under Guest features.",
+    "st_call_where": "Call a waiter is switched on above, under For guests.",
     "st_now": "Applies from now.",
     "st_loc_denied": "Your browser didn't share the location. Allow it for this site, or set the spot on a phone at the venue.",
     "st_loc_rough": "The reading is too rough ({n} m). Step away from walls or turn Wi-Fi on, and try again.",
@@ -3725,6 +3790,12 @@
     "rs_done_prepay_amount": "Prepayment amount: {amount}",
     "rs_done_prepay_wording": "Prepayment wording changed.",
     "rs_done_refund_wording": "Refund wording changed.",
+    "rs_off_bill": "Take the prepayment off the bill when guests pay in the app",
+    "rs_off_bill_d": "When a party that prepaid pays in the app, its prepayment comes off the bill as one discount on the receipt.",
+    "rs_off_bill_prepay_first": "Ask for a prepayment first.",
+    "rs_off_bill_not_supported": "Your POS can't take a prepayment off the bill.",
+    "rs_done_off_bill_on": "The prepayment now comes off the bill when guests pay in the app.",
+    "rs_done_off_bill_off": "The prepayment no longer comes off the bill.",
     "pe_title": "Floor plan",
     "pe_d": "The spots reservations hold: where they are, how many people they take and which Table they go with.",
     "pe_empty_t": "No floor plan yet",
@@ -3850,5 +3921,94 @@
       "invalid_command": "Something in the change isn't right. Reload the page and try again."
     },
     "sf_pin_a_pay_rule": "The pay rule a party carries"
+  },
+  "songs": {
+    "title": "Song requests",
+    "loading": "Loading the requests…",
+    "noAccess": "This account doesn't work the song requests. Ask the owner for the right.",
+    "refreshFailed": "The requests could not be refreshed. Check the connection; the screen tries again by itself.",
+    "door": {
+      "meta": "{waiting, plural, one {# waiting} other {# waiting}} · {played} played tonight",
+      "stateOpen": "Taking requests",
+      "stateClosed": "Requests are closed",
+      "open": "Open requests",
+      "close": "Close requests",
+      "openedToast": "Requests are open",
+      "closedToast": "Requests are closed",
+      "closedBanner": "Requests are closed. Nobody can ask for a song until you open them.",
+      "autoStopped": "Closed automatically before the end of the night.",
+      "off": "Song requests are switched off in the venue's settings. Switch them on there before you open them."
+    },
+    "toAnswer": {
+      "title": "Greetings to check",
+      "tied": "Greeting with {song}",
+      "free": "Greeting on its own",
+      "approve": "Approve greeting",
+      "refuse": "Refuse greeting",
+      "refuseTied": "Refuse the greeting, keep the song",
+      "refuseFree": "Refuse the greeting, end the request",
+      "approvedToast": "Greeting approved",
+      "refusedTiedToast": "Greeting refused. The song stays in the queue.",
+      "refusedFreeToast": "Greeting refused. The request is closed and its money released."
+    },
+    "set": {
+      "title": "Your set",
+      "played": "Played",
+      "notPlayed": "Didn't play",
+      "notPlayedFor": "Didn't play: {song}",
+      "guests": "{count, plural, one {# guest} other {# guests}}",
+      "free": "Free",
+      "from": "From {name}",
+      "greeting": "Greeting: “{text}”",
+      "empty": "Nothing is with you right now."
+    },
+    "greetings": {
+      "title": "Greetings to read",
+      "read": "Read out",
+      "notRead": "Won't read",
+      "notReadFor": "Won't read this greeting"
+    },
+    "reasons": {
+      "not_my_set": "Doesn't fit my set",
+      "played_recently": "Played recently",
+      "not_for_tonight": "Not for tonight",
+      "not_in_library": "Not in my library"
+    },
+    "queue": {
+      "title": "Waiting",
+      "actions": "Actions for {song}",
+      "markPlayed": "Mark played",
+      "more": "{count, plural, one {# more request is not shown.} other {# more requests are not shown.}}"
+    },
+    "toasts": {
+      "played": "Marked played: {song}",
+      "notPlayed": "Marked as not played: {song}. The money is released.",
+      "undo": "Undo",
+      "undone": "Mark undone: {song} is back with you",
+      "greetingUnnamed": "greeting"
+    },
+    "song": {
+      "unknown": "Unknown song"
+    },
+    "empty": {
+      "title": "No requests yet",
+      "closed": "Open requests so guests can ask for songs. They show up here as soon as they do.",
+      "open": "Guests can ask now. Their requests show up here as soon as they do."
+    },
+    "errors": {
+      "failed": "That did not go through. Check the connection and tap again.",
+      "permission_denied": "This account can't do that. Ask the owner for the right.",
+      "request_settled": "This request is already done.",
+      "request_missing": "This request is no longer here. The screen refreshes.",
+      "undo_window_closed": "The minute to undo has passed.",
+      "not_marked": "There is nothing to undo here.",
+      "greeting_answered": "This greeting was already answered.",
+      "greeting_unanswered": "Check this greeting first: approve it before it is read out.",
+      "no_greeting": "This request has no greeting.",
+      "requests_off": "Song requests are switched off in the venue's settings. Switch them on there first.",
+      "module_off": "Song requests are switched off for this venue.",
+      "door_unchanged": "The requests were already like that. The screen refreshes.",
+      "venue_missing": "This venue isn't available any more."
+    }
   }
 }

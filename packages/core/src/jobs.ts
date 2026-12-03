@@ -55,6 +55,15 @@ export const JOB_NAMES = {
    */
   publishBooking: 'publish-booking',
   /**
+   * Write a venue's song queue `q/<venue id>.json` (#525): the list every phone in the room reads
+   * instead of the database (rule 4). Queued in the same transaction as the write that moved the
+   * queue (a guest's ask or withdrawal, the DJ's marks and his door, the night's releases and its
+   * sweep), and merged: the queue of one venue is written at most once every
+   * `SONG_QUEUE_MERGE_SECONDS`, so a room full of phones asking at once is one file write and not
+   * a storm. Idempotent — the file is put only when its bytes differ.
+   */
+  publishSongQueue: 'publish-song-queue',
+  /**
    * Erase one deleted venue now (D83: "Delete permanently"): its own rows, files, codes and
    * tokens (tombstoned). Only the worker's purge job, through the role `restro_purge`.
    */
@@ -146,6 +155,19 @@ export const JOB_NAMES = {
    */
   serviceHoursTick: 'service-hours-tick',
   /**
+   * Scheduled, every minute (#523; D163, decision log rows 1.13 and 1.22): releases every song
+   * request whose release time has run out (`songs.release_expired`, the ninety minutes), then
+   * sweeps each song night whose service day has passed (`song_night.sweep`). Both owe the holds
+   * their release, which rides in the command's own transaction. Not sent by anyone else.
+   */
+  songNightTick: 'song-night-tick',
+  /**
+   * Scheduled, every minute (#709; D168, D171): at a venue's automatic stop (its closing hour, less
+   * the song settings' minutes) closes the door to song requests (`songs.auto_stop`). Not sent by
+   * anyone else.
+   */
+  songDoorTick: 'song-door-tick',
+  /**
    * Scheduled, every minute (#82, D120, D122 §4): from 2 hours before a venue opens, every 10
    * minutes, checks that Restro can work with its POS (the connector's probe) and, from 30
    * minutes before, alerts when it cannot. Nothing on a closed night. Not sent by anyone else.
@@ -226,6 +248,13 @@ export const JOB_NAMES = {
    * One per piece of news (`ONE_RUN_PER_GROUP_JOBS`).
    */
   guestEmail: 'guest-email',
+  /**
+   * Scheduled, nightly (#522; D174): asks the music service again about the song rows something
+   * still refers to, before their thirty days are up, fifty ids a call out of the cheap bucket.
+   * A row the service no longer returns is left for the purge, never deleted here. Not sent by
+   * anyone else.
+   */
+  songRefresh: 'song-refresh',
 } as const
 
 /** One of the queue names. */
@@ -340,6 +369,20 @@ export type PublishOrganizationIndexJob = z.output<typeof PublishOrganizationInd
 export const PublishBookingJobSchema = z.strictObject({ tenantId, venueId })
 export type PublishBookingJob = z.output<typeof PublishBookingJobSchema>
 
+/**
+ * A venue's song queue is written at most once every this many seconds (#525): in a full room the
+ * queue moves with every ask, every support and every mark, and the phones read the file at the
+ * cache's own 15 seconds anyway, so the writes within one window are merged into one (the waiting
+ * job of the key is replaced, `ONE_RUN_PER_GROUP_JOBS`). Short enough that a guest who has just
+ * asked sees himself in the room's list on his next look, long enough that a hundred asks in a
+ * minute are a handful of file writes.
+ */
+export const SONG_QUEUE_MERGE_SECONDS = 5
+
+/** `publish-song-queue`: one venue's song queue (#525). */
+export const PublishSongQueueJobSchema = z.strictObject({ tenantId, venueId })
+export type PublishSongQueueJob = z.output<typeof PublishSongQueueJobSchema>
+
 /** `payment-prepare` and `payment-check`: one payment (`py_`) of one venue. */
 export const PaymentJobSchema = z.strictObject({ tenantId, venueId, paymentId: idSchema('py') })
 export type PaymentJob = z.output<typeof PaymentJobSchema>
@@ -407,6 +450,7 @@ export const JOB_PAYLOADS = {
   [JOB_NAMES.publishTableTokens]: PublishTableTokensJobSchema,
   [JOB_NAMES.publishOrganizationIndex]: PublishOrganizationIndexJobSchema,
   [JOB_NAMES.publishBooking]: PublishBookingJobSchema,
+  [JOB_NAMES.publishSongQueue]: PublishSongQueueJobSchema,
   [JOB_NAMES.purgeVenue]: PurgeVenueJobSchema,
   [JOB_NAMES.paymentPrepare]: PaymentJobSchema,
   [JOB_NAMES.paymentCheck]: PaymentJobSchema,
@@ -475,6 +519,9 @@ export function jobSingletonKey<N extends ProducedJobName>(name: N, data: JobPay
       return (data as PublishOrganizationIndexJob).tenantId
     case JOB_NAMES.publishBooking:
       return (data as PublishBookingJob).venueId
+    case JOB_NAMES.publishSongQueue:
+      // One queue file per venue (#525): the asks of a whole room merge into one write.
+      return (data as PublishSongQueueJob).venueId
     case JOB_NAMES.purgeVenue:
       return (data as PurgeVenueJob).venueId
     case JOB_NAMES.guestEmail: {
@@ -528,12 +575,15 @@ export function deferredSingletonKey(key: string, at: Date): string {
 
 /**
  * Seconds to wait before a job may start: an automatic publish waits `AUTO_PUBLISH_DELAY_SECONDS`
- * so that syncs close together are published once; every other job starts at once.
+ * so that syncs close together are published once, a venue's song queue waits
+ * `SONG_QUEUE_MERGE_SECONDS` so that a room asking at once is one file write (#525); every other
+ * job starts at once.
  */
 export function jobStartAfter<N extends ProducedJobName>(
   name: N,
   data: JobPayload<N>,
 ): number | undefined {
+  if (name === JOB_NAMES.publishSongQueue) return SONG_QUEUE_MERGE_SECONDS
   return name === JOB_NAMES.publishMenu && (data as PublishMenuJob).reason === 'auto_sync'
     ? AUTO_PUBLISH_DELAY_SECONDS
     : undefined
@@ -574,6 +624,7 @@ export const ONE_RUN_PER_GROUP_JOBS: ReadonlySet<ProducedJobName> = new Set<Prod
   JOB_NAMES.publishTableTokens,
   JOB_NAMES.publishOrganizationIndex,
   JOB_NAMES.publishBooking,
+  JOB_NAMES.publishSongQueue,
   JOB_NAMES.purgeVenue,
   JOB_NAMES.connectionProbe,
   JOB_NAMES.guestEmail,

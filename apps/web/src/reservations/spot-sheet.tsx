@@ -61,10 +61,10 @@ import type {
   RvSpotView,
   RvWaitingView,
 } from '@/server/reservations/view'
-import { useDuration } from '@/settings/use-duration'
-import { READ_FAILED, readAttempt } from '@/tonight/read-attempt'
-import { ReadFailed } from '@/tonight/tab-parts'
-import { useWho } from '@/tonight/who'
+import { READ_FAILED, readAttempt } from '@/service/read-attempt'
+import { ReadFailed } from '@/service/tab-parts'
+import { useDuration } from '@/service/use-duration'
+import { useWho } from '@/service/who'
 import { KindSymbol, StateMark } from './plan-shape'
 import { useHoldText, useSpotCalled, useSpotHistoryText, useSpotStateWord } from './plan-words'
 import { useGuestsText } from './reservation-words'

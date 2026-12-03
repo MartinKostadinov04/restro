@@ -14,6 +14,8 @@
 //   m/<menu>/<venue>/current.json  {snapshot_id, version, hash}  which snapshot is current
 //   b/<venue id>.json           what the venue's booking page shows (#577): its name, whether it
 //                               takes online bookings, its clock, weekly hours and closed dates
+//   q/<venue id>.json           the venue's song queue as the room reads it (#525): tonight's
+//                               requests with the DJ and waiting, with their places
 //
 // All are public by design and hold nothing internal (rule 3). The code is the venue's random
 // public code (`public-id.ts`), an internal key of the CDN since D84; the slugs are the current
@@ -113,6 +115,13 @@ export const OrganizationVenueEntrySchema = z.strictObject({
   menu_id: idSchema('nd'),
   /** The venue's public code: the key of its `v/` file, and what a table's file is matched against. */
   public_id: PublicIdSchema,
+  /**
+   * Present (true) only where the venue has song requests on: its module is switched on and the
+   * venue takes requests (#524). The menu's entry to the song page is drawn from it, so the menu
+   * never reads the database (rule 4). Left out where it is off, so an index without song
+   * requests is the bytes it always was.
+   */
+  song_requests: z.literal(true).optional(),
 })
 /** One venue in an organisation's index. */
 export type OrganizationVenueEntry = z.output<typeof OrganizationVenueEntrySchema>
@@ -297,3 +306,63 @@ export const BookingFileSchema = z.strictObject({
 export type BookingFile = z.output<typeof BookingFileSchema>
 /** What a guest may do on a venue's booking page beyond the night (#580). */
 export type BookingGuestMay = BookingFile['guest_may']
+
+/** The most waiting requests `q/<venue id>.json` lists; the count beside it says how many there are. */
+export const SONG_QUEUE_FILE_WAITING_MAX = 100
+/** The most requests with the DJ the file lists (the venue's set is far smaller, D164). */
+export const SONG_QUEUE_FILE_WITH_DJ_MAX = 20
+
+/**
+ * One song request as the room reads it (#525; rules 3 and 4, D165, D166): what song it is, where
+ * it stands, how many guests stand behind it, and the name its guest chose to show.
+ *
+ * **Public fields only.** There is no amount, no currency, no payment state, no session hash, no
+ * greeting text (nothing a guest typed reaches the room before the DJ has seen it, D167), no POS id
+ * and no internal field. `name` is null unless the venue shows names (D171) *and* that guest chose
+ * to give one (D162): a name nobody opted into is never published.
+ *
+ * `place` is a fact and the only number here that orders anything (D165): null while the request is
+ * with the DJ (that set has no order inside it, D164) and null on a free request (it queues behind
+ * every paid one, so a number would promise what cannot move, D162). **Nothing in this file implies
+ * a clock** (decision log row 1.11): no estimate, no "asked at", no countdown.
+ */
+export const SongQueueEntrySchema = z.strictObject({
+  id: idSchema('sq'),
+  title: z.string().min(1).max(300),
+  artist: z.string().min(1).max(300),
+  /** How many distinct guests stand behind it: what the queue is ordered by (D166), never money. */
+  supporters: z.int().min(1).max(10_000),
+  /** Where it stands among the waiting; null with the DJ now and on a free request (D165). */
+  place: z.int().min(1).max(SONG_QUEUE_FILE_WAITING_MAX).nullable(),
+  /** The name that guest chose to show, or null: never a name he did not give (D162, D171). */
+  name: z.string().min(1).max(40).nullable(),
+})
+
+/** One request of the public queue. */
+export type SongQueueEntry = z.output<typeof SongQueueEntrySchema>
+
+/**
+ * `q/<venue id>.json`: the venue's song queue as every phone in the room reads it (#525, spec #520
+ * feature set 5). Five hundred phones read this file, never the database (rule 4), exactly as they
+ * read the menu's own published files; a guest's own requests and his own money stay on D121's
+ * endpoint, which only his phone may read.
+ *
+ * It holds the night it is of, the requests with the DJ (in a neutral order, because that set has
+ * none of its own, D164) and the requests waiting with their places. Nothing else: no amount, no
+ * name a guest did not give, no greeting text, no POS id, no internal field (rule 3; the publisher
+ * walks the file for forbidden values before it is written).
+ */
+export const SongQueueFileSchema = z.strictObject({
+  venue_id: idSchema('vn'),
+  /** The service day this queue is of (D45): a date, which is a fact and not a clock. */
+  service_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** The requests with the DJ now, in a neutral order: the set has no order inside it (D164). */
+  with_dj: z.array(SongQueueEntrySchema).max(SONG_QUEUE_FILE_WITH_DJ_MAX),
+  /** The requests behind the set, in queue order (D166), at most `SONG_QUEUE_FILE_WAITING_MAX`. */
+  waiting: z.array(SongQueueEntrySchema).max(SONG_QUEUE_FILE_WAITING_MAX),
+  /** How many wait in all, however many of them `waiting` lists. */
+  waiting_total: z.int().min(0),
+})
+
+/** The content of `q/<venue id>.json`. */
+export type SongQueueFile = z.output<typeof SongQueueFileSchema>

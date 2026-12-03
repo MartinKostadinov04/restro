@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { cruise, type IConfiguration, type ICruiseResult } from 'dependency-cruiser'
+import extractTSConfig from 'dependency-cruiser/config-utl/extract-ts-config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // Proves that every rule in .dependency-cruiser.cjs fires on a forbidden import, and that a
@@ -14,6 +15,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 const config = createRequire(import.meta.url)('../.dependency-cruiser.cjs') as IConfiguration
 
 type Files = Record<string, string>
+
+// The repository's own tsconfig files, copied into every fixture: .dependency-cruiser.cjs reads
+// tsconfig.depcruise.json (which extends tsconfig.base.json) to resolve the web app's `@/` alias.
+const repoRoot = resolve(import.meta.dirname, '..')
+const tsconfigFiles = ['tsconfig.base.json', 'tsconfig.depcruise.json']
 
 let sandbox: string
 let caseNumber = 0
@@ -30,15 +36,29 @@ afterAll(() => {
 async function violationsFor(files: Files): Promise<string[]> {
   caseNumber += 1
   const root = join(sandbox, `case-${caseNumber}`)
+  mkdirSync(root, { recursive: true })
+  for (const name of tsconfigFiles) copyFileSync(join(repoRoot, name), join(root, name))
   for (const [path, content] of Object.entries(files)) {
     const file = join(root, path)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, content)
   }
+  // What the command line does with `options.tsConfig`: parse the file, then hand the parsed
+  // result to the cruiser as its transpile options (the resolver reads the `@/` alias from it).
+  const tsConfigFile = join(root, 'tsconfig.depcruise.json')
   const result = await cruise(
     ['apps', 'packages'],
-    { ...config.options, ruleSet: config, validate: true, baseDir: root, outputType: 'json' },
+    {
+      ...config.options,
+      // The config names the file relative to the working directory; point it at the fixture's copy.
+      tsConfig: { fileName: tsConfigFile },
+      ruleSet: config,
+      validate: true,
+      baseDir: root,
+      outputType: 'json',
+    },
     config.options?.enhancedResolveOptions,
+    { tsConfig: extractTSConfig(tsConfigFile) },
   )
   // With outputType 'json' the result arrives as a JSON string.
   const output = JSON.parse(result.output as string) as ICruiseResult
@@ -514,6 +534,93 @@ describe('paying: the worker calls the provider, the web only through its connec
   })
 })
 
+describe('the music search: its own layer, two importers (D182)', () => {
+  const music: Files = {
+    ...base,
+    'packages/music/youtube/src/index.ts': 'export const music = 1',
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'packages/payments/sim-pay/src/index.ts': 'export const simPay = 1',
+  }
+
+  it('rejects the music package from every other path of the web app, the pure layers, core, db, a connector and a payment provider', async () => {
+    const lines = await expectRules(
+      {
+        ...music,
+        // Every other path under apps/web, the guest page and a screen included.
+        'apps/web/src/guest/song.tsx': "import '@restro/youtube'",
+        'apps/web/src/tonight/queue.ts': "import '../../../../packages/music/youtube/src/index'",
+        'apps/web/app/api/songs/route.ts': "import '@restro/youtube'",
+        // Refused by name in D182 point 4.
+        'packages/shell/src/song.ts': "import '@restro/youtube'",
+        'packages/faces/some-face/src/song.ts': "import '@restro/youtube'",
+        'packages/core/src/service/songs.ts': "import '@restro/youtube'",
+        'packages/db/src/songs.ts': "import '@restro/youtube'",
+        'packages/barsy/src/songs.ts': "import '@restro/youtube'",
+        'packages/payments/sim-pay/src/songs.ts': "import '@restro/youtube'",
+      },
+      [
+        'music-only-from-web-music-and-worker',
+        // A face breaks its own rule as well by importing anything but react and the shell; the
+        // music rule is the one this case is about, and both firing is correct.
+        'faces-only-react-and-shell',
+      ],
+    )
+    expect(
+      lines.filter((line) => line.startsWith('music-only-from-web-music-and-worker')),
+    ).toHaveLength(9)
+  })
+
+  it("allows the web app's music folder, the worker and the package itself", async () => {
+    await expectRules(
+      {
+        ...music,
+        'apps/web/src/music/search.ts':
+          "import '@restro/youtube'\nimport '../../../../packages/music/youtube/src/index'",
+        'apps/worker/src/jobs/song-refresh.ts': "import '@restro/youtube'",
+        'packages/music/youtube/src/search.ts': "import './index'",
+      },
+      [],
+    )
+  })
+})
+
+describe("the song catalogue's one writer: two callers (D173, #522)", () => {
+  const catalogue: Files = {
+    ...base,
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'packages/core/src/service/song-catalogue.ts': 'export const recordSongs = 1',
+  }
+
+  it("rejects every other caller: the worker's other jobs, an API route and core's own service", async () => {
+    const lines = await expectRules(
+      {
+        ...catalogue,
+        'apps/worker/src/jobs/night-report.ts':
+          "import '../../../../packages/core/src/service/song-catalogue'",
+        'apps/web/app/api/songs/route.ts':
+          "import '../../../../../packages/core/src/service/song-catalogue'",
+        'packages/core/src/service/orders.ts': "import './song-catalogue'",
+      },
+      ['song-catalogue-only-from-its-two-callers'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it("allows the web app's song folder, the worker's refresh job and the writer's own test", async () => {
+    await expectRules(
+      {
+        ...catalogue,
+        'apps/web/src/server/songs/catalogue.ts':
+          "import '../../../../../packages/core/src/service/song-catalogue'",
+        'apps/worker/src/jobs/song-refresh.ts':
+          "import '../../../../packages/core/src/service/song-catalogue'",
+        'packages/core/src/service/song-catalogue.test.ts': "import './song-catalogue'",
+      },
+      [],
+    )
+  })
+})
+
 describe('sealed credentials: only the worker opens them (D55)', () => {
   const seal: Files = {
     'packages/core/src/seal/index.ts': 'export const seal = 1',
@@ -935,6 +1042,171 @@ describe('the purge role: only the worker purge job imports @restro/db/purge (D8
       ['db-read-side-no-write'],
     )
     expect(lines).toHaveLength(1)
+  })
+})
+
+describe("the web app's @/ alias is resolved, so rules see aliased imports (#720)", () => {
+  const aliasBase: Files = {
+    ...base,
+    'packages/assets/src/index.ts': 'export const assets = 1',
+    'packages/core/src/service/index.ts': 'export const applyService = 1',
+    'apps/web/src/server/db.ts': 'export const pool = 1',
+    'apps/web/src/server/orders.ts':
+      "import '@restro/core/service'\nimport { pool } from './db'\nexport const orders = pool",
+    'apps/web/src/guest/view.ts': 'export const view = 1',
+  }
+
+  it('rejects @/server from every guest folder (rule 4, guest-page-reads-published-files-only)', async () => {
+    const lines = await expectRules(
+      {
+        ...aliasBase,
+        'apps/web/app/m/[venue]/page.ts': "import '@/server/db'",
+        'apps/web/app/book/[...address]/page.ts': "import '@/server/orders'",
+        'apps/web/src/guest/server.ts': "import { pool } from '@/server/db'\nexport const p = pool",
+        'apps/web/src/guest/type-only.ts':
+          "import type { orders } from '@/server/orders'\nexport type T = typeof orders",
+      },
+      ['guest-page-reads-published-files-only'],
+    )
+    expect(lines).toHaveLength(4)
+    for (const line of lines) expect(line).toMatch(/-> apps\/web\/src\/server\//)
+  })
+
+  it('rejects an aliased import of apps/ from the shell, a face and the assets store', async () => {
+    const lines = await expectRules(
+      {
+        ...aliasBase,
+        'packages/shell/src/a.ts': "import '@/server/db'",
+        'packages/faces/some-face/src/b.ts': "import '@/server/db'",
+        'packages/assets/src/c.ts': "import '@/server/db'",
+        'packages/core/src/d.ts': "import '@/server/db'",
+      },
+      [
+        'assets-no-database-or-barsy',
+        'faces-only-react-and-shell',
+        'packages-never-import-apps',
+        'pure-layers-no-data-or-apps',
+      ],
+    )
+    expect(lines.filter((line) => line.startsWith('packages-never-import-apps'))).toHaveLength(4)
+    expect(lines.filter((line) => line.startsWith('pure-layers-no-data-or-apps'))).toHaveLength(2)
+    expect(lines.filter((line) => line.startsWith('assets-no-database-or-barsy'))).toHaveLength(1)
+  })
+
+  it('sees a cycle that goes through an aliased import (no-circular)', async () => {
+    await expectRules(
+      {
+        ...aliasBase,
+        'apps/web/src/composer/a.ts': "import { b } from '@/composer/b'\nexport const a = b",
+        'apps/web/src/composer/b.ts': "import { a } from './a'\nexport const b = a",
+      },
+      ['no-circular'],
+    )
+  })
+
+  it('still allows the legal aliased imports', async () => {
+    await expectRules(
+      {
+        ...aliasBase,
+        // Server code, route handlers and admin screens use their own server code through the alias.
+        'apps/web/src/server/tonight.ts':
+          "import { orders } from '@/server/orders'\nexport const t = orders",
+        'apps/web/app/api/order/route.ts':
+          "import { orders } from '@/server/orders'\nexport const r = orders",
+        'apps/web/src/composer/panel.ts':
+          "import { view } from '@/guest/view'\nexport const c = view",
+        // The guest code may use the alias for its own files.
+        'apps/web/app/m/[venue]/page.ts':
+          "import { view } from '@/guest/view'\nexport const p = view",
+        'apps/web/src/guest/menu.ts': "import { view } from '@/guest/view'\nexport const m = view",
+      },
+      [],
+    )
+  })
+
+  it('does not swallow other package imports: @restro/db and the connector rules still fire', async () => {
+    await expectRules(
+      {
+        ...aliasBase,
+        'apps/web/src/guest/db.ts': "import '@restro/db'",
+        'apps/web/src/composer/barsy.ts': "import '@restro/barsy'",
+      },
+      ['connectors-only-from-worker', 'guest-page-reads-published-files-only', 'web-no-connectors'],
+    )
+  })
+})
+
+describe('one folder per module: no module imports another (#466)', () => {
+  const modules: Files = {
+    ...base,
+    'apps/web/src/ordering/a.ts': 'export const a = 1',
+    'apps/web/src/reservations/b.ts': 'export const b = 1',
+    'apps/web/src/songs/c.ts': 'export const c = 1',
+    'apps/web/src/venue-settings/d.ts': 'export const d = 1',
+    'apps/web/src/service/shared.ts': 'export const shared = 1',
+    'apps/web/src/composer/menu.ts': 'export const menu = 1',
+  }
+
+  it('allows a module to import itself, the shared folder and the menu', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/ordering/own.ts': "import { a } from './a'\nexport const own = a",
+        'apps/web/src/ordering/own-alias.ts':
+          "import { a } from '@/ordering/a'\nexport const x = a",
+        'apps/web/src/reservations/shared.ts':
+          "import { shared } from '../service/shared'\nimport { menu } from '@/composer/menu'\nexport const y = [shared, menu]",
+      },
+      [],
+    )
+    expect(lines).toHaveLength(0)
+  })
+
+  it('rejects an import of another module, relative or by the @/ alias', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/ordering/x1.ts': "import { b } from '../reservations/b'\nexport const x1 = b",
+        'apps/web/src/ordering/x2.ts': "import { b } from '@/reservations/b'\nexport const x2 = b",
+        'apps/web/src/reservations/x3.ts': "import { c } from '@/songs/c'\nexport const x3 = c",
+        'apps/web/src/songs/x4.ts': "import { d } from '../venue-settings/d'\nexport const x4 = d",
+        'apps/web/src/venue-settings/x5.ts':
+          "import { a } from '@/ordering/a'\nexport const x5 = a",
+      },
+      ['modules-do-not-import-modules'],
+    )
+    expect(lines.filter((line) => line.startsWith('modules-do-not-import-modules'))).toHaveLength(5)
+  })
+
+  it('refuses the ordering action rows importing the reservation money file: no exception is left', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/reservations/reservation-money.tsx': 'export const money = 1',
+        'apps/web/src/ordering/action-rows.tsx': [
+          "import { money } from '@/reservations/reservation-money'",
+          "import { money as money2 } from '../reservations/reservation-money'",
+          'export const rows = [money, money2]',
+        ].join('\n'),
+      },
+      ['modules-do-not-import-modules'],
+    )
+    expect(lines.filter((line) => line.startsWith('modules-do-not-import-modules'))).toHaveLength(1)
+  })
+
+  it('keeps shared ground free of modules: service/ imports none of them', async () => {
+    const lines = await expectRules(
+      {
+        ...modules,
+        'apps/web/src/service/x1.ts': "import { a } from '@/ordering/a'\nexport const x1 = a",
+        'apps/web/src/service/x2.ts': "import { b } from '../reservations/b'\nexport const x2 = b",
+        'apps/web/src/service/x3.ts': "import { c } from '@/songs/c'\nexport const x3 = c",
+        'apps/web/src/service/x4.ts':
+          "import { d } from '../venue-settings/d'\nexport const x4 = d",
+      },
+      ['service-imports-no-module'],
+    )
+    expect(lines.filter((line) => line.startsWith('service-imports-no-module'))).toHaveLength(4)
   })
 })
 

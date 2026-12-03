@@ -16,8 +16,8 @@ import { ReservationSheet } from './reservation-sheet'
 
 vi.mock('@/server/reservations/actions', () => ({ reservationDetailAction: vi.fn() }))
 // The poll, fast enough for a test; the read is answered at once, without its retry.
-vi.mock('@/tonight/live-feed', () => ({ FEED_POLL_MS: 20 }))
-vi.mock('@/tonight/read-attempt', () => ({
+vi.mock('@/service/live-feed', () => ({ FEED_POLL_MS: 20 }))
+vi.mock('@/service/read-attempt', () => ({
   READ_FAILED: { ok: false, error: 'failed' },
   readAttempt: (read: () => Promise<unknown>) => read(),
 }))
@@ -89,8 +89,10 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
     link: false,
     cash: false,
     confirmLink: false,
+    record: true,
     amountMinor: null,
     currency: 'EUR',
+    closeUnresolved: false,
   },
 })
 
@@ -358,13 +360,18 @@ describe('the sheet, on a booking with money (#584)', () => {
     over: {
       payRule?: boolean
       onCancel?: OnCancel
+      /** The booking's own read where the case needs more than its money. */
+      detail?: (base: RvDetailView) => RvDetailView
+      /** What shows once the sheet is read; Edit where the booking is still ahead. */
+      ready?: string
     } = {},
   ) {
     const roleFrame = { ...frame, can: { ...frame.can, payRule: over.payRule ?? true } }
+    const base = { ...detail([]), money }
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
       frame: roleFrame,
-      detail: { ...detail([]), money },
+      detail: over.detail === undefined ? base : over.detail(base),
     })
     renderWithIntl(
       <ReservationSheet
@@ -389,8 +396,38 @@ describe('the sheet, on a booking with money (#584)', () => {
         onClose={vi.fn()}
       />,
     )
-    await waitFor(() => expect(screen.getByTestId('rv-edit')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId(over.ready ?? 'rv-edit')).toBeTruthy())
   }
+
+  /** A booking whose prepayment is still wanted: its card hold ran out (#583). */
+  const lapsed =
+    (status: RvDetailView['row']['status'], record: boolean) =>
+    (base: RvDetailView): RvDetailView => ({
+      ...base,
+      row: { ...base.row, status, prepayment: 'lapsed' },
+      prepayment: {
+        state: 'lapsed',
+        life: 'lapsed',
+        withPayment: true,
+        amountMinor: 2000,
+        heldMinor: 2000,
+        currency: 'EUR',
+        closableAt: null,
+      },
+      prepaymentOffers: { ...base.prepaymentOffers, record },
+    })
+
+  it('offers Record money on a closed booking whose prepayment is still pending (#669)', async () => {
+    await openPaid(null, { detail: lapsed('no_show', true), ready: 'rv-money' })
+    expect(screen.getByTestId('rv-money-none')).toBeTruthy()
+    expect(screen.getByTestId('rv-money-record').textContent).toBe('Record money…')
+  })
+
+  it('leaves the money still wanted to Paid in cash while the party is to come', async () => {
+    await openPaid(null, { detail: lapsed('reserved', false), ready: 'rv-prepay' })
+    expect(screen.queryByTestId('rv-money')).toBeNull()
+    expect(screen.queryByTestId('rv-money-record')).toBeNull()
+  })
 
   it('reads the amount, how it came and whether it was given back', async () => {
     await openPaid({ ...PAID, returned: 'given_back' })

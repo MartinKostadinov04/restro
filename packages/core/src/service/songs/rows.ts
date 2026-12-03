@@ -22,6 +22,7 @@
 import {
   paymentAccounts,
   payments,
+  SONG_STANDING_PAYMENT_STATES,
   songAwaiting,
   songCooldowns,
   songNights,
@@ -33,6 +34,7 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
 
+import { subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
 import { refused, type ServiceResult } from '../results'
 
@@ -76,6 +78,13 @@ export const SONG_REFUSALS = [
   'request_settled',
   /** The same song was played too recently (D168: the venue's same-song cooldown). */
   'song_on_cooldown',
+  /**
+   * Nothing of this request is a queue place to stand behind: only a song is supported (D166). A
+   * greeting is never in the queue file and its `place` is always null, so a support of one would
+   * hold a guest's money for a place that does not exist (#748). No tap reaches this: the guest's
+   * screen offers the button on songs alone, so the code has no words of its own there.
+   */
+  'not_supportable',
   /** This guest already supports this request; a second tap changes nothing. */
   'already_supporting',
   /** This guest supports no such request, so there is nothing of his to take back. */
@@ -86,6 +95,15 @@ export const SONG_REFUSALS = [
   'no_greeting',
   /** The greeting has already been answered (D169: approve or refuse, and no revision loop). */
   'greeting_answered',
+  /** The greeting's words have not been through the DJ's eyes, so nothing of it can be read (D167). */
+  'greeting_unanswered',
+  /**
+   * A refused tied greeting is sent again only while its song waits in the queue: once it is with the
+   * DJ, a re-send would pull it out of his set and keep it unplayable (D185 part 1).
+   */
+  'greeting_with_dj',
+  /** The one re-send of a refused greeting is already taken; the second refusal is final (D185 part 3). */
+  'greeting_resend_used',
   /** The request has no play-mark to undo. */
   'not_marked',
   /** The sixty seconds to undo the play-mark have passed (D164, row 1.20). */
@@ -105,6 +123,18 @@ export const SONG_REFUSALS = [
   'no_payment_handle',
   /** The door is already in the state the command asks for. */
   'door_unchanged',
+  /** The automatic stop already closed this night once and the DJ reopened it: his hand wins (D168). */
+  'already_auto_stopped',
+  /** The guest already reported this request: while it is open and after it is closed (#530). */
+  'report_open',
+  /** The reason cannot be a fact about this request (`song` on a greeting, `money` on a free one). */
+  'reason_not_applicable',
+  /** This venue has no such report. */
+  'report_missing',
+  /** The report is closed, with its reply: nothing moves it any more. */
+  'report_closed',
+  /** A report cannot be closed without a written reply. */
+  'reply_required',
   /** The night's intake was never opened, so there is nothing to close or to sweep. */
   'night_missing',
 ] as const
@@ -150,6 +180,46 @@ export const SONG_REASONS = [
 
 /** One reason a request did not play. */
 export type SongReason = (typeof SONG_REASONS)[number]
+
+/**
+ * Why a *hold* ended, where the request itself says nothing (ticket #523). These are the provider's
+ * own endings, and they are kept apart from `SONG_REASONS` on purpose: those eight answer "why did
+ * the song not play", which is what the DJ's screen and the guest's message read; these six answer
+ * "why is this card no longer held", which only the money's own Log entry reads (`same_card`, #747,
+ * is also read by the guest's own line, because it is his tap that was refused). Every one of them
+ * is still a release and never a refund (decision log row 1.18).
+ */
+export const SONG_HOLD_REASONS = [
+  /** The provider would not authorise the card at all: nothing was ever held. */
+  'hold_refused',
+  /** The provider no longer holds it: its own authorisation deadline ran out (D127). */
+  'hold_expired',
+  /** Our hold call had no answer: whatever it made was found and let go (D127 3.9). */
+  'hold_unknown',
+  /** The guest never finished the card form, so no hold was completed. */
+  'card_not_completed',
+  /** The venue's payment account cannot take a payment now (D125). */
+  'paying_unavailable',
+  /**
+   * The song played, the capture was refused, and the hold was let go: the venue lost the sale and
+   * nothing was taken from the guest. D163 puts that loss on the venue on purpose.
+   */
+  'capture_refused',
+  /**
+   * Another support's hold, or the asker's own, already stands on this card behind the same
+   * request (#747): this one does not count, and its hold is let go. Nothing was taken.
+   */
+  'same_card',
+] as const
+
+/**
+ * Every reason a song payment can be released with: why the song did not play, or why the hold
+ * itself ended. A capture has no reason — it has an amount.
+ */
+export const SONG_MONEY_REASONS = [...SONG_REASONS, ...SONG_HOLD_REASONS] as const
+
+/** One reason a song payment was released. */
+export type SongMoneyReason = (typeof SONG_MONEY_REASONS)[number]
 
 /** The reasons the DJ himself taps: D167's four, with no platform reason among them. */
 export const SONG_DJ_REASONS = [
@@ -446,7 +516,10 @@ export function songCaptureMinor(
   support: Pick<SongSupport, 'amountMinor' | 'greetingMinor'>,
 ): number {
   if (request.greetingState !== 'refused') return support.amountMinor
-  return support.amountMinor - support.greetingMinor
+  // Rule 8: minor units are subtracted through the money module, which refuses a difference that
+  // would be negative. The table's own check already keeps a greeting inside its hold
+  // (`song_supports_greeting_minor`), so this throws only where that check was bypassed.
+  return subtractMinor(support.amountMinor, support.greetingMinor)
 }
 
 /** Owes the worker a step on every payment of this request that is not settled yet. */
@@ -494,17 +567,54 @@ export async function songPaymentAccountOf(
 // The queue and the awaiting-play set
 
 /**
- * The order the queue is read in (decision log row 1.10a point 2): every paid request before every
- * free one (D162: a free request is queued behind the paid), then the most distinct supporters
- * (D166), then the earliest ask. Computed on every read — no position is stored anywhere, so
- * popularity moving a request up is a fact about these three columns and never a number somebody
- * has to keep in step.
+ * How many of a request's supporters are real (#747, D166): the supports not taken back whose
+ * payment stands (`held`, and `captured` once the song is played), and every such support of a
+ * free request, which has no payment to wait for (D162). A correlated count, derived on every
+ * read and stored nowhere; `song_supports_pkey` starts with the tenant and the request, so it is a
+ * primary-key range scan.
+ *
+ * It is the one place this rule is written. `supporters` itself, the number every screen shows, is
+ * not changed: it still counts every guest who stands behind the request, a tap that never became a
+ * hold included (the asker's own row too, written before any hold stands). Only the order moves.
+ *
+ * `cancelling` is left out on purpose, although a `cancelling` payment may still be captured
+ * (`CAPTURABLE_STATES`): the guest's own screen already shows it as ended (`songStage`), so it
+ * must not hold a place. `is_free` is tested and not `payment_id is null`: the check constraint
+ * `song_supports_payment` makes them the same, and `is_free` is the column that says it.
  */
-export function queueOrder() {
-  return [asc(songRequests.isFree), desc(songRequests.supporters), asc(songRequests.askedAt)]
+function realSupporters() {
+  const standing = sql.join(
+    SONG_STANDING_PAYMENT_STATES.map((state) => sql`${state}`),
+    sql`, `,
+  )
+  return sql<number>`(
+    select count(*)::int
+      from ${songSupports}
+      left join ${payments}
+        on ${payments.tenantId} = ${songSupports.tenantId}
+       and ${payments.id} = ${songSupports.paymentId}
+     where ${songSupports.tenantId} = ${songRequests.tenantId}
+       and ${songSupports.songRequestId} = ${songRequests.id}
+       and ${songSupports.withdrawnAt} is null
+       and (${songSupports.isFree} or ${payments.state} in (${standing}))
+  )`
 }
 
-/** The requests still waiting below the awaiting-play set, in queue order. */
+/**
+ * The order the queue is read in (decision log row 1.10a point 2): every paid request before every
+ * free one (D162: a free request is queued behind the paid), then the most real supporters
+ * (D166, #747: distinct guests whose support stands, never money), then the earliest ask. Computed
+ * on every read, so popularity moving a request up is a fact about the rows and never a number
+ * somebody has to keep in step.
+ */
+export function queueOrder() {
+  return [asc(songRequests.isFree), desc(realSupporters()), asc(songRequests.askedAt)]
+}
+
+/**
+ * The songs still waiting below the awaiting-play set, in queue order. A free-standing greeting is
+ * never one of them: it runs on its own list, oldest first, and is not a place in a queue (D169).
+ */
 export async function waitingRequests(stx: ServiceTx, serviceDate: string): Promise<SongRequest[]> {
   return await stx.tx
     .select()
@@ -514,6 +624,7 @@ export async function waitingRequests(stx: ServiceTx, serviceDate: string): Prom
         eq(songRequests.venueId, stx.venueId),
         eq(songRequests.serviceDate, serviceDate),
         eq(songRequests.status, 'waiting'),
+        eq(songRequests.kind, 'song'),
       ),
     )
     .orderBy(...queueOrder())
@@ -566,7 +677,9 @@ export async function fillAwaitingSet(
   const room = settings.awaitingSetSize - held
   if (room <= 0) return 0
   const waiting = (await waitingRequests(stx, night.serviceDate)).filter(
-    (request) => request.greetingState === null || request.greetingState === 'approved',
+    // Only a greeting still waiting for his eyes keeps a request out: a refused one leaves its song
+    // standing (D169: "refusing a greeting keeps the song"), and the song takes its place.
+    (request) => request.greetingState !== 'waiting',
   )
   const entering = waiting.slice(0, room)
   if (entering.length === 0) return 0

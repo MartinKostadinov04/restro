@@ -44,10 +44,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { WRAPS } from '@/lib/wrapping'
 import { addWaitingAction, reservationNightAction } from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame, RvNightView, RvRowView } from '@/server/reservations/view'
-import { useDuration } from '@/settings/use-duration'
-import { DayPicker, useDateText } from '@/tonight/day-picker'
-import { useLiveFeed } from '@/tonight/live-feed'
-import { FailedBlock, NewLine, NothingHere, RowsSkeleton } from '@/tonight/tab-parts'
+import { DayPicker, useDateText } from '@/service/day-picker'
+import { useLiveFeed } from '@/service/live-feed'
+import { FailedBlock, NewLine, NothingHere, RowsSkeleton } from '@/service/tab-parts'
+import { useDuration } from '@/service/use-duration'
 import { useBookingActions } from './booking-actions'
 import { BookingForm, type BookingMode } from './booking-form'
 import { type ChangeTablesParty, ChangeTablesSheet } from './change-tables'
@@ -538,6 +538,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
           onRecordMoney={recordMoney}
           onSendPaymentLink={prepaymentPending.sendLink}
           onPaidInCash={prepaymentPending.paidInCash}
+          onCloseUnresolved={prepaymentPending.closeUnresolved}
           onChangeTables={
             mayTake
               ? (detail) => setMoving({ reservationId: detail.row.id, name: detail.row.name, day })

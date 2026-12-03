@@ -1,0 +1,372 @@
+import { type Browser, expect, type Page, test } from '@playwright/test'
+
+import { runScript } from './global-setup'
+import { signInAs } from './sign-in'
+
+// The DJ's screen (#526) on a production build, the night of the Songs Club worked on a tablet and
+// on a phone. It counts the taps of the ticket's Screen plan and fails when one grows, so a later
+// change that adds a tap breaks the build:
+//
+//   mark a song played: 1                     refuse a song with a reason: 2 (the menu, the pick)
+//   refuse a greeting, keep the song: 2       mark played a request further down: 2 ("…", the item)
+//   close the door: 1                         approve a greeting: 1
+//
+// A tap is one trusted click on the page: a script on the page counts them, so a story is what the
+// person pressed and not what a test chose to press. Each story starts the night again, and is
+// read back from the database, so a screen that only looked as if it had written fails.
+//
+// Also here: a DJ account opens this screen and no other (no Tonight, so no bill), the door's button
+// is not shown to a role without the ordering pause (never a disabled one), a waiter is sent to
+// Tonight, a hundred and twenty requests fit a phone, and the Bulgarian screen does not scroll
+// sideways. The admin is read in English unless a test says otherwise.
+test.describe.configure({ mode: 'serial' })
+test.setTimeout(240_000)
+
+const OWNER = 'songs-owner@demo-club.test'
+const DJ = 'songs-dj@demo-club.test'
+const DJ_NO_DOOR = 'songs-dj-no-door@demo-club.test'
+const WAITER = 'songs-waiter@demo-club.test'
+
+const TABLET = { width: 1180, height: 820 }
+const PHONE = { width: 390, height: 844 }
+
+/** What each story of the Screen plan may cost: the count a change must not grow. */
+const TAPS = {
+  played: 1,
+  notPlayed: 2,
+  refuseGreeting: 2,
+  approveGreeting: 1,
+  playedFurtherDown: 2,
+  closeDoor: 1,
+} as const
+
+let venueId = ''
+
+function night(scene: 'night' | 'many' | 'empty' = 'night') {
+  runScript('./scripts/e2e/songs-night.ts', scene)
+}
+
+interface Row {
+  readonly title: string | null
+  readonly status: string
+  readonly reason: string | null
+  readonly greeting_state: string | null
+  readonly settled: boolean
+}
+
+/** The night's requests as the database holds them. */
+function rowsOfNight(): Row[] {
+  const printed =
+    runScript('./scripts/e2e/songs-night.ts', 'read').trim().split('\n').at(-1) ?? '[]'
+  return JSON.parse(printed) as Row[]
+}
+const rowOf = (title: string): Row => {
+  const found = rowsOfNight().find((row) => row.title === title)
+  if (found === undefined) throw new Error(`no request of ${title}`)
+  return found
+}
+
+async function open(
+  browser: Browser,
+  email: string,
+  viewport: { width: number; height: number } = TABLET,
+  locale = 'en',
+) {
+  const context = await browser.newContext({ viewport })
+  // Counts the person's own clicks (trusted events): a tap is what was pressed.
+  await context.addInitScript(() => {
+    const counter = { taps: 0 }
+    Object.defineProperty(window, '__taps', { get: () => counter.taps, configurable: true })
+    Object.defineProperty(window, '__resetTaps', {
+      value: () => {
+        counter.taps = 0
+      },
+      configurable: true,
+    })
+    addEventListener(
+      'click',
+      (event) => {
+        if (event.isTrusted) counter.taps += 1
+      },
+      true,
+    )
+  })
+  const page = await context.newPage()
+  await signInAs(page, email, {
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|songs))?(\?.*)?$/,
+  })
+  await context.addCookies([
+    { name: 'NEXT_LOCALE', value: locale, url: new URL(page.url()).origin },
+  ])
+  return { context, page }
+}
+
+const songsPath = () => `/venues/${venueId}/songs`
+const card = (page: Page, title: string) => page.getByTestId('set-card').filter({ hasText: title })
+const toast = (page: Page, text: string) =>
+  page.locator('[data-sonner-toast]').filter({ hasText: text })
+
+async function openScreen(page: Page) {
+  await page.goto(songsPath())
+  await expect(page.getByTestId('dj-screen')).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __resetTaps: () => void }).__resetTaps())
+}
+
+const taps = (page: Page) => page.evaluate(() => (window as unknown as { __taps: number }).__taps)
+
+async function noSidewaysScroll(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(overflow).toBeLessThanOrEqual(0)
+}
+
+test.beforeAll(() => {
+  const printed = runScript('./scripts/seed-songs-e2e.ts', 'seed').trim().split('\n').at(-1) ?? '{}'
+  venueId = (JSON.parse(printed) as { venueId: string }).venueId
+  expect(venueId).toMatch(/^vn_/)
+})
+
+test.describe('the owner works the night', () => {
+  test('reads the night: the set, the greetings, the queue, and the door with its arithmetic', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    await expect(page.getByTestId('venue-screen-title')).toHaveText('Song requests')
+    // The numbers sit on the control the DJ is about to tap, not in a tile of their own.
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
+    await expect(page.getByTestId('door-toggle')).toHaveText('Close requests')
+    await expect(page.getByTestId('closed-banner')).toHaveCount(0)
+    // The set has no order: its cards read in a neutral one, and none of them is placed.
+    await expect(page.getByTestId('set-card')).toHaveCount(3)
+    await expect(card(page, 'Set A')).toContainText('3 guests')
+    await expect(card(page, 'Set A')).toContainText('From Ana')
+    // A greeting's words are on the card before they are read.
+    await expect(card(page, 'Set B').getByTestId('greeting-text')).toContainText(
+      'Happy birthday Boyan',
+    )
+    await expect(page.getByTestId('greeting-card')).toContainText(
+      'Hello to the table by the window',
+    )
+    // The greetings waiting for his eyes are not in the set, and show their words.
+    await expect(page.getByTestId('to-answer-row')).toHaveCount(2)
+    await expect(page.getByTestId('to-answer-row').first()).toContainText('For Maria, with love')
+    // The queue is read by place, and numbered.
+    await expect(page.getByTestId('queue-row')).toHaveCount(5)
+    await expect(page.getByTestId('queue-row').first()).toContainText('1')
+    await expect(page.getByTestId('queue-row').first()).toContainText('Queue 001')
+    await noSidewaysScroll(page)
+    await context.close()
+  })
+
+  test('marks a song played in one tap, and the Undo puts it back', async ({ browser }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    await card(page, 'Set A').getByTestId('card-played').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.played)
+    await expect(toast(page, 'Marked played: Set A')).toBeVisible()
+    await expect(card(page, 'Set A')).toHaveCount(0)
+    expect(rowOf('Set A')).toMatchObject({ status: 'played', settled: true })
+    // The Undo is on the toast: the card is back, nothing was captured, and nothing is played.
+    await toast(page, 'Marked played: Set A').getByRole('button', { name: 'Undo' }).click()
+    await expect(toast(page, 'Mark undone')).toBeVisible()
+    expect(rowOf('Set A')).toMatchObject({ settled: false })
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
+    await context.close()
+  })
+
+  test('refuses a song with a reason in two taps: the menu, then the pick', async ({ browser }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    await card(page, 'Set C').getByTestId('card-not-played').click()
+    await page.getByTestId('reason-played_recently').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.notPlayed)
+    await expect(toast(page, 'Marked as not played: Set C')).toBeVisible()
+    await expect(card(page, 'Set C')).toHaveCount(0)
+    expect(rowOf('Set C')).toMatchObject({
+      status: 'not_played',
+      reason: 'played_recently',
+      settled: true,
+    })
+    await context.close()
+  })
+
+  test('refuses a greeting and keeps the song, in two taps', async ({ browser }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    const row = page.getByTestId('to-answer-row').filter({ hasText: 'Gift song' })
+    await row.getByTestId('greeting-refuse').click()
+    await page.getByTestId('greeting-refuse-confirm').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.refuseGreeting)
+    await expect(toast(page, 'Greeting refused. The song stays in the queue.')).toBeVisible()
+    await expect(page.getByTestId('to-answer-row')).toHaveCount(1)
+    // The song is not marked, and not refused with its greeting: it waits where it was.
+    expect(rowOf('Gift song')).toMatchObject({ greeting_state: 'refused', settled: false })
+    expect(rowOf('Gift song').status).not.toBe('refused')
+    await expect(page.getByTestId('queue-row').filter({ hasText: 'Gift song' })).toHaveCount(1)
+    await context.close()
+  })
+
+  test('approves a greeting in one tap', async ({ browser }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    await page
+      .getByTestId('to-answer-row')
+      .filter({ hasText: 'Gift song' })
+      .getByTestId('greeting-approve')
+      .click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.approveGreeting)
+    await expect(toast(page, 'Greeting approved')).toBeVisible()
+    expect(rowOf('Gift song')).toMatchObject({ greeting_state: 'approved', settled: false })
+    await context.close()
+  })
+
+  test('marks played a request further down the queue in two taps: "…", then the item', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    const row = page.getByTestId('queue-row').filter({ hasText: 'Queue 003' })
+    await row.getByTestId('queue-menu').click()
+    await page.getByTestId('queue-mark-played').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.playedFurtherDown)
+    await expect(toast(page, 'Marked played: Queue 003')).toBeVisible()
+    await expect(page.getByTestId('queue-row')).toHaveCount(4)
+    expect(rowOf('Queue 003')).toMatchObject({ status: 'played', settled: true })
+    await context.close()
+  })
+
+  test('closes the door in one tap, one banner says so, and the toast’s Undo opens it again', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    await page.getByTestId('door-toggle').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.closeDoor)
+    await expect(toast(page, 'Requests are closed')).toBeVisible()
+    await expect(page.getByTestId('closed-banner')).toBeVisible()
+    await expect(page.getByTestId('door-toggle')).toHaveText('Open requests')
+    // The numbers stay on the control, so closing was informed and opening is too.
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
+    await toast(page, 'Requests are closed').getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByTestId('closed-banner')).toHaveCount(0)
+    await expect(page.getByTestId('door-toggle')).toHaveText('Close requests')
+    await context.close()
+  })
+
+  test('is reached from Tonight, and by a phone’s bottom bar after Tonight', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, OWNER)
+    await page.goto(`/venues/${venueId}/tonight`)
+    // No bar on a desktop: the link is the way in (#717).
+    await expect(page.getByTestId('tonight-songs-link')).toBeVisible()
+    await page.getByTestId('tonight-songs-link').click()
+    await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/songs$`))
+    await context.close()
+
+    const phone = await open(browser, OWNER, PHONE)
+    await phone.page.goto(`/venues/${venueId}/tonight`)
+    const bar = phone.page.getByTestId('venue-bottom-bar')
+    await expect(bar).toBeVisible()
+    // The bar offers the requests, so the link would repeat it (#717).
+    await expect(phone.page.getByTestId('tonight-songs-link')).toBeHidden()
+    const names = (await bar.locator('a').allInnerTexts()).map((text) => text.trim())
+    expect(names.indexOf('Requests')).toBe(names.indexOf('Tonight') + 1)
+    await bar.getByRole('link', { name: 'Requests' }).click()
+    await expect(phone.page.getByTestId('dj-screen')).toBeVisible()
+    await noSidewaysScroll(phone.page)
+    await phone.context.close()
+  })
+})
+
+test.describe('who opens it, and what they are shown', () => {
+  test('a DJ account opens this screen and no other, so it never reads a bill', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, DJ)
+    // Signed in, it lands on the booth.
+    await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/songs$`))
+    await expect(page.getByTestId('dj-screen')).toBeVisible()
+    await expect(page.getByTestId('door-toggle')).toBeVisible()
+    for (const other of ['tonight', 'studio', 'tables', 'settings']) {
+      await page.goto(`/venues/${venueId}/${other}`)
+      await expect(page, other).toHaveURL(new RegExp(`/venues/${venueId}/songs$`))
+    }
+    await context.close()
+  })
+
+  test('a role without the ordering pause reads the door and is shown no button for it', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, DJ_NO_DOOR)
+    await openScreen(page)
+    await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
+    // No control, not a disabled one.
+    await expect(page.getByTestId('door-toggle')).toHaveCount(0)
+    await expect(page.getByTestId('set-card')).toHaveCount(3)
+    await context.close()
+  })
+
+  test('a waiter, whose role holds no song right, is sent to Tonight', async ({ browser }) => {
+    night()
+    const { context, page } = await open(browser, WAITER)
+    await page.goto(songsPath())
+    await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/tonight$`))
+    await expect(page.getByTestId('dj-screen')).toHaveCount(0)
+    await expect(page.getByTestId('tonight-songs-link')).toHaveCount(0)
+    await context.close()
+  })
+})
+
+test.describe('the states of the screen', () => {
+  test('with no request yet it says what this is, and the closed door has its one banner', async ({
+    browser,
+  }) => {
+    night('empty')
+    const { context, page } = await open(browser, OWNER)
+    await openScreen(page)
+    await expect(page.getByTestId('dj-empty')).toContainText('No requests yet')
+    await expect(page.getByTestId('closed-banner')).toHaveCount(1)
+    await expect(page.getByTestId('door-toggle')).toHaveText('Open requests')
+    await expect(page.getByTestId('door-meta')).toHaveText('0 waiting · 0 played tonight')
+    await context.close()
+  })
+
+  test('a hundred and twenty waiting fit a phone: a hundred rows, and the line that says so', async ({
+    browser,
+  }) => {
+    night('many')
+    const { context, page } = await open(browser, OWNER, PHONE)
+    await openScreen(page)
+    await expect(page.getByTestId('queue-row')).toHaveCount(100)
+    await expect(page.getByTestId('queue-more')).toBeVisible()
+    await noSidewaysScroll(page)
+    await context.close()
+  })
+
+  test('the Bulgarian screen does not scroll sideways at 390 px, reasons and greetings included', async ({
+    browser,
+  }) => {
+    night()
+    const { context, page } = await open(browser, OWNER, PHONE, 'bg')
+    await openScreen(page)
+    await noSidewaysScroll(page)
+    await card(page, 'Set A').getByTestId('card-not-played').click()
+    await expect(page.getByTestId('reason-not_my_set')).toBeVisible()
+    await noSidewaysScroll(page)
+    await page.keyboard.press('Escape')
+    await context.close()
+  })
+})

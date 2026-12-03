@@ -84,7 +84,8 @@ export interface WithdrawSongRequest {
 /**
  * Asks for a song, or for a greeting (D169's two kinds: tied to a song, or free-standing). A repeat
  * of the same tap answers with the request it already made, which is what makes a lost answer on a
- * phone harmless: the action id is unique on the row.
+ * phone harmless: the action id sits on whichever row the tap wrote — the request, or the support
+ * when the song was already asked for and the ask fell through to one (`requestOfAction`, #751).
  */
 export async function askSongRequest(
   stx: ServiceTx,
@@ -92,8 +93,10 @@ export async function askSongRequest(
 ): Promise<ServiceResult> {
   const repeat = await requestOfAction(stx, command.actionId)
   if (repeat !== null) {
+    // `repeated` says this answer wrote nothing: no second request, and no payment row, so the
+    // door above it knows not to hand out a payment handle that would name nothing (#528).
     return accepted(command.actionId, {
-      details: { songRequestId: repeat.id, status: repeat.status },
+      details: { songRequestId: repeat.id, status: repeat.status, repeated: true },
     })
   }
   const settings = await readSongSettings(stx)
@@ -186,12 +189,16 @@ export async function askSongRequest(
         })
   if (!free && paymentId === null) return refuse('paying_unavailable')
 
+  // The asker stands behind his own request too, so he has a support row like every other
+  // supporter. It carries the same action id as the request above it: a repeat of this tap is
+  // answered from the request, which `requestOfAction` looks for first.
   await stx.tx.insert(songSupports).values({
     tenantId: stx.tenantId,
     venueId: stx.venueId,
     songRequestId: requestId,
     guestSessionHash: command.sessionHash,
     guestName: settings.showGuestNames ? (command.guestName ?? null) : null,
+    actionId: command.actionId,
     paymentId,
     isFree: free,
     amountMinor: free ? 0 : amountMinor,
@@ -229,6 +236,10 @@ export async function supportSongRequest(
   if (settings === null || !settings.requestsOn) return refuse('requests_off')
   const locked = await lockRequestOnItsNight(stx, command.songRequestId)
   if ('refusal' in locked) return refuse(locked.refusal)
+  // Only a song is supported (D166): a greeting has no queue place to stand behind, so a crafted
+  // command carrying one is refused here, before any money is held (#748). It is checked ahead of
+  // the door because the kind is what this request is and the door is only what the night is doing.
+  if (locked.request.kind !== 'song') return refuse('not_supportable')
   if (!locked.night.requestsOpen) return refuse('requests_closed')
   return await addSupport(stx, locked.night, settings, locked.request, {
     actionId: command.actionId,
@@ -321,7 +332,15 @@ async function addSupport(
   if (request.settledAt !== null) return refuse('request_settled')
   const repeat = await requestOfAction(stx, guest.actionId)
   if (repeat !== null) {
-    return accepted(guest.actionId, { details: { songRequestId: repeat.id, supported: true } })
+    // The same tap again: his support and his payment were written the first time, so this answer
+    // wrote nothing and owns no new handle (#528; see `madeAPayment` in `guest.ts`). It stops here
+    // even when he has since taken that support back: walking on would insert over the withdrawn
+    // row and hand him a support he deliberately gave up (#751). `supported` is read off the row as
+    // it stands, so no screen is told something the data contradicts — and the page reads his own
+    // state back from the server either way (D72: no local success).
+    return accepted(guest.actionId, {
+      details: { songRequestId: repeat.id, supported: repeat.supporting ?? true, repeated: true },
+    })
   }
   const existing = await supportOf(stx, request.id, guest.sessionHash)
   if (existing !== null && existing.withdrawnAt === null) return refuse('already_supporting')
@@ -343,7 +362,9 @@ async function addSupport(
   if (!request.isFree && paymentId === null) return refuse('paying_unavailable')
 
   // The same guest supporting again after taking his support back keeps his one row (D166 counts
-  // distinct guests, so a row per guest is the fact the count is read from).
+  // distinct guests, so a row per guest is the fact the count is read from). The newest tap's
+  // action id goes on it, so that tap is the one a lost answer can safely repeat; the schema's
+  // comment on the column says what that costs an older tap on the same row.
   await stx.tx
     .insert(songSupports)
     .values({
@@ -352,6 +373,7 @@ async function addSupport(
       songRequestId: request.id,
       guestSessionHash: guest.sessionHash,
       guestName: name,
+      actionId: guest.actionId,
       paymentId,
       isFree: request.isFree,
       amountMinor: request.isFree ? 0 : request.amountMinor,
@@ -363,6 +385,7 @@ async function addSupport(
       target: [songSupports.tenantId, songSupports.songRequestId, songSupports.guestSessionHash],
       set: {
         guestName: name,
+        actionId: guest.actionId,
         paymentId,
         isFree: request.isFree,
         amountMinor: request.isFree ? 0 : request.amountMinor,
@@ -392,7 +415,9 @@ async function addSupport(
   if (paymentId !== null) stx.owePaymentStep(paymentId)
   await fillAwaitingSet(stx, night, settings)
   return accepted(guest.actionId, {
-    details: { songRequestId: request.id, supporters, supported: true },
+    // `free` says whether a payment was opened at all, which is what decides whether the door above
+    // hands this guest a payment handle (#528): a free request's support opens none.
+    details: { songRequestId: request.id, supporters, supported: true, free: request.isFree },
   })
 }
 
@@ -437,25 +462,81 @@ async function openSongPayment(
   return paymentId
 }
 
-/** The request this tap already made, if it made one: the action id is unique on the row. */
-async function requestOfAction(
-  stx: ServiceTx,
-  actionId: string,
-): Promise<{ readonly id: string; readonly status: string } | null> {
+/** What one tap has already written, read back off the row it wrote. */
+interface PriorTap {
+  readonly id: string
+  /** The request's status now, not what it was when the tap was new. */
+  readonly status: string
+  /** Whether that support stands now; null when the tap made the request itself. */
+  readonly supporting: boolean | null
+}
+
+/**
+ * What this tap already wrote, if it wrote anything: the request it made, or the support it added
+ * to somebody else's. A repeat of the same tap is answered with it rather than refused, which is
+ * what makes a lost answer on a phone harmless.
+ *
+ * **The action id is on the row whose repeat it guarantees**, on both paths:
+ * `song_requests.action_id` for an ask, `song_supports.action_id` for a support (migration
+ * `0071`). A support used to be reached through its payment's copy of the id, which held for a paid
+ * tap and not for a free one, because a free support has no payment at all (#751, D162) — so the
+ * guarantee was quietly conditional on the request not being free. The join below is kept only for
+ * the supports written before `0071`, whose own column is null.
+ *
+ * **A withdrawn support is still a match, and `supporting` says so.** The caller answers from what
+ * it finds here and never walks on into `addSupport`'s insert, which would put a support back that
+ * the guest deliberately took away. The column's own comment in the schema holds the one case this
+ * cannot cover: the row is one per guest per request, so a replay of a tap older than the row's
+ * current id finds nothing.
+ */
+async function requestOfAction(stx: ServiceTx, actionId: string): Promise<PriorTap | null> {
   const [row] = await stx.tx
     .select({ id: songRequests.id, status: songRequests.status })
     .from(songRequests)
     .where(and(eq(songRequests.venueId, stx.venueId), eq(songRequests.actionId, actionId)))
-  if (row !== undefined) return row
+  if (row !== undefined) return { id: row.id, status: row.status, supporting: null }
   const [support] = await stx.tx
-    .select({ id: songSupports.songRequestId })
+    .select({
+      id: songSupports.songRequestId,
+      status: songRequests.status,
+      withdrawnAt: songSupports.withdrawnAt,
+    })
     .from(songSupports)
+    .innerJoin(
+      songRequests,
+      and(
+        eq(songRequests.tenantId, songSupports.tenantId),
+        eq(songRequests.id, songSupports.songRequestId),
+      ),
+    )
+    .where(and(eq(songSupports.venueId, stx.venueId), eq(songSupports.actionId, actionId)))
+  if (support !== undefined) {
+    return { id: support.id, status: support.status, supporting: support.withdrawnAt === null }
+  }
+  // The supports written before `0071`: no id of their own, so a paid one is still found through
+  // its payment's. A free one from then is found by nothing, which is the behaviour of #751 and
+  // ends with those rows.
+  const [older] = await stx.tx
+    .select({
+      id: songSupports.songRequestId,
+      status: songRequests.status,
+      withdrawnAt: songSupports.withdrawnAt,
+    })
+    .from(songSupports)
+    .innerJoin(
+      songRequests,
+      and(
+        eq(songRequests.tenantId, songSupports.tenantId),
+        eq(songRequests.id, songSupports.songRequestId),
+      ),
+    )
     .innerJoin(
       payments,
       and(eq(payments.tenantId, songSupports.tenantId), eq(payments.id, songSupports.paymentId)),
     )
-    .where(and(eq(payments.venueId, stx.venueId), eq(payments.actionId, actionId)))
-  return support === undefined ? null : { id: support.id, status: 'supported' }
+    .where(and(eq(songSupports.venueId, stx.venueId), eq(payments.actionId, actionId)))
+  if (older === undefined) return null
+  return { id: older.id, status: older.status, supporting: older.withdrawnAt === null }
 }
 
 /** What one supporter pays for the request itself: a song's price, or nothing for a greeting. */
@@ -487,4 +568,85 @@ async function sameSongTooSoon(
   if (cooldown === null || cooldown.lastPlayedAt === null) return null
   const since = stx.now.getTime() - cooldown.lastPlayedAt.getTime()
   return since < settings.sameSongMinutes * 60_000 ? 'song_on_cooldown' : null
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/** What a guest's phone sends to put new words on a refused tied greeting (D185). */
+export interface ResendGreetingRequest {
+  readonly sessionHash: string
+  readonly songRequestId: string
+  readonly greetingText: string
+}
+
+/**
+ * Sends a refused tied greeting again with new words (D169's "change the wording and send it
+ * again", D185). A state change and nothing more: the words are replaced, the greeting waits for
+ * the DJ's eyes again, and the song's own hold, its place and its payment rows are not touched. The
+ * hold the request took at the ask still contains the greeting's share, because a refusal releases
+ * nothing until the song is marked (`answerSongGreeting`, `songPaymentStep`), so nothing is held or
+ * charged here.
+ *
+ * Two guards, both the service's own and neither a hidden button:
+ * - **Only while the request is still in the queue** (`greeting_with_dj`). A re-send on a song in
+ *   the DJ's set would put its greeting back to waiting, which takes the song out of the set
+ *   (`fillAwaitingSet`) and blocks its play-mark (`greeting_unanswered`), and a guest could repeat
+ *   that for ever and keep his own song unplayable.
+ * - **Once** (`greeting_resend_used`): the second refusal is final.
+ *
+ * Only the guest who asked may do it, on his own request.
+ */
+export async function resendSongGreeting(
+  stx: ServiceTx,
+  command: ResendGreetingRequest,
+): Promise<ServiceResult> {
+  const settings = await readSongSettings(stx)
+  if (settings === null) return refuse('requests_off')
+  const locked = await lockRequestOnItsNight(stx, command.songRequestId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { request } = locked
+  // Another guest's request reads as no request of his, as a missing one does.
+  if (request.guestSessionHash !== command.sessionHash) return refuse('request_missing')
+  if (request.settledAt !== null) return refuse('request_settled')
+  // Only a tied greeting waits on its song: a free-standing one refused is over (D169).
+  if (request.kind !== 'song' || request.greetingText === null || request.greetingState === null) {
+    return refuse('no_greeting')
+  }
+  // A repeat of the same tap (a lost answer) finds it done, and says so.
+  if (
+    request.greetingResent &&
+    request.greetingState === 'waiting' &&
+    request.greetingText === command.greetingText
+  ) {
+    return accepted(null, {
+      details: { songRequestId: request.id, greetingState: 'waiting', repeated: true },
+    })
+  }
+  if (request.status !== 'waiting') return refuse('greeting_with_dj')
+  if (request.greetingState === 'waiting') return refuse('greeting_unanswered')
+  if (request.greetingState === 'approved') return refuse('greeting_answered')
+  if (request.greetingResent) return refuse('greeting_resend_used')
+  if (!settings.tiedGreetingsOn) return refuse('greetings_off')
+
+  await stx.tx
+    .update(songRequests)
+    .set({
+      greetingText: command.greetingText,
+      greetingState: 'waiting',
+      greetingBy: null,
+      greetingAt: null,
+      greetingResent: true,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(songRequests.id, request.id))
+  // The words themselves are never in the Log (rule 3, D111): the state and the id, nothing else.
+  await stx.log({
+    kind: 'song_request.greeting',
+    songRequestId: request.id,
+    fromState: 'refused',
+    toState: 'waiting',
+    details: { requestKind: request.kind, resent: true },
+  })
+  return accepted(null, { details: { songRequestId: request.id, greetingState: 'waiting' } })
 }

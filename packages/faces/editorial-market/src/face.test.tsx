@@ -408,7 +408,6 @@ describe('the dish page', () => {
     )
     const burger = itemsOf(view).find((item) => item.name.text === 'Burger')
     expect(burger?.price?.text).toBeTruthy()
-    expect(dialog.querySelector('.rm-detail-bar strong')?.textContent).toBe(burger?.price?.text)
     expect(dialog.querySelector('.rm-detail-title strong')?.textContent).toBe(burger?.price?.text)
   })
 

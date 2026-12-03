@@ -42,6 +42,18 @@ const CONNECTOR_PACKAGES = [
 const PAYMENT_PACKAGES = ['^packages/payments/', '^@restro/(sim-pay|stripe)(/|$)']
 
 /**
+ * The music search's provider packages (D182, #522): those under packages/music/. Deliberately
+ * NOT in CONNECTOR_PACKAGES and NOT in PAYMENT_PACKAGES, and `connectors-only-from-worker`,
+ * `web-no-connectors` and `payments-only-from-worker` must not be stretched to reach them
+ * (D182 point 3). Those rules exist for two reasons that do not apply here: a POS write is a
+ * waiter's action with a venue's real bill behind it, and a payment moves money. A music search
+ * reads a public catalogue and writes nothing, and a guest is waiting for the answer, so it runs
+ * server-side in the web app rather than in the worker. The rule that keeps it in its place is
+ * `music-only-from-web-music-and-worker` below.
+ */
+const MUSIC_PACKAGES = ['^packages/music/', '^@restro/youtube(/|$)']
+
+/**
  * A payment provider's own libraries, server SDK and browser card form alike (D126, D127). The web
  * app reaches them only through its connector folders (apps/web/src/connectors/<kind>/).
  */
@@ -245,6 +257,45 @@ module.exports = {
       from: { path: '^apps/web/', pathNot: '^apps/web/src/connectors/[^/]+/' },
       to: { path: PROVIDER_LIBRARIES },
     },
+    // The music search (D182, #522). Shaped like `web-provider-only-through-connectors` above:
+    // two importers by path and everything else refused. `apps/web/src/music/` is the server-only
+    // folder that holds the server action and reads the key; `apps/worker/` is D174's refresh job,
+    // the one music call that is nobody's keystroke. Refused by this one rule: every other path
+    // under apps/web (a guest page, a face's preview, a screen), packages/shell, packages/faces/*,
+    // packages/core, packages/db, a connector package and a payment provider package. A face never
+    // learns there is a provider at all; it is handed songs.
+    {
+      name: 'music-only-from-web-music-and-worker',
+      severity: 'error',
+      comment:
+        'Only apps/web/src/music/ and apps/worker/ may import a music provider package (anything under packages/music/); a music package may import itself. Not a connector and not a payment provider (D182): never add it to CONNECTOR_PACKAGES or PAYMENT_PACKAGES instead.',
+      from: { pathNot: ['^apps/web/src/music/', '^apps/worker/', '^packages/music/'] },
+      to: { path: MUSIC_PACKAGES },
+    },
+    // The song catalogue's one writer (D173 point 4): our own record of the music service's tracks
+    // is written by `packages/core/src/service/song-catalogue.ts` and called from two places only
+    // — the web app's record of the song a guest just chose, and the worker's nightly refresh.
+    // Shaped on `notice-route-records-only` next door: "no other caller" is a check, not a
+    // sentence in a ticket. The search itself writes nothing (D174).
+    {
+      name: 'song-catalogue-only-from-its-two-callers',
+      severity: 'error',
+      comment:
+        'Only apps/web/src/server/songs/ (the song a guest chose) and apps/worker/src/jobs/song-refresh* (the nightly refresh) may import the song catalogue writer, @restro/core/service/song-catalogue (packages/core/src/service/song-catalogue.ts): D173 gives the table one entry point and names its callers.',
+      from: {
+        pathNot: [
+          '^apps/web/src/server/songs/',
+          '^apps/worker/src/jobs/song-refresh',
+          '^packages/core/src/service/song-catalogue',
+        ],
+      },
+      to: {
+        path: [
+          '^packages/core/src/service/song-catalogue(/|\\.|$)',
+          '^@restro/core/service/song-catalogue$',
+        ],
+      },
+    },
     {
       name: 'notice-route-records-only',
       severity: 'error',
@@ -386,6 +437,47 @@ module.exports = {
       },
     },
 
+    // 5b. One folder per module (#466, D155, D161): the modules of the admin (ordering, reservations,
+    //     song requests, the venue's own settings) never import one another. What two of them use
+    //     sits in apps/web/src/service/; the menu (composer, design, publish, tables) is not a
+    //     module and is shared ground like service/, and so is the rest of src (components, lib,
+    //     server, ...). The cruiser resolves the web app's `@/` alias (tsconfig.depcruise.json, #720),
+    //     so an alias import reaches the rule as an apps/web/src path; the `^@/` patterns are kept
+    //     as a harmless second form. `$1` is the importing file's own module, which it may import
+    //     freely. No file is excepted (#719: the reservation money dialog moved to service/).
+    {
+      name: 'modules-do-not-import-modules',
+      severity: 'error',
+      comment:
+        'A file in apps/web/src/ordering, reservations, songs or venue-settings must not import a file of another of those folders. What two modules share moves to apps/web/src/service/. There is no exception.',
+      from: {
+        path: '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+      },
+      to: {
+        path: [
+          '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+          '^@/(ordering|reservations|songs|venue-settings)/',
+        ],
+        pathNot: ['^apps/web/src/$1/', '^@/$1/'],
+      },
+    },
+
+    // 5d. Shared ground leans on no module: apps/web/src/service/ is what two modules share, so it
+    //     imports none of them (both forms, as in 5b).
+    {
+      name: 'service-imports-no-module',
+      severity: 'error',
+      comment:
+        'A file in apps/web/src/service must not import apps/web/src/ordering, reservations, songs or venue-settings. If shared code needs a module, that code belongs in the module or the module part belongs in service/.',
+      from: { path: '^apps/web/src/service/' },
+      to: {
+        path: [
+          '^apps/web/src/(ordering|reservations|songs|venue-settings)/',
+          '^@/(ordering|reservations|songs|venue-settings)/',
+        ],
+      },
+    },
+
     // 6. No cycles, including type-only imports (tsPreCompilationDeps below).
     {
       name: 'no-circular',
@@ -401,6 +493,10 @@ module.exports = {
     exclude: { path: '(^|/)(\\.next|dist|coverage|playwright-report|test-results)(/|$)' },
     // Count `import type` too, so a type-only import of a forbidden module is still caught.
     tsPreCompilationDeps: true,
+    // Resolve the web app's `@/` alias (apps/web/tsconfig.json: `@/*` -> `./src/*`) the way
+    // TypeScript does, so a rule that names an apps/web path sees an aliased import too. The
+    // file maps the alias from the repository root; it is the one alias in the repo.
+    tsConfig: { fileName: 'tsconfig.depcruise.json' },
     // Resolve workspace packages through their package.json "exports" to the TypeScript source.
     enhancedResolveOptions: {
       exportsFields: ['exports'],

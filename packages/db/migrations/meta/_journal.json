@@ -484,6 +484,41 @@
       "when": 1796038143595,
       "tag": "0068_song_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796049507868,
+      "tag": "0069_prepayment_deduction",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1796071391595,
+      "tag": "0070_music_searches",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1796153546758,
+      "tag": "0071_song_support_action_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796205398251,
+      "tag": "0072_song_greeting_resent",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796294129407,
+      "tag": "0073_song_support_card_hash",
+      "breakpoints": true
     }
   ]
 }

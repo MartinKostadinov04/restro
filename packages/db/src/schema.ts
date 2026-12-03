@@ -2737,6 +2737,14 @@ export const PAYMENT_STATES = [
 ] as const
 
 /**
+ * The states in which a song's payment stands (#747, D166): the provider's authorisation holds, and
+ * the song's money was taken once it played. A song support counts toward the queue order only
+ * then; `cancelling` is left out although it may still be captured, because the guest's own screen
+ * already shows it as ended.
+ */
+export const SONG_STANDING_PAYMENT_STATES = ['held', 'captured'] as const
+
+/**
  * The states in which a payment may still hold the guest's email for the venue's electronic receipt
  * (D127, #186): up to and including `checked`, the state the close is attempted from. In any other
  * state the email is erased (trigger `payments_erase_receipt_email`, migration 0041).
@@ -2893,10 +2901,26 @@ export const payments = restro.table(
     handleHash: text('handle_hash').notNull(),
     /** The phone's action id (idempotency); cleared at the end of the service day. */
     actionId: text('action_id'),
-    /** The total held: the POS's own line amounts plus the tip; null until priced. */
+    /**
+     * The total held: the POS's own line amounts plus the tip, less the advance taken off the bill
+     * (D181); null until priced.
+     */
     amountMinor: bigint('amount_minor', { mode: 'number' }),
     /** The tip inside the amount; 0 for none (D127). */
     tipMinor: bigint('tip_minor', { mode: 'number' }).notNull().default(0),
+    /**
+     * A booking's prepayment this payment takes off the table's bill (D181, #682): claimed with the
+     * lines, the credit of `advance_reservation_id`'s prepayment; 0 for none. The close carries it
+     * as one discount, so the card pays the lines less it, plus the tip.
+     */
+    advanceMinor: bigint('advance_minor', { mode: 'number' }).notNull().default(0),
+    /**
+     * The reservation whose prepayment `advance_minor` is (D181); null when it is 0. Same tenant (the
+     * key below). One payment holds a reservation's credit at a time
+     * (`payments_advance_reservation_unique`): a released or stranded payment, which never closed,
+     * lets it go; every other state keeps it (`unconfirmed` included, D127 3.10).
+     */
+    advanceReservationId: text('advance_reservation_id'),
     /** What was captured, once captured: never above the amount held. */
     capturedMinor: bigint('captured_minor', { mode: 'number' }),
     /**
@@ -2992,6 +3016,11 @@ export const payments = restro.table(
       foreignColumns: [reservations.tenantId, reservations.id],
     }),
     foreignKey({
+      name: 'payments_advance_reservation_fk',
+      columns: [t.tenantId, t.advanceReservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
+    }),
+    foreignKey({
       name: 'payments_song_request_fk',
       columns: [t.tenantId, t.songRequestId],
       foreignColumns: [songRequests.tenantId, songRequests.id],
@@ -3022,6 +3051,13 @@ export const payments = restro.table(
     index('payments_reservation_id_idx')
       .on(t.reservationId)
       .where(sql`${t.reservationId} is not null`),
+    // One deduction per reservation (D181, #682): the payment that claimed its credit, until it is
+    // released or stranded without a close. Two phones claiming one credit: the second fails here.
+    uniqueIndex('payments_advance_reservation_unique')
+      .on(t.advanceReservationId)
+      .where(
+        sql`${t.advanceReservationId} is not null and ${t.state} not in ('released', 'stranded')`,
+      ),
     // One song request's payments (#521): the capture at the play-mark, and every release.
     index('payments_song_request_id_idx')
       .on(t.songRequestId)
@@ -3059,6 +3095,11 @@ export const payments = restro.table(
     check(
       'payments_amounts',
       sql`${t.tipMinor} >= 0 and (${t.amountMinor} is null or ${t.amountMinor} >= ${t.tipMinor})`,
+    ),
+    // An advance is a table's bill's (D181): an on-bill payment's, with its reservation.
+    check(
+      'payments_advance',
+      sql`${t.advanceMinor} >= 0 and (${t.advanceMinor} = 0) = (${t.advanceReservationId} is null) and (${t.advanceMinor} = 0 or ${t.kind} = 'on_bill') and (${t.advanceReservationId} is null or ${t.advanceReservationId} ~ '^rv_[0-9A-Za-z]+$')`,
     ),
     check(
       'payments_captured_minor',
@@ -4477,6 +4518,48 @@ export const songs = restro.table(
 )
 
 /**
+ * What the music search has spent of the service's daily allowance, one row per the service's own
+ * quota day (D182; #522). Platform-wide, like the catalogue beside it and like the allowance
+ * itself: the key is Restro's, not a venue's, and the ration is the whole platform's.
+ *
+ * `quota_date` is the *service's* day, not ours: "Daily quotas reset at midnight Pacific Time
+ * (PT)" (developers.google.com/youtube/v3/determine_quota_cost, read 2026-11-30), so the caller
+ * works the date out in `America/Los_Angeles` and never in the venue's time zone or in UTC. One
+ * row per provider kind, so a second service would ration separately.
+ *
+ * The ceiling is deliberately *not* a column: it is the service's own published number, and it
+ * belongs in code with its source cited, where a reader can see where it came from. The row holds
+ * only what we have spent — counted before the call and never given back, because the service
+ * charges a unit for an invalid request too ("All API requests, including invalid requests, incur
+ * a quota cost of at least one point", same page). That is why there is no rollback.
+ *
+ * Upserted through `withSystem` by `apps/web/src/music/`, as `worker_heartbeats` is upserted by
+ * the worker: it is the search layer's own operational state, neither menu data nor a service row
+ * of a venue's night. It carries `source`, `actor` and `job` all the same (rule 2), and no layer.
+ * Old rows are the purge job's to drop (Martin, 11-30); nothing else ever deletes one.
+ */
+export const musicSearches = restro.table(
+  'music_searches',
+  {
+    /** The music service, as its package names itself. */
+    providerKind: text('provider_kind').notNull(),
+    /** The service's own quota day (see above), as a date with no time zone of its own. */
+    quotaDate: date('quota_date', { mode: 'string' }).notNull(),
+    /** How many calls of the rationed bucket have been counted against that day. */
+    spent: integer('spent').notNull().default(0),
+    firstSpentAt: timestamp('first_spent_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSpentAt: timestamp('last_spent_at', { withTimezone: true }).notNull().defaultNow(),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    primaryKey({ name: 'music_searches_pkey', columns: [t.providerKind, t.quotaDate] }),
+    check('music_searches_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
+    check('music_searches_spent', sql`${t.spent} >= 0`),
+    ...provenanceChecks('music_searches', t),
+  ],
+)
+
+/**
  * A venue's prices for song requests (`pl_`), as a list with one row rather than a column on the
  * settings (D162 point 4; decision log row 1.10a point 3): a price change mid-night must not
  * re-price the requests already waiting, so each price is its own row, each request names the row
@@ -4709,6 +4792,12 @@ export const songRequests = restro.table(
     /** Who approved or refused the greeting (the service actor's text). */
     greetingBy: text('greeting_by'),
     greetingAt: timestamp('greeting_at', { withTimezone: true }),
+    /**
+     * True once the guest has sent a refused greeting again (D185 part 3): one re-send per request,
+     * and the second refusal is final. It has to be stored because nothing else tells it: after the
+     * re-send the greeting reads `waiting` again, and after the second refusal `refused` again.
+     */
+    greetingResent: boolean('greeting_resent').notNull().default(false),
     status: text('status').notNull().default('waiting'),
     /** The phone's action id (idempotency); cleared at the end of the service day. */
     actionId: text('action_id'),
@@ -4791,6 +4880,11 @@ export const songRequests = restro.table(
       'song_requests_greeting_answered',
       sql`(${t.greetingAt} is null) = (${t.greetingBy} is null) and (${t.greetingState} is null or ${t.greetingState} = 'waiting' or ${t.greetingAt} is not null)`,
     ),
+    // A greeting is sent again only while it has words to send again.
+    check(
+      'song_requests_greeting_resent',
+      sql`not ${t.greetingResent} or ${t.greetingText} is not null`,
+    ),
     check(
       'song_requests_greeting_by',
       sql`${t.greetingBy} is null or ${t.greetingBy} ~ ${SERVICE_ACTOR_PATTERN}`,
@@ -4855,6 +4949,24 @@ export const songSupports = restro.table(
     guestSessionHash: text('guest_session_hash').notNull(),
     /** The name this guest chose to show, or null for none (D162). */
     guestName: text('guest_name'),
+    /**
+     * The phone's action id for the tap that wrote this row, which is what makes a lost answer
+     * harmless: the same tap again is answered with this row instead of being refused. It is the
+     * row's own key and not the payment's, because **a free support has no payment** to carry one
+     * (`payment_id` below) — reaching the support through its payment made the guarantee hold for a
+     * paid tap and not for a free one (#751). Null on a row written before migration `0071`.
+     *
+     * **A known limit, because this is one row per guest per request and not one row per tap.** A
+     * guest who takes his support back and stands behind the request again reuses this row, and the
+     * newest tap's id overwrites the one before it: so a stale replay of a tap older than the
+     * current one finds nothing and is refused `already_supporting`. The alternative, keeping the
+     * first tap's id, would leave the newest tap with no idempotency at all, and a row per tap is
+     * not worth a table for a corner two taps and a withdrawal deep. What must never happen is a
+     * replay reviving a support the guest deliberately withdrew, which is why the lookup in
+     * `core/service/songs/ask.ts` matches withdrawn rows too and answers from them rather than
+     * walking on into the insert.
+     */
+    actionId: text('action_id'),
     /** This guest's payment; null only on a free request, which has none (D162). */
     paymentId: text('payment_id'),
     /** Whether this support was free: the switch that says whether it has a payment. */
@@ -4875,6 +4987,15 @@ export const songSupports = restro.table(
     supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
     /** When this guest took his own support back (D166), leaving the others' standing. */
     withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+    /**
+     * The sha-256 of the card key behind this support's hold (#747), so a second support on the same
+     * card behind one request can be told from a second guest. A hash, never the key; backend only
+     * (never in a log line, the queue file, a snapshot or the guest API); compared only within one
+     * venue's request; null where the key was null (no charge yet, or the provider did not say),
+     * for a free support, and once the night's sweep has cleared it. No unique index: one card may
+     * legitimately stand behind two different requests.
+     */
+    cardHash: text('card_hash'),
     ...serviceProvenance(),
   },
   (t) => [
@@ -4882,6 +5003,10 @@ export const songSupports = restro.table(
       name: 'song_supports_pkey',
       columns: [t.tenantId, t.songRequestId, t.guestSessionHash],
     }),
+    // One tap writes one support, as it writes one request and one payment (`song_requests`,
+    // `payments`, `payment_holds`, `sent_orders` all declare the same pair). Nulls pass a unique
+    // constraint, so the rows written before `0071` need no backfill.
+    unique('song_supports_tenant_id_action_id_unique').on(t.tenantId, t.actionId),
     venueFk('song_supports', t),
     foreignKey({
       name: 'song_supports_request_fk',
@@ -4905,6 +5030,11 @@ export const songSupports = restro.table(
       sql`${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$'`,
     ),
     check('song_supports_guest_session_hash', sql`${t.guestSessionHash} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'song_supports_card_hash',
+      sql`${t.cardHash} is null or ${t.cardHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check('song_supports_action_id', sql`${t.actionId} is null or ${t.actionId} ~ ${NAME_PATTERN}`),
     check(
       'song_supports_guest_name',
       sql`${t.guestName} is null or length(btrim(${t.guestName})) between 1 and 40`,

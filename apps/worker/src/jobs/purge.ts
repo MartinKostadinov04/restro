@@ -16,11 +16,15 @@
 //                 `versionsToPurge`, the change log past two months, and the service rows past
 //                 their retention (#84, D111, D122 §7: `purgeService`), the payments 18 months
 //                 after they settled among them (#112), and the provider's notices 18 months
-//                 after they arrived (#166: `purgeProviderNotices`, outside any organisation).
+//                 after they arrived (#166: `purgeProviderNotices`, outside any organisation),
+//                 and the song rows nothing refers to any more with the search's spent days
+//                 (#522: `purgeCatalogue`, outside any organisation too).
 //
 // A venue's payments are money records kept 18 months (D122 §9): a deleted venue is purged only
 // once every payment of it is due (#112, with D83), so its purge waits (`payments_kept`) while one
-// is not settled, waits for a manager's answer, has an open dispute, or is inside its 18 months.
+// is not settled, has an open dispute, or is inside its 18 months. One still waiting for a
+// manager's answer is due at its 18 months like the rest (Martin 12-03): a deleted venue's staff
+// can answer nothing, and the question would otherwise hold the venue's purge for ever.
 //
 // Every purge is one transaction on the purge role, scoped to the tenant (row-level security
 // applies to that role as to the app's), and ends with a content-free `purge_log` row. The files
@@ -77,12 +81,14 @@ import {
   jobRuns,
   menuRoutes,
   menus,
+  musicSearches,
   nodes,
   placements,
   places,
   publishPointers,
   purgeLog,
   snapshots,
+  songs,
   sourceLinks,
   sourceRecords,
   tags,
@@ -117,6 +123,9 @@ import { type RunReport, trackedRun } from '../sync/run'
 // `withoutSecrets` is the backup job's, and exported for this: the two jobs that belong to no
 // venue tell the same team chat, and neither may put a connection string in a message.
 import { withoutSecrets } from './db-backup'
+// The refresh job's own read of what still refers to a song: one definition, used by the job that
+// keeps those rows fresh and by the step that erases the rest.
+import { referredSongIds } from './song-refresh'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
 export interface PurgeJobDeps {
@@ -445,12 +454,16 @@ export const PAYMENT_NAMING_TABLES: readonly string[] = [
 ]
 
 /**
- * A payment past its retention (#112): settled 18 months ago (`retain_until`), and neither waiting
- * for a manager's answer nor disputed and still open. Its lines and steps go with it.
+ * A payment past its retention (#112): settled 18 months ago (`retain_until`), and not disputed
+ * and still open. Its lines and steps go with it. One waiting for a manager's answer (`unconfirmed`)
+ * is due like any other (Martin 12-03): the 18 months cover the longest card dispute window, an
+ * unanswered question does not lengthen that purpose, and the venue's own records of the sale are
+ * its receipt and the provider's statement, not this row. Every move into `unconfirmed` sets
+ * `settled_at` (the `payments_settled` check) and `retain_until` with it.
  */
 function paymentDue(now: SQL | Date): SQL {
   return sql`settled_at is not null and retain_until is not null and retain_until <= ${now}
-    and state <> 'unconfirmed' and (dispute is null or dispute <> 'open')`
+    and (dispute is null or dispute <> 'open')`
 }
 
 /** True while a payment of the venue is not due: the venue's purge waits for it. */
@@ -982,7 +995,18 @@ export async function purgeVersions(
   return { purged: gone.length }
 }
 
-/** Erases the deleted areas and tables of a venue that waited 30 days (D95), tombstoning their codes. */
+/**
+ * Erases the deleted areas and tables of a venue that waited 30 days (D95), tombstoning their
+ * codes.
+ *
+ * What holds one back (#706): a table is erased only while no row of another kind names it, and an
+ * area only while no table of it and no reservation that asked for it is left. Each of those keys
+ * is `on delete no action`, so a row left naming the parent does not erase anything wrongly — it
+ * aborts the whole step, which from outside looks exactly like nothing being due. A `not exists`
+ * per key is what keeps the step honest: the parent waits, visibly, for the row that names it.
+ * The areas are read **after** the tables went, so an area whose last table went in this run goes
+ * with it rather than a day later.
+ */
 export async function purgeTables(
   deps: { readonly purgePool: DbPool; readonly store: PublishStore },
   input: { readonly tenantId: string; readonly venueId: string; readonly now: Date },
@@ -1011,17 +1035,17 @@ export async function purgeTables(
           sql`not exists (select 1 from restro.payments s
                            where s.table_id = ${venueTables.id}
                               or s.payment_table_id = ${venueTables.id})`,
+          // One line of a split bill can name a table its own payment does not (D160 §2), so the
+          // payments guard above does not cover it: a line goes with its payment, at the money's
+          // own 18 months (`deleteDuePayments`), and the table waits for that.
+          sql`not exists (select 1 from restro.payment_lines s where s.table_id = ${venueTables.id})`,
+          // A spot of the floor plan keeps its table link while the plan has it (D134): the link
+          // is how orders at that spot reach a bill. Spots are the venue's own rows and go with
+          // the venue (D83), so a table a spot still names waits for the venue's purge.
+          sql`not exists (select 1 from restro.spots s where s.table_id = ${venueTables.id})`,
         ),
       )
-    const areaRows = await tx
-      .select({ id: areas.id })
-      .from(areas)
-      .where(
-        and(eq(areas.venueId, venueId), isNotNull(areas.archivedAt), lte(areas.archivedAt, due)),
-      )
     const tableIds = tableRows.map((row) => row.id)
-    const areaIds = areaRows.map((row) => row.id)
-    if (tableIds.length === 0 && areaIds.length === 0) return { tables: 0, areas: 0, files: [] }
     const counts: Counts = {}
     if (tableIds.length > 0) {
       count(
@@ -1049,6 +1073,27 @@ export async function purgeTables(
           .returning({ id: venueTables.id }),
       )
     }
+    // The areas, read once the tables of this run have gone: a table names its area with
+    // `on delete no action` and NOT NULL, so an area with a table left — one held back by a guard
+    // above — waits for it instead of aborting the step.
+    const areaRows = await tx
+      .select({ id: areas.id })
+      .from(areas)
+      .where(
+        and(
+          eq(areas.venueId, venueId),
+          isNotNull(areas.archivedAt),
+          lte(areas.archivedAt, due),
+          sql`not exists (select 1 from restro.tables t where t.area_id = ${areas.id})`,
+          // Where an online booking asked to sit (#580): the reservation is kept and says where
+          // the party asked for, so the area it names waits for the venue's own purge.
+          sql`not exists (select 1 from restro.reservations r where r.requested_area_id = ${areas.id})`,
+        ),
+      )
+    const areaIds = areaRows.map((row) => row.id)
+    // Nothing was due: no tombstone and no purge log row, as a run that erases nothing writes
+    // nothing.
+    if (tableIds.length === 0 && areaIds.length === 0) return { tables: 0, areas: 0, files: [] }
     if (areaIds.length > 0) {
       count(
         counts,
@@ -1108,9 +1153,117 @@ export async function purgeProviderNotices(
   })
 }
 
+/**
+ * How long a song row may go unrefreshed before the purge drops it (#522; D174). The provider's
+ * policies cap stored data at thirty calendar days and then require it to be deleted or refreshed;
+ * the refresh job asks about every row something refers to at twenty-one days, so a row still here
+ * at thirty is one nothing refers to, or one the service no longer returns. Either way it goes.
+ */
+export const SONG_CACHE_DAYS = 30
+
+/**
+ * How long the search's daily counts are kept (#522). They are a count per day of the platform's
+ * ration, not a record of anything: a quarter is enough to see a season of a club's evenings and
+ * judge whether the ration holds, and the change log keeps two months for the same kind of reason
+ * (D96).
+ */
+export const RATION_DAYS = 92
+
+/** How many song rows one run looks at, and how many go in one statement. */
+const SONGS_PER_RUN = 2_000
+const SONGS_PER_STATEMENT = 100
+
+/**
+ * Erases the song rows nothing refers to any more, and the search's spent days past their quarter
+ * (#522; D174 point 4, D83: never from app code). Like the provider's notices, the catalogue
+ * belongs to no venue, so this runs once per tick outside any organisation, as `restro_purge`.
+ *
+ * A song is kept while a request at any venue or a live cooldown names it (D174 point 1), and both
+ * keys into `songs` are `on delete restrict`. A transaction with no tenant set sees none of those
+ * rows, because row-level security hides them from the purge role as from the app's: a `not exists`
+ * over them here would be true of every song and the key would abort the step. So the referrers are
+ * read the way the refresh job reads them — each organisation in its own transaction, on the app
+ * pool, reads only — and only the rows no organisation named are erased.
+ *
+ * A guest can ask for a song between that read and the delete. That race is answered by erasing in
+ * small batches, each in its own transaction, and retrying a batch that failed one row at a time:
+ * the song he just asked for stays and is counted in `kept`, and nothing else is held up by it.
+ */
+export async function purgeCatalogue(
+  deps: {
+    readonly purgePool: DbPool
+    readonly pool: DbPool
+    /** Says why a row could not go: never swallowed, because a purge that fails quietly is the
+     * one thing a purge must not do (D83). */
+    readonly log?: { readonly warn: (fields: object, message: string) => void }
+  },
+  input: { readonly now: Date },
+): Promise<{ songs: number; kept: number; days: number }> {
+  const stale = cutoff(input.now, SONG_CACHE_DAYS)
+  const due = await withSystemPurge(deps.purgePool, (tx) =>
+    tx
+      .select({ id: songs.id })
+      .from(songs)
+      .where(lte(songs.refreshedAt, stale))
+      .limit(SONGS_PER_RUN),
+  )
+  const referred = await referredSongIds(
+    deps.pool,
+    due.map((row) => row.id),
+  )
+  const free = due.flatMap((row) => (referred.has(row.id) ? [] : [row.id]))
+
+  let erased = 0
+  let kept = 0
+  for (let at = 0; at < free.length; at += SONGS_PER_STATEMENT) {
+    const batch = free.slice(at, at + SONGS_PER_STATEMENT)
+    try {
+      erased += await deleteSongs(deps.purgePool, batch)
+    } catch {
+      // One row of the batch was asked for in the meantime: let the others go, one by one.
+      for (const id of batch) {
+        try {
+          erased += await deleteSongs(deps.purgePool, [id])
+        } catch (error) {
+          kept += 1
+          deps.log?.warn({ err: error, song: id }, 'purge: a song row could not go yet')
+        }
+      }
+    }
+  }
+  const days = await withSystemPurge(deps.purgePool, async (tx) => {
+    const rows = await deleteRows(
+      tx,
+      'music_searches',
+      sql`${musicSearches.quotaDate} < ${cutoff(input.now, RATION_DAYS).toISOString().slice(0, 10)}`,
+    )
+    return rows.length
+  })
+  return { songs: erased, kept, days }
+}
+
+/** One statement, in its own transaction: how many of `ids` went. */
+async function deleteSongs(purgePool: DbPool, ids: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0
+  return withSystemPurge(
+    purgePool,
+    async (tx) => (await deleteRows(tx, 'songs', idIn('id', ids))).length,
+  )
+}
+
 /** The alert kinds that end by themselves (`closesItself`): nobody presses Done on them. */
 const SELF_CLOSING_KINDS = Object.entries(ALERT_RULES)
   .filter(([, rule]) => rule.closesItself)
+  .map(([kind]) => kind)
+
+/**
+ * The alert kinds only an answer closes (`closesByAnswer`): a card payment's question, and a
+ * guest's song report (#530), whose reply is kept on the alert alone. Erasing an unanswered one at
+ * 31 days would lose a question nobody has answered, so it stays while open; but nobody may answer
+ * one for ever, so it goes at the record cutoff like every other record of the night (D83).
+ */
+const ANSWER_CLOSING_KINDS = Object.entries(ALERT_RULES)
+  .filter(([, rule]) => rule.closesByAnswer && !rule.closesItself)
   .map(([kind]) => kind)
 
 /** `id in (...)` over `ids`; false for none. */
@@ -1128,7 +1281,8 @@ function idIn(column: string, ids: readonly string[]): SQL {
  * service day (`serviceRetentionCutoffs`: a day is due only once it ended that long ago):
  *
  *   - after 31 days: the notes, the waiter calls, the alerts (but an open one of a kind that ends
- *     by itself, a pause's, stays while it is open), the lifted pauses (an active pause is never
+ *     by itself, a pause's, stays while it is open, and so does one that closes by an answer, a
+ *     payment's question or a guest's report, until the 18-month cutoff), the lifted pauses (an active pause is never
  *     erased: it makes the menu more cautious, rule 5), the table orders of ended sittings, and
  *     the `night` Log entries;
  *   - after 18 months: the `record` Log entries;
@@ -1137,7 +1291,7 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *     any more. A row without `retain_until` is never due.
  *   - at their `retain_until` (18 months after they settled, #112): the payments with their lines
  *     and steps, first, so the sent orders and sittings they name may go in the same run. One
- *     waiting for a manager's answer or with an open dispute is kept.
+ *     with an open dispute is kept; one waiting for a manager's answer is not.
  *
  * The song requests (#521) go by the same two classes: the night's working set after 31 days (the
  * awaiting-play set, the cooldowns), one supporter's row and his request after 18 months, with the
@@ -1145,11 +1299,12 @@ function idIn(column: string, ids: readonly string[]): SQL {
  * that was his hold; the request goes after them, because a payment names its request. The venue's
  * song settings stay: they are the venue's, not the night's, and go with the venue.
  *
- * Then the archived staff members past their `retain_until` that no `record` entry names any
- * more, with their assignments, and the push subscriptions revoked 31 days ago (by the account or
- * by the push service's 404/410; #83). An alert's delivery state is in its `details` and goes with
- * it. `service_days` keeps the totals. A run that erases anything
- * writes one content-free `purge_log` row of kind `service` with the counts.
+ * Then the archived staff members past their `retain_until` that nothing kept names any more —
+ * no `record` entry, no reservation they took, no private note of theirs, no shared device they
+ * were last on (#706) — with their assignments, and the push subscriptions revoked 31 days ago
+ * (by the account or by the push service's 404/410; #83). An alert's delivery state is in its
+ * `details` and goes with it. `service_days` keeps the totals. A run that erases anything writes
+ * one content-free `purge_log` row of kind `service` with the counts.
  */
 export async function purgeService(
   deps: { readonly purgePool: DbPool },
@@ -1241,8 +1396,12 @@ export async function purgeService(
         'waiter_calls',
         await deleteRows(tx, 'waiter_calls', sql`${ofVenue} and service_date < ${night}`),
       )
-      // An open alert that ends by itself (a pause's) stays while it is open: erased under a pause
-      // still on, it would be raised again as new and told to everyone a second time.
+      // An open alert (`done_at is null`; nothing else says open) that ends by itself (a pause's)
+      // stays while it is open: erased under a pause still on, it would be raised again as new and
+      // told to everyone a second time. One only an answer closes (a payment's question, a guest's
+      // report) stays too, but only until the record cutoff: unanswered for 18 months it goes, so
+      // nothing is kept for ever. A report left at "reviewing" has no `done_at` and is kept;
+      // answered, it has one and goes at 31 days.
       count(
         counts,
         'alerts',
@@ -1250,7 +1409,9 @@ export async function purgeService(
           tx,
           'alerts',
           sql`${ofVenue} and service_date < ${night}
-              and (done_at is not null or not (${idIn('kind', SELF_CLOSING_KINDS)}))`,
+              and (done_at is not null
+                   or not (${idIn('kind', SELF_CLOSING_KINDS)}
+                           or (${idIn('kind', ANSWER_CLOSING_KINDS)} and service_date >= ${record})))`,
         ),
       )
       count(
@@ -1344,13 +1505,25 @@ export async function purgeService(
         ),
       )
     }
-    // Archived staff members, once no record entry names them (as its actor or in its details).
+    // Archived staff members, once no record entry names them (as its actor or in its details)
+    // and no other kept row of the organisation names them either (#706). Each of those keys is
+    // `on delete no action`, so a row left naming the member does not erase anything wrongly — it
+    // aborts this whole step, and an aborted step looks from outside exactly like nothing being
+    // due. A `not exists` per key keeps the step running and holds the member back instead: the
+    // reservation he took, the private note he wrote and the device he was last on are all rows a
+    // decision keeps (D140: nothing about a guest is wiped on a timer), so the person's row waits
+    // for them, as it already waits for a record Log entry that names him.
     const archivedAndFree = sql`archived_at is not null and retain_until is not null
       and retain_until <= ${now}
       and not exists (select 1 from restro.log_entries l
                        where l.retention = 'record'
                          and (l.actor = 'staff:' || staff_members.id
-                              or l.details ->> 'staffMemberId' = staff_members.id))`
+                              or l.details ->> 'staffMemberId' = staff_members.id))
+      and not exists (select 1 from restro.reservations r where r.made_by = staff_members.id)
+      and not exists (select 1 from restro.guest_private_notes n
+                       where n.staff_member_id = staff_members.id)
+      and not exists (select 1 from restro.shared_devices d
+                       where d.person_staff_member_id = staff_members.id)`
     count(
       counts,
       'staff_assignments',
@@ -1533,6 +1706,18 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
           if (notices > 0) context.log.info({ notices }, 'purge: provider notices erased')
         } catch (error) {
           context.log.warn({ err: error }, 'purge: provider notices failed')
+        }
+        // The catalogue is nobody's venue either (#522), and its own step for the same reason.
+        try {
+          const caught = await purgeCatalogue(
+            { purgePool, pool: context.pool, log: context.log },
+            { now },
+          )
+          if (caught.songs > 0 || caught.days > 0 || caught.kept > 0) {
+            context.log.info(caught, 'purge: song rows and spent search days erased')
+          }
+        } catch (error) {
+          context.log.warn({ err: error }, 'purge: the catalogue failed')
         }
         for (const { id: tenantId } of organizations) {
           await trackedRun(

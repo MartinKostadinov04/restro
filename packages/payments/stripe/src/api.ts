@@ -21,6 +21,8 @@ export const CardDetailsSchema = z.looseObject({
   /** "a future timestamp at which the charge will be automatically refunded if uncaptured" (unix seconds). */
   capture_before: z.int().positive().nullish(),
   authorization_code: z.string().nullish(),
+  /** The card's fingerprint: the same for the same card (#747). Sent only with Payment Methods Read. */
+  fingerprint: z.string().nullish(),
   three_d_secure: z.looseObject({ result: z.string().nullish() }).nullish(),
 })
 

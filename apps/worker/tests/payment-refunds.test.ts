@@ -186,6 +186,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       captureBefore: null,
       threeDs: 'authenticated',
       authorisationCode: null,
+      cardKey: null,
     })
     return { paymentId, refundId, ref }
   }

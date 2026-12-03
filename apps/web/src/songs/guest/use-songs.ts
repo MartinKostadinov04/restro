@@ -1,0 +1,658 @@
+'use client'
+
+// The host's side of the guest's song screen (#524): what the venue takes and his own requests
+// (`GET /api/songs`), the search, the ask, the card step, the withdrawal and his own report on one
+// of his requests (#530). Nothing here is a table: the venue is the page's own address (D170), and
+// he is the server's cookie (D165).
+//
+// **Tonight's queue is a published file** (#525, rule 4): the room's list comes from
+// `q/<venue id>.json` on the CDN and never from the database, read again on the cadence of the
+// file's own cache rule. Supporting one of its requests (#528) is a call of its own
+// (`POST /api/songs/support`) with its own action id per request, so a lost answer costs nothing
+// twice; his own card step follows it exactly as it follows an ask.
+//
+// **No local success (D72).** A request shows only once the server's own read says it is his; the
+// ask's answer only starts the card step. The card step is followed by its handle (the page's
+// secret, kept in this tab, never in an address) until the hold stands or ends.
+//
+// The card form is mounted only through `connectors/card-forms` (D127). Nothing here estimates a
+// time: the one clock it keeps is the form's own deadline, which the server states.
+
+import type { SongQueueFile } from '@restro/core'
+import {
+  type GuestSongRefusal,
+  SONG_MIN_LETTERS,
+  type SongAskReply,
+  SongAskReplySchema,
+  type SongChoice,
+  type SongPaymentReply,
+  SongPaymentReplySchema,
+  type SongQueueView,
+  type SongReportReason,
+  SongReportReplySchema,
+  SongResendGreetingReplySchema,
+  type SongSearchStatus,
+  SongSupportReplySchema,
+  type SongsBinding,
+  type SongsState,
+  SongsStateSchema,
+  SongWithdrawReplySchema,
+  songQueueViewOf,
+} from '@restro/shell'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { searchSongsAction } from '@/music/actions'
+import { CDN_BASE } from '../../guest/cdn'
+import { type TabStorage, tabStorage } from '../../guest/context'
+import { type LoadDeps, loadSongQueueFile } from '../../guest/load'
+
+/** How long the page waits after the last keystroke before it searches. */
+const TYPING_PAUSE_MS = 350
+/** How often it asks how a card step stands while one is open. */
+const PAYMENT_POLL_MS = 2_000
+/** How often it reads his requests while any is still going. */
+const STATE_POLL_MS = 6_000
+/**
+ * How often the room's queue file is read (#528). The file's own cache rule is fifteen seconds and
+ * the worker writes it at most once every five (`SONG_QUEUE_MERGE_SECONDS`), so reading it faster
+ * than this only costs the CDN a round trip and tells a phone nothing new.
+ */
+const QUEUE_POLL_MS = 15_000
+
+const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
+const keptKey = (venueId: string) => `restro.songs.payment.${venueId}`
+const returnedKey = (venueId: string) => `restro.songs.payment.returned.${venueId}`
+
+interface KeptPayment {
+  readonly requestId: string
+  readonly handle: string
+}
+
+function readKept(storage: TabStorage | null, venueId: string): KeptPayment | null {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(keptKey(venueId)) ?? 'null')
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const { requestId, handle } = parsed as Record<string, unknown>
+    if (typeof requestId !== 'string' || typeof handle !== 'string') return null
+    return HANDLE_PATTERN.test(handle) ? { requestId, handle } : null
+  } catch {
+    return null
+  }
+}
+
+function writeKept(storage: TabStorage | null, venueId: string, kept: KeptPayment | null): void {
+  try {
+    if (kept === null) storage?.removeItem(keptKey(venueId))
+    else storage?.setItem(keptKey(venueId), JSON.stringify(kept))
+  } catch {
+    // Nothing kept: this page still follows the payment until it is reloaded.
+  }
+}
+
+/**
+ * Everything the face's screen draws and does (the shell's `SongsBinding`), and what the page needs
+ * to mount the card form: the form's own two calls (`cardReturned`, `markRedirect`). The slot the
+ * face receives is made from these by `use-song-pay-form.ts`.
+ */
+export interface Songs extends Omit<SongsBinding, 'payForm'> {
+  /** Called by the card form when the guest is back from a redirect or the form confirmed. */
+  readonly cardReturned: () => void
+  readonly markRedirect: (on: boolean) => void
+}
+
+/** The song screen's state for one venue. */
+export function useSongs(
+  ids: { readonly organization: string; readonly venue: string } | null,
+): Songs {
+  const organization = ids?.organization ?? null
+  const venue = ids?.venue ?? null
+  const [stage, setStage] = useState<Songs['stage']>('loading')
+  const [state, setState] = useState<SongsState | null>(null)
+  const [reads, setReads] = useState(0)
+  const [query, setQuery] = useState('')
+  const [searchStatus, setSearchStatus] = useState<SongSearchStatus>('idle')
+  const [hits, setHits] = useState<readonly SongChoice[]>([])
+  const [narrowed, setNarrowed] = useState(false)
+  const [wider, setWider] = useState(0)
+  const [picked, setPicked] = useState<SongChoice | null>(null)
+  const [name, setName] = useState('')
+  const [greeting, setGreeting] = useState('')
+  const [standaloneGreeting, setStandaloneGreeting] = useState('')
+  const [sentGreetings, setSentGreetings] = useState<Readonly<Record<string, string>>>({})
+  const [asking, setAsking] = useState(false)
+  const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
+  const [joined, setJoined] = useState<string | null>(null)
+  const [withdrawing, setWithdrawing] = useState<string | null>(null)
+  const [resendingTied, setResendingTied] = useState<string | null>(null)
+  const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
+  const [queueReads, setQueueReads] = useState(0)
+  const [supporting, setSupporting] = useState<string | null>(null)
+  const [reporting, setReporting] = useState<string | null>(null)
+  const [reportRefusal, setReportRefusal] = useState<SongsBinding['reportRefusal']>(null)
+  const [kept, setKept] = useState<KeptPayment | null>(null)
+  const [reply, setReply] = useState<SongPaymentReply | null>(null)
+  const returned = useRef(false)
+  const [nudge, setNudge] = useState(0)
+  // One action id per tap that is still unanswered: the same tap again is the same request.
+  const actionId = useRef<string | null>(null)
+  /** The same, per request he is supporting: one unanswered support each (#528). */
+  const supportActions = useRef(new Map<string, string>())
+  /** The same, per request he reports: the same tap again is the same report (#530). */
+  const reportActions = useRef(new Map<string, string>())
+  const widerNext = useRef(false)
+
+  const refresh = useCallback(() => setReads((n) => n + 1), [])
+  const refreshQueue = useCallback(() => setQueueReads((n) => n + 1), [])
+  const files = useMemo<LoadDeps>(() => ({ fetch: (url) => fetch(url), base: CDN_BASE }), [])
+
+  // Tonight's queue, from the published file every phone in the room reads (#525, rule 4). No file
+  // is "nothing is waiting", never an error; a read that fails leaves the list as it was.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `queueReads` only re-runs the read
+  useEffect(() => {
+    if (venue === null) return
+    let alive = true
+    loadSongQueueFile(files, venue).then(
+      (file) => {
+        if (alive) setQueueFile(file)
+      },
+      () => {
+        // The next read tries again.
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [files, venue, queueReads])
+
+  useEffect(() => {
+    if (venue === null) return
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshQueue()
+    }, QUEUE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [venue, refreshQueue])
+
+  // Which of the room's requests this phone already stands behind is his own reading's to say, so
+  // the queue's view is built from both and never from a local success (D72, D166).
+  const queue = useMemo<SongQueueView | null>(
+    () => (queueFile === null ? null : songQueueViewOf(queueFile, state?.mine ?? [])),
+    [queueFile, state],
+  )
+
+  // What the venue takes and his own requests.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` only re-runs the read
+  useEffect(() => {
+    if (organization === null || venue === null) return
+    let alive = true
+    const query = new URLSearchParams({ organization, venue })
+    fetch(`/api/songs?${query}`, { cache: 'no-store' })
+      .then(async (response) => {
+        const parsed = SongsStateSchema.safeParse(await response.json())
+        if (!alive) return
+        if (response.ok && parsed.success) {
+          const read = parsed.data
+          setState(read)
+          setStage('ready')
+          // A row that now reads a report back has had its answer, so a refusal left on it is
+          // stale: the row shows the report alone. The face also refuses to draw one beside a
+          // report it can see, because a render-time truth cannot race this read (#530).
+          setReportRefusal((now) =>
+            now !== null && read.mine.some((row) => row.id === now.requestId && row.report !== null)
+              ? null
+              : now,
+          )
+        } else setStage((now) => (now === 'ready' ? now : 'failed'))
+      })
+      .catch(() => {
+        if (alive) setStage((now) => (now === 'ready' ? now : 'failed'))
+      })
+    return () => {
+      alive = false
+    }
+  }, [organization, venue, reads])
+
+  // His requests are read again while any is still going (a place moves, the DJ takes it).
+  const going = state?.mine.some((request) => !request.withdrawn && request.status !== 'played')
+  useEffect(() => {
+    if (going !== true) return
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh()
+    }, STATE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [going, refresh])
+
+  // A card step this tab is following (a reload, or back from the bank's check).
+  useEffect(() => {
+    if (venue === null) return
+    const storage = tabStorage()
+    try {
+      if (storage?.getItem(returnedKey(venue)) !== null) returned.current = true
+      storage?.removeItem(returnedKey(venue))
+    } catch {
+      // Nothing kept: the poll still finds where it stands.
+    }
+    setKept(readKept(storage, venue))
+  }, [venue])
+
+  // Asks how the hold stands until it settles; `returned` tells the server the guest is back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `nudge` only re-runs the ask
+  useEffect(() => {
+    if (kept === null || organization === null || venue === null) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const query = new URLSearchParams({ organization, venue })
+    const forget = () => {
+      writeKept(tabStorage(), venue, null)
+      setKept(null)
+      setReply(null)
+      refresh()
+    }
+    const ask = async () => {
+      try {
+        const response = await fetch(`/api/songs/payment?${query}`, {
+          method: returned.current ? 'POST' : 'GET',
+          headers: { 'X-Restro-Payment': kept.handle },
+          cache: 'no-store',
+        })
+        returned.current = false
+        if (!alive) return
+        if (response.status === 404) return forget()
+        const parsed = SongPaymentReplySchema.safeParse(await response.json())
+        if (!alive) return
+        if (response.ok && parsed.success) {
+          setReply(parsed.data)
+          if (parsed.data.state !== 'preparing' && parsed.data.state !== 'form') return forget()
+        }
+      } catch {
+        // The next ask tries again.
+      }
+      if (alive) timer = setTimeout(() => void ask(), PAYMENT_POLL_MS)
+    }
+    void ask()
+    return () => {
+      alive = false
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [kept, organization, venue, nudge, refresh])
+
+  // The search: three letters, a short pause, one call; a newer one cancels the older answer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `wider` re-runs it by hand
+  useEffect(() => {
+    const typed = query.trim()
+    if (organization === null || venue === null) return
+    if (typed.length < SONG_MIN_LETTERS) {
+      setSearchStatus('idle')
+      setHits([])
+      return
+    }
+    let alive = true
+    const asWider = widerNext.current
+    widerNext.current = false
+    const timer = setTimeout(
+      () => {
+        setSearchStatus('searching')
+        searchSongsAction({
+          organization,
+          venue,
+          query: typed,
+          ...(asWider ? { wider: true } : {}),
+        }).then(
+          (answer) => {
+            if (!alive) return
+            if (!answer.ok) {
+              setHits([])
+              setSearchStatus('closed')
+              return
+            }
+            setHits(
+              answer.answer.songs.map((song) => ({
+                providerRef: song.providerRef,
+                title: song.title,
+                artist: song.artist,
+              })),
+            )
+            setNarrowed(answer.answer.narrowed !== null)
+            setSearchStatus('done')
+          },
+          () => {
+            if (alive) setSearchStatus('failed')
+          },
+        )
+      },
+      asWider ? 0 : TYPING_PAUSE_MS,
+    )
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [query, organization, venue, wider])
+
+  const searchWider = useCallback(() => {
+    widerNext.current = true
+    setWider((n) => n + 1)
+  }, [])
+
+  const pick = useCallback((song: SongChoice | null) => {
+    setPicked(song)
+    setRefusal(null)
+    setJoined(null)
+    actionId.current = null
+  }, [])
+
+  // One send for both: a song (with its optional greeting) or a greeting on its own (D169).
+  const send = useCallback(
+    (what: { readonly providerRef?: string; readonly greetingText?: string }) => {
+      if (organization === null || venue === null) return
+      actionId.current ??= crypto.randomUUID()
+      setAsking(true)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              organization,
+              venue,
+              actionId: actionId.current,
+              ...(what.providerRef === undefined ? {} : { providerRef: what.providerRef }),
+              ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+              ...(what.greetingText === undefined ? {} : { greetingText: what.greetingText }),
+            }),
+            cache: 'no-store',
+          })
+          const parsed = SongAskReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          const answer: SongAskReply = parsed.data
+          if (answer.ok) {
+            setJoined(answer.supported ? answer.songRequestId : null)
+            if (answer.payment !== null) {
+              const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
+              writeKept(tabStorage(), venue, next)
+              setReply(null)
+              setKept(next)
+            }
+            // The words stay on this phone, by the request's id, so a refusal can offer them back
+            // for editing: the server never sends a greeting's text to the guest (D169, row 1.23).
+            if (what.greetingText !== undefined) {
+              const sent = what.greetingText
+              setSentGreetings((now) => ({ ...now, [answer.songRequestId]: sent }))
+            }
+            if (what.providerRef === undefined) {
+              setStandaloneGreeting('')
+            } else {
+              setPicked(null)
+              setQuery('')
+              setGreeting('')
+            }
+            actionId.current = null
+            refresh()
+          } else {
+            setRefusal(answer.refusal)
+            actionId.current = null
+          }
+        } catch {
+          // The answer was lost: the same tap again is the same request (the action id stays).
+          setRefusal('unavailable')
+        }
+        setAsking(false)
+      })()
+    },
+    [organization, venue, name, refresh],
+  )
+
+  const ask = useCallback(() => {
+    if (picked === null) return
+    send({
+      providerRef: picked.providerRef,
+      ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
+    })
+  }, [picked, greeting, send])
+
+  const resendGreeting = useCallback(
+    (songRequestId: string) => {
+      const words = sentGreetings[songRequestId]
+      if (words === undefined) return
+      setStandaloneGreeting(words)
+      setRefusal(null)
+      actionId.current = null
+    },
+    [sentGreetings],
+  )
+
+  const sentGreetingWords = useCallback(
+    (songRequestId: string) => sentGreetings[songRequestId],
+    [sentGreetings],
+  )
+
+  /**
+   * Sends a refused tied greeting again with new words, on the request's standing hold (D185). A
+   * call of its own: no ask, no payment handle, no card step. The words he now sent stay on this
+   * phone for a possible edit, and the row changes only once the server's read says so (D72).
+   */
+  const resendTiedGreeting = useCallback(
+    (songRequestId: string, words: string) => {
+      if (organization === null || venue === null) return
+      const greetingText = words.trim()
+      if (greetingText === '') return
+      setResendingTied(songRequestId)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/resend-greeting', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organization, venue, songRequestId, greetingText }),
+            cache: 'no-store',
+          })
+          const parsed = SongResendGreetingReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          if (parsed.data.ok) {
+            setSentGreetings((now) => ({ ...now, [songRequestId]: greetingText }))
+          } else setRefusal(parsed.data.refusal)
+          refresh()
+        } catch {
+          setRefusal('unavailable')
+        }
+        setResendingTied(null)
+      })()
+    },
+    [organization, venue, refresh],
+  )
+
+  const askGreeting = useCallback(() => {
+    if (standaloneGreeting.trim() === '') return
+    send({ greetingText: standaloneGreeting.trim() })
+  }, [standaloneGreeting, send])
+
+  const withdraw = useCallback(
+    (songRequestId: string) => {
+      if (organization === null || venue === null) return
+      setWithdrawing(songRequestId)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/withdraw', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organization, venue, songRequestId }),
+            cache: 'no-store',
+          })
+          const parsed = SongWithdrawReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          if (!parsed.data.ok) setRefusal(parsed.data.refusal)
+          refresh()
+        } catch {
+          setRefusal('unavailable')
+        }
+        setWithdrawing(null)
+      })()
+    },
+    [organization, venue, refresh],
+  )
+
+  /**
+   * Stands behind a request somebody else asked for, at the same one price (#528, row 1.5). One
+   * action id per request, kept until the server answers: a lost answer tapped again is the same
+   * support and takes money once (D58). His card step follows it as an ask's does.
+   */
+  const support = useCallback(
+    (songRequestId: string) => {
+      if (organization === null || venue === null) return
+      let actionId = supportActions.current.get(songRequestId)
+      if (actionId === undefined) {
+        actionId = crypto.randomUUID()
+        supportActions.current.set(songRequestId, actionId)
+      }
+      setSupporting(songRequestId)
+      setRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/support', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              organization,
+              venue,
+              actionId,
+              songRequestId,
+              ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+            }),
+            cache: 'no-store',
+          })
+          const parsed = SongSupportReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          const answer = parsed.data
+          supportActions.current.delete(songRequestId)
+          if (answer.ok) {
+            if (answer.payment !== null) {
+              const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
+              writeKept(tabStorage(), venue, next)
+              setReply(null)
+              setKept(next)
+            }
+            refresh()
+            refreshQueue()
+          } else setRefusal(answer.refusal)
+        } catch {
+          // The answer was lost: the same tap again is the same support (the action id stays).
+          setRefusal('unavailable')
+        }
+        setSupporting(null)
+      })()
+    },
+    [organization, venue, name, refresh, refreshQueue],
+  )
+
+  /**
+   * Reports a problem with one of his own requests (#530, row 1.18): one reason from the fixed list,
+   * one tap, nothing typed. One action id per request, kept until the server answers, exactly as
+   * `support` keeps one: a tap repeated because the answer was lost is **the same report**, which
+   * the command answers back (`repeated: true`) instead of filing a second one. That is why the
+   * screen's reason buttons need no `disabled` while one is in flight — do not add it, because a
+   * disabled button loses the focus the guest put on it.
+   *
+   * The row itself changes only once the server's own read says so (D72): nothing local is drawn
+   * here, so a refusal is all this call ever sets on the screen, and it names the request it is
+   * about, because every code of the report's list is about one request.
+   */
+  const report = useCallback(
+    (songRequestId: string, reason: SongReportReason) => {
+      if (organization === null || venue === null) return
+      let actionId = reportActions.current.get(songRequestId)
+      if (actionId === undefined) {
+        actionId = crypto.randomUUID()
+        reportActions.current.set(songRequestId, actionId)
+      }
+      setReporting(songRequestId)
+      setReportRefusal(null)
+      void (async () => {
+        try {
+          const response = await fetch('/api/songs/report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organization, venue, actionId, songRequestId, reason }),
+            cache: 'no-store',
+          })
+          const parsed = SongReportReplySchema.safeParse(await response.json())
+          if (!parsed.success) throw new Error('unreadable answer')
+          reportActions.current.delete(songRequestId)
+          if (!parsed.data.ok) {
+            setReportRefusal({ requestId: songRequestId, code: parsed.data.refusal })
+          }
+          // The row draws the report from the server's read and from nothing else (D72), so a
+          // refreshed reading follows every answer, the refused ones included: a `report_open`
+          // means the server already holds his report, and that read is what brings it back.
+          refresh()
+        } catch {
+          // The answer was lost: the same tap again is the same report (the action id stays).
+          setReportRefusal({ requestId: songRequestId, code: 'unavailable' })
+        }
+        setReporting(null)
+      })()
+    },
+    [organization, venue, refresh],
+  )
+
+  const cardReturned = useCallback(() => {
+    returned.current = true
+    setNudge((n) => n + 1)
+  }, [])
+
+  const markRedirect = useCallback(
+    (on: boolean) => {
+      if (venue === null) return
+      try {
+        if (on) tabStorage()?.setItem(returnedKey(venue), '1')
+        else tabStorage()?.removeItem(returnedKey(venue))
+      } catch {
+        // Nothing kept: the poll still finds where it stands.
+      }
+    },
+    [venue],
+  )
+
+  return {
+    stage,
+    state,
+    retry: () => {
+      setStage('loading')
+      refresh()
+      refreshQueue()
+    },
+    query,
+    setQuery,
+    searchStatus,
+    hits,
+    narrowed,
+    searchWider,
+    picked,
+    pick,
+    name,
+    setName,
+    greeting,
+    setGreeting,
+    standaloneGreeting,
+    setStandaloneGreeting,
+    askGreeting,
+    resendGreeting,
+    sentGreetingWords,
+    resendTiedGreeting,
+    resendingTied,
+    ask,
+    asking,
+    refusal,
+    joined,
+    withdraw,
+    withdrawing,
+    queue,
+    support,
+    supporting,
+    report,
+    reporting,
+    reportRefusal,
+    payment: kept === null ? null : { requestId: kept.requestId, reply },
+    cardReturned,
+    markRedirect,
+  }
+}

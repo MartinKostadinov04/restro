@@ -953,7 +953,8 @@ const SendPaymentLink = z.strictObject({
  * "Send payment link" (#583): the guest gets an email with his own booking link, where he pays the
  * prepayment as on the booking page (Turnstile first). The link's token is worked out here from the
  * guest link's key and only its hash goes to the command; without the key, the platform's gate or
- * the venue's card payments there is no link to send. `reservations.pay_rule`, checked inside.
+ * the venue's card payments there is no link to send. `reservations.manage`, checked inside; the
+ * Log names who.
  */
 export async function sendPaymentLinkAction(input: unknown): Promise<RvWriteResult> {
   const parsed = SendPaymentLink.safeParse(input)
@@ -988,7 +989,7 @@ const PaidInCash = z.strictObject({
 /**
  * "Paid in cash" (#583): the prepayment is recorded as paid at the venue, the amount the
  * confirmation named; a card form still open is closed. No table's bill is touched.
- * `reservations.pay_rule`, checked inside; the Log names who.
+ * `reservations.manage`, checked inside; the Log names who.
  */
 export async function paidInCashAction(input: unknown): Promise<RvWriteResult> {
   const parsed = PaidInCash.safeParse(input)
@@ -997,6 +998,27 @@ export async function paidInCashAction(input: unknown): Promise<RvWriteResult> {
   return performReservationWrite(
     { venueId: id, ...withPin(typed) },
     { type: 'reservation.paid_in_cash', reservationId, amountMinor },
+  )
+}
+
+const CloseUnresolved = z.strictObject({ venueId, reservationId: idSchema('rv') })
+
+/**
+ * "Close as unresolved" (#661): a prepayment whose payment never settled, 7 days past its capture
+ * deadline, is closed in Restro only; nothing is sent to the payment provider, whose dashboard
+ * says how it ended. An owner's (`settings.connect_payments`) on a fresh sign-in, as disconnecting
+ * the provider is: no PIN is ever taken here, and a shared device is answered
+ * `own_sign_in_required`.
+ */
+export async function closeUnresolvedPrepaymentAction(input: unknown): Promise<RvWriteResult> {
+  const parsed = CloseUnresolved.safeParse(input)
+  if (!parsed.success) return invalidWrite()
+  const { venueId: id, reservationId } = parsed.data
+  return ownSignInOnly(
+    await performReservationWrite(
+      { venueId: id },
+      { type: 'reservation.prepayment_close_unresolved', reservationId },
+    ),
   )
 }
 

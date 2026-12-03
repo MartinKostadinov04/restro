@@ -151,6 +151,10 @@ interface SimPayment {
   captureBefore: Date | null
   threeDs: ThreeDsResult | null
   authorisationCode: string | null
+  /** The card the guest named at the form (`guest.pay`'s `card`); null until he has paid. */
+  card: string | null
+  /** The card's key at the provider: set once the card is held, never before (#747). */
+  cardKey: string | null
 }
 
 interface Stored {
@@ -401,9 +405,14 @@ export class SimPayEngine {
   // The guest at the card form
 
   readonly guest = {
-    /** A card the bank accepts: held, unless the bank asks for a step first. */
-    pay: (paymentRef: ProviderRef): void => {
+    /**
+     * A card the bank accepts: held, unless the bank asks for a step first. `card` names the card
+     * (#747): payments made with the same name share one `cardKey`, as two taps with one real card
+     * share a fingerprint. Left out, each payment is a card of its own.
+     */
+    pay: (paymentRef: ProviderRef, card?: string): void => {
       const payment = this.#guestPayment(paymentRef)
+      payment.card = card ?? null
       if (payment.needsStep) {
         payment.needsGuestAction = true
         return
@@ -487,6 +496,8 @@ export class SimPayEngine {
         captureBefore: null,
         threeDs: null,
         authorisationCode: null,
+        card: null,
+        cardKey: null,
       })
       // `guestCardAccepted`: nobody outside this process can play the guest at the form, so the
       // bank accepts a card at once. The payment goes on through the same `held` state as always.
@@ -774,6 +785,7 @@ export class SimPayEngine {
     payment.captureBefore = new Date(this.#clock.now().getTime() + this.switches.holdDays * DAY_MS)
     payment.threeDs = threeDs
     payment.authorisationCode = `SIM${String(this.#next()).padStart(3, '0')}`
+    payment.cardKey = `simcard_${payment.card ?? payment.ref.provider}`
     this.#send('payment.held', payment.account, payment.ref.provider, true)
   }
 
@@ -814,6 +826,7 @@ export class SimPayEngine {
       captureBefore: payment.captureBefore?.toISOString() ?? null,
       threeDs: payment.threeDs,
       authorisationCode: payment.authorisationCode,
+      cardKey: payment.cardKey,
     }
   }
 

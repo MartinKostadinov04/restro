@@ -351,6 +351,10 @@ describe('buildJobs', () => {
       JOB_NAMES.serviceDayTick,
       // The closing hour (#82) needs nothing but the database.
       JOB_NAMES.serviceHoursTick,
+      // The song night's clock (#523): the ninety minutes and the night's sweep, database only.
+      JOB_NAMES.songNightTick,
+      // The song door's automatic stop (#709): the venue's hours, database only.
+      JOB_NAMES.songDoorTick,
       // The floor reading (#71) needs no sealing keys: the simulated POS has no credentials.
       JOB_NAMES.floorRead,
       JOB_NAMES.floorReadTick,
@@ -373,6 +377,8 @@ describe('buildJobs', () => {
       JOB_NAMES.publishTableTokens,
       JOB_NAMES.publishOrganizationIndex,
       JOB_NAMES.publishBooking,
+      // The song queue file (#525) is published from the database alone, like the booking file.
+      JOB_NAMES.publishSongQueue,
       // The provider notices (#108) need no POS and no sealing key.
       JOB_NAMES.providerNotices,
       JOB_NAMES.walletDomain,
@@ -381,8 +387,10 @@ describe('buildJobs', () => {
     ])
     // One warning per missing setting: the sealing keys, the purge connection (D83), the backup
     // connection (#320), the bill-id key of the table readings (#74), the receipt email's
-    // from-address (#186) and the guest emails' from-address (#576).
-    expect(warnings).toHaveLength(6)
+    // from-address (#186), the guest emails' from-address (#576) and the music key, without which
+    // the nightly song refresh is not registered (#522).
+    expect(warnings).toHaveLength(7)
+    expect(warnings.some((warning) => warning.includes('song-refresh job'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('DATABASE_URL_BACKUP'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('SEAL_PUBLIC_KEY'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('DATABASE_URL_PURGE'))).toBe(true)
@@ -411,6 +419,10 @@ describe('buildJobs', () => {
       JOB_NAMES.serviceDayTick,
       // The closing hour (#82) needs nothing but the database.
       JOB_NAMES.serviceHoursTick,
+      // The song night's clock (#523): the ninety minutes and the night's sweep, database only.
+      JOB_NAMES.songNightTick,
+      // The song door's automatic stop (#709): the venue's hours, database only.
+      JOB_NAMES.songDoorTick,
       JOB_NAMES.barsyConnect,
       JOB_NAMES.barsyFullPull,
       JOB_NAMES.barsyIncremental,
@@ -436,6 +448,7 @@ describe('buildJobs', () => {
       JOB_NAMES.publishTableTokens,
       JOB_NAMES.publishOrganizationIndex,
       JOB_NAMES.publishBooking,
+      JOB_NAMES.publishSongQueue,
       JOB_NAMES.providerNotices,
       JOB_NAMES.walletDomain,
       JOB_NAMES.guestEmail,

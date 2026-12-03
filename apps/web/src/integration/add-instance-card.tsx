@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { addInstanceAction } from '@/server/integration/actions'
 import type { IntegrationErrorCode, SystemOption } from '@/server/integration/view'
-import { useSignInAgain } from '@/settings/use-settings-run'
+import { useSignInAgain } from '@/service/use-settings-run'
 
 import { ErrorNote } from './error-note'
 

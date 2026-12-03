@@ -166,6 +166,9 @@ describe("a song request's capture path", () => {
     for (const file of SONG_FILES) {
       if (file === 'money.ts') continue
       expect(source(file).match(settled) ?? [], file).toEqual([])
+      // However the value is spelled (a constant, an index into one), a raw write of a payment is
+      // `money.ts`'s alone: this backs up the literal check above, and is stronger than it (#747).
+      expect(source(file), file).not.toContain('update(payments)')
     }
   })
 

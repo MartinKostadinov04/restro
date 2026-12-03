@@ -19,12 +19,20 @@ import {
 import {
   type NodeId,
   type OrganizationIndex,
+  readModules,
   type TenantId,
   type VenueId,
   venueStateOf,
 } from '@restro/core'
 import { organizationAddressIn } from '@restro/core/apply'
-import { type DbPool, publishPointers, venueSlugHistory, venues, withTenant } from '@restro/db'
+import {
+  type DbPool,
+  publishPointers,
+  songSettings,
+  venueSlugHistory,
+  venues,
+  withTenant,
+} from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 
 export interface OrganizationIndexDeps {
@@ -65,6 +73,7 @@ async function buildIndex(
         liveMenuId: venues.liveMenuId,
         archivedAt: venues.archivedAt,
         unpublishedAt: venues.unpublishedAt,
+        settings: venues.settings,
         publishedMenuId: publishPointers.menuId,
       })
       .from(venues)
@@ -73,6 +82,15 @@ async function buildIndex(
         and(eq(publishPointers.venueId, venues.id), eq(publishPointers.menuId, venues.liveMenuId)),
       )
       .where(isNull(venues.archivedAt))
+    // Song requests are on where the venue's module is on and the venue takes requests (#524).
+    const takingRequests = new Set(
+      (
+        await tx
+          .select({ venueId: songSettings.venueId })
+          .from(songSettings)
+          .where(eq(songSettings.requestsOn, true))
+      ).map((row) => row.venueId),
+    )
     const listed: OrganizationIndex['venues'] = {}
     const currentSlugs = new Set<string>()
     for (const row of rows) {
@@ -87,6 +105,9 @@ async function buildIndex(
         venue_id: row.id as VenueId,
         menu_id: row.liveMenuId as NodeId,
         public_id: row.publicId,
+        ...(readModules(row.settings).song_requests && takingRequests.has(row.id)
+          ? { song_requests: true as const }
+          : {}),
       }
     }
     // Earlier venue names lead to the venue's current name, when that venue is listed; a name a

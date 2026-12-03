@@ -7,9 +7,9 @@
 // record of the reservation (#584), read through `readMoney`, so money taken online and money
 // recorded by hand are one record and never counted twice. The provider's refunds come off
 // (`moneyHeldMinor`); money given back is no credit; a held prepayment Confirm made due counts,
-// because it is taken whatever happens. What was deducted comes off too: nothing yet, because the
-// automatic deduction is D181's (`deductedMinorOf` is its seam, and stores nothing). Never negative,
-// integer minor units (rule 8).
+// because it is taken whatever happens. What was deducted comes off too: the advance a payment took
+// off the bill through the app (D181, `deductedMinorOf`), while that payment holds it. Never
+// negative, integer minor units (rule 8).
 //
 // **The party** is every reservation seated at the phone's table in its open sitting, and every
 // table those parties hold in theirs (`partyHoldsAt`, the linked group's own boundary), widened
@@ -45,7 +45,12 @@ import { parseStoredBills, type StoredBill } from '../bill'
 import { partyHoldsAt, tablesOfParty } from './linked-group'
 import { deductedMinorOf, prepaidCreditMinor, readMoney } from './money'
 
-export { deductedMinorOf, NOTHING_DEDUCTED_MINOR, prepaidCreditMinor } from './money'
+export {
+  ADVANCE_FREEING_STATES,
+  deductedMinorOf,
+  NOTHING_DEDUCTED_MINOR,
+  prepaidCreditMinor,
+} from './money'
 
 /** The read side of a transaction: nothing here writes. */
 type Readable = Pick<ReadTx, 'select'>
@@ -107,6 +112,8 @@ export interface PrepaidParties {
   /** The parties' credit together, minor units. */
   readonly creditMinor: number
   readonly currency: string | null
+  /** Each reservation with a credit above 0, by id (D181's `advanceOf`). Backend only (rule 3). */
+  readonly credits: readonly { readonly reservationId: string; readonly creditMinor: number }[]
 }
 
 /** How far the widening goes before it stops: a night's parties never chain further than this. */
@@ -153,8 +160,13 @@ export async function creditOf(
   tx: Readable,
   venueId: string,
   reservationIds: readonly string[],
-): Promise<{ creditMinor: number; currency: string | null }> {
-  if (reservationIds.length === 0) return { creditMinor: 0, currency: null }
+): Promise<{
+  creditMinor: number
+  currency: string | null
+  /** Each reservation with a credit above 0, by id; the rest are left out. */
+  credits: { reservationId: string; creditMinor: number }[]
+}> {
+  if (reservationIds.length === 0) return { creditMinor: 0, currency: null, credits: [] }
   const rows = await tx
     .select({
       id: reservations.id,
@@ -169,14 +181,16 @@ export async function creditOf(
     .where(and(inArray(reservations.id, [...reservationIds]), eq(reservations.venueId, venueId)))
   let creditMinor = 0
   let currency: string | null = null
-  for (const row of rows) {
+  const credits: { reservationId: string; creditMinor: number }[] = []
+  for (const row of [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const money = await readMoney(tx, row)
-    const credit = prepaidCreditMinor(money, deductedMinorOf(row.id))
+    const credit = prepaidCreditMinor(money, await deductedMinorOf(tx, row.id))
     if (credit === 0) continue
     creditMinor = addMinor(creditMinor, credit)
     currency ??= money?.currency ?? null
+    credits.push({ reservationId: row.id, creditMinor: credit })
   }
-  return { creditMinor, currency }
+  return { creditMinor, currency, credits }
 }
 
 /** The prepaid parties at a table and their credit; an empty answer where nobody is seated. */
@@ -185,13 +199,14 @@ export async function prepaidPartiesAt(
   input: { readonly venueId: string; readonly tableId: string },
 ): Promise<PrepaidParties> {
   const { reservationIds, sittingIds } = await partiesAt(tx, input.tableId)
-  const { creditMinor, currency } = await creditOf(tx, input.venueId, reservationIds)
+  const { creditMinor, currency, credits } = await creditOf(tx, input.venueId, reservationIds)
   return {
     reservationIds,
     tableIds: [...sittingIds.keys()].sort(),
     sittingIds,
     creditMinor,
     currency,
+    credits,
   }
 }
 
@@ -368,7 +383,7 @@ export async function prepaidNotArrivedAtTables(
     const list = byTable.get(row.tableId) ?? []
     if (list.some((party) => party.reservationId === row.id)) continue
     const money = await readMoney(tx, row)
-    const credit = prepaidCreditMinor(money, deductedMinorOf(row.id))
+    const credit = prepaidCreditMinor(money, await deductedMinorOf(tx, row.id))
     if (money === null || credit === 0) continue
     list.push({
       reservationId: row.id,

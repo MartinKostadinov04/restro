@@ -180,6 +180,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     captureBefore: null,
     threeDs: 'authenticated',
     authorisationCode: null,
+    cardKey: null,
   })
 
   /** Stores a notice as the route does; returns its event id. */

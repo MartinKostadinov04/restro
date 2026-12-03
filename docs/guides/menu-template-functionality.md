@@ -368,13 +368,24 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 - **What the platform does (#579):** every online request gets a link whose token (43 random-looking characters, an HMAC of the booking under `GUEST_LINK_KEY`) is stored only as a hash; the "We got your request" email and every later email about the booking (confirmed, declined, cancelled) carry it. `GET /api/booking/link/<token>` reads that one booking; `POST` to the same path is the Cancel, behind Turnstile (action `booking_cancel`), as the guest command `reservation.guest_cancel`: Cancelled, a Log entry with the guest as its actor, and the cancellation email; staff see it on the list as any cancellation. It is refused once the night has started (the venue's service day). The token travels in the path only; an unknown, malformed or expired token gets the same 404. The link stops opening the booking 7 days after its night.
 - **Where:** D72, D101, D105, D136
 
-## Later
+## The song page
 
-### Request a song from the DJ
-- **Shell key:** none yet
-- **Status:** decided, not in the contract yet
-- **Drawn means:** nothing yet; the slot and contract wait for the song-request port (T82, Q78).
-- **Where:** D99, D100
+### Ask for a song
+- **Shell key:** `FaceHostProps.venueLinks.songRequests` for the entry (a path, present only where the venue has song requests on) and the renderer's optional song screen (`SongsHostProps`, shell `songs.ts`), drawn at `/m/<organisation>/<venue>/songs`; the words are `stringsFor(locale).songs` (both languages)
+- **Status:** supported
+- **Drawn means:** (#524; D170, D162, D163, D165, D182) the entry and a page of its own, not a screen of the menu: it needs no table code, and the request never carries one (decision log row 1.8). The template draws:
+  - **the entry** in the menu, "Ask for a song", a link to `venueLinks.songRequests`, only where that field is present, with a table code or without one. A venue that has song requests off, or a page that never learned the link, shows no entry;
+  - with the page off ("No song requests here"), or the DJ's door closed ("Requests are closed"), no search; with no price set or no way to pay, a plain line that says why;
+  - **search and choose:** a field that searches from three letters, results as songs, one tap to choose; "Search wider"; the music provider's brand mark, its link and its terms' link stand beside the results, every time they are drawn (D182 point 6: the shell's `songSourceView()`, never a venue's asset, never trimmed away);
+  - **the decision:** the chosen song, "Choose another song", one price shown before he commits ("Request: {price}"), an optional name where the venue shows names, an optional greeting at its own price where the venue takes greetings, the total on the button ("Request for {price}"), and the hold wording (below);
+  - **the hold wording** (decision log row 1.22), in the flow and not in small print, at three points: where he decides and on the waiting screen ("Nothing is taken until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if {minutes} minutes pass without it, we release it."), and in the release message ("The money was only held, never taken, and it has been released."). It says *held*, never *frozen* (GLOSSARY "Hold");
+  - **the card step:** "Finish paying", the host's card form in the slot `pay.form`, the time it must be finished by; the request has no place until the hold stands;
+  - **waiting:** his place, "You are number {place} in the queue.", where it is a fact; "With the DJ now." once it is in the DJ's set; **never a time estimate**; "Withdraw request" while it is still waiting; "Played. Thank you for asking."; "Ask for another song";
+  - **his own report** (#530, decision log row 1.18), on the request's own row and on no page of its own: "Report a problem" on every row but a card step, a fixed list of reasons that opens in place ("What went wrong?") and follows the request's **kind** and never its money state, one tap to file it and no text field anywhere; then "You reported: “{reason}”. The staff’s reply will show here." once the server reads the report back, and "The venue replied:" with the reply once it is closed. One report per request, and the button goes for good. **Nothing says when an answer comes** (D165), and a report on a request he only supports is the asker's, so a supporter reads neither it nor the reply;
+  - **a request he joined** (#784): when the tap joins a request that was already made, a note says so ("This song was already asked for, so you joined that request at the same price."; a free one: "... so you joined that request."). It is drawn only while it explains something the row does not: a paid request's note while the card step is open, a free one's while it is waiting or with the DJ. Once that ends, however it ends (the hold stands, the card form is abandoned, the hold is refused, the same card is refused, a withdrawal), the row's own line is the only thing speaking. The note never says who asked first, and nothing about that is on the guest API;
+  - a request shows only once the host's read of his requests says it is his (D72: no local success); a refused ask or withdrawal shows its refusal in words that name the next step, and a refused report shows its own on that request's row.
+- **What the platform does (#524):** the page is the host's route over the published files (the organisation's index names the venue and, as `song_requests`, whether it has song requests on; the menu's snapshot gives the Style). `GET /api/songs` reads what the venue takes and his own requests (and, on each request he asked for himself, his own report and the venue's reply to it), `POST /api/songs/ask` and `/withdraw` write them, `POST /api/songs/report` files a report (#530), `GET`/`POST /api/songs/payment` follow the card step; he is the server's own guest session (D121), with no account. The search is the one server action. The card form is the host's (D127); the face loads no provider library.
+- **Where:** D72, D105, D121, D127, D162, D163, D165, D170, D182
 
 ---
 

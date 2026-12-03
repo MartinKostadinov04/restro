@@ -20,6 +20,14 @@
 // line reads "refunded" only once every card's refund is read back. A card whose refund did not go
 // through is tried again (`afterRefundFailed`).
 //
+// A bill that took a party's prepayment off (D181, #683; `refund-advance.ts`) refunds a line at its
+// full price, never cut down by the discount: first to the card(s) that paid the bill, each up to
+// what it captured less what it got back, then the rest to the booking's prepayment
+// (`splitAdvanceRefundMinor`, rule 8). The prepayment's part is a `line` row of the prepayment, with
+// the bill's line position, its own idempotency key and stamp, through the same worker step; its
+// provider reading names it by that stamp, so it is neither a stray refund nor one "refunded while
+// deducted". The line reads "refunded" only once every part is read back.
+//
 // The bounds, all here and checked in one function (`refundBoundsProblem`), at the tap and again by
 // the worker before the call: only a payment Restro captured, only a line the POS closed and only at
 // most the amount it closed that line for (per unit for part of a line), once per line (the unique
@@ -51,7 +59,14 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
-import { addMinor, decimalToMinor, ratioOfMinor, splitRefundMinor, subtractMinor } from '../money'
+import {
+  addMinor,
+  decimalToMinor,
+  ratioOfMinor,
+  splitAdvanceRefundMinor,
+  splitRefundMinor,
+  subtractMinor,
+} from '../money'
 import {
   PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
@@ -61,13 +76,17 @@ import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
 import {
+  advanceLinePayments,
   afterRefundFailed,
   cardOf,
   closeAlertRows,
   insertRefundAlert,
+  lockRefundRoute,
   type RefundPayment,
   type RefundRow,
+  refundPlaceOf,
 } from './payment-refunds'
+import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
 
@@ -203,7 +222,11 @@ async function switchOff(stx: ServiceTx, reason: 'stray'): Promise<boolean> {
 /** What Restro refunded tonight and what the night captured (the alarm's two numbers). */
 async function nightTotals(stx: ServiceTx) {
   const [captured] = await stx.tx
-    .select({ total: sql<string>`coalesce(sum(${payments.capturedMinor}), 0)` })
+    // What the night's bills took: the cards' captures and a party's prepayment taken off a bill
+    // (D181), whose line refunds count below.
+    .select({
+      total: sql<string>`coalesce(sum(${payments.capturedMinor} + ${payments.advanceMinor}), 0)`,
+    })
     .from(payments)
     .where(
       and(
@@ -217,8 +240,9 @@ async function nightTotals(stx: ServiceTx) {
   const [refunded] = await stx.tx
     .select({
       total: sql<string>`coalesce(sum(${paymentRefunds.amountMinor}), 0)`,
-      // A refund of a line, however many cards of a group payment it went to (#546).
-      count: sql<string>`count(distinct (${paymentRefunds.paymentId}, ${paymentRefunds.linePosition}))`,
+      // A refund of a line, however many cards of a group payment it went to (#546), the booking's
+      // prepayment included (D181): counted by its bill.
+      count: sql<string>`count(distinct (${refundBillIdSql}, ${paymentRefunds.linePosition}))`,
     })
     .from(paymentRefunds)
     .where(
@@ -373,8 +397,11 @@ export function paymentRefundLine() {
         .where(eq(paymentRefunds.paymentId, payment.id))
         .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
         .for('update')
+      // A bill that took a party's prepayment off (D181): part of a line's refund may be a row of
+      // the booking's prepayment, so its rows count too.
+      const advance = payment.advanceMinor > 0 ? await advanceRowsOf(stx, payment) : null
       if (
-        rows.some(
+        [...rows, ...(advance?.rows ?? [])].some(
           (row) =>
             row.origin === 'line' && row.linePosition === line.position && row.failedAt === null,
         )
@@ -386,12 +413,15 @@ export function paymentRefundLine() {
       }
       const amountMinor = refundAmountMinor(line.closedMinor, line.closedQuantity, command.quantity)
       if (amountMinor === null) return refused(null, 'refund_above_line')
+      const paidLine = {
+        position: line.position,
+        closedMinor: line.closedMinor,
+        closedQuantity: line.closedQuantity,
+      }
+      if (advance !== null) {
+        return refundAdvanceLine(stx, payment, paidLine, rows, advance, { amountMinor })
+      }
       if (payment.sharedMinor !== null) {
-        const paidLine = {
-          position: line.position,
-          closedMinor: line.closedMinor,
-          closedQuantity: line.closedQuantity,
-        }
         return refundGroupLine(stx, payment, paidLine, rows, { amountMinor })
       }
       const unsentMinor = rows
@@ -584,6 +614,250 @@ async function refundGroupLine(
   })
 }
 
+/** `a - b`, stopping at nothing. */
+function lessMinor(a: number, b: number): number {
+  return b > a ? 0 : subtractMinor(a, b)
+}
+
+/** What Restro's own refunds of a payment's lines owe it, not yet read back (one card, `holdId`). */
+function pendingOn(rows: readonly RefundRow[], holdId: string | null): number {
+  return rows
+    .filter(
+      (row) =>
+        row.holdId === holdId &&
+        row.origin === 'line' &&
+        row.failedAt === null &&
+        row.confirmedAt === null,
+    )
+    .reduce((total, row) => addMinor(total, row.amountMinor), 0)
+}
+
+/** Restro's refunds of a payment's lines the provider has no id of yet (the bounds' `unsentMinor`). */
+function unsentOn(rows: readonly RefundRow[]): number {
+  return rows
+    .filter(
+      (row) =>
+        row.holdId === null &&
+        row.origin === 'line' &&
+        row.failedAt === null &&
+        row.providerRefundRef === null,
+    )
+    .reduce((total, row) => addMinor(total, row.amountMinor), 0)
+}
+
+/** The booking's prepayment a bill took off (D181), and its refund rows. */
+interface AdvanceRows {
+  /** Null where the prepayment is gone: the card(s) then take the line back alone, or nobody. */
+  readonly prepayment: RefundPayment | null
+  readonly rows: readonly RefundRow[]
+}
+
+/**
+ * The booking's prepayment a bill took off and its refund rows, read plainly: the bill's route
+ * holds its own locks, and a second payment row may not be locked after it out of key order
+ * (`LOCK_RANKS`). Only this bill writes a line's refund of it (one bill holds its advance), under
+ * the bill's lock; the unique index of a line's row and the worker's check before the call stand
+ * behind a reading of it that moved since.
+ */
+async function advanceRowsOf(stx: ServiceTx, bill: Locked['payment']): Promise<AdvanceRows> {
+  const prepayment = await advancePrepaymentOf(stx.tx, bill)
+  if (prepayment === null) return { prepayment: null, rows: [] }
+  const rows = await stx.tx
+    .select()
+    .from(paymentRefunds)
+    .where(eq(paymentRefunds.paymentId, prepayment.id))
+    .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
+  return { prepayment, rows }
+}
+
+/** One part of a line's refund on a bill that used the prepayment: a card of the bill, or the prepayment. */
+interface AdvancePart {
+  readonly payment: RefundPayment
+  readonly holdId: string | null
+  readonly bounds: RefundBoundsInput['payment']
+  readonly unsentMinor: number
+  readonly amountMinor: number
+}
+
+/**
+ * "Not served" on a line of a bill that took a party's prepayment off (D181, "Refunds on a bill that
+ * used the credit"; #683). The line goes back at its full price, never cut down by the discount:
+ * first to the card(s) that paid the bill, each up to what it captured less what it already got back
+ * (on a group payment in proportion to what each paid, D160 2.15), then the rest to the booking's
+ * prepayment, up to what it captured less what it got back and never above what of it this bill
+ * took off less what earlier lines gave back to it (`splitAdvanceRefundMinor`, rule 8). Ivan's €30
+ * bottle on a €210 bill with €200 off it: €10 to his card, €20 to the booking's.
+ *
+ * Each part is a refund row of the payment it refunds, written first with the staff's actor and
+ * job, the bill's line position and its own id as its idempotency key and stamp: the worker sends
+ * each through the same one step (D148), and the prepayment's provider reading names its row by
+ * that stamp, so it is neither a stray refund nor one "refunded while deducted". One Log entry per
+ * part; one alert for the venue's group and one count in the night's alarm, for the line. A part
+ * that does not go through is tried again (`afterRefundFailed`), as a group payment's card is.
+ */
+async function refundAdvanceLine(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  line: {
+    readonly position: number
+    readonly closedMinor: number
+    readonly closedQuantity: string
+  },
+  rows: readonly RefundRow[],
+  advance: AdvanceRows,
+  refund: { readonly amountMinor: number },
+) {
+  if (payment.state !== 'captured') return refused(null, 'payment_not_captured')
+  if (payment.serviceDate !== stx.serviceDate) return refused(null, 'refund_not_tonight')
+  // The card(s) that paid the bill: its own, or each guest's of a group payment (#546).
+  const cards: (Omit<AdvancePart, 'amountMinor'> & {
+    readonly paidMinor: number
+    readonly roomMinor: number
+  })[] = []
+  if (payment.sharedMinor !== null) {
+    // The holds are written only under the payment's lock, which `lockRoute` holds.
+    const holds = await stx.tx
+      .select()
+      .from(paymentHolds)
+      .where(eq(paymentHolds.paymentId, payment.id))
+      .orderBy(asc(paymentHolds.createdAt), asc(paymentHolds.id))
+    for (const hold of holds) {
+      const captured = hold.capturedMinor ?? 0
+      if (hold.state !== 'captured' || hold.providerPaymentRef === null || captured === 0) continue
+      const pending = pendingOnCard(rows, hold.id)
+      cards.push({
+        payment,
+        holdId: hold.id,
+        bounds: cardBounds(payment, hold),
+        unsentMinor: pending,
+        // What the card paid of the bill (its part, without its tip): the share it is weighed by.
+        paidMinor: Math.min(subtractMinor(hold.amountMinor, hold.tipMinor), captured),
+        roomMinor: lessMinor(captured, addMinor(hold.refundedMinor, pending)),
+      })
+    }
+  } else if (payment.providerPaymentRef !== null && (payment.capturedMinor ?? 0) > 0) {
+    const captured = payment.capturedMinor ?? 0
+    cards.push({
+      payment,
+      holdId: null,
+      bounds: payment,
+      unsentMinor: unsentOn(rows),
+      paidMinor: Math.min(lessMinor(payment.amountMinor ?? 0, payment.tipMinor), captured),
+      roomMinor: lessMinor(captured, addMinor(payment.refundedMinor, pendingOn(rows, null))),
+    })
+  }
+  // The booking's prepayment: what it captured less what it got back, never above what of it this
+  // bill took off less what earlier lines already gave back to it.
+  const { prepayment } = advance
+  const givenBackMinor = advance.rows
+    .filter((row) => row.origin === 'line' && row.failedAt === null)
+    .reduce((total, row) => addMinor(total, row.amountMinor), 0)
+  const prepaymentRoomMinor =
+    prepayment === null ||
+    prepayment.state !== 'captured' ||
+    prepayment.providerPaymentRef === null ||
+    prepayment.capturedMinor === null
+      ? 0
+      : Math.min(
+          lessMinor(
+            prepayment.capturedMinor,
+            addMinor(prepayment.refundedMinor, pendingOn(advance.rows, null)),
+          ),
+          lessMinor(payment.advanceMinor, givenBackMinor),
+        )
+  const split = splitAdvanceRefundMinor(refund.amountMinor, cards, prepaymentRoomMinor)
+  if (split === null) return refused(null, 'refund_above_payment')
+  const parts: AdvancePart[] = cards.flatMap((card, index) => {
+    const share = split.cards[index] ?? 0
+    return share > 0
+      ? [
+          {
+            payment: card.payment,
+            holdId: card.holdId,
+            bounds: card.bounds,
+            unsentMinor: card.unsentMinor,
+            amountMinor: share,
+          },
+        ]
+      : []
+  })
+  if (prepayment !== null && split.prepaymentMinor > 0) {
+    parts.push({
+      payment: prepayment,
+      holdId: null,
+      // Its own charge and refunds, held against the bill's night: the line is the bill's.
+      bounds: { ...prepayment, serviceDate: payment.serviceDate },
+      unsentMinor: unsentOn(advance.rows),
+      amountMinor: split.prepaymentMinor,
+    })
+  }
+  for (const part of parts) {
+    const problem = refundBoundsProblem({
+      payment: part.bounds,
+      line,
+      amountMinor: part.amountMinor,
+      unsentMinor: part.unsentMinor,
+      serviceDate: stx.serviceDate,
+    })
+    if (problem !== null) return refused(null, problem)
+  }
+
+  const seenAt = await stx.dbNow()
+  const written: { readonly id: string; readonly part: AdvancePart }[] = []
+  for (const part of parts) {
+    const id = newId('rf')
+    written.push({ id, part })
+    await stx.tx.insert(paymentRefunds).values({
+      id,
+      tenantId: stx.tenantId,
+      venueId: stx.venueId,
+      paymentId: part.payment.id,
+      origin: 'line',
+      linePosition: line.position,
+      holdId: part.holdId,
+      amountMinor: part.amountMinor,
+      seenAt,
+      serviceDate: stx.serviceDate,
+      ...stx.provenance,
+    })
+    // Each entry names the bill's table: the booking's part is this line's refund too.
+    await stx.log({
+      kind: 'payment.refund_requested',
+      paymentId: part.payment.id,
+      tableId: payment.tableId,
+      sittingId: payment.sittingId,
+      toState: 'requested',
+      details: {
+        refundId: id,
+        amountMinor: part.amountMinor,
+        line: line.position,
+        ...(part.holdId === null ? {} : { holdId: part.holdId }),
+        ...(part.payment.id === payment.id ? {} : { billPaymentId: payment.id }),
+        providerKind: part.payment.providerKind,
+      },
+    })
+  }
+  const [first] = written
+  if (first === undefined) return refused(null, 'refund_above_line')
+  // The venue's group is told once for the line, about the payment of its first part (the card's
+  // where it has one), so the alert closes with that part's storno; each part's row is its own
+  // storno to-do. It names the bill's table either way.
+  await insertRefundAlert(stx, first.part.payment, first.id, undefined, {
+    tableId: payment.tableId,
+    paymentDate: payment.serviceDate,
+  })
+  await checkNight(stx, payment.id)
+  return accepted(null, {
+    details: {
+      refundId: first.id,
+      amountMinor: refund.amountMinor,
+      paymentId: payment.id,
+      cards: written.filter(({ part }) => part.payment.id === payment.id).length,
+      prepaymentMinor: split.prepaymentMinor,
+    },
+  })
+}
+
 /**
  * `payment.refund_sent` (the worker): what the provider answered to `refundLine`: `sent` with the
  * provider's id of the refund, or `failed` with the provider's refusal (the refund did not go
@@ -612,13 +886,38 @@ export function paymentRefundSent() {
     idempotency: 'by_state',
     async handle(stx, command) {
       const [found] = await stx.tx
-        .select({ paymentId: paymentRefunds.paymentId })
+        .select({
+          paymentId: paymentRefunds.paymentId,
+          origin: paymentRefunds.origin,
+          linePosition: paymentRefunds.linePosition,
+          holdId: paymentRefunds.holdId,
+        })
         .from(paymentRefunds)
         .where(
           and(eq(paymentRefunds.id, command.refundId), eq(paymentRefunds.venueId, stx.venueId)),
         )
       if (found === undefined) return refused(null, 'refund_missing')
-      const locked = await lockRoute(stx, found.paymentId, { alertKinds: [PAYMENT_REFUNDED_KIND] })
+      // A part of a line on a bill that used a party's prepayment may close the line's alert on
+      // the other payment when its tries run out (`afterRefundFailed`): both payments' alerts are
+      // locked together, sorted, before either payment row, so the two parts' steps never wait on
+      // each other (#704). Plain reads; the alerts are locked below.
+      let alertsAlsoOf: readonly string[] = []
+      if (command.outcome === 'failed' && found.origin === 'line' && found.holdId === null) {
+        const [own] = await stx.tx
+          .select()
+          .from(payments)
+          .where(and(eq(payments.id, found.paymentId), eq(payments.venueId, stx.venueId)))
+        const line = own === undefined ? null : await advanceLinePayments(stx, own)
+        alertsAlsoOf = line ?? []
+      }
+      // A table's payment takes its route; a booking's prepayment, whose row a line's refund on a
+      // bill that used it may be (D181), its own locks.
+      const locked = await lockRefundRoute(
+        stx,
+        found.paymentId,
+        [PAYMENT_REFUNDED_KIND],
+        alertsAlsoOf,
+      )
       if (refusedLock(locked)) return locked
       const { payment } = locked
       const [row] = await stx.tx
@@ -645,8 +944,7 @@ export function paymentRefundSent() {
         await stx.log({
           kind: 'payment.refund_sent',
           paymentId: payment.id,
-          tableId: payment.tableId,
-          sittingId: payment.sittingId,
+          ...refundPlaceOf(payment),
           toState: 'sent',
           details: {
             refundId: row.id,
@@ -669,8 +967,7 @@ export function paymentRefundSent() {
       await stx.log({
         kind: 'payment.refund_sent',
         paymentId: payment.id,
-        tableId: payment.tableId,
-        sittingId: payment.sittingId,
+        ...refundPlaceOf(payment),
         toState: 'failed',
         reason: command.code ?? 'refused',
         details: {
@@ -680,7 +977,8 @@ export function paymentRefundSent() {
           ...cardOf(row),
         },
       })
-      // One card of a group payment is tried again; else the refund's alert closes, as before.
+      // One card of a group payment, or one part of a line on a bill that used the prepayment, is
+      // tried again; else the refund's alert closes, as before.
       await afterRefundFailed(stx, locked, { ...row, failedAt: await stx.dbNow() })
       return accepted(null, { details: { refundId: row.id, changed: true } })
     },
@@ -759,7 +1057,10 @@ export interface PendingRefund {
   readonly state: string
   readonly capturedMinor: number | null
   readonly refundedMinor: number
-  /** The payment's service day. */
+  /**
+   * The payment's service day; for a prepayment's part of a bill's line (D181), the bill's: the line
+   * is the bill's, and so is the night it may be refunded in.
+   */
   readonly serviceDate: string
   /** The day the refund was asked on: the day the worker holds the bounds against. */
   readonly refundServiceDate: string
@@ -801,7 +1102,8 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
             string | null
           >`case when ${paymentRefunds.holdId} is null then ${payments.capturedMinor} else ${paymentHolds.capturedMinor} end`,
           refundedMinor: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.refundedMinor} else ${paymentHolds.refundedMinor} end`,
-          serviceDate: payments.serviceDate,
+          // A booking's prepayment's part of a bill's line (D181): the bill's night and line.
+          serviceDate: sql<string>`coalesce(${advanceBill.serviceDate}, ${payments.serviceDate})`,
           refundServiceDate: paymentRefunds.serviceDate,
           closedMinor: paymentLines.closedMinor,
           closedQuantity: paymentLines.closedQuantity,
@@ -818,6 +1120,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         .from(paymentRefunds)
         .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
         .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
+        .leftJoin(advanceBill, advanceBillOn(payments))
         .innerJoin(
           paymentAccounts,
           and(
@@ -828,7 +1131,10 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         .innerJoin(
           paymentLines,
           and(
-            eq(paymentLines.paymentId, paymentRefunds.paymentId),
+            eq(
+              paymentLines.paymentId,
+              sql`coalesce(${advanceBill.id}, ${paymentRefunds.paymentId})`,
+            ),
             eq(paymentLines.position, paymentRefunds.linePosition),
           ),
         )

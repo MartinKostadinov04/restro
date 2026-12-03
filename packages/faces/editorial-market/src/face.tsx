@@ -48,8 +48,10 @@ import { HeaderTools } from './services/header-tools'
 import { ServicesProvider, SHEETS, serviceBarShown, servicesShown } from './services/provider'
 import { SERVICES_CSS } from './services/services-css'
 import { ServiceSheets } from './services/sheets'
+import { SONGS_ENTRY_CSS } from './songs-css'
 import { useDishRoute } from './use-dish-route'
 import { useLayout } from './use-layout'
+import { hasSongEntry, VenueLinks } from './venue-links'
 
 /** What the host gives the face besides the view model: the same props for every face. */
 export type EditorialMarketFaceProps = FaceHostProps
@@ -73,6 +75,7 @@ export function EditorialMarketFace(props: EditorialMarketFaceProps) {
     services,
     layoutMemory = null,
     onOpenDishChange,
+    venueLinks,
   } = props
   const locale = view.locale
   const strings = stringsFor(locale).guest
@@ -218,7 +221,9 @@ export function EditorialMarketFace(props: EditorialMarketFaceProps) {
 
   // The stylesheet of the services comes only with a service to draw, and the room under the menu
   // for the bar at the bottom only with that bar.
-  const css = servicesShown(view, services) ? EDITORIAL_CSS + SERVICES_CSS : EDITORIAL_CSS
+  const base = servicesShown(view, services) ? EDITORIAL_CSS + SERVICES_CSS : EDITORIAL_CSS
+  // The entry's own sheet comes only with a link to draw (#524).
+  const css = hasSongEntry(venueLinks) ? base + SONGS_ENTRY_CSS : base
 
   return (
     <div
@@ -265,6 +270,7 @@ export function EditorialMarketFace(props: EditorialMarketFaceProps) {
             page={locale}
           />
         ) : null}
+        <VenueLinks links={venueLinks} words={stringsFor(locale).songs} />
         <main>
           {view.sections.map((section, index) => (
             <SectionBlock

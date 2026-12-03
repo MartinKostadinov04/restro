@@ -44,7 +44,8 @@ function OrderingNotes({ o }: { readonly o: Services }) {
   const night = state.ordering?.night
   return (
     <>
-      {ordering === 'paused' ? (
+      {/* A Send over the phone limit pauses the table, and its own line already says so (S10). */}
+      {ordering === 'paused' && !o.noticeIsPhoneLimit ? (
         <p className="ro-notice" data-slot="ordering.paused">
           {words.orderingPaused}
         </p>

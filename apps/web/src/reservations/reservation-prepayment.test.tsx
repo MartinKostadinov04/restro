@@ -16,6 +16,7 @@ vi.mock('@/server/reservations/actions', () => ({
   setPrepaymentAmountAction: vi.fn(),
   sendPaymentLinkAction: vi.fn(),
   paidInCashAction: vi.fn(),
+  closeUnresolvedPrepaymentAction: vi.fn(),
 }))
 
 type Offers = RvDetailView['prepaymentOffers']
@@ -24,11 +25,13 @@ const NO_OFFERS: Offers = {
   link: false,
   cash: false,
   confirmLink: false,
+  record: true,
   amountMinor: null,
   currency: 'EUR',
+  closeUnresolved: false,
 }
 
-const frame = (payRule: boolean, device = false): RvFrame => ({
+const frame = (payRule: boolean, device = false, manage = true): RvFrame => ({
   venueId: 'vn_demo',
   timezone: 'Europe/Sofia',
   today: '2026-11-20',
@@ -38,7 +41,7 @@ const frame = (payRule: boolean, device = false): RvFrame => ({
   phoneRequired: true,
   can: {
     tonight: true,
-    manage: true,
+    manage,
     block: false,
     editPast: false,
     endNight: false,
@@ -63,6 +66,7 @@ const HELD: ReservationPrepaymentRead = {
   amountMinor: 2000,
   heldMinor: 2000,
   currency: 'EUR',
+  closableAt: null,
 }
 
 describe("the sheet's Prepayment line (#582)", () => {
@@ -189,6 +193,7 @@ const PENDING: ReservationPrepaymentRead = {
   amountMinor: 2000,
   heldMinor: 2000,
   currency: 'EUR',
+  closableAt: null,
 }
 
 const pendingDetail = (
@@ -323,7 +328,24 @@ describe("the sheet's money still wanted (#583)", () => {
     )
   })
 
-  it('shows a role without the pay rule no buttons and one line', () => {
+  it('shows a role that does not manage reservations no buttons and one line, pay rule or not', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(PENDING, { link: true, cash: true })}
+        frame={frame(true, false, false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.queryAllByRole('button')).toEqual([])
+    expect(screen.getByTestId('rv-prepay-pending-cant').textContent).toBe(
+      'Only someone who manages reservations sends a payment link or records cash.',
+    )
+  })
+
+  it('gives a role that manages reservations, without the pay rule, the link and cash (#322)', () => {
     renderWithIntl(
       <PrepaymentSection
         detail={pendingDetail(PENDING, { link: true, cash: true })}
@@ -334,9 +356,93 @@ describe("the sheet's money still wanted (#583)", () => {
         onCash={vi.fn()}
       />,
     )
-    expect(screen.queryAllByRole('button')).toEqual([])
-    expect(screen.getByTestId('rv-prepay-pending-cant').textContent).toBe(
-      'Only someone who sets the pay rule sends a payment link or records cash.',
+    const buttons = screen.getAllByRole('button').map((one) => one.textContent)
+    expect(buttons).toEqual(['Send payment link', 'Paid in cash'])
+    expect(screen.queryByTestId('rv-prepay-pending-cant')).toBeNull()
+  })
+
+  it('keeps the amount the pay rule’s while a manager without it sends the link', () => {
+    // A request whose card form is open: the amount could change, but not by this role.
+    renderWithIntl(
+      <PrepaymentSection
+        detail={
+          {
+            row: { id: 'rv_one', name: 'Maria', status: 'requested' },
+            prepayment: { ...PENDING, withPayment: true },
+            email: null,
+            prepaymentOffers: { ...NO_OFFERS, amountMinor: 2000, link: true, cash: true },
+          } as unknown as RvDetailView
+        }
+        frame={frame(false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-link')).toBeTruthy()
+    expect(screen.getByTestId('rv-prepay-cash')).toBeTruthy()
+    expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
+    expect(screen.getByTestId('rv-prepay-cant').textContent).toBe(
+      'Only someone who sets the pay rule changes the amount.',
+    )
+  })
+})
+
+describe("the sheet's Close as unresolved (#661)", () => {
+  /** A held card whose capture never settled, 7 days past its deadline. */
+  const STUCK: ReservationPrepaymentRead = {
+    ...HELD,
+    closableAt: new Date('2026-11-10T00:00:00Z'),
+  }
+
+  it('is not offered before the 7 days, or to someone who is not the owner', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(STUCK, { closeUnresolved: false })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onCloseUnresolved={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('rv-prepay-unresolved')).toBeNull()
+  })
+
+  it("asks first, saying nothing reaches the provider and to check the provider's dashboard", async () => {
+    const user = userEvent.setup()
+    const onCloseUnresolved = vi.fn()
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(STUCK, { closeUnresolved: true })}
+        frame={frame(false)}
+        busy={false}
+        onAmount={vi.fn()}
+        onCloseUnresolved={onCloseUnresolved}
+      />,
+    )
+    await user.click(screen.getByTestId('rv-prepay-unresolved'))
+    const dialog = screen.getByTestId('rv-prepay-unresolved-dialog')
+    expect(dialog.textContent).toContain("Close Maria's prepayment as unresolved?")
+    expect(dialog.textContent).toContain('sends nothing to the payment provider')
+    expect(dialog.textContent).toContain("payment provider's dashboard")
+    await user.click(screen.getByTestId('rv-prepay-unresolved-dialog-do'))
+    expect(onCloseUnresolved).toHaveBeenCalledWith(
+      expect.objectContaining({ reservationId: 'rv_one', party: 'Maria' }),
+    )
+  })
+
+  it("reads the closed prepayment as unresolved, pointing at the provider's dashboard", () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail({ ...STUCK, state: 'unresolved', closableAt: null }, {})}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
+      "Closed as unresolved · check the payment in your payment provider's dashboard",
     )
   })
 })

@@ -55,6 +55,8 @@
     "reservations-waiting.spec.ts": 22,
     "reservations.spec.ts": 35,
     "sold-out.spec.ts": 95,
+    "songs-guest.spec.ts": 60,
+    "songs.spec.ts": 60,
     "tables.spec.ts": 52,
     "tags.spec.ts": 20,
     "tonight-group-payment.spec.ts": 13,

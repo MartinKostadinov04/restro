@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import { stopPushOnThisBrowser } from '@/tonight/push-device'
+import { stopPushOnThisBrowser } from '@/service/push-device'
 
 import { endSession } from './sign-out'
 
