@@ -229,10 +229,10 @@ test('the sidebar holds every screen at the narrowest desktop, in Bulgarian, and
       'Студио',
       'Маси и QR',
       'Тази вечер',
-      'Настройки',
+      'Настройки на поръчките',
       'Резервации',
-      'Настройки',
-      'Настройки',
+      'Настройки на резервациите',
+      'Настройки на заведението',
     ])
     await expect(page.getByRole('heading', { name: 'Резервации', level: 1 })).toBeVisible()
     const sideways = await page.evaluate(
