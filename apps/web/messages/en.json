@@ -2599,6 +2599,8 @@
     "st_d": "Refund of {amt} for {table}, night of {date}. Receipt {rcpt} of {rcptTime}, fiscal memory {fm}.",
     "st_d_bk": "Refund of {amt} of the prepayment for {party}’s reservation, night of {date}.",
     "st_bk": "{party}’s reservation",
+    "nt_bk_at": "{party}’s reservation at {time}",
+    "nt_rf_bk": "{party}’s reservation at {time}",
     "ma_t": "Money on a cancelled booking: answer it",
     "ma_t_deleted": "Money on a deleted booking: answer it",
     "ma_d": "{amt} on {party}’s reservation, night of {date}. Say what became of it.",

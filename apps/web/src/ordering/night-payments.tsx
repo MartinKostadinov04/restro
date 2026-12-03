@@ -411,7 +411,7 @@ export function NightRefunds({
                   table:
                     refund.booking == null
                       ? tableName(refund.table, refund.numbered)
-                      : `${t('st_bk', { party: refund.booking.party })} · ${refund.booking.time}`,
+                      : t('nt_rf_bk', { party: refund.booking.party, time: refund.booking.time }),
                   rcpt: refund.receiptNumber,
                   amt: money(refund.amountMinor, refund.currency),
                   storno: state,
@@ -469,7 +469,7 @@ export function NightDisputes({
                   table:
                     dispute.booking == null
                       ? tableName(dispute.table, dispute.numbered)
-                      : `${t('st_bk', { party: dispute.booking.party })} · ${dispute.booking.time}`,
+                      : t('nt_bk_at', { party: dispute.booking.party, time: dispute.booking.time }),
                   date: dateText(dispute.serviceDate || day),
                 })}
               </span>
