@@ -12,8 +12,8 @@ import { cache } from 'react'
 import { getAuth } from './auth'
 import { assertAuthRoleIsSafe, getAuthDb } from './db'
 import {
-  DEVICE_KEY_COOKIE,
   deviceAccountHolds,
+  deviceKeyOf,
   isDeviceAccountEmail,
   signOutDeviceAccount,
 } from './staff/device-pairing'
@@ -75,11 +75,14 @@ export const getAccess = cache(async (): Promise<Access | null> => {
   const activeId = session.session.activeOrganizationId
   const organization = organizations.find((org) => org.id === activeId) ?? organizations[0] ?? null
   if (isDeviceAccountEmail(session.user.email)) {
+    // The key's cookie is `__Host-` wherever Better Auth's cookies are secure (#311).
+    const secure = (await getAuth().$context).authCookies.sessionToken.attributes.secure === true
+    const jar = await cookies()
     const holds = await deviceAccountHolds({
       tenantId: organization?.id ?? null,
       userId: session.user.id,
       sessionId: session.session.id,
-      deviceKey: (await cookies()).get(DEVICE_KEY_COOKIE)?.value,
+      deviceKey: deviceKeyOf((name) => jar.get(name)?.value, secure),
     })
     if (!holds) {
       await signOutDeviceAccount(session.user.id)

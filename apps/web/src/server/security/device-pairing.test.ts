@@ -60,18 +60,24 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     asked.person = { userId, tenantId: org.tenantId, role: who, sessionId: `s-${userId}` }
   }
 
-  async function pair(code: string, from: string): Promise<Paired> {
-    const response = await auth.handler(
+  /** The raw answer of a pairing request, with headers of the test's choosing on top. */
+  const pairRequest = (code: string, from: string, over: Record<string, string> = {}) =>
+    auth.handler(
       new Request('http://localhost:3000/api/auth/device/pair', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           origin: 'http://localhost:3000',
+          'sec-fetch-site': 'same-origin',
           'x-forwarded-for': from,
+          ...over,
         },
         body: JSON.stringify({ code }),
       }),
     )
+
+  async function pair(code: string, from: string): Promise<Paired> {
+    const response = await pairRequest(code, from)
     const cookies = new Map<string, { value: string; line: string }>()
     for (const line of response.headers.getSetCookie()) {
       const [pairPart = ''] = line.split(';')
@@ -478,6 +484,113 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect(answers[9]).toBe('too_many')
     expect(pairingBadCodes.check(from).kind).toBe('blocked')
     expect(seen.warnings).toContainEqual({ event: 'device_pairing_network_blocked' })
+  }, 60_000)
+
+  it('refuses a pairing from another site, or not as JSON, before the code is even read', async () => {
+    const added = await addAt(a, 'Login CSRF')
+    const code = added.code
+    const refusals: [Record<string, string>, number][] = [
+      [{ origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, 403],
+      [{ origin: 'https://evil.example' }, 403],
+      [{ 'sec-fetch-site': 'same-site' }, 403],
+      [{ origin: 'null' }, 403],
+      // What a plain HTML form of another site can send, with no preflight.
+      [{ 'content-type': 'application/x-www-form-urlencoded' }, 415],
+      [{ 'content-type': 'text/plain' }, 415],
+    ]
+    for (const [over, status] of refusals) {
+      const response = await pairRequest(code, network(), over)
+      expect(response.status, JSON.stringify(over)).toBe(status)
+      expect(response.headers.getSetCookie(), JSON.stringify(over)).toEqual([])
+    }
+    // Untouched: no try counted, still waiting, and the page's own request pairs with it.
+    expect(await codeRow(added.deviceId)).toMatchObject({ ended_at: null, wrong_tries: 0 })
+    expect((await pair(code, network())).answer).toEqual({ ok: true })
+  }, 60_000)
+
+  it("refuses a device's session on Better Auth's own API without its key, and signs it out", async () => {
+    const device = await pairedAt(a, 'API caller')
+    const session = device.tablet.cookies.get('restro.session_token')?.value ?? ''
+    const call = (path: string, withKey: boolean) =>
+      auth.handler(
+        new Request(`http://localhost:3000/api/auth${path}`, {
+          headers: {
+            cookie: [
+              `restro.session_token=${encodeURIComponent(session)}`,
+              ...(withKey ? [`restro.device_key=${encodeURIComponent(device.key)}`] : []),
+            ].join('; '),
+          },
+        }),
+      )
+    // With its key, the tablet's own pages work: its session, and what a member may list.
+    const own = await call('/get-session', true)
+    expect(own.status).toBe(200)
+    expect(((await own.json()) as { user?: { id: string } } | null)?.user?.id).toBe(device.userId)
+    expect((await call('/organization/list-members', true)).status).toBe(200)
+    // A copied session token without the key gets nothing, and the account is signed out.
+    const members = await call('/organization/list-members', false)
+    expect(members.status).toBe(401)
+    expect(JSON.stringify(await members.json())).not.toContain(a.ownerId)
+    expect(await sessionsOf(device.userId)).toBe(0)
+    expect(await (await call('/get-session', true)).json()).toBeNull()
+  }, 60_000)
+
+  it('keeps at most five codes waiting per organisation, then says why', async () => {
+    await owner.query(
+      `update restro.device_pairing_codes set ended_at = now(), end_reason = 'cancelled'
+        where tenant_id = $1 and ended_at is null`,
+      [b.tenantId],
+    )
+    const made: string[] = []
+    for (let i = 0; i < 5; i++) made.push((await addAt(b, `Waiting ${i}`)).deviceId)
+    as(b, 'owner')
+    expect(await addDeviceAction({ venueId: b.venues[0].id, name: 'Sixth' })).toEqual({
+      ok: false,
+      error: 'too_many_codes',
+    })
+    // Cancelling one frees its place.
+    expect(
+      await cancelDeviceCodeAction({ venueId: b.venues[0].id, deviceId: made[0] ?? '' }),
+    ).toMatchObject({ ok: true })
+    made.push((await addAt(b, 'Sixth, later')).deviceId)
+    for (const deviceId of made.slice(1)) {
+      await cancelDeviceCodeAction({ venueId: b.venues[0].id, deviceId })
+    }
+  }, 60_000)
+
+  it('deletes the session of a pairing that fails after it was made, and leaves its account inert', async () => {
+    const added = await addAt(a, 'Lost the race')
+    // Another tablet got there first: a device row under this code's device id already exists.
+    await owner.query(
+      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+       values ($1, $2, $3, 'First', $4, 'staff', $5, 'jb_test')`,
+      [added.deviceId, a.tenantId, a.venues[0].id, `sess-first-${added.deviceId}`, 'user:first'],
+    )
+    const before = new Date()
+    const tablet = await pair(added.code, network())
+    expect(tablet.answer).toEqual({ ok: false, error: 'failed' })
+    expect(tablet.cookies.size).toBe(0)
+    const { rows } = await owner.query<{ id: string; name: string; email: string }>(
+      `select u.id, u.name, u.email from restro.auth_user u
+         join restro.auth_member m on m.user_id = u.id
+        where m.organization_id = $1 and u.created_at >= $2`,
+      [a.tenantId, before],
+    )
+    expect(rows).toHaveLength(1)
+    const [left] = rows
+    // What stays: the account and its member row, a device's by name and domain, signed out,
+    // bound to no device, so nothing ever lets it in.
+    expect(left?.name).toBe('Restro device')
+    expect(isDeviceAccountEmail(left?.email ?? '')).toBe(true)
+    expect(await sessionsOf(left?.id ?? '')).toBe(0)
+    expect(
+      (
+        await owner.query('select 1 from restro.shared_devices where account_user_id = $1', [
+          left?.id,
+        ])
+      ).rowCount,
+    ).toBe(0)
+    await owner.query('delete from restro.shared_devices where id = $1', [added.deviceId])
   }, 60_000)
 
   it('logs nothing that holds a code or a key, and the Log names devices by id', async () => {

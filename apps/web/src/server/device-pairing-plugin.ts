@@ -8,10 +8,19 @@
 //   3. `device.code_try` (a guest: the tablet is nobody yet) counts a wrong code against the code
 //      itself and locks it at the fifth;
 //   4. right: the device's own account (a member nobody signs in as) and a session that ends only
-//      when the device is removed, then `device.pair` under that session binds the device to it
-//      and to the hash of a new device key;
+//      when the device is removed, then `device.pair` (still a guest's: the code is the proof)
+//      binds the device to that account and session and to the hash of a new device key;
 //   5. the session's cookie and the key's cookie, both kept as long as a browser keeps one.
 // The answer says only which way it went. Nothing logs the code, the key or a hash.
+//
+// Only the page's own script may pair: a request from another site, or not JSON, is refused before
+// anything is read (a login CSRF would pair the victim's browser as the attacker's tablet). A
+// pairing that fails after its session was made deletes that session; its account and membership
+// stay (the app deletes no account), inert: a device's name and domain, and no device row.
+//
+// Every other request to Better Auth's API (`/api/auth/*`) from a device's account must carry the
+// live device's key too, as the pages' check asks (`getAccess`), or the account is signed out and
+// the request refused: a copied session token alone reaches nothing there either.
 import { newId } from '@restro/core'
 import {
   applyService,
@@ -22,7 +31,12 @@ import {
 } from '@restro/core/service'
 import { authMember } from '@restro/db'
 import type { BetterAuthPlugin } from 'better-auth'
-import { createAuthEndpoint } from 'better-auth/api'
+import {
+  APIError,
+  createAuthEndpoint,
+  createAuthMiddleware,
+  formCsrfMiddleware,
+} from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
 import { z } from 'zod'
 
@@ -36,13 +50,17 @@ import {
   codePlacesOf,
   DEVICE_ACCOUNT_NAME,
   DEVICE_COOKIE_MAX_AGE_SECONDS,
-  DEVICE_KEY_COOKIE,
   DEVICE_SESSION_YEARS,
   deviceAccountEmail,
+  deviceAccountHolds,
   deviceCodeKey,
+  deviceKeyCookieName,
+  deviceKeyOf,
   dropPointer,
+  isDeviceAccountEmail,
   newDeviceKey,
   pairingBadCodes,
+  signOutDeviceAccount,
 } from './staff/device-pairing'
 
 /** What the tablet is told. */
@@ -58,14 +76,49 @@ export const DEVICE_PAIR_PATH = '/device/pair'
 
 const PairBody = z.object({ code: z.string().max(40) })
 
+/** Better Auth's paths a device's account may call without its key: pairing, and signing out. */
+const KEYLESS_PATHS: ReadonlySet<string> = new Set([DEVICE_PAIR_PATH, '/sign-out'])
+
+/**
+ * True when a pairing request is not the page's own script: another site's (by the browser's
+ * `Sec-Fetch-Site`, or an `Origin` that isn't ours), or not JSON (a plain form, which any site can
+ * post without asking). Better Auth's own form check (`formCsrfMiddleware`) runs before this too;
+ * this one holds wherever that one is switched off (tests).
+ */
+export function crossSitePairing(
+  headers: Headers,
+  isTrustedOrigin: (origin: string) => boolean,
+): boolean {
+  const site = headers.get('sec-fetch-site')
+  if (site !== null && site !== 'same-origin') return true
+  const origin = headers.get('origin')
+  if (origin !== null && (origin === 'null' || !isTrustedOrigin(origin))) return true
+  const type = (headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
+  return type !== 'application/json'
+}
+
 export function devicePairing() {
   return {
     id: 'restro-device-pairing',
     endpoints: {
       pairDevice: createAuthEndpoint(
         DEVICE_PAIR_PATH,
-        { method: 'POST', body: PairBody, requireHeaders: true },
+        {
+          method: 'POST',
+          body: PairBody,
+          requireHeaders: true,
+          // A body other than JSON is refused (415) before it is read: a plain form from any site.
+          metadata: { allowedMediaTypes: ['application/json'] },
+          use: [formCsrfMiddleware],
+        },
         async (ctx) => {
+          if (
+            crossSitePairing(ctx.headers ?? new Headers(), (origin) =>
+              ctx.context.isTrustedOrigin(origin),
+            )
+          ) {
+            throw new APIError('FORBIDDEN', { message: 'cross_site' })
+          }
           const answer = (value: PairAnswer) => ctx.json(value)
           const network = clientNetwork(ctx.headers ?? new Headers(), clientAddressFrom())
           if (pairingBadCodes.check(network).kind !== 'ok') {
@@ -108,6 +161,13 @@ export function devicePairing() {
           }
           const deviceId = String(tried.details?.deviceId ?? '')
 
+          // The attempt's session, once made: deleted again if the pairing doesn't go through.
+          let attempt: string | null = null
+          const dropAttempt = async () => {
+            if (attempt === null) return
+            await ctx.context.internalAdapter.deleteSession(attempt)
+            attempt = null
+          }
           try {
             const user = await ctx.context.internalAdapter.createUser(
               { name: DEVICE_ACCOUNT_NAME, email: deviceAccountEmail(), emailVerified: false },
@@ -129,6 +189,7 @@ export function devicePairing() {
               { expiresAt },
               true,
             )
+            attempt = session.token
             const deviceKey = newDeviceKey()
             const paired = (
               await applyService(
@@ -138,18 +199,14 @@ export function devicePairing() {
                   deviceId,
                   codeHash,
                   credentialHash: deviceKeyHash(deviceKey),
+                  accountUserId: user.id,
+                  sessionId: session.id,
                 },
-                {
-                  ...at(place),
-                  origin: 'staff',
-                  actor: { kind: 'user', userId: user.id, sessionId: session.id },
-                  jobId: newId('jb'),
-                  signedInAt: new Date(session.createdAt),
-                },
+                { ...at(place), origin: 'guest', actor: { kind: 'guest' }, jobId: newId('jb') },
               )
             ).result
             if (paired.status !== 'accepted') {
-              await ctx.context.internalAdapter.deleteSession(session.token)
+              await dropAttempt()
               if (paired.code === 'code_expired') await dropPointer(selector, place)
               return answer({
                 ok: false,
@@ -163,17 +220,58 @@ export function devicePairing() {
             await setSessionCookie(ctx, { session, user }, false, {
               maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
             })
-            ctx.setCookie(DEVICE_KEY_COOKIE, deviceKey, {
-              ...ctx.context.authCookies.sessionToken.attributes,
+            // `__Host-` where cookies are secure: Secure, path `/` and no Domain, so no other host
+            // of the domain can set or shadow the key.
+            const secure = ctx.context.authCookies.sessionToken.attributes.secure === true
+            ctx.setCookie(deviceKeyCookieName(secure), deviceKey, {
+              path: '/',
+              httpOnly: true,
+              sameSite: 'lax',
+              secure,
               maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
             })
             return answer({ ok: true })
           } catch (error) {
             logError('device_pairing_failed', error)
+            try {
+              await dropAttempt()
+            } catch (cleanup) {
+              logError('device_pairing_cleanup_failed', cleanup)
+            }
             return answer({ ok: false, error: 'failed' })
           }
         },
       ),
+    },
+    hooks: {
+      before: [
+        {
+          // Requests over HTTP only: server code calls Better Auth after `getAccess` checked the same.
+          matcher: (ctx) => ctx.request !== undefined && !KEYLESS_PATHS.has(ctx.path ?? ''),
+          handler: createAuthMiddleware(async (ctx) => {
+            const cookie = ctx.context.authCookies.sessionToken
+            const token = await ctx.getSignedCookie(cookie.name, ctx.context.secret)
+            if (!token) return
+            const found = await ctx.context.internalAdapter.findSession(token)
+            if (found === null || !isDeviceAccountEmail(found.user.email)) return
+            const session = found.session as typeof found.session & {
+              activeOrganizationId?: string | null
+            }
+            const holds = await deviceAccountHolds({
+              tenantId: session.activeOrganizationId ?? null,
+              userId: found.user.id,
+              sessionId: session.id,
+              deviceKey: deviceKeyOf(
+                (name) => ctx.getCookie(name) ?? undefined,
+                cookie.attributes.secure === true,
+              ),
+            })
+            if (holds) return
+            await signOutDeviceAccount(found.user.id)
+            throw new APIError('UNAUTHORIZED', { message: 'device_key_required' })
+          }),
+        },
+      ],
     },
     rateLimit: [{ pathMatcher: (path: string) => path === DEVICE_PAIR_PATH, window: 60, max: 10 }],
   } satisfies BetterAuthPlugin

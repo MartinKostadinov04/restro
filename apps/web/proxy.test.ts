@@ -83,6 +83,21 @@ describe("proxy (a paired tablet's cookies, #311)", () => {
     expect(response.headers.get('set-cookie')).toContain('restro.session_token=abc.d%2Bef')
   })
 
+  it('keeps a __Host- device key under its own name: Secure, path /, no Domain', () => {
+    const response = proxy(
+      request('/venues', '__Secure-restro.session_token=abc.def; __Host-restro.device_key=key-456'),
+    )
+    const key = response.cookies.get('__Host-restro.device_key')
+    expect(key).toMatchObject({ value: 'key-456', secure: true, path: '/', maxAge: YEAR_AND_MORE })
+    expect(key?.domain).toBeUndefined()
+    expect(response.cookies.get('__Secure-restro.session_token')).toMatchObject({
+      value: 'abc.def',
+      secure: true,
+    })
+    // No plain-named copy appears beside it.
+    expect(response.cookies.get('restro.device_key')).toBeUndefined()
+  })
+
   it("leaves a person's sign-in alone: no device key, no cookie set", () => {
     const response = proxy(request('/venues', 'restro.session_token=abc.def'))
     expect(response.cookies.get('restro.session_token')).toBeUndefined()

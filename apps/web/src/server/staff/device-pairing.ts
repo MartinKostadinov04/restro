@@ -53,7 +53,13 @@ export function deviceAccountEmail(): string {
   return `device-${randomBytes(12).toString('hex')}@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`
 }
 
-export { DEVICE_COOKIE_MAX_AGE_SECONDS, DEVICE_KEY_COOKIE } from '../cookie-prefix'
+export {
+  DEVICE_COOKIE_MAX_AGE_SECONDS,
+  DEVICE_KEY_COOKIE,
+  DEVICE_KEY_HOST_COOKIE,
+  deviceKeyCookieName,
+  deviceKeyOf,
+} from '../cookie-prefix'
 
 /** A paired device's Better Auth session expiry: far enough that only removing it ends it. */
 export const DEVICE_SESSION_YEARS = 100

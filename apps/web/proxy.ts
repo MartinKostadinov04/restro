@@ -18,6 +18,7 @@ import {
   AUTH_COOKIE_PREFIX,
   DEVICE_COOKIE_MAX_AGE_SECONDS,
   DEVICE_KEY_COOKIE,
+  DEVICE_KEY_HOST_COOKIE,
 } from '@/server/cookie-prefix'
 import { bookingFrameAncestors } from '@/server/env'
 
@@ -47,15 +48,21 @@ function rememberVenue(request: NextRequest, response: NextResponse): void {
 
 // A paired tablet (D153, #311) is signed in until the owner removes it, but a browser keeps no
 // cookie longer than 400 days. So each of its page requests sets its session and device-key
-// cookies again, as they are, for another 400 days. Nothing is checked here: the values are the
-// browser's own, and every page checks them (`getAccess`).
+// cookies again, as they are and under the names they came with, for another 400 days. Nothing is
+// checked here: the values are the browser's own, and every page checks them (`getAccess`). A
+// `__Host-` key stays Secure, on path `/` and with no Domain, as its prefix requires.
 const SESSION_COOKIES = [
   `__Secure-${AUTH_COOKIE_PREFIX}.session_token`,
   `${AUTH_COOKIE_PREFIX}.session_token`,
 ]
+const DEVICE_KEY_COOKIES = [DEVICE_KEY_HOST_COOKIE, DEVICE_KEY_COOKIE]
 function keepDeviceCookies(request: NextRequest, response: NextResponse): void {
-  const key = request.cookies.get(DEVICE_KEY_COOKIE)?.value
-  if (key === undefined || key === '') return
+  const present = (name: string) => {
+    const value = request.cookies.get(name)?.value
+    return value === undefined || value === '' ? null : { name, value }
+  }
+  const keys = DEVICE_KEY_COOKIES.map(present).filter((cookie) => cookie !== null)
+  if (keys.length === 0) return
   const secure = process.env.NODE_ENV === 'production'
   const options = {
     path: '/',
@@ -63,15 +70,13 @@ function keepDeviceCookies(request: NextRequest, response: NextResponse): void {
     sameSite: 'lax' as const,
     maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
   }
-  for (const name of SESSION_COOKIES) {
-    const value = request.cookies.get(name)?.value
-    if (value === undefined || value === '') continue
+  const sessions = SESSION_COOKIES.map(present).filter((cookie) => cookie !== null)
+  for (const { name, value } of [...sessions, ...keys]) {
     response.cookies.set(name, value, {
       ...options,
-      secure: secure || name.startsWith('__Secure-'),
+      secure: secure || name.startsWith('__Secure-') || name.startsWith('__Host-'),
     })
   }
-  response.cookies.set(DEVICE_KEY_COOKIE, key, { ...options, secure })
 }
 
 export function proxy(request: NextRequest) {
