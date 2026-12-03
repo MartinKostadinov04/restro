@@ -85,7 +85,8 @@ test.describe('the booking page', () => {
   test('a guest books a night and sees that the request is with the club', async ({ page }) => {
     test.setTimeout(90_000)
     await openPage(page, seeded.path)
-    const before = requested(seeded.open).length
+    // Other specs' requests may already be in the club's book for that night: count against it.
+    const before = requested(seeded.open)
 
     await page.getByLabel('Night').selectOption(seeded.open)
     await page.getByLabel('Guests').fill('4')
@@ -100,11 +101,16 @@ test.describe('the booking page', () => {
     await expect(answer).toContainText('The club will look at it and send you an email.')
     await expect(page.getByRole('button', { name: 'Send the request' })).toHaveCount(0)
 
-    // It arrived as Requested: one more for that night, with no spot.
+    // It arrived as Requested: one more for that night, a party of 4 with no spot, and no request
+    // of the night gained a spot (what other specs left in the book is not this spec's to judge).
     const rows = requested(seeded.open)
-    expect(rows).toHaveLength(before + 1)
-    expect(rows).toContainEqual({ party_size: 4, spots: 0 })
-    expect(rows.every((row) => row.spots === 0)).toBe(true)
+    const noSpotOfFour = (list: { party_size: number; spots: number }[]) =>
+      list.filter((row) => row.party_size === 4 && row.spots === 0).length
+    const withSpots = (list: { party_size: number; spots: number }[]) =>
+      list.filter((row) => row.spots > 0).length
+    expect(rows).toHaveLength(before.length + 1)
+    expect(noSpotOfFour(rows)).toBe(noSpotOfFour(before) + 1)
+    expect(withSpots(rows)).toBe(withSpots(before))
   })
 
   test('a closed night is marked closed and refused in words that name another way', async ({

@@ -21,7 +21,7 @@ import {
   VenueQrSchema,
 } from './qr'
 
-const TOKEN = 'Ab3dEfGh1jKlMnOpQrStUv'
+const TOKEN = 'fake_table_code_000001'
 
 describe('isLocalHost', () => {
   it.each([

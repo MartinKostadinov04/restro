@@ -1603,15 +1603,16 @@ export async function readTonight(
     const followsUp = held.has('money.follow_up') || grants.device === true
     const refundTodos = followsUp
       ? await (async () => {
-          const reads = await Promise.all([
-            refundsToDo(tx, venue.id),
-            refundsFailedAfterStorno(
+          // One after the other: all three run on this transaction's one connection (#572).
+          const reads = [
+            await refundsToDo(tx, venue.id),
+            await refundsFailedAfterStorno(
               tx,
               venue.id,
               new Date((input.now ?? new Date()).getTime() - 3 * 24 * 60 * 60 * 1000),
             ),
-            disputesToDo(tx, venue.id),
-          ])
+            await disputesToDo(tx, venue.id),
+          ] as const
           const readsTips = held.has('night.view_full') && grants.device !== true
           // The rows show at most the payment less its tip to those who read no tips; the true
           // amount stays in `chargeMinor`, for a manager's PIN to confirm (Martin 10-29).

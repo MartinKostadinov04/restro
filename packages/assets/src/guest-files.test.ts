@@ -61,7 +61,7 @@ describe('guest files (venue index and table tokens)', () => {
   })
 
   it('removes the file of a retired token, and removing it again is not an error', async () => {
-    const token = 'Ab3dEfGh1jKlMnOpQrStUv'
+    const token = 'fake_table_code_000001'
     await writeTableTokenFile(store, token, {
       venue_public_id: CODE,
       venue_slug: 'demo-club',
@@ -71,7 +71,7 @@ describe('guest files (venue index and table tokens)', () => {
     await deleteTableTokenFile(store, token)
     expect(await readTableTokenFile(store, token)).toBeNull()
     await deleteTableTokenFile(store, token)
-    await deleteTableTokenFile(store, 'Zz9yXwVuTsRqPoNmLkJiHg')
+    await deleteTableTokenFile(store, 'fake_table_code_000002')
   })
 
   it('treats a malformed file as no file', async () => {

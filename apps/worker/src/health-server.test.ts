@@ -127,7 +127,7 @@ describe('startHealthServer', () => {
         }
         return {
           status: 'accepted',
-          codes: { [request.tableIds[0] ?? '']: 'Ab3dEfGh1jKlMnOpQrStUv' },
+          codes: { [request.tableIds[0] ?? '']: 'fake_table_code_000001' },
         }
       },
       failed: (error) => void failures.push(error),
@@ -224,7 +224,7 @@ describe('startHealthServer', () => {
       expect(accepted.headers['cache-control']).toBe('no-store')
       expect(JSON.parse(accepted.text)).toEqual({
         status: 'accepted',
-        codes: { tb_0000000000000000000001: 'Ab3dEfGh1jKlMnOpQrStUv' },
+        codes: { tb_0000000000000000000001: 'fake_table_code_000001' },
       })
       const refused = await reveal(port, {
         body: { ...REQUEST, actor: { ...REQUEST.actor, userId: 'refused' } },
