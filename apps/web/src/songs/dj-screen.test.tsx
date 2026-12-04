@@ -335,6 +335,19 @@ describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
     },
   )
 
+  it('puts the mark last, at the foot of the screen, below the DJ’s work (D107, D123)', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const screenEl = screen.getByTestId('dj-screen')
+    const last = screenEl.lastElementChild
+    expect(last).not.toBeNull()
+    expect(last?.getAttribute('data-testid')).toBe('song-source-mark-block')
+    // And nothing the DJ works comes after it: the queue is the last section above the mark.
+    const queue = screen.getByTestId('queue')
+    expect(queue.compareDocumentPosition(last as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+
   it('never puts the mark in a section, a row, a card or a list item', () => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
     for (const id of SECTIONS) {

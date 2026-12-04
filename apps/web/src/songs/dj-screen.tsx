@@ -5,10 +5,11 @@
 //   - mark a song played: 1 tap on its card; refuse one with a reason: 2 (the menu, the reason);
 //   - refuse a greeting and keep the song: 2 (the menu, the one item); mark played a request further
 //     down the queue: 2 ("…", then the item); close the door: 1.
-// Top to bottom: the door and the night's arithmetic (waiting against played), the music
-// provider's mark once (whenever a song's title is on the screen; D182 point 6), the greetings
+// Top to bottom: the door and the night's arithmetic (waiting against played), the greetings
 // waiting for his eyes (nothing a guest typed is read aloud until he has seen it, row 1.23), the
-// set with no order inside it, the free-standing greetings, then the queue by place.
+// set with no order inside it, the free-standing greetings, then the queue by place — and last, at
+// the foot, the music provider's mark once (whenever a song's title is on the screen; D182
+// point 6). His work comes before the mark, and the mark is never in his way to it (D107, D123).
 //
 // The screen keeps what it was given and reads again after every write and every ten seconds, so
 // it never keeps a guess. Nothing moves under a thumb: a card leaves only when the read says so.
@@ -97,9 +98,13 @@ function Door({ view, onToggle, busy }: { view: DjView; onToggle: () => void; bu
 
 /**
  * The music provider's mark, once for the screen, never on a row (D182 point 6: a brand feature
- * wherever its content is shown, linked out). It sits under the door, outside every section, because
- * each section renders only when it holds something: inside the queue it would vanish on a night
- * whose queue is empty but whose set holds titles. The artwork comes from the shell's own pair
+ * wherever its content is shown, linked out). It sits at the foot of the screen, after the queue and
+ * outside every section. Outside every section because each section renders only when it holds
+ * something: inside the queue it would vanish on a night whose queue is empty but whose set holds
+ * titles. At the foot rather than under the door because this is an operational screen and the DJ's
+ * work comes first (D107, D123) — and because the guidelines place the mark "next to the location
+ * where the API implementation appears on the page", which is the queue, the screen's main list of
+ * the provider's titles, immediately above it. The artwork comes from the shell's own pair
  * (`src` is the file for a light page, `srcDark` for a dark one; the file names say the opposite, on
  * purpose). The admin's dark mode is the `.dark` class, so the two images swap by it.
  */
@@ -109,7 +114,7 @@ function ProviderMark() {
   const alt = t('sourceMarkAlt')
   const { width, height } = source.mark
   return (
-    <div data-testid="song-source-mark-block">
+    <div className="pt-2" data-testid="song-source-mark-block">
       <a
         href={source.markHref}
         target="_blank"
@@ -256,7 +261,7 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
   const nothing = queuedIn === 0
   // A title of the provider's is on this screen only where a song is: the set, the queue, and a
   // greeting with a song tied to it. A free-standing greeting carries none, and nor does an untied
-  // one waiting to be answered, so neither earns the mark on its own.
+  // one waiting to be answered, so neither earns the mark on its own. Rendered at the foot, below.
   const showsTitles =
     view.set.length > 0 ||
     view.queue.length > 0 ||
@@ -266,7 +271,6 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
     <div className="space-y-6" data-testid="dj-screen">
       <ClosedBanner view={view} />
       <Door view={view} onToggle={toggleDoor} busy={doorBusy} />
-      {showsTitles ? <ProviderMark /> : null}
 
       {nothing ? (
         <Empty data-testid="dj-empty">
@@ -324,6 +328,8 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
           ) : null}
         </Section>
       ) : null}
+
+      {showsTitles ? <ProviderMark /> : null}
     </div>
   )
 }
