@@ -78,7 +78,7 @@ function view(overrides: Partial<PayingView> = {}): PayingView {
     // A venue without song requests by default: the two lines about them (#883) are drawn only for
     // one that takes them, so the tests that want them say so.
     songRequests: false,
-    publicDetailsTicked: false,
+    publicDetailsNeeded: false,
     ...overrides,
     legal,
     missing: legal === null ? [...failing, 'legalDetails'] : failing,
@@ -476,7 +476,7 @@ describe('Settings › Paying', () => {
   // the owner gives, which nothing waits on and nothing can read back from the provider.
   describe('song requests on the Paying screen (#883)', () => {
     const songs = (overrides: Partial<PayingView> = {}) =>
-      view({ songRequests: true, ...overrides })
+      view({ songRequests: true, publicDetailsNeeded: true, ...overrides })
     const EMAILS = "I turned off Testpay's emails to guests about successful payments"
     const PUBLIC = "I completed the venue's public details in Testpay"
     const EXCEPTION =
@@ -543,28 +543,14 @@ describe('Settings › Paying', () => {
       )
     })
 
-    // Payments owns this screen and asked for the gate to be held by a test: with no account row
-    // `tickCheck` refuses the tick (`account_missing`), and in the states where the row survives
-    // without a connection the next connect resets it, so a tick there would be lost silently.
-    it.each([
-      ['nothing connected yet', null],
-      ['a connection the venue left', 'disconnected' as const],
-    ])('draws no card with %s', (_name, state) => {
-      renderWithIntl(<PayingPanel view={songs({ state })} connection={undefined} />)
-      expect(screen.queryByTestId('paying-song-note')).toBeNull()
-      expect(screen.queryByRole('checkbox', { name: PUBLIC })).toBeNull()
-    })
-
-    it('draws it while the owner is still in the provider’s forms', () => {
-      renderWithIntl(<PayingPanel view={songs({ state: 'connecting' })} connection={undefined} />)
-      expect(screen.getByRole('checkbox', { name: PUBLIC })).toBeTruthy()
-    })
-
-    it('goes once the owner has ticked it', () => {
+    // When to ask at all is the server's call (`needsPublicDetails`, tested beside the view); what
+    // this screen owes is drawing the card on its answer and nothing else.
+    it('draws no card where the server does not ask for them', () => {
       renderWithIntl(
-        <PayingPanel view={songs({ publicDetailsTicked: true })} connection={undefined} />,
+        <PayingPanel view={songs({ publicDetailsNeeded: false })} connection={undefined} />,
       )
       expect(screen.queryByTestId('paying-song-note')).toBeNull()
+      expect(screen.queryByRole('checkbox', { name: PUBLIC })).toBeNull()
     })
 
     it('still stands once card payments are on: it is no part of readiness', () => {

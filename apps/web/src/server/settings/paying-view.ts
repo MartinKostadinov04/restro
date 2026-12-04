@@ -82,11 +82,33 @@ export interface PayingView {
    */
   readonly songRequests: boolean
   /**
-   * The owner has said the venue's public details at the provider are complete (#883, D189 point
-   * 5a). A note the owner alone can give: nothing reads it back from the provider, and it is in no
-   * readiness check, so false holds nothing up.
+   * Ask the owner whether the venue's public details at the provider are complete (#883, D189 point
+   * 5a) — `needsPublicDetails` below says when. A note the owner alone can give: nothing reads it
+   * back from the provider, and it is in no readiness check, so this holds nothing up either way.
    */
+  readonly publicDetailsNeeded: boolean
+}
+
+/**
+ * Whether to ask the owner for the venue's public details at the provider (#883, D189 point 5a).
+ *
+ * It is a note and no part of readiness, so it is asked for whether card payments are on or not;
+ * like the ticks that are checks, it goes once the owner has given it. It waits for an account to
+ * exist, though: with no row at all `tickCheck` refuses the tick (`account_missing`), and in the two
+ * states where the row survives without a connection — left, and lost access — the reset that the
+ * next connect does would wipe the tick without the owner knowing. There are also no public details
+ * to go and complete until the owner is in the provider's own forms, which is what `connecting` is.
+ */
+export function needsPublicDetails(input: {
+  readonly songRequests: boolean
   readonly publicDetailsTicked: boolean
+  readonly state: AccountState | null
+}): boolean {
+  return (
+    input.songRequests &&
+    !input.publicDetailsTicked &&
+    (input.state === 'connecting' || input.state === 'connected')
+  )
 }
 
 /** The venue's Paying view. */
@@ -100,6 +122,7 @@ export async function loadPayingView(input: {
   const { readiness } = connection
   const currency = CURRENCIES.find((c): c is Currency => c === input.venue.currency) ?? 'EUR'
   const provider = providerOf(connection.providerKind)
+  const songRequests = readModules(input.venue.settings).song_requests
   const [offer, source, payFirst] = await Promise.all([
     readPayingOffer(getPool(), input.tenantId, input.venue.id),
     tillLabelOfVenue(getPool(), input.tenantId, input.venue.id),
@@ -129,7 +152,11 @@ export async function loadPayingView(input: {
         }
       : null,
     email: input.email,
-    songRequests: readModules(input.venue.settings).song_requests,
-    publicDetailsTicked: connection.checks.ticks.publicDetails !== null,
+    songRequests,
+    publicDetailsNeeded: needsPublicDetails({
+      songRequests,
+      publicDetailsTicked: connection.checks.ticks.publicDetails !== null,
+      state: connection.state,
+    }),
   }
 }

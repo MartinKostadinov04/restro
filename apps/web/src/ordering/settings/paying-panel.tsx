@@ -182,17 +182,10 @@ export function PayingPanel({
   const providerAsks =
     connected && view.checks.find((standing) => standing.check === 'cardPayments')?.passed === false
   const missing = view.payingOn ? [] : missingItems(view)
-  // The venue takes song requests (#883, D189): the one gate for both of the lines this screen says
-  // about them — the exception under the emails tick, and the public-details tick. For a venue
-  // without them neither is drawn.
+  // The venue takes song requests (#883, D189): the exception the emails tick does not cover. The
+  // other line this screen says about them, the public-details tick, is the server's own call
+  // (`needsPublicDetails`), because it turns on the connection's state as well.
   const songNote = view.songRequests
-  // Unlike the checklist's ticks this one is no part of readiness, so it is drawn whether paying is
-  // on or not; like them, it goes once the owner has ticked it. It waits for an account to exist,
-  // though: with no row at all `tickCheck` refuses it (`account_missing`), and in the two states
-  // where the row survives without a connection a tick would be wiped by the reset the next connect
-  // does. There are also no public details to go and complete until the owner is in the provider's
-  // own forms, which is what `connecting` is.
-  const publicDetailsNeeded = songNote && !view.publicDetailsTicked && (connecting || connected)
   const expired = expiredSeen && (connecting || connected)
 
   return (
@@ -383,7 +376,7 @@ export function PayingPanel({
           because that card says what is needed *before card payments can start* and this holds
           nothing back — not before paying is on, and not after. It is a note the owner gives about
           his own account at the provider; nothing reads it, and nothing waits on it. */}
-      {publicDetailsNeeded ? (
+      {view.publicDetailsNeeded ? (
         <section
           className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3"
           data-testid="paying-song-note"
