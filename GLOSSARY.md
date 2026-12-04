@@ -464,3 +464,4 @@ _Avoid_: user, account, login
 **DJ**:
 Whoever runs a venue's request queue. Not a role Restro ships: a venue makes a role holding the song-queue permission and nothing else, so a DJ account cannot read a bill.
 _Avoid_: deejay, host, operator
+_Interface_: "DJ" / „диджей“.
