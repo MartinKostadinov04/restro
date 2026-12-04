@@ -68,6 +68,12 @@ services:
       GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
       # The support address the "No organisation yet" page names (#474, #684): optional; blank hides it.
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      # The music service's key, the same value as the worker's (#911, D182 point 5). Optional on
+      # purpose: Martin pastes it into Coolify himself after this merges (the runbook's §5 table),
+      # and the required form would stop staging's deploy in the window before he does. Blank means
+      # a guest's search answers that the service is unavailable, while every song already in our
+      # own table stays searchable (D174).
+      MUSIC_SEARCH_API_KEY: ${MUSIC_SEARCH_API_KEY:-}
     volumes:
       - restro-data:/data
     depends_on:
@@ -131,6 +137,10 @@ services:
       # guest pages' address. The worker refuses GUEST_LINK_KEY without PUBLIC_BASE_URL.
       GUEST_LINK_KEY: ${GUEST_LINK_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # The music service's key, the same value as the web app's (#911, D182 point 5). Optional on
+      # purpose, for the same reason: Martin pastes it into Coolify after this merges. Blank means
+      # the nightly `song-refresh` job is not registered and the worker says so once at start-up.
+      MUSIC_SEARCH_API_KEY: ${MUSIC_SEARCH_API_KEY:-}
       # The database backup (#339, D143). Blank DATABASE_URL_BACKUP means no backup job. The URL is
       # the backup role's, ending in the same sslmode/sslrootcert suffix as DATABASE_URL; the
       # others name the dumps' own R2 bucket and key (BACKUP_STORE is `r2`; the endpoint may stay
