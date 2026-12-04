@@ -526,6 +526,13 @@
       "when": 1796338446362,
       "tag": "0074_device_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796376057119,
+      "tag": "0075_purge_device_accounts",
+      "breakpoints": true
     }
   ]
 }

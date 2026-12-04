@@ -11,11 +11,15 @@
 // has. A guardrail only tightens (D67): the next table pointing into a purged one is a line here
 // *and* a step that answers for it, never a line alone.
 //
-// Keyed by `<referring table>.<constraint>`, as Postgres names them. The five answers:
+// The tables the purge may erase are those the purge role may DELETE from, and those it erases
+// through a routine it may call (`ROUTINE_ERASED_TABLES` below: `auth_user`, #863).
+//
+// Keyed by `<referring table>.<constraint>`, as Postgres names them. The six answers:
 //
 //   children first    the referring rows are erased before the row they name.
 //   guarded           the parent goes only while nothing refers to it (`not exists`).
 //   set null          the key is `on delete set null`: Postgres answers for it.
+//   cascade           the key is `on delete cascade`: the referring rows go with the parent.
 //   same statement    both ends go in one `delete`, so the key is checked at its end.
 //   no step names it  nothing erases or guards the referring rows: `KEYS_WITHOUT_A_STEP` below,
 //                     empty since #706 answered the six #522 found, and meant to stay empty.
@@ -30,6 +34,23 @@ import { TILL_PURGED_KEY_ANSWERS } from '@restro/core/connectors/purge-keys'
  */
 export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   ...TILL_PURGED_KEY_ANSWERS,
+  // `auth_user`, erased only by `restro.purge_device_accounts` (migration 0075, #863): a purged
+  // venue's tablet accounts. Every key into it that is not CASCADE is one of the routine's checks.
+  'auth_account.auth_account_user_id_auth_user_id_fk':
+    "cascade: the account's sign-in rows go with it",
+  'auth_invitation.auth_invitation_inviter_id_auth_user_id_fk':
+    'guarded: `purge_device_accounts` keeps an account that invited anyone (`not exists`)',
+  'auth_member.auth_member_user_id_auth_user_id_fk':
+    "cascade: the account's member rows go with it (the routine keeps one that is a member of another organisation)",
+  'auth_session.auth_session_user_id_auth_user_id_fk': "cascade: the account's sessions go with it",
+  'operators.operators_user_id_auth_user_id_fk':
+    'guarded: `purge_device_accounts` keeps an account that is an operator (`not exists`)',
+  'push_subscriptions.push_subscriptions_user_id_auth_user_id_fk':
+    "children first: `eraseVenueDevices` erases the push subscriptions of the venue's tablet accounts before the routine runs; guarded too (`not exists`)",
+  'shared_devices.shared_devices_account_user_id_auth_user_id_fk':
+    "children first: the routine erases the venue's devices in the statement before; guarded too, an account another device still names is kept (`not exists`)",
+  'staff_members.staff_members_user_id_auth_user_id_fk':
+    'guarded: `purge_device_accounts` keeps an account a staff member names (`not exists`)',
   // `areas`, erased by the venue's purge (after its service rows, routes and tables) and `purgeTables` (an area deleted 30 days ago, whose tables were archived with it).
   'menu_routes.menu_routes_area_fk':
     'children first: `purgeVenue` erases the routes of the venue before its areas, `purgeTables` the routes of the areas it erases',
@@ -284,6 +305,13 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
 }
 
 /**
+ * The tables the purge erases through a routine rather than by a DELETE of its own (#863). The
+ * purge role holds no privilege on them, so a query of its grants cannot find them, and every key
+ * into them must still be answered above: `purge_device_accounts` erases `auth_user` rows.
+ */
+export const ROUTINE_ERASED_TABLES: readonly string[] = ['auth_user']
+
+/**
  * The keys above that no step of the purge answers for. **Empty, and it stays empty** (#706).
  *
  * #522 found six, written down here so the test could hold the list where it was: a baseline that
@@ -303,8 +331,8 @@ export const KEYS_WITHOUT_A_STEP: readonly string[] = []
 /**
  * Which of `keys` this record does not name, and which it names that are not in `keys`, sorted:
  * an empty answer on both sides is the only passing one. The caller reads the keys out of
- * Postgres (`pg_constraint`, the tables the purge role may delete from), so a key added tomorrow
- * is among them.
+ * Postgres (`pg_constraint`, the tables the purge role may delete from and
+ * `ROUTINE_ERASED_TABLES`), so a key added tomorrow is among them.
  */
 export function purgeKeysNotAccountedFor(keys: readonly string[]): {
   readonly missing: readonly string[]
