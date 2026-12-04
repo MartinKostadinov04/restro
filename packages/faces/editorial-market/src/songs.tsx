@@ -306,9 +306,10 @@ function Decide({
       {/* The optional address the **payment provider** sends its own confirmation of the payment to
           (D189 points 1 and 6a). Optional and never required: an empty field asks, holds, queues and
           captures exactly as before, and nothing here is withheld or disabled for want of it. It
-          sits last, directly above the button that states the price, because it is about the payment
-          where the name and the greeting are about what the DJ sees; with greetings off it falls
-          straight after the name. It shows whatever the venue does about names, because the DJ never
+          is the last field of the step, with only the standing hints — the same-song line and the
+          hold rule — between it and the send button, because it is about the payment where the name
+          and the greeting are about what the DJ sees; with greetings off it falls straight after the
+          name. It shows whatever the venue does about names, because the DJ never
           sees this one. */}
       <div className="sg-field">
         <label className="sg-label" htmlFor={`${id}-email`}>

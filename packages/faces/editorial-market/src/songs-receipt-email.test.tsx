@@ -13,7 +13,7 @@
 //   - a send with something that is not an address does not ask, says so, and moves the focus to
 //     the field, which on a narrow phone is what brings the error into view — and emptying the
 //     field is the way on, since it is optional, so an empty one asks as before;
-//   - it is the last field of the step, directly above the button that states the price.
+//   - it is the last field of the step, with only the standing hints between it and the button.
 import { type Locale, type SongsBinding, type SongsState, stringsFor } from '@restro/shell'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -170,7 +170,7 @@ describe.each(LANGUAGES)('the optional email on the pay step, in %s', (_name, lo
     expect(document.activeElement).toBe(field())
   })
 
-  it('is the last field of the step, directly above the send button', () => {
+  it('is the last field of the step, with only the standing hints after it', () => {
     draw(locale, {}, { ...STATE, tiedGreetings: true })
     const greeting = screen.getByLabelText(words.greetingLabel)
     const order = [...document.querySelectorAll('input, textarea, button')]
