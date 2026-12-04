@@ -3,6 +3,7 @@
 // (D182 point 6). The mark's own file is checked by the web app's test of its public folder.
 import { describe, expect, it } from 'vitest'
 import {
+  type DrawableSongSourceMark,
   GUEST_SONG_REFUSALS,
   guestSongRefusalOf,
   SONG_SOURCE,
@@ -304,6 +305,15 @@ describe('the provider’s brand mark (D182 point 6)', () => {
     expect(source.mark.src).toMatch(/^\/provider\/[a-z-]+\.png$/)
     expect(source.mark.srcDark).toMatch(/^\/provider\/[a-z-]+\.png$/)
     expect(source.mark.src).not.toMatch(/^\/a\/|as_/)
+  })
+
+  it('makes a mark whose files are not in the repo a compile error', () => {
+    // @ts-expect-error the provider publishes `logo`, but its files are not in this repo
+    const undrawable: DrawableSongSourceMark = 'logo'
+    // Published, so the licence context keeps it; undrawable, so the type refuses it as `mark`.
+    expect(SONG_SOURCE_MARKS).toContain(undrawable)
+    expect(Object.keys(SONG_SOURCE.markFiles)).toEqual(['developed_with'])
+    // This test is also checked by `tsc`: remove the directive above and typecheck fails.
   })
 
   it('gives each scheme the file whose ink reads on it: light gets -dark.png, dark gets -light.png', () => {

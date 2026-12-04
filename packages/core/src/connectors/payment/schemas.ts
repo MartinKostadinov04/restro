@@ -90,6 +90,12 @@ export const PAYMENT_REFUSAL_CODES = [
   'account_restricted',
   /** The provider does not offer this step for this account (wallet domains, say). */
   'not_supported',
+  /**
+   * The provider refused a field of the request as invalid, and its answer names the field: a value
+   * Restro built wrong, or a value from the guest it would not take. The refusal's `detail` may
+   * carry the refused value (a guest's email, say): strip it before anything logs or stores it.
+   */
+  'request_invalid',
   /** A refund above what is left of the payment to refund (`refundLine`). */
   'amount_above_remaining',
   /** The payment cannot be refunded now: not captured, not made by Restro, or past the provider's window. */

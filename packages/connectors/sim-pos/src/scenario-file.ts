@@ -285,6 +285,15 @@ export function scenarioSwitches(
 export function loadScenarioFile(name: string): ResolvedScenario {
   const file = readScenarioFile(name)
   const base = file.extends === undefined ? null : readScenarioFile(file.extends)
+  return resolveScenarioFile(name, file, base)
+}
+
+/** Applies a base to a scenario file already read: the checks `loadScenarioFile` makes on top of a read. */
+export function resolveScenarioFile(
+  name: string,
+  file: ScenarioFile,
+  base: ScenarioFile | null,
+): ResolvedScenario {
   if (base?.extends !== undefined) {
     throw new ScenarioFileError(`${name}: ${base.name} extends ${base.extends}; one level only`)
   }

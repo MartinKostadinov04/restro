@@ -154,6 +154,12 @@ describe('the simulated provider’s control (#597)', () => {
     const paymentRef = made.result.paymentRef
     engine.guest.pay(paymentRef)
 
+    expect((await set('hold', 'request_invalid')).status).toBe(200)
+    expect(await hold()).toMatchObject({
+      kind: 'refused',
+      refusal: { code: 'request_invalid', scope: 'payment' },
+    })
+
     expect((await set('release', 'not_found')).status).toBe(200)
     expect(
       await provider.release({ accountRef, paymentRef, idempotencyKey: 'release-refused' }),

@@ -111,6 +111,63 @@ describe('classify', () => {
   })
 })
 
+describe('classify an invalid request field', () => {
+  const invalid = (extra: Partial<StripeErrorLike> = {}) =>
+    apiError(400, 'email_invalid', { param: 'receipt_email', ...extra })
+
+  it('reads a refused field as request_invalid on every step but capture', () => {
+    for (const step of ['createHold', 'release', 'refundLine'] as const) {
+      expect(code(step, invalid())).toBe('request_invalid')
+    }
+    const classified = classify('createHold', invalid())
+    expect(classified).toMatchObject({ refusal: { code: 'request_invalid', scope: 'payment' } })
+  })
+
+  it('keeps a capture refused for a field as capture_refused', () => {
+    expect(code('capture', invalid())).toBe('capture_refused')
+  })
+
+  it('reads an invalid request without a param as not_supported, as before', () => {
+    expect(code('createHold', apiError(400, 'parameter_invalid'))).toBe('not_supported')
+    expect(code('createHold', invalid({ param: undefined }))).toBe('not_supported')
+    expect(code('createHold', invalid({ param: '' }))).toBe('not_supported')
+  })
+
+  it('needs the invalid_request_error type from Stripe', () => {
+    expect(code('createHold', invalid({ rawType: 'card_error' }))).toBe('not_supported')
+  })
+
+  it.each(['capability_not_active', 'payment_method_unactivated', 'sepa_unsupported_account'])(
+    'keeps %s as not_supported, param or not',
+    (accountCode) => {
+      expect(
+        code('createHold', apiError(400, accountCode, { param: 'payment_method_types' })),
+      ).toBe('not_supported')
+      expect(code('createHold', apiError(400, accountCode))).toBe('not_supported')
+    },
+  )
+
+  it('lets every named code win over a param', () => {
+    const withParam = (statusCode: number, c: string) =>
+      apiError(statusCode, c, { param: 'amount' })
+    expect(code('createHold', withParam(400, 'amount_too_small'))).toBe('amount_too_small')
+    expect(code('createHold', withParam(404, 'resource_missing'))).toBe('not_found')
+    expect(code('capture', withParam(400, 'amount_too_large'))).toBe('amount_above_hold')
+    expect(code('refundLine', withParam(400, 'amount_too_large'))).toBe('amount_above_remaining')
+    expect(code('refundLine', withParam(400, 'charge_disputed'))).toBe('not_eligible')
+    expect(code('release', withParam(400, 'charge_already_captured'))).toBe('already_captured')
+    expect(code('createHold', withParam(400, 'account_invalid'))).toBe('access_lost')
+    expect(
+      code('createHold', {
+        type: 'StripeIdempotencyError',
+        rawType: 'idempotency_error',
+        statusCode: 400,
+        param: 'x',
+      }),
+    ).toBe('key_reused')
+  })
+})
+
 describe('detailOf', () => {
   it("keeps Stripe's type, status, code and message, without a secret, within 500 characters", () => {
     const error = apiError(400, 'parameter_invalid', {
