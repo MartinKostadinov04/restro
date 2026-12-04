@@ -401,7 +401,6 @@ export {
   songReportRefusalText,
 } from './song-report'
 export {
-  type DrawableSongSourceMark,
   GUEST_SONG_REFUSALS,
   type GuestSongRefusal,
   guestSongRefusalOf,
