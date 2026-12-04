@@ -9,6 +9,9 @@
 //   https://docs.stripe.com/api/errors.md (error types; `payment_intent` on a PaymentIntent error)
 //   https://docs.stripe.com/error-codes.md (`payment_intent_unexpected_state`, `amount_too_large`,
 //     `amount_too_small`, `charge_expired_for_capture`, `resource_missing`, `account_invalid`, ...)
+//   https://docs.stripe.com/api/errors.md (`invalid_request_error`: "Invalid request errors arise when
+//     your request has invalid parameters"; `param`: "If the error is parameter-specific, the
+//     parameter related to the error")
 //   https://docs.stripe.com/api/idempotent_requests.md (a key reused with other parameters)
 
 import type { PaymentRefusal, PaymentRefusalCode, PaymentWriteOutcome } from '@restro/core'
@@ -24,6 +27,8 @@ export interface StripeErrorLike {
   readonly rawType?: string
   readonly statusCode?: number
   readonly code?: string
+  /** The request parameter a parameter-specific error is about. */
+  readonly param?: string
   readonly message?: string
   readonly headers?: Record<string, string | undefined>
   readonly payment_intent?: unknown
@@ -68,6 +73,21 @@ function isUnknown(e: StripeErrorLike): boolean {
   if (e.statusCode >= 500 || e.statusCode === 409 || e.statusCode === 429) return true
   return e.code === 'lock_timeout' || e.code === 'rate_limit' || e.code === 'idempotency_key_in_use'
 }
+
+/**
+ * Error codes whose meaning on https://docs.stripe.com/error-codes.md is that the account does not
+ * offer what the request asks for. They stay `not_supported` even when Stripe names a `param`:
+ * - `capability_not_active`: "Your account is missing the active capabilities required to access
+ *   this endpoint."
+ * - `payment_method_unactivated`: "The operation can’t be performed because the payment method
+ *   used hasn’t been activated."
+ * - `sepa_unsupported_account`: "Your account doesn’t support SEPA payments."
+ */
+const ACCOUNT_DOES_NOT_OFFER = new Set([
+  'capability_not_active',
+  'payment_method_unactivated',
+  'sepa_unsupported_account',
+])
 
 /** The refusal of a capture or a release of an intent that is not in the state the step needs. */
 function wrongState(step: WriteStep, error: unknown, intent: StripePaymentIntent): Classified {
@@ -130,6 +150,20 @@ export function classify(step: WriteStep, error: unknown): Classified {
     const intent = PaymentIntentSchema.safeParse(e.payment_intent)
     if (intent.success) return wrongState(step, error, intent.data)
     return refused(step === 'capture' ? 'not_held' : 'not_supported', error)
+  }
+  // A field of the request Stripe refused as invalid (#902): a value we built wrong or one the
+  // guest typed, not the venue's account. A capture refused for a field stays `capture_refused`
+  // below, because the owner must hear of a live hold Stripe will not capture (D127 3.14). The
+  // refusal's `detail` may carry the refused value (a guest's email) and must be stripped before
+  // anything logs or stores it (D189 point 8).
+  if (
+    step !== 'capture' &&
+    e.rawType === 'invalid_request_error' &&
+    e.param !== undefined &&
+    e.param !== '' &&
+    !(e.code !== undefined && ACCOUNT_DOES_NOT_OFFER.has(e.code))
+  ) {
+    return refused('request_invalid', error)
   }
   // Any other definite no (a 400 or 402): the capture of a live hold Stripe refused (D127 3.14),
   // or a step Stripe does not do for this account.
