@@ -4,7 +4,7 @@ Work that isn't a feature but keeps the project moving.
 
 ## Start-of-session sweep
 Every upkeep session opens with one read of the board (D188; `docs/agents/issue-tracker.md` → The board), before anything else:
-1. **Ready, not started:** a `Ready` item with Owner `agent` or `lead` and no open branch or pull request is the next work; one with Owner `Martin` goes in the batch of his questions.
+1. **Ready, not started:** a `Ready` item with Owner `agent` or an area chat and no open branch or pull request is the next work; one with Owner `Martin` goes in the batch of his questions.
 2. **Waiting, blockers closed:** for each `Waiting` item, read its `dependencies/blocked_by` **list** (never `issue_dependencies_summary`, which lags a write); when every blocker is closed, move it to `Ready`, swap `waiting` for `ready-for-agent` or `ready-for-human`, and rewrite Why open.
 3. **Later, trigger happened:** for each `Later` item, check its Revisit when against what has merged or been decided since; when it has happened, move it to `Ready` or `Waiting` with a new Why open.
 Also: an open issue missing from the board, or missing Status, Owner or Why open, is fixed in the same pass. Report the moves in one line each.
