@@ -84,6 +84,9 @@ async function main(argv: readonly string[]): Promise<void> {
       const hostname = flags.host ?? process.env.SIM_POS_HOST ?? '127.0.0.1'
       const sim = createSimServer({
         scenario: flags.scenario ?? process.env.SIM_POS_SCENARIO ?? DEFAULT_SCENARIO_NAME,
+        // A scenario named on the command line is the one asked for; otherwise the uploaded one
+        // loaded last (#894) comes back.
+        restoreUploaded: flags.scenario === undefined,
         token: process.env.SIM_POS_CONTROL_TOKEN ?? null,
       })
       const bound = await sim.listen(port, hostname)

@@ -131,7 +131,7 @@ starting scenario, `club-biad` when blank: the demo club's, §11).
 Already written in the Compose file, so not in your paste: `ASSET_STORE` and `PUBLISH_STORE`
 (`local`), the shared folder they use, `PAYMENTS_ENV=staging`, `PAYMENTS_PROVIDER=stripe`,
 `BARSY_ENV=staging`, `WORKER_HEALTH_PORT=8081`, the worker's private address
-`http://worker:8081` and the name it answers on, the simulator's allowed host, `LOG_LEVEL=info`,
+`http://worker:8081` and the name it answers on, the simulator's allowed host, `LOG_LEVEL=info`, `SIM_POS_SCENARIO_DIR=/sim-scenarios` on `worker` and `sim-pos` (the volume `sim-scenarios`, mounted read-write on both: it holds the uploaded test catalogues, D190; the simulator writes one record there, `active.json`, the name of the uploaded scenario loaded last; it is not in git and not in the backup),
 and `CLIENT_ADDRESS_FROM=proxy` (with no Cloudflare in front, the web app takes a guest's address
 only from what Coolify's proxy adds, never from headers a visitor can fake).
 The worker runs without `NODE_ENV=production` on purpose: that setting would refuse the

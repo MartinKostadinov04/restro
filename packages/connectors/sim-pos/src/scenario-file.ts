@@ -8,6 +8,7 @@
 // plain data: nothing in them is a secret (every simulated login uses `SIM_PASSWORD`).
 
 import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 
@@ -25,6 +26,12 @@ export const SCENARIOS_DIR = fileURLToPath(new URL('../scenarios/', import.meta.
 export const DEFAULT_SCENARIO_NAME = 'quiet-night'
 
 const NAME = /^[a-z][a-z0-9-]{0,40}$/
+
+/** The variable that names the folder of uploaded scenarios (D190, #894). Unset: shipped ones only. */
+export const SCENARIO_DIR_VAR = 'SIM_POS_SCENARIO_DIR'
+
+/** The one record the simulator keeps in that folder; its name is not a scenario's. */
+export const ACTIVE_FILE_NAME = 'active'
 const Id = z.string().min(1).max(200)
 
 // --- the pieces ---------------------------------------------------------------------------------
@@ -230,31 +237,103 @@ export class ScenarioFileError extends Error {
   override name = 'ScenarioFileError'
 }
 
-/** The names of the scenario files on disk, sorted. */
-export function listScenarioNames(): string[] {
-  return readdirSync(SCENARIOS_DIR)
+/** The folder of uploaded scenarios, or null when `SIM_POS_SCENARIO_DIR` is not set. */
+export function uploadedScenarioDir(): string | null {
+  const dir = process.env[SCENARIO_DIR_VAR]?.trim()
+  return dir === undefined || dir === '' ? null : dir
+}
+
+function jsonNames(dir: string): string[] {
+  let files: string[]
+  try {
+    files = readdirSync(dir)
+  } catch {
+    return []
+  }
+  return files
     .filter((file) => file.endsWith('.json'))
     .map((file) => file.slice(0, -'.json'.length))
+}
+
+/** The names of the shipped scenario files, sorted. */
+function shippedScenarioNames(): string[] {
+  return jsonNames(SCENARIOS_DIR).sort()
+}
+
+/** The names of the uploaded scenarios: a file with a shipped name or the record's name is no scenario. */
+function uploadedScenarioNames(): string[] {
+  const dir = uploadedScenarioDir()
+  if (dir === null) return []
+  const shipped = new Set(shippedScenarioNames())
+  return jsonNames(dir)
+    .filter((name) => NAME.test(name) && name !== ACTIVE_FILE_NAME && !shipped.has(name))
     .sort()
 }
 
-/** Reads and checks one scenario file by name. */
+/** The names of the scenario files on disk, sorted: the shipped ones, then the uploaded ones. */
+export function listScenarioNames(): string[] {
+  return [...shippedScenarioNames(), ...uploadedScenarioNames()].sort()
+}
+
+/** Whether a name is an uploaded scenario (and no shipped one). */
+export function isUploadedScenario(name: string): boolean {
+  return uploadedScenarioNames().includes(name)
+}
+
+/**
+ * Refuses a name an upload may not take: a shipped scenario's (never preferred over it, so tests and
+ * the shipped names stay deterministic) or the record's. A file already in the folder under such a
+ * name is ignored by the readers; this is the check for whoever writes one.
+ */
+export function assertUploadableName(name: string): void {
+  if (!NAME.test(name)) throw new ScenarioFileError(`"${name}" is not a scenario name`)
+  if (name === ACTIVE_FILE_NAME || shippedScenarioNames().includes(name)) {
+    throw new ScenarioFileError(
+      `"${name}" is the name of a shipped scenario; an upload cannot take it`,
+    )
+  }
+}
+
+/** Reads and checks one scenario file by name: the shipped folder first, then the uploaded one. */
 export function readScenarioFile(name: string): ScenarioFile {
   if (!NAME.test(name)) throw new ScenarioFileError(`"${name}" is not a scenario name`)
   let text: string
+  let uploaded = false
   try {
     text = readFileSync(new URL(`../scenarios/${name}.json`, import.meta.url), 'utf8')
   } catch {
-    throw new ScenarioFileError(
-      `no scenario called "${name}" (known: ${listScenarioNames().join(', ')})`,
-    )
+    const dir = uploadedScenarioDir()
+    try {
+      if (dir === null || name === ACTIVE_FILE_NAME) throw new Error('none')
+      text = readFileSync(join(dir, `${name}.json`), 'utf8')
+      uploaded = true
+    } catch {
+      throw new ScenarioFileError(
+        `no scenario called "${name}" (known: ${listScenarioNames().join(', ')})`,
+      )
+    }
   }
-  const parsed = ScenarioFileSchema.safeParse(JSON.parse(text))
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch (error) {
+    // A shipped file is ours; an uploaded one is not, and the parser quotes the text.
+    if (!uploaded) throw error
+    throw new ScenarioFileError(`scenario ${name}: the file is not JSON`)
+  }
+  const parsed = ScenarioFileSchema.safeParse(json)
   if (!parsed.success) {
     throw new ScenarioFileError(`scenario ${name}: ${z.prettifyError(parsed.error)}`)
   }
   if (parsed.data.name !== name) {
     throw new ScenarioFileError(`scenario file ${name}.json is named "${parsed.data.name}"`)
+  }
+  if (
+    uploaded &&
+    parsed.data.extends !== undefined &&
+    !shippedScenarioNames().includes(parsed.data.extends)
+  ) {
+    throw new ScenarioFileError(`${name}: an uploaded scenario may extend only a shipped one`)
   }
   return parsed.data
 }

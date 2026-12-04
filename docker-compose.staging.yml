@@ -142,8 +142,12 @@ services:
       R2_BACKUP_ACCESS_KEY_ID: ${R2_BACKUP_ACCESS_KEY_ID:-}
       R2_BACKUP_SECRET_ACCESS_KEY: ${R2_BACKUP_SECRET_ACCESS_KEY:-}
       R2_BACKUP_ENDPOINT: ${R2_BACKUP_ENDPOINT:-}
+      # The folder of uploaded scenarios, the same volume as the simulator's (D190, #894).
+      SIM_POS_SCENARIO_DIR: /sim-scenarios
     volumes:
       - restro-data:/data
+      # Uploaded test catalogues (D190): the worker reads the simulator's scenario by name.
+      - sim-scenarios:/sim-scenarios
     healthcheck:
       test:
         - CMD
@@ -171,6 +175,12 @@ services:
       # `club-biad` by default: the staging demo club's instance reads this scenario (#700), and a
       # complete floor read of another one would take the club's tables away.
       SIM_POS_SCENARIO: ${SIM_POS_SCENARIO:-club-biad}
+      # The folder of uploaded test catalogues (D190, #894), on a volume the worker shares. The
+      # simulator writes one record there (`active.json`: the name of the uploaded scenario loaded
+      # last, so a restart serves it again), so it is mounted read-write here too.
+      SIM_POS_SCENARIO_DIR: /sim-scenarios
+    volumes:
+      - sim-scenarios:/sim-scenarios
     healthcheck:
       test:
         - CMD
@@ -184,3 +194,4 @@ services:
 
 volumes:
   restro-data:
+  sim-scenarios:
