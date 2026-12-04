@@ -1,6 +1,11 @@
 // The venue sidebar's entries (D161, D156): which a person is shown, where each goes, and which is
 // open for an address. The page decides again; these tables are the sidebar's half.
-import { MODULES_BEFORE_THE_SWITCH, type VenueModules, venueScreenOfPath } from '@restro/core'
+import {
+  MODULES_BEFORE_THE_SWITCH,
+  VENUE_SCREENS,
+  type VenueModules,
+  venueScreenOfPath,
+} from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -18,6 +23,10 @@ const keysOf = (reservations: boolean, modules: VenueModules = MODULES_BEFORE_TH
   ])
 
 const ALL = VENUE_NAV_GROUPS.flatMap((group) => group.entries)
+/** The song requests group's entries, in order (#885). */
+const SONG_KEYS = ['songs']
+/** Every screen but the DJ's: a member whose role does not hold `songs.queue` (D171). */
+const WITHOUT_SONGS = VENUE_SCREENS.filter((screen) => screen !== 'songs')
 const byKey = (key: string) => {
   const found = ALL.find((entry) => entry.key === key)
   if (!found) throw new Error(key)
@@ -44,14 +53,48 @@ describe('who is shown which entry', () => {
   })
 
   // D155, #461: a module the venue switched off loses its whole group, its Settings included; the
-  // menu and the venue's own group stay whatever the switch.
+  // menu and the venue's own group stay whatever the switch. Song requests are the third module
+  // (#885): off is the default a venue from before the switch reads with, so the group is drawn
+  // only where the venue turned it on, and never for being a venue that merely has a DJ.
   it.each([
-    [{ ordering: false, reservations: true }, ['menu', 'reservations', 'venue']],
-    [{ ordering: true, reservations: false }, ['menu', 'ordering', 'venue']],
-    [{ ordering: false, reservations: false }, ['menu', 'venue']],
-  ])('modules %j → groups %j', (switched, groups) => {
-    const modules = { ...switched, song_requests: false }
+    [
+      { ordering: false, reservations: true, song_requests: false },
+      ['menu', 'reservations', 'venue'],
+    ],
+    [{ ordering: true, reservations: false, song_requests: false }, ['menu', 'ordering', 'venue']],
+    [{ ordering: false, reservations: false, song_requests: false }, ['menu', 'venue']],
+    [
+      { ordering: true, reservations: true, song_requests: true },
+      ['menu', 'ordering', 'reservations', 'songs', 'venue'],
+    ],
+    [{ ordering: false, reservations: false, song_requests: true }, ['menu', 'songs', 'venue']],
+  ])('modules %j → groups %j', (modules, groups) => {
     expect(keysOf(true, modules).map(([key]) => key)).toEqual(groups)
+  })
+
+  // #885: the group's entries, with song requests on. The queue screen's label is the bar's own
+  // (`nav.songs`, "DJ"), not the group's: the group names the feature, the entry names who works it.
+  it('draws the song requests group where the module is on', () => {
+    const modules = { ordering: true, reservations: true, song_requests: true }
+    expect(keysOf(true, modules).find(([key]) => key === 'songs')).toEqual(['songs', SONG_KEYS])
+  })
+
+  // D171, D157: the queue screen is `songs.queue`'s, and the sidebar lists only the screens the
+  // guard opens. An owner holds every right, so every screen is in their list; a member without
+  // the queue has no `songs` screen, and the group goes with its only entry.
+  it.each([
+    ['an owner or a member holding songs.queue', VENUE_SCREENS, SONG_KEYS],
+    ['a member without songs.queue', WITHOUT_SONGS, undefined],
+    // A DJ-only sign-in opens that screen and no other (D171): the group is all it is shown.
+    ['a DJ-only sign-in', ['songs'] as const, SONG_KEYS],
+  ])('%s', (_who, screens, entries) => {
+    const groups = venueNavGroupsOf({
+      reservations: true,
+      modules: { ordering: true, reservations: true, song_requests: true },
+      screens,
+    })
+    const songs = groups.find((group) => group.key === 'songs')
+    expect(songs?.entries.map((entry) => entry.key)).toEqual(entries)
   })
 
   // D157, #463: the sidebar lists only the screens the guard opens (`venueScreensOf`). A
@@ -74,8 +117,10 @@ describe('who is shown which entry', () => {
     ).toEqual([])
   })
 
-  it('never has more than seven entries for a venue', () => {
-    expect(ALL).toHaveLength(7)
+  // Seven until #885 gave song requests its group (D155: a module owns one). No venue is shown all
+  // of them: the count is what the sidebar may hold, and the groups above decide what it does.
+  it('never has more than eight entries for a venue', () => {
+    expect(ALL).toHaveLength(8)
   })
 })
 
@@ -87,6 +132,7 @@ describe('where each entry goes', () => {
     ['reservations', '/venues/vn_1/reservations'],
     ['settings-ordering', '/venues/vn_1/ordering/settings'],
     ['settings-reservations', '/venues/vn_1/reservations/settings'],
+    ['songs', '/venues/vn_1/songs'],
     ['settings-venue', '/venues/vn_1/settings'],
   ])('%s → %s', (key, href) => {
     expect(venueEntryHref('vn_1', byKey(key))).toBe(href)
@@ -119,6 +165,7 @@ describe('which entry is open', () => {
     ['/venues/vn_1/settings', ['settings-venue']],
     ['/venues/vn_1/ordering/settings', ['settings-ordering']],
     ['/venues/vn_1/reservations/settings', ['settings-reservations']],
+    ['/venues/vn_1/songs', ['songs']],
     ['/venues/vn_1/nonsense', []],
   ])('%s → %j', (pathname, open) => {
     expect(openFor(pathname)).toEqual(open)

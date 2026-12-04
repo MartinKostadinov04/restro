@@ -642,4 +642,22 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
       "The reservation settings and the guest records need the person's own sign-in",
     )
   })
+
+  // #885, D171: before this group the two song rights were on no screen at all, so the DJ-only
+  // role D171 describes could be seeded and never made by the venue. Both are tickable here, and
+  // the line warns that the prices are settings-class, as the reservations group's does.
+  it('gives the roles sheet a Song requests group with both song rights and the sign-in line', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<StaffPanel view={view()} />)
+    await user.click(screen.getByRole('button', { name: /^Owner/ }))
+    const sheet = await screen.findByRole('dialog')
+    const group = within(sheet).getByRole('group', { name: 'Song requests' })
+    expect(group.textContent).toContain('Work the song requests: mark played and undo it')
+    expect(group.textContent).toContain('Change the song request settings and their prices')
+    expect(group.textContent).toContain(
+      "The song request settings need the person's own sign-in; a PIN never opens them.",
+    )
+    // Two ticks and no third: D171 gives the door to whoever holds `ordering.pause` already.
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(2)
+  })
 })

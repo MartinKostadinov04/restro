@@ -111,7 +111,8 @@ export async function VenueScreenFrame({
           title={title}
         />
         {/* The DJ's screen is reached from Tonight (#526), for whoever holds the song queue where the
-            venue has song requests on; the sidebar keeps its seven entries. */}
+            venue has song requests on. Since #885 the sidebar has a Song requests group as well,
+            and this link is kept beside it on purpose (Menu design, 12-04). */}
         {/* Not where the device's row offers them; and below 768 px not where the phone's bar does
             (#717). By what is offered, not by a breakpoint: a fifth bar screen would put the
             songs under More, and the link then shows again. */}
