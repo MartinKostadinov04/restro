@@ -1,18 +1,19 @@
 'use client'
 
-import { songSourceView } from '@restro/shell'
 // The DJ's screen (#526; D164, D167, D168, D169; rows 1.7, 1.16, 1.20, 1.21, 1.23): one screen in a
 // dark booth, used mid-mix by someone whose hands are busy, so it is measured in taps:
 //   - mark a song played: 1 tap on its card; refuse one with a reason: 2 (the menu, the reason);
 //   - refuse a greeting and keep the song: 2 (the menu, the one item); mark played a request further
 //     down the queue: 2 ("…", then the item); close the door: 1.
 // Top to bottom: the door and the night's arithmetic (waiting against played), the music
-// provider's mark once (whenever the screen shows any title; D182 point 6), the greetings
+// provider's mark once (whenever a song's title is on the screen; D182 point 6), the greetings
 // waiting for his eyes (nothing a guest typed is read aloud until he has seen it, row 1.23), the
 // set with no order inside it, the free-standing greetings, then the queue by place.
 //
 // The screen keeps what it was given and reads again after every write and every ten seconds, so
 // it never keeps a guess. Nothing moves under a thumb: a card leaves only when the read says so.
+
+import { songSourceView } from '@restro/shell'
 import { BanIcon, MusicIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -253,12 +254,19 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
     view.toAnswer.length + view.set.length + view.greetings.length + view.queue.length
   const hidden = Math.max(0, view.waiting - queuedIn)
   const nothing = queuedIn === 0
+  // A title of the provider's is on this screen only where a song is: the set, the queue, and a
+  // greeting with a song tied to it. A free-standing greeting carries none, and nor does an untied
+  // one waiting to be answered, so neither earns the mark on its own.
+  const showsTitles =
+    view.set.length > 0 ||
+    view.queue.length > 0 ||
+    view.toAnswer.some((request) => request.title !== null)
 
   return (
     <div className="space-y-6" data-testid="dj-screen">
       <ClosedBanner view={view} />
       <Door view={view} onToggle={toggleDoor} busy={doorBusy} />
-      {nothing ? null : <ProviderMark />}
+      {showsTitles ? <ProviderMark /> : null}
 
       {nothing ? (
         <Empty data-testid="dj-empty">

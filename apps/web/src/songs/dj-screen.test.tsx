@@ -307,16 +307,33 @@ describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
     expect(light?.getAttribute('alt')).toBe('developed with YouTube')
   })
 
+  const NONE = { toAnswer: [], set: [], greetings: [], queue: [] }
+  const tied = request('sq_t', 'Tied song', { greetingText: 'Hi' })
+  const untied = request('sq_u', null, { greetingText: 'Cheers' })
+
   it.each([
-    ['only the set', { toAnswer: [], greetings: [], queue: [] }],
-    ['only the greetings', { toAnswer: [], set: [], queue: [] }],
-    ['only the greetings to check', { set: [], greetings: [], queue: [] }],
-    ['the set and the greetings with an empty queue', { toAnswer: [], queue: [] }],
-  ] as const)('still shows the mark when %s hold titles and the queue is empty', (_name, over) => {
-    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, ...over }} />)
-    expect(screen.queryByTestId('queue')).toBeNull()
+    ['only the set', { set: [request('sq_a', 'Alpha')] }],
+    ['only the queue', { queue: [request('sq_q', 'Queue one')] }],
+    ['only a greeting with a song tied to it, waiting to be answered', { toAnswer: [tied] }],
+    ['the set and the greetings with an empty queue', { set: VIEW.set, greetings: VIEW.greetings }],
+  ] as const)('shows the mark on a night of %s', (_name, over) => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, ...NONE, ...over, waiting: 1 }} />)
     expect(mark()).toHaveLength(1)
   })
+
+  it.each([
+    ['only free-standing greetings', { greetings: [untied] }],
+    ['only an untied greeting waiting to be answered', { toAnswer: [untied] }],
+  ] as const)(
+    'shows no mark on a night of %s: no title of the provider is on it',
+    (_name, over) => {
+      renderWithIntl(
+        <DjScreen venueId={VENUE} initial={{ ...VIEW, ...NONE, ...over, waiting: 1 }} />,
+      )
+      expect(screen.queryAllByTestId(MARK)).toHaveLength(0)
+      expect(document.querySelectorAll('img')).toHaveLength(0)
+    },
+  )
 
   it('never puts the mark in a section, a row, a card or a list item', () => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
