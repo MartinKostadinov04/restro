@@ -18,6 +18,10 @@
 //   #584) and the report names the booking (party name, start time, party size), never a table and
 //   never a phone number or an email (#690). It is listed with the night's prepayments, its refund
 //   is a refund of the night, and its dispute is a dispute of the night and counts as open.
+// - A song request's payment (#796, D163) has no table either: it belongs to its request's night
+//   (the payment's `service_date` is the request's) and the report names the song request (title
+//   and artist), never the guest. It is listed with the night's song payments; its refund and its
+//   dispute are the night's, as a prepayment's are.
 //
 // Times are `Date`s; the screen words them in the venue's zone.
 
@@ -34,6 +38,8 @@ import {
   type ReadTx,
   reservations,
   sentOrders,
+  songRequests,
+  songs,
   TABLE_PAYMENT_KINDS,
   venueTables,
   withTenant,
@@ -72,6 +78,7 @@ import { payingPausedAt } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
+import { type PaymentSong, songColumns, songOf } from './payment-song'
 import { refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
@@ -107,6 +114,18 @@ export interface NightPrepayment {
   readonly id: string
   readonly paymentNumber: string
   readonly booking: NightBooking
+  readonly amountMinor: number | null
+  readonly refundedMinor: number
+  readonly currency: string
+  readonly dispute: string | null
+  readonly at: Date
+}
+
+/** One song request's card payment taken, on its request's night (#796). */
+export interface NightSongPayment {
+  readonly id: string
+  readonly paymentNumber: string
+  readonly song: PaymentSong
   readonly amountMinor: number | null
   readonly refundedMinor: number
   readonly currency: string
@@ -212,6 +231,8 @@ export interface NightRefund {
   readonly numbered: boolean
   /** The booking whose prepayment this is the refund of (no table then); null for a table's. */
   readonly booking: NightBooking | null
+  /** The song request whose payment this is the refund of (no table then), #796; else null. */
+  readonly song: PaymentSong | null
   readonly amountMinor: number
   readonly currency: string
   /** The POS's receipt number of the payment, where it gave one. */
@@ -243,6 +264,8 @@ export interface NightDispute {
   readonly numbered: boolean
   /** The booking whose prepayment is disputed (no table then); null for a table's payment. */
   readonly booking: NightBooking | null
+  /** The song request whose payment is disputed (no table then), #796; else null. */
+  readonly song: PaymentSong | null
   readonly amountMinor: number | null
   readonly currency: string
   readonly state: string
@@ -279,6 +302,8 @@ export interface NightPayments {
     readonly numbered: boolean
     /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
+    /** The song request of a song payment that was refunded (#796); null for any other payment. */
+    readonly song: PaymentSong | null
     /** The service day the refund was seen on. */
     readonly serviceDate: string
   }[]
@@ -286,6 +311,8 @@ export interface NightPayments {
   readonly rows: readonly NightPaymentRow[]
   /** The night's bookings' prepayments that were taken, by the booking's hour (#690). */
   readonly prepayments: readonly NightPrepayment[]
+  /** The night's song requests' card payments that were taken, oldest first (#796). */
+  readonly songPayments: readonly NightSongPayment[]
   readonly hasMore: boolean
   /** Only today: why card payments in the app are still stopped. */
   readonly paying: 'paused' | 'lost' | 'restricted' | null
@@ -590,6 +617,7 @@ export async function readNightPayments(
     const rows = listed.slice(0, pageSize).map((row) => rowOf(row, full))
 
     const prepayments = await readPrepayments(tx, venue.id, day)
+    const songPayments = await readSongPayments(tx, venue.id, day)
     const notBrought = (await receiptsNotBrought(tx, venue.id, day)).rows
     const stornoFix =
       sees && day === reader.today
@@ -600,6 +628,7 @@ export async function readNightPayments(
             table: refund.name ?? refund.number ?? '',
             numbered: refund.name === null && refund.number !== null,
             booking: refund.booking?.partyLabel ?? null,
+            song: refund.song,
             serviceDate: refund.serviceDate,
           }))
         : []
@@ -624,6 +653,7 @@ export async function readNightPayments(
         stornoFix,
         rows,
         prepayments,
+        songPayments,
         hasMore: listed.length > pageSize,
         paying,
         providerKind,
@@ -655,8 +685,11 @@ function bookingOf(row: {
   }
 }
 
-/** The kinds the money sections read: a table's payment, and a booking's prepayment (#690). */
-const SHOWN_KINDS: string[] = [...TABLE_PAYMENT_KINDS, 'prepayment']
+/**
+ * The kinds the money sections read: a table's payment, a booking's prepayment (#690) and a song
+ * request's payment (#796).
+ */
+const SHOWN_KINDS: string[] = [...TABLE_PAYMENT_KINDS, 'prepayment', 'song_request']
 
 /** The night's bookings' prepayments that were taken: their booking's night, never a table. */
 async function readPrepayments(
@@ -696,6 +729,54 @@ async function readPrepayments(
             id: row.id,
             paymentNumber: paymentNumberOf(row.id),
             booking,
+            amountMinor: row.amountMinor,
+            refundedMinor: row.refundedMinor,
+            currency: row.currency,
+            dispute: row.dispute,
+            at: row.at,
+          },
+        ]
+  })
+}
+
+/** The night's song requests' card payments that were taken: their request's night, never a table. */
+async function readSongPayments(
+  tx: ReadTx,
+  venueId: string,
+  day: string,
+): Promise<readonly NightSongPayment[]> {
+  const rows = await tx
+    .select({
+      id: payments.id,
+      amountMinor: payments.amountMinor,
+      refundedMinor: payments.refundedMinor,
+      currency: payments.currency,
+      dispute: payments.dispute,
+      at: payments.createdAt,
+      ...songColumns,
+    })
+    .from(payments)
+    .innerJoin(songRequests, eq(songRequests.id, payments.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
+    .where(
+      and(
+        eq(payments.venueId, venueId),
+        eq(payments.serviceDate, day),
+        eq(payments.kind, 'song_request'),
+        eq(payments.state, 'captured'),
+      ),
+    )
+    .orderBy(asc(payments.createdAt), asc(payments.id))
+    .limit(PAYMENTS_MAX_ROWS)
+  return rows.flatMap((row): NightSongPayment[] => {
+    const song = songOf(row)
+    return song === null
+      ? []
+      : [
+          {
+            id: row.id,
+            paymentNumber: paymentNumberOf(row.id),
+            song,
             amountMinor: row.amountMinor,
             refundedMinor: row.refundedMinor,
             currency: row.currency,
@@ -837,6 +918,7 @@ async function moneySections(
       name: venueTables.name,
       number: venueTables.number,
       ...bookingColumns,
+      ...songColumns,
       amountMinor: paymentRefunds.amountMinor,
       currency: payments.currency,
       receiptNumber: payments.receiptNumber,
@@ -858,6 +940,8 @@ async function moneySections(
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(
       and(
         eq(paymentRefunds.venueId, venue.id),
@@ -872,8 +956,12 @@ async function moneySections(
               ),
             ),
           ),
-          // A prepayment's refund is of its booking's night only, whenever it was seen (#690).
-          and(eq(payments.kind, 'prepayment'), eq(payments.serviceDate, day)),
+          // A prepayment's refund is of its booking's night only, whenever it was seen (#690); a
+          // song payment's of its request's night (#796).
+          and(
+            inArray(payments.kind, ['prepayment', 'song_request']),
+            eq(payments.serviceDate, day),
+          ),
         ),
       ),
     )
@@ -925,11 +1013,14 @@ async function moneySections(
       disputeOpenedAt: payments.disputeOpenedAt,
       disputeDueAt: payments.disputeDueAt,
       ...bookingColumns,
+      ...songColumns,
     })
     .from(payments)
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(
       and(
         eq(payments.venueId, venue.id),
@@ -974,12 +1065,15 @@ async function moneySections(
         table: row.name ?? row.number ?? '',
         numbered: row.name === null && row.number !== null,
         booking: bookingOf(row),
+        song: songOf(row),
         amountMinor: row.amountMinor,
         currency: row.currency,
         receiptNumber: row.receiptNumber,
         serviceDate: row.serviceDate,
-        // A prepayment's refund is listed on its booking's night only, never as an earlier one.
-        earlier: row.reservationId === null && row.serviceDate !== day,
+        // A prepayment's refund is listed on its booking's night only, never as an earlier one; a
+        // song payment's on its request's night (#796).
+        earlier:
+          row.reservationId === null && row.songRequestId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
         requestedBy: row.origin === 'line' ? (stornoNames.get(row.actor) ?? RESTRO) : null,
         sending: row.origin === 'line' && row.failedAt === null && row.confirmedAt === null,
@@ -1012,6 +1106,7 @@ async function moneySections(
             table: row.tableName ?? row.tableNumber ?? '',
             numbered: row.tableName === null && row.tableNumber !== null,
             booking: bookingOf(row),
+            song: songOf(row),
             amountMinor: row.amountMinor,
             currency: row.currency,
             state: row.dispute ?? '',
@@ -1423,14 +1518,17 @@ export async function readNightPaymentsReport(
           paymentNumber: row.paymentNumber,
         })),
         // A refund with no storno, from any day, without its amount (decision log 5.8, 5.17).
-        // A booking's prepayment has no table (#584): its payment number finds it instead.
+        // A booking's prepayment has no table (#584): its payment number finds it instead, as it
+        // finds a song payment's (#796).
         ...stornoNotDone.map((refund) => ({
           name: refund.name,
           number: refund.number,
           what: 'storno_not_done' as const,
-          ...(refund.booking === null
-            ? {}
-            : { booking: true, paymentNumber: refund.paymentNumber }),
+          ...(refund.booking !== null
+            ? { booking: true, paymentNumber: refund.paymentNumber }
+            : refund.song !== null
+              ? { paymentNumber: refund.paymentNumber }
+              : {}),
         })),
       ],
     }

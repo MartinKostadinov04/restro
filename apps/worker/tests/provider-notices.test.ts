@@ -463,6 +463,20 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     expect(logLines.some((entry) => entry.includes('another_provider_payment'))).toBe(true)
   })
 
+  it('leaves waiting, with a warning, a reading of a payment it has no way to record (#796)', async () => {
+    // The provider names a payment id of ours that `payment.observe` cannot record (before #796, a
+    // song request's): it is never marked handled, so a dispute or a refund is not dropped.
+    const target = { id: newId('py'), ref: `pay_${randomUUID().replaceAll('-', '')}` }
+    readings.set('re_33', reading(target, 0, 'open'))
+    const unrecordable = await notice('dispute', 're_33')
+    expect(await run()).toMatchObject({ waiting: 1, refused: 0 })
+    expect(await handled(unrecordable)).toBe(false)
+    const line = logLines.find((entry) => entry.includes('has no way to be recorded'))
+    expect(line).toContain('payment_missing')
+    expect(line).not.toContain(target.ref)
+    await handleAll([unrecordable])
+  })
+
   /** Stores `count` refund notices whose reading stays incomplete; returns their event ids. */
   async function waitingNotices(count: number): Promise<string[]> {
     readings.set('re_wait', 'incomplete')

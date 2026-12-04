@@ -16,9 +16,10 @@
 // Locks: the payment's route locks (`lockRoute`: the table's order, the refund alert, the payment),
 // then the refund rows of the payment. A booking's prepayment has no table and no route (#584):
 // `lockRefundRoute` locks its refund alerts, the payment, and nothing of a table; its reservation,
-// where a reading touches it, comes after (`recordPrepaymentRefund`).
+// where a reading touches it, comes after (`recordPrepaymentRefund`). A song request's payment has
+// none either (#796) and is locked the same way.
 
-import { alerts, logEntries, paymentRefunds, payments } from '@restro/db'
+import { alerts, logEntries, paymentRefunds, payments, TABLE_PAYMENT_KINDS } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -27,7 +28,7 @@ import { addMinor, subtractMinor } from '../money'
 import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
-import { prepaymentOf, tablePaymentOf } from './payment-kind'
+import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { advancePrepaymentOf } from './refund-advance'
 import { ADVANCE_FREEING_STATES } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
@@ -53,22 +54,28 @@ export interface RefundLocked {
 
 /**
  * Where a refund's Log entry and alert point: a table's payment names its table and sitting, a
- * booking's prepayment its reservation (#584), never a table it does not have.
+ * booking's prepayment its reservation (#584), a song request's payment its request (#796), never a
+ * table it does not have.
  */
 export function refundPlaceOf(
-  payment: Pick<RefundPayment, 'kind' | 'tableId' | 'sittingId' | 'reservationId'>,
-): { tableId?: string; sittingId?: string; reservationId?: string } {
+  payment: Pick<
+    RefundPayment,
+    'kind' | 'tableId' | 'sittingId' | 'reservationId' | 'songRequestId'
+  >,
+): { tableId?: string; sittingId?: string; reservationId?: string; songRequestId?: string } {
   const prepayment = prepaymentOf(payment)
   if (prepayment !== null) return { reservationId: prepayment.reservationId }
+  const song = songPaymentOf(payment)
+  if (song !== null) return { songRequestId: song.songRequestId }
   const table = tablePaymentOf(payment)
   return table === null ? {} : { tableId: table.tableId, sittingId: table.sittingId }
 }
 
 /**
  * Locks a payment for its refunds (`payment.observe`, the storno and "Got it"): a table's payment
- * takes its whole route (`lockRoute`); a booking's prepayment, which has no table, its refund alerts
- * and then itself, in the same fixed order (#584). `alertsAlsoOf` names other payments whose alerts
- * of these kinds are locked in the same sorted claim (#704).
+ * takes its whole route (`lockRoute`); a payment with no table (a booking's prepayment, #584, or a
+ * song request's, #796) its refund alerts and then itself, in the same fixed order. `alertsAlsoOf`
+ * names other payments whose alerts of these kinds are locked in the same sorted claim (#704).
  */
 export async function lockRefundRoute(
   stx: ServiceTx,
@@ -81,7 +88,7 @@ export async function lockRefundRoute(
     .from(payments)
     .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
   if (row === undefined) return refused(null, 'payment_missing')
-  if (row.kind !== 'prepayment') return lockRoute(stx, id, { alertKinds, alertsAlsoOf })
+  if (isTableKind(row.kind)) return lockRoute(stx, id, { alertKinds, alertsAlsoOf })
   const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
   if (alertKinds.length > 0) {
     const subjects = [...new Set([id, ...alertsAlsoOf])]
@@ -107,10 +114,13 @@ export async function lockRefundRoute(
   }
   stx.rows.claim('payment', [id])
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
-  if (payment === undefined || payment.kind !== 'prepayment') {
-    return refused(null, 'payment_missing')
-  }
+  if (payment === undefined || isTableKind(payment.kind)) return refused(null, 'payment_missing')
   return { payment, alerts: open }
+}
+
+/** A table's kind of payment, which its route locks whole. */
+function isTableKind(kind: string): boolean {
+  return (TABLE_PAYMENT_KINDS as readonly string[]).includes(kind)
 }
 
 /** Closes the open alerts of a payment of these ids, as an answer would (no Done button). */
@@ -600,6 +610,8 @@ export async function insertRefundAlert(
       refundId,
       tableId: bill?.tableId ?? payment.tableId,
       ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
+      // A song request's payment (#796) names its request: its words name no table and no storno.
+      ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
       paymentDate: bill?.paymentDate ?? payment.serviceDate,
       providerKind: payment.providerKind,
       ...(outside === undefined

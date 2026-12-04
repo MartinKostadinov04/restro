@@ -287,6 +287,7 @@ export {
   type NightPayProblem,
   type NightPrepayment,
   type NightRefund,
+  type NightSongPayment,
   PAYMENT_ALERT_KINDS,
   PAYMENTS_PAGE_SIZE,
   type PaymentDetail,
@@ -409,6 +410,7 @@ export {
   tablePaymentOnly,
 } from './payment-kind'
 export { PAYMENT_NUMBER_LENGTH, paymentNumberOf } from './payment-number'
+export type { PaymentSong } from './payment-song'
 export type {
   DisputeToDo,
   RefundFailedAfterStorno,

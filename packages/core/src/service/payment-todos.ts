@@ -7,7 +7,8 @@
 //
 // A refund of a booking's prepayment (#584) is listed too: it has no table, so its row names the
 // booking (its reservation and party name) instead, and no word of it assumes a table. So is a
-// prepayment's open dispute (#656).
+// prepayment's open dispute (#656). A song payment's refund and dispute (#796) are listed the same
+// way, naming the song request (`PaymentSong`): a song payment has no table and no booking.
 
 import {
   guests,
@@ -16,11 +17,14 @@ import {
   payments,
   type ReadTx,
   reservations,
+  songRequests,
+  songs,
   venueTables,
 } from '@restro/db'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { paymentNumberOf } from './payment-number'
+import { type PaymentSong, songColumns, songOf } from './payment-song'
 import { withoutTipMinor } from './staff-amount'
 
 /**
@@ -50,6 +54,8 @@ export interface RefundToDo {
   readonly number: string | null
   /** The booking a prepayment's refund is of (#584); null for a table's payment. */
   readonly booking: RefundBooking | null
+  /** The song request a song payment's refund is of (#796); null for any other payment. */
+  readonly song: PaymentSong | null
   /**
    * The refund's amount as the reader may see it: for one who sees no tips, at most the payment
    * less its tip (#220). The true amount is `chargeMinor`.
@@ -85,6 +91,8 @@ export interface RefundFailedAfterStorno {
   readonly name: string | null
   readonly number: string | null
   readonly booking: RefundBooking | null
+  /** As {@link RefundToDo.song}. */
+  readonly song: PaymentSong | null
   /** As the reader may see it, like {@link RefundToDo.amountMinor}. */
   readonly amountMinor: number
   readonly chargeMinor: number
@@ -105,6 +113,8 @@ export interface DisputeToDo {
   readonly number: string | null
   /** The booking a prepayment's dispute is of (#656); null for a table's payment. */
   readonly booking: RefundBooking | null
+  /** The song request a song payment's dispute is of (#796); null for any other payment. */
+  readonly song: PaymentSong | null
   /** The payment's amount (without the tip where the reader sees none). */
   readonly amountMinor: number | null
   readonly tipMinor: number
@@ -163,12 +173,15 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
       seenAt: paymentRefunds.seenAt,
       reservationId: payments.reservationId,
       partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
+      ...songColumns,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
@@ -179,14 +192,27 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
   const times = await receiptTimes(tx, venueId, [...new Set(rows.map((row) => row.paymentId))])
-  return rows.map(({ settledAt, capturedMinor, reservationId, partyLabel, ...row }) => ({
-    ...row,
-    booking: bookingOf(reservationId, partyLabel),
-    chargeMinor: row.amountMinor,
-    capturedMinor: capturedMinor ?? 0,
-    paymentNumber: paymentNumberOf(row.paymentId),
-    receiptAt: times.get(row.paymentId) ?? settledAt,
-  }))
+  return rows.map(
+    ({
+      settledAt,
+      capturedMinor,
+      reservationId,
+      partyLabel,
+      songRequestId,
+      songKind,
+      songTitle,
+      songArtist,
+      ...row
+    }) => ({
+      ...row,
+      booking: bookingOf(reservationId, partyLabel),
+      song: songOf({ songRequestId, songKind, songTitle, songArtist }),
+      chargeMinor: row.amountMinor,
+      capturedMinor: capturedMinor ?? 0,
+      paymentNumber: paymentNumberOf(row.paymentId),
+      receiptAt: times.get(row.paymentId) ?? settledAt,
+    }),
+  )
 }
 
 /**
@@ -223,12 +249,15 @@ export async function refundsFailedAfterStorno(
       serviceDate: paymentRefunds.serviceDate,
       reservationId: payments.reservationId,
       partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
+      ...songColumns,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
@@ -240,18 +269,20 @@ export async function refundsFailedAfterStorno(
     .orderBy(asc(paymentRefunds.failedAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
     .then((rows) =>
-      rows.flatMap(({ reservationId, partyLabel, ...row }) =>
-        row.failedAt === null
-          ? []
-          : [
-              {
-                ...row,
-                booking: bookingOf(reservationId, partyLabel),
-                failedAt: row.failedAt,
-                chargeMinor: row.amountMinor,
-                capturedMinor: row.capturedMinor ?? 0,
-              },
-            ],
+      rows.flatMap(
+        ({ reservationId, partyLabel, songRequestId, songKind, songTitle, songArtist, ...row }) =>
+          row.failedAt === null
+            ? []
+            : [
+                {
+                  ...row,
+                  booking: bookingOf(reservationId, partyLabel),
+                  song: songOf({ songRequestId, songKind, songTitle, songArtist }),
+                  failedAt: row.failedAt,
+                  chargeMinor: row.amountMinor,
+                  capturedMinor: row.capturedMinor ?? 0,
+                },
+              ],
       ),
     )
 }
@@ -277,18 +308,25 @@ export async function disputesToDo(tx: ReadTx, venueId: string): Promise<readonl
       dueAt: payments.disputeDueAt,
       reservationId: payments.reservationId,
       partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
+      ...songColumns,
     })
     .from(payments)
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
+    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(and(eq(payments.venueId, venueId), eq(payments.dispute, 'open')))
     .orderBy(asc(payments.disputeDueAt), desc(payments.disputeOpenedAt), asc(payments.id))
     .limit(MAX_TODOS)
-  // A table's payment names its table; a booking's prepayment (#656) its booking instead.
-  return rows.map(({ reservationId, partyLabel, ...row }) => ({
-    ...row,
-    booking: bookingOf(reservationId, partyLabel),
-    paymentNumber: paymentNumberOf(row.paymentId),
-  }))
+  // A table's payment names its table; a booking's prepayment (#656) its booking, a song payment
+  // (#796) its song request instead.
+  return rows.map(
+    ({ reservationId, partyLabel, songRequestId, songKind, songTitle, songArtist, ...row }) => ({
+      ...row,
+      booking: bookingOf(reservationId, partyLabel),
+      song: songOf({ songRequestId, songKind, songTitle, songArtist }),
+      paymentNumber: paymentNumberOf(row.paymentId),
+    }),
+  )
 }
