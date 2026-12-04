@@ -8,9 +8,12 @@
 //     `aria-describedby`, and the input typed as an email (`type`, `inputMode`, `autoComplete`);
 //   - it shows whatever the venue does about names, because the DJ never sees this one;
 //   - **nothing is checked while he types**: the error appears when he leaves the field or sends,
-//     never per keystroke, and joins the hint's description only while it shows;
-//   - a send with something that is not an address does not ask, and emptying the field is the way
-//     on — the field is optional, so an empty one asks as before.
+//     never per keystroke, and joins the hint's description only while it shows — and a correction
+//     clears it at once, rather than being re-announced on every key;
+//   - a send with something that is not an address does not ask, says so, and moves the focus to
+//     the field, which on a narrow phone is what brings the error into view — and emptying the
+//     field is the way on, since it is optional, so an empty one asks as before;
+//   - it is the last field of the step, directly above the button that states the price.
 import { type Locale, type SongsBinding, type SongsState, stringsFor } from '@restro/shell'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -132,6 +135,20 @@ describe.each(LANGUAGES)('the optional email on the pay step, in %s', (_name, lo
     expect(field().getAttribute('aria-invalid')).toBe('true')
   })
 
+  it('clears the error as soon as he starts correcting it', () => {
+    draw(locale, { email: 'nonsense' })
+    fireEvent.blur(field())
+    expect(screen.getByText(words.emailInvalid)).toBeTruthy()
+    // One key of a correction puts the field back to unchecked, so a reader is not told the same
+    // thing again on every key; the next blur is what looks at it afresh.
+    fireEvent.change(field(), { target: { value: 'nonsens' } })
+    expect(screen.queryByText(words.emailInvalid)).toBeNull()
+    expect(field().getAttribute('aria-invalid')).toBeNull()
+    expect((field().getAttribute('aria-describedby') ?? '').split(' ')).toHaveLength(1)
+    fireEvent.blur(field())
+    expect(screen.getByText(words.emailInvalid)).toBeTruthy()
+  })
+
   it('says nothing about an address that is one, however he leaves the field', () => {
     draw(locale, { email: 'guest@example.com' })
     fireEvent.blur(field())
@@ -145,6 +162,26 @@ describe.each(LANGUAGES)('the optional email on the pay step, in %s', (_name, lo
     fireEvent.click(sendButton())
     expect(songs.ask).not.toHaveBeenCalled()
     expect(screen.getByText(words.emailInvalid)).toBeTruthy()
+  })
+
+  it('moves the focus to the field when it holds the send', () => {
+    draw(locale, { email: 'nonsense' })
+    fireEvent.click(sendButton())
+    expect(document.activeElement).toBe(field())
+  })
+
+  it('is the last field of the step, directly above the send button', () => {
+    draw(locale, {}, { ...STATE, tiedGreetings: true })
+    const greeting = screen.getByLabelText(words.greetingLabel)
+    const order = [...document.querySelectorAll('input, textarea, button')]
+    expect(order.indexOf(field())).toBeGreaterThan(order.indexOf(greeting))
+    expect(order.indexOf(field())).toBeLessThan(order.indexOf(sendButton()))
+  })
+
+  it('falls straight after the name where the venue takes no greetings', () => {
+    draw(locale)
+    const order = [...document.querySelectorAll('input, textarea')]
+    expect(order.indexOf(field())).toBe(order.indexOf(screen.getByLabelText(words.nameLabel)) + 1)
   })
 
   it('asks as before with the field empty, and with an address in it', () => {

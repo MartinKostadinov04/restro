@@ -55,7 +55,7 @@ describe("the guest's optional email on the pay step (#883)", () => {
     const { decide } = stringsFor(EN_LOCALE).songs
     expect(decide.emailLabel).toBe('Your email (optional)')
     expect(decide.emailHint).toBe(
-      'The DJ doesn’t see it. If the song is played and the money is taken, you get an email confirming the payment. The address is used for nothing else.',
+      'The DJ doesn’t see it. If the song is played and the money is taken, you get an email confirming the payment. The address is used only for that email.',
     )
     expect(decide.emailInvalid).toBe('Check the email address, or leave it empty.')
   })
@@ -64,7 +64,7 @@ describe("the guest's optional email on the pay step (#883)", () => {
     const { decide } = stringsFor(BG_LOCALE).songs
     expect(decide.emailLabel).toBe('Вашият имейл (по желание)')
     expect(decide.emailHint).toBe(
-      'Диджеят не го вижда. Ако песента бъде пусната и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът не се използва за нищо друго.',
+      'Диджеят не го вижда. Ако песента бъде пусната и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът се използва само за този имейл.',
     )
     expect(decide.emailInvalid).toBe('Проверете имейл адреса или оставете полето празно.')
   })

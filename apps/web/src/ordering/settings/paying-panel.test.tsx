@@ -487,7 +487,7 @@ describe('Settings › Paying', () => {
       expect(screen.getByTestId('paying-missing-receiptEmailsOff').textContent).not.toContain(
         'Song requests',
       )
-      expect(screen.queryByTestId('paying-missing-publicDetails')).toBeNull()
+      expect(screen.queryByTestId('paying-song-note')).toBeNull()
       expect(screen.queryByRole('checkbox', { name: PUBLIC })).toBeNull()
     })
 
@@ -503,7 +503,9 @@ describe('Settings › Paying', () => {
       expect(within(item).getAllByRole('checkbox')).toHaveLength(1)
     })
 
-    it('puts the public-details tick straight after the emails tick, with its four details', () => {
+    // Its own card, under its own heading: the checklist says what is needed *before card payments
+    // can start*, and this tick holds nothing back, so it must not be read as one of those lines.
+    it('keeps the public-details tick out of the checklist, in a card of its own', () => {
       renderWithIntl(<PayingPanel view={songs()} connection={undefined} />)
       const items = [...screen.getByTestId('paying-missing').querySelectorAll('li')].map((li) =>
         li.getAttribute('data-testid'),
@@ -513,10 +515,14 @@ describe('Settings › Paying', () => {
         'paying-missing-cardTypeInTill',
         'paying-missing-tables',
         'paying-missing-receiptEmailsOff',
-        'paying-missing-publicDetails',
         'paying-missing-details',
       ])
-      const item = screen.getByTestId('paying-missing-publicDetails')
+      const card = screen.getByTestId('paying-song-note')
+      expect(within(card).getByRole('heading', { level: 3 }).textContent).toBe(
+        'Song request emails',
+      )
+      expect(card.contains(screen.getByTestId('paying-missing'))).toBe(false)
+      const item = screen.getByTestId('paying-song-public')
       const box = within(item).getByRole('checkbox', { name: PUBLIC })
       const hint = document.getElementById(box.getAttribute('aria-describedby') ?? '')
       expect(hint?.textContent).toBe(
@@ -537,28 +543,43 @@ describe('Settings › Paying', () => {
       )
     })
 
-    it('leaves the list once the owner has ticked it', () => {
+    // Payments owns this screen and asked for the gate to be held by a test: with no account row
+    // `tickCheck` refuses the tick (`account_missing`), and in the states where the row survives
+    // without a connection the next connect resets it, so a tick there would be lost silently.
+    it.each([
+      ['nothing connected yet', null],
+      ['a connection the venue left', 'disconnected' as const],
+    ])('draws no card with %s', (_name, state) => {
+      renderWithIntl(<PayingPanel view={songs({ state })} connection={undefined} />)
+      expect(screen.queryByTestId('paying-song-note')).toBeNull()
+      expect(screen.queryByRole('checkbox', { name: PUBLIC })).toBeNull()
+    })
+
+    it('draws it while the owner is still in the provider’s forms', () => {
+      renderWithIntl(<PayingPanel view={songs({ state: 'connecting' })} connection={undefined} />)
+      expect(screen.getByRole('checkbox', { name: PUBLIC })).toBeTruthy()
+    })
+
+    it('goes once the owner has ticked it', () => {
       renderWithIntl(
         <PayingPanel view={songs({ publicDetailsTicked: true })} connection={undefined} />,
       )
-      expect(screen.queryByTestId('paying-missing-publicDetails')).toBeNull()
+      expect(screen.queryByTestId('paying-song-note')).toBeNull()
     })
 
-    it('stands on its own once card payments are on: it is no part of readiness', () => {
+    it('still stands once card payments are on: it is no part of readiness', () => {
       renderWithIntl(
         <PayingPanel view={songs({ payingOn: true, legal: LEGAL })} connection={undefined} />,
       )
-      // Nothing is missing, and the one line drawn is the note.
-      const items = [...screen.getByTestId('paying-missing').querySelectorAll('li')].map((li) =>
-        li.getAttribute('data-testid'),
-      )
-      expect(items).toEqual(['paying-missing-publicDetails'])
+      // Nothing is missing, so the checklist is not drawn at all — and the note still is.
+      expect(screen.queryByTestId('paying-missing')).toBeNull()
+      expect(screen.getByTestId('paying-song-public')).toBeTruthy()
       expect(screen.getByTestId('paying-on')).toBeTruthy()
     })
 
     it('reads as plain text, hint and all, without the right to connect payments', () => {
       renderWithIntl(<PayingPanel view={songs({ canConnect: false })} connection={undefined} />)
-      const item = screen.getByTestId('paying-missing-publicDetails')
+      const item = screen.getByTestId('paying-song-public')
       expect(within(item).queryAllByRole('checkbox')).toHaveLength(0)
       expect(item.textContent).toContain(PUBLIC)
       expect(item.textContent).toContain('privacy policy link')
@@ -570,7 +591,7 @@ describe('Settings › Paying', () => {
       renderWithIntl(<PayingPanel view={songs()} connection={undefined} />)
       const mine = [
         screen.getByTestId('paying-missing-receiptEmailsOff'),
-        screen.getByTestId('paying-missing-publicDetails'),
+        screen.getByTestId('paying-song-note'),
       ]
       for (const item of mine) {
         const read = (item.textContent ?? '').toLowerCase()

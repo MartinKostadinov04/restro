@@ -7,6 +7,7 @@
 // (a dialog: Undo cannot bring the connection back) and the details card (a form with Save). A role
 // without `settings.connect_payments` sees the same, read-only.
 import {
+  type AnyOwnerTick,
   decimalToMinor,
   MIN_CARD_MAX_MINOR,
   MoneyError,
@@ -55,19 +56,8 @@ import { PayingPayFirstCard } from './paying-pay-first'
 /** The owner's two ticks. */
 type Tick = 'cardTypeInTill' | 'receiptEmailsOff'
 
-/**
- * The tick that is a note and not a check (#883, D189 point 5a): the venue's public details at the
- * provider. The provider does not require them, so nothing can read whether they are there — and
- * nothing waits on this tick either. It is **never** in the server's `missing` list; the screen puts
- * it in the list it draws, one line below the emails tick it belongs with.
- */
-type NoteTick = 'publicDetails'
-
 /** What the missing list can hold, in D125's order and then #198's details. */
 type Missing = 'account' | 'card' | Tick | 'tables' | 'details'
-
-/** One line of the checklist as drawn: the server's missing items, and the note tick among them. */
-type Item = Missing | NoteTick
 
 /** The refusals that mean the provider's form could not be opened or read. */
 const CONNECT_ERRORS = [
@@ -148,7 +138,7 @@ export function PayingPanel({
     })
   }
 
-  function tick(check: Tick | NoteTick, done: boolean) {
+  function tick(check: AnyOwnerTick, done: boolean) {
     run(() => tickPayingCheckAction({ venueId, check, done }), {
       done: t('st_saved'),
       undo: () => tickPayingCheckAction({ venueId, check, done: !done }),
@@ -196,10 +186,13 @@ export function PayingPanel({
   // about them — the exception under the emails tick, and the public-details tick. For a venue
   // without them neither is drawn.
   const songNote = view.songRequests
-  // Unlike its neighbours this one is no part of readiness, so it stands whether paying is on or
-  // not; like them, it leaves the list once the owner has ticked it.
-  const publicDetailsNeeded = songNote && !view.publicDetailsTicked
-  const items = checklistItems(missing, publicDetailsNeeded)
+  // Unlike the checklist's ticks this one is no part of readiness, so it is drawn whether paying is
+  // on or not; like them, it goes once the owner has ticked it. It waits for an account to exist,
+  // though: with no row at all `tickCheck` refuses it (`account_missing`), and in the two states
+  // where the row survives without a connection a tick would be wiped by the reset the next connect
+  // does. There are also no public details to go and complete until the owner is in the provider's
+  // own forms, which is what `connecting` is.
+  const publicDetailsNeeded = songNote && !view.publicDetailsTicked && (connecting || connected)
   const expired = expiredSeen && (connecting || connected)
 
   return (
@@ -320,40 +313,34 @@ export function PayingPanel({
         </div>
       ) : null}
 
-      {items.length > 0 ? (
+      {missing.length > 0 ? (
         <section
           className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3"
           data-testid="paying-missing"
         >
           <h3 className="font-medium">{t('pa_missing_t')}</h3>
           <ul className="grid grid-cols-1 divide-y">
-            {items.map((item) => (
+            {missing.map((item) => (
               <li
                 key={item}
                 className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2"
                 data-testid={`paying-missing-${item}`}
               >
-                {item === 'cardTypeInTill' ||
-                item === 'receiptEmailsOff' ||
-                item === 'publicDetails' ? (
+                {item === 'cardTypeInTill' || item === 'receiptEmailsOff' ? (
                   <MissingTick
                     check={item}
                     label={
                       item === 'cardTypeInTill'
                         ? t('pa_m_till', { source: view.source })
-                        : item === 'receiptEmailsOff'
-                          ? t('pa_m_emails', provider)
-                          : t('pa_m_public', provider)
+                        : t('pa_m_emails', provider)
                     }
                     // The emails tick says what it turns off; song requests are the one thing it
                     // does not cover, which the owner must not have to find out from a guest
-                    // (#883, D189). The public-details tick carries the four details it needs.
+                    // (#883, D189).
                     hint={
-                      item === 'publicDetails'
-                        ? t('pa_m_public_d')
-                        : item === 'receiptEmailsOff' && songNote
-                          ? t('pa_m_emails_d', provider)
-                          : undefined
+                      item === 'receiptEmailsOff' && songNote
+                        ? t('pa_m_emails_d', provider)
+                        : undefined
                     }
                     can={can}
                     pending={pending}
@@ -389,6 +376,32 @@ export function PayingPanel({
               </li>
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {/* The public-details tick stands apart from the checklist above (#883, D189 point 5a),
+          because that card says what is needed *before card payments can start* and this holds
+          nothing back — not before paying is on, and not after. It is a note the owner gives about
+          his own account at the provider; nothing reads it, and nothing waits on it. */}
+      {publicDetailsNeeded ? (
+        <section
+          className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3"
+          data-testid="paying-song-note"
+        >
+          <h3 className="font-medium">{t('pa_song_t')}</h3>
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-2"
+            data-testid="paying-song-public"
+          >
+            <MissingTick
+              check="publicDetails"
+              label={t('pa_m_public', provider)}
+              hint={t('pa_m_public_d')}
+              can={can}
+              pending={pending}
+              onChange={(done) => tick('publicDetails', done)}
+            />
+          </div>
         </section>
       ) : null}
 
@@ -531,18 +544,6 @@ export function PayingPanel({
   )
 }
 
-/**
- * The checklist's lines: the server's missing items in its own order, and the note tick (#883) in
- * the one place it belongs — straight after the emails tick, or on its own where that one is done.
- * The server's list is not touched; this only decides what is drawn.
- */
-function checklistItems(missing: readonly Missing[], note: boolean): Item[] {
-  if (!note) return [...missing]
-  const at = missing.indexOf('receiptEmailsOff')
-  if (at === -1) return [...missing, 'publicDetails']
-  return [...missing.slice(0, at + 1), 'publicDetails', ...missing.slice(at + 1)]
-}
-
 /** The server's missing list as items, in its order: D125's checks, then the venue's details. */
 function missingItems(view: PayingView): Missing[] {
   return view.missing.map((check): Missing => {
@@ -566,7 +567,7 @@ function MissingTick({
   pending,
   onChange,
 }: {
-  check: Tick | NoteTick
+  check: AnyOwnerTick
   label: string
   hint?: string | undefined
   can: boolean

@@ -1480,7 +1480,7 @@ const EN: Strings = {
       nameHint: 'The DJ sees it. Leave it empty to stay anonymous.',
       emailLabel: 'Your email (optional)',
       emailHint:
-        'The DJ doesn’t see it. If the song is played and the money is taken, you get an email confirming the payment. The address is used for nothing else.',
+        'The DJ doesn’t see it. If the song is played and the money is taken, you get an email confirming the payment. The address is used only for that email.',
       emailInvalid: 'Check the email address, or leave it empty.',
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
@@ -2202,7 +2202,7 @@ const BG: Strings = {
       nameHint: 'Диджеят го вижда. Оставете полето празно, за да останете анонимни.',
       emailLabel: 'Вашият имейл (по желание)',
       emailHint:
-        'Диджеят не го вижда. Ако песента бъде пусната и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът не се използва за нищо друго.',
+        'Диджеят не го вижда. Ако песента бъде пусната и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът се използва само за този имейл.',
       emailInvalid: 'Проверете имейл адреса или оставете полето празно.',
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,

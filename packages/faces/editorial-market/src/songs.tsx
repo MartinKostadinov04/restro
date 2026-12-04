@@ -233,6 +233,7 @@ function Decide({
 }) {
   const id = useId()
   const heading = useRef<HTMLHeadingElement>(null)
+  const emailField = useRef<HTMLInputElement>(null)
   // Nothing is checked while he types (D189 point 6a, Menu design's rule): the address is looked at
   // when he leaves the field and when he sends, and the error shows only from then on.
   const [emailChecked, setEmailChecked] = useState(false)
@@ -281,39 +282,6 @@ function Decide({
           </p>
         </div>
       ) : null}
-      {/* The optional address the **payment provider** sends its own confirmation of the payment to
-          (D189 points 1 and 6a). Optional and never required: an empty field asks, holds, queues and
-          captures exactly as before, and nothing here is withheld or disabled for want of it. It
-          follows the name field above field for field, and shows whatever the venue does about
-          names, because the DJ never sees this one. */}
-      <div className="sg-field">
-        <label className="sg-label" htmlFor={`${id}-email`}>
-          {words.decide.emailLabel}
-        </label>
-        <input
-          id={`${id}-email`}
-          className="sg-input"
-          type="email"
-          inputMode="email"
-          autoComplete="email"
-          maxLength={SONG_LIMITS.email}
-          value={songs.email}
-          onChange={(event) => songs.setEmail(event.target.value)}
-          onBlur={() => setEmailChecked(true)}
-          aria-invalid={emailWrong ? true : undefined}
-          // The error joins the hint's description only while it shows, so a reader hears the hint
-          // alone until there is something wrong to say.
-          aria-describedby={emailWrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`}
-        />
-        <p id={`${id}-email-hint`} className="sg-hint">
-          {words.decide.emailHint}
-        </p>
-        {emailWrong ? (
-          <p id={`${id}-email-error`} role="alert" className="sg-refusal">
-            {words.decide.emailInvalid}
-          </p>
-        ) : null}
-      </div>
       {greetingOn ? (
         <div className="sg-field">
           <label className="sg-label" htmlFor={`${id}-greeting`}>
@@ -335,6 +303,48 @@ function Decide({
           </p>
         </div>
       ) : null}
+      {/* The optional address the **payment provider** sends its own confirmation of the payment to
+          (D189 points 1 and 6a). Optional and never required: an empty field asks, holds, queues and
+          captures exactly as before, and nothing here is withheld or disabled for want of it. It
+          sits last, directly above the button that states the price, because it is about the payment
+          where the name and the greeting are about what the DJ sees; with greetings off it falls
+          straight after the name. It shows whatever the venue does about names, because the DJ never
+          sees this one. */}
+      <div className="sg-field">
+        <label className="sg-label" htmlFor={`${id}-email`}>
+          {words.decide.emailLabel}
+        </label>
+        <input
+          id={`${id}-email`}
+          ref={emailField}
+          className="sg-input"
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          maxLength={SONG_LIMITS.email}
+          value={songs.email}
+          // Typing is a correction in progress: it clears the error at once and puts the field back
+          // to unchecked, so a reader is not told the same thing again on every key and a new
+          // mistake waits for him to leave the field.
+          onChange={(event) => {
+            setEmailChecked(false)
+            songs.setEmail(event.target.value)
+          }}
+          onBlur={() => setEmailChecked(true)}
+          aria-invalid={emailWrong ? true : undefined}
+          // The error joins the hint's description only while it shows, so a reader hears the hint
+          // alone until there is something wrong to say.
+          aria-describedby={emailWrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`}
+        />
+        <p id={`${id}-email-hint`} className="sg-hint">
+          {words.decide.emailHint}
+        </p>
+        {emailWrong ? (
+          <p id={`${id}-email-error`} role="alert" className="sg-refusal">
+            {words.decide.emailInvalid}
+          </p>
+        ) : null}
+      </div>
       <p className="sg-hint sg-top-14">{words.decide.sameSong}</p>
       <HoldRule words={words} minutes={state.releaseMinutes} />
       {songs.refusal !== null ? (
@@ -350,8 +360,12 @@ function Decide({
         onClick={() => {
           // A send is the other moment the address is looked at: something that is not an address
           // holds the send and says so, and emptying the field is the way on, since it is optional.
+          // The focus goes to the field, because on a narrow phone his thumb is on the button and
+          // the error is above the fold: the browser scrolls it into view, and a reader hears the
+          // label, the hint and the error from the field's own description.
           if (songEmailLooksWrong(songs.email)) {
             setEmailChecked(true)
+            emailField.current?.focus()
             return
           }
           songs.ask()
