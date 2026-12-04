@@ -42,7 +42,7 @@ Rule 1 has two narrow writers beside the two paths, each a kind of data of its o
 - Freshness comes from polling (incremental every 5 minutes by default + nightly full pull); webhooks (path D) stay out (D41, D110).
 - Allergens are a plain attribute; V4 and V5 are warnings, not gates, until the legal answer.
 - The Barsy menu lands pre-mapped in a composer where items are moved, reordered, curated, hidden and enriched; placements keep layout apart from the schema.
-- Stages and scope: the kickoff's stage plan is retired; the current phase is `CLAUDE.md` (Scope right now), and open work is in the GitHub issues and `docs/tracker.md`.
+- Stages and scope: the kickoff's stage plan is retired; the current phase is `CLAUDE.md` (Scope right now), and open work is the issues on the board (https://github.com/users/MartinKostadinov04/projects/1, D188); `docs/tracker.md` is frozen history.
 
 ## Vocabulary
 

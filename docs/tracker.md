@@ -1,4 +1,7 @@
 # Restro — MVP tracker
+
+> **History, frozen 2026-12-03 (D188).** Nothing here is current. Open questions and tasks are issues on the board, https://github.com/users/MartinKostadinov04/projects/1; decisions are `docs/decisions.md`. The T, Q and P numbers below stay as references that issues and code cite: search `T<n>.` or `Q<n>.`, never read the file whole, and never add a new entry.
+
 _Last updated: 2026-10-08 (v15, kickoff with the lead coding agent)_
 
 **Architecture source of truth:** [`docs/architecture/data-architecture.md`](architecture/data-architecture.md) (data model, core rules, Barsy mapping, outbound, paying, modules, decisions checklist) and [`docs/architecture/stack.md`](architecture/stack.md) (runtime design, costs, repo, CI rule enforcement, jobs, environments, monitoring). Precedence: official barsy docs > those files > this tracker. This tracker (`docs/tracker.md` in the repo `E:\Restro`, GitHub `MartinKostadinov04/restro`, private) keeps decisions, conflicts, open questions and tasks.

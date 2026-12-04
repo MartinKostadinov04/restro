@@ -39,7 +39,7 @@ export const SERVICE_CAPABILITIES = [
    * from the venue's fiscal device (D127, #186). The POS sends it itself, unless
    * `electronicReceiptFile` is also declared. Undeclared, a close with an email is refused
    * `not_supported` before any write, and no email field is offered. No real POS declares it
-   * until its provider confirms it (open-items Q84).
+   * until its provider confirms it (Q84: #48, #804).
    */
   'electronicReceipt',
   /**

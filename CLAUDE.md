@@ -5,7 +5,7 @@ Restro is a QR-to-phone menu and ordering web app for venues (pilot: Bulgarian n
 ## Read before any task
 Read only what your task needs; the big documents are for looking things up (Martin 10-11).
 1. **Decisions** are binding: `docs/decisions/D<n>.md`, indexed in `docs/decisions.md`. Read those your ticket names or the code you change cites; when one alone is unclear, use `revisit-decision`.
-2. **Your ticket** (a GitHub issue) and the `docs/adjustments/` and `docs/deliverables/` files it names. For a T-number still open, search `docs/tracker.md` for `T<n>.`; never read it whole.
+2. **Your ticket** (a GitHub issue) and the `docs/adjustments/` and `docs/deliverables/` files it names. Open questions and tasks are issues on the board (https://github.com/users/MartinKostadinov04/projects/1, D188); `docs/tracker.md` is frozen history, searched only for an old T/Q/P number (`T<n>.`), never read whole.
 3. **Architecture:** only the sections of `docs/architecture/data-architecture.md` and `stack.md` your ticket names. These repo files are the one architecture source (Martin 12-03); a pull request that changes what they describe updates them.
 4. **Platform:** the Platform files your ticket names, through `docs/platform-reference.md` (read-only `C:\Platform`; port a pattern with its listed fixes).
 5. **`GLOSSARY.md`** whenever you name a domain concept (code, interface text, reports): use its term.

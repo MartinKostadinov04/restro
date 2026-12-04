@@ -8,7 +8,7 @@ Restro runs as one TypeScript repository deployed as two small Node processes, a
 
 ## Kickoff amendments (2026-10-08)
 
-These override the rest of this file where they differ. The kickoff's stage plan is retired: the current phase is in `CLAUDE.md` (Scope right now), open work in the GitHub issues and `docs/tracker.md`.
+These override the rest of this file where they differ. The kickoff's stage plan is retired: the current phase is in `CLAUDE.md` (Scope right now), open work in the issues on the board (https://github.com/users/MartinKostadinov04/projects/1, D188); `docs/tracker.md` is frozen history.
 
 | Area | Change |
 | --- | --- |

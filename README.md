@@ -2,12 +2,12 @@
 
 QR-to-phone menu and ordering for Bulgarian nightclubs running the barsy POS. A guest scans a table QR code, reads the menu in Bulgarian or English and (later) orders and pays from the phone; the order reaches barsy as if a waiter had typed it.
 
-Status: Stage 1 — setting up the ground. See `docs/tracker.md` for decisions and open questions.
+Status: Stage 1 — setting up the ground. Decisions: `docs/decisions.md`. Open questions and tasks: the board, https://github.com/users/MartinKostadinov04/projects/1 (D188).
 
 ## Where things are
 | Path | What |
 |---|---|
-| `docs/tracker.md` | Decisions, open questions, tasks (the working memory of the project) |
+| `docs/tracker.md` | History, frozen 2026-12-03: the October research facts, proposals and the T/Q numbers issues still cite (D188) |
 | `docs/architecture/` | The one architecture source: `data-architecture.md` (data model, core rules, POS mapping, outbound, paying, modules) and `stack.md` (runtime, costs, repository and import rules, jobs, environments, monitoring) |
 | `docs/platform-reference.md` | What we port from the Synex Platform UI and what we fix |
 | `docs/agent-briefs/` | Briefs written before 10-16; tickets are GitHub issues now (`docs/agents/issue-tracker.md`) |
