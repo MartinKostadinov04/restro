@@ -1,11 +1,7 @@
 // The menu import package loader (#893, D190). Every package here is made up: "Test Bar", invented
-// items and prices, and 1x1 PNGs written inside the test. No venue's data is in this file.
+// items and prices. No venue's data is in this file.
 
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { ManualClock } from './engine/clock'
 import {
@@ -20,12 +16,6 @@ import {
   resolveScenarioFile,
   ScenarioFileSchema,
 } from './scenario-file'
-
-// A 1x1 transparent PNG.
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
-)
 
 interface RawItem {
   [key: string]: unknown
@@ -104,17 +94,11 @@ function testBar(): RawPackage {
   }
 }
 
-const FILES = [
-  'menu.json',
-  ...['cola', 'soda', 'lager', 'party-box'].map((id) => `images/${id}.png`),
-]
-
 const base = readScenarioFile(MENU_PACKAGE_BASE)
 
 function load(pkg: RawPackage | string, over: Partial<MenuPackageInput> = {}) {
   return loadMenuPackage({
     menuJson: typeof pkg === 'string' ? pkg : JSON.stringify(pkg),
-    files: FILES,
     name: 'test-bar',
     base,
     ...over,
@@ -160,15 +144,34 @@ describe('the menu import package loader', () => {
     ])
     expect(food?.groups).toEqual([])
     expect(food?.items.map((i) => i.id)).toEqual(['nuts', 'party-box'])
-    // The description is carried in the catalogue only; the picture is a path and alt text.
+    // What a POS holds only: no description and no picture is carried.
     const cola = drinks?.groups[0]?.items[0]
-    expect(cola).toMatchObject({
-      description: 'About cola',
+    expect(cola).toEqual({
+      id: 'cola',
+      name: 'Test item cola',
       priceMinor: 450,
-      image: { path: 'images/cola.png', alt: 'Picture of cola' },
+      article: 'cola',
+      optionGroups: [],
     })
-    expect(food?.items[0]?.image).toBeNull()
-    expect(JSON.stringify(scenario)).not.toContain('About cola')
+    expect(JSON.stringify([scenario, catalogue])).not.toContain('About cola')
+  })
+
+  it('ignores a description and an image of any shape, and loads with no images folder', () => {
+    const pkg = testBar()
+    pkg.items[0] = item('cola', {
+      description: 'd'.repeat(5000),
+      image: { path: '../../etc/outside.png', alt: 'x' },
+    })
+    pkg.items[1] = item('soda', {
+      image: 'not an object' as never,
+      description: 7 as never,
+      variants: [{ name: 'Lime' }],
+    })
+    delete (pkg.items[2] as Partial<RawItem>).description
+    delete (pkg.items[2] as Partial<RawItem>).image
+    const { catalogue } = load(pkg)
+    expect(JSON.stringify(catalogue)).not.toMatch(/outside|ddd|image|description/)
+    expect(load(testBar()).counts.total).toBe(5)
   })
 
   it('makes an item with variants one item with a required +0 choice group', () => {
@@ -196,14 +199,13 @@ describe('the menu import package loader', () => {
     )
   })
 
-  it('makes a bundle one item with its own article and price, its description kept', () => {
+  it('makes a bundle one item with its own article and price', () => {
     const { scenario, catalogue } = load(testBar())
     const box = catalogue.sections[1]?.items[1]
     expect(box).toMatchObject({
       id: 'party-box',
       article: 'party-box',
       priceMinor: 2500,
-      description: 'Three lagers and nuts',
       optionGroups: [],
     })
     expect(scenario.articles?.find((a) => a.id === 'party-box')?.priceMinor).toBe(2500)
@@ -355,28 +357,6 @@ describe('what the loader refuses', () => {
     expect(refusal(pkg)).toContain(keptId)
   })
 
-  it('refuses a missing image file by its path', () => {
-    const line = refusal(testBar(), { files: FILES.filter((f) => f !== 'images/soda.png') })
-    expect(line).toContain('soda')
-  })
-
-  it.each([
-    'images/../menu.json',
-    '../images/cola.png',
-    '/images/cola.png',
-    'C:/images/cola.png',
-    'images/sub/cola.png',
-    'images/Cola.png',
-    'images/cola.jpg',
-    'other/cola.png',
-    'images/cola.png/..',
-  ])('refuses the image path %s', (path) => {
-    const pkg = testBar()
-    pkg.items[0] = item('cola', { image: { path, alt: 'x' } })
-    // Even if the folder lists it, the path shape decides.
-    expect(refusal(pkg, { files: [...FILES, path] })).toContain('cola')
-  })
-
   it('refuses a name that is not a scenario name', () => {
     expect(() => load(testBar(), { name: '../x' })).toThrow(MenuPackageError)
   })
@@ -444,20 +424,11 @@ describe('ids, empty records, order and size limits', () => {
 
   it('refuses more than 1000 items', () => {
     const pkg = testBar()
-    const extra = Array.from({ length: 996 }, (_, i) => item(`extra-${i}`, { image: null }))
+    const extra = Array.from({ length: 996 }, (_, i) => item(`extra-${i}`))
     pkg.items.push(...extra)
     pkg.groups[0]?.item_ids.push(...extra.map((i) => i.id))
     pkg.counts = { products: 1000, bundles: 1, total: 1001 }
     expect(refusal(pkg)).toContain('1000 items')
-  })
-
-  it('refuses a description over 2000 characters, naming the item', () => {
-    const pkg = testBar()
-    pkg.items[0] = item('cola', { description: 'd'.repeat(2001) })
-    expect(refusal(pkg)).toBe('item cola has a description over 2000 characters')
-    const ok = testBar()
-    ok.items[0] = item('cola', { description: 'd'.repeat(2000) })
-    expect(() => load(ok)).not.toThrow()
   })
 
   it('refuses more than 200 categories or groups', () => {
@@ -469,24 +440,5 @@ describe('ids, empty records, order and size limits', () => {
       groups.groups.push({ id: `grp-${i}`, category_id: 'drinks', name: 'g', item_ids: [] })
     }
     expect(refusal(groups)).toContain('200 groups')
-  })
-})
-
-describe('a package folder on disk', () => {
-  let dir = ''
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
-
-  it('loads from the file list of a folder with 1x1 PNGs', () => {
-    dir = mkdtempSync(join(tmpdir(), 'test-bar-'))
-    mkdirSync(join(dir, 'images'))
-    writeFileSync(join(dir, 'menu.json'), JSON.stringify(testBar()))
-    for (const id of ['cola', 'soda', 'lager', 'party-box']) {
-      writeFileSync(join(dir, 'images', `${id}.png`), PNG)
-    }
-    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).map((f) =>
-      f.replaceAll('\\', '/'),
-    )
-    const out = load(JSON.stringify(testBar()), { files })
-    expect(out.counts.total).toBe(5)
   })
 })

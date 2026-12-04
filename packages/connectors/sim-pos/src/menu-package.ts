@@ -1,13 +1,15 @@
-// The menu import package, version 1.0.0 (D190, #893): the folder a venue's menu reaches us in for
-// a test, a `menu.json` plus an `images/` folder with one PNG per record. This loader checks the
+// The menu import package, version 1.0.0 (D190, #893): the `menu.json` a venue's menu reaches us in
+// for a test. Only that file is read: it carries what a POS holds (sections, items, prices, option
+// groups); pictures and descriptions are added by hand in the composer, so an `image` or a
+// `description` in the file, like `aliases`, is allowed and ignored. This loader checks the
 // package and turns it into two things:
 //
 // 1. a scenario file for the simulated POS that `extends` a shipped scenario and takes only the
 //    package's articles and its menu block (every option the menu offers);
-// 2. a neutral catalogue (sections, items, option groups, image paths) that a later job turns into
+// 2. a neutral catalogue (sections, items, option groups) that a later job turns into
 //    a change set.
 //
-// Pure: it gets the text of `menu.json` and the list of file names, and reads no disk. A package is
+// Pure: it gets the text of `menu.json` and reads no disk. A package is
 // a venue's data (D190), so an error or a log line names record ids and counts, never a name, a
 // price or a description, and a JSON error never quotes the text.
 //
@@ -33,10 +35,8 @@ const MAX_TEXT = 200
 /** What a package may hold; one over is refused with a line that names the limit. */
 export const MAX_MENU_JSON_BYTES = 2 * 1024 * 1024
 export const MAX_ITEMS = 1000
-export const MAX_DESCRIPTION = 2000
 export const MAX_CATEGORIES = 200
 export const MAX_GROUPS = 200
-const IMAGE_PATH = /^images\/[a-z0-9-]+\.png$/
 const ITEM_ID = /^[a-z0-9-]+$/
 
 /** Thrown for a package that is malformed or inconsistent. The message holds ids and counts only. */
@@ -72,9 +72,7 @@ const PackageSchema = z.object({
       name: Text,
       category_id: RecordId,
       group_id: RecordId,
-      description: z.string(),
       price: z.object({ amount_minor: z.int().nonnegative(), currency: z.string() }),
-      image: z.object({ path: z.string(), alt: z.string().optional() }).nullable().optional(),
       variants: z.array(z.object({ name: Text })).optional(),
     }),
   ),
@@ -90,12 +88,9 @@ export interface CatalogueItem {
   /** The package's item id; also the simulated POS's article id. */
   readonly id: string
   readonly name: string
-  readonly description: string
   readonly priceMinor: number
   readonly article: string
   readonly optionGroups: readonly OptionGroup[]
-  /** The picture's relative path and alt text, or none. */
-  readonly image: { readonly path: string; readonly alt: string } | null
 }
 
 export interface CatalogueGroup {
@@ -119,8 +114,6 @@ export interface Catalogue {
 export interface MenuPackageInput {
   /** The text of `menu.json`. */
   readonly menuJson: string
-  /** The package folder's files, as paths relative to it (`menu.json`, `images/<name>.png`). */
-  readonly files: readonly string[]
   /** The name the scenario is written under (`^[a-z][a-z0-9-]{0,40}$`). */
   readonly name: string
   /** The shipped scenario it extends, already read (`readScenarioFile(MENU_PACKAGE_BASE)`). */
@@ -182,13 +175,7 @@ export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
     refuse(`the package has more than ${MAX_CATEGORIES} categories`)
   }
   if (pkg.groups.length > MAX_GROUPS) refuse(`the package has more than ${MAX_GROUPS} groups`)
-  for (const item of pkg.items) {
-    if (item.description.length > MAX_DESCRIPTION) {
-      refuse(`item ${item.id} has a description over ${MAX_DESCRIPTION} characters`)
-    }
-  }
 
-  const files = new Set(input.files)
   const categories = indexUnique(pkg.categories, 'category')
   indexUnique(pkg.groups, 'group')
   const items = indexUnique(pkg.items, 'item')
@@ -262,23 +249,12 @@ export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
               })),
             },
           ]
-    let image: CatalogueItem['image'] = null
-    if (item.image !== null && item.image !== undefined) {
-      if (!IMAGE_PATH.test(item.image.path))
-        refuse(`item ${item.id} has an image path that is not allowed`)
-      if (!files.has(item.image.path)) {
-        refuse(`item ${item.id} has an image that is not in the folder`)
-      }
-      image = { path: item.image.path, alt: item.image.alt ?? '' }
-    }
     return {
       id: item.id,
       name: item.name,
-      description: item.description,
       priceMinor: item.price.amount_minor,
       article: item.id,
       optionGroups,
-      image,
     }
   }
 
