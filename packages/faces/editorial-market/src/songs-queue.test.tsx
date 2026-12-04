@@ -171,6 +171,47 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     expect(screen.getByText('Nobody has asked for a song yet.')).toBeTruthy()
   })
 
+  // D182 point 6, Martin 12-04: the room's list is a block of provider-sourced titles, so it
+  // carries the mark once, at the panel's foot, and never on a row. Counted, so a mark on a row
+  // fails here. The same query as `songs.test.tsx`.
+  const marks = (root: ParentNode) => root.querySelectorAll('[data-testid="song-mark-block"]')
+  const panel = () => screen.getByRole('region', { name: 'Tonight’s queue' })
+
+  it('carries the mark once in the queue panel, at its foot, when the list has titles', () => {
+    draw(bind())
+    const section = panel()
+    expect(marks(section)).toHaveLength(1)
+    const mark = marks(section)[0]
+    const list = section.querySelector('ul.sg-queue')
+    if (!mark || !list) throw new Error('the panel is missing a part')
+    // Below the list: the foot of the panel, as in search and decide.
+    expect(list.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('carries no mark when the list is empty: no title is shown, so none is owed', () => {
+    draw(bind({ queue: { withDj: [], waiting: [], waitingTotal: 0 } }))
+    expect(marks(panel())).toHaveLength(0)
+  })
+
+  it('never puts the mark on a row of the room’s list', () => {
+    draw(bind())
+    const section = panel()
+    const list = section.querySelector('ul.sg-queue')
+    if (!list) throw new Error('the panel has no list')
+    expect(list.querySelectorAll('li')).toHaveLength(3)
+    expect(marks(list)).toHaveLength(0)
+    expect(section.querySelector('li [data-testid="song-mark-block"]')).toBeNull()
+  })
+
+  it('carries the mark with a closed door and no requests of their own: the page’s only one', () => {
+    // The gap this closes: the panel is drawn, search and decide are not, and there is no block of
+    // their own requests either — so without this mark the page would show provider titles bare.
+    draw(bind({ state: { ...state, door: 'closed', mine: [] } }))
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(marks(document.body)).toHaveLength(1)
+    expect(marks(panel())).toHaveLength(1)
+  })
+
   it('asks in Bulgarian in the imperative, and explains in the polite plural', () => {
     draw(bind(), 'bg_BG')
     expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Подкрепи')
