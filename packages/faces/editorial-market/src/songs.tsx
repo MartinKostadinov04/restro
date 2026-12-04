@@ -93,8 +93,8 @@ function Panel({
 
 /**
  * The provider's mark and its link out, once for each block that shows provider-sourced titles
- * (search, decide, his own requests) and never on a row (D182 point 6, Martin 12-04). The terms
- * link is a separate piece, `SongTerms`, shown once on the page.
+ * (search, decide, the room's list, their own requests) and never on a row (D182 point 6,
+ * Martin 12-04). The terms link is a separate piece, `SongTerms`, shown once on the page.
  */
 function SongMark({ words }: { readonly words: Words }) {
   const source = songSourceView()
@@ -850,6 +850,11 @@ function Queue({
       {canSupport && queue.waiting.length > 0 ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
       ) : null}
+      {/* The room's list is a block of provider-sourced titles, so it owes the mark once at its
+          foot, as search and decide do (D182 point 6, Martin 12-04). It is the page's only mark in
+          the states that draw this panel and nothing else — a closed door with no requests of their
+          own. Unlike search, it is gated: an empty list shows no title, so it owes nothing. */}
+      {listed > 0 ? <SongMark words={words} /> : null}
     </Panel>
   )
 }
