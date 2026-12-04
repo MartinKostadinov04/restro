@@ -632,7 +632,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
             kind: 'refused',
             refusal: {
               code,
-              scope: code === 'access_lost' || code === 'account_restricted' ? 'account' : 'payment',
+              scope:
+                code === 'access_lost' || code === 'account_restricted' ? 'account' : 'payment',
               detail: PROVIDER_WORDS,
             },
           }),
