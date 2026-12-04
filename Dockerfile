@@ -83,7 +83,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY docker/start.sh /usr/local/bin/restro-start
 # The shared data folder (photos under /data/assets, published menus under /data/cdn). A named
 # volume mounted here starts as a copy of this folder, so it belongs to the `node` user.
-RUN mkdir -p /data/assets /data/cdn && chown -R node:node /data
+# `/sim-scenarios` is the folder of the simulated POS's uploaded scenarios (D190, #894), the same way.
+RUN mkdir -p /data/assets /data/cdn /sim-scenarios && chown -R node:node /data /sim-scenarios
 WORKDIR /app
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/restro-start"]
 

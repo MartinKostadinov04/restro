@@ -16,12 +16,15 @@ import { PosRefusal, SimSetupError, UndefinedBehaviour } from '../engine/errors'
 import {
   buildEngine,
   DEFAULT_SCENARIO_NAME,
+  isUploadedScenario,
   listScenarioNames,
   loadScenarioFile,
   type ResolvedScenario,
   ScenarioFileError,
+  uploadedScenarioDir,
 } from '../scenario-file'
 import { serveWire, WireAborted } from '../wire/serve'
+import { clearActiveName, readActiveName, writeActiveName } from './active-scenario'
 import { runWaiterOp, WaiterOpError } from './ops'
 import { CONTROL_PAGE } from './page'
 import { controlView } from './view'
@@ -39,6 +42,11 @@ const systemClock: Clock = { now: () => new Date() }
 export interface SimServerOptions {
   /** The scenario to start from. Default: `quiet-night`. */
   readonly scenario?: string
+  /**
+   * Start from the uploaded scenario loaded last (the record in `SIM_POS_SCENARIO_DIR`, #894) when
+   * there is one that still loads, and from `scenario` otherwise. Default: true.
+   */
+  readonly restoreUploaded?: boolean
   /** The control token, or null/absent for none (local use only). */
   readonly token?: string | null
   /** The engine's clock. Default: the system clock. */
@@ -57,14 +65,50 @@ export class SimHost {
   constructor(options: SimServerOptions = {}) {
     this.#clock = options.clock ?? systemClock
     this.#print = options.print
-    this.scenario = loadScenarioFile(options.scenario ?? DEFAULT_SCENARIO_NAME)
+    const remembered = options.restoreUploaded === false ? null : this.#remembered()
+    this.scenario = remembered ?? loadScenarioFile(options.scenario ?? DEFAULT_SCENARIO_NAME)
     this.engine = this.#build(this.scenario)
   }
 
-  /** Builds a fresh engine from the named scenario and serves it from now on. */
+  /**
+   * The uploaded scenario the folder's record names, if it still loads. A record that names nothing
+   * loadable costs one line (the name and the kind of failure, never the file's content).
+   */
+  #remembered(): ResolvedScenario | null {
+    const dir = uploadedScenarioDir()
+    if (dir === null) return null
+    const name = readActiveName(dir)
+    if (name === null) return null
+    const say = this.#print ?? console.log
+    try {
+      if (!isUploadedScenario(name)) throw new ScenarioFileError('not an uploaded scenario')
+      const resolved = loadScenarioFile(name)
+      say(
+        `sim-pos: serving the uploaded scenario "${name}" again (${resolved.scenario.articles.length} articles)`,
+      )
+      return resolved
+    } catch (error) {
+      const kind = error instanceof Error ? error.name : 'Error'
+      say(
+        `sim-pos: the remembered scenario "${name}" no longer loads (${kind}); starting from the configured one`,
+      )
+      return null
+    }
+  }
+
+  /**
+   * Builds a fresh engine from the named scenario and serves it from now on. An uploaded scenario is
+   * recorded in the uploaded folder (so a restart serves it again); a shipped one removes the record.
+   */
   load(name: string): void {
     const resolved = loadScenarioFile(name)
-    this.engine = this.#build(resolved)
+    const built = this.#build(resolved)
+    const dir = uploadedScenarioDir()
+    if (dir !== null) {
+      if (isUploadedScenario(name)) writeActiveName(dir, name)
+      else clearActiveName(dir)
+    }
+    this.engine = built
     this.scenario = resolved
   }
 
