@@ -70,6 +70,7 @@ import { PaymentSheet } from './payment-sheet'
 import { PrepayReceiptAnswer, usePrepayReceiptTitle } from './prepay-receipt-row'
 import { useTonightRun, wroteSomething } from './run'
 import { SentOrderAnswers } from './sent-order-answers'
+import { useSongName } from './song-name'
 import { useTableName } from './table-name'
 
 const ICONS = {
@@ -124,6 +125,7 @@ export function ActionRowItem({
   const dateText = useDateText()
   const { run, busy } = useTonightRun()
   const tableName = useTableName()
+  const songName = useSongName()
   const [evidence, setEvidence] = useState(false)
   const [answering, setAnswering] = useState(false)
   const [askingPin, setAskingPin] = useState(false)
@@ -241,21 +243,29 @@ export function ActionRowItem({
     // What the storno at the till asks for (decision log 5.6). A number the POS gave none of is a dash.
     const dash = '–'
     // A booking's prepayment has no table and no receipt of a bill (#584): its words name the booking.
+    // A song payment has neither (#796): its words name the song request.
+    const stornoSong = storno.song ?? null
     const stornoText = (amountMinor: number) =>
-      storno.booking === null
-        ? t('st_d', {
+      stornoSong !== null
+        ? t('st_d_sq', {
             amt: money(amountMinor, view.currency),
-            table: name,
-            date: dateText(storno.serviceDate),
-            rcpt: storno.receiptNumber ?? dash,
-            rcptTime: storno.receiptTime ?? dash,
-            fm: storno.fiscalMemoryNumber ?? dash,
-          })
-        : t('st_d_bk', {
-            amt: money(amountMinor, view.currency),
-            party: storno.booking,
+            song: songName(stornoSong, storno.paymentNumber),
             date: dateText(storno.serviceDate),
           })
+        : storno.booking === null
+          ? t('st_d', {
+              amt: money(amountMinor, view.currency),
+              table: name,
+              date: dateText(storno.serviceDate),
+              rcpt: storno.receiptNumber ?? dash,
+              rcptTime: storno.receiptTime ?? dash,
+              fm: storno.fiscalMemoryNumber ?? dash,
+            })
+          : t('st_d_bk', {
+              amt: money(amountMinor, view.currency),
+              party: storno.booking,
+              date: dateText(storno.serviceDate),
+            })
     title = t('st_t', { source: view.source })
     body = (
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
@@ -379,18 +389,26 @@ export function ActionRowItem({
     title = t('d_t')
     // A booking's prepayment has no table and no bill to give evidence of (#656): its words name the
     // booking, and the venue answers it in the provider's dashboard.
+    // A song payment's has neither (#796): its words name the song request.
+    const disputeSong = dispute.song ?? null
     const disputeText =
-      dispute.booking === null
-        ? t('d_d', {
+      disputeSong !== null
+        ? t('d_d_sq', {
             amt: money(dispute.amountMinor ?? 0, view.currency),
-            table: name,
+            song: songName(disputeSong, dispute.paymentNumber),
             date: dateText(dispute.serviceDate),
           })
-        : t('d_d_bk', {
-            amt: money(dispute.amountMinor ?? 0, view.currency),
-            party: dispute.booking,
-            date: dateText(dispute.serviceDate),
-          })
+        : dispute.booking === null
+          ? t('d_d', {
+              amt: money(dispute.amountMinor ?? 0, view.currency),
+              table: name,
+              date: dateText(dispute.serviceDate),
+            })
+          : t('d_d_bk', {
+              amt: money(dispute.amountMinor ?? 0, view.currency),
+              party: dispute.booking,
+              date: dateText(dispute.serviceDate),
+            })
     body = (
       <div className="space-y-0.5 text-sm text-muted-foreground">
         <p className="[overflow-wrap:anywhere]">{disputeText}</p>
@@ -404,7 +422,7 @@ export function ActionRowItem({
     // The evidence is on the payment's page, for managers and owners: on the shared tablet, whose
     // own account holds no such right, a manager's PIN opens it (RR-58). The row leaves by itself
     // when the provider says won or lost. A prepayment's has no evidence page: no button.
-    if (dispute.booking === null && (view.can.followUp || view.device)) {
+    if (dispute.booking === null && disputeSong === null && (view.can.followUp || view.device)) {
       answer = (
         <>
           <Button

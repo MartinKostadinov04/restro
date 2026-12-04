@@ -615,6 +615,8 @@ export interface LogLine {
   readonly sentOrderId: string | null
   readonly reference: string | null
   readonly paymentId: string | null
+  /** The song request a song payment's line is about (#796): such a payment has no table. */
+  readonly songRequestId?: string | null
   readonly fromState: string | null
   readonly toState: string | null
   readonly reason: string | null
@@ -784,6 +786,7 @@ export async function readLog(
         sentOrderId: logEntries.sentOrderId,
         reference: sentOrders.reference,
         paymentId: logEntries.paymentId,
+        songRequestId: logEntries.songRequestId,
         fromState: logEntries.fromState,
         toState: logEntries.toState,
         reason: logEntries.reason,
@@ -940,6 +943,7 @@ export async function readLog(
             sentOrderId: row.sentOrderId,
             reference: row.reference ?? null,
             paymentId: row.paymentId,
+            songRequestId: row.songRequestId,
             fromState: row.fromState,
             toState: row.toState,
             reason: row.reason,

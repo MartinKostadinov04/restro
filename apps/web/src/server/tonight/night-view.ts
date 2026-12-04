@@ -632,9 +632,12 @@ export function logLineView(
                 ? { scope: 'bar', barName: line.scope.name }
                 : alertItem !== undefined
                   ? { name: alertItem }
-                  : // A payment's alert with no table is a booking's prepayment (#657, #661).
+                  : // A payment's alert with no table is a song request's (#796) where the line names
+                    // the request, else a booking's prepayment (#657, #661).
                     line.paymentId !== null && line.table === null
-                    ? { booking: true }
+                    ? typeof line.songRequestId === 'string'
+                      ? { songRequestId: line.songRequestId }
+                      : { booking: true }
                     : {},
           },
           {
