@@ -3987,6 +3987,7 @@
     "loading": "Loading the requests…",
     "noAccess": "This account doesn't work the song requests. Ask the owner for the right.",
     "refreshFailed": "The requests could not be refreshed. Check the connection; the screen tries again by itself.",
+    "sourceMarkAlt": "developed with YouTube",
     "door": {
       "meta": "{waiting, plural, one {# waiting} other {# waiting}} · {played} played tonight",
       "stateOpen": "Taking requests",
