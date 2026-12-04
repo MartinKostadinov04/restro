@@ -22,6 +22,10 @@
 // reading and its ending here keeps that guardrail literally true instead of widening it, and keeps
 // every write of a song's money under one lock helper (`lockSongPayment`).
 //
+// **A hold the provider refused over the guest's own email is a defect of ours, and Restro's team
+// is told of it** (`songHoldEmailRefused`, #915; D189 point 1a). It is a tripwire and nothing more:
+// the request ends as any refused hold ends, and the alert carries nothing of the guest.
+//
 //   priced          the worker makes the provider's hold (`createHold`) → `songs.hold_created`, and
 //                   the guest's card form waits; refused or unanswered, the hold ends before it
 //                   began (`songs.hold_unknown`, or a release with the provider's own reason)
@@ -39,7 +43,7 @@ import { alerts, payments, SONG_STANDING_PAYMENT_STATES, songSupports } from '@r
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
-import { PAYMENT_STUCK_KIND } from '../alert-rules'
+import { PAYMENT_STUCK_KIND, SONG_HOLD_EMAIL_REFUSED_KIND } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -521,6 +525,81 @@ export async function songHoldUnknown(
     details: { amountMinor: payment.amountMinor ?? 0, currency: payment.currency },
   })
   return accepted(null, { details: { state: 'cancelling', changed: true, reason } })
+}
+
+/** What the worker says when the provider refused a hold over the address the guest left. */
+export interface SongHoldEmailRefusedRequest {
+  readonly paymentId: string
+}
+
+/**
+ * `songs.hold_email_refused`: the provider refused this song request's hold because of the email
+ * the guest left for the provider's own confirmation of the payment (#915; D189 point 1a). A guest
+ * lost a request that would have gone through had he typed nothing, and nothing retries it, so
+ * Restro's team is told — the venue is not, because the venue cannot act on a defect of ours.
+ *
+ * **It carries no address and no refusal detail, and cannot** (D189 point 8, absolute). The
+ * provider's own words for this refusal quote the address back (#898 measured it), and the command
+ * has no field for them: the worker sends the payment's id and nothing else, and the alert's
+ * details are this venue's own prefixed ids. The words are fixed sentences that read none of it.
+ *
+ * One open per venue per service day: a burst of refusals is one signal to look at, not a queue.
+ */
+export async function songHoldEmailRefused(
+  stx: ServiceTx,
+  command: SongHoldEmailRefusedRequest,
+): Promise<ServiceResult> {
+  // The alert is the one row this command locks (`lock-order.ts`), so it is claimed before the
+  // payment is read; the payment is only read, never written, and never locked here.
+  stx.rows.claim('alert', [`${SONG_HOLD_EMAIL_REFUSED_KIND}:${stx.venueId}`])
+  const [open] = await stx.tx
+    .select({ id: alerts.id })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.kind, SONG_HOLD_EMAIL_REFUSED_KIND),
+        eq(alerts.subjectId, stx.venueId),
+        eq(alerts.serviceDate, stx.serviceDate),
+        isNull(alerts.doneAt),
+      ),
+    )
+    .for('update')
+  const [payment] = await stx.tx
+    .select({ id: payments.id, songRequestId: payments.songRequestId })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.id, command.paymentId),
+        eq(payments.venueId, stx.venueId),
+        eq(payments.kind, 'song_request'),
+      ),
+    )
+  if (payment === undefined || payment.songRequestId === null) return refuse('payment_missing')
+  if (open !== undefined) return accepted(null, { details: { raised: false } })
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: SONG_HOLD_EMAIL_REFUSED_KIND,
+    audience: 'restro',
+    // The venue, so one stands open per venue per service day; the payment is named in the
+    // details. Our own ids, and nothing of the guest (rule 3, D189 point 8).
+    subjectId: stx.venueId,
+    permission: null,
+    details: { paymentId: payment.id, songRequestId: payment.songRequestId },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    paymentId: payment.id,
+    songRequestId: payment.songRequestId,
+    reason: SONG_HOLD_EMAIL_REFUSED_KIND,
+    details: { alertId: id },
+  })
+  return accepted(null, { details: { raised: true } })
 }
 
 /**

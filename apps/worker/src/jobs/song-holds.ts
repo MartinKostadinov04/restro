@@ -257,6 +257,20 @@ async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void>
   }
   if (outcome.kind === 'refused') {
     await step('refused', outcome.refusal.code)
+    // The one refusal that says the provider would not take a field of our request: for this call
+    // that field is the address the guest left (#915; D189 point 1a). It cannot happen today - no
+    // address Restro's own boundary accepts was refused when the provider's sandbox was measured
+    // (#898) - so one occurrence means the provider changed its check, and nothing else here can
+    // tell Restro's team. Raised before the release, because the release is retried by itself
+    // (`earlier`) and this is not. No other code raises it: a `not_supported`, a `capture_refused`
+    // or a card decline are not this.
+    //
+    // The command takes the payment's id and nothing else. The refusal's `detail` - the provider's
+    // own words, which for this refusal quote the address back - is read nowhere in this module,
+    // and neither it nor the address can reach the alert or its text (D189 point 8, absolute).
+    if (outcome.refusal.code === 'request_invalid') {
+      await kit.apply({ type: 'songs.hold_email_refused', paymentId: payment.id })
+    }
     await letGo(holdRefusalReason(outcome.refusal.code))
     return
   }

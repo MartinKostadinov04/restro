@@ -118,6 +118,13 @@ interface Strings {
   readonly songReport: (venue: string) => string
   readonly songReportBody: string
   /**
+   * The provider refused a song request's hold over the email the guest left (#915; D189 point
+   * 1a). Restro's team alone reads it, and the words say the address is the cause without ever
+   * being given it: no address and no refusal detail reaches them (D189 point 8).
+   */
+  readonly songHoldEmailRefused: (venue: string) => string
+  readonly songHoldEmailRefusedBody: string
+  /**
    * Restro's own refunds were stopped at the venue (148): a refund with Restro's mark and no row of
    * ours was made. Restro's team switches them back on after checking (#503); staff refund in the
    * provider's dashboard meanwhile. The owners' push names the refund's amount and time.
@@ -234,6 +241,10 @@ const EN: Strings = {
   prepaymentStuck: (venue) => `${venue}: a booking’s prepayment is not moving on`,
   songReport: (venue) => `${venue}: a guest reported a problem with a song request`,
   songReportBody: 'Open the Log to read it beside the request.',
+  songHoldEmailRefused: (venue) =>
+    `${venue}: the payment provider refused a song request’s hold over the email a guest left`,
+  songHoldEmailRefusedBody:
+    'The guest lost the request and nothing retries it. The provider’s check has changed: only Restro can fix this, so nobody at the venue need do anything.',
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -355,6 +366,10 @@ const BG: Strings = {
   prepaymentStuck: (venue) => `${venue}: предплащане по резервация не продължава`,
   songReport: (venue) => `${venue}: гост съобщи за проблем с музикална заявка`,
   songReportBody: 'Отворете Дневника, за да го прочетете до заявката.',
+  songHoldEmailRefused: (venue) =>
+    `${venue}: доставчикът на плащания отказа задържането по музикална заявка заради имейла, оставен от гост`,
+  songHoldEmailRefusedBody:
+    'Гостът загуби заявката и нищо не опитва повторно. Проверката на доставчика се е променила: само Restro може да го поправи, в обекта няма какво да се направи.',
   refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
@@ -671,6 +686,13 @@ export function alertMessage(
       }
     case 'song_report':
       return { title: words.songReport(venueName), body: words.songReportBody }
+    // Nothing of the alert's details is read: the words are the venue's name and two fixed
+    // sentences, so no address and no word of the provider's can reach a message (D189 point 8).
+    case 'song_hold_email_refused':
+      return {
+        title: words.songHoldEmailRefused(venueName),
+        body: words.songHoldEmailRefusedBody,
+      }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }
     case 'payment_refund_route_off':

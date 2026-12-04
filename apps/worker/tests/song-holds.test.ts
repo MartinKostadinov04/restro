@@ -19,9 +19,19 @@
 // 5. **A pending release is never a release**: a capture the provider refused while it goes on
 //    holding the money gives the hold up (`cancelling`) and is written `released` only once the
 //    provider has answered the release. Restro's record never says a card is free while it is not.
+// 6. **A hold refused over the guest's own email tells Restro's team and nobody else** (#915; D189
+//    points 1a and 8), and neither the address nor the provider's words about it - which quote the
+//    address back - reach the alert, the Log or any step. No other refusal code raises it.
 import { randomUUID } from 'node:crypto'
 
-import { newId, type PaymentJob, providerRef, type VenueId } from '@restro/core'
+import {
+  newId,
+  type PaymentJob,
+  type PaymentProvider,
+  type PaymentRefusalCode,
+  providerRef,
+  type VenueId,
+} from '@restro/core'
 import { provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
 import {
   applyService,
@@ -200,7 +210,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   }
 
   /** A guest's ask, paid: the request and its one payment, still `priced`. */
-  async function asked(title: string) {
+  async function asked(title: string, extra: Record<string, unknown> = {}) {
     const songId = await addSong(title)
     const result = await apply(
       {
@@ -209,6 +219,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         sessionHash: randomUUID().replaceAll('-', '').padEnd(64, '0'),
         songId,
         handleHash: randomUUID().replaceAll('-', '').padEnd(64, 'a'),
+        ...extra,
       } as unknown as ServiceCommand,
       guest(),
     )
@@ -591,6 +602,120 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       captured_minor: null,
     })
     expect((await steps(paymentId)).some((step) => step.startsWith('refund'))).toBe(false)
+  })
+
+  // --- A hold the provider refused over the guest's own email (#915; D189 points 1a and 8) -----
+  //
+  // `request_invalid` is the one refusal that says the provider would not take a field of our
+  // request, and on this call the only field a guest fills is the address he left for the
+  // provider's own confirmation. No address Restro's own boundary accepts was refused when the
+  // provider's sandbox was measured (#898), so this cannot happen today: one occurrence means the
+  // provider changed its check, and the alert exists so that nobody has to notice by hand.
+  //
+  // The refusal's `detail` here is written as the provider's really are - **it quotes the address
+  // back** - and the test's last act is to read everything that was written down and find neither
+  // the address nor those words in it. That is D189 point 8, and it is the point of these two tests.
+
+  /** What the guest typed, and the provider's own words about it. */
+  const REFUSED_ADDRESS = 'guest.left.this@example.com'
+  const PROVIDER_WORDS = `invalid_request_error 400 Invalid email address: ${REFUSED_ADDRESS}`
+
+  /** The provider refusing every hold with `code`, its words quoting the address back. */
+  const refusingHold = (code: PaymentRefusalCode): PaymentJobDeps => ({
+    ...deps(),
+    providers: new Map<string, PaymentProvider>([
+      [
+        SIM_PAY_KIND,
+        {
+          ...provider,
+          createHold: async () => ({
+            kind: 'refused',
+            refusal: {
+              code,
+              scope: code === 'access_lost' || code === 'account_restricted' ? 'account' : 'payment',
+              detail: PROVIDER_WORDS,
+            },
+          }),
+        },
+      ],
+    ]),
+  })
+
+  /** Every alert of the kind at this venue, oldest first. */
+  const emailAlerts = async () =>
+    await query<{ audience: string; subject_id: string; details: Record<string, unknown> }>(
+      `select audience, subject_id, details from restro.alerts
+         where venue_id = $1 and kind = 'song_hold_email_refused'
+         order by raised_at, id`,
+      [venueId],
+    )
+
+  it('raises nothing for any other refusal of a hold: only the invalid request is this', async () => {
+    for (const code of [
+      'not_supported',
+      'capture_refused',
+      'amount_too_small',
+      'not_found',
+      'key_reused',
+      'account_restricted',
+      'access_lost',
+    ] as const) {
+      const { paymentId } = await asked(`Refused ${code}`, { receiptEmail: REFUSED_ADDRESS })
+      expect(await preparePayment(env(), target(paymentId), refusingHold(code)), code).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await emailAlerts(), code).toEqual([])
+    }
+  })
+
+  it("tells Restro's team alone, with nothing of the guest in it, and lets the request go", async () => {
+    const { requestId, paymentId } = await asked('Email refused', {
+      receiptEmail: REFUSED_ADDRESS,
+    })
+    expect(await preparePayment(env(), target(paymentId), refusingHold('request_invalid'))).toEqual(
+      { kind: 'at', state: 'released' },
+    )
+    // The request ends exactly as any refused hold ends: nothing was taken and nothing retries it.
+    // The alert changes none of that; it only makes a guest's lost request visible to us.
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'released',
+      reason: 'hold_refused',
+      captured_minor: null,
+    })
+    expect((await steps(paymentId)).at(-1)).toBe('createHold:refused')
+
+    const raised = await emailAlerts()
+    expect(raised).toHaveLength(1)
+    // The venue and the payment are its subject, never the guest: the venue so that one stands
+    // open per venue per service day, the payment named by our own id in the details.
+    expect(raised[0]).toMatchObject({
+      audience: 'restro',
+      subject_id: venueId,
+      details: { paymentId, songRequestId: requestId },
+    })
+    expect(Object.keys(raised[0]?.details ?? {}).sort()).toEqual(['paymentId', 'songRequestId'])
+
+    // D189 point 8, absolute: neither the address nor the provider's words about it are anywhere
+    // in what was written down - the alert, the whole Log of the venue, the provider's own steps,
+    // the payment, or the supporter's row the hold's ending clears (point 8b).
+    const written = JSON.stringify([
+      raised,
+      await query('select * from restro.alerts where venue_id = $1', [venueId]),
+      await query('select * from restro.log_entries where venue_id = $1', [venueId]),
+      await query('select * from restro.payment_steps where payment_id = $1', [paymentId]),
+      await query('select * from restro.payments where id = $1', [paymentId]),
+      await query('select * from restro.song_supports where song_request_id = $1', [requestId]),
+    ])
+    expect(written).not.toContain(REFUSED_ADDRESS)
+    expect(written).not.toContain('guest.left.this')
+    expect(written).not.toContain(PROVIDER_WORDS)
+    expect(written).not.toContain('Invalid email address')
+
+    // A second refusal the same night is the same signal: one open alert per venue per service day.
+    const again = await asked('Email refused again', { receiptEmail: REFUSED_ADDRESS })
+    await preparePayment(env(), target(again.paymentId), refusingHold('request_invalid'))
+    expect(await emailAlerts()).toHaveLength(1)
   })
 
   it("leaves tonight's night alone: only a night whose service day has passed is swept", async () => {

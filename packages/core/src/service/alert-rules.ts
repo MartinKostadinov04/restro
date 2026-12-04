@@ -68,6 +68,16 @@ export const PAYING_UNSTABLE_KIND = 'paying_unstable'
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
 /**
+ * The payment provider refused a song request's hold because of the email the guest left for the
+ * provider's own confirmation of the payment (#915; D189 point 1a). Audience `restro`, one open per
+ * venue per service day: a guest lost a request over a platform defect the venue cannot act on, so
+ * its group is never told — telling it would be noise about our bug.
+ *
+ * It carries no address and no refusal detail (D189 point 8): the provider's own words quote the
+ * address back, so the alert's subject is the venue and the payment, never the guest.
+ */
+export const SONG_HOLD_EMAIL_REFUSED_KIND = 'song_hold_email_refused'
+/**
  * The venue's payment account was lost (#109; D125 2.4): the provider's access was removed or the
  * account can't take card payments any more. Paying is paused; owners and managers are told, with
  * "Reconnect". It closes by itself when paying comes back.
@@ -139,6 +149,7 @@ export const TEAM_ALERT_KINDS = [
   PAYING_UNSTABLE_KIND,
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
+  SONG_HOLD_EMAIL_REFUSED_KIND,
 ] as const
 
 const MINUTE = 60_000
@@ -284,6 +295,16 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A hold the provider refused over the guest's email (#915). No address our own boundary accepts
+  // was refused when the provider's sandbox was measured with fifteen of them (#898), so this
+  // cannot happen today and one occurrence means the provider changed its check: it is a signal to
+  // look, never a task. The first message waits 5 minutes, so a burst of refusals is one message;
+  // one an hour per venue after that is ample to notice a change. No reminder: nobody at a venue
+  // can act on it and only a code change ends it, so a reminder would nag about our own defect.
+  [SONG_HOLD_EMAIL_REFUSED_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 5 * MINUTE, minGapMs: 60 * MINUTE, reminder: null },
+  },
   // A guest's report on his song request (#530): the ticked accounts and the venue's group are told
   // once, in service hours (D120), and the alert stays in the list until a reply closes it. No
   // reminder, and no time is promised to the guest anywhere (row 1.18).
