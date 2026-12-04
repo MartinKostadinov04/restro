@@ -1,11 +1,13 @@
 'use client'
 
+import { songSourceView } from '@restro/shell'
 // The DJ's screen (#526; D164, D167, D168, D169; rows 1.7, 1.16, 1.20, 1.21, 1.23): one screen in a
 // dark booth, used mid-mix by someone whose hands are busy, so it is measured in taps:
 //   - mark a song played: 1 tap on its card; refuse one with a reason: 2 (the menu, the reason);
 //   - refuse a greeting and keep the song: 2 (the menu, the one item); mark played a request further
 //     down the queue: 2 ("…", then the item); close the door: 1.
-// Top to bottom: the door and the night's arithmetic (waiting against played), the greetings
+// Top to bottom: the door and the night's arithmetic (waiting against played), the music
+// provider's mark once (whenever the screen shows any title; D182 point 6), the greetings
 // waiting for his eyes (nothing a guest typed is read aloud until he has seen it, row 1.23), the
 // set with no order inside it, the free-standing greetings, then the queue by place.
 //
@@ -88,6 +90,47 @@ function Door({ view, onToggle, busy }: { view: DjView; onToggle: () => void; bu
           {view.requestsOpen ? t('door.close') : t('door.open')}
         </Button>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * The music provider's mark, once for the screen, never on a row (D182 point 6: a brand feature
+ * wherever its content is shown, linked out). It sits under the door, outside every section, because
+ * each section renders only when it holds something: inside the queue it would vanish on a night
+ * whose queue is empty but whose set holds titles. The artwork comes from the shell's own pair
+ * (`src` is the file for a light page, `srcDark` for a dark one; the file names say the opposite, on
+ * purpose). The admin's dark mode is the `.dark` class, so the two images swap by it.
+ */
+function ProviderMark() {
+  const t = useTranslations('songs')
+  const source = songSourceView()
+  const alt = t('sourceMarkAlt')
+  const { width, height } = source.mark
+  return (
+    <div data-testid="song-source-mark-block">
+      <a
+        href={source.markHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="song-source-mark"
+        className="inline-block"
+      >
+        <img
+          alt={alt}
+          width={width}
+          height={height}
+          src={source.mark.src}
+          className="block h-auto dark:hidden"
+        />
+        <img
+          alt={alt}
+          width={width}
+          height={height}
+          src={source.mark.srcDark}
+          className="hidden h-auto dark:block"
+        />
+      </a>
     </div>
   )
 }
@@ -215,6 +258,7 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
     <div className="space-y-6" data-testid="dj-screen">
       <ClosedBanner view={view} />
       <Door view={view} onToggle={toggleDoor} busy={doorBusy} />
+      {nothing ? null : <ProviderMark />}
 
       {nothing ? (
         <Empty data-testid="dj-empty">
