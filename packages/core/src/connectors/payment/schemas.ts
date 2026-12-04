@@ -354,7 +354,8 @@ export type PrepareDomainRequest = z.output<typeof PrepareDomainRequestSchema>
 /**
  * Create a hold for our payment (D127 3.1): nothing moves until `capture`. The amount is the
  * POS's own line amounts plus the tip, priced by the platform. `description` is the venue's
- * name and table label, never a guest's data (D125 3.7).
+ * name and table label, never a guest's data (D125 3.7). The one piece of a guest's data this
+ * request may carry is `receiptEmail`, and only where the payment carries one (D189).
  */
 export const CreateHoldRequestSchema = z.strictObject({
   paymentId: PaymentIdSchema,
@@ -368,6 +369,17 @@ export const CreateHoldRequestSchema = z.strictObject({
   currency: CurrencySchema,
   idempotencyKey: IdempotencyKeySchema,
   description: z.string().min(1).max(200),
+  /**
+   * An address the provider sends **its own** receipt for this payment to, where the payment
+   * carries one (#883, D189 point 2). Absent on a payment that carries none, which is every payment
+   * but a song request's: D125 3.7 stands whole for a bill payment, a group payment and a booking's
+   * prepayment, which pass no address and get no Customer.
+   *
+   * It is plain data on the request, exactly like `description`: a provider package sets its own
+   * field from it and **never learns which kind of payment this is**. Nothing about a song may
+   * reach a provider package — no kind, no branch on one.
+   */
+  receiptEmail: z.email().max(254).optional(),
 })
 export type CreateHoldRequest = z.output<typeof CreateHoldRequestSchema>
 

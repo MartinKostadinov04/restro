@@ -41,6 +41,8 @@ export function stubSongs(): SongsBinding {
     pick: noop,
     name: '',
     setName: noop,
+    email: '',
+    setEmail: noop,
     greeting: '',
     setGreeting: noop,
     standaloneGreeting: '',

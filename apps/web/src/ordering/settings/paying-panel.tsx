@@ -7,6 +7,7 @@
 // (a dialog: Undo cannot bring the connection back) and the details card (a form with Save). A role
 // without `settings.connect_payments` sees the same, read-only.
 import {
+  type AnyOwnerTick,
   decimalToMinor,
   MIN_CARD_MAX_MINOR,
   MoneyError,
@@ -137,7 +138,7 @@ export function PayingPanel({
     })
   }
 
-  function tick(check: Tick, done: boolean) {
+  function tick(check: AnyOwnerTick, done: boolean) {
     run(() => tickPayingCheckAction({ venueId, check, done }), {
       done: t('st_saved'),
       undo: () => tickPayingCheckAction({ venueId, check, done: !done }),
@@ -181,6 +182,10 @@ export function PayingPanel({
   const providerAsks =
     connected && view.checks.find((standing) => standing.check === 'cardPayments')?.passed === false
   const missing = view.payingOn ? [] : missingItems(view)
+  // The venue takes song requests (#883, D189): the exception the emails tick does not cover. The
+  // other line this screen says about them, the public-details tick, is the server's own call
+  // (`needsPublicDetails`), because it turns on the connection's state as well.
+  const songNote = view.songRequests
   const expired = expiredSeen && (connecting || connected)
 
   return (
@@ -322,6 +327,14 @@ export function PayingPanel({
                         ? t('pa_m_till', { source: view.source })
                         : t('pa_m_emails', provider)
                     }
+                    // The emails tick says what it turns off; song requests are the one thing it
+                    // does not cover, which the owner must not have to find out from a guest
+                    // (#883, D189).
+                    hint={
+                      item === 'receiptEmailsOff' && songNote
+                        ? t('pa_m_emails_d', provider)
+                        : undefined
+                    }
                     can={can}
                     pending={pending}
                     onChange={(done) => tick(item, done)}
@@ -356,6 +369,32 @@ export function PayingPanel({
               </li>
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {/* The public-details tick stands apart from the checklist above (#883, D189 point 5a),
+          because that card says what is needed *before card payments can start* and this holds
+          nothing back — not before paying is on, and not after. It is a note the owner gives about
+          his own account at the provider; nothing reads it, and nothing waits on it. */}
+      {view.publicDetailsNeeded ? (
+        <section
+          className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3"
+          data-testid="paying-song-note"
+        >
+          <h3 className="font-medium">{t('pa_song_t')}</h3>
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-2"
+            data-testid="paying-song-public"
+          >
+            <MissingTick
+              check="publicDetails"
+              label={t('pa_m_public', provider)}
+              hint={t('pa_m_public_d')}
+              can={can}
+              pending={pending}
+              onChange={(done) => tick('publicDetails', done)}
+            />
+          </div>
         </section>
       ) : null}
 
@@ -508,22 +547,38 @@ function missingItems(view: PayingView): Missing[] {
   })
 }
 
-/** One of the owner's two ticks: saves at once, with Undo. */
+/**
+ * One of the owner's ticks: saves at once, with Undo. The hint, where there is one, is a muted line
+ * under the label and is read with the tick — it is on the checkbox's own `aria-describedby`, so a
+ * reader hears what the tick means and not the label alone.
+ */
 function MissingTick({
   check,
   label,
+  hint,
   can,
   pending,
   onChange,
 }: {
-  check: Tick
+  check: AnyOwnerTick
   label: string
+  hint?: string | undefined
   can: boolean
   pending: boolean
   onChange: (done: boolean) => void
 }) {
   const id = `pay-tick-${check}`
-  if (!can) return <p className="min-w-0 flex-1 basis-56 break-words text-sm">{label}</p>
+  const hintId = `${id}-hint`
+  if (!can) {
+    return (
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="break-words text-sm">{label}</p>
+        {hint === undefined ? null : (
+          <p className="mt-1 break-words text-sm text-muted-foreground">{hint}</p>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
       <Checkbox
@@ -532,10 +587,18 @@ function MissingTick({
         disabled={pending}
         onCheckedChange={(value) => onChange(value === true)}
         className="mt-0.5"
+        {...(hint === undefined ? {} : { 'aria-describedby': hintId })}
       />
-      <Label htmlFor={id} className="min-w-0 break-words font-normal leading-snug">
-        {label}
-      </Label>
+      <div className="min-w-0">
+        <Label htmlFor={id} className="min-w-0 break-words font-normal leading-snug">
+          {label}
+        </Label>
+        {hint === undefined ? null : (
+          <p id={hintId} className="mt-1 break-words text-sm text-muted-foreground">
+            {hint}
+          </p>
+        )}
+      </div>
     </div>
   )
 }

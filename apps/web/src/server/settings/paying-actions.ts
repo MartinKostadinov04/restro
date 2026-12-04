@@ -8,7 +8,7 @@
 // the private network, and only the provider's hosted onboarding address comes back to the browser
 // (no key, no account id). Disconnecting and the owner's ticks of the checks Restro cannot read
 // (D125 2.3) are service commands, run here as the signed-in person.
-import { CURRENCIES, type Currency, idSchema, OWNER_TICKS } from '@restro/core'
+import { ALL_OWNER_TICKS, CURRENCIES, type Currency, idSchema } from '@restro/core'
 import { PayFirstChangeSchema, readPayingConnection } from '@restro/core/service'
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
@@ -24,7 +24,7 @@ import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } fro
 
 const venueId = idSchema('vn')
 const OnVenue = z.strictObject({ venueId })
-const Tick = z.strictObject({ venueId, check: z.enum(OWNER_TICKS), done: z.boolean() })
+const Tick = z.strictObject({ venueId, check: z.enum(ALL_OWNER_TICKS), done: z.boolean() })
 
 /** The onboarding address to open, or a refusal. */
 export type ConnectLinkResult =

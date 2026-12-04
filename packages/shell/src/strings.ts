@@ -564,6 +564,18 @@ export interface SongStrings {
     readonly price: (price: string) => string
     readonly nameLabel: string
     readonly nameHint: string
+    /**
+     * The optional email field of the pay step (D189 points 1 and 6a; the words are Menu design's,
+     * 12-04): the address the **payment provider** sends its own confirmation of the payment to.
+     *
+     * The words deliberately say "an email confirming the payment" and never *receipt* (nor
+     * разписка, касова бележка or бон), which keeps clear of anything receipt-shaped under
+     * Н-18 чл. 7а, and they do not name the provider. Keep both properties.
+     */
+    readonly emailLabel: string
+    readonly emailHint: string
+    /** What the field says when it holds something that is not an address: emptying it is the way out. */
+    readonly emailInvalid: string
     readonly greetingLabel: string
     readonly greetingHint: (price: string) => string
     readonly send: (price: string) => string
@@ -1466,6 +1478,10 @@ const EN: Strings = {
       price: (price) => `Request: ${price}`,
       nameLabel: 'Your name (optional)',
       nameHint: 'The DJ sees it. Leave it empty to stay anonymous.',
+      emailLabel: 'Your email (optional)',
+      emailHint:
+        'The DJ doesn’t see it. If the song is played and the money is taken, you get an email confirming the payment. The address is used only for that email.',
+      emailInvalid: 'Check the email address, or leave it empty.',
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
       send: (price) => `Request for ${price}`,
@@ -2184,6 +2200,10 @@ const BG: Strings = {
       price: (price) => `Заявка: ${price}`,
       nameLabel: 'Вашето име (по желание)',
       nameHint: 'Диджеят го вижда. Оставете полето празно, за да останете анонимни.',
+      emailLabel: 'Вашият имейл (по желание)',
+      emailHint:
+        'Диджеят не го вижда. Ако песента бъде пусната и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът се използва само за този имейл.',
+      emailInvalid: 'Проверете имейл адреса или оставете полето празно.',
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
       send: (price) => `Заяви за ${price}`,

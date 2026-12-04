@@ -504,7 +504,12 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
       }
       // POST /v1/payment_intents on the venue's account (direct charge): a manual-capture card
       // hold, 3-D Secure asked for whenever the card supports it, our id in the metadata for the
-      // read-back, no customer and no receipt email (D125 3.7)
+      // read-back, and **no customer, ever** (D125 3.7). `receipt_email` is set only where the
+      // request carries an address, which refines D125 3.7 for the one kind of payment the platform
+      // passes one for (D189 point 2) and leaves it whole for every other: a request without an
+      // address sends none, so every other call is byte for byte the call it was. This package is
+      // told an address or nothing, and never what it is paying for — the words for the kinds of
+      // payment appear nowhere in it, which its own guardrail test keeps true
       // (https://docs.stripe.com/api/payment_intents/create.md,
       // https://docs.stripe.com/payments/place-a-hold-on-a-payment-method.md,
       // https://docs.stripe.com/payments/3d-secure/authentication-flow.md). Since 2026-09-30.endive
@@ -525,6 +530,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
               ...(req.holdId === undefined ? {} : { [HOLD_METADATA_KEY]: req.holdId }),
             },
             description: req.description,
+            ...(req.receiptEmail === undefined ? {} : { receipt_email: req.receiptEmail }),
           },
           keyed(req.accountRef, req.idempotencyKey),
         )

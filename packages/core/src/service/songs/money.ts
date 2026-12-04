@@ -36,7 +36,7 @@
 import { createHash } from 'node:crypto'
 
 import { alerts, payments, SONG_STANDING_PAYMENT_STATES, songSupports } from '@restro/db'
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
 import { PAYMENT_STUCK_KIND } from '../alert-rules'
@@ -658,7 +658,20 @@ async function lockSongPayment(
   return { payment, request: locked.request, support }
 }
 
-/** Writes a song payment's final state, as the paying side settles one. */
+/**
+ * Writes a song payment's final state, as the paying side settles one, and clears the address this
+ * guest left for the provider's own payment confirmation (D189 point 8b).
+ *
+ * **The hold's end is the last moment anything of Restro's needs that address**, whichever way the
+ * hold ends: the provider has it on its own payment from the `createHold` call onwards, so a copy
+ * of ours after this point serves nothing. Both endings come through here — the capture and the
+ * release — so a hold that ended hours before the night's sweep does not keep it until morning, and
+ * the sweep still clears whatever ended some other way (`door.ts`).
+ *
+ * Clearing our copy does **not** stop the provider emailing, and is not meant to: the address is on
+ * the payment at the provider (D189 point 8b, and point 9's refund question is about the provider's
+ * behaviour, not ours).
+ */
 async function settleSongPayment(
   stx: ServiceTx,
   paymentId: string,
@@ -677,4 +690,14 @@ async function settleSongPayment(
       updatedAt: sql`now()`,
     })
     .where(eq(payments.id, paymentId))
+  await stx.tx
+    .update(songSupports)
+    .set({ receiptEmail: null, ...stx.provenance })
+    .where(
+      and(
+        eq(songSupports.tenantId, stx.tenantId),
+        eq(songSupports.paymentId, paymentId),
+        isNotNull(songSupports.receiptEmail),
+      ),
+    )
 }

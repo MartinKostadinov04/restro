@@ -191,17 +191,25 @@ export async function sweepSongNight(
   await settleRequests(stx, open, 'swept', 'night_ended')
   // The card hash and the phone's action ids go with the night (#747, #755), on every support and
   // request of it: a played request's too, or the one thing that can say "this card was here
-  // before" would survive on exactly the requests that succeeded. The guard matches a row with
-  // either column set: a free support has no payment and so no card hash, but it still carries the
-  // action id. Updates, never deletes. The night's lock, taken above, is the only lock this needs:
-  // these rows are written under it by every command that touches them.
+  // before" would survive on exactly the requests that succeeded. The address a guest left for the
+  // provider's own payment confirmation goes out with the card hash and for the same reason (#883,
+  // D189 point 8b): once the night is over nothing of Restro's needs it, and the hold's own ending
+  // has normally cleared it already (`settleSongPayment`) — this reaches whatever ended some other
+  // way. The guard matches a row with any of the three columns set: a free support has no payment
+  // and so neither a card hash nor an address, but it still carries the action id. Updates, never
+  // deletes. The night's lock, taken above, is the only lock this needs: these rows are written
+  // under it by every command that touches them.
   await stx.tx
     .update(songSupports)
-    .set({ cardHash: null, actionId: null, ...stx.provenance })
+    .set({ cardHash: null, actionId: null, receiptEmail: null, ...stx.provenance })
     .where(
       and(
         eq(songSupports.venueId, stx.venueId),
-        or(isNotNull(songSupports.cardHash), isNotNull(songSupports.actionId)),
+        or(
+          isNotNull(songSupports.cardHash),
+          isNotNull(songSupports.actionId),
+          isNotNull(songSupports.receiptEmail),
+        ),
         inArray(
           songSupports.songRequestId,
           stx.tx

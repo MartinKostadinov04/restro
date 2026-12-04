@@ -79,6 +79,15 @@ const handleHash = z.string().regex(/^[0-9a-f]{64}$/)
 const guestName = z.string().trim().min(1).max(40).nullable()
 
 /**
+ * The email a guest may leave on the pay step so the **payment provider** sends him its own
+ * confirmation of the payment (D189 points 1 and 2). Optional and never required: null is the
+ * ordinary case, and nothing about the request waits on one. Trimmed and validated here as the
+ * provider seam validates one (`z.email().max(254)`): an address that is not one is refused, never
+ * stored as it came. Restro sends no payment email of its own for a song request.
+ */
+const receiptEmail = z.string().trim().pipe(z.email().max(254)).nullable()
+
+/**
  * A greeting's words (D169). The prototype's own length limit and control-character stripping come
  * across as they are (row 1.23: no blocked-word list, no checks beyond these) — the DJ's eyes are
  * the filter, and he sees the text before it is read.
@@ -133,6 +142,7 @@ export const SONG_COMMANDS = {
       songId: songId.optional(),
       greetingText: greetingText.optional(),
       guestName: guestName.optional(),
+      receiptEmail: receiptEmail.optional(),
       /** Asked without paying, where the venue allows it (D171: off wherever a price is set). */
       free: z.boolean().optional(),
       /**
@@ -153,6 +163,7 @@ export const SONG_COMMANDS = {
       sessionHash,
       songRequestId,
       guestName: guestName.optional(),
+      receiptEmail: receiptEmail.optional(),
       /**
        * The hash of the payment handle the guest's page minted for its own card form (D127 2.2), as
        * a booking's prepayment sends one. Left out on a free request, which opens no payment.

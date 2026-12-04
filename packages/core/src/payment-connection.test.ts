@@ -17,7 +17,7 @@ const TICK = { at: '2026-10-27T10:00:00Z', by: 'user:u1' }
 const READY: AccountChecks = {
   ...NO_CHECKS,
   cardPayments: true,
-  ticks: { cardTypeInTill: TICK, receiptEmailsOff: TICK },
+  ticks: { cardTypeInTill: TICK, receiptEmailsOff: TICK, publicDetails: null },
 }
 const MARKED: PaymentTableFacts = { paymentTables: 2, queuesWithoutOne: 0 }
 const NONE: PaymentTableFacts = { paymentTables: 0, queuesWithoutOne: 0 }
@@ -86,12 +86,12 @@ describe('payingReadiness', () => {
         legalDetails: LEGAL,
       }).missing
     expect(without({ cardPayments: false })).toEqual(['cardPayments'])
-    expect(without({ ticks: { cardTypeInTill: null, receiptEmailsOff: TICK } })).toEqual([
-      'cardTypeInTill',
-    ])
-    expect(without({ ticks: { cardTypeInTill: TICK, receiptEmailsOff: null } })).toEqual([
-      'receiptEmailsOff',
-    ])
+    expect(
+      without({ ticks: { cardTypeInTill: null, receiptEmailsOff: TICK, publicDetails: null } }),
+    ).toEqual(['cardTypeInTill'])
+    expect(
+      without({ ticks: { cardTypeInTill: TICK, receiptEmailsOff: null, publicDetails: null } }),
+    ).toEqual(['receiptEmailsOff'])
     expect(without({}, NONE)).toEqual(['paymentTables'])
   })
 
@@ -168,6 +168,7 @@ describe('readAccountChecks', () => {
       ticks: {
         cardTypeInTill: { ...TICK, someFutureKey: 1 },
         receiptEmailsOff: TICK,
+        publicDetails: null,
         someFutureTick: TICK,
       },
     })
@@ -184,7 +185,7 @@ describe('readAccountChecks', () => {
     expect(read).toEqual({
       ...NO_CHECKS,
       lostReason: 'access_removed',
-      ticks: { cardTypeInTill: TICK, receiptEmailsOff: null },
+      ticks: { cardTypeInTill: TICK, receiptEmailsOff: null, publicDetails: null },
     })
     // A reason this version does not know reads as none, and the ticks stay.
     expect(

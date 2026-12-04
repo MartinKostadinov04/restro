@@ -30,6 +30,22 @@ export type PayingCheck = (typeof PAYING_CHECKS)[number]
 export const OWNER_TICKS = ['cardTypeInTill', 'receiptEmailsOff'] as const
 export type OwnerTick = (typeof OWNER_TICKS)[number]
 
+/**
+ * Ticks that are a note to the owner and **not** a check: they are never in `PAYING_CHECKS`, never
+ * in `payingReadiness`'s `missing`, and nothing is held back for want of one.
+ *
+ * `publicDetails` is the venue's public details at the provider (#883, D189 point 5a). The provider
+ * itself does not require them, so they never appear in its `requirements` and **nothing in our
+ * code can read whether they are there**: the owner's word is the only source there is, and an
+ * untouched tick means "not said", never "not done".
+ */
+export const OWNER_NOTE_TICKS = ['publicDetails'] as const
+export type OwnerNoteTick = (typeof OWNER_NOTE_TICKS)[number]
+
+/** Every tick the owner can set, of either kind: what `payment_account.tick` accepts. */
+export const ALL_OWNER_TICKS = [...OWNER_TICKS, ...OWNER_NOTE_TICKS] as const
+export type AnyOwnerTick = (typeof ALL_OWNER_TICKS)[number]
+
 /** Why a venue's account that once took payments does not now (D125 2.4). */
 export const LOST_REASONS = ['access_removed', 'account_restricted'] as const
 export type LostReason = (typeof LOST_REASONS)[number]
@@ -49,6 +65,9 @@ export type Tick = z.output<typeof TickSchema>
 
 /** A tick as stored, or "not done" when what is stored is not a tick. */
 const StoredTick = TickSchema.nullable().default(null).catch(null)
+
+/** Nothing ticked. Named once, so a tick added later cannot be forgotten in one of the three places. */
+const NO_TICKS = { cardTypeInTill: null, receiptEmailsOff: null, publicDetails: null } as const
 
 /** `payment_accounts.checks` as stored. A key left out is "not done" or "none". */
 export const AccountChecksSchema = z.looseObject({
@@ -72,9 +91,11 @@ export const AccountChecksSchema = z.looseObject({
     .looseObject({
       cardTypeInTill: StoredTick,
       receiptEmailsOff: StoredTick,
+      /** A note, not a check (`OWNER_NOTE_TICKS`): read by the settings screen alone. */
+      publicDetails: StoredTick,
     })
-    .default({ cardTypeInTill: null, receiptEmailsOff: null })
-    .catch({ cardTypeInTill: null, receiptEmailsOff: null }),
+    .default(NO_TICKS)
+    .catch(NO_TICKS),
 })
 export type AccountChecks = z.output<typeof AccountChecksSchema>
 
@@ -86,7 +107,7 @@ export const NO_CHECKS: AccountChecks = {
   guestHost: null,
   domainHost: null,
   connectAttempt: null,
-  ticks: { cardTypeInTill: null, receiptEmailsOff: null },
+  ticks: { ...NO_TICKS },
 }
 
 /** The checks from the stored JSON; anything that does not parse reads as nothing done. */

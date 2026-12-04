@@ -54,6 +54,12 @@ export interface AskSongRequest {
   readonly guestName?: string | null
   readonly free?: boolean
   /**
+   * The address the payment provider sends its own confirmation of the payment to, where this guest
+   * left one (D189 points 1 and 2); null for none, which is the ordinary case. Kept on his support
+   * row only until the hold ends (D189 point 8b).
+   */
+  readonly receiptEmail?: string | null
+  /**
    * The hash of the payment handle the guest's page keeps for its own card form (D127 2.2), as a
    * booking's prepayment takes one. The handle itself is the page's secret, given to it once and
    * never stored; only this hash reaches us. Null on a free request, which opens no payment.
@@ -67,6 +73,8 @@ export interface SupportSongRequest {
   readonly sessionHash: string
   readonly songRequestId: string
   readonly guestName?: string | null
+  /** The address the provider sends its own confirmation to, where he left one (D189 point 1). */
+  readonly receiptEmail?: string | null
   /**
    * The hash of the payment handle the guest's page keeps for its own card form (D127 2.2), as a
    * booking's prepayment takes one. The handle itself is the page's secret, given to it once and
@@ -125,6 +133,7 @@ export async function askSongRequest(
         actionId: command.actionId,
         sessionHash: command.sessionHash,
         guestName: command.guestName ?? null,
+        receiptEmail: command.receiptEmail ?? null,
         handleHash: command.handleHash ?? null,
       })
     }
@@ -203,6 +212,9 @@ export async function askSongRequest(
     isFree: free,
     amountMinor: free ? 0 : amountMinor,
     greetingMinor: free ? 0 : greetingMinor,
+    // Only a paid request has a provider payment for the provider to send a confirmation of, so a
+    // free one keeps no address at all (D189 point 8a: kept for that one purpose and no other).
+    receiptEmail: free ? null : (command.receiptEmail ?? null),
     ...stx.provenance,
   })
 
@@ -245,6 +257,7 @@ export async function supportSongRequest(
     actionId: command.actionId,
     sessionHash: command.sessionHash,
     guestName: command.guestName ?? null,
+    receiptEmail: command.receiptEmail ?? null,
     handleHash: command.handleHash ?? null,
   })
 }
@@ -326,6 +339,7 @@ async function addSupport(
     readonly actionId: string
     readonly sessionHash: string
     readonly guestName: string | null
+    readonly receiptEmail: string | null
     readonly handleHash?: string | null
   },
 ): Promise<ServiceResult> {
@@ -379,6 +393,8 @@ async function addSupport(
       amountMinor: request.isFree ? 0 : request.amountMinor,
       // A supporter never adds words: a tied greeting is the asker's and rides on his own row.
       greetingMinor: 0,
+      // A free support has no provider payment, so it keeps no address (D189 point 8a).
+      receiptEmail: request.isFree ? null : guest.receiptEmail,
       ...stx.provenance,
     })
     .onConflictDoUpdate({
@@ -390,6 +406,9 @@ async function addSupport(
         isFree: request.isFree,
         amountMinor: request.isFree ? 0 : request.amountMinor,
         greetingMinor: 0,
+        // This tap's address, or none: a guest standing behind the request again after taking his
+        // support back is this tap's choice, never the one he gave the tap before it.
+        receiptEmail: request.isFree ? null : guest.receiptEmail,
         supportedAt: sql`now()`,
         withdrawnAt: null,
         ...stx.provenance,
