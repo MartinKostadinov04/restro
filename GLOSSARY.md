@@ -11,6 +11,7 @@ _Avoid_: tenant, account, company
 **Venue**:
 One place guests visit, with its own menus, areas, tables and guest address.
 _Avoid_: location, club, restaurant, store
+_Interface_: "Venue" / „заведение“.
 
 **Source**:
 Where a venue's items come from: one POS instance, or by hand. Fixed when the venue is created.
@@ -464,3 +465,4 @@ _Avoid_: user, account, login
 **DJ**:
 Whoever runs a venue's request queue. Not a role Restro ships: a venue makes a role holding the song-queue permission and nothing else, so a DJ account cannot read a bill.
 _Avoid_: deejay, host, operator
+_Interface_: "DJ" / „диджей“.
