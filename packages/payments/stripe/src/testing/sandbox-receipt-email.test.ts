@@ -134,7 +134,7 @@ describe.skipIf(!RUN)('#898: a receipt_email Stripe may refuse', () => {
         `code ${e.code ?? '(none)'}`,
         `param ${param}`,
         `classified ${classified.kind === 'refused' ? classified.refusal.code : classified.kind}`,
-        `detail quotes the address=${classified.kind === 'refused' && classified.refusal.detail.includes(address)}`,
+        `detail quotes the address=${classified.kind === 'refused' && (classified.refusal.detail ?? '').includes(address)}`,
       ].join(' | '),
     )
   })
