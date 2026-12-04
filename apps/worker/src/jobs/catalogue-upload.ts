@@ -260,6 +260,17 @@ async function restoreScenario(dir: string, name: string, previous: string | nul
   await rename(temporary, path)
 }
 
+/**
+ * The article an option group (`<article>:<group>`) or an option (`<article>:<group>:<option>`)
+ * belongs to: what is left once the group's (and option's) id is taken off the end, so an article
+ * id with a colon of its own still finds its article. Group and option ids have none (the loader's
+ * id rule).
+ */
+function articleOf(link: Pick<StoredLink, 'externalType' | 'externalId'>): string {
+  const parts = link.externalId.split(':')
+  return parts.slice(0, link.externalType === 'option' ? -2 : -1).join(':')
+}
+
 const linkOf = (integrationId: string, externalType: string, externalId: string) => ({
   integration: integrationId,
   externalType,
@@ -351,16 +362,16 @@ async function upload(
     try {
       base = readScenarioFile(MENU_PACKAGE_BASE)
     } catch {
-      return await fail('the base scenario could not be read; check the simulator package')
+      return refuse('the base scenario could not be read; check the simulator package')
     }
     let loaded: ReturnType<typeof loadMenuPackage>
     try {
       assertUploadableName(name)
       loaded = loadMenuPackage({ menuJson, name, base })
     } catch (error) {
-      if (error instanceof MenuPackageError) return await fail(`${error.message}; fix the file`)
+      if (error instanceof MenuPackageError) return refuse(`${error.message}; fix the file`)
       if (error instanceof ScenarioFileError) {
-        return await fail('the scenario name is taken by a shipped scenario')
+        return refuse('the scenario name is taken by a shipped scenario')
       }
       throw error
     }
@@ -368,7 +379,7 @@ async function upload(
     // 3. The simulator serves it.
     const scenarioDir = deps.scenarioDir === undefined ? uploadedScenarioDir() : deps.scenarioDir
     if (scenarioDir === null) {
-      return await fail('the worker has no scenario folder; set SIM_POS_SCENARIO_DIR')
+      return refuse('the worker has no scenario folder; set SIM_POS_SCENARIO_DIR')
     }
     let baseUrl: URL
     try {
@@ -378,7 +389,7 @@ async function upload(
       })
     } catch (error) {
       if (error instanceof SimHostNotAllowedError) {
-        return await fail("the simulator's host is not allowed; check SIM_POS_ALLOWED_HOSTS")
+        return refuse("the simulator's host is not allowed; check SIM_POS_ALLOWED_HOSTS")
       }
       throw error
     }
@@ -404,13 +415,13 @@ async function upload(
         'the simulator did not load the test catalogue',
       )
       if (error instanceof SimulatorRefused) {
-        return await fail(
+        return refuse(
           error.status === 401
             ? 'the simulator refused the control token; check SIM_POS_CONTROL_TOKEN'
             : `the simulator refused the catalogue (HTTP ${error.status}); nothing was changed`,
         )
       }
-      return await fail(
+      return refuse(
         'the simulator could not be reached; check that it runs, then load the file again',
       )
     }
@@ -465,6 +476,7 @@ async function upload(
     log.info({ runId: run.id, venueId, ...counters.counters }, 'a test catalogue was loaded')
     return { kind: 'loaded', counters: counters.counters, absenceHeld: counters.held }
   } catch (error) {
+    // Every refusal finishes the run here, once: a failure to record it is not retried.
     if (error instanceof UploadRefused) return await fail(error.message)
     // Anything else: a fixed line, since an error's own text may quote what it read (D190).
     log.error(
@@ -578,7 +590,7 @@ async function writeMenu(
     if (link.externalType === 'article') {
       items.push({ ...scoped(key, link), catalogueId: SIM_CATALOGUE_ID })
     } else if (link.externalType === 'option_group' || link.externalType === 'option') {
-      children.push({ ...scoped(key, link), parentKey: `article:${link.externalId.split(':')[0]}` })
+      children.push({ ...scoped(key, link), parentKey: `article:${articleOf(link)}` })
     } else if (link.externalType === 'category') {
       sections.push(scoped(key, link))
     }

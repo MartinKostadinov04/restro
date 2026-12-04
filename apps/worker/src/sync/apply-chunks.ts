@@ -19,11 +19,10 @@ import {
 } from '@restro/core/apply'
 import { chunkChangeSet, sliceOps } from './chunk'
 import type { SyncEnvironment } from './context'
+import { SyncError } from './errors'
 
 /** What applying needs of a job's environment: the pool, and the signal that stops it. */
 type ApplyEnvironment = Pick<SyncEnvironment, 'pool' | 'signal'>
-
-import { SyncError } from './errors'
 
 /** What a series of apply() calls did, summed. */
 export interface AppliedTotals {
