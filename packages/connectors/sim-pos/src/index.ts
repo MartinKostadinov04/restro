@@ -40,6 +40,17 @@ export { DEFAULT_SCENARIO, SIM_PASSWORD, type SimScenario } from './engine/scena
 export type { SimState } from './engine/state'
 export { checkSimHost, SIM_ENVS, type SimEnv, SimHostNotAllowedError } from './hosts'
 export {
+  type Catalogue,
+  type CatalogueGroup,
+  type CatalogueItem,
+  type CatalogueSection,
+  type LoadedMenuPackage,
+  loadMenuPackage,
+  MENU_PACKAGE_BASE,
+  MenuPackageError,
+  type MenuPackageInput,
+} from './menu-package'
+export {
   buildEngine,
   DEFAULT_SCENARIO_NAME,
   listScenarioNames,
