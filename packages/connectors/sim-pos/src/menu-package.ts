@@ -30,6 +30,12 @@ export const VARIANT_GROUP_ID = 'choice'
 export const VARIANT_GROUP_NAME = { bg_BG: 'Избор', en_US: 'Choice' } as const
 
 const MAX_TEXT = 200
+/** What a package may hold; one over is refused with a line that names the limit. */
+export const MAX_MENU_JSON_BYTES = 2 * 1024 * 1024
+export const MAX_ITEMS = 1000
+export const MAX_DESCRIPTION = 2000
+export const MAX_CATEGORIES = 200
+export const MAX_GROUPS = 200
 const IMAGE_PATH = /^images\/[a-z0-9-]+\.png$/
 const ITEM_ID = /^[a-z0-9-]+$/
 
@@ -41,7 +47,8 @@ export class MenuPackageError extends Error {
 // --- the package, as far as the loader reads it ---------------------------------------------------
 
 const Text = z.string().min(1).max(MAX_TEXT)
-const RecordId = z.string().min(1).max(MAX_TEXT)
+// Every id follows the item-id rule, so an id is safe to put in an error line (D190: ids and counts).
+const RecordId = z.string().regex(ITEM_ID).max(MAX_TEXT)
 
 const PackageSchema = z.object({
   schema_version: z.string(),
@@ -54,13 +61,13 @@ const PackageSchema = z.object({
       id: RecordId,
       category_id: RecordId,
       name: Text,
-      item_ids: z.array(z.string()),
+      item_ids: z.array(RecordId),
     }),
   ),
   counts: z.object({ products: z.int(), bundles: z.int(), total: z.int() }),
   items: z.array(
     z.object({
-      id: z.string().regex(ITEM_ID).max(MAX_TEXT),
+      id: RecordId,
       type: z.enum(['product', 'bundle']),
       name: Text,
       category_id: RecordId,
@@ -132,6 +139,9 @@ function refuse(line: string): never {
 
 /** Checks a package and builds its scenario and catalogue. Throws `MenuPackageError`. */
 export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
+  if (Buffer.byteLength(input.menuJson, 'utf8') > MAX_MENU_JSON_BYTES) {
+    refuse('menu.json is over the 2 MiB limit')
+  }
   let raw: unknown
   try {
     raw = JSON.parse(input.menuJson)
@@ -167,6 +177,16 @@ export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
     )
   }
   const pkg = parsed.data
+  if (pkg.items.length > MAX_ITEMS) refuse(`the package has more than ${MAX_ITEMS} items`)
+  if (pkg.categories.length > MAX_CATEGORIES) {
+    refuse(`the package has more than ${MAX_CATEGORIES} categories`)
+  }
+  if (pkg.groups.length > MAX_GROUPS) refuse(`the package has more than ${MAX_GROUPS} groups`)
+  for (const item of pkg.items) {
+    if (item.description.length > MAX_DESCRIPTION) {
+      refuse(`item ${item.id} has a description over ${MAX_DESCRIPTION} characters`)
+    }
+  }
 
   const files = new Set(input.files)
   const categories = indexUnique(pkg.categories, 'category')
@@ -187,6 +207,7 @@ export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
   // Each group is in a category, lists items that exist, and each item is in exactly one group.
   const groupOf = new Map<string, string>()
   for (const group of pkg.groups) {
+    if (group.item_ids.length === 0) refuse(`group ${group.id} has no items`)
     if (!categories.has(group.category_id)) {
       refuse(`group ${group.id} is in category ${group.category_id}, which does not exist`)
     }
@@ -200,6 +221,11 @@ export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
       if (item.category_id !== group.category_id) {
         refuse(`item ${itemId} says its category is ${item.category_id}`)
       }
+    }
+  }
+  for (const category of pkg.categories) {
+    if (!pkg.groups.some((group) => group.category_id === category.id)) {
+      refuse(`category ${category.id} has no groups`)
     }
   }
   for (const item of pkg.items) {
@@ -261,7 +287,11 @@ export function loadMenuPackage(input: MenuPackageInput): LoadedMenuPackage {
     const made = own.map((group) => ({
       id: group.id,
       name: group.name,
-      items: pkg.items.filter((item) => item.group_id === group.id).map(catalogueItem),
+      // The group's own order.
+      items: group.item_ids.flatMap((id) => {
+        const found = items.get(id)
+        return found === undefined ? [] : [catalogueItem(found)]
+      }),
     }))
     return own.length === 1
       ? { id: category.id, name: category.name, items: made[0]?.items ?? [], groups: [] }

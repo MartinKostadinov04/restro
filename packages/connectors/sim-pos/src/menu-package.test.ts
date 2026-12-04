@@ -393,6 +393,85 @@ describe('what the loader refuses', () => {
   })
 })
 
+describe('ids, empty records, order and size limits', () => {
+  it('refuses an id that breaks the id rule and never quotes it', () => {
+    const entry = 'Кола с лед'
+    const group = testBar()
+    group.groups[0]?.item_ids.push(entry)
+    expect(refusal(group)).not.toContain('Кола')
+    const category = testBar()
+    category.categories[0] = { id: 'Напитки и т.н.', name: 'Drinks' }
+    expect(refusal(category)).not.toContain('Напитки')
+    const groupId = testBar()
+    groupId.groups[0] = {
+      id: 'Меки напитки',
+      category_id: 'drinks',
+      name: 'Soft',
+      item_ids: ['cola', 'soda'],
+    }
+    expect(refusal(groupId)).not.toContain('Меки')
+    const itemCat = testBar()
+    itemCat.items[0] = item('cola', { category_id: 'Храна' })
+    expect(refusal(itemCat)).not.toContain('Храна')
+  })
+
+  it('refuses an empty group and an empty category, naming the id', () => {
+    const emptyGroup = testBar()
+    emptyGroup.groups[1] = { id: 'beer', category_id: 'drinks', name: 'Beer', item_ids: [] }
+    emptyGroup.items = emptyGroup.items.filter((i) => i.id !== 'lager')
+    emptyGroup.counts = { products: 3, bundles: 1, total: 4 }
+    expect(refusal(emptyGroup)).toBe('group beer has no items')
+    const emptyCategory = testBar()
+    emptyCategory.categories.push({ id: 'empty-cat', name: 'Nothing' })
+    expect(refusal(emptyCategory)).toBe('category empty-cat has no groups')
+  })
+
+  it('orders items within a group by the group, not by the items list', () => {
+    const pkg = testBar()
+    const [group] = pkg.groups
+    if (group !== undefined) group.item_ids = ['soda', 'cola']
+    expect(load(pkg).catalogue.sections[0]?.groups[0]?.items.map((i) => i.id)).toEqual([
+      'soda',
+      'cola',
+    ])
+  })
+
+  it('refuses a menu.json over 2 MiB', () => {
+    const pkg = testBar()
+    pkg.padding = 'x'.repeat(2 * 1024 * 1024)
+    expect(refusal(pkg)).toContain('2 MiB')
+  })
+
+  it('refuses more than 1000 items', () => {
+    const pkg = testBar()
+    const extra = Array.from({ length: 996 }, (_, i) => item(`extra-${i}`, { image: null }))
+    pkg.items.push(...extra)
+    pkg.groups[0]?.item_ids.push(...extra.map((i) => i.id))
+    pkg.counts = { products: 1000, bundles: 1, total: 1001 }
+    expect(refusal(pkg)).toContain('1000 items')
+  })
+
+  it('refuses a description over 2000 characters, naming the item', () => {
+    const pkg = testBar()
+    pkg.items[0] = item('cola', { description: 'd'.repeat(2001) })
+    expect(refusal(pkg)).toBe('item cola has a description over 2000 characters')
+    const ok = testBar()
+    ok.items[0] = item('cola', { description: 'd'.repeat(2000) })
+    expect(() => load(ok)).not.toThrow()
+  })
+
+  it('refuses more than 200 categories or groups', () => {
+    const cats = testBar()
+    for (let i = 0; i < 200; i++) cats.categories.push({ id: `cat-${i}`, name: 'c' })
+    expect(refusal(cats)).toContain('200 categories')
+    const groups = testBar()
+    for (let i = 0; i < 200; i++) {
+      groups.groups.push({ id: `grp-${i}`, category_id: 'drinks', name: 'g', item_ids: [] })
+    }
+    expect(refusal(groups)).toContain('200 groups')
+  })
+})
+
 describe('a package folder on disk', () => {
   let dir = ''
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
