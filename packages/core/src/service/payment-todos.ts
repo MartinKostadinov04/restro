@@ -7,8 +7,10 @@
 //
 // A refund of a booking's prepayment (#584) is listed too: it has no table, so its row names the
 // booking (its reservation and party name) instead, and no word of it assumes a table. So is a
-// prepayment's open dispute (#656). A song payment's refund and dispute (#796) are listed the same
-// way, naming the song request (`PaymentSong`): a song payment has no table and no booking.
+// prepayment's open dispute (#656). A song payment's open dispute (#796) is listed the same way,
+// naming the song request (`PaymentSong`): a song payment has no table and no booking. A song
+// payment's refund makes no storno to-do (#869): it has no POS bill and no receipt to storno
+// (Martin 12-04: song requests are handled through the provider, our dashboard and the DJ pool).
 
 import {
   guests,
@@ -54,8 +56,6 @@ export interface RefundToDo {
   readonly number: string | null
   /** The booking a prepayment's refund is of (#584); null for a table's payment. */
   readonly booking: RefundBooking | null
-  /** The song request a song payment's refund is of (#796); null for any other payment. */
-  readonly song: PaymentSong | null
   /**
    * The refund's amount as the reader may see it: for one who sees no tips, at most the payment
    * less its tip (#220). The true amount is `chargeMinor`.
@@ -91,8 +91,6 @@ export interface RefundFailedAfterStorno {
   readonly name: string | null
   readonly number: string | null
   readonly booking: RefundBooking | null
-  /** As {@link RefundToDo.song}. */
-  readonly song: PaymentSong | null
   /** As the reader may see it, like {@link RefundToDo.amountMinor}. */
   readonly amountMinor: number
   readonly chargeMinor: number
@@ -173,46 +171,32 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
       seenAt: paymentRefunds.seenAt,
       reservationId: payments.reservationId,
       partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
-      ...songColumns,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
-    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
-    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
         isNull(paymentRefunds.stornoAt),
         isNull(paymentRefunds.failedAt),
+        // A song request's payment has no receipt to storno (#869).
+        isNull(payments.songRequestId),
       ),
     )
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
   const times = await receiptTimes(tx, venueId, [...new Set(rows.map((row) => row.paymentId))])
-  return rows.map(
-    ({
-      settledAt,
-      capturedMinor,
-      reservationId,
-      partyLabel,
-      songRequestId,
-      songKind,
-      songTitle,
-      songArtist,
-      ...row
-    }) => ({
-      ...row,
-      booking: bookingOf(reservationId, partyLabel),
-      song: songOf({ songRequestId, songKind, songTitle, songArtist }),
-      chargeMinor: row.amountMinor,
-      capturedMinor: capturedMinor ?? 0,
-      paymentNumber: paymentNumberOf(row.paymentId),
-      receiptAt: times.get(row.paymentId) ?? settledAt,
-    }),
-  )
+  return rows.map(({ settledAt, capturedMinor, reservationId, partyLabel, ...row }) => ({
+    ...row,
+    booking: bookingOf(reservationId, partyLabel),
+    chargeMinor: row.amountMinor,
+    capturedMinor: capturedMinor ?? 0,
+    paymentNumber: paymentNumberOf(row.paymentId),
+    receiptAt: times.get(row.paymentId) ?? settledAt,
+  }))
 }
 
 /**
@@ -249,40 +233,37 @@ export async function refundsFailedAfterStorno(
       serviceDate: paymentRefunds.serviceDate,
       reservationId: payments.reservationId,
       partyLabel: sql<string | null>`coalesce(${reservations.partyLabel}, ${guests.name})`,
-      ...songColumns,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
-    .leftJoin(songRequests, eq(songRequests.id, payments.songRequestId))
-    .leftJoin(songs, eq(songs.id, songRequests.songId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
         isNotNull(paymentRefunds.stornoAt),
         gt(paymentRefunds.failedAt, failedFrom),
+        // A song request's payment has no storno to have made (#869).
+        isNull(payments.songRequestId),
         sql`not (${failedRefundSeen})`,
       ),
     )
     .orderBy(asc(paymentRefunds.failedAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
     .then((rows) =>
-      rows.flatMap(
-        ({ reservationId, partyLabel, songRequestId, songKind, songTitle, songArtist, ...row }) =>
-          row.failedAt === null
-            ? []
-            : [
-                {
-                  ...row,
-                  booking: bookingOf(reservationId, partyLabel),
-                  song: songOf({ songRequestId, songKind, songTitle, songArtist }),
-                  failedAt: row.failedAt,
-                  chargeMinor: row.amountMinor,
-                  capturedMinor: row.capturedMinor ?? 0,
-                },
-              ],
+      rows.flatMap(({ reservationId, partyLabel, ...row }) =>
+        row.failedAt === null
+          ? []
+          : [
+              {
+                ...row,
+                booking: bookingOf(reservationId, partyLabel),
+                failedAt: row.failedAt,
+                chargeMinor: row.amountMinor,
+                capturedMinor: row.capturedMinor ?? 0,
+              },
+            ],
       ),
     )
 }

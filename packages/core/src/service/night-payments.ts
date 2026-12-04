@@ -21,7 +21,8 @@
 // - A song request's payment (#796, D163) has no table either: it belongs to its request's night
 //   (the payment's `service_date` is the request's) and the report names the song request (title
 //   and artist), never the guest. It is listed with the night's song payments; its refund and its
-//   dispute are the night's, as a prepayment's are.
+//   dispute are the night's, as a prepayment's are. Its refund has no storno (#869): no POS bill,
+//   no receipt.
 //
 // Times are `Date`s; the screen words them in the venue's zone.
 
@@ -302,8 +303,6 @@ export interface NightPayments {
     readonly numbered: boolean
     /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
-    /** The song request of a song payment that was refunded (#796); null for any other payment. */
-    readonly song: PaymentSong | null
     /** The service day the refund was seen on. */
     readonly serviceDate: string
   }[]
@@ -628,7 +627,6 @@ export async function readNightPayments(
             table: refund.name ?? refund.number ?? '',
             numbered: refund.name === null && refund.number !== null,
             booking: refund.booking?.partyLabel ?? null,
-            song: refund.song,
             serviceDate: refund.serviceDate,
           }))
         : []
@@ -1518,17 +1516,15 @@ export async function readNightPaymentsReport(
           paymentNumber: row.paymentNumber,
         })),
         // A refund with no storno, from any day, without its amount (decision log 5.8, 5.17).
-        // A booking's prepayment has no table (#584): its payment number finds it instead, as it
-        // finds a song payment's (#796).
+        // A booking's prepayment has no table (#584): its payment number finds it instead. A song
+        // payment's refund is not one: it has no storno (#869).
         ...stornoNotDone.map((refund) => ({
           name: refund.name,
           number: refund.number,
           what: 'storno_not_done' as const,
           ...(refund.booking !== null
             ? { booking: true, paymentNumber: refund.paymentNumber }
-            : refund.song !== null
-              ? { paymentNumber: refund.paymentNumber }
-              : {}),
+            : {}),
         })),
       ],
     }

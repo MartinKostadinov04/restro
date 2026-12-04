@@ -243,29 +243,22 @@ export function ActionRowItem({
     // What the storno at the till asks for (decision log 5.6). A number the POS gave none of is a dash.
     const dash = '–'
     // A booking's prepayment has no table and no receipt of a bill (#584): its words name the booking.
-    // A song payment has neither (#796): its words name the song request.
-    const stornoSong = storno.song ?? null
+    // A song payment's refund has no storno at all (#869).
     const stornoText = (amountMinor: number) =>
-      stornoSong !== null
-        ? t('st_d_sq', {
+      storno.booking === null
+        ? t('st_d', {
             amt: money(amountMinor, view.currency),
-            song: songName(stornoSong, storno.paymentNumber),
+            table: name,
+            date: dateText(storno.serviceDate),
+            rcpt: storno.receiptNumber ?? dash,
+            rcptTime: storno.receiptTime ?? dash,
+            fm: storno.fiscalMemoryNumber ?? dash,
+          })
+        : t('st_d_bk', {
+            amt: money(amountMinor, view.currency),
+            party: storno.booking,
             date: dateText(storno.serviceDate),
           })
-        : storno.booking === null
-          ? t('st_d', {
-              amt: money(amountMinor, view.currency),
-              table: name,
-              date: dateText(storno.serviceDate),
-              rcpt: storno.receiptNumber ?? dash,
-              rcptTime: storno.receiptTime ?? dash,
-              fm: storno.fiscalMemoryNumber ?? dash,
-            })
-          : t('st_d_bk', {
-              amt: money(amountMinor, view.currency),
-              party: storno.booking,
-              date: dateText(storno.serviceDate),
-            })
     title = t('st_t', { source: view.source })
     body = (
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">

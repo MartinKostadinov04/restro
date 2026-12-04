@@ -2,9 +2,12 @@
 // recorded by `payment.observe` as a prepayment's are, with the same alerts, which name the song
 // request and never a table. Before #796 the reading was refused `payment_missing` and the worker
 // dropped the notice. The night's money report then lists the payment, its refund and its dispute
-// on the request's night, named by the song and never by a table or a guest (#796, half 1).
+// on the request's night, named by the song and never by a table or a guest (#796, half 1). A song
+// payment has no POS bill and no receipt, so its refund makes no storno to-do and "Storno done" on
+// it is refused (#869).
 import { createHash, randomUUID } from 'node:crypto'
 
+import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { setModules } from '../../apply/modules'
@@ -14,6 +17,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readNightPayments } from '../night-payments'
+import { refundsToDo } from '../payment-todos'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -312,13 +316,46 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
     expect(n).toBeGreaterThan(0)
     expect(night.money?.disputes.openCount).toBe(n)
 
-    // On today's page, its refund waits for its storno like any other, named by its song.
-    if (day === night.day && night.stornoFix.length > 0) {
-      expect(night.stornoFix.find((row) => row.paymentId === target.id)).toMatchObject({
-        song,
-        booking: null,
-      })
-    }
+    // Its refund has no storno to wait for (#869): none is listed, on the row or in "To fix".
+    expect(refund?.storno).toBeNull()
+    expect(night.stornoFix.some((row) => row.paymentId === target.id)).toBe(false)
+  })
+
+  it('makes no storno to-do for its refund, and refuses "Storno done" on it (#869)', async () => {
+    const target = await capturedSongPayment()
+    await accepted(
+      observe(target, {
+        refunds: [{ ref: 're_869_song', amountMinor: 100, failed: false }],
+        dispute: null,
+      }),
+      worker(),
+    )
+    const [refund] = (
+      await world.owner.query(`select id from restro.payment_refunds where payment_id = $1`, [
+        target.id,
+      ])
+    ).rows as [{ id: string }]
+    const todos = await withTenant(world.app, world.tenantId, (tx) =>
+      refundsToDo(tx, world.venueId),
+    )
+    expect(todos.some((todo) => todo.paymentId === target.id)).toBe(false)
+
+    const answer = (
+      await applyService(
+        world.app,
+        { type: 'payment.storno_done', refundId: refund.id },
+        person(ownerId),
+      )
+    ).result
+    expect(answer).toMatchObject({ status: 'refused', code: 'invalid_command' })
+    const [row] = (
+      await world.owner.query(`select storno_at from restro.payment_refunds where id = $1`, [
+        refund.id,
+      ])
+    ).rows as [{ storno_at: Date | null }]
+    expect(row.storno_at).toBeNull()
+    // The refund's own alert and its Log entry stay as they were.
+    expect(await alertsOf(target.id, 'payment_refunded')).toHaveLength(1)
   })
 
   it('refuses a reading for another amount, and changes nothing', async () => {

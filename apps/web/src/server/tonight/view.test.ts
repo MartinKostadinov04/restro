@@ -293,7 +293,6 @@ describe('Needs you, in the order of what costs most to leave', () => {
             name: null,
             number: '1',
             booking: null,
-            song: null,
             amountMinor: 500,
             chargeMinor: 500,
             capturedMinor: 3800,
@@ -314,7 +313,6 @@ describe('Needs you, in the order of what costs most to leave', () => {
             name: null,
             number: '1',
             booking: null,
-            song: null,
             amountMinor: 700,
             chargeMinor: 700,
             capturedMinor: 3800,
@@ -354,7 +352,6 @@ describe('Needs you, in the order of what costs most to leave', () => {
       paymentId: 'py_1',
       paymentNumber: 'AB3CD',
       booking: null,
-      song: null,
       amountMinor: 500,
       chargeMinor: 500,
       serviceDate: '2026-10-26',
@@ -377,7 +374,6 @@ describe('Needs you, in the order of what costs most to leave', () => {
       paymentId: 'py_1',
       amountMinor: 700,
       booking: null,
-      song: null,
     })
     // None of them turns a tile red, and a waiter's own phone is given none.
     expect(

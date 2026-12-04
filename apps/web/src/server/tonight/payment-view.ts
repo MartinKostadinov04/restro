@@ -204,8 +204,6 @@ export interface PaymentsView {
     readonly numbered: boolean
     /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
-    /** The song request of a song payment that was refunded (#796); null or absent otherwise. */
-    readonly song?: PaymentSong | null
   }[]
   readonly rows: readonly PaymentRowView[]
   /** The night's bookings' prepayments, named by their booking (#690). */
@@ -291,7 +289,6 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       table: fix.table,
       numbered: fix.numbered,
       booking: fix.booking,
-      song: fix.song,
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
     prepayments: read.prepayments.map((prepayment) => ({
