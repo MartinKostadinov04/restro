@@ -11,6 +11,7 @@ _Avoid_: tenant, account, company
 **Venue**:
 One place guests visit, with its own menus, areas, tables and guest address.
 _Avoid_: location, club, restaurant, store
+_Interface_: "Venue" / „заведение“.
 
 **Source**:
 Where a venue's items come from: one POS instance, or by hand. Fixed when the venue is created.
