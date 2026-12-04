@@ -55,8 +55,19 @@ import { PayingPayFirstCard } from './paying-pay-first'
 /** The owner's two ticks. */
 type Tick = 'cardTypeInTill' | 'receiptEmailsOff'
 
+/**
+ * The tick that is a note and not a check (#883, D189 point 5a): the venue's public details at the
+ * provider. The provider does not require them, so nothing can read whether they are there — and
+ * nothing waits on this tick either. It is **never** in the server's `missing` list; the screen puts
+ * it in the list it draws, one line below the emails tick it belongs with.
+ */
+type NoteTick = 'publicDetails'
+
 /** What the missing list can hold, in D125's order and then #198's details. */
 type Missing = 'account' | 'card' | Tick | 'tables' | 'details'
+
+/** One line of the checklist as drawn: the server's missing items, and the note tick among them. */
+type Item = Missing | NoteTick
 
 /** The refusals that mean the provider's form could not be opened or read. */
 const CONNECT_ERRORS = [
@@ -137,7 +148,7 @@ export function PayingPanel({
     })
   }
 
-  function tick(check: Tick, done: boolean) {
+  function tick(check: Tick | NoteTick, done: boolean) {
     run(() => tickPayingCheckAction({ venueId, check, done }), {
       done: t('st_saved'),
       undo: () => tickPayingCheckAction({ venueId, check, done: !done }),
@@ -181,6 +192,14 @@ export function PayingPanel({
   const providerAsks =
     connected && view.checks.find((standing) => standing.check === 'cardPayments')?.passed === false
   const missing = view.payingOn ? [] : missingItems(view)
+  // The venue takes song requests (#883, D189): the one gate for both of the lines this screen says
+  // about them — the exception under the emails tick, and the public-details tick. For a venue
+  // without them neither is drawn.
+  const songNote = view.songRequests
+  // Unlike its neighbours this one is no part of readiness, so it stands whether paying is on or
+  // not; like them, it leaves the list once the owner has ticked it.
+  const publicDetailsNeeded = songNote && !view.publicDetailsTicked
+  const items = checklistItems(missing, publicDetailsNeeded)
   const expired = expiredSeen && (connecting || connected)
 
   return (
@@ -301,26 +320,40 @@ export function PayingPanel({
         </div>
       ) : null}
 
-      {missing.length > 0 ? (
+      {items.length > 0 ? (
         <section
           className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3"
           data-testid="paying-missing"
         >
           <h3 className="font-medium">{t('pa_missing_t')}</h3>
           <ul className="grid grid-cols-1 divide-y">
-            {missing.map((item) => (
+            {items.map((item) => (
               <li
                 key={item}
                 className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2"
                 data-testid={`paying-missing-${item}`}
               >
-                {item === 'cardTypeInTill' || item === 'receiptEmailsOff' ? (
+                {item === 'cardTypeInTill' ||
+                item === 'receiptEmailsOff' ||
+                item === 'publicDetails' ? (
                   <MissingTick
                     check={item}
                     label={
                       item === 'cardTypeInTill'
                         ? t('pa_m_till', { source: view.source })
-                        : t('pa_m_emails', provider)
+                        : item === 'receiptEmailsOff'
+                          ? t('pa_m_emails', provider)
+                          : t('pa_m_public', provider)
+                    }
+                    // The emails tick says what it turns off; song requests are the one thing it
+                    // does not cover, which the owner must not have to find out from a guest
+                    // (#883, D189). The public-details tick carries the four details it needs.
+                    hint={
+                      item === 'publicDetails'
+                        ? t('pa_m_public_d')
+                        : item === 'receiptEmailsOff' && songNote
+                          ? t('pa_m_emails_d', provider)
+                          : undefined
                     }
                     can={can}
                     pending={pending}
@@ -498,6 +531,18 @@ export function PayingPanel({
   )
 }
 
+/**
+ * The checklist's lines: the server's missing items in its own order, and the note tick (#883) in
+ * the one place it belongs — straight after the emails tick, or on its own where that one is done.
+ * The server's list is not touched; this only decides what is drawn.
+ */
+function checklistItems(missing: readonly Missing[], note: boolean): Item[] {
+  if (!note) return [...missing]
+  const at = missing.indexOf('receiptEmailsOff')
+  if (at === -1) return [...missing, 'publicDetails']
+  return [...missing.slice(0, at + 1), 'publicDetails', ...missing.slice(at + 1)]
+}
+
 /** The server's missing list as items, in its order: D125's checks, then the venue's details. */
 function missingItems(view: PayingView): Missing[] {
   return view.missing.map((check): Missing => {
@@ -508,22 +553,38 @@ function missingItems(view: PayingView): Missing[] {
   })
 }
 
-/** One of the owner's two ticks: saves at once, with Undo. */
+/**
+ * One of the owner's ticks: saves at once, with Undo. The hint, where there is one, is a muted line
+ * under the label and is read with the tick — it is on the checkbox's own `aria-describedby`, so a
+ * reader hears what the tick means and not the label alone.
+ */
 function MissingTick({
   check,
   label,
+  hint,
   can,
   pending,
   onChange,
 }: {
-  check: Tick
+  check: Tick | NoteTick
   label: string
+  hint?: string | undefined
   can: boolean
   pending: boolean
   onChange: (done: boolean) => void
 }) {
   const id = `pay-tick-${check}`
-  if (!can) return <p className="min-w-0 flex-1 basis-56 break-words text-sm">{label}</p>
+  const hintId = `${id}-hint`
+  if (!can) {
+    return (
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="break-words text-sm">{label}</p>
+        {hint === undefined ? null : (
+          <p className="mt-1 break-words text-sm text-muted-foreground">{hint}</p>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
       <Checkbox
@@ -532,10 +593,18 @@ function MissingTick({
         disabled={pending}
         onCheckedChange={(value) => onChange(value === true)}
         className="mt-0.5"
+        {...(hint === undefined ? {} : { 'aria-describedby': hintId })}
       />
-      <Label htmlFor={id} className="min-w-0 break-words font-normal leading-snug">
-        {label}
-      </Label>
+      <div className="min-w-0">
+        <Label htmlFor={id} className="min-w-0 break-words font-normal leading-snug">
+          {label}
+        </Label>
+        {hint === undefined ? null : (
+          <p id={hintId} className="mt-1 break-words text-sm text-muted-foreground">
+            {hint}
+          </p>
+        )}
+      </div>
     </div>
   )
 }

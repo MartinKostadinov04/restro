@@ -195,8 +195,15 @@ async function recordTaken(kit: SongHoldKit, paymentId: string, capturedMinor: n
   return await kit.apply({ type: 'songs.capture_hold', paymentId, capturedMinor })
 }
 
-/** `priced`: the hold, asked for once (D127 3.15). */
-async function hold(kit: SongHoldKit, { payment }: Read): Promise<void> {
+/**
+ * `priced`: the hold, asked for once (D127 3.15).
+ *
+ * This is the one call that carries the address a guest may have left for the provider's own
+ * confirmation of the payment (#883, D189 point 2): it is read off his support row, which is where
+ * his tap put it, and passed as plain data on the request. The provider package is told an address
+ * and nothing about songs. It is never logged (D189 point 8), and the hold's own ending clears it.
+ */
+async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void> {
   const letGo = (reason: SongMoneyReason) =>
     kit.apply({ type: 'songs.release_hold', paymentId: payment.id, reason })
   const account = await kit.account()
@@ -236,6 +243,8 @@ async function hold(kit: SongHoldKit, { payment }: Read): Promise<void> {
       currency: kit.currency(payment.currency),
       idempotencyKey,
       description: await descriptionOf(kit),
+      // Left out entirely where he left no address: the field is absent, never null or empty.
+      ...(support.receiptEmail === null ? {} : { receiptEmail: support.receiptEmail }),
     })
   } catch (error) {
     kit.log.warn({ paymentId: payment.id, err: error }, 'a song request’s hold could not be made')

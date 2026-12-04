@@ -198,6 +198,10 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       sessionHash: session.hash,
       ...(chosen === null ? {} : { songId: chosen.songId }),
       ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
+      // The address the payment provider sends its own confirmation of the payment to (D189 point
+      // 1). The schema trimmed and checked it; an unreadable one was refused above with the step's
+      // own `invalid_request`, so it is never dropped quietly and never stored unchecked.
+      ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       ...(form.greetingText === undefined ? {} : { greetingText: form.greetingText }),
       queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
@@ -254,6 +258,8 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
       sessionHash: session.hash,
       songRequestId: form.songRequestId,
       ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
+      // As on the ask: checked by the schema, refused above if unreadable, left out if absent.
+      ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })

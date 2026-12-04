@@ -157,6 +157,12 @@ interface SimPayment {
   card: string | null
   /** The card's key at the provider: set once the card is held, never before (#747). */
   cardKey: string | null
+  /**
+   * The address the create call asked a receipt to be sent to, or null where it asked for none
+   * (#883, D189 point 2). The simulator sends no email of any kind: it records the address so a
+   * test can see what the platform passed, and what it did not pass on every other payment.
+   */
+  readonly receiptEmail: string | null
 }
 
 interface Stored {
@@ -287,6 +293,14 @@ export class SimPayEngine {
   /** Money moved on the account so far, in minor units. */
   movedMinor(accountRef: ProviderRef): number {
     return this.#account(accountRef)?.movedMinor ?? 0
+  }
+
+  /**
+   * The address this payment's create call carried, or null where it carried none (#883). The
+   * simulator never emails anything: this is how a test reads back what the platform passed.
+   */
+  receiptEmailOf(paymentRef: ProviderRef): string | null {
+    return this.#payments.get(paymentRef.provider)?.receiptEmail ?? null
   }
 
   /** Every payment carrying `paymentId` on the account (the property test counts them). */
@@ -510,6 +524,7 @@ export class SimPayEngine {
         authorisationCode: null,
         card: null,
         cardKey: null,
+        receiptEmail: request.receiptEmail ?? null,
       })
       // `guestCardAccepted`: nobody outside this process can play the guest at the form, so the
       // bank accepts a card at once. The payment goes on through the same `held` state as always.

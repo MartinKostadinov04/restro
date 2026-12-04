@@ -87,6 +87,8 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   pick: vi.fn(),
   name: '',
   setName: vi.fn(),
+  email: '',
+  setEmail: vi.fn(),
   greeting: '',
   setGreeting: vi.fn(),
   standaloneGreeting: '',

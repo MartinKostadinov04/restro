@@ -42,9 +42,9 @@ import { type LegalDetails, readLegalDetails } from '../legal-details'
 import {
   type AccountChecks,
   type AccountState,
+  ALL_OWNER_TICKS,
   type LostReason,
   NO_CHECKS,
-  OWNER_TICKS,
   type PayingReadiness,
   type PaymentTableFacts,
   payingReadiness,
@@ -407,7 +407,14 @@ export async function connectAccount(
         connectAttempt: randomUUID(),
         guestHost: checks.guestHost,
         domainHost: keepRef ? checks.domainHost : null,
-        ticks: { cardTypeInTill: checks.ticks.cardTypeInTill, receiptEmailsOff: null },
+        // The provider's own settings start again with the account: the emails tick and the public
+        // details tick (#883) are both about what stands in the provider's account, not the venue's
+        // till, so both are asked again.
+        ticks: {
+          cardTypeInTill: checks.ticks.cardTypeInTill,
+          receiptEmailsOff: null,
+          publicDetails: null,
+        },
       },
       checkedAt: null,
       connectedAt: null,
@@ -492,7 +499,10 @@ export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> 
 /** `payment_account.tick`'s payload. */
 export const TickCheckSchema = z.strictObject({
   type: z.literal('payment_account.tick'),
-  check: z.enum(OWNER_TICKS),
+  // Every tick the owner can set, the readiness checks and the notes alike (`ALL_OWNER_TICKS`):
+  // what a tick means is the settings screen's business, and this command stores any of them the
+  // same way. A note tick is not in `payingReadiness`, so ticking one turns nothing on.
+  check: z.enum(ALL_OWNER_TICKS),
   done: z.boolean(),
 })
 

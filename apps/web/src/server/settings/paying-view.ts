@@ -10,6 +10,7 @@ import {
   type PayingCheck,
   type PayingMissing,
   type PaymentMode,
+  readModules,
   readPayingSettings,
 } from '@restro/core'
 import { readPayFirstOverview, readPayingConnection, readPayingOffer } from '@restro/core/service'
@@ -74,6 +75,18 @@ export interface PayingView {
   readonly payFirst: PayFirstCard | null
   /** The signed-in person's email, for the password again. */
   readonly email: string
+  /**
+   * The venue takes song requests (#883, D189): the two lines this screen says about them — the
+   * exception to the emails tick, and the public-details tick — are drawn only for such a venue,
+   * because for any other they are noise. One pure read of the venue's own settings, no new query.
+   */
+  readonly songRequests: boolean
+  /**
+   * The owner has said the venue's public details at the provider are complete (#883, D189 point
+   * 5a). A note the owner alone can give: nothing reads it back from the provider, and it is in no
+   * readiness check, so false holds nothing up.
+   */
+  readonly publicDetailsTicked: boolean
 }
 
 /** The venue's Paying view. */
@@ -116,5 +129,7 @@ export async function loadPayingView(input: {
         }
       : null,
     email: input.email,
+    songRequests: readModules(input.venue.settings).song_requests,
+    publicDetailsTicked: connection.checks.ticks.publicDetails !== null,
   }
 }

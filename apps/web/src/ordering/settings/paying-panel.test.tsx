@@ -75,6 +75,10 @@ function view(overrides: Partial<PayingView> = {}): PayingView {
     tips: false,
     payFirst: null,
     email: 'owner@example.com',
+    // A venue without song requests by default: the two lines about them (#883) are drawn only for
+    // one that takes them, so the tests that want them say so.
+    songRequests: false,
+    publicDetailsTicked: false,
     ...overrides,
     legal,
     missing: legal === null ? [...failing, 'legalDetails'] : failing,
@@ -465,6 +469,116 @@ describe('Settings › Paying', () => {
       expect(within(section).queryAllByRole('switch')).toHaveLength(0)
       expect(screen.getByTestId('paying-pf-mode-text').textContent).toContain('On the bill')
       expect(screen.getByTestId('paying-pf-applies-text').textContent).toBe('On')
+    })
+  })
+  // #883 (D189): the two lines this screen says about song requests. Neither is a readiness check:
+  // the hint says nothing new about the tick it sits under, and the public-details tick is a note
+  // the owner gives, which nothing waits on and nothing can read back from the provider.
+  describe('song requests on the Paying screen (#883)', () => {
+    const songs = (overrides: Partial<PayingView> = {}) =>
+      view({ songRequests: true, ...overrides })
+    const EMAILS = "I turned off Testpay's emails to guests about successful payments"
+    const PUBLIC = "I completed the venue's public details in Testpay"
+    const EXCEPTION =
+      'Song requests are the exception: a guest who leaves an email when paying for one still gets an email from Testpay confirming the payment.'
+
+    it('says nothing about them at a venue that does not take them', () => {
+      renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+      expect(screen.getByTestId('paying-missing-receiptEmailsOff').textContent).not.toContain(
+        'Song requests',
+      )
+      expect(screen.queryByTestId('paying-missing-publicDetails')).toBeNull()
+      expect(screen.queryByRole('checkbox', { name: PUBLIC })).toBeNull()
+    })
+
+    it('tells the owner of the exception under the emails tick, and reads it with the tick', () => {
+      renderWithIntl(<PayingPanel view={songs()} connection={undefined} />)
+      const item = screen.getByTestId('paying-missing-receiptEmailsOff')
+      expect(item.textContent).toContain(EXCEPTION)
+      // The hint is read with the checkbox, not left as a line beside it.
+      const box = within(item).getByRole('checkbox', { name: EMAILS })
+      const described = box.getAttribute('aria-describedby') ?? ''
+      expect(document.getElementById(described)?.textContent).toBe(EXCEPTION)
+      // The tick itself is unchanged: it still ticks what it always did.
+      expect(within(item).getAllByRole('checkbox')).toHaveLength(1)
+    })
+
+    it('puts the public-details tick straight after the emails tick, with its four details', () => {
+      renderWithIntl(<PayingPanel view={songs()} connection={undefined} />)
+      const items = [...screen.getByTestId('paying-missing').querySelectorAll('li')].map((li) =>
+        li.getAttribute('data-testid'),
+      )
+      expect(items).toEqual([
+        'paying-missing-card',
+        'paying-missing-cardTypeInTill',
+        'paying-missing-tables',
+        'paying-missing-receiptEmailsOff',
+        'paying-missing-publicDetails',
+        'paying-missing-details',
+      ])
+      const item = screen.getByTestId('paying-missing-publicDetails')
+      const box = within(item).getByRole('checkbox', { name: PUBLIC })
+      const hint = document.getElementById(box.getAttribute('aria-describedby') ?? '')
+      expect(hint?.textContent).toBe(
+        'All four are needed: legal business name, support address, support email and a privacy policy link. If any is missing, a guest who leaves an email when paying for a song request gets no email confirming the payment.',
+      )
+    })
+
+    it('ticks it like its neighbours, under its own name', async () => {
+      const user = userEvent.setup()
+      renderWithIntl(<PayingPanel view={songs()} connection={undefined} />)
+      await user.click(screen.getByRole('checkbox', { name: PUBLIC }))
+      await waitFor(() =>
+        expect(tickPayingCheckAction).toHaveBeenCalledWith({
+          venueId: VENUE,
+          check: 'publicDetails',
+          done: true,
+        }),
+      )
+    })
+
+    it('leaves the list once the owner has ticked it', () => {
+      renderWithIntl(
+        <PayingPanel view={songs({ publicDetailsTicked: true })} connection={undefined} />,
+      )
+      expect(screen.queryByTestId('paying-missing-publicDetails')).toBeNull()
+    })
+
+    it('stands on its own once card payments are on: it is no part of readiness', () => {
+      renderWithIntl(
+        <PayingPanel view={songs({ payingOn: true, legal: LEGAL })} connection={undefined} />,
+      )
+      // Nothing is missing, and the one line drawn is the note.
+      const items = [...screen.getByTestId('paying-missing').querySelectorAll('li')].map((li) =>
+        li.getAttribute('data-testid'),
+      )
+      expect(items).toEqual(['paying-missing-publicDetails'])
+      expect(screen.getByTestId('paying-on')).toBeTruthy()
+    })
+
+    it('reads as plain text, hint and all, without the right to connect payments', () => {
+      renderWithIntl(<PayingPanel view={songs({ canConnect: false })} connection={undefined} />)
+      const item = screen.getByTestId('paying-missing-publicDetails')
+      expect(within(item).queryAllByRole('checkbox')).toHaveLength(0)
+      expect(item.textContent).toContain(PUBLIC)
+      expect(item.textContent).toContain('privacy policy link')
+    })
+
+    // The POS's own receipt is a different thing and the Tips line names it, so this reads the two
+    // lines #883 adds and not the whole screen.
+    it('never calls it a receipt in either of its own lines (Н-18 чл. 7а, D189 point 3a)', () => {
+      renderWithIntl(<PayingPanel view={songs()} connection={undefined} />)
+      const mine = [
+        screen.getByTestId('paying-missing-receiptEmailsOff'),
+        screen.getByTestId('paying-missing-publicDetails'),
+      ]
+      for (const item of mine) {
+        const read = (item.textContent ?? '').toLowerCase()
+        expect(read).toContain('confirming the payment')
+        expect(read).not.toContain('receipt')
+        expect(read).not.toContain('разписка')
+        expect(read).not.toContain('касова бележка')
+      }
     })
   })
 })

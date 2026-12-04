@@ -115,8 +115,31 @@ export function songSourceView(): SongSourceView {
 /** The largest request body a song endpoint reads, in bytes. */
 export const SONG_API_MAX_BYTES = 4 * 1024
 
-/** The longest name a guest may give, and a greeting (the command's own limits). */
-export const SONG_LIMITS = { name: 40, greeting: 200 } as const
+/**
+ * The longest name a guest may give, a greeting, and the address he may leave for the payment
+ * provider's own confirmation of the payment (the command's own limits; the address is the provider
+ * seam's 254, D189).
+ */
+export const SONG_LIMITS = { name: 40, greeting: 200, email: 254 } as const
+
+/**
+ * The address a guest may leave on the pay step so the **payment provider** sends him its own
+ * confirmation of the payment (D189 points 1 and 2). One valid address, trimmed, and nothing else;
+ * the same shape the provider seam accepts (`z.email().max(254)`).
+ *
+ * It is **optional and never required**: a request with no address goes through exactly as it does
+ * without one. Nothing is withheld, delayed, disabled or marked for want of it.
+ */
+export const SongReceiptEmailSchema = z.string().trim().pipe(z.email().max(SONG_LIMITS.email))
+
+/**
+ * True when what the guest has typed in the address field is something but not an address, so the
+ * screen may say so. Empty is never wrong: the way out of the error is to leave the field empty.
+ * Pure, and the same judgement the server makes (`SongReceiptEmailSchema`).
+ */
+export function songEmailLooksWrong(typed: string): boolean {
+  return typed.trim() !== '' && !SongReceiptEmailSchema.safeParse(typed).success
+}
 
 /** `GET /api/songs`, `GET /api/songs/payment`: the venue the page is of (its address's own ids). */
 export const SongVenueQuerySchema = z.strictObject({
@@ -141,6 +164,12 @@ export const SongAskRequestSchema = z
     providerRef: SongProviderRefSchema.optional(),
     guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
     greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting).optional(),
+    /**
+     * The address the payment provider sends its own confirmation of the payment to, where he left
+     * one (D189). Left out for none, which is the ordinary case; one that is not an address is
+     * refused with the step's own refusal and never stored (`invalid_request`).
+     */
+    receiptEmail: SongReceiptEmailSchema.optional(),
   })
   .refine((ask) => ask.providerRef !== undefined || ask.greetingText !== undefined)
 
@@ -167,6 +196,8 @@ export const SongSupportRequestSchema = z.strictObject({
   actionId: z.uuid(),
   songRequestId: idSchema('sq'),
   guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
+  /** The address the provider sends its own confirmation to, where he left one (D189). */
+  receiptEmail: SongReceiptEmailSchema.optional(),
 })
 
 export type SongSupportRequest = z.output<typeof SongSupportRequestSchema>
@@ -509,6 +540,13 @@ export interface SongsBinding {
   readonly pick: (song: SongChoice | null) => void
   readonly name: string
   readonly setName: (name: string) => void
+  /**
+   * The address he typed for the payment provider's own confirmation of the payment, as the name
+   * field holds his name (D189 points 1 and 2). Empty for none, which is the ordinary case: nothing
+   * about the request waits on it, and Restro sends no payment email of its own.
+   */
+  readonly email: string
+  readonly setEmail: (email: string) => void
   readonly greeting: string
   readonly setGreeting: (greeting: string) => void
   /** The words of a greeting sent on its own, with no song (D169). */

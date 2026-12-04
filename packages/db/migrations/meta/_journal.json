@@ -533,6 +533,13 @@
       "when": 1796376057119,
       "tag": "0075_purge_device_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796382993897,
+      "tag": "0076_song_support_receipt_email",
+      "breakpoints": true
     }
   ]
 }

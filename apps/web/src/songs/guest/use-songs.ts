@@ -116,6 +116,10 @@ export function useSongs(
   const [wider, setWider] = useState(0)
   const [picked, setPicked] = useState<SongChoice | null>(null)
   const [name, setName] = useState('')
+  // The optional address the payment provider sends its own confirmation of the payment to (D189
+  // point 1). It lives beside the name and is sent the same way: left out of the body entirely when
+  // he leaves it empty, never as null or an empty string.
+  const [email, setEmail] = useState('')
   const [greeting, setGreeting] = useState('')
   const [standaloneGreeting, setStandaloneGreeting] = useState('')
   const [sentGreetings, setSentGreetings] = useState<Readonly<Record<string, string>>>({})
@@ -357,6 +361,7 @@ export function useSongs(
               actionId: actionId.current,
               ...(what.providerRef === undefined ? {} : { providerRef: what.providerRef }),
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+              ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
               ...(what.greetingText === undefined ? {} : { greetingText: what.greetingText }),
             }),
             cache: 'no-store',
@@ -398,7 +403,7 @@ export function useSongs(
         setAsking(false)
       })()
     },
-    [organization, venue, name, refresh],
+    [organization, venue, name, email, refresh],
   )
 
   const ask = useCallback(() => {
@@ -517,6 +522,7 @@ export function useSongs(
               actionId,
               songRequestId,
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
+              ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
             }),
             cache: 'no-store',
           })
@@ -541,7 +547,7 @@ export function useSongs(
         setSupporting(null)
       })()
     },
-    [organization, venue, name, refresh, refreshQueue],
+    [organization, venue, name, email, refresh, refreshQueue],
   )
 
   /**
@@ -630,6 +636,8 @@ export function useSongs(
     pick,
     name,
     setName,
+    email,
+    setEmail,
     greeting,
     setGreeting,
     standaloneGreeting,

@@ -80,6 +80,12 @@ export interface AskForSongInput extends Scope {
   readonly songId?: string
   readonly guestName?: string | null
   readonly greetingText?: string
+  /**
+   * The address the payment provider sends its own confirmation of the payment to, where this guest
+   * left one (D189 points 1 and 2); null or left out for none. Restro sends no payment email of its
+   * own, and the address is kept no longer than the hold (D189 point 8b).
+   */
+  readonly receiptEmail?: string | null
 }
 
 /** What a guest's phone sends to support a request somebody else asked for. */
@@ -88,6 +94,8 @@ export interface SupportSongInput extends Scope {
   readonly sessionHash: string
   readonly songRequestId: string
   readonly guestName?: string | null
+  /** The address the provider sends its own confirmation to, where he left one (D189 point 1). */
+  readonly receiptEmail?: string | null
 }
 
 /** What a guest's phone sends to take his own request back while it is still waiting. */
@@ -142,6 +150,7 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
       ...(input.songId === undefined ? {} : { songId: input.songId }),
       ...(input.guestName == null ? {} : { guestName: input.guestName }),
       ...(input.greetingText === undefined ? {} : { greetingText: input.greetingText }),
+      ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),
@@ -166,6 +175,7 @@ export async function supportSong(pool: DbPool, input: SupportSongInput): Promis
       sessionHash: input.sessionHash,
       songRequestId: input.songRequestId,
       ...(input.guestName == null ? {} : { guestName: input.guestName }),
+      ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),

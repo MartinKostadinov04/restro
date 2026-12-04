@@ -4841,8 +4841,10 @@ export const SONG_GREETING_STATES = ['waiting', 'approved', 'refused'] as const
  *
  * It carries **no table and no sitting** (D170): the guest's session knows the table, and the
  * request deliberately never does. The guest is his session's sha-256 and nothing else (D165): no
- * profile, no e-mail address, no phone, no device. `guest_session_hash` and `guest_name` are the
- * guest who asked; each later supporter's own are on his support row.
+ * profile, no phone, no device, and nothing of him on this row but the name he typed.
+ * `guest_session_hash` and `guest_name` are the guest who asked; each later supporter's own are on
+ * his support row — and so is the one address a paying guest may leave for the provider's own
+ * payment confirmation, which lives no longer than his hold (`song_supports.receipt_email`, D189).
  *
  * `amount_minor` is what one supporter pays and is stored on every request always, free ones
  * included, with the `song_prices` row that priced it (row 1.10a points 1 and 4): a price change
@@ -5016,7 +5018,9 @@ export const songRequests = restro.table(
  * name is here and not only on the request.
  *
  * This is the one row a supporter's own phone reads: his session's sha-256 is the whole of his
- * identity, and nothing joins one session to another, to a table or to a person.
+ * identity, and nothing joins one session to another, to a table or to a person. The one address a
+ * guest may leave, for the provider's own payment confirmation, is here too and lives no longer
+ * than his hold (`receipt_email`, D189).
  */
 export const songSupports = restro.table(
   'song_supports',
@@ -5048,9 +5052,33 @@ export const songSupports = restro.table(
      * walking on into the insert.
      *
      * Cleared by the night's sweep (`song_night.sweep`), on every support of the night, free ones
-     * included; the same sweep clears `card_hash`.
+     * included; the same sweep clears `card_hash` and `receipt_email`.
      */
     actionId: text('action_id'),
+    /**
+     * The email this guest chose to leave on the pay step so that the **payment provider** sends
+     * him its own confirmation of the payment (D189 points 1, 2 and 8a). Optional and never
+     * required: null is the ordinary case and nothing about the request waits on it. Restro sends
+     * no payment email of its own for a song request.
+     *
+     * It is stored because the guest's tap does not create the hold: the worker does, from the
+     * `priced` step, so the address has to survive from the tap to that call (D189 point 8a). It is
+     * kept for that one purpose — not for marketing, not for recognising a returning guest, not for
+     * a second email — and it goes nowhere else: never into a log line, the night's Log, a snapshot,
+     * a published file, a CSV or a face (D189 point 8, rule 3).
+     *
+     * **Cleared as soon as it has done its job** (D189 point 8b): at the hold's end, whichever way
+     * it ends — the capture or the release (`settleSongPayment` in `core/service/songs/money.ts`) —
+     * and by the night's sweep, which clears it with the card hash for anything that ended without
+     * one. So a guest's address never outlives his hold.
+     *
+     * It is here, on the guest's own support row, and **not on `payments`**: `song_supports` exists
+     * only for song requests, so a bill payment, a group payment and a booking's prepayment cannot
+     * carry one at all and D125 3.7 stays true for them by construction. This is also already the
+     * guest-private row (`guest_session_hash`, `guest_name`, `card_hash`), with the sweep that
+     * clears the private ones.
+     */
+    receiptEmail: text('receipt_email'),
     /** This guest's payment; null only on a free request, which has none (D162). */
     paymentId: text('payment_id'),
     /** Whether this support was free: the switch that says whether it has a payment. */
@@ -5117,6 +5145,12 @@ export const songSupports = restro.table(
     check(
       'song_supports_card_hash',
       sql`${t.cardHash} is null or ${t.cardHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    // One address, trimmed, inside the length the provider seam accepts (`z.email().max(254)`).
+    // The boundary's own validation is the real one; this is the floor the table keeps.
+    check(
+      'song_supports_receipt_email',
+      sql`${t.receiptEmail} is null or (length(${t.receiptEmail}) between 3 and 254 and ${t.receiptEmail} ~ '^[^[:space:]@]+@[^[:space:]@]+$')`,
     ),
     check('song_supports_action_id', sql`${t.actionId} is null or ${t.actionId} ~ ${NAME_PATTERN}`),
     check(
