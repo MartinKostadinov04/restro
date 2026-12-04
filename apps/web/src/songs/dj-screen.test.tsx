@@ -2,6 +2,8 @@
 // The DJ's screen (#526), drawn with the real messages: what each tap sends, how many taps it takes
 // (the ticket's Screen plan, counted here as trusted clicks and by `e2e/songs.spec.ts` on a real
 // build), and what a role that may not work the door is shown (nothing, never a disabled button).
+
+import { songSourceView } from '@restro/shell'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -278,5 +280,98 @@ describe('the DJ’s screen', () => {
     expect(screen.getByTestId('door-meta').textContent).toContain('7 чакат · 48 пуснати тази вечер')
     expect(screen.getByRole('button', { name: 'Спри заявките' })).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/кръг|round/i)
+  })
+})
+
+describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
+  const MARK = 'song-source-mark'
+  const SECTIONS = ['to-answer', 'set', 'greetings', 'queue']
+  const mark = () => screen.getAllByTestId(MARK)
+
+  it('shows the mark exactly once, linked out, with the shell’s own file for each scheme', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    expect(mark()).toHaveLength(1)
+    const { mark: art, markHref } = songSourceView()
+    const link = mark()[0] as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe(markHref)
+    expect(markHref.startsWith('https://')).toBe(true)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    // The shell maps the dark-coloured file to the light scheme on purpose: the file is chosen by
+    // the shell's field, never by its name. The light image hides under `.dark`, the dark one shows.
+    const [light, dark] = Array.from(link.querySelectorAll('img'))
+    expect(light?.getAttribute('src')).toBe(art.src)
+    expect(light?.className).toContain('dark:hidden')
+    expect(dark?.getAttribute('src')).toBe(art.srcDark)
+    expect(dark?.className).toContain('dark:block')
+    expect(light?.getAttribute('alt')).toBe('developed with YouTube')
+  })
+
+  const NONE = { toAnswer: [], set: [], greetings: [], queue: [] }
+  const tied = request('sq_t', 'Tied song', { greetingText: 'Hi' })
+  const untied = request('sq_u', null, { greetingText: 'Cheers' })
+
+  it.each([
+    ['only the set', { set: [request('sq_a', 'Alpha')] }],
+    ['only the queue', { queue: [request('sq_q', 'Queue one')] }],
+    ['only a greeting with a song tied to it, waiting to be answered', { toAnswer: [tied] }],
+    ['the set and the greetings with an empty queue', { set: VIEW.set, greetings: VIEW.greetings }],
+  ] as const)('shows the mark on a night of %s', (_name, over) => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, ...NONE, ...over, waiting: 1 }} />)
+    expect(mark()).toHaveLength(1)
+  })
+
+  it.each([
+    ['only free-standing greetings', { greetings: [untied] }],
+    ['only an untied greeting waiting to be answered', { toAnswer: [untied] }],
+  ] as const)(
+    'shows no mark on a night of %s: no title of the provider is on it',
+    (_name, over) => {
+      renderWithIntl(
+        <DjScreen venueId={VENUE} initial={{ ...VIEW, ...NONE, ...over, waiting: 1 }} />,
+      )
+      expect(screen.queryAllByTestId(MARK)).toHaveLength(0)
+      expect(document.querySelectorAll('img')).toHaveLength(0)
+    },
+  )
+
+  it('puts the mark last, at the foot of the screen, below the DJ’s work (D107, D123)', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const screenEl = screen.getByTestId('dj-screen')
+    const last = screenEl.lastElementChild
+    expect(last).not.toBeNull()
+    expect(last?.getAttribute('data-testid')).toBe('song-source-mark-block')
+    // And nothing the DJ works comes after it: the queue is the last section above the mark.
+    const queue = screen.getByTestId('queue')
+    expect(queue.compareDocumentPosition(last as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+
+  it('never puts the mark in a section, a row, a card or a list item', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    for (const id of SECTIONS) {
+      expect(within(screen.getByTestId(id)).queryAllByTestId(MARK), id).toHaveLength(0)
+      expect(screen.getByTestId(id).querySelector('img'), id).toBeNull()
+    }
+    for (const id of ['to-answer-row', 'set-card', 'greeting-card', 'queue-row']) {
+      for (const row of screen.getAllByTestId(id)) expect(row.querySelector('img'), id).toBeNull()
+    }
+    for (const item of document.querySelectorAll('li')) {
+      expect(item.querySelector('img')).toBeNull()
+    }
+    expect(document.querySelectorAll('img')).toHaveLength(2)
+  })
+
+  it('shows no mark in the empty state, where nothing from the provider is shown', () => {
+    renderWithIntl(
+      <DjScreen
+        venueId={VENUE}
+        initial={{ ...VIEW, toAnswer: [], set: [], greetings: [], queue: [], waiting: 0 }}
+      />,
+    )
+    expect(screen.getByTestId('dj-empty')).toBeTruthy()
+    expect(screen.queryAllByTestId(MARK)).toHaveLength(0)
+    expect(document.querySelectorAll('img')).toHaveLength(0)
   })
 })

@@ -138,6 +138,10 @@ test.describe('the owner works the night', () => {
     // The numbers sit on the control the DJ is about to tap, not in a tile of their own.
     await expect(page.getByTestId('door-meta')).toHaveText('9 waiting · 2 played tonight')
     await expect(page.getByTestId('door-toggle')).toHaveText('Close requests')
+    // The provider's mark, once for the screen (D182 point 6), linked out, in no row.
+    await expect(page.getByTestId('song-source-mark')).toHaveCount(1)
+    await expect(page.getByTestId('song-source-mark')).toHaveAttribute('href', /^https:\/\//)
+    await expect(page.locator('li img, [data-testid$="-card"] img')).toHaveCount(0)
     await expect(page.getByTestId('closed-banner')).toHaveCount(0)
     // The set has no order: its cards read in a neutral one, and none of them is placed.
     await expect(page.getByTestId('set-card')).toHaveCount(3)
@@ -338,6 +342,7 @@ test.describe('the states of the screen', () => {
     const { context, page } = await open(browser, OWNER)
     await openScreen(page)
     await expect(page.getByTestId('dj-empty')).toContainText('No requests yet')
+    await expect(page.getByTestId('song-source-mark')).toHaveCount(0)
     await expect(page.getByTestId('closed-banner')).toHaveCount(1)
     await expect(page.getByTestId('door-toggle')).toHaveText('Open requests')
     await expect(page.getByTestId('door-meta')).toHaveText('0 waiting · 0 played tonight')
