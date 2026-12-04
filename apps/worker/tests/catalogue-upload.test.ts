@@ -57,6 +57,8 @@ import {
 allowSlowSetup()
 
 const TOKEN = 'test-control-token-0123456789abcdef'
+const NOT_CONFIRMED =
+  'the simulator did not confirm the catalogue; check that it runs, then upload it again'
 
 interface TestItem {
   readonly id: string
@@ -454,31 +456,122 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     expect(await readdir(importDir)).not.toContain(importId)
   })
 
-  it('an unreachable simulator changes nothing and leaves the scenario folder as it was', async () => {
+  it('an unreachable simulator changes nothing of the menu; the scenario file is left for it', async () => {
     // A port nothing listens on.
     const integrationId = await instance('127.0.0.1:9')
     const venueId = await venue(integrationId)
     const before = await snapshot(integrationId)
     const outcome = await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))
-    expect(outcome).toEqual({
-      kind: 'failed',
-      line: 'the simulator could not be reached; check that it runs, then load the file again',
-    })
-    expect(await snapshot(integrationId)).toEqual(before)
+    expect(outcome).toEqual({ kind: 'failed', line: NOT_CONFIRMED })
+    const { scenarios, ...rest } = await snapshot(integrationId)
+    const { scenarios: scenariosBefore, ...restBefore } = before
+    expect(rest).toEqual(restBefore)
+    expect(scenarios).toEqual([...scenariosBefore, `${uploadScenarioName(venueId)}.json`].sort())
   })
 
-  it('a simulator that refuses the control token changes nothing', async () => {
+  it('a simulator that does not answer in time keeps the new scenario file, and the menu as it was', async () => {
     const integrationId = await instance()
     const venueId = await venue(integrationId)
+    await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))
+    const file = join(scenarioDir, `${uploadScenarioName(venueId)}.json`)
+    const first = await readFile(file, 'utf8')
     const before = await snapshot(integrationId)
-    const outcome = await upload({ integrationId, venueId }, await landed(testBar(ITEMS)), {
-      deps: { controlToken: 'not-the-token-0123456789abcdefghij' },
-    })
-    expect(outcome).toEqual({
+    const outcome = await upload(
+      { integrationId, venueId },
+      await landed(testBar(ITEMS.slice(0, 1))),
+      {
+        deps: {
+          loadScenario: async () => {
+            throw new DOMException('The operation timed out.', 'TimeoutError')
+          },
+        },
+      },
+    )
+    expect(outcome).toEqual({ kind: 'failed', line: NOT_CONFIRMED })
+    // The simulator may have loaded it: the file it would name stays.
+    expect(await readFile(file, 'utf8')).not.toBe(first)
+    expect(await snapshot(integrationId)).toEqual(before)
+    expect((await linksOf(integrationId)).filter((row) => row.state !== 'active')).toEqual([])
+  })
+
+  it('a simulator that refuses puts the scenario file back as it was, and changes nothing', async () => {
+    const integrationId = await instance()
+    const venueId = await venue(integrationId)
+    const fresh = await snapshot(integrationId)
+    const refusedToken = { controlToken: 'not-the-token-0123456789abcdefghij' }
+    // No file before: none after.
+    expect(
+      await upload({ integrationId, venueId }, await landed(testBar(ITEMS)), {
+        deps: refusedToken,
+      }),
+    ).toEqual({
       kind: 'failed',
       line: 'the simulator refused the control token; check SIM_POS_CONTROL_TOKEN',
     })
+    expect(await snapshot(integrationId)).toEqual(fresh)
+
+    // A file before: the same file after.
+    await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))
+    const file = join(scenarioDir, `${uploadScenarioName(venueId)}.json`)
+    const first = await readFile(file, 'utf8')
+    const before = await snapshot(integrationId)
+    await upload({ integrationId, venueId }, await landed(testBar(ITEMS.slice(0, 1))), {
+      deps: refusedToken,
+    })
+    expect(await readFile(file, 'utf8')).toBe(first)
     expect(await snapshot(integrationId)).toEqual(before)
+  })
+
+  it('a second upload leaves an item a person moved where they put it', async () => {
+    const integrationId = await instance()
+    const venueId = await venue(integrationId)
+    await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))
+    const links = await linksOf(integrationId)
+    const item = links.find((row) => row.external_id === 'test-lemonade')?.node_id as NodeId
+    const tillSection = links.find((row) => row.external_type === 'category')?.node_id as NodeId
+    const [menu] = await query<{ parent_id: string }>(
+      'select parent_id from restro.nodes where id = $1',
+      [tillSection],
+    )
+    // A person makes a section of their own and moves the item into it.
+    const own = newId('nd')
+    const move: ChangeSet = {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'createNode',
+          id: own,
+          nodeType: 'section',
+          parent: { id: menu?.parent_id as NodeId },
+          status: 'active',
+          sortKey: 'end',
+        },
+        {
+          op: 'setField',
+          node: { id: own },
+          fieldKey: 'title',
+          layer: 'manual',
+          scope: 'master',
+          value: { bg_BG: 'Своя', en_US: 'Own' },
+        },
+        { op: 'removePlacement', item: { id: item }, section: { id: tillSection } },
+        { op: 'setPlacement', item: { id: item }, section: { id: own }, sortKey: 'end' },
+      ],
+    }
+    expect((await apply(pool, tenantId, move)).rejected).toEqual([])
+
+    expect(await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))).toMatchObject({
+      kind: 'loaded',
+    })
+    const placed = await query<{ section_id: string }>(
+      'select section_id from restro.placements where item_id = $1',
+      [item],
+    )
+    expect(placed).toEqual([{ section_id: own }])
   })
 
   it('refuses a link in place of menu.json: a symbolic link, and a second name of a file', async () => {

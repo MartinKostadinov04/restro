@@ -124,6 +124,12 @@ export interface SimCataloguePullInput {
   readonly observedAt?: string
   /** The job run the change set belongs to; a fresh `jb_` id when the caller keeps none. */
   readonly jobId?: string
+  /**
+   * Place an item only when it has no placement in the menu yet (`onlyIfUnplaced`, as a till
+   * connector's sync does): a later read never puts back an item a person moved. The worker's
+   * upload sets it; the dev seed, which writes a fresh menu, leaves it out.
+   */
+  readonly onlyIfUnplaced?: boolean
 }
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
@@ -197,6 +203,7 @@ export function simCataloguePullChangeSet(input: SimCataloguePullInput): ChangeS
           item: { link: itemLink },
           section: { link: sectionLink },
           sortKey: 'end',
+          ...(input.onlyIfUnplaced === true ? { onlyIfUnplaced: true } : {}),
         },
       )
       for (const group of item.optionGroups ?? []) {

@@ -11,8 +11,8 @@
 // - The package is checked whole by the loader before anything is written: a refused package
 //   records the loader's line and changes nothing.
 // - The simulator is told to load the scenario through its control route (it writes its own
-//   `active.json`); a simulator that does not take it leaves the scenario folder as it was and the
-//   menu untouched.
+//   `active.json`). A simulator that refuses it leaves the scenario folder as it was; one that does
+//   not answer leaves the file (it may have loaded it). Either way the menu is untouched.
 // - The menu is written only through `apply()`, with till-layer values citing source records, as
 //   the demo seed writes a sim venue's menu (core `simCataloguePullChangeSet`): no picture, no
 //   description, no manual-layer value. A second upload collapses onto the nodes that exist.
@@ -405,7 +405,9 @@ async function upload(
         ]),
       })
     } catch (error) {
-      await restoreScenario(scenarioDir, name, previous)
+      // Only a definite no puts the folder back: after a timeout or a lost answer the simulator
+      // may have loaded the scenario already, and must not be left naming a file that is gone.
+      if (error instanceof SimulatorRefused) await restoreScenario(scenarioDir, name, previous)
       log.warn(
         {
           runId: run.id,
@@ -422,7 +424,7 @@ async function upload(
         )
       }
       return refuse(
-        'the simulator could not be reached; check that it runs, then load the file again',
+        'the simulator did not confirm the catalogue; check that it runs, then upload it again',
       )
     }
     await updateIntegration(pool, tenantId, integrationId, {
@@ -543,6 +545,8 @@ async function writeMenu(
       records,
       observedAt: target.startIso,
       jobId: runId,
+      // A second upload never puts back an item a person moved in the composer.
+      onlyIfUnplaced: true,
     }),
     totals,
   )
