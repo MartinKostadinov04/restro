@@ -259,6 +259,30 @@ describe('POST /api/guest/actions', () => {
     expect(core.guestAct).not.toHaveBeenCalled()
   })
 
+  it('refuses the tablet-pairing commands from a phone: they are guest commands no phone may send (#311)', async () => {
+    // `device.code_try` and `device.pair` are guest commands of the service (D153), run only by
+    // the pairing endpoint; the shell's allowlist of guest actions is what keeps them off this route.
+    const hash = 'a'.repeat(64)
+    for (const command of [
+      { kind: 'device.code_try', selector: 'ABC', codeHash: hash },
+      {
+        kind: 'device.pair',
+        deviceId: newId('dv'),
+        codeHash: hash,
+        credentialHash: hash,
+        accountUserId: 'us_x',
+        sessionId: 'se_x',
+      },
+      { kind: 'device.pair', actionId: crypto.randomUUID() },
+      { type: 'device.pair', deviceId: newId('dv'), codeHash: hash, credentialHash: hash },
+    ]) {
+      const response = await handleGuestAction(post({ command, ageMs: 120 }), deps)
+      expect(response.status, JSON.stringify(command)).toBe(400)
+      expect(await response.json()).toEqual({ code: 'invalid_request' })
+    }
+    expect(core.guestAct).not.toHaveBeenCalled()
+  })
+
   it('hands core the command with its tap’s age, and answers the result and the state', async () => {
     const request = add()
     const result = {

@@ -984,6 +984,12 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       [newId('dv'), tenantId, v, ...SEED],
     )
     await query(
+      `insert into restro.device_pairing_codes
+         (tenant_id, device_id, venue_id, name, selector, code_hash, expires_at, source, actor, job_id)
+       values ($1, $2, $3, 'Bar 2', 'K7Q', repeat('a', 64), now(), $4, $5, $6)`,
+      [tenantId, newId('dv'), v, ...SEED],
+    )
+    await query(
       `insert into restro.bill_readings (tenant_id, venue_id, table_id, read_at, complete, source, actor, job_id)
        values ($1, $2, $3, now(), true, $4, $5, $6)`,
       [tenantId, v, t, ...SEED],
@@ -1020,6 +1026,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       'staff_assignments',
       'venue_roles',
       'shared_devices',
+      'device_pairing_codes',
       'bill_readings',
       'locks',
       'song_awaiting',

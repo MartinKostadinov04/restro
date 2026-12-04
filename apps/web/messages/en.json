@@ -414,6 +414,20 @@
       "unknown": "Signing in failed. Try again."
     }
   },
+  "pair": {
+    "title": "Pair this tablet",
+    "description": "Type the code from Settings › Staff and roles › Add a device.",
+    "code": "Code",
+    "go": "Pair",
+    "going": "Pairing…",
+    "error": {
+      "code_wrong": "That code is not right. Check it and try again.",
+      "code_expired": "That code has expired. Get a new one in Settings.",
+      "code_locked": "Too many wrong tries for that code. Get a new one in Settings.",
+      "too_many": "Too many attempts. Wait a few minutes and try again.",
+      "failed": "Pairing failed. Try again."
+    }
+  },
   "noOrganization": {
     "title": "No organisation yet",
     "description": "{email} is not a member of any organisation. Ask the Restro team to invite you.",
@@ -3365,6 +3379,8 @@
       "pin_required": "Settings need your own sign-in.",
       "actor_unknown": "Sign in again.",
       "venue_missing": "This venue was not found.",
+      "owner_only": "Only the owner can add or remove a paired tablet.",
+      "too_many_codes": "Five codes are already waiting for a tablet. Use or cancel one, or wait until one runs out (5 minutes).",
       "venue_archived": "This venue was deleted.",
       "busy": "Busy right now. Try again.",
       "pin_unavailable": "The PIN can't be shown right now. Try again.",
@@ -3540,6 +3556,17 @@
     "sf_dev_since": "Since {date}",
     "sf_dev_stop": "Stop sharing",
     "sf_dev_stop_body": "\"{device}\" becomes an ordinary sign-in again. To share it again, a staff account signs in on it.",
+    "sf_dev_add": "Add a device",
+    "sf_dev_add_body": "Name the tablet. You get a code to type on it, which works once, for 5 minutes. The tablet then works like any shared device: staff use their PIN where one is asked, and it opens no settings.",
+    "sf_dev_add_go": "Get a code",
+    "sf_dev_code_title": "Type this code on the tablet",
+    "sf_dev_code_body": "On the tablet, open {address} and type the code. It works once, until {time}.",
+    "sf_dev_code_done": "Done",
+    "sf_dev_waiting": "Waiting for the tablet. The code works until {time}.",
+    "sf_dev_cancel": "Cancel the code",
+    "sf_dev_paired": "Paired with a code",
+    "sf_dev_remove": "Remove",
+    "sf_dev_remove_body": "“{device}” is signed out the next time it is used. To use it again, add it again with a new code.",
     "sf_e_denied": "You can't change {name}: they hold rights you don't.",
     "sf_e_taken": "There's already a role called {name}.",
     "sf_e_account": "That account is already linked to {other}.",

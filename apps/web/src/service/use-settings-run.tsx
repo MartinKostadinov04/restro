@@ -83,6 +83,8 @@ const KNOWN = new Set([
   'spot_missing',
   'module_off',
   'no_price',
+  'owner_only',
+  'too_many_codes',
 ])
 
 /**

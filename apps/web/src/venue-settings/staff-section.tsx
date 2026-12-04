@@ -17,6 +17,7 @@ export async function StaffSection({
   sessionId,
   email,
   held,
+  role,
 }: {
   tenantId: string
   venue: Venue
@@ -24,6 +25,8 @@ export async function StaffSection({
   sessionId: string
   email: string
   held: Parameters<typeof loadStaffView>[0]['held']
+  /** The person's role in the organisation. */
+  role: string
 }) {
   const view = await loadStaffView({
     tenantId,
@@ -33,6 +36,7 @@ export async function StaffSection({
     sessionId,
     email,
     held,
+    role,
   })
   if (view === null) return <SectionFailed what="staff" />
   // The three default roles are stored under English names; the screen words them itself.
