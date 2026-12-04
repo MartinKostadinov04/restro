@@ -115,6 +115,10 @@ export const COMMAND_MODULES = {
   'songs.hold_unknown': null,
   'songs.capture_hold': null,
   'songs.release_hold': null,
+  // The team's tripwire on a hold the provider refused over the guest's email (#915): it belongs to
+  // the same refused call, and a venue that switched song requests off mid-night must not hide a
+  // defect of ours from Restro.
+  'songs.hold_email_refused': null,
 
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),
