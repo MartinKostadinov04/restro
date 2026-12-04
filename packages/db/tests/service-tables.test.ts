@@ -416,4 +416,24 @@ describe.skipIf(!hasDatabase)('ordering tables (migration 0028)', () => {
     )
     expect(message).toMatch(/pauses_target_matches_scope/)
   })
+
+  it("holds one device per device account, across organisations and after it's removed (#311)", async () => {
+    const paired = (f: Fixture, revokedAt: Date | null = null) =>
+      withTenantWrite(app, f.tenantId, (tx) =>
+        tx.insert(sharedDevices).values({
+          id: testId('dv'),
+          tenantId: f.tenantId,
+          venueId: f.venueId,
+          name: 'Paired tablet',
+          sessionId: `session-${testId('ss')}`,
+          accountUserId: userId,
+          credentialHash: HEX64,
+          revokedAt,
+          ...PROVENANCE,
+        }),
+      )
+    await paired(a, new Date())
+    expect(await databaseError(paired(a))).toMatch(/shared_devices_account_user_id_key/)
+    expect(await databaseError(paired(b))).toMatch(/shared_devices_account_user_id_key/)
+  })
 })

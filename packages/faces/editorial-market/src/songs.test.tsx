@@ -268,6 +268,16 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
     expect(image?.getAttribute('src')).toBe(view.mark.src)
     expect(image?.getAttribute('src')).toMatch(/^\/provider\//)
     expect(image?.getAttribute('alt')).toBe(words.source.markAlt)
+    expect(image?.getAttribute('width')).toBe('227')
+    expect(image?.getAttribute('height')).toBe('81')
+    const dark = mark.querySelector('img.sg-mark-dark')
+    expect(dark?.getAttribute('src')).toBe(view.mark.srcDark)
+    expect(dark?.getAttribute('alt')).toBe(words.source.markAlt)
+    const sentence = within(source).getByTestId('song-source-sentence')
+    expect(sentence.textContent).toBe(
+      `${words.source.termsBefore}${words.source.terms}${words.source.termsAfter}`,
+    )
+    expect(sentence.querySelector('a')).toBe(within(source).getByTestId('song-source-terms'))
     expect(within(source).getByTestId('song-source-terms').getAttribute('href')).toMatch(
       /^https:\/\/.*terms/,
     )

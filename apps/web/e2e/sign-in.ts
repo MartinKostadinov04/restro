@@ -1,4 +1,4 @@
-// The one way a spec signs a person in through the login form (#617).
+// The one way a spec signs a person in (#617, #591).
 //
 // Every spec used to carry its own copy of a retry loop: fill the form, give the page eight
 // seconds to leave /login, and on any failure sleep a flat ten seconds and go around again. It
@@ -13,8 +13,20 @@
 // carry no address), so the sign-ins of one run share one count. Measured on a healthy build:
 // three sign-ins take about 3 seconds in all, a fourth inside the window is refused (429) in under
 // 10 milliseconds, and the limiter lets a sign-in through again 10 seconds after the third.
-import { expect, type Page } from '@playwright/test'
+//
+// A person goes through the form once, not once per spec (#591), and again only when the kept
+// session may no longer be handed out. After a sign-in the helper keeps that session's cookies, by
+// email, and the next spec that asks for the same person gets them added to its context instead
+// of another trip through the limiter. It hands a kept session out again only while the database
+// shows it exactly as a sign-in made now would leave it, younger than a few minutes (`stillAsNew`
+// lists what that means: one spec's sign-out, re-seed, organisation switch or shared-device mark
+// never reaches the next), and never to a second context of the same spec while the first is
+// open: a spec that signs one person in twice wants two sessions. A spec about the sign-in itself
+// asks for the form with `fresh: true`.
+import { type BrowserContext, type Cookie, expect, type Page, test } from '@playwright/test'
+import pg from 'pg'
 
+import { AUTH_COOKIE_PREFIX } from '../src/server/cookie-prefix'
 import { ADMIN_PASSWORD } from './support'
 
 const SIGN_IN_LIMIT = 3
@@ -58,14 +70,174 @@ export type SignInOptions = {
   lands?: RegExp
   /** Defaults to the demo password every seeded account shares. */
   password?: string
+  /**
+   * Signs in through the form even when a session of this person is kept: for a spec about the
+   * sign-in itself. The new session is kept for the specs after it.
+   */
+  fresh?: boolean
 }
 
-/** Signs `email` in on `page` and returns once the page has left the login form for `lands`. */
+/**
+ * Signs `email` in on `page` and returns once the page is inside, at `lands`: with a session kept
+ * from an earlier sign-in when one may be handed out again, otherwise through the login form.
+ */
 export async function signInAs(
   page: Page,
   email: string,
-  { lands = LANDS_ANYWHERE, password = ADMIN_PASSWORD }: SignInOptions = {},
+  { lands = LANDS_ANYWHERE, password = ADMIN_PASSWORD, fresh = false }: SignInOptions = {},
 ) {
+  // A spec that gives a password of its own is about that password: it goes through the form.
+  if (!fresh && password === ADMIN_PASSWORD && (await signInWithKept(page, email, lands))) return
+  if (await signInWithForm(page, email, lands, password)) await keep(page, email)
+}
+
+// ------------------------------------------------------------------------------------------------
+// Kept sessions
+
+/**
+ * How old a kept session may be when it is handed out again. A sign-in is "fresh" for 15 minutes
+ * (FRESH_SIGN_IN_MINUTES): after that a settings change asks for the password again, which a spec
+ * signed in through the form never meets. Five minutes leaves every spec at least ten fresh
+ * minutes, more than twice the longest spec file's whole run (scripts/e2e-shard-timings.json).
+ */
+const REUSE_SECONDS = 5 * 60
+
+/** Better Auth's cookies (`restro.session_token`; `__Secure-` in front over https). */
+const AUTH_COOKIE = new RegExp(`^(__Secure-)?${AUTH_COOKIE_PREFIX}\\.`)
+const SESSION_COOKIE = new RegExp(`^(__Secure-)?${AUTH_COOKIE_PREFIX}\\.session_token$`)
+
+type Kept = {
+  cookies: Cookie[]
+  /** The session's token, as `auth_session.token` has it (the cookie holds `<token>.<signature>`). */
+  token: string
+  /** The contexts the session is in, with the spec file each belongs to. */
+  holders: Map<BrowserContext, string | undefined>
+}
+
+// One worker runs every spec in order (playwright.config.ts), so this module's memory lasts the
+// run; a worker that restarts (after a failure) starts with none and signs in through the form.
+const kept = new Map<string, Kept>()
+
+/** The spec file running now, when Playwright says. */
+function currentFile(): string | undefined {
+  try {
+    return test.info().file
+  } catch {
+    return undefined
+  }
+}
+
+function hold(entry: Kept, context: BrowserContext) {
+  if (entry.holders.has(context)) return
+  entry.holders.set(context, currentFile())
+  context.once('close', () => entry.holders.delete(context))
+}
+
+/** Keeps the session `page` has just signed in with, for the next spec that signs `email` in. */
+async function keep(page: Page, email: string) {
+  const cookies = (await page.context().cookies()).filter((cookie) => AUTH_COOKIE.test(cookie.name))
+  const session = cookies.find((cookie) => SESSION_COOKIE.test(cookie.name))
+  if (session === undefined) {
+    kept.delete(email)
+    return
+  }
+  const token = decodeURIComponent(session.value).split('.')[0] ?? ''
+  const entry: Kept = { cookies, token, holders: new Map() }
+  hold(entry, page.context())
+  kept.set(email, entry)
+}
+
+/**
+ * Whether the session is still exactly what a sign-in made now would give, apart from its age:
+ * it exists and has not run out; it is young enough (REUSE_SECONDS); it is in the organisation a
+ * new session starts in (the person's first, src/server/auth.ts), so no switch carries over; it is
+ * not a venue's shared device (a spec's `device` marks one); and it is the person's newest session,
+ * which is the one a spec's `device` would mark (a password dialog makes a newer one).
+ */
+async function stillAsNew(token: string): Promise<boolean> {
+  const url = process.env.DATABASE_URL_OWNER
+  if (!url) return false
+  const client = new pg.Client({ connectionString: url })
+  await client.connect()
+  try {
+    const { rowCount } = await client.query(
+      `select 1
+         from restro.auth_session s
+        where s.token = $1
+          and s.expires_at > now()
+          and s.created_at > now() - make_interval(secs => $2)
+          and s.active_organization_id is not distinct from (
+                select m.organization_id from restro.auth_member m
+                 where m.user_id = s.user_id
+                 order by m.created_at asc
+                 limit 1)
+          and not exists (select 1 from restro.shared_devices d where d.session_id = s.id)
+          and s.id = (
+                select n.id from restro.auth_session n
+                 where n.user_id = s.user_id
+                 order by n.created_at desc
+                 limit 1)`,
+      [token, REUSE_SECONDS],
+    )
+    return rowCount === 1
+  } finally {
+    await client.end()
+  }
+}
+
+/**
+ * Puts `email`'s kept session into `page`'s context and returns true once the page is inside at
+ * `lands`. False, with the context as it was, when there is none that may be handed out.
+ */
+async function signInWithKept(page: Page, email: string, lands: RegExp): Promise<boolean> {
+  const entry = kept.get(email)
+  if (entry === undefined) return false
+  const context = page.context()
+  const file = currentFile()
+  for (const [holder, holderFile] of entry.holders) {
+    // A spec that signs one person in on two contexts at once wants two sessions. A context an
+    // earlier spec left open is not in use any more: the files run one after the other.
+    if (holder !== context && (file === undefined || holderFile === file)) return false
+  }
+  if (!(await stillAsNew(entry.token))) {
+    kept.delete(email)
+    return false
+  }
+
+  await context.addCookies(entry.cookies)
+  try {
+    await page.goto('/venues', { timeout: STEP_MS })
+  } catch {
+    throw new Error(
+      `could not sign in as ${email} with the kept session: the venues page did not load within ${STEP_MS / 1000} s (page at ${page.url()})`,
+    )
+  }
+  if (lands.test(page.url())) {
+    hold(entry, context)
+    return true
+  }
+  // Not inside where the spec expects: take the session back off, so the form starts signed out.
+  for (const cookie of entry.cookies) {
+    await context.clearCookies({ name: cookie.name, domain: cookie.domain, path: cookie.path })
+  }
+  kept.delete(email)
+  return false
+}
+
+// ------------------------------------------------------------------------------------------------
+// The login form
+
+/**
+ * Signs `email` in through the login form. Returns true when this sign-in was answered and the
+ * page is inside at `lands`; false when the page turned out to be inside already, with no sign-in
+ * of its own to keep.
+ */
+async function signInWithForm(
+  page: Page,
+  email: string,
+  lands: RegExp,
+  password: string,
+): Promise<boolean> {
   const started = Date.now()
   const seen: string[] = []
   const fail = (what: string): never => {
@@ -84,14 +256,15 @@ export async function signInAs(
       fail(`the venues page did not load within ${STEP_MS / 1000} s`)
     }
     // A sign-in that answered late can have succeeded behind a turn that gave up on it: the page
-    // is then already inside, with no form to fill.
-    if (lands.test(page.url())) return
+    // is then already inside, with no form to fill. (On the first turn the context was already
+    // signed in: no session of this call's own to keep.)
+    if (lands.test(page.url())) return false
 
     try {
       await page.getByLabel('Имейл').fill(email, { timeout: STEP_MS })
       await page.getByLabel('Парола').fill(password, { timeout: STEP_MS })
     } catch {
-      if (lands.test(page.url())) return
+      if (lands.test(page.url())) return false
       fail(`the login form did not take the email and password within ${STEP_MS / 1000} s`)
     }
 
@@ -133,7 +306,7 @@ export async function signInAs(
     } catch {
       fail(`signed in, but the page did not reach ${lands} within ${STEP_MS / 1000} s`)
     }
-    return
+    return true
   }
-  fail(`no success within ${DEADLINE_MS / 1000} s`)
+  return fail(`no success within ${DEADLINE_MS / 1000} s`)
 }

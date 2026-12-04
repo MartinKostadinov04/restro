@@ -27,6 +27,7 @@
 
 import {
   authMember,
+  authUser,
   logEntries,
   sharedDevices,
   staffAssignments,
@@ -41,6 +42,7 @@ import { idSchema, newId } from '../ids'
 import { sealStaffPin } from '../seal/staff-pin'
 import { serviceDate } from '../service-day'
 import type { ServiceTx } from './definition'
+import { isDeviceAccountEmail } from './device-pairing'
 import { postgresCode } from './engine'
 import { resolveGrants } from './grants'
 import { appendLogEntry, type LogEntryInput, recordRetainUntil } from './log'
@@ -717,12 +719,22 @@ export async function linkStaffAccount(
   }
   if (command.userId !== null) {
     const [membership] = await stx.tx
-      .select({ id: authMember.id })
+      .select({ id: authMember.id, email: authUser.email })
       .from(authMember)
+      .innerJoin(authUser, eq(authUser.id, authMember.userId))
       .where(
         and(eq(authMember.organizationId, stx.tenantId), eq(authMember.userId, command.userId)),
       )
     if (membership === undefined) return refused(null, 'account_unknown')
+    // A paired tablet's own account (#311) is a device's, never a person's sign-in: refused
+    // whether the device is live, removed or gone with a purged venue (its email marks it), so a
+    // device's account can't come back as a person.
+    if (isDeviceAccountEmail(membership.email)) return refused(null, 'account_unknown')
+    const [device] = await stx.tx
+      .select({ id: sharedDevices.id })
+      .from(sharedDevices)
+      .where(eq(sharedDevices.accountUserId, command.userId))
+    if (device !== undefined) return refused(null, 'account_unknown')
     const [other] = await stx.tx
       .select({ id: staffMembers.id })
       .from(staffMembers)

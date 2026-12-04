@@ -45,6 +45,7 @@ import {
   defineCommand,
   type ServiceTx,
 } from './definition'
+import { DEVICE_PAIRING_COMMANDS } from './device-pairing'
 import { tableReturned, tableVanished } from './floor-pause'
 import { SHARE_COMMANDS } from './group-payment'
 import { markNightReportSent } from './night-report-sent'
@@ -720,6 +721,8 @@ export const SERVICE_COMMANDS = {
     handle: markSharedDevice,
   }),
   'device.revoke': rolesChange('device.revoke', { deviceId: idSchema('dv') }, revokeSharedDevice),
+  // #311 (D153): a bar tablet paired with a one-time code from Settings › Team.
+  ...DEVICE_PAIRING_COMMANDS,
 
   // Worker (D122 §9: readings, sent orders, pauses, sittings, notices, sweeps, the day's end).
   // The floor reading (#71): a vanished table pauses its sitting, a returned one lifts the pause.

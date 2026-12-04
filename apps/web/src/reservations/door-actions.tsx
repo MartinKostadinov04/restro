@@ -146,7 +146,9 @@ export function useDoorActions({
                 : t('w_seated', { party: named(party), spot })
           // The role may not open tables: the party is seated and the table stayed closed (#329).
           if (details.tableClosed === true) return `${seated} ${t('d_closed')}`
-          return tablesOpenFor(details) > 0 ? `${seated} ${t('d_open')}` : seated
+          return tablesOpenFor(details) > 0
+            ? `${seated} ${t('d_open', { n: tablesOpenFor(details) })}`
+            : seated
         },
         pin: {
           title:

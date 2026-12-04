@@ -3,11 +3,13 @@
 // "Embed on your website" under Online booking on Settings › Reservations (#581, D178): the two
 // things a web designer needs, the booking page's address and a ready `<iframe>`, each with Copy
 // (the copy button with its toast, as the dispute evidence has it). Only the booking page's own
-// origin and the sites the operator's setting names may show it in a frame; the venue's own site
-// comes later, as a setting here (#609). Copying writes nothing, so a role that may not change the
-// settings copies too. With the booking page off there is nothing to copy, and the block says so.
+// origin, the sites the operator's setting names and the club's own websites (#609, "Your website"
+// above) may show it in a frame; the block's last line names the club's sites, or says there are
+// none yet, because a browser refuses the frame anywhere else without a word. Copying writes
+// nothing, so a role that may not change the settings copies too. With the booking page off there
+// is nothing to copy, and the block says so.
 import { CopyIcon } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from 'next-intl'
 import { type ReactNode, useId } from 'react'
 import { toast } from 'sonner'
 
@@ -80,8 +82,18 @@ function CopyRow({
   )
 }
 
-export function EmbedBlock({ address, on }: { address: string; on: boolean }) {
+export function EmbedBlock({
+  address,
+  on,
+  websites,
+}: {
+  address: string
+  on: boolean
+  /** The club's own websites (#609): the sites the line under the code names. */
+  websites: readonly string[]
+}) {
   const t = useTranslations('ownerSettings')
+  const format = useFormatter()
   const title = useTranslations('meta')('bookingPage')
   const snippet = embedSnippet(address, title)
   return (
@@ -108,6 +120,11 @@ export function EmbedBlock({ address, on }: { address: string; on: boolean }) {
               <code>{snippet}</code>
             </pre>
           </CopyRow>
+          <p className="break-words text-sm text-muted-foreground" data-testid="rs-embed-sites">
+            {websites.length === 0
+              ? t('rs_embed_no_sites')
+              : t('rs_embed_sites', { sites: format.list(websites, { type: 'conjunction' }) })}
+          </p>
         </>
       ) : (
         <p className="text-sm text-muted-foreground" data-testid="rs-embed-off">

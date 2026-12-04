@@ -18,6 +18,7 @@ import {
   authUser,
   bars,
   type DbPool,
+  devicePairingCodes,
   logEntries,
   pauses,
   payments,
@@ -614,6 +615,8 @@ export interface LogLine {
   readonly sentOrderId: string | null
   readonly reference: string | null
   readonly paymentId: string | null
+  /** The song request a song payment's line is about (#796): such a payment has no table. */
+  readonly songRequestId?: string | null
   readonly fromState: string | null
   readonly toState: string | null
   readonly reason: string | null
@@ -783,6 +786,7 @@ export async function readLog(
         sentOrderId: logEntries.sentOrderId,
         reference: sentOrders.reference,
         paymentId: logEntries.paymentId,
+        songRequestId: logEntries.songRequestId,
         fromState: logEntries.fromState,
         toState: logEntries.toState,
         reason: logEntries.reason,
@@ -885,6 +889,16 @@ export async function readLog(
         .where(inArray(sharedDevices.id, subjectIds.device))) {
         subjectName.set(device.id, device.name)
       }
+      // A device whose code was issued but never used has no shared device: its code names it.
+      const unpaired = subjectIds.device.filter((id) => !subjectName.has(id))
+      if (unpaired.length > 0) {
+        for (const code of await tx
+          .select({ id: devicePairingCodes.deviceId, name: devicePairingCodes.name })
+          .from(devicePairingCodes)
+          .where(inArray(devicePairingCodes.deviceId, unpaired))) {
+          subjectName.set(code.id, code.name)
+        }
+      }
     }
     const names = await whoOf(
       tx,
@@ -929,6 +943,7 @@ export async function readLog(
             sentOrderId: row.sentOrderId,
             reference: row.reference ?? null,
             paymentId: row.paymentId,
+            songRequestId: row.songRequestId,
             fromState: row.fromState,
             toState: row.toState,
             reason: row.reason,

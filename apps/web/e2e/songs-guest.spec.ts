@@ -182,7 +182,10 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
   const source = page.getByTestId('song-source')
   await expect(source).toBeVisible()
   await expect(source.getByTestId('song-source-mark')).toHaveAttribute('href', /^https:\/\//)
-  await expect(source.getByTestId('song-source-mark').locator('img')).toBeVisible()
+  // Two files, one for each colour scheme; the page's own scheme shows exactly one of them.
+  const marks = source.getByTestId('song-source-mark').locator('img')
+  await expect(marks).toHaveCount(2)
+  await expect(marks.filter({ visible: true })).toHaveCount(1)
   await expect(source.getByTestId('song-source-terms')).toHaveAttribute('href', /terms/)
   await expectNoTimeEstimate(page)
 

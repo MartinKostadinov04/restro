@@ -34,6 +34,7 @@ import { ActionRowItem } from './action-rows'
 import { variantTitleKey } from './money-rows'
 import { PAGE } from './pages'
 import { PaymentSheet } from './payment-sheet'
+import { useSongName } from './song-name'
 import { useTableName } from './table-name'
 
 function clockAt(iso: string, timezone: string): string {
@@ -74,6 +75,7 @@ export function NightPayFixRows({
 }) {
   const t = useTranslations('tonight')
   const tableName = useTableName()
+  const songName = useSongName()
   return (
     <>
       {payments.fix.map((row) => (
@@ -118,11 +120,14 @@ export function NightPayFixRows({
           data-testid="night-fix-storno"
         >
           {t('nt_fix_pay', {
-            // A booking's prepayment has no table (#584): the line names the booking.
+            // A booking's prepayment has no table (#584): the line names the booking; a song
+            // payment's names its song request (#796).
             table:
-              entry.booking === null
-                ? tableName(entry.table, entry.numbered)
-                : t('st_bk', { party: entry.booking }),
+              entry.song != null
+                ? t('sq_bk_in', { song: songName(entry.song, entry.paymentNumber) })
+                : entry.booking === null
+                  ? tableName(entry.table, entry.numbered)
+                  : t('st_bk', { party: entry.booking }),
             what: `${t('nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
           })}
         </li>
@@ -193,6 +198,7 @@ function PaymentLine({ row, onOpen }: { row: PaymentRowView; onOpen: (id: string
 /** Section 3: the night's payments, the ones that did not end charged first. */
 export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; frame: Frame }) {
   const t = useTranslations('tonight')
+  const songName = useSongName()
   const [open, setOpen] = useState<string | null>(null)
   const [all, setAll] = useState<{
     limit: number
@@ -226,9 +232,12 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
 
   const { counts } = initial
   const rows = all?.view?.rows ?? initial.rows
+  const prepayments = initial.prepayments ?? []
+  const songPayments = initial.songPayments ?? []
+  const money = useMoney()
   return (
     <div className="space-y-3">
-      {counts.all === 0 ? (
+      {counts.all === 0 && prepayments.length === 0 && songPayments.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="night-pay-none">
           {t('nt_pay_none')}
         </p>
@@ -255,6 +264,40 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
         <ul className="divide-y rounded-lg border" data-testid="night-pay-list">
           {rows.map((row) => (
             <PaymentLine key={row.id} row={row} onOpen={setOpen} />
+          ))}
+        </ul>
+      )}
+      {prepayments.length === 0 ? null : (
+        <ul className="divide-y rounded-lg border" data-testid="night-prepayments-list">
+          {prepayments.map((prepayment) => (
+            <li
+              key={prepayment.paymentId}
+              className="p-3 text-sm [overflow-wrap:anywhere]"
+              data-testid="night-prepayment"
+            >
+              {t('nt_pre_row', {
+                amt: money(prepayment.amountMinor ?? 0, prepayment.currency),
+                booking: t('st_bk', { party: prepayment.booking.party }),
+                time: prepayment.booking.time,
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {songPayments.length === 0 ? null : (
+        <ul className="divide-y rounded-lg border" data-testid="night-song-payments-list">
+          {songPayments.map((payment) => (
+            <li
+              key={payment.paymentId}
+              className="p-3 text-sm [overflow-wrap:anywhere]"
+              data-testid="night-song-payment"
+            >
+              {t('nt_sq_row', {
+                amt: money(payment.amountMinor ?? 0, payment.currency),
+                song: songName(payment.song, payment.paymentNumber),
+                time: payment.time,
+              })}
+            </li>
           ))}
         </ul>
       )}
@@ -348,6 +391,7 @@ export function NightRefunds({
   const t = useTranslations('tonight')
   const money = useMoney()
   const tableName = useTableName()
+  const songName = useSongName()
   const who = useWho()
   const [open, setOpen] = useState<string | null>(null)
   if (refunds.length === 0) {
@@ -384,10 +428,18 @@ export function NightRefunds({
                 type="button"
                 className="min-h-11 w-full text-left [overflow-wrap:anywhere]"
                 data-testid="night-refund"
+                // A booking's prepayment and a song payment have no payment sheet (no table): the
+                // row only reads.
+                disabled={refund.booking != null || refund.song != null}
                 onClick={() => setOpen(refund.paymentId)}
               >
                 {joinedMeta(t.raw('nt_rf_row'), {
-                  table: tableName(refund.table, refund.numbered),
+                  table:
+                    refund.song != null
+                      ? t('sq_bk', { song: songName(refund.song, refund.paymentNumber) })
+                      : refund.booking == null
+                        ? tableName(refund.table, refund.numbered)
+                        : t('nt_rf_bk', { party: refund.booking.party, time: refund.booking.time }),
                   rcpt: refund.receiptNumber,
                   amt: money(refund.amountMinor, refund.currency),
                   storno: state,
@@ -424,6 +476,7 @@ export function NightDisputes({
   const t = useTranslations('tonight')
   const money = useMoney()
   const tableName = useTableName()
+  const songName = useSongName()
   const dateText = useDateText()
   const [open, setOpen] = useState<string | null>(null)
   return (
@@ -435,13 +488,22 @@ export function NightDisputes({
               type="button"
               className="min-h-11 w-full space-y-0.5 text-left"
               data-testid="night-dispute"
+              disabled={dispute.booking != null || dispute.song != null}
               onClick={() => setOpen(dispute.paymentId)}
             >
               <span className="block font-medium">{t('d_t')}</span>
               <span className="block text-muted-foreground [overflow-wrap:anywhere]">
                 {t('d_d', {
                   amt: money(dispute.amountMinor ?? 0, dispute.currency),
-                  table: tableName(dispute.table, dispute.numbered),
+                  table:
+                    dispute.song != null
+                      ? t('sq_bk_in', { song: songName(dispute.song, dispute.paymentNumber) })
+                      : dispute.booking == null
+                        ? tableName(dispute.table, dispute.numbered)
+                        : t('nt_bk_at', {
+                            party: dispute.booking.party,
+                            time: dispute.booking.time,
+                          }),
                   date: dateText(dispute.serviceDate || day),
                 })}
               </span>

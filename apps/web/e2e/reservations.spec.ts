@@ -91,7 +91,7 @@ test('the screen has its own module in the sidebar and opens on tonight, in arri
   // Reservations is a module of its own (D161, D155): its screen and its Settings, after Ordering.
   await expect(page.getByTestId('venue-nav-group-reservations').locator('[data-nav]')).toHaveText([
     'Reservations',
-    'Settings',
+    'Reservation settings',
   ])
   // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
   await expect(page.locator('[data-nav="reservations"]')).toHaveCount(1)
@@ -229,10 +229,10 @@ test('the sidebar holds every screen at the narrowest desktop, in Bulgarian, and
       'Студио',
       'Маси и QR',
       'Тази вечер',
-      'Настройки',
+      'Настройки на поръчките',
       'Резервации',
-      'Настройки',
-      'Настройки',
+      'Настройки на резервациите',
+      'Настройки на заведението',
     ])
     await expect(page.getByRole('heading', { name: 'Резервации', level: 1 })).toBeVisible()
     const sideways = await page.evaluate(

@@ -75,6 +75,8 @@ const read = (fixes: readonly NightPayFix[]): NightPayments => ({
   notBrought: [],
   stornoFix: [],
   rows: [],
+  prepayments: [],
+  songPayments: [],
   hasMore: false,
   paying: null,
   providerKind: null,
@@ -158,5 +160,46 @@ describe('the one-shot "show all" read of the end of the night', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(nightPaymentsAction).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByTestId('load-failed')).toBeNull())
+  })
+})
+
+describe("a booking's prepayment on its night (#690)", () => {
+  it('is named by its booking and the hour on the venue clock, never a table', () => {
+    const view = paymentsView(
+      {
+        ...read([]),
+        prepayments: [
+          {
+            id: 'py_pre',
+            paymentNumber: 'PRE1',
+            booking: {
+              partyLabel: 'Maria',
+              startsAt: new Date('2026-10-29T20:00:00Z'),
+              partySize: 4,
+            },
+            amountMinor: 3000,
+            refundedMinor: 0,
+            currency: 'EUR',
+            dispute: null,
+            at: new Date('2026-10-27T12:00:00Z'),
+          },
+        ],
+      },
+      'Europe/Sofia',
+    )
+    expect(view.prepayments?.[0]?.booking).toEqual({ party: 'Maria', time: '22:00' })
+    renderWithIntl(
+      <RunProvider>
+        <NightPaymentsList
+          initial={view}
+          frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR', device: false } as never}
+        />
+      </RunProvider>,
+    )
+    expect(screen.queryByTestId('night-pay-none')).toBeNull()
+    const row = screen.getByTestId('night-prepayment')
+    expect(row.textContent).toContain('Maria')
+    expect(row.textContent).toContain('22:00')
+    expect(row.textContent).not.toContain('Table')
   })
 })

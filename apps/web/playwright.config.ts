@@ -46,6 +46,8 @@ const SIM_PORT = PORT + 3
 // the browser must refuse). It moves with E2E_PORT. Not in the build's environment: the web server
 // reads it when it runs, which is what the spec proves.
 const FRAME_HOST_PORT = PORT + 4
+// PORT + 5 is Booking Club's own website (#609, `e2eVenueWebsite` in e2e/support.ts): the fixture
+// names it in the venue's settings, and the embed spec serves the club's page there over https.
 
 const serverEnvironment = (origin: string) => ({
   ...(process.env as Record<string, string>),
@@ -140,6 +142,15 @@ export default defineConfig({
   use: {
     baseURL: ORIGIN,
     trace: 'on-first-retry',
+    // A bound on every single action and navigation (#591): without one both wait for ever, so a
+    // click on a control that never appears used up the whole test or hook budget (150 to 240 s)
+    // and the report named the hook, not the control. A healthy step here takes well under a
+    // second; these are Playwright's documented examples (10 s, 30 s) with room for a loaded CI
+    // runner, and below sign-in.ts's 20 s per step for the actions. `actionTimeout` is also the
+    // default of `waitForResponse` and `waitForEvent`. An action that is slow by design gives its
+    // own `timeout`; expect's own 5 s default is unchanged.
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
   },
   projects: [
     {

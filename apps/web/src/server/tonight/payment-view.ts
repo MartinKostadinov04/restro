@@ -6,10 +6,12 @@
 import {
   type DisputeEvidenceInput,
   disputeEvidenceText,
+  type NightBooking,
   type NightPayFix,
   type NightPaymentRow,
   type NightPayments,
   type PaymentDetail,
+  type PaymentSong,
   paymentNumberOf,
 } from '@restro/core/service'
 
@@ -56,6 +58,53 @@ export function paymentRowView(
   }
 }
 
+/**
+ * The booking a prepayment, its refund or its dispute is of (#690): the party's name and the hour
+ * the booking starts on the venue's clock, as Tonight's booking sheet names it. No phone, no email.
+ */
+export interface BookingView {
+  readonly party: string
+  readonly time: string
+}
+
+export function bookingView(
+  booking: NightBooking | null,
+  clock: ReturnType<typeof clockIn>,
+): BookingView | null {
+  return booking === null
+    ? null
+    : { party: booking.partyLabel, time: clock(booking.startsAt) ?? '' }
+}
+
+/** One booking's prepayment taken online, on the night of its booking (#690). */
+export interface PrepaymentRowView {
+  readonly paymentId: string
+  readonly paymentNumber: string
+  readonly booking: BookingView
+  readonly amountMinor: number | null
+  readonly refundedMinor: number
+  readonly currency: string
+  /** The dispute's state (`open`, `won`, `lost`); null for none. */
+  readonly dispute: string | null
+}
+
+/** The song request a song payment is of (#796), as its money rows name it. */
+export type SongView = PaymentSong
+
+/** One song request's card payment taken, on its request's night (#796): named by its song. */
+export interface SongPaymentRowView {
+  readonly paymentId: string
+  readonly paymentNumber: string
+  readonly song: PaymentSong
+  readonly amountMinor: number | null
+  readonly refundedMinor: number
+  readonly currency: string
+  /** The dispute's state (`open`, `won`, `lost`); null for none. */
+  readonly dispute: string | null
+  /** When it was paid, on the venue's clock. */
+  readonly time: string
+}
+
 /** One money alert and its answer (section 4). */
 export interface MoneyAlertView {
   readonly alertId: string
@@ -84,6 +133,10 @@ export interface MoneySectionsView {
     readonly paymentNumber: string
     readonly table: string
     readonly numbered: boolean
+    /** The booking whose prepayment is disputed (no table then), #690. */
+    readonly booking?: BookingView | null
+    /** The song request whose payment is disputed (no table then), #796. */
+    readonly song?: PaymentSong | null
     readonly amountMinor: number | null
     readonly currency: string
     readonly state: string
@@ -102,6 +155,10 @@ export interface RefundRowView {
   readonly paymentNumber: string
   readonly table: string
   readonly numbered: boolean
+  /** The booking whose prepayment this refund is of (no table then), #690. */
+  readonly booking?: BookingView | null
+  /** The song request whose payment this refund is of (no table then), #796. */
+  readonly song?: PaymentSong | null
   readonly amountMinor: number
   readonly currency: string
   readonly receiptNumber: string | null
@@ -147,8 +204,14 @@ export interface PaymentsView {
     readonly numbered: boolean
     /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
+    /** The song request of a song payment that was refunded (#796); null or absent otherwise. */
+    readonly song?: PaymentSong | null
   }[]
   readonly rows: readonly PaymentRowView[]
+  /** The night's bookings' prepayments, named by their booking (#690). */
+  readonly prepayments?: readonly PrepaymentRowView[]
+  /** The night's song requests' card payments, named by their song (#796). */
+  readonly songPayments?: readonly SongPaymentRowView[]
   readonly hasMore: boolean
   readonly paying: NightPayments['paying']
   /** The payment provider's name for `{provider}`, or null where it is not known. */
@@ -228,8 +291,28 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       table: fix.table,
       numbered: fix.numbered,
       booking: fix.booking,
+      song: fix.song,
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
+    prepayments: read.prepayments.map((prepayment) => ({
+      paymentId: prepayment.id,
+      paymentNumber: prepayment.paymentNumber,
+      booking: bookingView(prepayment.booking, clock) as BookingView,
+      amountMinor: prepayment.amountMinor,
+      refundedMinor: prepayment.refundedMinor,
+      currency: prepayment.currency,
+      dispute: prepayment.dispute,
+    })),
+    songPayments: read.songPayments.map((payment) => ({
+      paymentId: payment.id,
+      paymentNumber: payment.paymentNumber,
+      song: payment.song,
+      amountMinor: payment.amountMinor,
+      refundedMinor: payment.refundedMinor,
+      currency: payment.currency,
+      dispute: payment.dispute,
+      time: clock(payment.at) ?? '',
+    })),
     hasMore: read.hasMore,
     paying: read.paying,
     provider: providerDisplayName(read.providerKind),
@@ -266,6 +349,8 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 paymentNumber: refund.paymentNumber,
                 table: refund.table,
                 numbered: refund.numbered,
+                booking: bookingView(refund.booking, clock),
+                song: refund.song,
                 amountMinor: refund.amountMinor,
                 currency: refund.currency,
                 receiptNumber: refund.receiptNumber,
@@ -295,6 +380,8 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
               paymentNumber: dispute.paymentNumber,
               table: dispute.table,
               numbered: dispute.numbered,
+              booking: bookingView(dispute.booking, clock),
+              song: dispute.song,
               amountMinor: dispute.amountMinor,
               currency: dispute.currency,
               state: dispute.state,

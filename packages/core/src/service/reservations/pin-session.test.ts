@@ -283,12 +283,19 @@ describe.skipIf(!hasDatabase)('reservations: the permissions and the shared devi
       code: 'pin_required',
     })
     // Seating a walk-in is a tap in D141, and the hostess's key in the code (#328): the tablet's
-    // own account holds it, so the tap goes through. Taking a booking is four digits.
+    // own account holds it, so the tap goes through. Taking a booking is four digits. A walk-in is
+    // seated tonight only (#497), so this one is, not on the night the bookings are for.
+    const venue = (
+      await world.owner.query<{ timezone: string; ends_at: string }>(
+        'select timezone, service_day_ends_at::text as ends_at from restro.venues where id = $1',
+        [world.venueId],
+      )
+    ).rows[0]
     expect(
       await run(
         {
           type: 'reservation.seat_walk_in',
-          serviceDate: NIGHT,
+          serviceDate: serviceDate(new Date(), venue?.timezone ?? 'UTC', venue?.ends_at ?? '07:00'),
           spotIds: [spotT1],
           partySize: 2,
           partyLabel: 'Walk-in',

@@ -3,7 +3,12 @@
 // each table and the pause banners can be tested without a database. Plain data, safe to send to
 // the browser: our ids and public fields only (rule 3), times as text in the venue's zone.
 import type { CallWaiterKind, PayFirstLevel, PayingMissing } from '@restro/core'
-import { holdsStaffRightsOnly, PREPAYMENT_WARN_BEFORE_MS, type Tonight } from '@restro/core/service'
+import {
+  holdsStaffRightsOnly,
+  type PaymentSong,
+  PREPAYMENT_WARN_BEFORE_MS,
+  type Tonight,
+} from '@restro/core/service'
 
 /**
  * The rows of "Needs you", most costly to leave first (plan §4; paying plan 2026-10-29): a payment
@@ -90,6 +95,8 @@ export interface ActionRow {
     readonly paymentNumber: string
     /** The party whose booking's prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
+    /** The song request whose payment was refunded (#796); null or absent for any other payment. */
+    readonly song?: PaymentSong | null
     /** The refund's amount, without the tip for a reader who sees none. */
     readonly amountMinor: number
     /** The refund's true amount: the manager's PIN sheet alone shows it. */
@@ -108,6 +115,8 @@ export interface ActionRow {
     readonly paymentNumber: string
     /** As `storno.booking`: the party of a booking's prepayment, else null (#656). */
     readonly booking: string | null
+    /** As `storno.song` (#796). */
+    readonly song?: PaymentSong | null
     readonly amountMinor: number | null
     readonly serviceDate: string
     /** The provider's answer-by date, in the venue's zone; null where it gave none. */
@@ -120,6 +129,8 @@ export interface ActionRow {
     readonly amountMinor: number
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
+    /** As `storno.song` (#796). */
+    readonly song?: PaymentSong | null
   }
   /** A waiter call's requests (#180), in the venue's list order. */
   readonly callKinds?: readonly CallWaiterKind[]
@@ -777,6 +788,7 @@ export function buildTonightView(input: {
         paymentId: refund.paymentId,
         paymentNumber: refund.paymentNumber,
         booking: refund.booking?.partyLabel ?? null,
+        song: refund.song,
         amountMinor: refund.amountMinor,
         chargeMinor: refund.chargeMinor,
         serviceDate: refund.serviceDate,
@@ -799,6 +811,7 @@ export function buildTonightView(input: {
         paymentId: refund.paymentId,
         amountMinor: refund.amountMinor,
         booking: refund.booking?.partyLabel ?? null,
+        song: refund.song,
       },
     })
   }
@@ -815,6 +828,7 @@ export function buildTonightView(input: {
         paymentId: dispute.paymentId,
         paymentNumber: dispute.paymentNumber,
         booking: dispute.booking?.partyLabel ?? null,
+        song: dispute.song,
         amountMinor: dispute.amountMinor,
         serviceDate: dispute.serviceDate,
         due: holdOf(dispute.dueAt, timezone),

@@ -477,6 +477,78 @@ test('creates a section of our own, nests it under another and hides it', async 
   expect(await topSections()).not.toContain(renamed)
 })
 
+test('a long menu name wraps beside its live mark at phone width, never cut (#787)', async () => {
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  const venue = venuePath()
+  // The live menu's name, set in Settings (the rename in the menus card): long enough to need a
+  // second line at 320 px, so the wrap itself is measured and not only the lack of an ellipsis.
+  const LONG_NAME = 'Club Biad — Friday night cocktail menu'
+  async function renameLiveMenu(name: string) {
+    await page.goto(`${venue}/settings`)
+    const row = page
+      .getByTestId('menu-row')
+      .filter({ has: page.getByTestId('menu-live-badge') })
+      .first()
+    await row.getByTestId('menu-rename').click()
+    await page.getByTestId('menu-rename-input').fill(name)
+    const saved = page.waitForResponse(isServerAction)
+    await page.getByTestId('menu-rename-save').click()
+    await saved
+    await settle()
+  }
+  await renameLiveMenu(LONG_NAME)
+  try {
+    await page.goto(`${venue}/studio`)
+    await expect(page.getByTestId('composer')).toBeVisible()
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      const trigger = page.getByTestId('menu-switcher')
+      const value = trigger.locator('[data-slot=select-value]')
+      const name = value.locator('span').first()
+      await expect(name).toHaveText(LONG_NAME)
+      // Nothing is clipped: the name is whole, never ellipsised, and its box holds all its text.
+      const measured = await name.evaluate((element) => {
+        const box = element as HTMLElement
+        const style = getComputedStyle(box)
+        const lineHeight =
+          Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5
+        return {
+          ellipsis: style.textOverflow === 'ellipsis',
+          wide: box.scrollWidth > box.clientWidth + 1,
+          valueClamp: getComputedStyle(box.parentElement as HTMLElement).webkitLineClamp,
+          lines: Math.round(box.getBoundingClientRect().height / lineHeight),
+        }
+      })
+      expect({ ...measured, lines: undefined }).toEqual({
+        ellipsis: false,
+        wide: false,
+        valueClamp: 'none',
+        lines: undefined,
+      })
+      // At 320 px the name really took a second line: the wrap path ran, nothing was cut.
+      if (width === 320) expect(measured.lines).toBeGreaterThan(1)
+      // The mark sits beside the name or below it, never over it; the trigger holds both.
+      const live = value.locator('[data-slot=badge]')
+      await expect(live).toBeVisible()
+      const nameBox = await name.boundingBox()
+      const liveBox = await live.boundingBox()
+      if (!nameBox || !liveBox) throw new Error('no boxes')
+      expect(
+        liveBox.x >= nameBox.x + nameBox.width - 1 || liveBox.y >= nameBox.y + nameBox.height - 1,
+      ).toBe(true)
+      const overflow = await trigger.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      )
+      expect(overflow).toBeLessThanOrEqual(0)
+    }
+  } finally {
+    await page.setViewportSize(size)
+    // Back to no name of its own: the menu reads as the venue again, as the later tests expect.
+    await renameLiveMenu('')
+  }
+})
+
 test('saves the screenshots of the brief when SCREENSHOT_DIR is set', async ({ browser }) => {
   test.skip(!process.env.SCREENSHOT_DIR, 'SCREENSHOT_DIR is not set')
   const state = await page.context().storageState()

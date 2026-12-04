@@ -151,11 +151,13 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     "children first: the reservation's holds go before the spot",
   // `staff_members`, erased by `purgeService`, 18 months after the member was archived and once
   // nothing kept names him: no record Log entry, and none of the three rows below, which only the
-  // venue purge erases. The member waits for them (`not exists`), as he waits for a Log entry.
+  // venue purge erases. The member waits for them (`not exists`), as he waits for a Log entry; a
+  // reservation's name of him is cleared at his `retain_until` (D186), so only the note and the
+  // device can still hold him.
   'guest_private_notes.guest_private_notes_staff_fk':
     'guarded: only the venue purge erases the notes, so `purgeService` keeps the member who wrote one (`not exists`)',
   'reservations.reservations_made_by_fk':
-    'guarded: only the venue purge erases the reservations, so `purgeService` keeps the member who took one (`not exists`)',
+    'guarded: `purgeService` keeps a member a reservation names (`not exists`); the purge tick clears `made_by` first once the member is past `retain_until` (D186: `clearArchivedMakers`, an update through `applyService`, never a delete), and only the venue purge erases the reservations',
   'shared_devices.shared_devices_person_fk':
     'guarded: only the venue purge erases the devices, so `purgeService` keeps the member a device was last used by (`not exists`)',
   'staff_assignments.staff_assignments_staff_member_fk':
@@ -241,6 +243,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'service_days.service_days_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'shared_devices.shared_devices_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'device_pairing_codes.device_pairing_codes_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'sittings.sittings_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',

@@ -20,6 +20,7 @@ import { asc, eq } from 'drizzle-orm'
 
 import { AUTH_COOKIE_PREFIX } from './cookie-prefix'
 import { authSchema, getAuthDb, getPool } from './db'
+import { devicePairing } from './device-pairing-plugin'
 import { serverEnv } from './env'
 import { authModelId } from './ids'
 import { logError } from './log'
@@ -116,6 +117,8 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
           },
         },
       }),
+      // A bar tablet pairs with the owner's one-time code (D153, #311): `/device/pair`.
+      devicePairing(),
       // Must be last: lets server actions that call `auth.api` set cookies.
       ...(scripts ? [] : [nextCookies()]),
     ],

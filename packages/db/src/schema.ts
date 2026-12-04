@@ -2620,6 +2620,14 @@ export const sharedDevices = restro.table(
      */
     personStaffMemberId: text('person_staff_member_id'),
     personAt: timestamp('person_at', { withTimezone: true }),
+    /**
+     * A device paired with a one-time code (D153, #311): the device's own account, which no person
+     * signs in with (no password, no email that reaches anyone), and the SHA-256 of the device key
+     * the tablet holds in its own cookie, checked on every request. Both null for a browser a
+     * staff account marked shared itself (RR-O35). They move together.
+     */
+    accountUserId: text('account_user_id').references(() => authUser.id, { onDelete: 'restrict' }),
+    credentialHash: text('credential_hash'),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2631,6 +2639,11 @@ export const sharedDevices = restro.table(
     uniqueIndex('shared_devices_session_unique')
       .on(t.tenantId, t.sessionId)
       .where(sql`${t.revokedAt} is null`),
+    // One device per device account (#311): `getAccess` finds a tablet's device by its account on
+    // every request, and the account of a removed device is never another device's.
+    uniqueIndex('shared_devices_account_user_id_key')
+      .on(t.accountUserId)
+      .where(sql`${t.accountUserId} is not null`),
     foreignKey({
       name: 'shared_devices_person_fk',
       columns: [t.tenantId, t.personStaffMemberId],
@@ -2645,7 +2658,75 @@ export const sharedDevices = restro.table(
       'shared_devices_person_pair',
       sql`(${t.personStaffMemberId} is null) = (${t.personAt} is null)`,
     ),
+    check(
+      'shared_devices_paired_pair',
+      sql`(${t.accountUserId} is null) = (${t.credentialHash} is null)`,
+    ),
+    check(
+      'shared_devices_credential_hash',
+      sql`${t.credentialHash} is null or ${t.credentialHash} ~ ${SHA256_PATTERN}`,
+    ),
     ...provenanceChecks('shared_devices', t),
+  ],
+)
+
+/** What ended a device's pairing code (D153, #311): it is marked, never deleted. */
+export const DEVICE_CODE_ENDS = ['used', 'expired', 'locked', 'cancelled'] as const
+
+/** Wrong tries that lock a pairing code (D153, #311). */
+export const DEVICE_CODE_MAX_WRONG_TRIES = 5
+
+/**
+ * A one-time code an owner made in Settings › Team to pair a bar tablet (D153, #311), keyed by the
+ * shared device (`dv_`) the pairing will create. The code itself is never stored: `selector` (its
+ * first three characters, which find the row) and `code_hash` (a keyed hash of the whole code).
+ * Five minutes long, single use; five wrong tries lock it. A code ends `used`, `expired`,
+ * `locked` or `cancelled` and stays as a marked row.
+ */
+export const devicePairingCodes = restro.table(
+  'device_pairing_codes',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    /** The shared device the code pairs: the id its `shared_devices` row gets when it is used. */
+    deviceId: text('device_id').notNull(),
+    venueId: text('venue_id').notNull(),
+    /** The name the owner gave the device. */
+    name: text('name').notNull(),
+    selector: text('selector').notNull(),
+    codeHash: text('code_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    wrongTries: integer('wrong_tries').notNull().default(0),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    endReason: text('end_reason'),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'device_pairing_codes_pk', columns: [t.tenantId, t.deviceId] }),
+    venueFk('device_pairing_codes', t),
+    uniqueIndex('device_pairing_codes_live_selector')
+      .on(t.tenantId, t.selector)
+      .where(sql`${t.endedAt} is null`),
+    index('device_pairing_codes_venue_id_idx').on(t.venueId),
+    check('device_pairing_codes_device_id', sql`${t.deviceId} ~ '^dv_[0-9A-Za-z]+$'`),
+    check(
+      'device_pairing_codes_name_length',
+      sql`char_length(${t.name}) between 1 and 40 and ${t.name} = btrim(${t.name})`,
+    ),
+    check('device_pairing_codes_selector', sql`${t.selector} ~ '^[0-9A-HJKMNP-TV-Z]{3}$'`),
+    check('device_pairing_codes_code_hash', sql`${t.codeHash} ~ ${SHA256_PATTERN}`),
+    check(
+      'device_pairing_codes_wrong_tries',
+      sql`${t.wrongTries} between 0 and ${sql.raw(String(DEVICE_CODE_MAX_WRONG_TRIES))}`,
+    ),
+    check(
+      'device_pairing_codes_end',
+      sql`(${t.endedAt} is null) = (${t.endReason} is null) and (${t.endReason} is null or ${t.endReason} in ('used', 'expired', 'locked', 'cancelled'))`,
+    ),
+    ...provenanceChecks('device_pairing_codes', t),
   ],
 )
 
@@ -4799,7 +4880,7 @@ export const songRequests = restro.table(
      */
     greetingResent: boolean('greeting_resent').notNull().default(false),
     status: text('status').notNull().default('waiting'),
-    /** The phone's action id (idempotency); cleared at the end of the service day. */
+    /** The phone's action id (idempotency); cleared by the night's sweep (`song_night.sweep`). */
     actionId: text('action_id'),
     /** Whether it was asked without paying (D162): queued behind every paid request. */
     isFree: boolean('is_free').notNull().default(false),
@@ -4965,6 +5046,9 @@ export const songSupports = restro.table(
      * replay reviving a support the guest deliberately withdrew, which is why the lookup in
      * `core/service/songs/ask.ts` matches withdrawn rows too and answers from them rather than
      * walking on into the insert.
+     *
+     * Cleared by the night's sweep (`song_night.sweep`), on every support of the night, free ones
+     * included; the same sweep clears `card_hash`.
      */
     actionId: text('action_id'),
     /** This guest's payment; null only on a free request, which has none (D162). */

@@ -17,6 +17,15 @@ import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig, revealPinsFor } from '../reveal'
+import { canDeleteVenue } from '../roles'
+import { requireTenant } from '../session'
+import {
+  type AddDeviceResult,
+  addDevice,
+  cancelDevice,
+  deviceAccountOf,
+  signOutDeviceAccount,
+} from '../staff/device-pairing'
 import { staffServiceOptions } from '../staff/service'
 import {
   INVALID,
@@ -275,9 +284,64 @@ export async function markSharedDeviceAction(input: unknown): Promise<SettingsRe
   return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name }, true)
 }
 
-/** Stops a device being shared; done from another session. */
+/** True when the signed-in person owns the organisation (pairing a tablet is the owner's, #311). */
+async function isOwner(): Promise<boolean> {
+  return canDeleteVenue((await requireTenant()).organization.role)
+}
+
+/**
+ * Stops a device being shared; done from another session. A tablet paired with a code is the
+ * owner's to remove (#311), and removing it deletes its account's sessions at once, so the tablet
+ * is signed out at its next request.
+ */
 export async function revokeSharedDeviceAction(input: unknown): Promise<SettingsResult> {
   const parsed = OnDevice.safeParse(input)
   if (!parsed.success) return INVALID
-  return change(parsed.data, { type: 'device.revoke', deviceId: parsed.data.deviceId })
+  return inSettingsScope(parsed.data.venueId, async (scope) => {
+    const account = await deviceAccountOf(scope.tenantId, parsed.data.deviceId)
+    if (account !== null && !(await isOwner())) return { ok: false, error: 'owner_only' }
+    const result = await runSettingsCommand(
+      scope,
+      { type: 'device.revoke', deviceId: parsed.data.deviceId },
+      { service: staffServiceOptions() },
+    )
+    if (result.ok) {
+      if (account !== null) await signOutDeviceAccount(account)
+      revalidateVenueScreens(scope.venueId)
+    }
+    return result
+  })
+}
+
+/**
+ * "Add a device" (D153, #311): a one-time code for a tablet, shown once, valid five minutes. The
+ * owner's own sign-in of the last 15 minutes; nothing here stores or logs the code.
+ */
+export async function addDeviceAction(input: unknown): Promise<AddDeviceResult> {
+  const parsed = MarkDevice.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  let added: AddDeviceResult = { ok: false, error: 'failed' }
+  const result = await inSettingsScope(
+    parsed.data.venueId,
+    async (scope): Promise<SettingsResult> => {
+      if (!(await isOwner())) return { ok: false, error: 'owner_only' }
+      added = await addDevice(scope, parsed.data.name)
+      if (!added.ok) return { ok: false, error: added.error }
+      revalidateVenueScreens(scope.venueId)
+      return { ok: true, details: {} }
+    },
+  )
+  return result.ok ? added : { ok: false, error: result.error }
+}
+
+/** Takes back a code no tablet has used yet. */
+export async function cancelDeviceCodeAction(input: unknown): Promise<SettingsResult> {
+  const parsed = OnDevice.safeParse(input)
+  if (!parsed.success) return INVALID
+  return inSettingsScope(parsed.data.venueId, async (scope) => {
+    if (!(await isOwner())) return { ok: false, error: 'owner_only' }
+    const result = await cancelDevice(scope, parsed.data.deviceId)
+    if (result.ok) revalidateVenueScreens(scope.venueId)
+    return result
+  })
 }

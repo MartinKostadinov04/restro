@@ -18,7 +18,10 @@
 //                 after they settled among them (#112), and the provider's notices 18 months
 //                 after they arrived (#166: `purgeProviderNotices`, outside any organisation),
 //                 and the song rows nothing refers to any more with the search's spent days
-//                 (#522: `purgeCatalogue`, outside any organisation too).
+//                 (#522: `purgeCatalogue`, outside any organisation too). Before the service
+//                 rows, the name of a staff member archived 18 months ago comes off the bookings
+//                 they took (D186: `clearArchivedMakers`, through `applyService` as the app role,
+//                 never a delete), so the member can then go with the rest.
 //
 // A venue's payments are money records kept 18 months (D122 §9): a deleted venue is purged only
 // once every payment of it is due (#112, with D83), so its purge waits (`payments_kept`) while one
@@ -123,6 +126,7 @@ import { type RunReport, trackedRun } from '../sync/run'
 // `withoutSecrets` is the backup job's, and exported for this: the two jobs that belong to no
 // venue tell the same team chat, and neither may put a connection string in a message.
 import { withoutSecrets } from './db-backup'
+import { clearArchivedMakers } from './purge-makers'
 // The refresh job's own read of what still refers to a song: one definition, used by the job that
 // keeps those rows fresh and by the step that erases the rest.
 import { referredSongIds } from './song-refresh'
@@ -372,6 +376,8 @@ const VENUE_SERVICE_TABLES = [
   'staff_assignments',
   'venue_roles',
   'shared_devices',
+  // A bar tablet's pairing codes (D153, #311): they name the venue alone.
+  'device_pairing_codes',
   // Reservations (#361): children before the rows they name.
   'guest_private_notes',
   'reservations',
@@ -1300,8 +1306,8 @@ function idIn(column: string, ids: readonly string[]): SQL {
  * song settings stay: they are the venue's, not the night's, and go with the venue.
  *
  * Then the archived staff members past their `retain_until` that nothing kept names any more —
- * no `record` entry, no reservation they took, no private note of theirs, no shared device they
- * were last on (#706) — with their assignments, and the push subscriptions revoked 31 days ago
+ * no `record` entry, no reservation they took (the tick clears those names first, D186), no
+ * private note of theirs, no shared device they were last on (#706) — with their assignments, and the push subscriptions revoked 31 days ago
  * (by the account or by the push service's 404/410; #83). An alert's delivery state is in its
  * `details` and goes with it. `service_days` keeps the totals. A run that erases anything writes
  * one content-free `purge_log` row of kind `service` with the counts.
@@ -1723,7 +1729,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
           await trackedRun(
             { pool: context.pool, log: context.log, now: context.now },
             { tenantId, kind: 'purge_tick' },
-            async (): Promise<RunReport> => {
+            async (run): Promise<RunReport> => {
               const due = await dueIn(context.pool, tenantId, now)
               const counters: Record<string, number> = {
                 venues: 0,
@@ -1734,6 +1740,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
                 areas: 0,
                 events: 0,
                 service: 0,
+                makers: 0,
               }
               const scoped = { purgePool, pool: context.pool, store: deps.publishStore }
               for (const venue of due.binnedVenues) {
@@ -1768,6 +1775,13 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
                 counters.areas = (counters.areas ?? 0) + result.areas
               }
               counters.events = (await purgeChangeLog(scoped, { tenantId, now })).events
+              // D186: the archived makers' names off their bookings first, through the service
+              // write path as the app role, so `purgeService` can then erase those members.
+              counters.makers = await clearArchivedMakers(
+                context.pool,
+                { tenantId, now, jobId: run.id },
+                context.log,
+              )
               const service = await purgeService(scoped, { tenantId, now })
               counters.service = Object.values(service.counts).reduce((sum, rows) => sum + rows, 0)
               return { counters, notes: ['the daily purge ran'] }

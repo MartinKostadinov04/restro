@@ -664,6 +664,21 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       reservations.saveOnlineGuestsAction({ venueId: v.venues[0].id, guestMay: 'night' }),
   },
+  // The club's own website (#609): B may not let its own site frame A's booking page, nor take
+  // A's site away.
+  {
+    action: 'addWebsiteAction',
+    call: (v) =>
+      reservations.addWebsiteAction({
+        venueId: v.venues[0].id,
+        origin: 'https://attacker.example',
+      }),
+  },
+  {
+    action: 'removeWebsiteAction',
+    call: (v) =>
+      reservations.removeWebsiteAction({ venueId: v.venues[0].id, origin: 'https://club.example' }),
+  },
   // A booking's prepayment (#582): B may not ask A's guests for money, or set how much.
   {
     action: 'saveOnlinePrepaymentAction',
@@ -914,6 +929,17 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return staff.revokeSharedDeviceAction({ venueId: x.id, deviceId: x.device })
+    },
+  },
+  {
+    action: 'addDeviceAction',
+    call: (v) => staff.addDeviceAction({ venueId: v.venues[0].id, name: 'attack' }),
+  },
+  {
+    action: 'cancelDeviceCodeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.cancelDeviceCodeAction({ venueId: x.id, deviceId: x.device })
     },
   },
 
@@ -2416,6 +2442,11 @@ export const MIXED: readonly Attack[] = [
     action: 'revokeSharedDeviceAction',
     call: (v, a) =>
       staff.revokeSharedDeviceAction({ venueId: a.venues[0].id, deviceId: v.venues[0].device }),
+  },
+  {
+    action: 'cancelDeviceCodeAction',
+    call: (v, a) =>
+      staff.cancelDeviceCodeAction({ venueId: a.venues[0].id, deviceId: v.venues[0].device }),
   },
   {
     action: 'revealCodesAction',

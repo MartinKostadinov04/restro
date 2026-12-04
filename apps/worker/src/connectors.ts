@@ -10,6 +10,9 @@ import type { PaymentProvider, ProviderRef } from '@restro/core'
 import { checkSimPayEnv, createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
 import { createStripeProvider, STRIPE_KIND } from '@restro/stripe'
 
+import type { Logger } from './logger'
+import { createSimPayControl, type SimPayControl } from './payments/sim-pay-control'
+
 export { barsyVenues as tillVenueLinks } from '@restro/db'
 
 /**
@@ -125,4 +128,28 @@ export function simulatedForms(env: NodeJS.ProcessEnv = process.env): SimulatedF
   checkSimPayEnv(env.PAYMENTS_ENV ?? '')
   const engine = simEngine(env)
   return new Map([[SIM_PAY_KIND, (accountRef) => engine.finishConnecting(accountRef)]])
+}
+
+/**
+ * The simulated provider's engine the whole process shares, for a worker of the e2e runs that plays
+ * the guest at the form itself (`src/e2e/pay-harness.ts`), so its payments and the control below
+ * meet the same engine. Null without `WORKER_PAYMENTS_SIM=on`; it throws in production like the
+ * provider does.
+ */
+export function sharedSimPayEngine(env: NodeJS.ProcessEnv = process.env): SimPayEngine | null {
+  if (env.WORKER_PAYMENTS_SIM !== 'on') return null
+  checkSimPayEnv(env.PAYMENTS_ENV ?? '')
+  return simEngine(env)
+}
+
+/**
+ * The simulated provider's control (#597, `payments/sim-pay-control.ts`): a walk or a test outside
+ * this process makes the next hold, capture or release refuse, or the next card be declined. It is
+ * made only where the process runs the simulated provider (`WORKER_PAYMENTS_SIM=on`), over the same
+ * engine as the payment jobs; anywhere else there is none, so the health server never has the route
+ * (D67: absent, not merely guarded). In production it throws, as the provider does.
+ */
+export function simPayControl(env: NodeJS.ProcessEnv, log: Logger): SimPayControl | null {
+  const engine = sharedSimPayEngine(env)
+  return engine === null ? null : createSimPayControl(engine, log)
 }

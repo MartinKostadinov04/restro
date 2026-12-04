@@ -190,6 +190,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D183](decisions/D183.md) | Staging keeps the address Coolify generates; the move to a subdomain of Martin's domain is dropped | firm (Martin 11-30); refines D172 (its Address point); whether the address survives a redeploy is unknown; address superseded by D184 |
 | [D184](decisions/D184.md) | Staging's address is https://restro.leventdev.com | firm (Martin 11-30); supersedes D183's address; refines D172 (Address) |
 | [D185](decisions/D185.md) | D169's edges: a refused greeting may be sent again only while its song still waits, once, and the played mark cannot stand in for the DJ's answer | firm (Martin 12-02); narrows D169 at three edges; needs D164; parts 1 and 3 built by #734, part 2 by #527 |
+| [D186](decisions/D186.md) | An archived staff member's name comes off the bookings they took 18 months after the archiving | firm (Martin 12-03); built by #788; an update through the service write path, never a delete; the booking stays until the venue purge (D83) |
 | [D187](decisions/D187.md) | The provider's mark stays on the song screen in a nightclub: the screen asks for songs, not drinks | firm (Martin 12-03); closes a gap D182 left open; needed before song requests reach a guest |
 | [D188](decisions/D188.md) | The GitHub board is the one register of open items; `open-items.md` is a pointer and `tracker.md` frozen history | pending (Martin's OK, #377) |
 

@@ -37,6 +37,8 @@ vi.mock('@/server/settings/staff-actions', () => ({
   archiveRoleAction: vi.fn(),
   revokeSharedDeviceAction: vi.fn(),
   setPinFallAction: vi.fn(),
+  addDeviceAction: vi.fn(),
+  cancelDeviceCodeAction: vi.fn(),
 }))
 vi.mock('@/lib/auth-client', () => ({
   authClient: {
@@ -147,6 +149,8 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     ],
     accounts: [],
     devices: [],
+    pendingDevices: [],
+    canPairDevices: false,
     held: ['tables.open_close', 'settings.roles', 'settings.reservations'],
     operator: false,
     pinFall: { falls: DEFAULT_FALLS, settingsExist: true },
@@ -521,6 +525,44 @@ describe('Settings › Staff and roles', () => {
   it('says it in Bulgarian', () => {
     renderWithIntl(<StaffPanel view={view()} />, { locale: 'bg' })
     expect(screen.getByTestId('staff-devices-how').textContent).toContain('служебен акаунт')
+  })
+
+  it('lets the owner add a tablet with a code; a paired one is marked, a waiting code can be cancelled (#311)', () => {
+    renderWithIntl(
+      <StaffPanel
+        view={view({
+          canPairDevices: true,
+          devices: [
+            {
+              id: 'dv_0000000000000000000001',
+              name: 'Bar tablet',
+              since: '2026-12-01T20:00:00.000Z',
+              isThisSession: false,
+              paired: true,
+            },
+          ],
+          pendingDevices: [
+            {
+              id: 'dv_0000000000000000000002',
+              name: 'Door tablet',
+              expiresAt: '2026-12-04T20:05:00.000Z',
+            },
+          ],
+        })}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Add a device' })).toBeTruthy()
+    expect(screen.getByTestId('staff-devices').textContent).toContain('Paired with a code')
+    expect(
+      within(screen.getByTestId('staff-devices')).getByRole('button', { name: 'Remove' }),
+    ).toBeTruthy()
+    expect(screen.getByTestId('staff-device-pending').textContent).toContain('Door tablet')
+    expect(screen.getByRole('button', { name: 'Cancel the code' })).toBeTruthy()
+  })
+
+  it('offers no code to anyone but the owner', () => {
+    renderWithIntl(<StaffPanel view={view({ canPairDevices: false })} />)
+    expect(screen.queryByRole('button', { name: 'Add a device' })).toBeNull()
   })
 })
 

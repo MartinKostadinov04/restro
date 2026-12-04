@@ -117,6 +117,7 @@ const TABLES_CHILDREN_FIRST = [
   'sittings',
   'staff_assignments',
   'shared_devices',
+  'device_pairing_codes',
   'venue_roles',
   'staff_members',
   'push_subscriptions',

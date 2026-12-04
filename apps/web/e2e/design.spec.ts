@@ -149,10 +149,10 @@ test('the Studio’s Design subtab opens a page of its own; Settings holds no Ap
     'Studio',
     'Tables & QR',
     'Tonight',
-    'Settings',
+    'Ordering settings',
     'Reservations',
-    'Settings',
-    'Settings',
+    'Reservation settings',
+    'Venue settings',
   ])
   await page.getByRole('tab', { name: 'Design' }).click()
   await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/design`))

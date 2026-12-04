@@ -140,6 +140,11 @@ interface Strings {
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
   /** The same about a booking's prepayment (#584), which has no table: no word assumes one. */
   readonly prepaymentRefunded: (provider: string, source: string) => string
+  /**
+   * The same about a song request's payment (#796), which has no table and no receipt of the POS
+   * (`docs/deliverables/2026-12-03-fiscal-rules-in-app-payments.md` Q4): no storno is asked.
+   */
+  readonly songPaymentRefunded: (provider: string) => string
   /** A refund outside Restro, to the owners (#503): its amount and when Restro saw it. */
   readonly refundOutsideTitle: (venue: string, provider: string, refund: RefundWords) => string
   readonly refundOutsideBody: (refund: RefundWords) => string
@@ -150,6 +155,8 @@ interface Strings {
    * booking's night, where to answer, and that the booking shows by when.
    */
   readonly prepaymentDisputed: (date: string, provider: string) => string
+  /** The same about a song request's payment (#796): no table, no evidence page; answer there. */
+  readonly songPaymentDisputed: (date: string, provider: string) => string
   /** `{provider}` where the provider's name is not known. */
   readonly providerNone: string
   /** A calendar day (`YYYY-MM-DD`) as the language writes it. */
@@ -258,6 +265,7 @@ const EN: Strings = {
     `${table}: a refund was made in ${provider}. Make the storno in ${source}.`,
   prepaymentRefunded: (provider, source) =>
     `A booking’s prepayment was refunded in ${provider}. Make the storno in ${source}.`,
+  songPaymentRefunded: (provider) => `A song request’s card payment was refunded in ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: a ${refund.amount} refund was made in ${provider}’s dashboard or outside Restro${
       refund.time === null || refund.nightly ? '' : ` at ${refund.time}`
@@ -272,6 +280,8 @@ const EN: Strings = {
     `${table}: card dispute on a payment of ${date}. A manager sees the evidence in Restro.`,
   prepaymentDisputed: (date, provider) =>
     `Card dispute on a booking’s prepayment for ${date}. Answer it in ${provider}; the booking in Restro shows by when.`,
+  songPaymentDisputed: (date, provider) =>
+    `Card dispute on a song request’s payment of ${date}. Answer it in ${provider}.`,
   providerNone: 'the payment provider',
   day: (date) => dayWords(date, 'en-GB'),
   reminder: (title) => `Reminder: ${title}`,
@@ -376,6 +386,7 @@ const BG: Strings = {
     `${table}: направено е връщане в ${provider}. Направете сторно в ${source}.`,
   prepaymentRefunded: (provider, source) =>
     `Предплащане по резервация е върнато в ${provider}. Направете сторно в ${source}.`,
+  songPaymentRefunded: (provider) => `Картово плащане за музикална заявка е върнато в ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: направено е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
       refund.time === null || refund.nightly ? '' : ` в ${refund.time}`
@@ -390,6 +401,8 @@ const BG: Strings = {
     `${table}: спор по картово плащане от ${date}. Мениджър вижда доказателствата в Restro.`,
   prepaymentDisputed: (date, provider) =>
     `Спор по картово плащане на предплащане по резервация за ${date}. Отговорете в ${provider}; резервацията в Restro показва до кога.`,
+  songPaymentDisputed: (date, provider) =>
+    `Спор по картово плащане за музикална заявка от ${date}. Отговорете в ${provider}.`,
   providerNone: 'доставчика на плащания',
   day: (date) => dayWords(date, 'bg-BG'),
   reminder: (title) => `Напомняне: ${title}`,
@@ -489,6 +502,11 @@ function refundWordsOf(
     time,
     nightly: details.found === 'nightly',
   }
+}
+
+/** True where the alert is about a song request's payment, which has no table (#796). */
+function aboutSong(alert: AlertWords, context: MessageContext): boolean {
+  return context.tableLabel === null && typeof alert.details.songRequestId === 'string'
 }
 
 /**
@@ -614,6 +632,8 @@ export function alertMessage(
       if (aboutBooking(alert, context)) {
         return { title: words.prepaymentRefunded(provider, source), body: '' }
       }
+      // Nor has a song request's payment (#796), nor a receipt to storno.
+      if (aboutSong(alert, context)) return { title: words.songPaymentRefunded(provider), body: '' }
       return { title: words.paymentRefunded(table, provider, source), body: '' }
     }
     case 'payment_disputed': {
@@ -621,6 +641,9 @@ export function alertMessage(
       // A booking's prepayment has no table (#656): its words name the booking, never a table.
       if (typeof alert.details.reservationId === 'string' && context.tableLabel === null) {
         return { title: words.prepaymentDisputed(day, provider), body: '' }
+      }
+      if (aboutSong(alert, context)) {
+        return { title: words.songPaymentDisputed(day, provider), body: '' }
       }
       return { title: words.paymentDisputed(table, day), body: '' }
     }

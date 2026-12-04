@@ -177,6 +177,13 @@ export const TABLE_ACCESS = {
   venue_roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   staff_assignments: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   shared_devices: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // A bar tablet's one-time pairing codes (migration 0074, D153): marked when used, expired,
+  // locked or cancelled, never deleted by the app; erased with the venue.
+  device_pairing_codes: {
+    tenancy: 'tenant',
+    app: ['SELECT', 'INSERT', 'UPDATE'],
+    purge: PURGED,
+  },
   push_subscriptions: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   // Restro's admin team (D122 §7): the app only reads it; granting is an operator task.
   operators: { tenancy: 'system', app: ['SELECT'] },

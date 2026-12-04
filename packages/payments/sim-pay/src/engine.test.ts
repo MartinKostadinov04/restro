@@ -136,6 +136,75 @@ describe('a card the bank accepts at the hold (guestCardAccepted)', () => {
   })
 })
 
+describe('a card the bank declines (#597)', () => {
+  function awaiting(engine: SimPayEngine) {
+    const account = engine.addNamedAccount('simpay_club_biad')
+    const paymentId = newId('py') as `py_${string}`
+    const made = engine.createHold({
+      accountRef: account,
+      paymentId,
+      currency: 'EUR',
+      amountMinor: 3450,
+      idempotencyKey: `${paymentId}:hold`,
+      description: 'Club Biad, table 45',
+    })
+    if (made.kind !== 'done') throw new Error(`createHold answered ${made.kind}`)
+    return { account, paymentId, ref: made.result.paymentRef }
+  }
+
+  it('declines the next card once, then takes another card at the same form', () => {
+    const { engine } = simPay()
+    const { account, paymentId, ref } = awaiting(engine)
+    engine.declineNextCard()
+    engine.guest.pay(ref)
+    expect(engine.findByPaymentId(account, paymentId)).toMatchObject({
+      value: { status: 'failed', heldMinor: 0, threeDs: 'failed' },
+    })
+    expect(engine.takeNotices().map((notice) => notice.type)).toEqual(['payment.failed'])
+    // The fault is spent: the guest's next card is held.
+    engine.guest.pay(ref)
+    expect(engine.findByPaymentId(account, paymentId)).toMatchObject({
+      value: { status: 'held', heldMinor: 3450, threeDs: 'authenticated' },
+    })
+    expect(engine.takeNotices().map((notice) => notice.type)).toEqual(['payment.held'])
+  })
+
+  it('declines the card a guestCardAccepted engine presents as the hold is made', () => {
+    const engine = new SimPayEngine({
+      clock: new ManualClock(),
+      switches: { guestCardAccepted: true },
+    })
+    engine.declineNextCard()
+    const declined = awaiting(engine)
+    expect(engine.findByPaymentId(declined.account, declined.paymentId)).toMatchObject({
+      value: { status: 'failed' },
+    })
+    const accepted = awaiting(engine)
+    expect(engine.findByPaymentId(accepted.account, accepted.paymentId)).toMatchObject({
+      value: { status: 'held' },
+    })
+  })
+
+  it('is cleared with the other faults', () => {
+    const { engine } = simPay()
+    const { account, paymentId, ref } = awaiting(engine)
+    engine.declineNextCard()
+    engine.clearFaults()
+    engine.guest.pay(ref)
+    expect(engine.findByPaymentId(account, paymentId)).toMatchObject({ value: { status: 'held' } })
+  })
+
+  it('never lets the guest pay a payment that is over', () => {
+    const { engine } = simPay()
+    const { account, ref } = awaiting(engine)
+    engine.guest.decline(ref)
+    expect(
+      engine.release({ accountRef: account, paymentRef: ref, idempotencyKey: 'release-1' }).kind,
+    ).toBe('done')
+    expect(() => engine.guest.pay(ref)).toThrow(/released/)
+  })
+})
+
 describe('a run', () => {
   it('goes inside every ref, and is letters and digits only', () => {
     const clock = new ManualClock()
