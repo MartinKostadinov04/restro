@@ -194,6 +194,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D187](decisions/D187.md) | The provider's mark stays on the song screen in a nightclub: the screen asks for songs, not drinks | firm (Martin 12-03); closes a gap D182 left open; needed before song requests reach a guest |
 | [D188](decisions/D188.md) | The GitHub board is the one register of open items; `open-items.md` is a pointer and `tracker.md` frozen history | pending (Martin's OK, #377) |
 | [D189](decisions/D189.md) | A song request's payment confirmation is the provider's own receipt, sent to an email the guest may leave | firm (Martin 12-04); refines D125 3.7 for song payments only; the fiscal duty it does not satisfy stays with the lawyer (#52) |
+| [D190](decisions/D190.md) | Test catalogues load by operator upload, never through git | firm (Martin 12-04); built by #893, #894, #895; a real venue's menu, prices and pictures never enter the repository |
 
 ## Not repeated here
 `CLAUDE.md` holds the nine rules, the import boundaries, the testing rules and the report format; `docs/agents/lead.md` the lead workflow; the board (https://github.com/users/MartinKostadinov04/projects/1) the open questions and tasks (D188). Proposals (P…), engineering notes, research facts and acceptance runs stay in `docs/tracker.md`, frozen as history on 2026-12-03.
