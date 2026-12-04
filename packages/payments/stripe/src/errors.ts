@@ -151,11 +151,11 @@ export function classify(step: WriteStep, error: unknown): Classified {
     if (intent.success) return wrongState(step, error, intent.data)
     return refused(step === 'capture' ? 'not_held' : 'not_supported', error)
   }
-  // A field of the request Stripe refused as invalid (D189 point 8): a value we built wrong or one
-  // the guest typed, not the venue's account. A capture refused for a field stays
-  // `capture_refused` below, because the owner must hear of a live hold Stripe will not capture
-  // (D127 3.14). The refusal's `detail` may carry the refused value (a guest's email) and must be
-  // stripped before anything logs or stores it.
+  // A field of the request Stripe refused as invalid (#902): a value we built wrong or one the
+  // guest typed, not the venue's account. A capture refused for a field stays `capture_refused`
+  // below, because the owner must hear of a live hold Stripe will not capture (D127 3.14). The
+  // refusal's `detail` may carry the refused value (a guest's email) and must be stripped before
+  // anything logs or stores it (D189 point 8).
   if (
     step !== 'capture' &&
     e.rawType === 'invalid_request_error' &&
