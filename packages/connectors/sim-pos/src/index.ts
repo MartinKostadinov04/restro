@@ -46,21 +46,25 @@ export {
   type CatalogueSection,
   type LoadedMenuPackage,
   loadMenuPackage,
+  MAX_MENU_JSON_BYTES,
   MENU_PACKAGE_BASE,
   MenuPackageError,
   type MenuPackageInput,
 } from './menu-package'
 export {
+  assertUploadableName,
   buildEngine,
   DEFAULT_SCENARIO_NAME,
   listScenarioNames,
   loadScenarioFile,
   type ResolvedScenario,
   readingLogin,
+  readScenarioFile,
   type ScenarioFile,
   ScenarioFileError,
   type ScenarioMenu,
   ScenarioMenuSchema,
+  uploadedScenarioDir,
 } from './scenario-file'
 export {
   CAUTIOUS,

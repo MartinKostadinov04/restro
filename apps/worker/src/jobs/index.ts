@@ -31,6 +31,7 @@ import { createResendSender } from '../email/sender'
 import type { Logger } from '../logger'
 import { createAlertJobs, telegramClientOf } from './alerts'
 import { createBarsyJobs } from './barsy'
+import { createCatalogueUploadJob } from './catalogue-upload'
 import { createConnectionJobs } from './connection'
 import { createDbBackupJob, pgDump } from './db-backup'
 import { createFloorJobs } from './floor'
@@ -155,6 +156,12 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     config.send || config.posSync
       ? [...createConnectionJobs({ sim: config.sim }), ...createPreOpeningJobs({ sim: config.sim })]
       : []
+  // An operator's test catalogue (#895, D190): where the web app and the worker share an import
+  // folder. It needs no sealing key and no POS sync: the simulated POS has no credentials, and the
+  // job refuses itself in production.
+  const upload = config.catalogueUpload ?? null
+  const uploadJobs =
+    upload === null ? [] : [createCatalogueUploadJob({ ...upload, sim: config.sim })]
   // The alerts (#83) need no POS and no sealing key: delivery runs where the Telegram token or the
   // Web Push keys are set, and the watchdog ping where its address is.
   const alertJobs = config.alerts === undefined ? [] : createAlertJobs({ alerts: config.alerts })
@@ -219,6 +226,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
       ...sendJobs,
       ...connectionJobs,
       ...publishJobs,
+      ...uploadJobs,
       ...noticeJobs,
       ...guestEmailJobs,
       ...alertJobs,
@@ -234,6 +242,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
       ...sendJobs,
       ...connectionJobs,
       ...publishJobs,
+      ...uploadJobs,
       ...noticeJobs,
       ...guestEmailJobs,
       ...alertJobs,
@@ -249,6 +258,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     ...sendJobs,
     ...connectionJobs,
     ...publishJobs,
+    ...uploadJobs,
     ...noticeJobs,
     ...guestEmailJobs,
     ...alertJobs,

@@ -191,6 +191,7 @@ export {
   SERVICE_STATEMENT_TIMEOUT,
   type ServiceOptions,
 } from './engine'
+export { holdsOperatorGrant } from './grants'
 export {
   type HoldRow,
   partOf,

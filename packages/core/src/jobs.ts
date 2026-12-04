@@ -99,6 +99,12 @@ export const JOB_NAMES = {
    */
   floorReadTick: 'floor-read-tick',
   /**
+   * Load an operator's test catalogue (`menu.json`, #895, D190) into one venue of a simulated POS:
+   * the simulator serves it, and the venue's menu is brought to it through `apply()` as one full
+   * read. Sent only by the upload route outside production; the worker refuses it in production.
+   */
+  catalogueUpload: 'catalogue-upload',
+  /**
    * Read one table's POS bills through the service connector and record the reading (#74): the
    * bill every phone at the table is served, and the sitting's end when it shows the bill closed.
    * One per table at a time. The minute tick queues it for open tables; the guest API queues it
@@ -432,6 +438,25 @@ export const GuestEmailJobSchema = z.strictObject({
 })
 export type GuestEmailJob = z.output<typeof GuestEmailJobSchema>
 
+/**
+ * The largest test catalogue (`menu.json`) an operator may upload (#895, D190): the web app refuses
+ * a bigger body while it streams it, and the worker's loader refuses a bigger file again.
+ */
+export const MAX_CATALOGUE_UPLOAD_BYTES = 2 * 1024 * 1024
+
+/**
+ * `catalogue-upload` (#895): the upload `importId` names the folder its `menu.json` waits in, and
+ * `userId` is the operator who sent it (the worker checks the grant again before it loads).
+ */
+export const CatalogueUploadJobSchema = z.strictObject({
+  tenantId,
+  integrationId,
+  venueId,
+  importId: idSchema('im'),
+  userId: z.string().min(1).max(200),
+})
+export type CatalogueUploadJob = z.output<typeof CatalogueUploadJobSchema>
+
 /** The payload schema of each job that carries one. */
 export const JOB_PAYLOADS = {
   [JOB_NAMES.barsyConnect]: BarsyConnectJobSchema,
@@ -440,6 +465,7 @@ export const JOB_PAYLOADS = {
   [JOB_NAMES.assetFetch]: AssetFetchJobSchema,
   [JOB_NAMES.placesRead]: VenueSyncJobSchema,
   [JOB_NAMES.floorRead]: VenueSyncJobSchema,
+  [JOB_NAMES.catalogueUpload]: CatalogueUploadJobSchema,
   [JOB_NAMES.tableRead]: TableReadJobSchema,
   [JOB_NAMES.orderSend]: OrderSendJobSchema,
   [JOB_NAMES.connectionProbe]: ConnectionProbeJobSchema,
@@ -481,6 +507,7 @@ export const EXCLUSIVE_JOBS: ReadonlySet<string> = new Set<string>([
   JOB_NAMES.assetVariants,
   JOB_NAMES.placesRead,
   JOB_NAMES.floorRead,
+  JOB_NAMES.catalogueUpload,
   JOB_NAMES.tableRead,
 ])
 

@@ -61,6 +61,7 @@ export const ID_KINDS = [
   'sg',
   'sq',
   'pl',
+  'im',
 ] as const
 
 /** One of the id kind prefixes. */
@@ -93,6 +94,8 @@ export type EventId = Id<'ev'>
 export type JobId = Id<'jb'>
 /** Id of an integration (one configured barsy installation). */
 export type IntegrationId = Id<'in'>
+/** Id of an uploaded test catalogue (#895): names its folder on the server's disk. */
+export type ImportId = Id<'im'>
 /** Id of a user who can sign in to the admin. */
 export type UserId = Id<'us'>
 /** Id of a source record (one raw object exactly as a source returned it). */

@@ -39,6 +39,9 @@ services:
       LOCAL_ASSET_DIR: /data/assets
       LOCAL_PUBLISH_DIR: /data/cdn
       WORKER_REVEAL_URL: http://worker:8081
+      # An operator's test catalogue (#895, D190) waits here, on the volume the worker shares, until
+      # the worker loads it and removes it.
+      CATALOGUE_IMPORT_DIR: /data/imports
       # No Cloudflare in front of staging: the guest's address is the last X-Forwarded-For entry,
       # the one the platform's proxy adds; headers a visitor can send (CF-Connecting-IP, X-Real-IP)
       # are ignored by the wrong-code limiter.
@@ -154,6 +157,10 @@ services:
       R2_BACKUP_ENDPOINT: ${R2_BACKUP_ENDPOINT:-}
       # The folder of uploaded scenarios, the same volume as the simulator's (D190, #894).
       SIM_POS_SCENARIO_DIR: /sim-scenarios
+      # An operator's test catalogue (#895, D190): the folder the web app leaves it in, and the
+      # simulator's control token the worker loads it with.
+      CATALOGUE_IMPORT_DIR: /data/imports
+      SIM_POS_CONTROL_TOKEN: ${SIM_POS_CONTROL_TOKEN:?}
     volumes:
       - restro-data:/data
       # Uploaded test catalogues (D190): the worker reads the simulator's scenario by name.
