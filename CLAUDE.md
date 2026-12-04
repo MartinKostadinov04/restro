@@ -80,6 +80,7 @@ The full `pnpm test`, `pnpm build` and the whole Playwright suite are CI's job, 
 - **Logs:** structured (pino), never personal data, never secrets.
 - **Tests:** unit for pure logic, fast-check property tests for rules 5, 6 and 8, integration tests on Postgres for `apply()` and RLS, contract tests for every face.
 - **Deliverables (D114):** research, an opinion, a process map or a review is a file in `docs/deliverables/` (`docs/agents/domain.md` → Deliverables).
+- **Pronouns:** a guest, owner, waiter, DJ or any other person is "they" in every line you add or change (Martin 12-04); merged decision files stay as written.
 - **Git (D179):** a short-lived branch per task, `<area>/<slug>` (e.g. `ad/01-menus`), cut from `staging`, with its pull request into `staging` unless your ticket names another base; conventional commit messages.
 
 ## Report format (final message of every agent task)
