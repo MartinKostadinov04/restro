@@ -7,7 +7,8 @@
 //                 and table codes are tombstoned (never reissued; a code by its hash since #70),
 //                 its files are taken off the
 //                 CDN and the organisation's index written again. Items the till or another
-//                 venue still uses stay.
+//                 venue still uses stay. Its paired tablets' own sign-in accounts go with their
+//                 device rows (#863, D153: `eraseVenueDevices`).
 //   purge-tick    daily: what is due in every organisation: venues 30 days in the bin, binned
 //                 menus, POS instances removed 30 days ago (D91: their till layer, records and
 //                 links, the items that came only from them and no menu places, their sections
@@ -330,7 +331,7 @@ async function deleteRows(tx: PurgeTx, table: string, where: SQL): Promise<reado
 /**
  * Every service row of a venue (#84, D83: a venue purge erases all of them), children before the
  * rows they name: the paying, the night's rows, the Log, the readings and locks, sent orders,
- * sittings, the closed days, the venue's roles, assignments and shared devices, then the
+ * sittings, the closed days, the venue's roles and assignments, a tablet's pairing codes, then the
  * reservations side and the song requests (#521). The organisation's staff members are not the venue's and stay (the staff step
  * lets them go).
  *
@@ -375,7 +376,8 @@ const VENUE_SERVICE_TABLES = [
   'service_days',
   'staff_assignments',
   'venue_roles',
-  'shared_devices',
+  // `shared_devices` is not here: `eraseVenueDevices` erases the venue's devices after this list,
+  // through the routine that takes their own accounts with them (#863).
   // A bar tablet's pairing codes (D153, #311): they name the venue alone.
   'device_pairing_codes',
   // Reservations (#361): children before the rows they name.
@@ -411,6 +413,8 @@ const VENUE_TABLES_ELSEWHERE: Readonly<Record<string, string>> = {
   tags: 'purgeVenue, by venue',
   menu_routes: 'purgeVenue, by venue',
   tables: 'purgeVenue, after the service step (a spot and a place name a table)',
+  shared_devices:
+    "eraseVenueDevices, after the service step: the routine purge_device_accounts erases the venue's devices and their own accounts (#863)",
   bars: 'purgeVenue, after the tables that name their bar',
   areas: 'purgeVenue, after its tables',
   venue_slug_history: 'purgeVenue, by venue',
@@ -522,6 +526,50 @@ async function deleteVenueService(tx: PurgeTx, venueId: string, counts: Counts):
   }
 }
 
+/**
+ * A purged venue's shared devices, and the sign-in accounts of its paired tablets with them (#863;
+ * D153, #311; D83). A tablet paired with a one-time code has a Better Auth user of its own, named
+ * by its device row (`shared_devices.account_user_id`). The purge role holds no privilege on any
+ * `auth_*` table, so the devices go through `restro.purge_device_accounts` (migration 0075), the
+ * one routine that role may call: in one statement it erases the venue's device rows and keeps the
+ * accounts they named, then erases those accounts that are still plainly a tablet's (device email,
+ * a member of no other organisation, named by no device, staff row, operator or push subscription
+ * anywhere), their sessions and member rows by cascade. The routine finds the accounts itself
+ * because nothing could afterwards: once the device rows are gone no row names them, and while a
+ * row names one its ON DELETE RESTRICT key keeps the account. It raises unless it runs in this
+ * tenant's scope on a venue in the bin, which `purgeVenue` has checked by now.
+ *
+ * Two steps of this file's own come first. The device rows are counted, since the routine answers
+ * only how many accounts it erased. A tablet's Web Push subscriptions are its account's (a paired
+ * tablet subscribes as itself, `subscribePushAction`), and their key into `auth_user` is ON DELETE
+ * RESTRICT: they go here, read through the device rows, so the routine can erase the account.
+ */
+async function eraseVenueDevices(
+  tx: PurgeTx,
+  tenantId: string,
+  venueId: string,
+  counts: Counts,
+): Promise<void> {
+  const devices = await tx.execute<{ n: number }>(
+    sql`select count(*)::int as n from restro.shared_devices where venue_id = ${venueId}`,
+  )
+  count(
+    counts,
+    'push_subscriptions',
+    await deleteRows(
+      tx,
+      'push_subscriptions',
+      sql`user_id in (select account_user_id from restro.shared_devices
+                      where venue_id = ${venueId} and account_user_id is not null)`,
+    ),
+  )
+  const erased = await tx.execute<{ accounts: number }>(
+    sql`select restro.purge_device_accounts(${tenantId}, ${venueId}) as accounts`,
+  )
+  counts.shared_devices = (counts.shared_devices ?? 0) + (devices.rows[0]?.n ?? 0)
+  counts.device_accounts = (counts.device_accounts ?? 0) + (erased.rows[0]?.accounts ?? 0)
+}
+
 async function logPurge(
   tx: PurgeTx,
   tenantId: string,
@@ -578,6 +626,7 @@ export async function purgeVenue(
     ).map((row) => row.id)
 
     await deleteVenueService(tx, venueId, counts)
+    await eraseVenueDevices(tx, tenantId, venueId, counts)
     count(
       counts,
       'menu_routes',

@@ -48,6 +48,7 @@ import {
   KEYS_WITHOUT_A_STEP,
   keysWithoutAStep,
   purgeKeysNotAccountedFor,
+  ROUTINE_ERASED_TABLES,
 } from '../src/jobs/purge-keys'
 import { closeServiceDays, dueServiceDays } from '../src/jobs/service-day'
 import {
@@ -1047,6 +1048,110 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     ).not.toEqual([])
   })
 
+  it("takes a purged venue's paired tablets' own accounts with it, and no other venue's (#863)", async () => {
+    // A tablet paired with a one-time code (D153): its own user on the reserved domain, a member
+    // of the organisation, a session, a sign-in account row, and a Web Push subscription it made
+    // as itself. One at the venue being purged, one at another venue of the same organisation.
+    async function pairedTablet(venue: string) {
+      const userId = newId('us')
+      await query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Restro device',
+        `device-${userId.slice(3, 27).toLowerCase()}@devices.restro.invalid`,
+      ])
+      await query(
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${randomUUID()}`, tenantId, userId],
+      )
+      const sessionId = `se-${randomUUID()}`
+      await query(
+        `insert into restro.auth_session (id, expires_at, token, user_id)
+         values ($1, now() + interval '1 year', $2, $3)`,
+        [sessionId, `tk-${randomUUID()}`, userId],
+      )
+      await query(
+        `insert into restro.auth_account (id, account_id, provider_id, user_id)
+         values ($1, $2, 'device-pairing', $2)`,
+        [`ac-${randomUUID()}`, userId],
+      )
+      const deviceId = newId('dv')
+      await query(
+        `insert into restro.shared_devices
+           (id, tenant_id, venue_id, name, session_id, account_user_id, credential_hash, source,
+            actor, job_id)
+         values ($1, $2, $3, 'Bar tablet', $4, $5, $6, $7, $8, $9)`,
+        [deviceId, tenantId, venue, sessionId, userId, 'd'.repeat(64), ...SEED],
+      )
+      return { userId, deviceId }
+    }
+    const authRows = async (userId: string) =>
+      (
+        await query<{ users: number; sessions: number; members: number; accounts: number }>(
+          `select (select count(*)::int from restro.auth_user where id = $1) as users,
+                  (select count(*)::int from restro.auth_session where user_id = $1) as sessions,
+                  (select count(*)::int from restro.auth_member where user_id = $1) as members,
+                  (select count(*)::int from restro.auth_account where user_id = $1) as accounts`,
+          [userId],
+        )
+      )[0]
+
+    const { venueId: gone } = await venueWithTable('Tablet Bar')
+    const { venueId: stays } = await venueWithTable('Other Tablet Bar')
+    const tablet = await pairedTablet(gone)
+    const push = await pushSubscription(tablet.userId, null)
+    const neighbour = await pairedTablet(stays)
+    // A browser a staff account marked shared itself: a device row with no account of its own.
+    await query(
+      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+       values ($1, $2, $3, 'Till browser', 'session-staff', $4, $5, $6)`,
+      [newId('dv'), tenantId, gone, ...SEED],
+    )
+    await query(`update restro.venues set archived_at = now() - interval '31 days' where id = $1`, [
+      gone,
+    ])
+
+    const root = await mkdtemp(path.join(tmpdir(), 'restro-device-purge-'))
+    try {
+      const store = new LocalPublishStore({ rootDir: root })
+      const result = await purgeVenue({ purgePool, pool, store }, { tenantId, venueId: gone })
+      expect(result.status).toBe('purged')
+      if (result.status !== 'purged') return
+      expect(result.counts).toMatchObject({
+        shared_devices: 2,
+        device_accounts: 1,
+        push_subscriptions: 1,
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+
+    expect(await query('select 1 from restro.shared_devices where venue_id = $1', [gone])).toEqual(
+      [],
+    )
+    expect(await authRows(tablet.userId)).toEqual({
+      users: 0,
+      sessions: 0,
+      members: 0,
+      accounts: 0,
+    })
+    expect(await exists('push_subscriptions', push, 'endpoint_hash')).toBe(false)
+    // The other venue's tablet, of the same organisation, is untouched.
+    expect(await exists('shared_devices', neighbour.deviceId)).toBe(true)
+    expect(await authRows(neighbour.userId)).toEqual({
+      users: 1,
+      sessions: 1,
+      members: 1,
+      accounts: 1,
+    })
+    // The purge log counts the accounts under their own name.
+    const [log] = await query<{ counts: Record<string, number> }>(
+      `select counts from restro.purge_log where kind = 'venue' and subject_id = $1`,
+      [gone],
+    )
+    expect(log?.counts).toMatchObject({ shared_devices: 2, device_accounts: 1 })
+  })
+
   it('erases a night of song requests on its date, the supporter before his payment (#521)', async () => {
     const { venueId: v } = await venueWithTable('Song Bar')
     // Past the record cutoff: everything of that night goes, and the supporter's row must go
@@ -1332,18 +1437,22 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
   })
 
   it('names every foreign key into a table it may erase, and no other (D67, #522)', async () => {
-    // Both sides out of Postgres: the tables the purge role may delete from, and the keys that
-    // point into them. A key with no answer aborts the step it falls in and erases nothing.
+    // Both sides out of Postgres: the tables the purge role may delete from, with the ones it
+    // erases through a routine (`auth_user`, #863), and the keys that point into them. A key with
+    // no answer aborts the step it falls in and erases nothing.
     const keys = (
       await query<{ key: string }>(
         `select c.conrelid::regclass::text || '.' || c.conname as key
            from pg_constraint c
           where c.contype = 'f' and c.connamespace = 'restro'::regnamespace
-            and c.confrelid::regclass::text in (
-                  select 'restro.' || quote_ident(table_name)
-                    from information_schema.role_table_grants
-                   where grantee = 'restro_purge' and privilege_type = 'DELETE'
-                     and table_schema = 'restro')`,
+            and (c.confrelid::regclass::text in (
+                   select 'restro.' || quote_ident(table_name)
+                     from information_schema.role_table_grants
+                    where grantee = 'restro_purge' and privilege_type = 'DELETE'
+                      and table_schema = 'restro')
+                 or c.confrelid in (select ('restro.' || quote_ident(t))::regclass
+                                      from unnest($1::text[]) as t))`,
+        [ROUTINE_ERASED_TABLES],
       )
     ).map((row) => row.key.replace(/^restro\./, '').replace(/"/g, ''))
     expect(keys.length).toBeGreaterThan(100)

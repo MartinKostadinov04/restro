@@ -6,9 +6,10 @@
 //   table there must exist (so a new table cannot dodge the check by not having tenant_id);
 // - no view in `restro` runs with its owner's rights (security_invoker) and no materialized view
 //   exists there: each would read past row-level security;
-// - the one SECURITY DEFINER function, D121's guest lookup by table-code hash, is pinned exactly
-//   (body, search path, return columns, its only caller restro_app): any other, or any change to
-//   it, fails here first.
+// - the two SECURITY DEFINER functions, D121's guest lookup by table-code hash and the venue
+//   purge's erasing of its tablets' accounts (#863), are pinned exactly (body, search path,
+//   return type, their only caller: restro_app for the one, restro_purge for the other, PUBLIC
+//   revoked from both): any other, or any change to them, fails here first.
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -46,6 +47,13 @@ interface DefinerRow {
 /** Migration 0029's lookup body, whitespace collapsed. Changing it is a guardrail change (D67). */
 const GUEST_LOOKUP_BODY =
   "SELECT t.tenant_id, t.venue_id, t.id, t.code_generation, CASE WHEN v.archived_at IS NOT NULL OR v.unpublished_at IS NOT NULL THEN 'venue_not_live' WHEN t.hidden OR a.hidden OR a.archived_at IS NOT NULL THEN 'hidden' ELSE 'live' END FROM restro.tables AS t JOIN restro.areas AS a ON a.tenant_id = t.tenant_id AND a.id = t.area_id JOIN restro.venues AS v ON v.tenant_id = t.tenant_id AND v.id = t.venue_id WHERE t.qr_code_hash = code_hash AND t.archived_at IS NULL AND NOT t.is_payment_table"
+
+/**
+ * Migration 0075's body, whitespace collapsed (#863). It may erase `auth_user` rows, which no role
+ * may delete otherwise: changing it is a guardrail change (D67).
+ */
+const DEVICE_ACCOUNTS_BODY =
+  "DECLARE account_ids text[]; erased integer; BEGIN IF purge_device_accounts.tenant_id IS NULL OR purge_device_accounts.venue_id IS NULL OR purge_device_accounts.tenant_id IS DISTINCT FROM nullif(pg_catalog.current_setting('app.tenant_id', true), '') THEN RAISE EXCEPTION 'purge_device_accounts: not called in the scope of tenant %', purge_device_accounts.tenant_id USING ERRCODE = 'insufficient_privilege'; END IF; IF NOT EXISTS ( SELECT 1 FROM restro.venues AS v WHERE v.tenant_id = purge_device_accounts.tenant_id AND v.id = purge_device_accounts.venue_id AND v.archived_at IS NOT NULL ) THEN RAISE EXCEPTION 'purge_device_accounts: venue % of tenant % is not in the bin', purge_device_accounts.venue_id, purge_device_accounts.tenant_id USING ERRCODE = 'object_not_in_prerequisite_state'; END IF; WITH gone AS ( DELETE FROM restro.shared_devices AS d WHERE d.tenant_id = purge_device_accounts.tenant_id AND d.venue_id = purge_device_accounts.venue_id RETURNING d.account_user_id ) SELECT coalesce(array_agg(gone.account_user_id) FILTER (WHERE gone.account_user_id IS NOT NULL), '{}') INTO account_ids FROM gone; WITH users AS ( DELETE FROM restro.auth_user AS u WHERE u.id = ANY (account_ids) AND u.email LIKE '%@devices.restro.invalid' AND NOT EXISTS ( SELECT 1 FROM restro.auth_member AS m WHERE m.user_id = u.id AND m.organization_id <> purge_device_accounts.tenant_id ) AND NOT EXISTS (SELECT 1 FROM restro.shared_devices AS s WHERE s.account_user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.staff_members AS sm WHERE sm.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.operators AS o WHERE o.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.push_subscriptions AS p WHERE p.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.auth_invitation AS i WHERE i.inviter_id = u.id) RETURNING u.id ) SELECT count(*)::integer INTO erased FROM users; RETURN erased; END"
 
 describe.skipIf(!hasDatabase)('row-level security guard', () => {
   const access: Record<string, TableAccess> = TABLE_ACCESS
@@ -176,7 +184,7 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
     expect(rows.map((row) => row.problem)).toEqual([])
   })
 
-  it('the only SECURITY DEFINER function is the pinned guest lookup (D121)', async () => {
+  it('the only SECURITY DEFINER functions are the pinned guest lookup (D121) and device-account purge (#863)', async () => {
     const { rows } = await owner.query<DefinerRow>(
       `select p.oid::regprocedure::text as signature, l.lanname as language,
               p.provolatile as volatility, p.proconfig as config,
@@ -191,7 +199,8 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
        from pg_proc p
        join pg_language l on l.oid = p.prolang
        join pg_roles o on o.oid = p.proowner
-       where p.pronamespace = $1::regnamespace and p.prosecdef`,
+       where p.pronamespace = $1::regnamespace and p.prosecdef
+       order by p.oid::regprocedure::text`,
       [APP_SCHEMA],
     )
     expect(rows).toEqual([
@@ -207,6 +216,19 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
         // the owner is `postgres`, which has BYPASSRLS).
         ownerBypassesRls: true,
         callers: ['restro_app'],
+      },
+      {
+        signature: 'restro.purge_device_accounts(text,text)',
+        language: 'plpgsql',
+        volatility: 'v',
+        config: ['search_path=pg_catalog, restro'],
+        result: 'integer',
+        body: DEVICE_ACCOUNTS_BODY,
+        // It needs no BYPASSRLS (it refuses unless `app.tenant_id` is its tenant, and the policies
+        // then show it that tenant's rows); the owner is the same as the lookup's.
+        ownerBypassesRls: true,
+        // The purge role alone (D83): not the app, not PUBLIC.
+        callers: ['restro_purge'],
       },
     ])
   })
