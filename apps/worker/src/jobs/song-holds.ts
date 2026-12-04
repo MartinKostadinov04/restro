@@ -258,10 +258,12 @@ async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void>
   if (outcome.kind === 'refused') {
     await step('refused', outcome.refusal.code)
     // The one refusal that says the provider would not take a field of our request: for this call
-    // that field is the address the guest left (#915; D189 point 1a). It cannot happen today - no
+    // that field is the address the guest left (#915; D189 point 1a). It should not happen - no
     // address Restro's own boundary accepts was refused when the provider's sandbox was measured
-    // (#898) - so one occurrence means the provider changed its check, and nothing else here can
-    // tell Restro's team. Raised before the release, because the release is retried by itself
+    // (#898) - so one occurrence means something changed that cannot be seen from here: the
+    // provider's check, our own schema, or the provider itself. Which one is for the reader of the
+    // alert to find out, and nothing else here can tell Restro's team that there is anything to
+    // look at. Raised before the release, because the release is retried by itself
     // (`earlier`) and this is not. No other code raises it: a `not_supported`, a `capture_refused`
     // or a card decline are not this.
     //

@@ -535,7 +535,7 @@ export interface SongHoldEmailRefusedRequest {
 /**
  * `songs.hold_email_refused`: the provider refused this song request's hold because of the email
  * the guest left for the provider's own confirmation of the payment (#915; D189 point 1a). A guest
- * lost a request that would have gone through had he typed nothing, and nothing retries it, so
+ * lost a request that would have gone through had they typed nothing, and nothing retries it, so
  * Restro's team is told — the venue is not, because the venue cannot act on a defect of ours.
  *
  * **It carries no address and no refusal detail, and cannot** (D189 point 8, absolute). The

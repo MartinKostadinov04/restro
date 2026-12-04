@@ -607,10 +607,11 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   // --- A hold the provider refused over the guest's own email (#915; D189 points 1a and 8) -----
   //
   // `request_invalid` is the one refusal that says the provider would not take a field of our
-  // request, and on this call the only field a guest fills is the address he left for the
+  // request, and on this call the only field a guest fills is the address they left for the
   // provider's own confirmation. No address Restro's own boundary accepts was refused when the
-  // provider's sandbox was measured (#898), so this cannot happen today: one occurrence means the
-  // provider changed its check, and the alert exists so that nobody has to notice by hand.
+  // provider's sandbox was measured (#898), so this should not happen: one occurrence means
+  // something changed where nobody would see it, and the alert exists so that nobody has to
+  // notice by hand.
   //
   // The refusal's `detail` here is written as the provider's really are - **it quotes the address
   // back** - and the test's last act is to read everything that was written down and find neither

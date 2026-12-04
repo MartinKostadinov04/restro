@@ -1,4 +1,4 @@
-// **Nothing of the guest can reach the alert that says the provider refused his email** (#915;
+// **Nothing of the guest can reach the alert that says the provider refused their email** (#915;
 // D189 points 1a and 8, which is absolute: the address is in no log and in no Log).
 //
 // This is the rule, not a spot check, so it is read three ways rather than asserted once:
@@ -26,7 +26,9 @@ import { type AlertLocale, alertMessage, type MessageContext } from '../alert-te
 import { SONG_COMMANDS } from './commands'
 
 const COMMAND = 'songs.hold_email_refused'
-const PAYMENT_ID = 'py_915AlertTest'
+/** An id of the shape the command's schema takes: the prefix and exactly 22 base62 characters. */
+const PAYMENT_ID = 'py_915EmailRefusalAlertAa'
+const SONG_REQUEST_ID = 'sq_915EmailRefusalAlertBb'
 
 /** What the guest typed on the pay step. */
 const ADDRESS = 'guest.typed.this@example.com'
@@ -102,7 +104,7 @@ describe('the words of the alert', () => {
     source: 'the POS',
   })
 
-  it('name the venue and say the email is the cause, without ever carrying one', () => {
+  it('name the venue, the lost request and the refused email, without ever carrying one', () => {
     for (const locale of ['bg', 'en'] as const) {
       const message = alertMessage(
         { kind: SONG_HOLD_EMAIL_REFUSED_KIND, details: {} },
@@ -123,7 +125,7 @@ describe('the words of the alert', () => {
     // the details at all, so that a later writer who does put something there cannot leak it.
     const details = {
       paymentId: PAYMENT_ID,
-      songRequestId: 'sq_915AlertTest',
+      songRequestId: SONG_REQUEST_ID,
       receiptEmail: ADDRESS,
       detail: DETAIL,
       code: 'request_invalid',

@@ -445,7 +445,7 @@ export const SONG_COMMANDS = {
     handle: captureSongHold,
   }),
   // The provider refused the hold because of the email the guest left for its own confirmation
-  // (#915; D189 point 1a): a defect of ours that costs a guest his request, so Restro's team is
+  // (#915; D189 point 1a): a defect of ours that costs a guest their request, so Restro's team is
   // told. The command carries the payment and nothing else — there is no field on it for the
   // address or for the provider's own words about it, which quote the address back (D189 point 8).
   'songs.hold_email_refused': defineCommand({

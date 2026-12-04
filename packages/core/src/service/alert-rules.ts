@@ -297,7 +297,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
   // A hold the provider refused over the guest's email (#915). No address our own boundary accepts
   // was refused when the provider's sandbox was measured with fifteen of them (#898), so this
-  // cannot happen today and one occurrence means the provider changed its check: it is a signal to
+  // should not happen at all; one occurrence means something changed where nobody would see it,
+  // and which side changed is exactly what the reader has to go and find out. It is a signal to
   // look, never a task. The first message waits 5 minutes, so a burst of refusals is one message;
   // one an hour per venue after that is ample to notice a change. No reminder: nobody at a venue
   // can act on it and only a code change ends it, so a reminder would nag about our own defect.
