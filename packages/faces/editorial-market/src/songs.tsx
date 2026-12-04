@@ -24,9 +24,10 @@
 // row shows the report and the venue's reply only from the host's own reading (D72), and nothing in
 // the block states when an answer will come (D165).
 //
-// The music provider's brand mark, its link and its terms' link stand with the results (D182 point
-// 6): the shell owns the piece (`songSourceView`), this only draws it, and it is drawn whenever the
-// search is.
+// The music provider's brand mark and its link out are drawn once for each block that shows the
+// provider's titles (the search, the decision, his own requests) and never on a row; the sentence
+// with the link to its terms is drawn once at the foot of the page, in every state (D182 point 6).
+// The shell owns the pieces (`songSourceView`), this only draws them.
 
 import {
   SONG_LIMITS,
@@ -131,7 +132,7 @@ function SongMark({ words }: { readonly words: Words }) {
 function SongTerms({ words }: { readonly words: Words }) {
   const source = songSourceView()
   return (
-    <div data-testid="song-source" className="sg-source">
+    <div data-testid="song-source" className="sg-source sg-foot">
       <p className="sg-terms" data-testid="song-source-sentence">
         {words.source.termsBefore}
         <a

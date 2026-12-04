@@ -264,6 +264,9 @@ export const SONGS_CSS = `${TOKENS}
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.sg-foot {
+  margin-top: calc(32px * var(--rm-space) + 8px);
+}
 .sg-chosen {
   margin: 0;
   font-family: var(--rm-font-heading);
