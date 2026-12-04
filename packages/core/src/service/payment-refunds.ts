@@ -652,6 +652,8 @@ async function markStorno(
     .for('update')
   if (refund === undefined) return refused(null, 'refund_missing')
   const { payment } = locked
+  // A song request's payment has no POS bill and no receipt (#869): there is no storno to record.
+  if (payment.songRequestId !== null) return refused(null, 'invalid_command')
   if (refund.failedAt !== null) return refused(null, 'refund_failed')
   if (done) {
     // A second answer is refused: the first person's is kept (decision log 5.4).

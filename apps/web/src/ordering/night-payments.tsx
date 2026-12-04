@@ -75,7 +75,6 @@ export function NightPayFixRows({
 }) {
   const t = useTranslations('tonight')
   const tableName = useTableName()
-  const songName = useSongName()
   return (
     <>
       {payments.fix.map((row) => (
@@ -120,14 +119,11 @@ export function NightPayFixRows({
           data-testid="night-fix-storno"
         >
           {t('nt_fix_pay', {
-            // A booking's prepayment has no table (#584): the line names the booking; a song
-            // payment's names its song request (#796).
+            // A booking's prepayment has no table (#584): the line names the booking.
             table:
-              entry.song != null
-                ? t('sq_bk_in', { song: songName(entry.song, entry.paymentNumber) })
-                : entry.booking === null
-                  ? tableName(entry.table, entry.numbered)
-                  : t('st_bk', { party: entry.booking }),
+              entry.booking === null
+                ? tableName(entry.table, entry.numbered)
+                : t('st_bk', { party: entry.booking }),
             what: `${t('nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
           })}
         </li>
@@ -414,9 +410,12 @@ export function NightRefunds({
               : `${failedText} · ${t('lg_pay_refund_seen')} · ${who(refund.seen.by)}, ${refund.seen.time}`
             : refund.sending
               ? t('py_refund_sending')
-              : refund.storno === null
-                ? t('nt_fix_storno')
-                : t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
+              : refund.storno !== null
+                ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
+                : // A song payment's refund has no storno to wait for (#869): its row says nothing.
+                  refund.song != null
+                  ? ''
+                  : t('nt_fix_storno')
           // A refund Restro sent for a line marked "Not served" names who asked (148).
           const state =
             refund.requestedBy === null || refund.requestedBy === undefined

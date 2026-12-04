@@ -95,8 +95,6 @@ export interface ActionRow {
     readonly paymentNumber: string
     /** The party whose booking's prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
-    /** The song request whose payment was refunded (#796); null or absent for any other payment. */
-    readonly song?: PaymentSong | null
     /** The refund's amount, without the tip for a reader who sees none. */
     readonly amountMinor: number
     /** The refund's true amount: the manager's PIN sheet alone shows it. */
@@ -115,7 +113,7 @@ export interface ActionRow {
     readonly paymentNumber: string
     /** As `storno.booking`: the party of a booking's prepayment, else null (#656). */
     readonly booking: string | null
-    /** As `storno.song` (#796). */
+    /** The song request whose payment is disputed (#796); null or absent for any other payment. */
     readonly song?: PaymentSong | null
     readonly amountMinor: number | null
     readonly serviceDate: string
@@ -129,8 +127,6 @@ export interface ActionRow {
     readonly amountMinor: number
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
-    /** As `storno.song` (#796). */
-    readonly song?: PaymentSong | null
   }
   /** A waiter call's requests (#180), in the venue's list order. */
   readonly callKinds?: readonly CallWaiterKind[]
@@ -788,7 +784,6 @@ export function buildTonightView(input: {
         paymentId: refund.paymentId,
         paymentNumber: refund.paymentNumber,
         booking: refund.booking?.partyLabel ?? null,
-        song: refund.song,
         amountMinor: refund.amountMinor,
         chargeMinor: refund.chargeMinor,
         serviceDate: refund.serviceDate,
@@ -811,7 +806,6 @@ export function buildTonightView(input: {
         paymentId: refund.paymentId,
         amountMinor: refund.amountMinor,
         booking: refund.booking?.partyLabel ?? null,
-        song: refund.song,
       },
     })
   }
