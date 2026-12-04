@@ -4,7 +4,8 @@
 // one switch per module. A switch saves at once, says so with Undo, and a refusal is an error toast
 // that names the fix (the writer's three refusals). The owner switches; everyone else reads the
 // switches and a line saying who can. A hand-made venue's Ordering is off and says why. Song
-// requests have their row, off, until they are built (T82).
+// requests show as they are saved, and their switch is locked for everyone: only Restro moves it,
+// until the abuse limits are settled (#879, #911).
 import type { VenueModules } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useId, useOptimistic } from 'react'
@@ -98,13 +99,19 @@ export function ModulesCard({
           disabled={!canSwitch || pending}
           onChange={(on) => change('reservations', on)}
         />
+        {/*
+          Song requests show the venue's real state and no owner may move them: the demo club's are
+          on (#911) and every other venue's are off, and in both cases only Restro switches them,
+          until the abuse limits are settled (#879). So `disabled` and the reason are unconditional,
+          unlike Ordering's, whose lock depends on the source; `onChange` is never reached.
+        */}
         <ModuleRow
           id={`${id}-song-requests`}
           module="song_requests"
           name={t('md_song_requests')}
           line={t('md_song_requests_line')}
-          reason={null}
-          checked={false}
+          reason={t('md_song_requests_locked')}
+          checked={shown.song_requests}
           disabled
           onChange={() => undefined}
         />

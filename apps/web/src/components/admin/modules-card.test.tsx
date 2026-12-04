@@ -22,6 +22,9 @@ const VENUE = 'vn_0000000000000000000001'
 const EMAIL = 'owner@example.com'
 const ON = { ordering: true, reservations: true, song_requests: false }
 const OFF = { ordering: false, reservations: false, song_requests: false }
+/** The staging demo club: song requests on, and still no owner who can move them (#911). */
+const SONGS_ON = { ordering: true, reservations: true, song_requests: true }
+const SONGS_LOCKED = 'Only Restro switches this module on or off.'
 
 const row = (module: string) => {
   const found = document.querySelector(`[data-module="${module}"]`)
@@ -33,16 +36,42 @@ const switchOf = (module: string) => within(row(module)).getByRole('switch')
 beforeEach(() => vi.clearAllMocks())
 
 describe('ModulesCard', () => {
-  it('draws a switch per module as saved, song requests off until built', () => {
+  it('draws a switch per module as saved', () => {
     renderWithIntl(<ModulesCard venueId={VENUE} email={EMAIL} modules={ON} takesOrders canSwitch />)
     expect(screen.getByRole('heading', { name: 'Modules' })).toBeTruthy()
     expect(switchOf('ordering').getAttribute('aria-checked')).toBe('true')
     expect(switchOf('reservations').getAttribute('aria-checked')).toBe('true')
     expect(switchOf('song_requests').getAttribute('aria-checked')).toBe('false')
-    expect(switchOf('song_requests').hasAttribute('disabled')).toBe(true)
     expect(screen.getByText('Ordering at the table and Tonight')).toBeTruthy()
     expect(screen.getByText('Reservations, the plan and the guests')).toBeTruthy()
+    expect(screen.getByText("Song requests from guests and the DJ's screen")).toBeTruthy()
     expect(screen.queryByTestId('modules-read-only')).toBeNull()
+  })
+
+  it.each([
+    ['on, as the staging demo club has them', SONGS_ON, 'true'],
+    ['off, as every other venue has them', ON, 'false'],
+  ] as const)(
+    'shows song requests %s, locked either way and saying only Restro moves them',
+    (_state, modules, checked) => {
+      renderWithIntl(
+        <ModulesCard venueId={VENUE} email={EMAIL} modules={modules} takesOrders canSwitch />,
+      )
+      expect(switchOf('song_requests').getAttribute('aria-checked')).toBe(checked)
+      expect(switchOf('song_requests').hasAttribute('disabled')).toBe(true)
+      expect(within(row('song_requests')).getByTestId('modules-reason').textContent).toBe(
+        SONGS_LOCKED,
+      )
+    },
+  )
+
+  it('locks song requests for the owner too, and never calls the action for them', async () => {
+    renderWithIntl(
+      <ModulesCard venueId={VENUE} email={EMAIL} modules={SONGS_ON} takesOrders canSwitch />,
+    )
+    await userEvent.click(switchOf('song_requests'))
+    expect(switchModuleAction).not.toHaveBeenCalled()
+    expect(switchOf('song_requests').getAttribute('aria-checked')).toBe('true')
   })
 
   it('switches a module on and offers Undo, which switches it back', async () => {
@@ -97,6 +126,10 @@ describe('ModulesCard', () => {
     expect(screen.getByTestId('modules-read-only').textContent).toBe(
       "Only the organisation's owner switches modules.",
     )
+    // Both are true at once, so neither hides the other.
+    expect(within(row('song_requests')).getByTestId('modules-reason').textContent).toBe(
+      SONGS_LOCKED,
+    )
   })
 
   it('keeps a hand-made venue’s Ordering off and says why', () => {
@@ -135,5 +168,9 @@ describe('ModulesCard', () => {
     expect(screen.getByRole('heading', { name: 'Модули' })).toBeTruthy()
     expect(screen.getByText('Заявки за песни')).toBeTruthy()
     expect(screen.getByText('Поръчки на масата и Тази вечер')).toBeTruthy()
+    expect(screen.getByText('Заявки за песни от гостите и екранът на диджея')).toBeTruthy()
+    expect(within(row('song_requests')).getByTestId('modules-reason').textContent).toBe(
+      'Само Restro включва и изключва този модул.',
+    )
   })
 })
