@@ -5073,10 +5073,15 @@ export const songSupports = restro.table(
      * one. So a guest's address never outlives his hold.
      *
      * It is here, on the guest's own support row, and **not on `payments`**: `song_supports` exists
-     * only for song requests, so a bill payment, a group payment and a booking's prepayment cannot
-     * carry one at all and D125 3.7 stays true for them by construction. This is also already the
-     * guest-private row (`guest_session_hash`, `guest_name`, `card_hash`), with the sweep that
-     * clears the private ones.
+     * only for song requests, and the create-hold call takes the address from this row alone, so no
+     * bill payment, group payment or booking prepayment can put one in front of the payment
+     * provider, and D125 3.7 stays whole for them by construction. Do not read that as "only a song
+     * request has an address": `payments.receipt_email`, two thousand lines up, is a different
+     * thing of the same name (migration 0041, #186, D127) — the address a guest leaves so the
+     * **POS** issues the venue's own electronic receipt, erased by `payments_erase_receipt_email`
+     * when the payment leaves `PAYMENT_EMAIL_STATES` and never passed to a payment provider. This
+     * row is also already the guest-private one (`guest_session_hash`, `guest_name`, `card_hash`),
+     * with the sweep that clears the private ones.
      */
     receiptEmail: text('receipt_email'),
     /** This guest's payment; null only on a free request, which has none (D162). */
