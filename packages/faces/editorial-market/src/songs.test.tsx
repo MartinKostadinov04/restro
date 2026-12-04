@@ -260,7 +260,7 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
       hits: [{ providerRef: 'abc', title: 'A', artist: 'B' }],
     })
     const source = screen.getByTestId('song-source')
-    const mark = within(source).getByTestId('song-source-mark')
+    const mark = within(screen.getByTestId('song-mark-block')).getByTestId('song-source-mark')
     const view = songSourceView()
     expect(mark.getAttribute('href')).toBe(view.markHref)
     expect(mark.getAttribute('href')).toMatch(/^https:\/\//)
@@ -278,6 +278,7 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
       `${words.source.termsBefore}${words.source.terms}${words.source.termsAfter}`,
     )
     expect(sentence.querySelector('a')).toBe(within(source).getByTestId('song-source-terms'))
+    expect(source.querySelector('img')).toBeNull()
     expect(within(source).getByTestId('song-source-terms').getAttribute('href')).toMatch(
       /^https:\/\/.*terms/,
     )
@@ -286,6 +287,67 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
   it('draws the mark with an empty result list too: it stands wherever the search does', () => {
     draw(locale, { query: '', searchStatus: 'idle', hits: [] })
     expect(screen.getByTestId('song-source-mark')).toBeTruthy()
+  })
+
+  // D182 point 6, Martin 12-04: the mark shows once for each block of provider-sourced titles
+  // and never on a row. Counted, so a mark added to a row fails here.
+  const marks = (root: ParentNode) => root.querySelectorAll('[data-testid="song-mark-block"]')
+
+  it('draws the mark once on the decide step (and no terms sentence in it), inside the decide panel', () => {
+    const { container } = draw(locale, { picked: PICKED })
+    expect(marks(container).length).toBe(1)
+    const panel = screen.getByRole('region', { name: words.decide.title })
+    expect(marks(panel).length).toBe(1)
+    expect(panel.querySelector('[data-testid="song-source"]')).toBeNull()
+  })
+
+  it('draws the mark once above his own requests, and never inside a row', () => {
+    const rows = [request(), request({ id: 'sq_zyxwvutsrqponmlkjihgfe' as Mine['id'] })]
+    const { container } = draw(locale, {}, { ...STATE, door: 'closed', mine: rows })
+    expect(marks(container).length).toBe(1)
+    const section = screen.getByRole('region', { name: words.mine.title })
+    expect(marks(section).length).toBe(1)
+    const list = section.querySelector('ul.sg-mine')
+    expect(list?.querySelectorAll('li').length).toBe(2)
+    expect(list && marks(list).length).toBe(0)
+    expect(section.querySelector('li [data-testid="song-mark-block"]')).toBeNull()
+    const mark = marks(section)[0]
+    const heading = section.querySelector('h2')
+    if (!mark || !heading || !list) throw new Error('the section is missing a part')
+    // Above the list, below the heading.
+    expect(heading.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mark.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('draws the mark once beside several results, and never inside a result row', () => {
+    const hits = [
+      { providerRef: 'aaa', title: 'A', artist: 'B' },
+      { providerRef: 'bbb', title: 'C', artist: 'D' },
+      { providerRef: 'ccc', title: 'E', artist: 'F' },
+    ]
+    const { container } = draw(locale, { query: 'abc', searchStatus: 'done', hits })
+    expect(marks(container).length).toBe(1)
+    expect(container.querySelectorAll('ul.sg-results li').length).toBe(3)
+    expect(container.querySelector('li [data-testid="song-mark-block"]')).toBeNull()
+  })
+
+  it('says the terms sentence exactly once, at the foot of the page, in every state', () => {
+    const states: readonly [Partial<SongsBinding>, SongsState][] = [
+      [{ picked: PICKED }, STATE],
+      [{ query: 'abc', searchStatus: 'done', hits: [PICKED] }, STATE],
+      [{}, { ...STATE, door: 'closed', mine: [request()] }],
+      [{}, { ...STATE, door: 'off' }],
+      [{ stage: 'loading', state: null }, STATE],
+      [{ stage: 'failed', state: null }, STATE],
+    ]
+    for (const [over, state] of states) {
+      const { container, unmount } = draw(locale, over, state)
+      expect(container.querySelectorAll('[data-testid="song-source"]').length).toBe(1)
+      expect(container.querySelectorAll('[data-testid="song-source-terms"]').length).toBe(1)
+      const main = container.querySelector('main.sg-page')
+      expect(main?.lastElementChild?.getAttribute('data-testid')).toBe('song-source')
+      unmount()
+    }
   })
 
   it('never says "round" or "кръг"', () => {

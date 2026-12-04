@@ -89,11 +89,15 @@ function Panel({
   )
 }
 
-/** The provider's mark, its link and its terms' link: one piece, never trimmed (D182 point 6). */
-function SongSource({ words }: { readonly words: Words }) {
+/**
+ * The provider's mark and its link out, once for each block that shows provider-sourced titles
+ * (search, decide, his own requests) and never on a row (D182 point 6, Martin 12-04). The terms
+ * link is a separate piece, `SongTerms`, shown once on the page.
+ */
+function SongMark({ words }: { readonly words: Words }) {
   const source = songSourceView()
   return (
-    <div data-testid="song-source" className="sg-source">
+    <div data-testid="song-mark-block" className="sg-source">
       <a
         href={source.markHref}
         target="_blank"
@@ -115,6 +119,19 @@ function SongSource({ words }: { readonly words: Words }) {
           height={source.mark.height}
         />
       </a>
+    </div>
+  )
+}
+
+/**
+ * The link to the provider's terms, in its own sentence: exactly once, at the foot of the song
+ * screen, in every state (D182 point 6: the terms link is owed once by the client, the mark once
+ * per block). Never trimmed: the sentence is whole, with its link.
+ */
+function SongTerms({ words }: { readonly words: Words }) {
+  const source = songSourceView()
+  return (
+    <div data-testid="song-source" className="sg-source">
       <p className="sg-terms" data-testid="song-source-sentence">
         {words.source.termsBefore}
         <a
@@ -196,7 +213,7 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
           {words.search.wider}
         </button>
       ) : null}
-      <SongSource words={words} />
+      <SongMark words={words} />
     </Panel>
   )
 }
@@ -297,6 +314,7 @@ function Decide({
           ? words.decide.sending
           : words.decide.send(songAmountText(total, price.currency, locale))}
       </button>
+      <SongMark words={words} />
     </Panel>
   )
 }
@@ -1055,6 +1073,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
           {state.mine.length > 0 ? (
             <section aria-label={words.mine.title}>
               <h2 className="sg-heading">{words.mine.title}</h2>
+              <SongMark words={words} />
               <ul className="sg-mine">
                 {state.mine.map((request) => (
                   <Mine
@@ -1102,6 +1121,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
         {state === null ? null : <p className="sg-venue">{state.venueName}</p>}
         <h1 className="sg-title">{words.title}</h1>
         {body}
+        <SongTerms words={words} />
       </main>
     </div>
   )
