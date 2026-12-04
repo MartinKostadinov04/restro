@@ -115,6 +115,7 @@ worker and never the web app.
 | `PUBLIC_BASE_URL` | ✓ | ✓ | | `<staging address>`: the address in that link, and on the web app the table QR codes' default. The worker refuses `GUEST_LINK_KEY` without it |
 | `STRIPE_NOTICE_SECRET` | ✓ | | | the signing secret of the test-mode endpoint (§8); can be blank at the first deploy |
 | `STRIPE_SECRET_KEY` | | ✓ | | the `rk_test_…` key |
+| `MUSIC_SEARCH_API_KEY` | ✓ | ✓ | | the music service's key, one value for the whole platform, the same in both (#911, D182). Blank means a guest's song search answers that the service is unavailable, while every song already in our own table stays searchable, and the worker registers no nightly song refresh |
 | `DATABASE_URL_BACKUP` | | ✓ | | the backup role's (`restro_backup`) string, built like `DATABASE_URL` and ending the same `sslmode=verify-full&sslrootcert=/tmp/supabase-ca.crt`; blank means no backup job (#339, D143) |
 | `BACKUP_STORE` | | ✓ | | `r2` |
 | `R2_ACCOUNT_ID` | | ✓ | | the Cloudflare account id (names the account, grants nothing) |
@@ -286,7 +287,7 @@ sheet are reached from the venue inside the app.
 | The ported floor plan, the Club design, and the legal details with the privacy link | — |
 | Ordering every night 22:00–06:00, the location check off, and the guest services: ordering, the bag and the bill, waiter calls, Pay | Card payments: the venue's Settings → Paying → Connect, Stripe's hosted test onboarding. It needs `STRIPE_SECRET_KEY` (worker), `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (web build) and `STRIPE_NOTICE_SECRET` (web), all in Coolify (§5, §8). Until then a guest's Pay is refused |
 | Reservations: the rules, the booking page open (guests ask for a night and an Area; staff confirm) | Prepayments: switched on in Reservations settings once card payments are connected. Guest emails need `RESEND_API_KEY`, `GUEST_EMAIL_FROM_ADDRESS`, `GUEST_LINK_KEY` and `PUBLIC_BASE_URL` (worker); `GUEST_LINK_KEY` and `PUBLIC_BASE_URL` on web too |
-| The Ordering and Reservations modules on | Song requests: not built yet. Their switch stays off and needs no key |
+| The Ordering, Reservations and Song requests modules on | Song requests: the guest's search and the nightly refresh need `MUSIC_SEARCH_API_KEY` (web and worker), in Coolify (§5). Until you paste it a search answers that the service is unavailable, and songs already in our own table stay searchable. The run switches the module on for this demo club only; the owner's own switch in Settings → Modules stays locked, on every venue, until the abuse limits are decided |
 | The published menu, booking file and QR files, written by the worker's publish job | Receipts by email: `RECEIPT_FROM_ADDRESS` with `RESEND_API_KEY` (worker). Staff push alerts: `VAPID_PUBLIC_KEY` (web and worker), `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (worker). Telegram: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_TEAM_CHAT_ID` (worker) |
 
 **If it fails:** send the lead the run number and the name of the red step. Its messages name
