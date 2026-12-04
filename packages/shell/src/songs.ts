@@ -46,6 +46,28 @@ export interface SongSourceFiles {
 }
 
 /**
+ * Every mark this app can actually draw, with its files. A key must be one the provider publishes
+ * (`SongSourceMark`, so a typo is a compile error), and its files must be in `public/provider/`.
+ *
+ * `Partial` is the point: the provider publishes three marks, and only the one whose files we hold
+ * can be shown. To add another, download its files to `apps/web/public/provider/`, add its entry
+ * here, and add it to `ARTWORK` in `apps/web/src/guest/provider-artwork.test.ts`, which pins the
+ * PNG bytes, dimensions and sha256 of what the provider published.
+ */
+const MARK_FILES = {
+  developed_with: {
+    // Google names these files after the logo's own ink colour, not the background: `-dark.png` is
+    // the near-black wordmark rgb(40,40,40), `-light.png` the white one. So the LIGHT scheme gets
+    // `-dark.png` and the DARK scheme `-light.png`; the other way round is white on white.
+    light: '/provider/developed-with-youtube-dark.png',
+    dark: '/provider/developed-with-youtube-light.png',
+  },
+} as const satisfies Partial<Record<SongSourceMark, SongSourceFiles>>
+
+/** A mark this app can draw: one the provider publishes, whose files are in the repo. */
+export type DrawableSongSourceMark = keyof typeof MARK_FILES
+
+/**
  * What must stand next to the song results. `mark` is the one in use: the guidelines' own test
  * ("removing the functionality would render the application nonfunctional or not useful") points
  * to *developed with* for this screen (D182 point 6). Which mark, and where on the screen, are
@@ -54,21 +76,10 @@ export interface SongSourceFiles {
 export const SONG_SOURCE = {
   /** The provider's name as its own marks write it. */
   name: 'YouTube',
-  mark: 'developed_with' as SongSourceMark,
+  /** Only a mark whose files are here: `DrawableSongSourceMark` refuses one we cannot draw. */
+  mark: 'developed_with' satisfies DrawableSongSourceMark,
   /** Each mark's file, served from this app's own `public/provider/` and never from a venue's assets. */
-  markFiles: {
-    developed_with: {
-      // Google names these files after the logo's own ink colour, not the background: `-dark.png` is
-      // the near-black wordmark rgb(40,40,40), `-light.png` the white one. So the LIGHT scheme gets
-      // `-dark.png` and the DARK scheme `-light.png`; the other way round is white on white.
-      light: '/provider/developed-with-youtube-dark.png',
-      dark: '/provider/developed-with-youtube-light.png',
-    },
-    // Gap: these two files are not in the repo (follow-up of #726), so both schemes name one path.
-    // Unreachable while `mark` is `developed_with`.
-    logo: { light: '/provider/youtube-logo.svg', dark: '/provider/youtube-logo.svg' },
-    icon: { light: '/provider/youtube-icon.svg', dark: '/provider/youtube-icon.svg' },
-  } satisfies Record<SongSourceMark, SongSourceFiles>,
+  markFiles: MARK_FILES,
   /**
    * The mark's size on the page. The file is 700x250 with the provider's clear space baked in
    * (2.80:1), so 227 wide draws their wordmark at about 160x20, over the brand site's 20 dp
