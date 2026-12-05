@@ -13,8 +13,8 @@
 // when it is not). The Send jobs (#77) add guests' sent orders to a POS as a waiter would; WORKER_SEND
 // switches them (unset, they follow WORKER_POS_SYNC), and they need no sealing key. The closing-hour
 // tick (#82) needs nothing but the database. The connection probe (#79) runs wherever a POS is
-// read or written to: a breaker that pauses must probe to lift; the pre-opening check (#82) runs
-// with it.
+// read or written to: a breaker that pauses must probe to lift; the pre-opening check (#82) and
+// the idle check of a quiet connection (D192) run with it.
 // The database backup (ticket #320) runs where the backup role's connection is set; without it no
 // dump is taken, and the log says so once.
 // The payment jobs (#110) read the POS too, so they run beside the floor reading when the worker
@@ -36,6 +36,7 @@ import { createConnectionJobs } from './connection'
 import { createDbBackupJob, pgDump } from './db-backup'
 import { createFloorJobs } from './floor'
 import { createGuestEmailJob } from './guest-email'
+import { createIdleCheckJobs } from './idle-check'
 import { createSendJobs } from './order-send'
 import { orderTidyTick } from './order-tidy'
 import { createPaymentRecoveryJob } from './payment-recovery'
@@ -151,10 +152,15 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   const sendJobs = config.send
     ? [...createSendJobs({ sim: config.sim }), ...createStockJobs({ sim: config.sim })]
     : []
-  // The pre-opening check (#82) probes a POS like the connection probe does, so it runs with it.
+  // The pre-opening check (#82) and the idle check of a quiet connection during service hours
+  // (D192) probe a POS like the connection probe does, so they run with it.
   const connectionJobs =
     config.send || config.posSync
-      ? [...createConnectionJobs({ sim: config.sim }), ...createPreOpeningJobs({ sim: config.sim })]
+      ? [
+          ...createConnectionJobs({ sim: config.sim }),
+          ...createIdleCheckJobs({ sim: config.sim }),
+          ...createPreOpeningJobs({ sim: config.sim }),
+        ]
       : []
   // An operator's test catalogue (#895, D190): where the web app and the worker share an import
   // folder. It needs no sealing key and no POS sync: the simulated POS has no credentials, and the

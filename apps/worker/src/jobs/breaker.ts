@@ -246,6 +246,17 @@ export class ConnectionBreakers {
     return this.#serial(ref, () => this.#load(env, ref))
   }
 
+  /**
+   * When the last good call or probe on the instance was, as this process saw it (the diagnosis's
+   * last good call, #918); null when it saw none. The idle check (D192) is skipped after one.
+   */
+  lastGoodAt(ref: ConnectionRef): number | null {
+    const at = this.#diagnoses.get(`${ref.tenantId}:${ref.integrationId}`)?.lastGood?.at
+    if (at === undefined) return null
+    const parsed = Date.parse(at)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+
   /** Whether an order may go: `hold` means a probe must be good first. */
   async gate(env: BreakerEnvironment, ref: ConnectionRef): Promise<BreakerGate> {
     return breakerGate(await this.state(env, ref), env.now().getTime())
@@ -253,40 +264,63 @@ export class ConnectionBreakers {
 
   /** Feeds the breaker what happened, writes what it answers, and queues the next probe. */
   record(env: BreakerEnvironment, ref: ConnectionRef, event: BreakerEvent): Promise<BreakerState> {
-    return this.#serial(ref, async () => {
-      const key = `${ref.tenantId}:${ref.integrationId}`
-      const before = await this.#load(env, ref)
-      const now = env.now().getTime()
-      const stepped = stepBreaker(before, event, now, this.#random)
-      // What is seen is kept whatever the breaker decides; it decides without it.
-      const noted = noteDiagnosis(this.#diagnoses.get(key) ?? emptyDiagnosis(), event, now)
-      // A new pause starts with its own probes only: none from an earlier pause or the watch.
-      const opened = stepped.actions.some((action) => action.kind === 'pause')
-        ? stepped.state.open
-        : null
-      const diagnosis = opened === null ? noted : diagnosisSince(noted, opened.since)
-      this.#diagnoses.set(key, diagnosis)
-      let after = stepped.state
-      try {
-        for (const action of stepped.actions) {
-          after = await act(env, ref, after, action, event, now, diagnosis)
-        }
-        if (
-          stepped.actions.length === 0 &&
-          after.open !== null &&
-          JSON.stringify(after.open) !== JSON.stringify(before.open)
-        ) {
-          after = await progress(env, ref, after, event, now, diagnosis)
-        }
-      } catch (error) {
-        // The step is kept in memory; the next one writes again.
-        env.log.error({ integrationId: ref.integrationId, err: error }, 'a breaker step failed')
+    return this.#serial(ref, () => this.#step(env, ref, event))
+  }
+
+  /**
+   * As `record`, unless `skip` says no, asked in the same serialised step with the state the event
+   * would meet: null when it was not recorded. The idle check (D192) drops its answer this way
+   * when a pause or the breaker's own probes began while it was asking.
+   */
+  recordUnless(
+    env: BreakerEnvironment,
+    ref: ConnectionRef,
+    event: BreakerEvent,
+    skip: (state: BreakerState) => Promise<boolean>,
+  ): Promise<BreakerState | null> {
+    return this.#serial(ref, async () =>
+      (await skip(await this.#load(env, ref))) ? null : this.#step(env, ref, event),
+    )
+  }
+
+  /** One step of the instance's breaker; callers run it through `#serial`. */
+  async #step(
+    env: BreakerEnvironment,
+    ref: ConnectionRef,
+    event: BreakerEvent,
+  ): Promise<BreakerState> {
+    const key = `${ref.tenantId}:${ref.integrationId}`
+    const before = await this.#load(env, ref)
+    const now = env.now().getTime()
+    const stepped = stepBreaker(before, event, now, this.#random)
+    // What is seen is kept whatever the breaker decides; it decides without it.
+    const noted = noteDiagnosis(this.#diagnoses.get(key) ?? emptyDiagnosis(), event, now)
+    // A new pause starts with its own probes only: none from an earlier pause or the watch.
+    const opened = stepped.actions.some((action) => action.kind === 'pause')
+      ? stepped.state.open
+      : null
+    const diagnosis = opened === null ? noted : diagnosisSince(noted, opened.since)
+    this.#diagnoses.set(key, diagnosis)
+    let after = stepped.state
+    try {
+      for (const action of stepped.actions) {
+        after = await act(env, ref, after, action, event, now, diagnosis)
       }
-      this.#states.set(key, after)
-      const at = nextProbeAt(after)
-      if (at !== null && at !== nextProbeAt(before)) await queueProbe(env, ref, at)
-      return after
-    })
+      if (
+        stepped.actions.length === 0 &&
+        after.open !== null &&
+        JSON.stringify(after.open) !== JSON.stringify(before.open)
+      ) {
+        after = await progress(env, ref, after, event, now, diagnosis)
+      }
+    } catch (error) {
+      // The step is kept in memory; the next one writes again.
+      env.log.error({ integrationId: ref.integrationId, err: error }, 'a breaker step failed')
+    }
+    this.#states.set(key, after)
+    const at = nextProbeAt(after)
+    if (at !== null && at !== nextProbeAt(before)) await queueProbe(env, ref, at)
+    return after
   }
 }
 

@@ -366,6 +366,9 @@ describe('buildJobs', () => {
       // The connection probe (#79) runs wherever a POS is read or written to.
       JOB_NAMES.connectionProbe,
       JOB_NAMES.connectionTick,
+      // The idle check of a quiet connection (D192) probes a POS like the connection probe.
+      JOB_NAMES.connectionIdleCheck,
+      JOB_NAMES.connectionIdleTick,
       // The pre-opening check (#82) probes a POS like the connection probe.
       JOB_NAMES.preOpeningTick,
       JOB_NAMES.publishMenu,
@@ -438,6 +441,9 @@ describe('buildJobs', () => {
       JOB_NAMES.stockTick,
       JOB_NAMES.connectionProbe,
       JOB_NAMES.connectionTick,
+      // The idle check of a quiet connection (D192) probes a POS like the connection probe.
+      JOB_NAMES.connectionIdleCheck,
+      JOB_NAMES.connectionIdleTick,
       // The pre-opening check (#82) probes a POS like the connection probe.
       JOB_NAMES.preOpeningTick,
       JOB_NAMES.publishMenu,
