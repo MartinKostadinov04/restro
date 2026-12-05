@@ -301,6 +301,46 @@ describe("the Log's sentences", () => {
     )
   })
 
+  it('words a connection pause by its cause, in both languages (#921)', () => {
+    const start = (cause: LogLineView['cause'], failure?: LogLineView['failure']) =>
+      line('pause.started', {
+        scope: { kind: 'connection', name: null },
+        cause,
+        ...(failure === undefined ? {} : { failure }),
+      })
+    const refused = { class: 'refused' as const, ms: null, team: null }
+    const WORDS = [
+      ['training_mode', 'Mistral is in training mode', 'Mistral е в режим на обучение'],
+      [
+        'fiscal_device',
+        "Mistral's fiscal device isn't working",
+        'фискалното устройство на Mistral не работи',
+      ],
+      ['credentials', "Mistral refused Restro's login", 'Mistral отказа влизането на Restro'],
+      [
+        'no_rights',
+        "Restro's user in Mistral lacks a right it needs",
+        'потребителят на Restro в Mistral няма нужните права',
+      ],
+      [
+        'cash_desk_missing',
+        "Restro's cash desk is missing in Mistral",
+        'касата на Restro липсва в Mistral',
+      ],
+      ['period_closed', 'the day is closed in Mistral', 'денят в Mistral е приключен'],
+      ['other', 'a problem with Mistral', 'проблем с Mistral'],
+    ] as const
+    for (const [cause, en, bg] of WORDS) {
+      // The refusal's own cause is the words: "refused the request" is not said as well.
+      expect(logSentence(start(cause, refused), context('en', new Set()))).toBe(
+        `Ordering paused: the connection to Mistral · ${en}`,
+      )
+      expect(logSentence(start(cause, refused), context('bg', new Set()))).toBe(
+        `Поръчките са спрени: връзката с Mistral · ${bg}`,
+      )
+    }
+  })
+
   it('words the settings and staff entries by name, never by id', () => {
     const en = context('en', new Set())
     expect(logSentence(line('role.changed', { subject: 'Manager' }), en)).toBe(

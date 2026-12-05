@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // Restro's own pause (RR-58, D120): nobody at the venue can lift it, so only the Restro team's
 // session sees its button, and tapping it lifts as the team. A staff pause keeps its own button.
+
+import { stringsFor } from '@restro/shell'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
 import type { PauseBanner, TonightView } from '@/server/tonight/view'
 import { renderWithIntl } from '@/test-utils'
 
@@ -33,9 +34,14 @@ const restro: PauseBanner = {
   barName: null,
   who: null,
   at: '21:10',
+  cause: 'pos_unreachable',
 }
 
-function draw(over: Partial<TonightView>) {
+function draw(over: Partial<TonightView>, locale: 'en' | 'bg' = 'en') {
+  return renderBanner(over, locale)
+}
+
+function renderBanner(over: Partial<TonightView>, locale: 'en' | 'bg') {
   const view = {
     venueId: VENUE,
     source: 'Mistral',
@@ -46,10 +52,11 @@ function draw(over: Partial<TonightView>) {
     can: { lift: true },
     ...over,
   } as unknown as TonightView
-  renderWithIntl(
+  return renderWithIntl(
     <RunProvider>
       <PauseBanners view={view} />
     </RunProvider>,
+    { locale },
   )
 }
 
@@ -92,6 +99,83 @@ describe('the banner of an unfinished Paying setup (RR-O1)', () => {
     )
     expect(screen.getByRole('link', { name: 'Finish setup' }).getAttribute('href')).toBe(
       `/venues/${VENUE}/ordering/settings?section=paying`,
+    )
+  })
+})
+
+describe('the words of a Restro pause, by cause (#921)', () => {
+  const banner = (cause: PauseBanner['cause']): Partial<TonightView> => ({
+    banners: [{ ...restro, cause }],
+  })
+  const WORDS: readonly [NonNullable<PauseBanner['cause']>, string, string][] = [
+    [
+      'pos_unreachable',
+      "Restro paused ordering because it can't reach Mistral. It resumes by itself when the connection is back. You don't need to do anything.",
+      'Restro спря поръчките, защото няма връзка с Mistral. Ще ги пусне сам, щом връзката се върне. Не е нужно да правите нищо.',
+    ],
+    [
+      'unconfirmed_orders',
+      "Restro paused ordering because orders couldn't be confirmed in Mistral. Check those orders in the Log. Ordering resumes by itself when Mistral answers again.",
+      'Restro спря поръчките, защото поръчки не можаха да се потвърдят в Mistral. Проверете ги в Дневника. Поръчките се пускат сами, щом Mistral отговори отново.',
+    ],
+    [
+      'training_mode',
+      'Mistral is in training mode, so Restro paused ordering. Switch Mistral back to live mode; ordering resumes by itself.',
+      'Mistral е в режим на обучение, затова Restro спря поръчките. Върнете Mistral в нормален режим и поръчките ще се пуснат сами.',
+    ],
+    [
+      'fiscal_device',
+      "Mistral's fiscal device isn't working, so Restro paused ordering. Fix the fiscal device; ordering resumes by itself.",
+      'Фискалното устройство на Mistral не работи, затова Restro спря поръчките. Оправете фискалното устройство и поръчките ще се пуснат сами.',
+    ],
+    [
+      'credentials',
+      "Mistral refused Restro's login, so Restro paused ordering. The owner should check Restro's user in Mistral.",
+      'Mistral отказа влизането на Restro, затова Restro спря поръчките. Собственикът трябва да провери потребителя на Restro в Mistral.',
+    ],
+    [
+      'no_rights',
+      "Restro's user in Mistral lacks a right it needs, so Restro paused ordering. The owner should check its rights in Mistral.",
+      'Потребителят на Restro в Mistral няма нужните права, затова Restro спря поръчките. Собственикът трябва да провери правата му в Mistral.',
+    ],
+    [
+      'cash_desk_missing',
+      "Restro's cash desk is missing in Mistral, so Restro paused ordering. The owner should set it up again in Mistral.",
+      'Касата на Restro липсва в Mistral, затова Restro спря поръчките. Собственикът трябва да я настрои отново в Mistral.',
+    ],
+    [
+      'period_closed',
+      'The day is closed in Mistral, so Restro paused ordering. Open the new day in Mistral; ordering resumes by itself.',
+      'Денят в Mistral е приключен, затова Restro спря поръчките. Отворете новия ден в Mistral и поръчките ще се пуснат сами.',
+    ],
+  ]
+
+  it.each(WORDS)('words %s in English and Bulgarian', (cause, en, bg) => {
+    const first = renderBanner(banner(cause), 'en')
+    expect(screen.getByTestId('pause-banner').textContent).toBe(en)
+    first.unmount()
+    renderBanner(banner(cause), 'bg')
+    expect(screen.getByTestId('pause-banner').textContent).toBe(bg)
+  })
+
+  it('says "a problem" for a cause with no words, never its code', () => {
+    const first = renderBanner(banner(null), 'en')
+    expect(screen.getByTestId('pause-banner').textContent).toBe(
+      "Restro paused ordering because of a problem with Mistral. Restro's team has been told.",
+    )
+    first.unmount()
+    renderBanner(banner(null), 'bg')
+    expect(screen.getByTestId('pause-banner').textContent).toBe(
+      'Restro спря поръчките заради проблем с Mistral. Екипът на Restro е уведомен.',
+    )
+  })
+
+  it('keeps the guest page’s one calm line (D120)', () => {
+    expect(stringsFor('en_US').services.sentNotSentPaused).toBe(
+      'Ordering is paused, please call a waiter.',
+    )
+    expect(stringsFor('bg_BG').services.sentNotSentPaused).toBe(
+      'Поръчките са спрени, моля, повикайте сервитьор.',
     )
   })
 })

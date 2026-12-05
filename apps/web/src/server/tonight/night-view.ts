@@ -4,7 +4,7 @@
 // database. Plain data, safe to send to the browser: our ids and public fields only (rule 3),
 // times as text in the venue's zone, money as minor units (the screen formats it through the
 // `money` module).
-import { REFUSAL_CODES } from '@restro/core'
+import { REFUSAL_CODES, REFUSED_PAUSE_CAUSES, type RefusedPauseCause } from '@restro/core'
 import {
   type AlertLocale,
   alertMessage,
@@ -339,7 +339,15 @@ export function sentDetailView(detail: SentOrderDetail, timezone: string): SentD
 // ──────────────────────────────────── the Log ────────────────────────────────────
 
 /** The words of a pause's cause (`lg_cz_*`); null for a cause with none, so no code shows. */
-export type CauseWord = 'staff' | 'unconfirmed' | 'guard' | 'vanished' | 'unreachable'
+export type CauseWord =
+  | 'staff'
+  | 'unconfirmed'
+  | 'guard'
+  | 'vanished'
+  | 'unreachable'
+  | RefusedPauseCause
+  /** A connection pause whose cause has no words of its own (#921): "a problem with {source}". */
+  | 'other'
 
 const CAUSE_WORDS: Readonly<Record<string, CauseWord>> = {
   staff: 'staff',
@@ -348,6 +356,18 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWord>> = {
   guard_tripped: 'guard',
   table_vanished: 'vanished',
   pos_unreachable: 'unreachable',
+  ...Object.fromEntries(REFUSED_PAUSE_CAUSES.map((cause) => [cause, cause])),
+}
+
+/**
+ * The words of a pause line's cause. A connection pause with a cause that has no words says "a
+ * problem" (#921); any other line with none has no words, so no code shows.
+ */
+function causeWordOf(line: LogLine): CauseWord | null {
+  if (line.cause === null) return null
+  const word = CAUSE_WORDS[line.cause]
+  if (word !== undefined) return word
+  return line.kind === 'pause.started' && line.scope?.kind === 'connection' ? 'other' : null
 }
 
 /** The words of a changed setting (`lg_w_*`, S15): which part of the settings it was. */
@@ -628,7 +648,7 @@ export function logLineView(
     answer: answered,
     by: whoView(line.who, line.via),
     scope: line.scope,
-    cause: line.cause === null ? null : (CAUSE_WORDS[line.cause] ?? null),
+    cause: causeWordOf(line),
     alertTitle: alerting
       ? alertMessage(
           {

@@ -15,7 +15,7 @@
 //
 // Three scopes: `IntegrationScope` is the organisation (the Settings page), `VenueScope` adds the
 // venue whose Menu source card it is.
-import { connectorLabel, isId, newId, syncTimeZone } from '@restro/core'
+import { connectorLabel, isId, newId, pauseCauseOf, syncTimeZone } from '@restro/core'
 import {
   createIntegration,
   MAX_INTEGRATION_NAME_LENGTH,
@@ -321,6 +321,7 @@ async function orderingPause(
       startedAt: pauses.startedAt,
       nextProbeAt: pauses.nextProbeAt,
       details: pauses.details,
+      cause: pauses.cause,
       timezone: venues.timezone,
     })
     .from(pauses)
@@ -343,6 +344,7 @@ export function orderingPauseOf(
     readonly startedAt: Date
     readonly nextProbeAt: Date | null
     readonly details: Readonly<Record<string, unknown>>
+    readonly cause: string
     readonly timezone: string
   },
   operator: boolean,
@@ -355,6 +357,7 @@ export function orderingPauseOf(
     lastGood: clock(diagnosis?.lastGood?.at ?? null),
     nextCheck: clock(pause.nextProbeAt),
     failure: failureView(failure, operator),
+    cause: pauseCauseOf(pause.cause),
     recent: operator
       ? (diagnosis?.recent ?? []).map((probe) => ({
           time: clock(probe.at) ?? '',

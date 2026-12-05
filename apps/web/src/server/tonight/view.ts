@@ -2,7 +2,13 @@
 // made from core's `readTonight` by one pure function so the ordering of "Needs you", the tile of
 // each table and the pause banners can be tested without a database. Plain data, safe to send to
 // the browser: our ids and public fields only (rule 3), times as text in the venue's zone.
-import type { CallWaiterKind, PayFirstLevel, PayingMissing } from '@restro/core'
+import {
+  type CallWaiterKind,
+  type PauseCause,
+  type PayFirstLevel,
+  type PayingMissing,
+  pauseCauseOf,
+} from '@restro/core'
 import {
   holdsStaffRightsOnly,
   type PaymentSong,
@@ -328,6 +334,11 @@ export interface PauseBanner {
   readonly barName: string | null
   readonly who: string | null
   readonly at: string
+  /**
+   * Why Restro paused (#921): the cause with words of its own, or null for a cause with none
+   * (the banner says "a problem", never the code). Always null on a staff pause.
+   */
+  readonly cause: PauseCause | null
 }
 
 /** What the signed-in actor may do here: the screen draws no control the server would refuse. */
@@ -592,6 +603,7 @@ export function buildTonightView(input: {
             barName: null,
             who: null,
             at: clock(restro[0]?.startedAt ?? null) ?? '',
+            cause: pauseCauseOf(restro[0]?.cause),
           },
         ]
       : staff
@@ -603,6 +615,7 @@ export function buildTonightView(input: {
             barName: pause.scope === 'bar' ? (barName.get(pause.targetId) ?? '') : null,
             who: pause.startedBy,
             at: clock(pause.startedAt) ?? '',
+            cause: null,
           }))
   const pausedBars = new Set(
     staff.filter((pause) => pause.scope === 'bar').map((pause) => pause.targetId),

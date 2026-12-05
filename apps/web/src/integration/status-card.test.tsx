@@ -213,6 +213,7 @@ describe('the Ordering row while the connection is paused (#918)', () => {
     since: '22:14',
     lastGood: '22:13',
     nextCheck: '22:16',
+    cause: 'pos_unreachable',
     failure: {
       class: 'timeout',
       ms: 3000,
@@ -263,7 +264,14 @@ describe('the Ordering row while the connection is paused (#918)', () => {
 
   it('says since when without a reason for a row written before the diagnosis', () => {
     card({
-      ordering: { since: '22:14', lastGood: null, nextCheck: null, failure: null, recent: [] },
+      ordering: {
+        since: '22:14',
+        lastGood: null,
+        nextCheck: null,
+        failure: null,
+        cause: null,
+        recent: [],
+      },
     })
     expect(screen.getByTestId('status-ordering').textContent).toBe('Paused since 22:14.')
   })
@@ -287,11 +295,58 @@ describe('the Ordering row while the connection is paused (#918)', () => {
           lastGood: null,
           nextCheck: null,
           failure: { class: kind as keyof typeof words, ms: null, team: null },
+          cause: null,
           recent: [],
         },
       })
       expect(screen.getByTestId('status-ordering').textContent).toBe(`Paused since 22:14: ${text}.`)
       unmount()
     }
+  })
+
+  it('words a refusal by its cause, and keeps "refused the request" for any other (#921)', () => {
+    const refused = (cause: NonNullable<InstanceView['ordering']>['cause']) => ({
+      since: '22:14',
+      lastGood: null,
+      nextCheck: null,
+      failure: { class: 'refused' as const, ms: null, team: null },
+      cause,
+      recent: [],
+    })
+    const WORDS = [
+      ['training_mode', 'barsy is in training mode', 'barsy е в режим на обучение'],
+      [
+        'fiscal_device',
+        "barsy's fiscal device isn't working",
+        'фискалното устройство на barsy не работи',
+      ],
+      ['credentials', "barsy refused Restro's login", 'barsy отказа влизането на Restro'],
+      [
+        'no_rights',
+        "Restro's user in barsy lacks a right it needs",
+        'потребителят на Restro в barsy няма нужните права',
+      ],
+      [
+        'cash_desk_missing',
+        "Restro's cash desk is missing in barsy",
+        'касата на Restro липсва в barsy',
+      ],
+      ['period_closed', 'the day is closed in barsy', 'денят в barsy е приключен'],
+    ] as const
+    for (const [cause, en, bg] of WORDS) {
+      const first = card({ ordering: refused(cause) })
+      expect(screen.getByTestId('status-ordering').textContent).toBe(`Paused since 22:14: ${en}.`)
+      first.unmount()
+      const second = renderWithIntl(
+        <StatusCard instance={instanceView({ ordering: refused(cause) })} canManage />,
+        { locale: 'bg' },
+      )
+      expect(screen.getByTestId('status-ordering').textContent).toBe(`На пауза от 22:14: ${bg}.`)
+      second.unmount()
+    }
+    card({ ordering: refused(null) })
+    expect(screen.getByTestId('status-ordering').textContent).toBe(
+      'Paused since 22:14: barsy refused the request.',
+    )
   })
 })
