@@ -40,7 +40,8 @@ export interface VenueNavGroup {
 
 const settingsEntry = (module: SettingsModule): VenueNavEntry => ({
   key: `settings-${module}`,
-  // The visible label is the full name ("Ordering settings"), so four Settings never read alike.
+  // The visible label is the full name ("Ordering settings"), so no two Settings read alike (#790);
+  // it wraps to a second line rather than being cut, which the longest of them now needs.
   labelKey: `nav.settingsOf.${module}`,
   icon: SettingsIcon,
   screen: SETTINGS_SCREEN_OF[module],
@@ -93,7 +94,10 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
     key: 'songs',
     labelKey: 'nav.groups.songs',
     module: 'song_requests',
-    entries: [{ key: 'songs', labelKey: 'nav.songs', icon: MusicIcon, screen: 'songs' }],
+    entries: [
+      { key: 'songs', labelKey: 'nav.songs', icon: MusicIcon, screen: 'songs' },
+      settingsEntry('songs'),
+    ],
   },
   { key: 'venue', labelKey: 'nav.groups.venue', entries: [settingsEntry('venue')] },
 ]

@@ -126,8 +126,10 @@ const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
   'ordering-settings': 'open',
   reservations: 'open',
   'reservations-settings': 'open',
-  // The venue's song requests are off in these rows (`MODULES_BEFORE_THE_SWITCH`): no screen, for anyone.
+  // The venue's song requests are off in these rows (`MODULES_BEFORE_THE_SWITCH`): no screen, for
+  // anyone, and its Settings is the same screen's half (#885).
   songs: '404',
+  'songs-settings': '404',
   settings: 'open',
 }
 
@@ -141,6 +143,7 @@ const EVERY_SCREEN_404: Readonly<Record<VenueScreen, Expected>> = {
   reservations: '404',
   'reservations-settings': '404',
   songs: '404',
+  'songs-settings': '404',
   settings: '404',
 }
 
@@ -158,6 +161,7 @@ const serviceOnly = (
   reservations,
   'reservations-settings': `redirect ${to}`,
   songs: '404',
+  'songs-settings': '404',
   settings: `redirect ${to}`,
 })
 

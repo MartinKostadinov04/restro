@@ -7,6 +7,7 @@
 // page's row shows that module's sections only.
 import {
   MODULES_BEFORE_THE_SWITCH,
+  type VenueModule,
   type VenueModules,
   type VenuePathQuery,
   type VenueScreen,
@@ -153,9 +154,10 @@ export function sharedDeviceTabsOf(
  * own (General, Staff and roles, Publish only for a venue with a till, Versioning), Ordering's
  * (Hours, Ordering, Paying only where the venue's POS can take card payments, #116, and Alerts,
  * whose every alert is the night's), and Reservations' one section (#325, for every venue:
- * reservations are Restro's own, never a POS's; read-only without `settings.reservations`). Hours
- * and Ordering are read-only for a role without `settings.guards`; Staff and roles and Alerts are
- * left out for a role without `settings.roles` or `settings.alerts`.
+ * reservations are Restro's own, never a POS's; read-only without `settings.reservations`), and
+ * Song requests' one section (#529, read-only without `settings.songs`, drawn only where the venue
+ * has the module on). Hours and Ordering are read-only for a role without `settings.guards`; Staff
+ * and roles and Alerts are left out for a role without `settings.roles` or `settings.alerts`.
  */
 export const SETTINGS_SECTION_DEFS = [
   { value: 'general', labelKey: 'workspace.settingsSections.general', icon: SlidersHorizontalIcon },
@@ -176,7 +178,19 @@ export type SettingsSectionValue = (typeof SETTINGS_SECTION_DEFS)[number]['value
  * The part of the venue a Settings section belongs to: the venue itself, or one of its modules
  * (D155, D156; GLOSSARY "Module").
  */
-export type SettingsModule = 'venue' | 'ordering' | 'reservations'
+export type SettingsModule = 'venue' | 'ordering' | 'reservations' | 'songs'
+
+/**
+ * The module a Settings belongs to, or null for the venue's own: the switch that decides whether
+ * that Settings is drawn at all (D155). The names differ on purpose — a sidebar group is `songs`,
+ * the venue's switch is `song_requests` — so nothing may index the modules with a `SettingsModule`.
+ */
+const MODULE_OF_SETTINGS: Readonly<Record<SettingsModule, VenueModule | null>> = {
+  venue: null,
+  ordering: 'ordering',
+  reservations: 'reservations',
+  songs: 'song_requests',
+}
 
 /**
  * Each section's module: the sidebar has one "Settings" per module, and the row shows its own.
@@ -192,9 +206,11 @@ export const SETTINGS_MODULE_OF: Readonly<Record<SettingsSectionValue, SettingsM
   paying: 'ordering',
   alerts: 'ordering',
   reservations: 'reservations',
-  // Song requests have no Settings screen of their own: the section is the venue's, shown while the
-  // module is on (#529).
-  songs: 'venue',
+  // Song requests' own (D155: a module owns its settings, #885). #529 kept this section in the
+  // venue's Settings while the module had no sidebar group to hang a Settings under, which is the
+  // first of the two branches D171 left open; the group exists now, so the section moved to it.
+  // The old address `/venues/<id>/settings?section=songs` lands here by `canonicalScreenAddress`.
+  songs: 'songs',
 }
 
 /** The section a module's "Settings" opens: one every role is offered. */
@@ -202,6 +218,7 @@ export const FIRST_SECTION_OF: Readonly<Record<SettingsModule, SettingsSectionVa
   venue: 'general',
   ordering: 'hours',
   reservations: 'reservations',
+  songs: 'songs',
 }
 
 /**
@@ -283,15 +300,17 @@ export function settingsSectionsOf(
   const modules = rights.modules ?? MODULES_BEFORE_THE_SWITCH
   return SETTINGS_SECTION_DEFS.map((section) => section.value).filter((value) => {
     const home = moduleOfSection(value, rights)
-    // Hours with neither module on, and a section of a module that is off, are not offered.
-    if (home === null || (home !== 'venue' && !modules[home])) return false
+    if (home === null) return false
+    // A section of a module that is off is not offered, and Hours with neither module on is not
+    // either (it has no home then). The switch is read by the module's own name, never by the
+    // sidebar group's: song requests are `songs` here and `song_requests` in the venue's settings.
+    const switched = MODULE_OF_SETTINGS[home]
+    if (switched !== null && modules[switched] !== true) return false
     if (module !== undefined && home !== module) return false
     if (value === 'publish') return hasTill
     if (value === 'staff') return rights.roles
     if (value === 'alerts') return rights.alerts
     if (value === 'paying') return rights.paying === true
-    // Song requests' settings show only where the module is on (D155).
-    if (value === 'songs') return modules.song_requests === true
     return true
   })
 }
@@ -329,14 +348,19 @@ export interface SettingsOffer {
   readonly rights: SettingsRights
 }
 
-/** A screen that is a Settings: the venue's own, Ordering's or Reservations' (D156). */
-export type SettingsVenueScreen = 'settings' | 'ordering-settings' | 'reservations-settings'
+/** A screen that is a Settings: the venue's own, or one module's (D156). */
+export type SettingsVenueScreen =
+  | 'settings'
+  | 'ordering-settings'
+  | 'reservations-settings'
+  | 'songs-settings'
 
-/** The screen each module's Settings is (D156): the venue's own, Ordering's, Reservations'. */
+/** The screen each module's Settings is (D156, D155): the venue's own, and one per module. */
 export const SETTINGS_SCREEN_OF: Readonly<Record<SettingsModule, SettingsVenueScreen>> = {
   venue: 'settings',
   ordering: 'ordering-settings',
   reservations: 'reservations-settings',
+  songs: 'songs-settings',
 }
 
 /** The module whose Settings a screen is, or null for a screen that is not a Settings. */

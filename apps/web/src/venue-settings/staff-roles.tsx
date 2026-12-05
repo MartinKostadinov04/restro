@@ -58,8 +58,10 @@ type Runner = ReturnType<typeof useSettingsRun>
  * #324): working the door is a permission, not a job title, so any role may hold some of it. Song
  * requests are the same (D171, #885): a venue gives `songs.queue` to the role its DJ signs in with
  * and nothing else, so until this group existed the one role D171 describes could not be made here
- * at all. Its line is the reservations group's warning for the same reason: `settings.songs` holds
- * the prices, so it is settings-class and a PIN on a shared device must never reach it.
+ * at all. Its line says three things a tick cannot: the door to new requests is `ordering.pause`
+ * and not a song key of its own (D171), a role holding the queue and at most that pause is a
+ * DJ-only sign-in that opens the DJ screen and no other (`holdsSongRightsOnly`), and
+ * `settings.songs` holds the prices, so it is settings-class and a PIN never reaches it.
  */
 export const PERMISSION_GROUPS = [
   {
@@ -95,7 +97,7 @@ export const PERMISSION_GROUPS = [
   },
   {
     key: 'sf_g_songs',
-    note: 'sf_songs_signin',
+    note: 'sf_songs_note',
     permissions: ['songs.queue', 'settings.songs'],
   },
   {

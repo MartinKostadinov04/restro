@@ -31,6 +31,7 @@ const MORE_SCREEN_ORDER: readonly VenueScreen[] = [
   'design',
   'ordering-settings',
   'reservations-settings',
+  'songs-settings',
   'settings',
 ]
 

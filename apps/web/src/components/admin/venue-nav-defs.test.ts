@@ -14,7 +14,12 @@ import {
   venueEntryHref,
   venueNavGroupsOf,
 } from './venue-nav-defs'
-import { FIRST_SECTION_OF, settingsModuleOfScreen, settingsSectionsOf } from './workspace-tab-defs'
+import {
+  FIRST_SECTION_OF,
+  NO_SETTINGS_RIGHTS,
+  settingsModuleOfScreen,
+  settingsSectionsOf,
+} from './workspace-tab-defs'
 
 const keysOf = (reservations: boolean, modules: VenueModules = MODULES_BEFORE_THE_SWITCH) =>
   venueNavGroupsOf({ reservations, modules }).map((group) => [
@@ -24,7 +29,7 @@ const keysOf = (reservations: boolean, modules: VenueModules = MODULES_BEFORE_TH
 
 const ALL = VENUE_NAV_GROUPS.flatMap((group) => group.entries)
 /** The song requests group's entries, in order (#885). */
-const SONG_KEYS = ['songs']
+const SONG_KEYS = ['songs', 'settings-songs']
 /** Every screen but the DJ's: a member whose role does not hold `songs.queue` (D171). */
 const WITHOUT_SONGS = VENUE_SCREENS.filter((screen) => screen !== 'songs')
 const byKey = (key: string) => {
@@ -80,13 +85,14 @@ describe('who is shown which entry', () => {
   })
 
   // D171, D157: the queue screen is `songs.queue`'s, and the sidebar lists only the screens the
-  // guard opens. An owner holds every right, so every screen is in their list; a member without
-  // the queue has no `songs` screen, and the group goes with its only entry.
+  // guard opens. An owner holds every right, so both entries are theirs; a member without the
+  // queue keeps the group's Settings and loses the DJ's screen, as a waiter does with Reservations;
+  // a DJ-only sign-in opens that one screen and no other, its Settings included, because the
+  // prices are settings-class (D171).
   it.each([
     ['an owner or a member holding songs.queue', VENUE_SCREENS, SONG_KEYS],
-    ['a member without songs.queue', WITHOUT_SONGS, undefined],
-    // A DJ-only sign-in opens that screen and no other (D171): the group is all it is shown.
-    ['a DJ-only sign-in', ['songs'] as const, SONG_KEYS],
+    ['a member without songs.queue', WITHOUT_SONGS, ['settings-songs']],
+    ['a DJ-only sign-in', ['songs'] as const, ['songs']],
   ])('%s', (_who, screens, entries) => {
     const groups = venueNavGroupsOf({
       reservations: true,
@@ -117,10 +123,11 @@ describe('who is shown which entry', () => {
     ).toEqual([])
   })
 
-  // Seven until #885 gave song requests its group (D155: a module owns one). No venue is shown all
-  // of them: the count is what the sidebar may hold, and the groups above decide what it does.
-  it('never has more than eight entries for a venue', () => {
-    expect(ALL).toHaveLength(8)
+  // Seven until #885 gave song requests its group and its own Settings (D155: a module owns both).
+  // No venue is shown all of them: the count is what the sidebar may hold, and the groups above
+  // decide what it does.
+  it('never has more than nine entries for a venue', () => {
+    expect(ALL).toHaveLength(9)
   })
 })
 
@@ -133,17 +140,28 @@ describe('where each entry goes', () => {
     ['settings-ordering', '/venues/vn_1/ordering/settings'],
     ['settings-reservations', '/venues/vn_1/reservations/settings'],
     ['songs', '/venues/vn_1/songs'],
+    ['settings-songs', '/venues/vn_1/songs/settings'],
     ['settings-venue', '/venues/vn_1/settings'],
   ])('%s → %s', (key, href) => {
     expect(venueEntryHref('vn_1', byKey(key))).toBe(href)
   })
+
+  // The assertion is unchanged; only the venue it is read at is. It used to take the modules a
+  // venue from before the switch has (`MODULES_BEFORE_THE_SWITCH`, where `song_requests` is
+  // false), which would say nothing about the third module's Settings. A venue with all three on
+  // is the venue every one of these entries is drawn at, so the check now covers three where it
+  // covered two: wherever a module's Settings is in the sidebar, its first section is offered to
+  // every role, and the entry opens it with nothing in the query.
+  const ALL_MODULES_ON = { modules: { ...MODULES_BEFORE_THE_SWITCH, song_requests: true } }
 
   it('opens each Settings on its module’s first section, one every role is offered', () => {
     for (const entry of ALL) {
       const module = settingsModuleOfScreen(entry.screen)
       if (module === null) continue
       expect(new URL(venueEntryHref('vn_1', entry), 'https://x').search).toBe('')
-      expect(settingsSectionsOf(false, undefined, module)).toContain(FIRST_SECTION_OF[module])
+      expect(
+        settingsSectionsOf(false, { ...NO_SETTINGS_RIGHTS, ...ALL_MODULES_ON }, module),
+      ).toContain(FIRST_SECTION_OF[module])
     }
   })
 })
@@ -166,6 +184,7 @@ describe('which entry is open', () => {
     ['/venues/vn_1/ordering/settings', ['settings-ordering']],
     ['/venues/vn_1/reservations/settings', ['settings-reservations']],
     ['/venues/vn_1/songs', ['songs']],
+    ['/venues/vn_1/songs/settings', ['settings-songs']],
     ['/venues/vn_1/nonsense', []],
   ])('%s → %j', (pathname, open) => {
     expect(openFor(pathname)).toEqual(open)

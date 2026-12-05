@@ -644,20 +644,35 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
   })
 
   // #885, D171: before this group the two song rights were on no screen at all, so the DJ-only
-  // role D171 describes could be seeded and never made by the venue. Both are tickable here, and
-  // the line warns that the prices are settings-class, as the reservations group's does.
-  it('gives the roles sheet a Song requests group with both song rights and the sign-in line', async () => {
+  // role D171 describes could be seeded and never made by the venue.
+  it('gives the roles sheet a Song requests group with both song rights and its note', async () => {
     const user = userEvent.setup()
     renderWithIntl(<StaffPanel view={view()} />)
     await user.click(screen.getByRole('button', { name: /^Owner/ }))
     const sheet = await screen.findByRole('dialog')
     const group = within(sheet).getByRole('group', { name: 'Song requests' })
-    expect(group.textContent).toContain('Work the song requests: mark played and undo it')
-    expect(group.textContent).toContain('Change the song request settings and their prices')
+    expect(group.textContent).toContain('Work the song queue on the DJ screen')
+    expect(group.textContent).toContain('Change the song request settings and prices')
+    // Two ticks and no third: D171 gives the door to whoever holds `ordering.pause` already.
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(2)
+  })
+
+  // The note says what no tick can: the door comes with Pause ordering (`songs.open_door` asks for
+  // `ordering.pause`, core's `songs/commands.ts`), a queue-only role lands on the DJ screen and
+  // nowhere else (`holdsSongRightsOnly`, `opensVenueScreen`), and the prices need an own sign-in
+  // (`isSettingsPermission` plus the engine's `own_sign_in_required` for a staff actor).
+  it('warns under the Song requests group about the door, the DJ-only ceiling and the PIN', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<StaffPanel view={view()} />)
+    await user.click(screen.getByRole('button', { name: /^Owner/ }))
+    const sheet = await screen.findByRole('dialog')
+    const group = within(sheet).getByRole('group', { name: 'Song requests' })
+    expect(group.textContent).toContain('goes straight to the DJ screen and sees nothing else')
+    expect(group.textContent).toContain('Opening and closing requests comes with Pause ordering.')
     expect(group.textContent).toContain(
       "The song request settings need the person's own sign-in; a PIN never opens them.",
     )
-    // Two ticks and no third: D171 gives the door to whoever holds `ordering.pause` already.
-    expect(within(group).getAllByRole('checkbox')).toHaveLength(2)
+    // The note quotes the visible label of `ordering.pause`: the two must stay the same words.
+    expect(sheet.textContent).toContain('Pause ordering')
   })
 })

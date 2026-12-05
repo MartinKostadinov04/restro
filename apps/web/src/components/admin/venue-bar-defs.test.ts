@@ -82,6 +82,27 @@ describe('what the bar shows', () => {
     ])
   })
 
+  // #885 gave song requests their own Settings; More lists it after Reservations', as every
+  // module's is listed there (K17). The bar's own entries are unchanged.
+  it('lists the song requests’ Settings under More, after the other two', () => {
+    const songs = {
+      ...OWNER,
+      songs: true,
+      modules: modules({ ordering: true, reservations: true, song_requests: true }),
+    }
+    expect(shown(songs)).toEqual({
+      bar: ['reservations', 'tonight', 'songs', 'studio'],
+      more: [
+        'tables',
+        'design',
+        'settings-ordering',
+        'settings-reservations',
+        'settings-songs',
+        'settings-venue',
+      ],
+    })
+  })
+
   it('a role without the song queue has no song requests on the bar', () => {
     const on = modules({ ordering: true, song_requests: true })
     expect(shown({ ...OWNER, modules: on })?.bar).toEqual(['tonight', 'studio'])
