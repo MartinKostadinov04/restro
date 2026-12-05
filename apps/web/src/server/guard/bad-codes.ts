@@ -153,10 +153,7 @@ export type ClientAddressSource = 'cloudflare' | 'proxy'
  * null when the request carries none. The one reading of it: `clientNetwork` here and Better Auth's
  * rate limits (`auth-client-address.ts`) both start from this, so the two cannot drift apart.
  */
-export function clientAddress(
-  headers: Headers,
-  from: ClientAddressSource = 'cloudflare',
-): string | null {
+export function clientAddress(headers: Headers, from: ClientAddressSource): string | null {
   const forwarded = headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || ''
   const address =
     from === 'proxy'
@@ -167,7 +164,7 @@ export function clientAddress(
 }
 
 /** The network a request comes from (see the top of this file), or `unknown`. */
-export function clientNetwork(headers: Headers, from: ClientAddressSource = 'cloudflare'): string {
+export function clientNetwork(headers: Headers, from: ClientAddressSource): string {
   const address = clientAddress(headers, from)
   return address === null ? 'unknown' : networkOf(address)
 }

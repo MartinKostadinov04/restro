@@ -51,6 +51,7 @@ import {
   songReportRefusalOf,
 } from '@restro/shell'
 
+import { clientAddressFrom } from '../env'
 import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from '../guard/bad-codes'
 import { paymentHandleOf, queuePaymentStep, readCapped } from '../guest-api'
 import { enqueueJobIn } from '../jobs'
@@ -101,7 +102,7 @@ export const songReads = new BadCodeLimiter(READ_LIMITS)
 
 /** True when the network may go on; counts this ask. */
 function allowed(limiter: BadCodeLimiter, request: Request): boolean {
-  const network = clientNetwork(request.headers)
+  const network = clientNetwork(request.headers, clientAddressFrom())
   if (limiter.check(network).kind === 'blocked') return false
   const { verdict, blockedNow } = limiter.recordWrong(network)
   if (blockedNow) logInfo('songs_limit_reached', {})

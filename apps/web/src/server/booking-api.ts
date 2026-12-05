@@ -58,7 +58,7 @@ import {
   bookingRefusalOf,
 } from '@restro/shell'
 
-import { serverEnv } from './env'
+import { clientAddressFrom, serverEnv } from './env'
 import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from './guard/bad-codes'
 import { paymentHandleOf, queuePaymentStep, readCapped } from './guest-api'
 import { enqueueJobIn } from './jobs'
@@ -134,7 +134,7 @@ export const bookingPayments = new BadCodeLimiter(PAYMENT_LIMITS)
 
 /** True when the network may go on; counts this ask. */
 function allowed(limiter: BadCodeLimiter, request: Request): boolean {
-  const network = clientNetwork(request.headers)
+  const network = clientNetwork(request.headers, clientAddressFrom())
   if (limiter.check(network).kind === 'blocked') return false
   const { verdict, blockedNow } = limiter.recordWrong(network)
   if (blockedNow) logInfo('booking_limit_reached', {})

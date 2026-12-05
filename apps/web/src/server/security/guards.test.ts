@@ -96,7 +96,7 @@ describe('RR-7: the wrong-code limiter and a header the caller chooses', () => {
       // One caller, 60 tries, more than the 50 that block. The socket's address is the same each
       // time, and the route has nothing else to go on.
       for (let attempt = 0; attempt < BAD_CODE_LIMITS.blockAfter + 10; attempt++) {
-        const network = clientNetwork(asClient(`203.0.113.${attempt}`, header))
+        const network = clientNetwork(asClient(`203.0.113.${attempt}`, header), 'cloudflare')
         limiter.recordWrong(network)
         verdicts.push(limiter.check(network).kind)
       }
@@ -110,6 +110,7 @@ describe('RR-7: the wrong-code limiter and a header the caller chooses', () => {
     for (let attempt = 0; attempt < BAD_CODE_LIMITS.blockAfter + 1; attempt++) {
       const network = clientNetwork(
         new Headers({ 'x-forwarded-for': `10.0.0.${attempt}, 198.51.100.7` }),
+        'cloudflare',
       )
       limiter.recordWrong(network)
       last = limiter.check(network).kind
