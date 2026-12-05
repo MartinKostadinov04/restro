@@ -20,12 +20,14 @@
 // The code itself is never stored or logged: its keyed hash goes to the service, and a pointer
 // from its selector to the organisation and venue (a Better Auth `verification` row, the one table
 // read before anyone's organisation is known) lets the tablet find its venue. The pointer lives
-// as long as the code and is deleted once the code is used, cancelled or locked.
+// as long as the code and is deleted once the code is used, cancelled or locked; one that simply
+// ran out is removed by the worker's daily sweep (`pairing-pointer-sweep`, #873).
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
   DEVICE_ACCOUNT_EMAIL_DOMAIN,
   DEVICE_CODE_VALID_SECONDS,
+  DEVICE_PAIRING_POINTER_PREFIX,
   deviceCodeHash,
   deviceCodeSelector,
   deviceKeyHash,
@@ -76,7 +78,7 @@ export function deviceCodeKey(): string {
 
 /** The pointer's identifier for a selector. */
 export function pointerIdentifier(selector: string): string {
-  return `device-pairing:${selector}`
+  return `${DEVICE_PAIRING_POINTER_PREFIX}${selector}`
 }
 
 /** Where a pointer leads: the organisation and venue of the code. */

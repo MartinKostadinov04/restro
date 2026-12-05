@@ -1,8 +1,9 @@
 // The one list of background jobs. A job exists when it is in this list (see ./types.ts for the
 // convention); removing it here stops its worker and removes its schedule on the next start.
 //
-// `jobs` are the ones every worker runs (the heartbeat, the idle order tick of #75 and the end of
-// the service day of #84, which need nothing but the database). The publish jobs (./publish.ts)
+// `jobs` are the ones every worker runs (the heartbeat, the idle order tick of #75, the end of
+// the service day of #84 and the daily sweep of expired pairing pointers of #873, which need
+// nothing but the database). The publish jobs (./publish.ts)
 // need the asset store and the publish store but no credentials, so every worker runs them. The barsy sync jobs need the
 // sealing keys (they open the integrations' credentials) and the asset store, so they are built
 // from the configuration by `buildJobs`: without SEAL_PUBLIC_KEY and SEAL_PRIVATE_KEY the worker
@@ -39,6 +40,7 @@ import { createGuestEmailJob } from './guest-email'
 import { createIdleCheckJobs } from './idle-check'
 import { createSendJobs } from './order-send'
 import { orderTidyTick } from './order-tidy'
+import { pairingPointerSweep } from './pairing-pointer-sweep'
 import { createPaymentRecoveryJob } from './payment-recovery'
 import { createNightlyRefundJob } from './payment-refund-nightly'
 import { createPaymentRefundJob } from './payment-refunds'
@@ -65,6 +67,7 @@ export const jobs: readonly JobDefinition[] = [
   serviceHoursTick,
   songNightTick,
   songDoorTick,
+  pairingPointerSweep,
 ]
 
 /** Every job this worker runs: the fixed ones, the publish jobs, and the sync jobs when the keys are set. */

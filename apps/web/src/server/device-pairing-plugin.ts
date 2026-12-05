@@ -6,7 +6,9 @@
 //   2. the code read as typed; its selector's pointer gives the organisation and venue, and none
 //      is a wrong code for the network;
 //   3. `device.code_try` (a guest: the tablet is nobody yet) counts a wrong code against the code
-//      itself and locks it at the fifth;
+//      itself and locks it at the fifth, and refuses everything `device.pair` would refuse about
+//      the code as it stands: wrong, expired, locked, cancelled, or its device already shared
+//      (#873). Nothing is made before this step says yes;
 //   4. right: the device's own account (a member nobody signs in as) and a session that ends only
 //      when the device is removed, then `device.pair` (still a guest's: the code is the proof)
 //      binds the device to that account and session and to the hash of a new device key;
@@ -14,9 +16,16 @@
 // The answer says only which way it went. Nothing logs the code, the key or a hash.
 //
 // Only the page's own script may pair: a request from another site, or not JSON, is refused before
-// anything is read (a login CSRF would pair the victim's browser as the attacker's tablet). A
-// pairing that fails after its session was made deletes that session; its account and membership
-// stay (the app deletes no account), inert: a device's name and domain, and no device row.
+// anything is read (a login CSRF would pair the victim's browser as the attacker's tablet).
+//
+// A known limitation, tracked in #935: steps 3 and 4 are not one transaction (Better Auth makes
+// the account and session on its own pool), so a pairing can still be refused after its account
+// was made when, in the few milliseconds between them, (a) the code's five minutes run out,
+// (b) the owner cancels it, (c) another tablet pairs the same code, (d) wrong tries from elsewhere
+// lock it, (e) the venue is binned or taken offline, or the pairing answers `busy`, or (f)
+// something throws after the account was made. Such a pairing deletes its session; its account
+// and membership stay (the app deletes no account, D83), inert: a device's name and domain, no
+// session and no device row.
 //
 // Every other request to Better Auth's API (`/api/auth/*`) from a device's account must carry the
 // live device's key too, as the pages' check asks (`getAccess`), or the account is signed out and
