@@ -408,20 +408,23 @@ describe.skipIf(!hasDatabase)('Bring the receipt (as the restro_app role)', () =
       day: '2001-02-03',
     })
     if (!read.ok) throw new Error(read.code)
-    expect(read.notBrought.day).toBe('2001-02-03')
-    expect(read.notBrought.hasMore).toBe(false)
-    expect(read.notBrought.rows).toEqual([
-      {
-        paymentId: fresh,
-        paymentNumber: paymentNumberOf(fresh),
-        tableId: world.tables[1],
-        // A numbered table has no name.
-        name: null,
-        number: '2',
-      },
-    ])
-    // No amount, tip or receipt number leaves with the list (Telegram shows none).
-    expect(JSON.stringify(read.notBrought)).not.toMatch(/1450|amount|tip|R-000123/)
+    // The whole list, exactly: no amount, tip or receipt number leaves with it (Telegram shows
+    // none). An exact shape rules out every other key, so a random payment id that happens to
+    // contain "tip" cannot fail it.
+    expect(read.notBrought).toEqual({
+      day: '2001-02-03',
+      hasMore: false,
+      rows: [
+        {
+          paymentId: fresh,
+          paymentNumber: paymentNumberOf(fresh),
+          tableId: world.tables[1],
+          // A numbered table has no name.
+          name: null,
+          number: '2',
+        },
+      ],
+    })
     // A role without the night's view is refused.
     expect(
       await readReceiptsNotBrought(world.app, {
