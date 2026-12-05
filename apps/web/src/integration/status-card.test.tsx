@@ -272,11 +272,11 @@ describe('the Ordering row while the connection is paused (#918)', () => {
     const words = {
       connect: 'barsy could not be reached',
       http_5xx: 'barsy answered with an error',
-      http_4xx: "barsy refused Restro's request",
+      http_4xx: "barsy did not accept Restro's request",
       degraded: 'barsy reports that it is not working fully',
       slow: 'barsy answered too slowly',
       unparseable: "barsy's answer could not be read",
-      refused: 'barsy refused',
+      refused: 'barsy refused the request',
       unknown: 'barsy gave no clear answer',
       other: 'barsy gave no clear answer',
     } as const
