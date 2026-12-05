@@ -1483,6 +1483,9 @@
         "failed_pages": "Failed pages",
         "refused_writes": "Refused writes",
         "items_held": "Held for review",
+        "sections": "Sections",
+        "items": "Items",
+        "retired": "Items gone from the file",
         "venues": "{source} venues",
         "languages": "Languages",
         "tables_listed": "Tables listed",
@@ -1604,6 +1607,39 @@
         "save": "Save price",
         "saving": "Saving…",
         "saved": "Saved. It applies from the next sync."
+      }
+    },
+    "sim": {
+      "runKinds": {
+        "catalogue_upload": "Test catalogue"
+      },
+      "testCatalogue": {
+        "title": "Load a test catalogue",
+        "description": "Test environments only. Replaces the venue's sections, items, prices and options with those in menu.json. Pictures and descriptions are added in the Studio; those already added stay on items still in the file.",
+        "venue": "Venue",
+        "venuePlaceholder": "Choose a venue",
+        "file": "Choose menu.json",
+        "fileHelp": "One menu.json of at most 2 MB.",
+        "button": "Load",
+        "loading": "Loading…",
+        "started": "The catalogue is loading. The result will show in the sync history.",
+        "noVenue": "No venue uses this connection yet. Create a venue with this connection as its menu source first.",
+        "errors": {
+          "no_venue": "Choose a venue first, then press Load.",
+          "no_file": "Choose a menu.json first, then press Load.",
+          "unauthorized": "You are signed out. Sign in again, then load the file again.",
+          "bad_origin": "The page is out of date. Reload it, then load the file again.",
+          "not_allowed": "Only Restro's operators can load a test catalogue. Ask one of them to load it.",
+          "own_sign_in": "This needs your own sign-in, not a shared device. Sign in with your account, then try again.",
+          "not_offered": "This environment takes no test catalogue. Load it in a test environment.",
+          "not_found": "That venue no longer uses this connection. Reload the page and choose the venue again.",
+          "empty": "The file is empty. Choose a menu.json with the menu in it.",
+          "too_large": "The file is larger than 2 MB. Choose a smaller menu.json.",
+          "busy": "A catalogue is already loading for this venue. Wait for its result in the history, then try again.",
+          "queue_unavailable": "The background jobs cannot be reached right now. Try again in a minute; if it keeps failing, ask the team.",
+          "server_error": "The file could not be saved. Try again; if it keeps failing, ask the team.",
+          "network": "The file did not reach the server. Check the connection, then try again."
+        }
       }
     }
   },

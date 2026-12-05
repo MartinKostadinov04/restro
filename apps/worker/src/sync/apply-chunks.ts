@@ -21,6 +21,9 @@ import { chunkChangeSet, sliceOps } from './chunk'
 import type { SyncEnvironment } from './context'
 import { SyncError } from './errors'
 
+/** What applying needs of a job's environment: the pool, and the signal that stops it. */
+type ApplyEnvironment = Pick<SyncEnvironment, 'pool' | 'signal'>
+
 /** What a series of apply() calls did, summed. */
 export interface AppliedTotals {
   chunks: number
@@ -74,7 +77,7 @@ function createdItemIds(set: ChangeSet, result: ApplyResult): NodeId[] {
 }
 
 async function holdItems(
-  env: SyncEnvironment,
+  env: ApplyEnvironment,
   tenantId: string,
   hold: HoldNewItems,
   itemIds: readonly NodeId[],
@@ -94,7 +97,7 @@ async function holdItems(
 }
 
 async function applyAll(
-  env: SyncEnvironment,
+  env: ApplyEnvironment,
   tenantId: string,
   sets: readonly ChangeSet[],
   totals: AppliedTotals,
@@ -113,7 +116,7 @@ async function applyAll(
 
 /** The mapper's change set, split by `chunkChangeSet` and applied in order. */
 export async function applyMapped(
-  env: SyncEnvironment,
+  env: ApplyEnvironment,
   tenantId: string,
   changeSet: ChangeSet | null,
   totals: AppliedTotals,
@@ -131,7 +134,7 @@ export async function applyMapped(
 
 /** Independent ops (link-state updates) in change sets of their own, applied in order. */
 export async function applyOps(
-  env: SyncEnvironment,
+  env: ApplyEnvironment,
   tenantId: string,
   base: Pick<ChangeSet, 'source' | 'jobId' | 'actor' | 'observedAt'>,
   ops: readonly ChangeSetOp[],

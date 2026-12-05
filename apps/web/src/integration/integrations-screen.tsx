@@ -18,7 +18,17 @@ import { LiveRefresh } from './live-refresh'
 import { SystemTab } from './system-tab'
 import { SystemsPicker } from './systems-picker'
 
-export function IntegrationsScreen({ view }: { view: IntegrationsView }) {
+export function IntegrationsScreen({
+  view,
+  testCatalogue = false,
+}: {
+  view: IntegrationsView
+  /**
+   * The person may load a test catalogue into a simulated-POS venue (#895, D190): one of Restro's
+   * operators, outside production, where the deployment takes uploads. The route checks it again.
+   */
+  testCatalogue?: boolean
+}) {
   const t = useTranslations('integration')
   const searchParams = useSearchParams()
   // The tab last picked here; until one is, the address says which is open (derived, never set
@@ -81,6 +91,7 @@ export function IntegrationsScreen({ view }: { view: IntegrationsView }) {
                 instances={view.instances.filter((instance) => instance.kind === system.kind)}
                 canManage={view.canManage}
                 sealReady={view.sealReady}
+                testCatalogue={testCatalogue}
               />
             </TabsContent>
           ))}

@@ -45,6 +45,7 @@ describe('loadConfig', () => {
       publish: { kind: 'local', dir: expect.stringMatching(/\.local[\\/]cdn$/) },
       revealToken: null,
       billIdKey: null,
+      catalogueUpload: null,
       posSync: true,
       send: true,
       alerts: NO_ALERTS,
@@ -99,6 +100,7 @@ describe('loadConfig', () => {
       publish: { kind: 'local', dir: expect.stringMatching(/cdn$/) },
       revealToken: REVEAL_TOKEN,
       billIdKey: 'k'.repeat(40),
+      catalogueUpload: null,
       posSync: false,
       send: true,
       alerts: NO_ALERTS,
@@ -320,6 +322,22 @@ describe('loadConfig', () => {
     expect(loadConfig({ DATABASE_URL: URL, BARSY_ENV: 'staging' }).sim.env).toBe('staging')
     expect(loadConfig({ DATABASE_URL: URL, BARSY_ENV: 'test' }).sim.env).toBe('test')
     expect(loadConfig({ DATABASE_URL: URL }).sim).toEqual({ env: 'development', allowHosts: [] })
+  })
+
+  it('takes test catalogues only with an import folder, and the control token when set (#895)', () => {
+    expect(loadConfig({ DATABASE_URL: URL, SIM_POS_CONTROL_TOKEN: 'tok' }).catalogueUpload).toBe(
+      null,
+    )
+    expect(
+      loadConfig({ DATABASE_URL: URL, CATALOGUE_IMPORT_DIR: ' /data/imports ' }).catalogueUpload,
+    ).toEqual({ importDir: '/data/imports', controlToken: null })
+    expect(
+      loadConfig({
+        DATABASE_URL: URL,
+        CATALOGUE_IMPORT_DIR: '/data/imports',
+        SIM_POS_CONTROL_TOKEN: ' tok ',
+      }).catalogueUpload,
+    ).toEqual({ importDir: '/data/imports', controlToken: 'tok' })
   })
 
   it('refuses a short reveal token or bill-id key and an unknown WORKER_POS_SYNC, without repeating them', () => {
