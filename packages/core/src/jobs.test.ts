@@ -79,6 +79,7 @@ describe('job names and payloads', () => {
       [JOB_NAMES.publishSongQueue]: { tenantId, venueId },
       [JOB_NAMES.purgeVenue]: { tenantId, venueId },
       [JOB_NAMES.connectionProbe]: { tenantId, integrationId },
+      [JOB_NAMES.connectionIdleCheck]: { tenantId, integrationId },
       [JOB_NAMES.guestEmail]: {
         tenantId,
         venueId,

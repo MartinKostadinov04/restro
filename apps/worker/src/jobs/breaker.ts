@@ -246,6 +246,17 @@ export class ConnectionBreakers {
     return this.#serial(ref, () => this.#load(env, ref))
   }
 
+  /**
+   * When the last good call or probe on the instance was, as this process saw it (the diagnosis's
+   * last good call, #918); null when it saw none. The idle check (D192) is skipped after one.
+   */
+  lastGoodAt(ref: ConnectionRef): number | null {
+    const at = this.#diagnoses.get(`${ref.tenantId}:${ref.integrationId}`)?.lastGood?.at
+    if (at === undefined) return null
+    const parsed = Date.parse(at)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+
   /** Whether an order may go: `hold` means a probe must be good first. */
   async gate(env: BreakerEnvironment, ref: ConnectionRef): Promise<BreakerGate> {
     return breakerGate(await this.state(env, ref), env.now().getTime())

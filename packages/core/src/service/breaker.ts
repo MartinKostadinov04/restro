@@ -183,8 +183,8 @@ export function probeDue(state: BreakerState, now: number): boolean {
   return at !== null && at <= now
 }
 
-/** A gap with its jitter, from `random` in [0, 1). */
-function jittered(gap: number, random: () => number): number {
+/** A gap with its jitter (±`BREAKER.jitter`), from `random` in [0, 1). */
+export function jittered(gap: number, random: () => number): number {
   return Math.round(gap * (1 + BREAKER.jitter * (2 * random() - 1)))
 }
 

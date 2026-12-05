@@ -138,6 +138,7 @@ export {
   BreakerStateSchema,
   breakerGate,
   closedBreaker,
+  jittered,
   nextProbeAt,
   probeDue,
   stepBreaker,
@@ -276,6 +277,16 @@ export {
 } from './guest'
 export { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
 export { identifyStaffByPin, type PinIdentity } from './identify'
+export {
+  firstIdleCheckAt,
+  IDLE_CHECK,
+  type IdleCheckInput,
+  type IdleCheckOutcome,
+  type IdleCheckStep,
+  idleCheckStep,
+  inServiceHours,
+  nextIdleCheckAt,
+} from './idle-check'
 export {
   holdsLease,
   LEASE_SCOPES,

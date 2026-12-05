@@ -178,7 +178,7 @@ Summary: 56 questions, 40 blocking.
 
 ### C26. How often may Restro read, is there a limit, and can a read return only what changed?
 **Later.** Restro polls (D41), so the rhythm matters at a busy club.
-- barsy: partly known: `Places_getlistwithaccountsonly` supports a checksum for incremental refresh (api-reference). Limits: not yet asked.
+- barsy: partly known: `Places_getlistwithaccountsonly` supports a checksum for incremental refresh (api-reference). Limits: not yet asked. Rate limit for a read-only check about once a minute during service hours (`Misc_ping_user`, D192): not yet asked; one a minute is the assumption.
 - Mistral: open: no rate limit, no versioning policy and no "changed since" read are published; every sync is a full read, and one unguarded call (`GetMealPlans`) returned 49.7 MB (zamboo-review §5.5, 11-06).
 
 ## 5. Splitting, merging and moving POS bills

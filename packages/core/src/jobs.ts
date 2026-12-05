@@ -156,6 +156,19 @@ export const JOB_NAMES = {
    */
   connectionTick: 'connection-tick',
   /**
+   * Check one quiet POS instance's connection during service hours (D192, #925): the connector's
+   * read-only probe, about once a minute while no other call succeeded, its answer fed to the
+   * breaker like any POS call's. Each run sends the next at its time. One waiting and one running
+   * per instance (`ONE_RUN_PER_GROUP_JOBS`).
+   */
+  connectionIdleCheck: 'connection-idle-check',
+  /**
+   * Scheduled, every minute (D192, #925): queues `connection-idle-check` for each connection that
+   * serves a venue with Ordering on between its opening and closing, and is not paused. Not sent by
+   * anyone else.
+   */
+  connectionIdleTick: 'connection-idle-tick',
+  /**
    * Scheduled, every minute (#82, D122 §4): at a venue's closing hour closes every table for
    * phones (`hours.close_tables`, a Log entry per table). Not sent by anyone else.
    */
@@ -291,6 +304,10 @@ export type TableReadJob = z.output<typeof TableReadJobSchema>
 /** `connection-probe`: one POS instance (the instance owns the connection, not a venue). */
 export const ConnectionProbeJobSchema = z.strictObject({ tenantId, integrationId })
 export type ConnectionProbeJob = z.output<typeof ConnectionProbeJobSchema>
+
+/** `connection-idle-check` (D192): one POS instance, like `connection-probe`. */
+export const ConnectionIdleCheckJobSchema = ConnectionProbeJobSchema
+export type ConnectionIdleCheckJob = ConnectionProbeJob
 
 /** Payload of `order-send`: the table whose waiting sent orders go to its POS. */
 export const OrderSendJobSchema = TableReadJobSchema
@@ -469,6 +486,7 @@ export const JOB_PAYLOADS = {
   [JOB_NAMES.tableRead]: TableReadJobSchema,
   [JOB_NAMES.orderSend]: OrderSendJobSchema,
   [JOB_NAMES.connectionProbe]: ConnectionProbeJobSchema,
+  [JOB_NAMES.connectionIdleCheck]: ConnectionIdleCheckJobSchema,
   [JOB_NAMES.publishMenu]: PublishMenuJobSchema,
   [JOB_NAMES.publishFiles]: PublishScopeJobSchema,
   [JOB_NAMES.publishLive]: PublishScopeJobSchema,
@@ -620,7 +638,7 @@ export function jobStartAfter<N extends ProducedJobName>(
  * The queues that run one run at a time per key, and keep one waiting job per key: a table's Send
  * and a payment's steps (which the route runs several keys of at once, `work.localConcurrency`), a
  * menu's publish, files and live overlay, a venue's table files and purge, an organisation's index
- * and a connection's probe. They use pg-boss's `short` policy, so a send while one waits is the
+ * and a connection's probe and idle check. They use pg-boss's `short` policy, so a send while one waits is the
  * same job (`send` returns null; two automatic publishes within the delay are one job) and a send
  * while one runs waits behind it (the run may have read the document already, so the later change
  * needs its own run). Each job is sent in a group of its key and the worker fetches with
@@ -654,6 +672,7 @@ export const ONE_RUN_PER_GROUP_JOBS: ReadonlySet<ProducedJobName> = new Set<Prod
   JOB_NAMES.publishSongQueue,
   JOB_NAMES.purgeVenue,
   JOB_NAMES.connectionProbe,
+  JOB_NAMES.connectionIdleCheck,
   JOB_NAMES.guestEmail,
 ])
 
