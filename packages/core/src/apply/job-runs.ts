@@ -92,6 +92,16 @@ export interface FinishJobRunInput {
    * T62); written into `details.absence_held` as `{ reason, would_hide, active }`.
    */
   readonly absenceHeld?: AbsenceHeld
+  /**
+   * Set when a complete menu read was adopted although it changed the menu a lot (D191): how many
+   * items it took away, how many it added and how many were on the menu before. Written into
+   * `details.menu_changed_a_lot`; the run history words it in the reader's language.
+   */
+  readonly menuChangedALot?: {
+    readonly hidden: number
+    readonly added: number
+    readonly active: number
+  }
   /** The venue of ours the run was for; written into `details.venue_id` (CF-09b). */
   readonly venueId?: string
   readonly finishedAt?: Date
@@ -191,6 +201,15 @@ export async function finishJobRun(
             reason: input.absenceHeld.reason,
             would_hide: input.absenceHeld.wouldHide,
             active: input.absenceHeld.active,
+          },
+        }
+      : {}),
+    ...(input.menuChangedALot !== undefined
+      ? {
+          menu_changed_a_lot: {
+            hidden: input.menuChangedALot.hidden,
+            added: input.menuChangedALot.added,
+            active: input.menuChangedALot.active,
           },
         }
       : {}),

@@ -25,7 +25,7 @@ import { PUBLISH_MEMBER_EMAIL, PUBLISH_OWNER_EMAIL, PUBLISH_SLUG } from './suppo
 //   Publish -> version 4, automatic publishing is back -> an automatic publish goes through;
 //   another return, then "Resume automatic publishing" lifts the pause without publishing
 //   Settings › Publish: the Automation settings save the sync mode and "publish after a sync"
-//   a held publish (V11) under the header: reject it; hold again, approve it
+//   D191: an automatic publish that hides most of the drinks goes live; nothing is held
 //   a plain member sees the page and can change nothing
 //
 // The screenshots (BG and EN, light and dark, desktop and phone) go to `.local/screenshots/s4/`.
@@ -566,58 +566,24 @@ test('Settings › Publish: Save is pressable while the time is still being type
   expect(await stored()).toBe(before)
 })
 
-test('a held publish (V11) under the header: it names what it would hide, and Reject turns it down', async ({
+// D191 (Martin's yes, D67): V11 no longer holds an automatic publish. Three of the five drinks
+// hidden is published as it is, by the worker, with no held banner; the guest page loses them.
+test('D191: an automatic publish that hides 3 of 5 drinks goes live through the worker; nothing is held', async ({
   browser,
 }) => {
-  runScript('./scripts/seed-publish-e2e.ts', 'hold')
-  await open(page, VERSIONING)
-  const banner = page.getByTestId('held-banner')
-  await expect(banner).toContainText(
-    'An automatic publish was held: it would hide 3 of 5 items (60%)',
-  )
-  await expect(banner.getByTestId('held-items')).toContainText('Mojito, Negroni, Spritz')
-  await expect(page.getByTestId('history-row').filter({ hasText: 'Held' })).toHaveCount(1)
-  await page.screenshot({ path: shotPath('en-light-desktop-held'), fullPage: true })
-  await shoot(browser, 'bg-dark-desktop-held', { locale: 'bg', scheme: 'dark' })
-
-  await banner.getByRole('button', { name: 'Reject' }).click()
-  await expect(page.getByTestId('held-banner')).toHaveCount(0, { timeout: 30_000 })
-  await expect(
-    page.getByTestId('history-row').filter({ hasText: 'Rejected' }).first(),
-  ).toBeVisible()
-  expect((await snapshotRows()).at(-1)).toMatchObject({ status: 'rejected' })
-  // Nothing went live: the guest page still has every drink.
-  expect(await guestPrice(browser, 'Mojito')).not.toBeNull()
-})
-
-test('a held publish the menu has moved on from cannot be approved; it can be rejected', async () => {
-  runScript('./scripts/seed-publish-e2e.ts', 'hold')
-  // The document changes after the hold (a drink that is still shown, the lager): approving would
-  // be refused, so the banner says so.
-  runScript('./scripts/seed-publish-e2e.ts', 'price', '475', '3')
-  await open()
-  const banner = page.getByTestId('held-banner')
-  await expect(banner).toContainText('The menu has changed since this publish was held')
-  await expect(banner.getByRole('button', { name: 'Approve and publish' })).toHaveCount(0)
-  await expect(banner.getByTestId('held-publish-now')).toBeVisible()
-  await banner.getByRole('button', { name: 'Reject' }).click()
-  await expect(page.getByTestId('held-banner')).toHaveCount(0, { timeout: 30_000 })
-})
-
-test('Approve publishes the held menu through the worker; the hidden drinks leave the guest page', async ({
-  browser,
-}) => {
-  // The document is still the held state (three drinks hidden, the lager at 4.75): hold it once more.
-  runScript('./scripts/seed-publish-e2e.ts', 'hold')
-  await open()
-  await expect(page.getByTestId('held-banner')).toContainText('would hide 3 of 5 items')
-  await page.getByTestId('held-approve').click()
-  await expect(page.getByTestId('publish-outcome-title')).toHaveText(
-    /^Version \d+ is live$/,
-    WORKER_WAIT,
-  )
-  await expect(page.getByTestId('held-banner')).toHaveCount(0)
+  const before = (await snapshotRows()).at(-1)?.version ?? 0
+  runScript('./scripts/seed-publish-e2e.ts', 'hide')
+  runScript('./scripts/seed-publish-e2e.ts', 'auto')
+  await expect
+    .poll(async () => (await snapshotRows()).at(-1)?.version, { timeout: 30_000 })
+    .toBe(before + 1)
   expect((await snapshotRows()).at(-1)).toMatchObject({ status: 'published', reason: 'auto_sync' })
+  expect((await snapshotRows()).filter((row) => row.status === 'held')).toEqual([])
+  await open(page, VERSIONING)
+  await expect(page.getByTestId('held-banner')).toHaveCount(0)
+  const live = page.getByTestId('history-row').first()
+  await expect(live).toContainText(`Version ${before + 1}`)
+  await expect(live).toContainText('Published automatically after a sync')
   expect(await guestPrice(browser, 'Mojito')).toBeNull()
   expect(await guestPrice(browser, 'Lager')).not.toBeNull()
 

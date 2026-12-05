@@ -54,6 +54,16 @@ export interface AbsenceHeldView {
   readonly active: number
 }
 
+/**
+ * A complete read that changed the menu a lot and was adopted as read (D191): how many items it
+ * took away, how many it added, and how many were on the menu before. Counts only, never an item.
+ */
+export interface MenuChangedALotView {
+  readonly hidden: number
+  readonly added: number
+  readonly active: number
+}
+
 /** The latest complete full pull of a venue, when it was held (nothing was hidden). */
 export interface HeldSync extends AbsenceHeldView {
   /** When that pull finished (ISO). */
@@ -85,6 +95,8 @@ export interface RunView {
     readonly deletionCheckSkipped?: boolean
     /** Set when this complete full pull held its absence conclusion back. */
     readonly absenceHeld?: AbsenceHeldView
+    /** Set when this complete read changed the menu a lot and was adopted as read (D191). */
+    readonly menuChangedALot?: MenuChangedALotView
   } | null
 }
 

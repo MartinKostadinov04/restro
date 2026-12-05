@@ -96,6 +96,8 @@ function RunRow({
   const skipped = deletionCheckSkipped(run)
   // A held pull skipped its deletion check too; the more specific badge says it.
   const held = run.details?.absenceHeld !== undefined
+  // A read adopted as read although it changed the menu a lot (D191): counts only, never an item.
+  const changedALot = run.details?.menuChangedALot
   const notes = run.details ? run.details.notes : run.errorSummary ? [run.errorSummary] : []
   const refused = run.details?.refused ?? []
   const label = started ?? t('status.queued')
@@ -137,6 +139,10 @@ function RunRow({
           <Badge variant="warning" data-testid="run-held">
             {t('held')}
           </Badge>
+        ) : changedALot !== undefined ? (
+          <Badge variant="warning" data-testid="run-changed-a-lot">
+            {t('changedALot')}
+          </Badge>
         ) : skipped ? (
           <Badge variant="warning" data-testid="run-deletion-skipped">
             {t('deletionSkipped')}
@@ -157,6 +163,9 @@ function RunRow({
 
       {open ? (
         <div className="grid gap-3 ps-8 text-sm" data-testid="run-details">
+          {changedALot !== undefined ? (
+            <p data-testid="run-changed-a-lot-line">{t('changedALotLine', { ...changedALot })}</p>
+          ) : null}
           {notes.length > 0 ? (
             <div>
               <p className="mb-1 font-medium">{t('details.notes')}</p>
@@ -205,7 +214,7 @@ function RunRow({
               </table>
             </div>
           ) : null}
-          {notes.length === 0 && refused.length === 0 ? (
+          {notes.length === 0 && refused.length === 0 && changedALot === undefined ? (
             <p className="text-muted-foreground">{t('details.nothing')}</p>
           ) : null}
         </div>

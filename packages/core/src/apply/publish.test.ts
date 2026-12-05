@@ -1,7 +1,8 @@
 // publishMenu / rollbackTo / rejectHeld and the readers against Postgres as the restro_app role
-// (brief S3-01a, integration tests): versions and the pointer, the no-op, rollback, V10, V11
-// with approval and rejection, first-published dates, tenant isolation, concurrency, and the
-// database's own refusal to change a snapshot.
+// (brief S3-01a, integration tests): versions and the pointer, the no-op, rollback, V10, V11 as a
+// notice that never holds (D191), approval and rejection of a publish held before D191,
+// first-published dates, tenant isolation, concurrency, and the database's own refusal to change a
+// snapshot.
 import { createPool, type DbPool, itemFirstPublished, snapshots, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
@@ -19,6 +20,7 @@ import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } 
 import {
   listSnapshots,
   loadCurrentSnapshot,
+  loadDraft,
   loadLiveOverlay,
   loadSnapshot,
   PublishError,
@@ -130,6 +132,39 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       { now: at(minutes) },
     )
   const scope = () => ({ menuId: menu.id, venueId })
+  /**
+   * A publish V11 held before D191, as such a row is stored. No publish holds any more (D191), so
+   * the row is written as the old publisher wrote it: the document's draft, `held`, with V11's
+   * counts against the current snapshot. Approving, rejecting and superseding it still work.
+   */
+  async function heldBeforeD191(minutes: number): Promise<{ snapshot: { id: SnapshotId } }> {
+    const draft = (await loadDraft(app, tenant, scope(), { now: at(minutes) })).snapshot
+    const was = Object.keys((await loadCurrentSnapshot(app, tenant, scope()))?.body?.items ?? {})
+    const hidden = was.filter((id) => !Object.hasOwn(draft.items, id)).sort()
+    await owner.query(
+      `insert into restro.snapshots
+         (id, tenant_id, menu_id, venue_id, version, hash, body, status, reason, actor,
+          held_reason, created_at)
+       values ($1, $2, $3, $4, $5, $6, $7, 'held', 'auto_sync', 'system', $8, $9)`,
+      [
+        draft.snapshot.id,
+        tenant,
+        menu.id,
+        venueId,
+        draft.snapshot.version,
+        draft.snapshot.hash,
+        JSON.stringify(draft),
+        JSON.stringify({
+          code: 'V11',
+          hidden: hidden.length,
+          previously_visible: was.length,
+          hidden_item_ids: hidden,
+        }),
+        at(minutes),
+      ],
+    )
+    return { snapshot: { id: draft.snapshot.id as SnapshotId } }
+  }
   const rowCount = async () =>
     (
       await withTenant(app, tenant, (tx) =>
@@ -322,48 +357,43 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     versions.v4 = again.snapshot.id
   })
 
-  it('V11: holds an automatic publish that hides 40% of the items, then publishes it on approval', async () => {
+  // D191 (Martin 12-05, his explicit yes under D67): this asserted that V11 held the automatic
+  // publish for a person. It now goes out; under 5 items it is not even a big change.
+  it('D191: an automatic publish that hides 40% of the items goes live; V11 holds nothing', async () => {
     await run([manual(handMade[2], 'visible', false), manual(handMade[3], 'visible', false)])
-    const held = await publish('auto_sync', 20)
-    expect(held.status).toBe('held')
-    expect(held.snapshot).toMatchObject({
+    const published = await publish('auto_sync', 20)
+    expect(published).toMatchObject({ status: 'published', changedALot: null })
+    expect(published.snapshot).toMatchObject({
       version: 5,
-      status: 'held',
+      status: 'published',
       reason: 'auto_sync',
-      publishedAt: null,
-      heldReason: {
-        code: 'V11',
-        hidden: 2,
-        previously_visible: 5,
-        hidden_item_ids: [handMade[2], handMade[3]].sort(),
-      },
+      heldReason: null,
     })
-    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(versions.v4)
-
-    // The next sync finds the same content: the same held snapshot, not a second one.
-    const again = await publish('auto_sync', 25)
-    expect(again).toMatchObject({ status: 'held', snapshot: { id: held.snapshot.id } })
+    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(published.snapshot.id)
+    expect(Object.keys(published.snapshot.body?.items ?? {})).toHaveLength(3)
     expect(await rowCount()).toBe(5)
+  })
 
+  it('a publish V11 held before D191 can still be approved, once', async () => {
+    await run([manual(handMade[1], 'visible', false)])
+    const held = await heldBeforeD191(25)
     const approved = await publish('manual', 30, { approveHold: held.snapshot.id })
     expect(approved.status).toBe('published')
     expect(approved.snapshot).toMatchObject({
       id: held.snapshot.id,
-      version: 5,
+      version: 6,
       status: 'published',
       decidedBy: 'user:us_test',
     })
     expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(held.snapshot.id)
-    expect(Object.keys(approved.snapshot.body?.items ?? {})).toHaveLength(3)
+    expect(Object.keys(approved.snapshot.body?.items ?? {})).toHaveLength(2)
     await expect(publish('manual', 31, { approveHold: held.snapshot.id })).rejects.toMatchObject({
       code: 'held_not_found',
     })
   })
 
-  it('V11: a held publish the document has moved on from is outdated, and can be rejected', async () => {
-    await run([manual(handMade[1], 'visible', false)])
-    const held = await publish('auto_sync', 35)
-    expect(held.status).toBe('held')
+  it('a publish held before D191 that the document has moved on from is outdated, and can be rejected', async () => {
+    const held = await heldBeforeD191(35)
     await run([manual(handMade[0], 'price', eur(555))])
     await expect(publish('manual', 40, { approveHold: held.snapshot.id })).rejects.toMatchObject({
       code: 'held_outdated',
@@ -415,12 +445,18 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       )
       expect((await publish('manual', 52)).status).toBe('published')
 
-      // Two different automatic publishes, each hiding more than 30% of the items: two held rows.
+      // D191: an automatic publish hiding 5 of the 13 visible items goes out, and says it changed
+      // the menu a lot (it was held before D191).
       await hide(extra.slice(0, 5))
-      const first = await publish('auto_sync', 53)
+      const big = await publish('auto_sync', 53)
+      expect(big).toMatchObject({
+        status: 'published',
+        changedALot: { hidden: 5, added: 0, previouslyVisible: 13 },
+      })
+      // Two rows V11 held before D191, still waiting for a person.
       await hide(extra.slice(5, 6))
-      const second = await publish('auto_sync', 54)
-      expect([first.status, second.status]).toEqual(['held', 'held'])
+      const first = await heldBeforeD191(54)
+      const second = await heldBeforeD191(54)
       expect(second.snapshot.id).not.toBe(first.snapshot.id)
 
       const manualPublish = await publish('manual', 55)
@@ -451,10 +487,9 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       ).length
       expect(visibleNow).toBe(7)
       await hide(extra.slice(6, 9))
-      const heldA = await publish('auto_sync', 57)
+      const heldA = await heldBeforeD191(57)
       await hide(extra.slice(9, 10))
-      const heldB = await publish('auto_sync', 58)
-      expect([heldA.status, heldB.status]).toEqual(['held', 'held'])
+      const heldB = await heldBeforeD191(58)
 
       const approved = await publish('manual', 59, { approveHold: heldB.snapshot.id })
       expect(approved).toMatchObject({

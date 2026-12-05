@@ -19,6 +19,11 @@ export const CONNECTION_UNSTABLE_KIND = 'connection_unstable'
 export const PAUSED_KIND = 'ordering_paused'
 /** The pre-opening check could not work with the POS (D120; a later ticket raises it). */
 export const PRE_OPENING_KIND = 'pre_opening_check'
+/**
+ * A complete menu read, or its automatic publish, took a big share of the menu away (D191, #922):
+ * Restro published it as received, and a person checks it in the menu editor.
+ */
+export const MENU_CHANGED_A_LOT_KIND = 'menu_changed_a_lot'
 /** A network was blocked after 50 wrong table codes (#70; D122 §3). */
 export const TABLE_CODE_BLOCK_KIND = 'table_code_block'
 /**
@@ -285,6 +290,16 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [PRE_OPENING_KIND]: {
     ...NOBODY,
     push: staffPush(),
+    venueTelegram: venueGroup,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // A menu that changed a lot (D191): told once to the ticked accounts, the venue's group and the
+  // Restro team, at any hour, since a menu read runs outside service hours too and the menu is
+  // already live. No reminder: it is a notice to check the menu, never a hold, and Done closes it.
+  [MENU_CHANGED_A_LOT_KIND]: {
+    ...NOBODY,
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,

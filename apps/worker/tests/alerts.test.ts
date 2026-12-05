@@ -13,7 +13,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import {
+  createArea,
+  createIntegration,
+  createTable,
+  provisionTenant,
+  provisionVenue,
+} from '@restro/core/apply'
 import { applyService, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -615,6 +621,27 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       await pass()
       expect(pushed).toHaveLength(0)
       expect(sent.filter((m) => m.chatId === VENUE_CHAT)).toHaveLength(1)
+    })
+  })
+
+  describe('a menu that changed a lot (D191)', () => {
+    it('tells the ticked devices, the venue group and the team once, naming the menu’s source', async () => {
+      const created = await createIntegration(pool, tenantId, {
+        kind: 'sim',
+        host: `alerts-${randomUUID().slice(0, 8)}.test`,
+      })
+      await seedAlert('menu_changed_a_lot', {
+        details: { tableId: undefined, hidden: 8, added: 2, integrationId: created.id },
+      })
+      expect(await pass()).toBe(3)
+      expect(pushed[0]?.payload).toMatchObject({
+        title: 'Club Nova: the menu from test POS changed a lot: 8 items gone, 2 new',
+        body: 'Restro published it as received. Check it in the menu editor.',
+      })
+      expect(sent.map((m) => m.chatId).sort()).toEqual([TEAM_CHAT, VENUE_CHAT].sort())
+      // Once: no reminder follows, however long nobody presses Done.
+      offsetMs = 3 * 60 * 60_000
+      expect(await pass()).toBe(0)
     })
   })
 

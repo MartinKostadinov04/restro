@@ -1036,6 +1036,15 @@ export interface JobRunDetails {
     would_hide: number
     active: number
   }
+  /**
+   * Set when a complete menu read was adopted although it changed the menu a lot (D191): how many
+   * items it took away, how many it added and how many were on the menu before. Absent otherwise.
+   */
+  menu_changed_a_lot?: {
+    hidden: number
+    added: number
+    active: number
+  }
 }
 
 /** One run of a job (full pull, incremental pull, photo fetch, …) with its counters. */

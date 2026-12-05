@@ -5,9 +5,11 @@
 // a version. No files here: S3-01b writes `snap/<id>.json` and `current.json` from these rows.
 //
 // publishMenu: load → resolve with the venue edition → build → leak guard → V10 → same hash as
-// the current snapshot = no-op → V11 (automatic publishes only: hiding more than 30% of the
-// visible items holds the snapshot for a person) → insert, move the pointer, record the
-// first-published date of every newly published item.
+// the current snapshot = no-op → insert, move the pointer, record the first-published date of
+// every newly published item. V11 no longer holds an automatic publish (D191, Martin 12-05): one
+// that hides more than 30% of the visible items (and at least 5) goes out, and says so in
+// `changedALot` for the worker to raise the `menu_changed_a_lot` alert. A publish V11 held before
+// D191 may still be stored: a person approves or rejects it, and the next publish supersedes it.
 //
 // Sold out tonight (D46, S3-08): a snapshot is resolved WITHOUT the service edition, so the
 // manager's marks of one evening are never baked into a file that outlives it. Only `live.json`
@@ -41,7 +43,7 @@ import { type AssetId, idSchema, type NodeId, newId, type SnapshotId, type Venue
 import { venueLanguages } from '../languages'
 import { isLocale, type Locale, type LocalizedText, LocalizedTextSchema } from '../locales'
 import { CURRENCIES, type Currency } from '../money'
-import { compareVisibility, V11_MAX_HIDDEN_SHARE } from '../resolve/compare-visibility'
+import { compareVisibility } from '../resolve/compare-visibility'
 import { resolve } from '../resolve/resolve'
 import type { IssueCode, ResolvedMenu } from '../resolve/types'
 import { isoInTimeZone, liveEditions, serviceDate, snapshotEditions } from '../service-day'
@@ -59,6 +61,7 @@ import {
 } from '../snapshot/leak-guard'
 import { buildLiveOverlay } from '../snapshot/overlay'
 import type { LiveOverlay, MenuSnapshot, SnapshotTheme } from '../snapshot/schema'
+import { absenceHold } from '../sync/absence-hold'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import {
   fontFamilyOf,
@@ -210,16 +213,31 @@ export interface SnapshotWithBody extends SnapshotRecord {
   readonly body: MenuSnapshot | null
 }
 
+/**
+ * An automatic publish that changed the menu a lot (D191): it hid more than 30% of the items
+ * guests saw (and at least 5). Counts only, never an item.
+ */
+export interface MenuChangedALot {
+  /** Items guests saw before that this publish no longer shows. */
+  readonly hidden: number
+  /** Items this publish shows that guests did not see before. */
+  readonly added: number
+  /** Items guests saw before. */
+  readonly previouslyVisible: number
+}
+
 /** What `publishMenu` did. */
 export interface PublishResult {
   /**
-   * `published`: the pointer moved to `snapshot`; `held`: V11 held it for a person (the pointer
-   * stayed); `unchanged`: the document gives the current snapshot's content (nothing written).
+   * `published`: the pointer moved to `snapshot`; `unchanged`: the document gives the current
+   * snapshot's content (nothing written).
    */
-  readonly status: 'published' | 'held' | 'unchanged'
+  readonly status: 'published' | 'unchanged'
   readonly snapshot: SnapshotWithBody
   /** The snapshot that was current before the call (null before the first publish). */
   readonly previous: SnapshotWithBody | null
+  /** Set when an automatic publish changed the menu a lot (D191); null otherwise. */
+  readonly changedALot: MenuChangedALot | null
 }
 
 /** What `rollbackTo` did. */
@@ -730,48 +748,18 @@ export async function publishMenu(
       await movePointer(tx, tenantId, menuId, venueId, approved.id)
       if (result.body !== null) await recordFirstPublished(tx, tenantId, result.body, now)
       await supersedeHeld(tx, menuId, venueId, now)
-      return { status: 'published', snapshot: result, previous }
+      return { status: 'published', snapshot: result, previous, changedALot: null }
     }
 
     if (previous !== null && previous.hash === hash) {
       // Nothing new to publish, but "Publish" was said: an unpublished venue is served again.
       await serveVenueAgain(tx, venueId)
-      return { status: 'unchanged', snapshot: previous, previous }
+      return { status: 'unchanged', snapshot: previous, previous, changedALot: null }
     }
 
-    if (reason === 'auto_sync' && previous?.body) {
-      const was = { items: Object.fromEntries(Object.keys(previous.body.items).map(visible)) }
-      const next = { items: Object.fromEntries(Object.keys(snapshot.items).map(visible)) }
-      const change = compareVisibility(was, next)
-      if (change.hiddenShare > V11_MAX_HIDDEN_SHARE) {
-        // The same content held already: keep that one instead of a second identical row.
-        const [same] = await tx
-          .select()
-          .from(snapshots)
-          .where(
-            and(inScope(menuId, venueId), eq(snapshots.status, 'held'), eq(snapshots.hash, hash)),
-          )
-          .orderBy(desc(snapshots.version))
-          .limit(1)
-        if (same !== undefined) return { status: 'held', snapshot: withBody(same), previous }
-        const heldReason: SnapshotHeldReason = {
-          code: 'V11',
-          hidden: change.hiddenItemIds.length,
-          previously_visible: change.previouslyVisible,
-          hidden_item_ids: [...change.hiddenItemIds],
-        }
-        const [row] = await tx
-          .insert(snapshots)
-          .values({
-            ...rowValues(tenantId, snapshot, reason, actor),
-            status: 'held',
-            heldReason,
-          })
-          .returning()
-        if (row === undefined) throw new Error('the held snapshot was not written')
-        return { status: 'held', snapshot: withBody(row), previous }
-      }
-    }
+    // V11 is a notice now, never a hold (D191): an automatic publish goes out however much it hides.
+    const changedALot =
+      reason === 'auto_sync' && previous?.body ? bigChange(previous.body, snapshot) : null
 
     const [row] = await tx
       .insert(snapshots)
@@ -785,11 +773,34 @@ export async function publishMenu(
     await movePointer(tx, tenantId, menuId, venueId, row.id)
     await recordFirstPublished(tx, tenantId, snapshot, now)
     await supersedeHeld(tx, menuId, venueId, now)
-    return { status: 'published', snapshot: withBody(row), previous }
+    return { status: 'published', snapshot: withBody(row), previous, changedALot }
   })
 }
 
 const visible = (id: string) => [id, { visible: true }] as const
+
+/**
+ * V11's comparison, read against D191's threshold (the one the menu read uses): more than 30% of
+ * the items guests saw are gone, and at least 5. Null for a smaller change.
+ */
+function bigChange(was: MenuSnapshot, next: MenuSnapshot): MenuChangedALot | null {
+  const change = compareVisibility(
+    { items: Object.fromEntries(Object.keys(was.items).map(visible)) },
+    { items: Object.fromEntries(Object.keys(next.items).map(visible)) },
+  )
+  const nextIds = Object.keys(next.items)
+  const verdict = absenceHold({
+    activeBefore: change.previouslyVisible,
+    seen: nextIds.length,
+    wouldGoMissing: change.hiddenItemIds.length,
+  })
+  if (!verdict.hold) return null
+  return {
+    hidden: change.hiddenItemIds.length,
+    added: nextIds.filter((id) => !Object.hasOwn(was.items, id)).length,
+    previouslyVisible: change.previouslyVisible,
+  }
+}
 
 function rowValues(tenantId: string, snapshot: MenuSnapshot, reason: PublishReason, actor: string) {
   return {

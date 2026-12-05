@@ -414,7 +414,8 @@ async function wordsFor(
         if (label !== null) tableLabels.set(table.id, label)
       }
     }
-    let source = alertLocale(venue.defaultLocale) === 'bg' ? 'POS системата' : 'the POS'
+    const fallback = alertLocale(venue.defaultLocale) === 'bg' ? 'POS системата' : 'the POS'
+    let source = fallback
     if (tableIds.length > 0) {
       const [served] = await tx
         .select({ kind: integrations.kind })
@@ -424,6 +425,24 @@ async function wordsFor(
         .limit(1)
       if (served !== undefined && isIntegrationKind(served.kind))
         source = connectorLabel(served.kind)
+    }
+    // A menu that changed a lot (D191) names the instance its menu came from, not a table.
+    const integrationIds = [
+      ...new Set(
+        loaded.flatMap((alert) => {
+          const id = alert.details.integrationId
+          return typeof id === 'string' ? [id] : []
+        }),
+      ),
+    ]
+    if (source === fallback && integrationIds.length > 0) {
+      const [instance] = await tx
+        .select({ kind: integrations.kind })
+        .from(integrations)
+        .where(inArray(integrations.id, integrationIds))
+        .limit(1)
+      if (instance !== undefined && isIntegrationKind(instance.kind))
+        source = connectorLabel(instance.kind)
     }
     return { source, tableLabels }
   })

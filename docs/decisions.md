@@ -195,6 +195,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D188](decisions/D188.md) | The GitHub board is the one register of open items; `open-items.md` is a pointer and `tracker.md` frozen history | firm (Martin's OK on #377's wording, 12-04); Owner values corrected 12-04 |
 | [D189](decisions/D189.md) | A song request's payment confirmation is the provider's own receipt, sent to an email the guest may leave | firm (Martin 12-04); refines D125 3.7 for song payments only; the fiscal duty it does not satisfy stays with the lawyer (#52) |
 | [D190](decisions/D190.md) | Test catalogues load by operator upload, never through git | firm (Martin 12-04); built by #893, #894, #895; a real venue's menu, prices and pictures never enter the repository; amended 12-04: pictures and descriptions are added in the composer, not uploaded |
+| [D191](decisions/D191.md) | A complete menu read is adopted, and a big change raises a notification instead of a hold | firm (Martin 12-05); amends D96 and D21 (the >30% hold on an automatic publish) and the absence hold of a menu read (T62); rule 6 and the floor's 30% rule unchanged; built by #922 |
 
 ## Not repeated here
 `CLAUDE.md` holds the nine rules, the import boundaries, the testing rules and the report format; `docs/agents/lead.md` the lead workflow; the board (https://github.com/users/MartinKostadinov04/projects/1) the open questions and tasks (D188). Proposals (P…), engineering notes, research facts and acceptance runs stay in `docs/tracker.md`, frozen as history on 2026-12-03.

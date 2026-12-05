@@ -1,6 +1,9 @@
-// concludeVenuePull (brief CF-16): rule 6 per catalogue and per venue, with the CF-02 holds per
-// scope. Examples first, then the fast-check properties the brief names:
+// concludeVenuePull (brief CF-16): rule 6 per catalogue and per venue. A complete read is adopted
+// however much it hides, even an empty one, and says where it changed a lot (D191); only a root
+// read that lists items but no section is still held. Examples first, then the fast-check
+// properties the brief names:
 //   - never conclude absence from an incomplete read, nor for an item outside the read catalogue;
+//   - a complete read concludes every item of its catalogue it does not list (D191);
 //   - two venues on one catalogue with different roots: no item of the catalogue is concluded
 //     absent because one venue's root does not hold it;
 //   - rule 5 stays: nothing here brings an item back, shows it or touches a price.
@@ -71,6 +74,7 @@ describe('concludeVenuePull: examples', () => {
       moves: [],
       venueHides: [],
       held: [],
+      changedALot: [],
       raced: 0,
     })
   })
@@ -164,8 +168,10 @@ describe('concludeVenuePull: examples', () => {
     expect(result.venueHides).toEqual(['article:1'])
   })
 
-  describe('holds (CF-02, T62) per scope', () => {
-    it('a catalogue read that would hide more than 30% holds everything, venue included', () => {
+  // D191 (Martin 12-05, his explicit yes under D67): these asserted the absence hold of T62. A
+  // complete read is now adopted however much it hides, and says so for the alert.
+  describe('big changes are adopted and reported (D191) per scope', () => {
+    it('a catalogue read that hides more than 30% is adopted, venue included, and reported', () => {
       const base = evidence()
       const catalogue = base.catalogue as NonNullable<ScopedPullEvidence['catalogue']>
       const result = concludeVenuePull(
@@ -174,21 +180,34 @@ describe('concludeVenuePull: examples', () => {
           venue: { ...base.venue, sectionsSeen: new Set(['category:1131']), inRoot: keys(9, 10) },
         }),
       )
-      expect(result).toMatchObject({ moves: [], venueHides: [] })
-      expect(result.held).toEqual([
-        { scope: 'catalogue', what: 'items', reason: 'too_many_missing', wouldHide: 7, active: 20 },
+      expect(result.moves).toEqual([
+        ...range(1, 7).map((id) => ({ key: `article:${id}`, to: 'missing' })),
+        { key: 'category:1133', to: 'missing' },
+      ])
+      expect(result.venueHides).toEqual([8, ...range(11, 20)].map((id) => `article:${id}`).sort())
+      expect(result.held).toEqual([])
+      expect(result.changedALot).toEqual([
+        { scope: 'catalogue', what: 'items', reason: 'too_many_missing', hidden: 7, active: 20 },
+        { scope: 'venue', what: 'items', reason: 'too_many_missing', hidden: 11, active: 20 },
       ])
     })
 
-    it('an empty catalogue read holds', () => {
+    it('an empty catalogue read is adopted: every item goes missing, and it is reported', () => {
       const base = evidence()
       const catalogue = base.catalogue as NonNullable<ScopedPullEvidence['catalogue']>
       const result = concludeVenuePull(evidence({ catalogue: { ...catalogue, seen: new Set() } }))
-      expect(result.held[0]).toMatchObject({ scope: 'catalogue', reason: 'empty_read' })
-      expect(result.moves).toEqual([])
+      expect(result.held).toEqual([])
+      expect(result.changedALot).toEqual([
+        { scope: 'catalogue', what: 'items', reason: 'empty_read', hidden: 20, active: 20 },
+      ])
+      expect(result.moves).toEqual(
+        range(1, 20)
+          .map((id) => ({ key: `article:${id}`, to: 'missing' }))
+          .sort((a, b) => (a.key < b.key ? -1 : 1)),
+      )
     })
 
-    it('a venue whose root would hide most of its menu holds the venue only', () => {
+    it('a venue whose root hides most of its menu is adopted and reported for the venue', () => {
       const base = evidence()
       const catalogue = base.catalogue as NonNullable<ScopedPullEvidence['catalogue']>
       const result = concludeVenuePull(
@@ -197,14 +216,58 @@ describe('concludeVenuePull: examples', () => {
           venue: { ...base.venue, sectionsSeen: new Set(['category:1131']), inRoot: keys(2, 3) },
         }),
       )
-      // The catalogue still concludes: article 1 is gone from barsy.
-      expect(result.moves).toEqual([{ key: 'article:1', to: 'missing' }])
-      expect(result.venueHides).toEqual([])
-      expect(result.held).toEqual([
-        { scope: 'venue', what: 'items', reason: 'too_many_missing', wouldHide: 17, active: 20 },
+      // The catalogue concludes as before: article 1 is gone from the POS.
+      expect(result.moves).toEqual([
+        { key: 'article:1', to: 'missing' },
+        { key: 'category:1133', to: 'missing' },
+      ])
+      expect(result.venueHides).toEqual(
+        range(4, 20)
+          .map((id) => `article:${id}`)
+          .sort(),
+      )
+      expect(result.held).toEqual([])
+      expect(result.changedALot).toEqual([
+        { scope: 'venue', what: 'items', reason: 'too_many_missing', hidden: 17, active: 20 },
       ])
     })
 
+    it('a root read that lists no item and no section is adopted too (D191 point 6)', () => {
+      const base = evidence()
+      const result = concludeVenuePull(
+        evidence({
+          catalogue: null,
+          venue: { ...base.venue, sectionsSeen: new Set(), inRoot: new Set() },
+        }),
+      )
+      expect(result.held).toEqual([])
+      expect(result.venueHides).toEqual(
+        range(1, 20)
+          .map((id) => `article:${id}`)
+          .sort(),
+      )
+      expect(result.moves).toEqual([
+        { key: 'category:1131', to: 'missing' },
+        { key: 'category:1133', to: 'missing' },
+      ])
+      expect(result.changedALot).toEqual([
+        { scope: 'venue', what: 'items', reason: 'empty_read', hidden: 20, active: 20 },
+      ])
+    })
+
+    it('a small change is not reported', () => {
+      const base = evidence()
+      const catalogue = base.catalogue as NonNullable<ScopedPullEvidence['catalogue']>
+      const result = concludeVenuePull(
+        evidence({ catalogue: { ...catalogue, seen: keys(...range(5, 20)) } }),
+      )
+      expect(result.moves).toHaveLength(4)
+      expect(result.changedALot).toEqual([])
+    })
+
+    // Unchanged by D191: a root that still lists items but no section at all is a changed
+    // structure, not a smaller menu, and adopting it would empty the guest menu without one item
+    // counted as gone.
     it('a root read with no section holds the venue; a smaller root does not', () => {
       const base = evidence()
       const empty = concludeVenuePull(
@@ -214,6 +277,7 @@ describe('concludeVenuePull: examples', () => {
         { scope: 'venue', what: 'sections', reason: 'empty_read', wouldHide: 2, active: 2 },
       ])
       expect(empty.moves).toEqual([])
+      expect(empty.changedALot).toEqual([])
     })
   })
 
@@ -227,7 +291,14 @@ describe('concludeVenuePull: examples', () => {
         venue: { ...base.venue, sectionsSeen: new Set(), inRoot: new Set() },
       }),
     )
-    expect(result).toEqual({ complete: false, moves: [], venueHides: [], held: [], raced: 0 })
+    expect(result).toEqual({
+      complete: false,
+      moves: [],
+      venueHides: [],
+      held: [],
+      changedALot: [],
+      raced: 0,
+    })
   })
 })
 
@@ -299,6 +370,22 @@ describe('concludeVenuePull: properties (fast-check)', () => {
         expect(result.complete).toBe(false)
         expect(result.moves).toEqual([])
         expect(result.venueHides).toEqual([])
+      }),
+    )
+  })
+
+  it('D191: a complete read concludes every active item of its catalogue it does not list', () => {
+    fc.assert(
+      fc.property(caseArb, (c) => {
+        const complete = { ...c, pagesOk: c.pagesOk.map(() => true) }
+        const read = complete.catalogue
+        if (read === null) return
+        const result = concludeVenuePull(complete)
+        const moved = new Set(result.moves.map((move) => move.key))
+        for (const l of read.items) {
+          if (l.catalogueId !== read.catalogueId || l.state !== 'active') continue
+          expect(moved.has(l.key)).toBe(!read.seen.has(l.key))
+        }
       }),
     )
   })

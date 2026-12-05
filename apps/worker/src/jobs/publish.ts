@@ -37,10 +37,14 @@ import {
   PublishTableTokensJobSchema,
   prepareJob,
 } from '@restro/core'
-import { PublishError, publishMenu } from '@restro/core/apply'
+import { type MenuChangedALot, PublishError, publishMenu } from '@restro/core/apply'
+import { applyService } from '@restro/core/service'
+import { withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 import type { z } from 'zod'
 
+import { tillVenueLinks } from '../connectors'
 import { autoPublishIsPaused, queuePublishForAsset, resumeAutoPublish } from '../publish/after-sync'
 import { writeBookingFile } from '../publish/booking'
 import { type PublishFilesDeps, writeLiveOverlay, writePublishFiles } from '../publish/files'
@@ -200,7 +204,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
         await trackedRun(
           { pool: context.pool, log: context.log, now: context.now },
           { tenantId, kind: 'publish_menu' },
-          async () => {
+          async (run) => {
             let result: Awaited<ReturnType<typeof publishMenu>>
             try {
               result = await publishMenu(
@@ -243,18 +247,16 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
               }
             }
 
-            if (result.status === 'held') {
-              // V11: the pointer did not move, so there is nothing to write.
-              const held = result.snapshot.heldReason
-              return {
-                counters: { ...counters, held: 1 },
-                notes: [
-                  held === null
-                    ? 'held for review'
-                    : `held for review (${held.code}): ${held.hidden} of ${held.previously_visible} visible items would be hidden`,
-                ],
-              }
-            }
+            // V11 holds nothing any more (D191): an automatic publish that took a big share of the
+            // menu away went out, and the venue's alert recipients and Restro's team are told.
+            const changedNotes =
+              result.changedALot === null
+                ? []
+                : await tellMenuChangedALot(
+                    context,
+                    { tenantId, venueId, runId: run.id },
+                    result.changedALot,
+                  )
 
             // `unchanged` writes files too: they are normally there already (nothing is written
             // then), and a publish whose files failed halfway is repaired by the next one.
@@ -284,6 +286,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
                 result.status === 'published'
                   ? `published version ${result.snapshot.version}`
                   : `nothing to publish: the menu is as version ${result.snapshot.version}`,
+                ...changedNotes,
                 ...resumeNotes,
               ],
             }
@@ -590,4 +593,48 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     booking,
     songQueue,
   ] as JobDefinition[]
+}
+
+/**
+ * Raises D191's notice for an automatic publish that changed the menu a lot. Counts and the
+ * venue's instance only; the read before it usually raised it already, and then this adds none
+ * (one open notice per venue and service day). The publish stands whatever happens here.
+ */
+async function tellMenuChangedALot(
+  context: WorkerContext,
+  scope: { readonly tenantId: string; readonly venueId: string; readonly runId: string },
+  change: MenuChangedALot,
+): Promise<string[]> {
+  const note = `the menu changed a lot: ${change.hidden} of ${change.previouslyVisible} items gone, ${change.added} new`
+  try {
+    const [link] = await withTenant(context.pool, scope.tenantId, (tx) =>
+      tx
+        .select({ integrationId: tillVenueLinks.integrationId })
+        .from(tillVenueLinks)
+        .where(eq(tillVenueLinks.venueId, scope.venueId))
+        .limit(1),
+    )
+    const { result } = await applyService(
+      context.pool,
+      {
+        type: 'menu.changed_a_lot',
+        hidden: change.hidden,
+        added: change.added,
+        integrationId: link?.integrationId ?? null,
+      },
+      {
+        tenantId: scope.tenantId,
+        venueId: scope.venueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: scope.runId,
+        now: context.now(),
+      },
+    )
+    if (result.status !== 'accepted') return [`${note}; the alert was refused (${result.code})`]
+    return [Number(result.details.raised ?? 0) > 0 ? `${note}; alert raised` : note]
+  } catch (error) {
+    context.log.warn({ err: error, venueId: scope.venueId }, 'the menu-change alert failed')
+    return [`${note}; the alert could not be raised`]
+  }
 }

@@ -4,6 +4,7 @@ import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-se
 import {
   ALERT_RULES,
   CONNECTION_UNSTABLE_KIND,
+  MENU_CHANGED_A_LOT_KIND,
   ORDER_PACE_KIND,
   ORDER_RATE_KIND,
   ORDER_UNCONFIRMED_KIND,
@@ -114,7 +115,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts and the refund warnings outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings and a big menu change outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -125,8 +126,25 @@ describe('ruleOf (D120: who is told, how often)', () => {
         // #503: a refund outside Restro reaches the owners at any hour, and so does the stop.
         PAYMENT_REFUNDED_KIND,
         PAYMENT_REFUND_ROUTE_OFF_KIND,
+        // D191: a menu read runs at any hour, and the menu it changed is already live.
+        MENU_CHANGED_A_LOT_KIND,
       ].sort(),
     )
+  })
+})
+
+describe('a menu that changed a lot (D191)', () => {
+  it('tells the ticked accounts, the venue group and the team once, at any hour', () => {
+    const rule = ruleOf(MENU_CHANGED_A_LOT_KIND, 'venue')
+    expect(rule.push).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+    expect(rule.venueTelegram).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+    expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+    expect(rule.outsideServiceHours).toBe(true)
+    expect([rule.untilDone ?? false, rule.closesByAnswer, rule.closesItself]).toEqual([
+      false,
+      false,
+      false,
+    ])
   })
 })
 

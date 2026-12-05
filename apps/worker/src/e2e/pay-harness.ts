@@ -511,13 +511,13 @@ async function publishPayFirstMenu(
       pay: true,
     },
   })
-  const published = await publishMenu(pool, tenantId, {
+  // A publish is never held (D191).
+  await publishMenu(pool, tenantId, {
     menuId: menu.id,
     venueId,
     reason: 'manual',
     actor: 'system',
   })
-  if (published.status === 'held') throw new Error('the pay-first menu was held, not published')
   // A page needs the files the publish job writes from the pointer (no job runs here): the
   // snapshot and its pointer, the live overlay and the organisation's index (#258).
   if (PAGE) {

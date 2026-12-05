@@ -1,10 +1,11 @@
-// Input for check V11 (doc "Validation and quality gates"): one change set may hide or remove at
-// most 30% of the visible items before an automatic publish needs a person. The resolver cannot
-// see the previous resolution, so the publish gate (Stage 3) compares two of them with this.
+// Input for check V11 (doc "Validation and quality gates"): which of the visible items one change
+// hides or removes. An automatic publish that hides more than 30% of them (and at least 5) no
+// longer waits for a person: it goes out and raises a notification (D191). The resolver cannot see
+// the previous resolution, so the publisher and the publish dialog compare two of them with this.
 
 import type { NodeId } from '../ids'
 
-/** V11's limit: hiding a larger share of the visible items holds the automatic publish. */
+/** V11's share: hiding more of the visible items than this is a big change (D191: a notice). */
 export const V11_MAX_HIDDEN_SHARE = 0.3
 
 /** The part of a resolution V11 compares: which items are visible. */

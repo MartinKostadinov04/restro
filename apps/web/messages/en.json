@@ -1531,7 +1531,9 @@
         "link_taken": "The {source} object is linked to another item",
         "already_linked": "The item already has a {source} link"
       },
-      "held": "Held"
+      "held": "Held",
+      "changedALot": "Menu changed a lot",
+      "changedALotLine": "{hidden, plural, one {# item} other {# items}} of {active} gone, {added} new. Restro adopted the menu as received: check it in the menu editor."
     },
     "errors": {
       "not_allowed": "Only owners and admins can do this.",

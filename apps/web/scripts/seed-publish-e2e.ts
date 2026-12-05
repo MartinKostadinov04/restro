@@ -7,7 +7,7 @@
 //               (its config holds the pause of automatic publishing), and a clean slate: nothing
 //               published, no held publish, no runs, no waiting jobs, no published files. Idempotent.
 //   price <n> [i]  the manual price of drink number i (0 = Negroni, the default), in euro cents.
-//   hold        hides three of the five drinks and runs an AUTOMATIC publish, which V11 holds.
+//   hide        hides three of the five drinks (an AUTOMATIC publish of that goes live, D191).
 //   auto        queues an AUTOMATIC publish for the worker to run at once (it is skipped while paused).
 //   unhide      shows the five drinks again (clears the hides).
 //
@@ -24,7 +24,6 @@ import {
   mapBarsyVenue,
   provisionMenu,
   provisionVenue,
-  publishMenu,
   setAutoPublishPaused,
   upsertBarsyVenues,
 } from '@restro/core/apply'
@@ -274,22 +273,15 @@ async function price(minor: number, index: number): Promise<void> {
   if (result.rejected.length > 0) throw new Error('the price was refused')
 }
 
-async function hold(): Promise<void> {
+async function hide(): Promise<void> {
   assertDevEnvironment(process.env)
-  const { pool, tenantId, venueId, menu } = await target()
+  const { pool, tenantId } = await target()
   const result = await apply(
     pool,
     tenantId,
     changeSet(ITEMS.slice(0, 3).map((item) => manual(item.id, 'visible', false))),
   )
   if (result.rejected.length > 0) throw new Error('the hides were refused')
-  const held = await publishMenu(pool, tenantId, {
-    menuId: menu.id,
-    venueId: venueId as never,
-    reason: 'auto_sync',
-    actor: 'system',
-  })
-  if (held.status !== 'held') throw new Error(`expected a held publish, got ${held.status}`)
 }
 
 /**
@@ -352,14 +344,14 @@ const [step, argument] = process.argv.slice(2)
 const steps: Record<string, () => Promise<void>> = {
   seed,
   price: () => price(Number(argument), Number(process.argv[4] ?? 0)),
-  hold,
+  hide,
   auto,
   unhide,
 }
 const run = step === undefined ? undefined : steps[step]
 if (!run) {
   console.error(
-    `seed-publish-e2e: unknown step "${step}" (seed | price <cents> [drink] | hold | auto | unhide)`,
+    `seed-publish-e2e: unknown step "${step}" (seed | price <cents> [drink] | hide | auto | unhide)`,
   )
   process.exit(1)
 }

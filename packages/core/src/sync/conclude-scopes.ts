@@ -13,10 +13,13 @@
 // The option groups and options of a combo follow their combo: they are concluded when this pull
 // mapped the combo (it read the combo's options) or the combo is gone from the catalogue.
 //
-// The CF-02 holds (`absenceHold`, T62) apply per catalogue and per venue: an empty read, or one
-// that would hide more than 30% (and at least 5) of the active items, concludes nothing for that
-// scope and says why. A catalogue hold also holds the venue (its read is the suspect one); a
-// venue hold leaves the catalogue's conclusion alone. An incomplete pull concludes nothing at all.
+// A complete read is adopted however much it hides, even one that lists no item at all (D191,
+// Martin 12-05: "adopt it, you cant just merge two menus"). Where it hides more than 30% (and at
+// least 5) of a scope's active items, or lists none of them (`absenceHold`'s two verdicts), the
+// conclusion says so in `changedALot`, and the caller raises the `menu_changed_a_lot` alert. The
+// one hold left: a root read that still lists items but no section at all concludes nothing for
+// the venue (a changed structure, not a smaller menu). An incomplete pull concludes nothing at all
+// (rule 6, unchanged).
 //
 // The only outputs are moves to `missing` or `deleted` and hides in one venue: this never brings
 // anything back, never shows anything and never touches a price (rule 5). Things seen come back
@@ -24,7 +27,7 @@
 //
 // No I/O, no clock.
 
-import { type AbsenceHeld, absenceHold } from './absence-hold'
+import { type AbsenceHeld, type AbsenceHoldReason, absenceHold } from './absence-hold'
 import { concludeFullPull, type LinkChange, type PulledLink } from './conclude-full-pull'
 
 /** A stored link, as the scoped conclusion needs it. */
@@ -91,6 +94,18 @@ export interface ScopedHold extends AbsenceHeld {
   readonly what: 'items' | 'sections'
 }
 
+/**
+ * A big change a complete read was adopted with (D191): which scope's items, the verdict that used
+ * to hold it (`empty_read` or `too_many_missing`), how many of them it hid and how many were active.
+ */
+export interface ScopedChange {
+  readonly scope: 'catalogue' | 'venue'
+  readonly what: 'items'
+  readonly reason: AbsenceHoldReason
+  readonly hidden: number
+  readonly active: number
+}
+
 export interface ScopedConclusion {
   /** True only when the pull had at least one page and every page succeeded. */
   readonly complete: boolean
@@ -98,8 +113,10 @@ export interface ScopedConclusion {
   readonly moves: readonly LinkChange[]
   /** Item keys to hide in this venue only, sorted. */
   readonly venueHides: readonly string[]
-  /** The holds that stopped a conclusion (the catalogue's first). */
+  /** The holds that stopped a conclusion: only a root read with items but no section (D191). */
   readonly held: readonly ScopedHold[]
+  /** Where the adopted read changed a lot (the catalogue's first): the alert's reason (D191). */
+  readonly changedALot: readonly ScopedChange[]
   /** Moves left out because another run saw the link after this pull started. */
   readonly raced: number
 }
@@ -111,6 +128,7 @@ const NOTHING: Omit<ScopedConclusion, 'complete'> = {
   moves: [],
   venueHides: [],
   held: [],
+  changedALot: [],
   raced: 0,
 }
 
@@ -166,6 +184,7 @@ export function concludeVenuePull(evidence: ScopedPullEvidence): ScopedConclusio
   if (!Number.isFinite(evidence.start.getTime())) throw new TypeError('start must be a valid date')
 
   const held: ScopedHold[] = []
+  const changedALot: ScopedChange[] = []
   let raced = 0
 
   // Per catalogue.
@@ -185,8 +204,13 @@ export function concludeVenuePull(evidence: ScopedPullEvidence): ScopedConclusio
       wouldGoMissing: wouldHide,
     })
     if (verdict.hold) {
-      held.push({ scope: 'catalogue', what: 'items', reason: verdict.reason, wouldHide, active })
-      return { complete, moves: [], venueHides: [], held, raced }
+      changedALot.push({
+        scope: 'catalogue',
+        what: 'items',
+        reason: verdict.reason,
+        hidden: wouldHide,
+        active,
+      })
     }
     itemMoves.push(...result.moves)
     for (const link of own) {
@@ -221,18 +245,11 @@ export function concludeVenuePull(evidence: ScopedPullEvidence): ScopedConclusio
   })
   let venueMoves: LinkChange[] = sectionResult.moves
   let venueHides: string[] = hides
-  if (itemsVerdict.hold) {
-    held.push({
-      scope: 'venue',
-      what: 'items',
-      reason: itemsVerdict.reason,
-      wouldHide: hides.length,
-      active: venue.shown.size,
-    })
-    venueMoves = []
-    venueHides = []
-  } else if (sectionsVerdict.hold && sectionsVerdict.reason === 'empty_read') {
-    // Sections hold only for an empty read: a menu may lose several sections at once.
+  if (sectionsVerdict.hold && sectionsVerdict.reason === 'empty_read' && venue.inRoot.size > 0) {
+    // Sections hold only for a read that lists no section while its root still lists items: a
+    // menu may lose several sections at once, and a read that lists nothing at all is adopted
+    // (D191 point 6), but items with no section left would empty the guest menu with not one of
+    // them counted as gone.
     held.push({
       scope: 'venue',
       what: 'sections',
@@ -244,8 +261,17 @@ export function concludeVenuePull(evidence: ScopedPullEvidence): ScopedConclusio
     venueHides = []
   } else {
     raced += sectionResult.raced
+    if (itemsVerdict.hold) {
+      changedALot.push({
+        scope: 'venue',
+        what: 'items',
+        reason: itemsVerdict.reason,
+        hidden: hides.length,
+        active: venue.shown.size,
+      })
+    }
   }
 
   const moves = [...itemMoves, ...childResult.moves, ...venueMoves].sort(byKey)
-  return { complete, moves, venueHides, held, raced }
+  return { complete, moves, venueHides, held, changedALot, raced }
 }

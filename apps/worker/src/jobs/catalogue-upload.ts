@@ -17,8 +17,9 @@
 //   the demo seed writes a sim venue's menu (core `simCataloguePullChangeSet`): no picture, no
 //   description, no manual-layer value. A second upload collapses onto the nodes that exist.
 // - Absence is concluded the full sync's own way (rule 6): the package is one complete read,
-//   `concludeVenuePull` decides, holds included (T62), and its moves are `setLinkState` ops
-//   through `apply()`. Nothing is ever deleted.
+//   `concludeVenuePull` decides, and its moves are `setLinkState` ops through `apply()`. Nothing
+//   is ever deleted. A package that replaces most of the menu is adopted as it is (D191), and the
+//   venue's alert recipients and Restro's team are told (`menu.changed_a_lot`).
 // - Run lines and logs carry ids and counts only (D190): never a name or a price of the package.
 // - The upload folder is removed at the end, whatever happened.
 
@@ -26,7 +27,6 @@ import { lstat, open, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 
 import {
-  type AbsenceHeld,
   type CatalogueItemLink,
   type CatalogueUploadJob,
   CatalogueUploadJobSchema,
@@ -51,7 +51,7 @@ import {
   startJobRun,
   updateIntegration,
 } from '@restro/core/apply'
-import { holdsOperatorGrant } from '@restro/core/service'
+import { applyService, holdsOperatorGrant } from '@restro/core/service'
 import { type DbPool, integrations, venues, withTenant } from '@restro/db'
 import {
   assertUploadableName,
@@ -126,8 +126,16 @@ export type CatalogueUploadOutcome =
   | {
       readonly kind: 'loaded'
       readonly counters: Readonly<Record<string, number>>
-      readonly absenceHeld: AbsenceHeld | null
+      /** Set when the package changed the menu a lot (D191): adopted, and people were told. */
+      readonly menuChangedALot: MenuChangedALotCounts | null
     }
+
+/** A big change a package made (D191): items gone, items new, items on the menu before. */
+export interface MenuChangedALotCounts {
+  readonly hidden: number
+  readonly added: number
+  readonly active: number
+}
 
 /** Thrown inside the job for a refusal: its message is the run's line (ids and counts only). */
 class UploadRefused extends Error {
@@ -457,13 +465,26 @@ async function upload(
       ...(job.group === undefined ? {} : { group: job.group }),
     })
 
-    // 6. The run.
+    // 6. A package that changed the menu a lot was adopted (D191): people are told, once.
+    const changed = counters.changedALot
+    const alertNotes =
+      changed === null
+        ? []
+        : await tellMenuChangedALot(
+            env,
+            { tenantId, venueId, integrationId, runId: run.id },
+            changed,
+          )
+
+    // 7. The run. A big change is in its details too, so the run history words it in the reader's
+    // language; the note is the operator's English line beside it.
     const notes = [
-      ...(counters.held === null
+      ...(changed === null
         ? []
         : [
-            `held: ${counters.held.reason}; ${counters.held.wouldHide} of ${counters.held.active} items would have been retired, none were`,
+            `menu changed a lot, adopted as uploaded (D191): ${changed.hidden} of ${changed.active} items gone, ${changed.added} new`,
           ]),
+      ...alertNotes,
       ...(counters.refused > 0 ? [`${counters.refused} writes were refused`] : []),
     ]
     await finishJobRun(pool, tenantId, run.id, {
@@ -471,12 +492,12 @@ async function upload(
       counters: counters.counters,
       notes,
       venueId,
-      deletionCheckSkipped: counters.held !== null,
-      ...(counters.held === null ? {} : { absenceHeld: counters.held }),
+      deletionCheckSkipped: false,
+      ...(changed === null ? {} : { menuChangedALot: changed }),
       finishedAt: env.now(),
     })
     log.info({ runId: run.id, venueId, ...counters.counters }, 'a test catalogue was loaded')
-    return { kind: 'loaded', counters: counters.counters, absenceHeld: counters.held }
+    return { kind: 'loaded', counters: counters.counters, menuChangedALot: changed }
   } catch (error) {
     // Every refusal finishes the run here, once: a failure to record it is not retried.
     if (error instanceof UploadRefused) return await fail(error.message)
@@ -506,7 +527,7 @@ async function writeMenu(
 ): Promise<{
   menuId: string
   counters: Record<string, number>
-  held: AbsenceHeld | null
+  changedALot: MenuChangedALotCounts | null
   refused: number
 }> {
   const { pool } = env
@@ -642,11 +663,21 @@ async function writeMenu(
     totals,
   )
 
-  const first = conclusion.held[0]
-  const held =
-    first === undefined
+  // D191: a package is adopted however much it changes; a big change is reported, never held. (A
+  // package lists its items inside its sections, so the one hold left, no section while the root
+  // still lists items, cannot happen here.)
+  // `active` is how many items were on the menu before the package (the scope's own count takes in
+  // the items the package added).
+  const changedALot =
+    conclusion.changedALot.length === 0
       ? null
-      : { reason: first.reason, wouldHide: first.wouldHide, active: first.active }
+      : {
+          hidden: itemsRetired,
+          added: [...itemsSeen].filter((key) => before.get(key) === undefined).length,
+          active: [...before.values()].filter(
+            (link) => link.externalType === 'article' && link.state === 'active',
+          ).length,
+        }
   const counters: Record<string, number> = {
     sections: catalogue.sections.length,
     items: itemsSeen.size,
@@ -661,7 +692,51 @@ async function writeMenu(
     ops_skipped: totals.skipped,
     refused_writes: totals.rejected.length,
   }
-  return { menuId: menu.id, counters, held, refused: totals.rejected.length }
+  return { menuId: menu.id, counters, changedALot, refused: totals.rejected.length }
+}
+
+/**
+ * Tells the venue's alert recipients and Restro's team that the package changed the menu a lot
+ * (D191), through the service write path; counts and the instance only. The menu stands whatever
+ * happens here, and the line says what did.
+ */
+async function tellMenuChangedALot(
+  env: CatalogueUploadEnvironment,
+  scope: {
+    readonly tenantId: string
+    readonly venueId: string
+    readonly integrationId: string
+    readonly runId: string
+  },
+  change: MenuChangedALotCounts,
+): Promise<string[]> {
+  try {
+    const { result } = await applyService(
+      env.pool,
+      {
+        type: 'menu.changed_a_lot',
+        hidden: change.hidden,
+        added: change.added,
+        integrationId: scope.integrationId,
+      },
+      {
+        tenantId: scope.tenantId,
+        venueId: scope.venueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: scope.runId,
+        now: env.now(),
+      },
+    )
+    if (result.status !== 'accepted') return [`the menu-change alert was refused (${result.code})`]
+    return Number(result.details.raised ?? 0) > 0 ? ['menu-change alert raised'] : []
+  } catch (error) {
+    env.log.warn(
+      { runId: scope.runId, errorName: error instanceof Error ? error.name : 'unknown' },
+      'the menu-change alert failed',
+    )
+    return ['the menu-change alert could not be raised']
+  }
 }
 
 /** The upload job; registered only where the worker has an import folder. */
