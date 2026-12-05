@@ -16,7 +16,8 @@
 //     fresh bucket on every request; the entry our own proxy appends is the one address a visitor
 //     cannot choose. Those two headers are ignored entirely.
 // An IPv6 address counts by its /64, the block one subscriber gets, as Cloudflare's own rate
-// limiting does. The address is never logged.
+// limiting does. The address is never logged. Better Auth's own limits (sign-in, tablet pairing)
+// read the same address by the same setting (`clientAddress`; `auth-client-address.ts`, #867).
 //
 // State lives in this process (one web instance at pilot scale, stack.md), bounded to the 10,000
 // networks seen last: an attacker with more networks than that only resets the oldest counts. A
@@ -147,14 +148,28 @@ export function networkOf(address: string): string {
 /** Where the client's address is read from (see the top of this file). */
 export type ClientAddressSource = 'cloudflare' | 'proxy'
 
-/** The network a request comes from (see the top of this file), or `unknown`. */
-export function clientNetwork(headers: Headers, from: ClientAddressSource = 'cloudflare'): string {
+/**
+ * The client's address as the edge saw it (see the top of this file), without `[ ]` or a port, or
+ * null when the request carries none. The one reading of it: `clientNetwork` here and Better Auth's
+ * rate limits (`auth-client-address.ts`) both start from this, so the two cannot drift apart.
+ */
+export function clientAddress(
+  headers: Headers,
+  from: ClientAddressSource = 'cloudflare',
+): string | null {
   const forwarded = headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || ''
   const address =
     from === 'proxy'
       ? forwarded
       : headers.get('cf-connecting-ip')?.trim() || headers.get('x-real-ip')?.trim() || forwarded
-  return address === '' ? 'unknown' : networkOf(address)
+  const bare = address.replace(/^\[|\](:\d+)?$/g, '')
+  return bare === '' ? null : bare
+}
+
+/** The network a request comes from (see the top of this file), or `unknown`. */
+export function clientNetwork(headers: Headers, from: ClientAddressSource = 'cloudflare'): string {
+  const address = clientAddress(headers, from)
+  return address === null ? 'unknown' : networkOf(address)
 }
 
 /** The limiter of this process, for `/t/<code>`. */

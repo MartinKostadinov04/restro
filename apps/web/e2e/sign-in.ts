@@ -9,10 +9,12 @@
 //
 // Better Auth's limiter (`rateLimit: { enabled: true }` in src/server/auth.ts) lets 3 sign-ins
 // through per path, then refuses until 10 seconds have passed since the last one it let through; a
-// refused one does not move that clock. It counts every client together here (the test requests
-// carry no address), so the sign-ins of one run share one count. Measured on a healthy build:
-// three sign-ins take about 3 seconds in all, a fourth inside the window is refused (429) in under
-// 10 milliseconds, and the limiter lets a sign-in through again 10 seconds after the third.
+// refused one does not move that clock. It counts per client network (#867), and every test
+// request is one network: the browser sends no X-Forwarded-For, so Next.js fills in the
+// connection's own address (127.0.0.1), and the sign-ins of one run share one count. Measured on a
+// healthy build: three sign-ins take about 3 seconds in all, a fourth inside the window is refused
+// (429) in under 10 milliseconds, and the limiter lets a sign-in through again 10 seconds after
+// the third.
 //
 // A person goes through the form once, not once per spec (#591), and again only when the kept
 // session may no longer be handed out. After a sign-in the helper keeps that session's cookies, by
