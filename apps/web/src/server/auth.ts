@@ -5,6 +5,8 @@
 // What is deliberately switched off or narrowed:
 // - Sign-up (the admin is invite-only; the first owner comes from `pnpm db:seed:dev` or, later,
 //   an operator) and every endpoint that would create, rename, delete or invite over HTTP.
+// - Rate limits by an address a client chooses: Better Auth reads only the address the app's own
+//   limiters read (`auth-client-address.ts`, #867).
 // - Organisation creation by users: `allowUserToCreateOrganization: false` refuses it for anyone
 //   signed in; server code can still create one by passing a `userId` (that is how the seed does).
 // - Deleting rows: the app role has no DELETE on users, organisations or members (see
@@ -18,10 +20,11 @@ import { nextCookies } from 'better-auth/next-js'
 import { organization } from 'better-auth/plugins'
 import { asc, eq } from 'drizzle-orm'
 
+import { AUTH_IP_ADDRESS, countingByClientNetwork } from './auth-client-address'
 import { AUTH_COOKIE_PREFIX } from './cookie-prefix'
 import { authSchema, getAuthDb, getPool } from './db'
 import { devicePairing } from './device-pairing-plugin'
-import { serverEnv } from './env'
+import { clientAddressFrom, serverEnv } from './env'
 import { authModelId } from './ids'
 import { logError } from './log'
 
@@ -68,7 +71,8 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
   const env = serverEnv()
   const db = getAuthDb()
 
-  return betterAuth({
+  // The rate limits count per client network, read as the app's own limiters read it (#867).
+  const auth = betterAuth({
     appName: 'Restro',
     secret: env.BETTER_AUTH_SECRET,
     ...(env.BETTER_AUTH_URL ? { baseURL: env.BETTER_AUTH_URL } : {}),
@@ -79,6 +83,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
     disabledPaths: DISABLED_HTTP_PATHS,
     advanced: {
       cookiePrefix: AUTH_COOKIE_PREFIX,
+      ipAddress: AUTH_IP_ADDRESS,
       database: { generateId: ({ model }) => authModelId(model) },
     },
     databaseHooks: {
@@ -123,6 +128,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       ...(scripts ? [] : [nextCookies()]),
     ],
   })
+  return countingByClientNetwork(auth, clientAddressFrom())
 }
 
 export type Auth = ReturnType<typeof createAuth>
