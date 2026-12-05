@@ -247,7 +247,7 @@ const EN: Strings = {
   unreadable: (venue, source) =>
     `${venue}: Restro can’t read ${source}’s answers. Check the connector.`,
   pausedTogether: (n, source, minutes, reason) =>
-    `${n} venues on ${source} paused within ${minutes} minutes: most likely ${source}’s side or Restro’s worker, not the venues. Most common reason: ${reason}.`,
+    `${n} connections to ${source} paused ordering within ${minutes} minutes. Shared reason: ${reason}.`,
   groupReasons: {
     timeout: (source) => `${source} did not answer in time`,
     connect: (source) => `${source} could not be reached`,
@@ -265,7 +265,7 @@ const EN: Strings = {
     period_closed: (source) => `the day is closed in ${source}`,
     pos_answer_unreadable: (source) => `Restro can’t read ${source}’s answers`,
   },
-  groupReasonNone: 'no single reason stands out',
+  groupReasonNone: 'none, the reasons differ',
   codeBlock: (venue) => `${venue}: a network was blocked after too many wrong table codes`,
   outOfStock: (source, item) =>
     `Out of stock in ${source}: ${item ?? 'an item'}. Hidden from the guest menu.`,
@@ -419,7 +419,7 @@ const BG: Strings = {
   unreadable: (venue, source) =>
     `${venue}: Restro не може да разчете отговорите на ${source}. Проверете конектора.`,
   pausedTogether: (n, source, minutes, reason) =>
-    `${n} заведения на ${source} спряха поръчките в рамките на ${minutes} минути: най-вероятно причината е при ${source} или в сървъра на Restro, не в заведенията. Най-честа причина: ${reason}.`,
+    `${n} връзки с ${source} спряха поръчките в рамките на ${minutes} минути. Обща причина: ${reason}.`,
   groupReasons: {
     timeout: (source) => `${source} не отговори навреме`,
     connect: (source) => `няма връзка с ${source}`,
@@ -437,7 +437,7 @@ const BG: Strings = {
     period_closed: (source) => `денят в ${source} е приключен`,
     pos_answer_unreadable: (source) => `Restro не може да разчете отговорите на ${source}`,
   },
-  groupReasonNone: 'не се откроява една причина',
+  groupReasonNone: 'няма, причините са различни',
   codeBlock: (venue) => `${venue}: мрежа е блокирана след твърде много грешни кодове на маси`,
   outOfStock: (source, item) =>
     `Изчерпано в ${source}: ${item ?? 'артикул'}. Скрито от менюто за гостите.`,

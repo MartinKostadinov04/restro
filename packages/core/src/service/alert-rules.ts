@@ -22,8 +22,8 @@ export const CONNECTION_UNSTABLE_KIND = 'connection_unstable'
 export const CONNECTION_UNREADABLE_KIND = 'connection_unreadable'
 /**
  * Pauses on several connections of one POS kind that started within minutes of each other (#920):
- * the cause is most likely the POS's side or Restro's worker, so Restro's team gets one grouped
- * alert. Audience `restro`; its row sits on the newest paused connection's venue, but it names no
+ * Restro's team gets one grouped alert that says what was seen and the reason most of them share
+ * (an outage on the POS's side, or venues closing their day at the same hour). Audience `restro`; its row sits on the newest paused connection's venue, but it names no
  * venue: only the count, the POS kind and the shared reason.
  */
 export const CONNECTIONS_PAUSED_TOGETHER_KIND = 'connections_paused_together'

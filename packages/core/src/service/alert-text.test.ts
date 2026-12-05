@@ -840,15 +840,15 @@ describe('the team’s alert about venues on one POS that paused together (#920)
   it('says the count, the POS and the window, and the shared reason in #918’s words', () => {
     expect(grouped({ count: 3, minutes: 5, reason: 'timeout', posKind: 'barsy' }, 'en')).toEqual({
       title:
-        '3 venues on barsy paused within 5 minutes: most likely barsy’s side or Restro’s worker, not the venues. Most common reason: barsy did not answer in time.',
+        '3 connections to barsy paused ordering within 5 minutes. Shared reason: barsy did not answer in time.',
       body: '',
     })
     expect(grouped({ count: 3, minutes: 5, reason: 'timeout' }, 'bg').title).toBe(
-      '3 заведения на barsy спряха поръчките в рамките на 5 минути: най-вероятно причината е при barsy или в сървъра на Restro, не в заведенията. Най-честа причина: barsy не отговори навреме.',
+      '3 връзки с barsy спряха поръчките в рамките на 5 минути. Обща причина: barsy не отговори навреме.',
     )
     expect(
       grouped({ count: 2, minutes: 5, reason: 'pos_answer_unreadable' }, 'en').title,
-    ).toContain('Most common reason: Restro can’t read barsy’s answers.')
+    ).toContain('Shared reason: Restro can’t read barsy’s answers.')
     expect(grouped({ count: 2, minutes: 5, reason: 'unparseable' }, 'bg').title).toContain(
       'отговорът на barsy не може да бъде разчетен.',
     )
@@ -856,10 +856,10 @@ describe('the team’s alert about venues on one POS that paused together (#920)
 
   it('falls back to a neutral reason when none is shared, or one is not a known reason', () => {
     expect(grouped({ count: 2, minutes: 5 }, 'en').title).toContain(
-      'Most common reason: no single reason stands out.',
+      'Shared reason: none, the reasons differ.',
     )
     expect(grouped({ count: 2, minutes: 5, reason: 'secret' }, 'bg').title).toContain(
-      'Най-честа причина: не се откроява една причина.',
+      'Обща причина: няма, причините са различни.',
     )
   })
 
