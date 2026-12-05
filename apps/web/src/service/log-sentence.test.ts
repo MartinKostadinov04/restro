@@ -341,6 +341,20 @@ describe("the Log's sentences", () => {
     }
   })
 
+  it('words a pause because Restro can’t read the answers by its cause alone (#919)', () => {
+    const start = line('pause.started', {
+      scope: { kind: 'connection', name: null },
+      cause: 'pos_answer_unreadable',
+      failure: { class: 'unparseable' as const, ms: 40, team: null },
+    })
+    expect(logSentence(start, context('en', new Set()))).toBe(
+      "Ordering paused: the connection to Mistral · Restro can't read Mistral's answers",
+    )
+    expect(logSentence(start, context('bg', new Set()))).toBe(
+      'Поръчките са спрени: връзката с Mistral · Restro не може да разчете отговорите на Mistral',
+    )
+  })
+
   it('words the settings and staff entries by name, never by id', () => {
     const en = context('en', new Set())
     expect(logSentence(line('role.changed', { subject: 'Manager' }), en)).toBe(

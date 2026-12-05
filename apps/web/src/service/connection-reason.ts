@@ -2,7 +2,7 @@
 // system's name, for the Status card's Ordering row and the Log's `pause.started` line, both in
 // the `tonight` messages (`cw_*`). Built from fixed codes only: a failure never holds an error's
 // text, so none can reach these words. The codes themselves are for Restro's team (`teamCodes`).
-import { refusedPauseCauseOf } from '@restro/core'
+import { refusedPauseCauseOf, teamPauseCauseOf } from '@restro/core'
 
 import type { OrderingPauseView } from '@/server/integration/view'
 
@@ -32,7 +32,8 @@ const seconds = (ms: number) => Math.max(1, Math.round(ms / 1000))
 /**
  * The reason in words, e.g. "sim-pos could not be reached"; null where no failure is known. A
  * refusal says its pause's cause where the cause has words (`lg_cz_*`, #921): "the POS is in
- * training mode", not "the POS refused the request"; `cw_refused` stays for any other.
+ * training mode", not "the POS refused the request"; `cw_refused` stays for any other. A pause
+ * Restro's team must fix says its cause whatever the failure's class (#919).
  */
 export function connectionReason(
   say: Say,
@@ -41,6 +42,8 @@ export function connectionReason(
   cause?: string | null,
 ): string | null {
   if (failure === null || failure === undefined) return null
+  const team = teamPauseCauseOf(cause)
+  if (team !== null) return say(`lg_cz_${team}`, { source })
   if (failure.class === 'refused') {
     const refused = refusedPauseCauseOf(cause)
     if (refused !== null) return say(`lg_cz_${refused}`, { source })

@@ -87,6 +87,8 @@ interface Strings {
   readonly pace: (venue: string, table: string) => string
   readonly rate: (venue: string, table: string) => string
   readonly unstable: (venue: string, source: string) => string
+  /** Restro's team only (#919): the venue's name and the POS's, nothing else of the venue. */
+  readonly unreadable: (venue: string, source: string) => string
   readonly codeBlock: (venue: string) => string
   readonly outOfStock: (source: string, item: string | null) => string
   readonly paymentUnconfirmed: (table: string) => string
@@ -219,6 +221,8 @@ const EN: Strings = {
       `Restro’s cash desk is missing in ${source}. The owner should set it up again in ${source}; ordering resumes by itself.`,
     period_closed: (source) =>
       `The day is closed in ${source}. Open the new day in ${source}; ordering resumes by itself.`,
+    pos_answer_unreadable: (source) =>
+      `Restro can’t read ${source}’s answers. Restro’s team has been told; ordering resumes by itself once they fix it. You don’t need to do anything.`,
     other: (source) => `There is a problem with ${source}. Restro’s team has been told.`,
   },
   back: (where) => `Ordering is back at ${where}`,
@@ -230,6 +234,8 @@ const EN: Strings = {
   pace: (venue, table) => `${venue}: ${table} hit the order pace limit`,
   rate: (venue, table) => `${venue}: ${table} changed its order too fast`,
   unstable: (venue, source) => `${venue}: the connection to ${source} is unstable`,
+  unreadable: (venue, source) =>
+    `${venue}: Restro can’t read ${source}’s answers. Check the connector.`,
   codeBlock: (venue) => `${venue}: a network was blocked after too many wrong table codes`,
   outOfStock: (source, item) =>
     `Out of stock in ${source}: ${item ?? 'an item'}. Hidden from the guest menu.`,
@@ -367,6 +373,8 @@ const BG: Strings = {
       `Работното място на Restro липсва в ${source}. Собственикът трябва да го настрои отново в ${source}. След това поръчките ще се пуснат сами.`,
     period_closed: (source) =>
       `Денят в ${source} е приключен. Отворете новия ден в ${source} и поръчките ще се пуснат сами.`,
+    pos_answer_unreadable: (source) =>
+      `Restro не може да разчете отговорите на ${source}. Екипът на Restro е уведомен. Поръчките ще се пуснат сами, щом екипът отстрани проблема. Не е нужно да правите нищо.`,
     other: (source) => `Има проблем с ${source}. Екипът на Restro е уведомен.`,
   },
   back: (where) => `Поръчките в ${where} са пуснати отново`,
@@ -378,6 +386,8 @@ const BG: Strings = {
   pace: (venue, table) => `${venue}: ${table} достигна лимита за поръчки`,
   rate: (venue, table) => `${venue}: поръчката на ${table} се променя твърде бързо`,
   unstable: (venue, source) => `${venue}: връзката с ${source} е нестабилна`,
+  unreadable: (venue, source) =>
+    `${venue}: Restro не може да разчете отговорите на ${source}. Проверете конектора.`,
   codeBlock: (venue) => `${venue}: мрежа е блокирана след твърде много грешни кодове на маси`,
   outOfStock: (source, item) =>
     `Изчерпано в ${source}: ${item ?? 'артикул'}. Скрито от менюто за гостите.`,
@@ -663,6 +673,8 @@ export function alertMessage(
       return { title: words.rate(venueName, table), body: '' }
     case 'connection_unstable':
       return { title: words.unstable(venueName, source), body: '' }
+    case 'connection_unreadable':
+      return { title: words.unreadable(venueName, source), body: '' }
     case 'table_code_block':
       return { title: words.codeBlock(venueName), body: '' }
     case 'item_out_of_stock':

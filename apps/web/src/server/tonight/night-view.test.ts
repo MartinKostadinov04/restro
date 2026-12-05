@@ -381,6 +381,13 @@ describe('a Log line', () => {
         input,
       ).cause,
     ).toBe('unconfirmed')
+    // Restro's team must fix it (#919).
+    expect(
+      logLineView(
+        line({ kind: 'pause.started', cause: 'pos_answer_unreadable', scope: connection }),
+        input,
+      ).cause,
+    ).toBe('pos_answer_unreadable')
     expect(
       logLineView(line({ kind: 'pause.started', cause: 'made_up', scope: connection }), input)
         .cause,

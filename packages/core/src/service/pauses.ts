@@ -30,6 +30,8 @@ import { and, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
+import { CONNECTION_UNREADABLE_KIND } from './alert-rules'
+import { BREAKER_CAUSES } from './breaker'
 import {
   ConnectionDiagnosisSchema,
   diagnosisOf,
@@ -381,7 +383,8 @@ async function activeConnectionPause(stx: ServiceTx, integrationId: string) {
  * `connection.pause`: the breaker paused the instance's connection. The worker runs it once for
  * each venue on the instance: the first starts the pause, each later one adds its venue to the
  * venues it covers; each settles its own waiting sent orders and touches its tables. The third
- * automatic pause in 30 minutes also alerts Restro's admin team.
+ * automatic pause in 30 minutes also alerts Restro's admin team, and so does a pause because
+ * Restro can't read the POS's answers, at once (#919).
  */
 export function pauseConnection() {
   return defineCommand({
@@ -442,6 +445,9 @@ export function pauseConnection() {
             },
           })
           if (command.unstable) await alertUnstable(stx, command.integrationId, id)
+          if (command.cause === BREAKER_CAUSES.unreadable) {
+            await alertUnreadable(stx, command.integrationId, id)
+          }
           return accepted(null, { details: { pauseId: id, already: false, settled } })
         }
         active = await activeConnectionPause(stx, command.integrationId)
@@ -513,6 +519,35 @@ async function alertUnstable(stx: ServiceTx, integrationId: string, pauseId: str
   await stx.log({
     kind: 'alert.raised',
     reason: CONNECTION_UNSTABLE_ALERT,
+    details: { alertId: id, pauseId },
+  })
+}
+
+/**
+ * One alert to Restro's admin team per pause that started because Restro can't read the POS's
+ * answers (#919). It is raised where the pause row is inserted, which happens once per pause, so
+ * a retried command never raises a second. Its details name only the pause: the words name the
+ * venue and the POS, and nothing else of the venue.
+ */
+async function alertUnreadable(stx: ServiceTx, integrationId: string, pauseId: string) {
+  stx.rows.claim('alert', [`${CONNECTION_UNREADABLE_KIND}:${pauseId}`])
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: CONNECTION_UNREADABLE_KIND,
+    audience: 'restro',
+    subjectId: integrationId,
+    permission: null,
+    details: { pauseId },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    reason: CONNECTION_UNREADABLE_KIND,
     details: { alertId: id, pauseId },
   })
 }

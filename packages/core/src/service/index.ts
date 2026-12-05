@@ -31,6 +31,7 @@ export {
 } from './alert-delivery'
 export {
   ALERT_RULES,
+  CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
   type KindRule,
   MENU_CHANGED_A_LOT_KIND,

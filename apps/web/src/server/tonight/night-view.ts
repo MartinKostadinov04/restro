@@ -4,7 +4,13 @@
 // database. Plain data, safe to send to the browser: our ids and public fields only (rule 3),
 // times as text in the venue's zone, money as minor units (the screen formats it through the
 // `money` module).
-import { REFUSAL_CODES, REFUSED_PAUSE_CAUSES, type RefusedPauseCause } from '@restro/core'
+import {
+  REFUSAL_CODES,
+  REFUSED_PAUSE_CAUSES,
+  type RefusedPauseCause,
+  TEAM_PAUSE_CAUSES,
+  type TeamPauseCause,
+} from '@restro/core'
 import {
   type AlertLocale,
   alertMessage,
@@ -346,6 +352,8 @@ export type CauseWord =
   | 'vanished'
   | 'unreachable'
   | RefusedPauseCause
+  /** Restro's team must fix it (#919): Restro can't read the POS's answers. */
+  | TeamPauseCause
   /** A connection pause whose cause has no words of its own (#921): "a problem with {source}". */
   | 'other'
 
@@ -357,6 +365,7 @@ const CAUSE_WORDS: Readonly<Record<string, CauseWord>> = {
   table_vanished: 'vanished',
   pos_unreachable: 'unreachable',
   ...Object.fromEntries(REFUSED_PAUSE_CAUSES.map((cause) => [cause, cause])),
+  ...Object.fromEntries(TEAM_PAUSE_CAUSES.map((cause) => [cause, cause])),
 }
 
 /**

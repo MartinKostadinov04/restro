@@ -359,6 +359,17 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
       ])
     })
 
+    it('pauses as its own cause when Restro can’t read the answer, and tells Restro’s team (#919)', async () => {
+      answer = { kind: 'nonsense' } as unknown as ProbeResult
+      expect(await check('2026-10-23T17:00:00Z')).toMatchObject({ failed: 1, alerted: 0 })
+      expect(await pauses()).toMatchObject([{ cause: 'pos_answer_unreadable', lifted_at: null }])
+      const team = await query<{ audience: string }>(
+        `select audience from restro.alerts where kind = 'connection_unreadable' and subject_id = $1`,
+        [demo.integrationId],
+      )
+      expect(team).toEqual([{ audience: 'restro' }])
+    })
+
     it('raises no alert when the check passes', async () => {
       expect(await check('2026-10-23T18:30:00Z')).toEqual({ checked: 1, failed: 0, alerted: 0 })
       expect(await alerts()).toEqual([])

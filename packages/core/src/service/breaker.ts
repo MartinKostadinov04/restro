@@ -10,6 +10,9 @@
 //   the POS in training mode or its fiscal device out: at once;
 // - 3 sent orders at different tables end Unconfirmed within 10 minutes;
 // - during the 5-minute watch after a lift: one Unconfirmed order, or 2 failed calls in a row.
+// A pause the window or the watch starts is `pos_unreachable`, or `pos_answer_unreadable` when the
+// failure that started it was an answer Restro could not read (class `unparseable`, #919): only
+// Restro's team can fix that, so its probes back off as after a refusal.
 // How it lifts: a probe (the connector's read-only probe, good only when it answers correctly
 // within 3 s) at 15 s, 30 s, then every 60 s while failing (60 s, 2 min, then 5 min after a
 // refusal), each ±20 %; after a good one every 15 s; 3 good in a row lift it, never before it has
@@ -59,10 +62,14 @@ export const BREAKER = Object.freeze({
   probeBudgetMs: SERVICE_TIMINGS.probeBudgetMs,
 })
 
-/** Why Restro paused a connection: the window, too many Unconfirmed, or the POS's own words. */
+/**
+ * Why Restro paused a connection: the window, too many Unconfirmed, an answer it could not read
+ * (#919), or the POS's own words.
+ */
 export const BREAKER_CAUSES = {
   unreachable: 'pos_unreachable',
   unconfirmed: 'unconfirmed_orders',
+  unreadable: 'pos_answer_unreadable',
 } as const
 
 const Time = z.number().int().nonnegative()
@@ -92,6 +99,11 @@ export const BreakerStateSchema = z.strictObject({
   /** The failed calls of the last minute. */
   failures: z.array(Time),
   failsInRow: z.number().int().nonnegative(),
+  /**
+   * The last failed call or probe since the last good one was an answer Restro could not read
+   * (#919); left out otherwise, so a state saved before it reads the same.
+   */
+  unreadable: z.literal(true).optional(),
   /** Unconfirmed sent orders since the last lift, within the window. */
   unconfirmed: z.array(z.strictObject({ at: Time, tableId: z.string().min(1) })),
   /** The watch after a lift ends here. */
@@ -104,9 +116,10 @@ export const BreakerStateSchema = z.strictObject({
 export type BreakerState = z.output<typeof BreakerStateSchema>
 
 /**
- * What happened on the connection. `failure`, `ms` and `source` are for the diagnosis only
- * (`connection-diagnosis.ts`, #918): the step below never reads them, so it decides the same with
- * or without them.
+ * What happened on the connection. `failure`, `ms` and `source` are for the diagnosis
+ * (`connection-diagnosis.ts`, #918). The step below reads only one thing of them: whether a failed
+ * call or probe has class `unparseable` (#919), which names the pause it starts. With any other
+ * class, or none, it decides the same.
  */
 export type BreakerEvent =
   /** Any POS call through the connection: a read, a write, a read-back. */
@@ -192,6 +205,26 @@ function gapAt(gaps: readonly number[], attempt: number): number {
   return gaps[Math.min(attempt, gaps.length - 1)] as number
 }
 
+/**
+ * The probe gaps of a pause: gentle after a refusal, and while Restro can't read the POS's answer
+ * (#919), which will not fix itself in seconds; the failing gaps otherwise.
+ */
+function gapsOf(cause: string, refused: boolean): readonly number[] {
+  return refused || cause === BREAKER_CAUSES.unreadable
+    ? BREAKER.refusedGapsMs
+    : BREAKER.failingGapsMs
+}
+
+/** The cause of a pause the window or the watch starts: what the last failure was (#919). */
+function failingCause(state: BreakerState): string {
+  return state.unreadable === true ? BREAKER_CAUSES.unreadable : BREAKER_CAUSES.unreachable
+}
+
+/** A failed call's or probe's answer could not be read (#919). */
+function unreadableOf(event: BreakerEvent): boolean {
+  return 'failure' in event && event.failure?.class === 'unparseable'
+}
+
 /** Drops what fell out of its window. */
 function prune(state: BreakerState, now: number): BreakerState {
   return {
@@ -212,7 +245,7 @@ function trip(
 ): { state: BreakerState; actions: BreakerAction[] } {
   const autoPauses = [...state.autoPauses, now]
   const unstable = autoPauses.length >= BREAKER.unstableCount
-  const gaps = refused ? BREAKER.refusedGapsMs : BREAKER.failingGapsMs
+  const gaps = gapsOf(cause, refused)
   return {
     state: {
       ...closedBreaker(),
@@ -244,19 +277,22 @@ function inWatch(state: BreakerState, now: number): boolean {
   return state.watchUntil !== null && now < state.watchUntil
 }
 
-/** One failed call while orders flow. */
-function failed(state: BreakerState, now: number): BreakerState {
+/** One failed call while orders flow; `unreadable` when its answer could not be read (#919). */
+function failed(state: BreakerState, now: number, unreadable: boolean): BreakerState {
+  const { unreadable: _, ...rest } = state
   return {
-    ...state,
+    ...rest,
     failingSince: state.failingSince ?? now,
     failures: [...state.failures, now],
     failsInRow: state.failsInRow + 1,
+    ...(unreadable ? { unreadable: true as const } : {}),
   }
 }
 
 /** A good call while orders flow. */
 function succeeded(state: BreakerState): BreakerState {
-  return { ...state, failingSince: null, failures: [], failsInRow: 0 }
+  const { unreadable: _, ...rest } = state
+  return { ...rest, failingSince: null, failures: [], failsInRow: 0 }
 }
 
 /** A good probe (or a read-back standing for it) while paused. */
@@ -301,7 +337,7 @@ function badWhileOpen(
   random: () => number,
 ): BreakerState {
   const attempt = open.goodInRow > 0 ? 0 : open.attempt + 1
-  const gaps = refused ? BREAKER.refusedGapsMs : BREAKER.failingGapsMs
+  const gaps = gapsOf(open.cause, refused)
   return {
     ...state,
     open: {
@@ -366,10 +402,10 @@ export function stepBreaker(
       return { state: next, actions: [] }
     }
     case 'call':
-      next = event.ok ? succeeded(next) : failed(next, now)
+      next = event.ok ? succeeded(next) : failed(next, now, unreadableOf(event))
       break
     case 'write_timeout':
-      next = { ...failed(next, now), hold: true, nextProbeAt: now }
+      next = { ...failed(next, now, unreadableOf(event)), hold: true, nextProbeAt: now }
       break
     case 'probe':
       if (event.outcome === 'refused') {
@@ -383,7 +419,7 @@ export function stepBreaker(
         }
       } else {
         next = {
-          ...failed(next, now),
+          ...failed(next, now, unreadableOf(event)),
           nextProbeAt:
             watching || next.hold ? now + jittered(gapAt(BREAKER.failingGapsMs, 0), random) : null,
         }
@@ -393,8 +429,8 @@ export function stepBreaker(
       break
   }
   if (watching && next.failsInRow >= BREAKER.watchFailuresInRow) {
-    return trip(next, now, BREAKER_CAUSES.unreachable, false, random)
+    return trip(next, now, failingCause(next), false, random)
   }
-  if (windowTrips(next, now)) return trip(next, now, BREAKER_CAUSES.unreachable, false, random)
+  if (windowTrips(next, now)) return trip(next, now, failingCause(next), false, random)
   return { state: next, actions: [] }
 }

@@ -446,6 +446,87 @@ describe.skipIf(!hasDatabase)('the connection breaker', () => {
     expect(left[0]).not.toContain('made-up-class')
   })
 
+  it('pauses as its own cause when Restro can’t read the answers, tells the team once per pause, and backs off (#919)', async () => {
+    const breakers = new ConnectionBreakers(() => 0.5)
+    const teamAlerts = () =>
+      query<{ audience: string; details: Record<string, unknown> }>(
+        `select audience, details from restro.alerts where kind = 'connection_unreadable'
+          and subject_id = $1 order by raised_at, id`,
+        [demo.integrationId],
+      )
+    // A minute of reads whose answers failed the connector's schema.
+    for (let i = 0; i <= 3; i++) {
+      await breakers.record(env(), ref(), {
+        kind: 'call',
+        ok: false,
+        failure: { class: 'unparseable', ms: 40 },
+      })
+      at += 20_000
+    }
+    let [pause] = await connectionPauses()
+    expect(pause).toMatchObject({ cause: BREAKER_CAUSES.unreadable, lifted_at: null })
+    expect(await teamAlerts()).toEqual([{ audience: 'restro', details: { pauseId: pause?.id } }])
+    // The refusal schedule: the first probe a minute on, then 2 minutes.
+    expect(sent.at(-1)).toMatchObject({ name: 'connection-probe', startAfter: 60 })
+
+    // The probe's answer fails the schema too: still paused, the next one 2 minutes on.
+    answer = { kind: 'nonsense' } as unknown as ProbeResult
+    let state = await breakers.state(env(), ref())
+    at = state.open?.nextProbeAt ?? at
+    expect(await runProbe(env(), ref(), deps(breakers))).toEqual({ kind: 'probed', outcome: 'bad' })
+    state = await breakers.state(env(), ref())
+    expect((state.open?.nextProbeAt ?? 0) - at).toBe(2 * 60_000)
+    expect(await teamAlerts()).toHaveLength(1)
+
+    // Fixed: three good probes lift it, as any pause.
+    answer = LIVE
+    for (let i = 0; i < 3; i++) {
+      state = await breakers.state(env(), ref())
+      at = state.open?.nextProbeAt ?? at
+      expect(await runProbe(env(), ref(), deps(breakers))).toEqual({
+        kind: 'probed',
+        outcome: 'good',
+      })
+    }
+    ;[pause] = await connectionPauses()
+    expect(pause?.lift_reason).toBe('probes_good')
+
+    // In the watch after it, two probes whose answers can't be read pause it again: a new pause,
+    // and the team is told of that one too.
+    answer = { kind: 'nonsense' } as unknown as ProbeResult
+    for (let i = 0; i < 2; i++) {
+      state = await breakers.state(env(), ref())
+      at = state.nextProbeAt ?? at
+      await runProbe(env(), ref(), deps(breakers))
+    }
+    const pauses = await connectionPauses()
+    expect(pauses).toHaveLength(2)
+    expect(pauses[1]).toMatchObject({ cause: BREAKER_CAUSES.unreadable, lifted_at: null })
+    expect((await teamAlerts()).map((alert) => alert.details)).toEqual([
+      { pauseId: pauses[0]?.id },
+      { pauseId: pauses[1]?.id },
+    ])
+  })
+
+  it('pauses as `pos_unreachable` on any other failure, with no alert to the team at its start (#919)', async () => {
+    const breakers = new ConnectionBreakers(() => 0.5)
+    for (let i = 0; i <= 3; i++) {
+      await breakers.record(env(), ref(), {
+        kind: 'call',
+        ok: false,
+        failure: { class: 'timeout', ms: 3000 },
+      })
+      at += 20_000
+    }
+    const [pause] = await connectionPauses()
+    expect(pause?.cause).toBe(BREAKER_CAUSES.unreachable)
+    expect(
+      await query(`select id from restro.alerts where audience = 'restro' and subject_id = $1`, [
+        demo.integrationId,
+      ]),
+    ).toEqual([])
+  })
+
   it('the tick finds each paused connection with its probe time', async () => {
     await new ConnectionBreakers(() => 0.5).record(env(), ref(), refusal)
     const paused = await pausedConnections(pool)
