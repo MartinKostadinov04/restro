@@ -555,6 +555,7 @@ describe('the pause banners', () => {
         barName: 'Main bar',
         who: 'Maria',
         at: '22:10',
+        cause: null,
       },
     ])
     expect(v.groups.map((g) => [g.name, g.paused])).toEqual([

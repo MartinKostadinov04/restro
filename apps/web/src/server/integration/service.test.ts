@@ -1392,6 +1392,7 @@ describe.skipIf(!hasDatabase)(
           lastGood: time(since - 60_000),
           nextCheck: time(since + 60_000),
           failure: { class: 'connect', ms: null, team: null },
+          cause: 'pos_unreachable',
           recent: [],
         })
         const team = (await instanceOf(id, orgScope({ operator: true }))).ordering
