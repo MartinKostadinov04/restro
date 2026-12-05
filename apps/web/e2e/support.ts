@@ -1,3 +1,5 @@
+import { expect, type Locator } from '@playwright/test'
+
 // What the e2e tests share: the demo owner that `pnpm db:seed:dev` creates. The values come from
 // the environment (.env.local) and default to the ones in .env.example, which are local-only.
 export const ADMIN_EMAIL = process.env.DEV_ADMIN_EMAIL ?? 'owner@demo-club.test'
@@ -57,4 +59,20 @@ export const E2E_GUEST_LINK_KEY = 'e2e-only-guest-link-key-not-used-anywhere-els
  */
 export function e2eVenueWebsite(port = Number(process.env.E2E_PORT ?? 3100)): string {
   return `https://127.0.0.1:${port + 5}`
+}
+
+/**
+ * Waits until React has hydrated a server-rendered control, so that a click on it runs its handler.
+ * The page's HTML is clickable long before that (more so under `next dev`), and a click that lands
+ * in the gap does nothing: no menu opens, no action is sent. React puts its props on the element
+ * only once it has hydrated it.
+ */
+export async function expectHydrated(control: Locator) {
+  await expect
+    .poll(() =>
+      control.evaluate((element) =>
+        Object.keys(element).some((key) => key.startsWith('__reactProps$')),
+      ),
+    )
+    .toBe(true)
 }
