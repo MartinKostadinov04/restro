@@ -5,6 +5,7 @@ import {
   ALERT_RULES,
   CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
+  CONNECTIONS_PAUSED_TOGETHER_KIND,
   MENU_CHANGED_A_LOT_KIND,
   ORDER_PACE_KIND,
   ORDER_RATE_KIND,
@@ -129,6 +130,8 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_REFUND_ROUTE_OFF_KIND,
         // D191: a menu read runs at any hour, and the menu it changed is already live.
         MENU_CHANGED_A_LOT_KIND,
+        // #920: a POS vendor's outage is the team's whatever the anchor venue's hours.
+        CONNECTIONS_PAUSED_TOGETHER_KIND,
       ].sort(),
     )
   })
@@ -142,6 +145,17 @@ describe('an answer Restro can’t read (#919)', () => {
     expect(rule.venueTelegram).toBeNull()
     expect(rule.back).toBe(false)
     expect(TEAM_ALERT_KINDS).toContain(CONNECTION_UNREADABLE_KIND)
+  })
+})
+
+describe('venues on one POS paused together (#920)', () => {
+  it('tells Restro’s team alone, at once, leaving the repeat to the worker’s grouping', () => {
+    const rule = ruleOf(CONNECTIONS_PAUSED_TOGETHER_KIND, 'restro')
+    expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+    expect(rule.push).toBeNull()
+    expect(rule.venueTelegram).toBeNull()
+    expect(rule.back).toBe(false)
+    expect(TEAM_ALERT_KINDS).toContain(CONNECTIONS_PAUSED_TOGETHER_KIND)
   })
 })
 

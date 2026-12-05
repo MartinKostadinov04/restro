@@ -19,6 +19,7 @@ import { CURRENCIES, type Currency, formatMoney } from '../money'
 import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
+import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
 export type AlertLocale = 'bg' | 'en'
@@ -89,6 +90,15 @@ interface Strings {
   readonly unstable: (venue: string, source: string) => string
   /** Restro's team only (#919): the venue's name and the POS's, nothing else of the venue. */
   readonly unreadable: (venue: string, source: string) => string
+  /**
+   * Restro's team only (#920): venues on one POS paused together. No venue's name: the count, the
+   * POS's name and the window, with the shared reason's words (`groupReasons`) or the neutral ones.
+   */
+  readonly pausedTogether: (n: number, source: string, minutes: number, reason: string) => string
+  /** The reason most of the group's pauses share, in #918's words (the failure's, the cause's). */
+  readonly groupReasons: Readonly<Record<GroupReason, (source: string) => string>>
+  /** The words when no reason is shared by most of the pauses. */
+  readonly groupReasonNone: string
   readonly codeBlock: (venue: string) => string
   readonly outOfStock: (source: string, item: string | null) => string
   readonly paymentUnconfirmed: (table: string) => string
@@ -236,6 +246,26 @@ const EN: Strings = {
   unstable: (venue, source) => `${venue}: the connection to ${source} is unstable`,
   unreadable: (venue, source) =>
     `${venue}: Restro can’t read ${source}’s answers. Check the connector.`,
+  pausedTogether: (n, source, minutes, reason) =>
+    `${n} venues on ${source} paused within ${minutes} minutes: most likely ${source}’s side or Restro’s worker, not the venues. Most common reason: ${reason}.`,
+  groupReasons: {
+    timeout: (source) => `${source} did not answer in time`,
+    connect: (source) => `${source} could not be reached`,
+    http_5xx: (source) => `${source} answered with an error`,
+    http_4xx: (source) => `${source} did not accept Restro’s request`,
+    degraded: (source) => `${source} reports that it is not working fully`,
+    slow: (source) => `${source} answered too slowly`,
+    unparseable: (source) => `${source}’s answer could not be read`,
+    refused: (source) => `${source} refused the request`,
+    training_mode: (source) => `${source} is in training mode`,
+    fiscal_device: (source) => `${source}’s fiscal device isn’t working`,
+    credentials: (source) => `${source} refused Restro’s login`,
+    no_rights: (source) => `Restro’s user in ${source} lacks a right it needs`,
+    cash_desk_missing: (source) => `Restro’s cash desk is missing in ${source}`,
+    period_closed: (source) => `the day is closed in ${source}`,
+    pos_answer_unreadable: (source) => `Restro can’t read ${source}’s answers`,
+  },
+  groupReasonNone: 'no single reason stands out',
   codeBlock: (venue) => `${venue}: a network was blocked after too many wrong table codes`,
   outOfStock: (source, item) =>
     `Out of stock in ${source}: ${item ?? 'an item'}. Hidden from the guest menu.`,
@@ -388,6 +418,26 @@ const BG: Strings = {
   unstable: (venue, source) => `${venue}: връзката с ${source} е нестабилна`,
   unreadable: (venue, source) =>
     `${venue}: Restro не може да разчете отговорите на ${source}. Проверете конектора.`,
+  pausedTogether: (n, source, minutes, reason) =>
+    `${n} заведения на ${source} спряха поръчките в рамките на ${minutes} минути: най-вероятно причината е при ${source} или в сървъра на Restro, не в заведенията. Най-честа причина: ${reason}.`,
+  groupReasons: {
+    timeout: (source) => `${source} не отговори навреме`,
+    connect: (source) => `няма връзка с ${source}`,
+    http_5xx: (source) => `${source} върна грешка`,
+    http_4xx: (source) => `${source} не прие заявката на Restro`,
+    degraded: (source) => `${source} съобщава, че не работи напълно`,
+    slow: (source) => `${source} отговори твърде бавно`,
+    unparseable: (source) => `отговорът на ${source} не може да бъде разчетен`,
+    refused: (source) => `${source} отказа заявката`,
+    training_mode: (source) => `${source} е в режим на обучение`,
+    fiscal_device: (source) => `фискалното устройство на ${source} не работи`,
+    credentials: (source) => `${source} отказа влизането на Restro`,
+    no_rights: (source) => `потребителят на Restro в ${source} няма нужните права`,
+    cash_desk_missing: (source) => `работното място на Restro липсва в ${source}`,
+    period_closed: (source) => `денят в ${source} е приключен`,
+    pos_answer_unreadable: (source) => `Restro не може да разчете отговорите на ${source}`,
+  },
+  groupReasonNone: 'не се откроява една причина',
   codeBlock: (venue) => `${venue}: мрежа е блокирана след твърде много грешни кодове на маси`,
   outOfStock: (source, item) =>
     `Изчерпано в ${source}: ${item ?? 'артикул'}. Скрито от менюто за гостите.`,
@@ -675,6 +725,18 @@ export function alertMessage(
       return { title: words.unstable(venueName, source), body: '' }
     case 'connection_unreadable':
       return { title: words.unreadable(venueName, source), body: '' }
+    case 'connections_paused_together': {
+      const shared = groupReasonOf(alert.details.reason)
+      return {
+        title: words.pausedTogether(
+          Math.max(2, countIn(alert.details.count)),
+          source,
+          Math.max(1, countIn(alert.details.minutes)),
+          shared === null ? words.groupReasonNone : words.groupReasons[shared](source),
+        ),
+        body: '',
+      }
+    }
     case 'table_code_block':
       return { title: words.codeBlock(venueName), body: '' }
     case 'item_out_of_stock':

@@ -59,6 +59,7 @@ import {
   TelegramLinkSchema,
   telegramLink,
 } from './owner-settings'
+import { connectionsPausedTogether } from './pause-group-alert'
 import {
   liftOrdering,
   pauseConnection,
@@ -835,6 +836,8 @@ export const SERVICE_COMMANDS = {
   'hours.pre_opening_alert': preOpeningAlert(),
   // D191 (#922): a complete menu read, or its automatic publish, that changed the menu a lot.
   'menu.changed_a_lot': menuChangedALot(),
+  // #920: venues on one POS that paused together: one alert to Restro's team.
+  'connections.paused_together': connectionsPausedTogether(),
   // #84: an ended service day's retention, its cleared action ids and its totals.
   'service_day.close': defineCommand({
     schema: z.strictObject({ type: z.literal('service_day.close'), serviceDate: z.iso.date() }),

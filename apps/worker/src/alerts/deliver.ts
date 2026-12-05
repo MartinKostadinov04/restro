@@ -18,6 +18,7 @@ import {
   alertMessage,
   applyService,
   CLEARED_AT_DAY_CLOSE,
+  CONNECTIONS_PAUSED_TOGETHER_KIND,
   clearedLine,
   type DeliveryStep,
   digestMessage,
@@ -459,6 +460,14 @@ interface StepInput {
   readonly window: { readonly date: string }
 }
 
+/** The label of the POS kind a grouped alert (#920) is about; null for any other alert. */
+function groupSourceOf(alert: LoadedAlert): string | null {
+  const kind = alert.details.posKind
+  return alert.planned.kind === CONNECTIONS_PAUSED_TOGETHER_KIND && isIntegrationKind(kind)
+    ? connectorLabel(kind)
+    : null
+}
+
 /** The words of one alert for this step. */
 function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
   const { venue, words } = input
@@ -472,7 +481,8 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
     locale: alertLocale(venue.defaultLocale),
     venueName: venue.name,
     tableLabel: tableId === null ? null : (words.tableLabels.get(tableId) ?? null),
-    source: words.source,
+    // A grouped alert names the POS kind of its group, not the anchor venue's own (#920).
+    source: groupSourceOf(alert) ?? words.source,
     provider: providerDisplayName(
       typeof alert.details.providerKind === 'string' ? alert.details.providerKind : null,
     ),
