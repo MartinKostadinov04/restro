@@ -78,7 +78,7 @@ describe('the test catalogue card', () => {
     await userEvent.click(screen.getByTestId('test-catalogue-load'))
     expect(fetchMock).not.toHaveBeenCalled()
     expect(toasts.error).toHaveBeenCalledWith(
-      'The file is larger than 2 MiB. Choose a smaller menu.json.',
+      'The file is larger than 2 MB. Choose a smaller menu.json.',
       expect.objectContaining({ duration: Number.POSITIVE_INFINITY, closeButton: true }),
     )
   })
@@ -106,7 +106,7 @@ describe('the test catalogue card', () => {
     expect(init.method).toBe('POST')
     await waitFor(() =>
       expect(toasts.success).toHaveBeenCalledWith(
-        'The catalogue is loading. The result will show in the history.',
+        'The catalogue is loading. The result will show in the sync history.',
         expect.anything(),
       ),
     )
@@ -114,7 +114,7 @@ describe('the test catalogue card', () => {
     expect(button.textContent).toBe('Loading…')
     expect((button as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('status').textContent).toBe(
-      'The catalogue is loading. The result will show in the history.',
+      'The catalogue is loading. The result will show in the sync history.',
     )
 
     // The run arrives with the next refresh: the card is ready again.
