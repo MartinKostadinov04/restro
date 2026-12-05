@@ -329,7 +329,7 @@ describe('the Ordering row while the connection is paused (#918)', () => {
       [
         'cash_desk_missing',
         "Restro's cash desk is missing in barsy",
-        'касата на Restro липсва в barsy',
+        'работното място на Restro липсва в barsy',
       ],
       ['period_closed', 'the day is closed in barsy', 'денят в barsy е приключен'],
     ] as const
