@@ -674,23 +674,23 @@ describe('a menu that changed a lot (D191)', () => {
     details: { hidden, added, integrationId: 'in_test' },
   })
 
-  it('says how many items went and came, and that Restro published it as received', () => {
+  it('says how many items went and came, and that Restro took the new menu', () => {
     expect(alertMessage(alert(8, 2), at('en'), 'new')).toEqual({
-      title: 'Club Nova: the menu from test POS changed a lot: 8 items gone, 2 new',
-      body: 'Restro published it as received. Check it in the menu editor.',
+      title: 'Club Nova: the menu from test POS changed a lot (8 items gone, 2 new)',
+      body: 'Restro took the new menu and kept the venue’s own changes on the items still in it. Check it in the Studio.',
     })
     expect(alertMessage(alert(8, 2), at('bg'), 'new')).toEqual({
-      title: 'Club Nova: менюто от test POS се промени много: 8 артикула изчезнаха, 2 са нови',
-      body: 'Restro го публикува, както е получено. Проверете го в редактора на менюто.',
+      title: 'Club Nova: менюто от test POS се промени много (8 артикула изчезнаха, 2 са нови)',
+      body: 'Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото.',
     })
   })
 
   it('words one item in the singular (an emptied menu of one, a single new item)', () => {
     expect(alertMessage(alert(1, 1), at('en'), 'new').title).toBe(
-      'Club Nova: the menu from test POS changed a lot: 1 item gone, 1 new',
+      'Club Nova: the menu from test POS changed a lot (1 item gone, 1 new)',
     )
     expect(alertMessage(alert(1, 1), at('bg'), 'new').title).toBe(
-      'Club Nova: менюто от test POS се промени много: 1 артикул изчезна, 1 е нов',
+      'Club Nova: менюто от test POS се промени много (1 артикул изчезна, 1 е нов)',
     )
   })
 

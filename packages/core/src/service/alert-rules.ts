@@ -21,7 +21,7 @@ export const PAUSED_KIND = 'ordering_paused'
 export const PRE_OPENING_KIND = 'pre_opening_check'
 /**
  * A complete menu read, or its automatic publish, took a big share of the menu away (D191, #922):
- * Restro published it as received, and a person checks it in the menu editor.
+ * Restro took the new menu as received, and a person checks it in the Studio.
  */
 export const MENU_CHANGED_A_LOT_KIND = 'menu_changed_a_lot'
 /** A network was blocked after 50 wrong table codes (#70; D122 §3). */

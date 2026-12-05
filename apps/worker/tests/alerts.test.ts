@@ -635,8 +635,8 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       })
       expect(await pass()).toBe(3)
       expect(pushed[0]?.payload).toMatchObject({
-        title: 'Club Nova: the menu from test POS changed a lot: 8 items gone, 2 new',
-        body: 'Restro published it as received. Check it in the menu editor.',
+        title: 'Club Nova: the menu from test POS changed a lot (8 items gone, 2 new)',
+        body: 'Restro took the new menu and kept the venue’s own changes on the items still in it. Check it in the Studio.',
       })
       expect(sent.map((m) => m.chatId).sort()).toEqual([TEAM_CHAT, VENUE_CHAT].sort())
       // Once: no reminder follows, however long nobody presses Done.

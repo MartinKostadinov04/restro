@@ -325,7 +325,7 @@ describe('the run history (collapsed: one line, the list under a button)', () =>
       within(changedRow as HTMLElement).getByRole('button', { name: /Show the details/ }),
     )
     expect(screen.getByTestId('run-changed-a-lot-line').textContent).toBe(
-      '7 items of 8 gone, 1 new. Restro adopted the menu as received: check it in the menu editor.',
+      "7 of 8 items gone, 1 new. Restro took the new menu and kept the venue's own changes on the items still in it. Check it in the Studio.",
     )
     expect(
       within(screen.getByTestId('run-details')).queryByText('Nothing else to report.'),
@@ -346,7 +346,7 @@ describe('the run history (collapsed: one line, the list under a button)', () =>
     expect(screen.getByTestId('run-changed-a-lot').textContent).toBe('Менюто се промени много')
     await user.click(screen.getByRole('button', { name: /Покажи подробностите/ }))
     expect(screen.getByTestId('run-changed-a-lot-line').textContent).toBe(
-      '1 артикул от 5 изчезна, 1 е нов. Restro прие менюто, както е получено: проверете го в редактора на менюто.',
+      '1 от 5 артикула изчезна, 1 е нов. Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото.',
     )
   })
 

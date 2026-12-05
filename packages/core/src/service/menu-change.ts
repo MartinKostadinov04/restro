@@ -1,8 +1,10 @@
 // The menu changed a lot (D191, #922): a complete menu read, or the automatic publish after it,
 // took more than 30% of the menu's items away (at least 5), or found an empty menu. Restro adopts
-// such a read and publishes it as received; this command only tells the venue's alert recipients
-// and Restro's team, so a person checks the menu in the editor. The worker sends it; its details
-// hold counts and the instance only, never an item (the words name none).
+// such a read as received, keeping the venue's own changes on the items still in it; the read
+// raises this before any publish, and while automatic publishing is paused after a return to an
+// earlier version the new menu is not published at all. This command only tells the venue's alert
+// recipients and Restro's team, so a person checks the menu in the Studio. The worker sends it;
+// its details hold counts and the instance only, never an item (the words name none).
 //
 // One open alert per venue and service day: the read and the publish that follows it report the
 // same change, so the second adds none, and a repeat later that night adds none either until a

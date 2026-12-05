@@ -1533,7 +1533,7 @@
       },
       "held": "Задържана",
       "changedALot": "Менюто се промени много",
-      "changedALotLine": "{hidden, plural, one {# артикул от {active} изчезна} other {# артикула от {active} изчезнаха}}, {added, plural, one {# е нов} other {# са нови}}. Restro прие менюто, както е получено: проверете го в редактора на менюто."
+      "changedALotLine": "{hidden} от {active, plural, one {# артикул} other {# артикула}} {hidden, plural, one {изчезна} other {изчезнаха}}, {added, plural, one {# е нов} other {# са нови}}. Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото."
     },
     "errors": {
       "not_allowed": "Само собствениците и администраторите могат да правят това.",

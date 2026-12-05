@@ -202,8 +202,9 @@ const EN: Strings = {
   back: (where) => `Ordering is back at ${where}`,
   preOpening: (venue, source) => `${venue} can’t open: Restro can’t work with ${source}`,
   menuChangedALot: (venue, source, hidden, added) =>
-    `${venue}: the menu from ${source} changed a lot: ${hidden} ${hidden === 1 ? 'item' : 'items'} gone, ${added} new`,
-  menuChangedALotBody: 'Restro published it as received. Check it in the menu editor.',
+    `${venue}: the menu from ${source} changed a lot (${hidden} ${hidden === 1 ? 'item' : 'items'} gone, ${added} new)`,
+  menuChangedALotBody:
+    'Restro took the new menu and kept the venue’s own changes on the items still in it. Check it in the Studio.',
   pace: (venue, table) => `${venue}: ${table} hit the order pace limit`,
   rate: (venue, table) => `${venue}: ${table} changed its order too fast`,
   unstable: (venue, source) => `${venue}: the connection to ${source} is unstable`,
@@ -330,8 +331,9 @@ const BG: Strings = {
   back: (where) => `Поръчките в ${where} са пуснати отново`,
   preOpening: (venue, source) => `${venue} не може да отвори: Restro не може да работи с ${source}`,
   menuChangedALot: (venue, source, hidden, added) =>
-    `${venue}: менюто от ${source} се промени много: ${hidden} ${hidden === 1 ? 'артикул изчезна' : 'артикула изчезнаха'}, ${added} ${added === 1 ? 'е нов' : 'са нови'}`,
-  menuChangedALotBody: 'Restro го публикува, както е получено. Проверете го в редактора на менюто.',
+    `${venue}: менюто от ${source} се промени много (${hidden} ${hidden === 1 ? 'артикул изчезна' : 'артикула изчезнаха'}, ${added} ${added === 1 ? 'е нов' : 'са нови'})`,
+  menuChangedALotBody:
+    'Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото.',
   pace: (venue, table) => `${venue}: ${table} достигна лимита за поръчки`,
   rate: (venue, table) => `${venue}: поръчката на ${table} се променя твърде бързо`,
   unstable: (venue, source) => `${venue}: връзката с ${source} е нестабилна`,

@@ -1533,7 +1533,7 @@
       },
       "held": "Held",
       "changedALot": "Menu changed a lot",
-      "changedALotLine": "{hidden, plural, one {# item} other {# items}} of {active} gone, {added} new. Restro adopted the menu as received: check it in the menu editor."
+      "changedALotLine": "{hidden} of {active, plural, one {# item} other {# items}} gone, {added} new. Restro took the new menu and kept the venue's own changes on the items still in it. Check it in the Studio."
     },
     "errors": {
       "not_allowed": "Only owners and admins can do this.",
