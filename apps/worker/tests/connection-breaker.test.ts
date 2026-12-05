@@ -39,6 +39,7 @@ import {
 allowSlowSetup()
 
 const LIVE: ProbeResult = { kind: 'answered', mode: 'live', degraded: null, fiscalDevice: null }
+const SECRET = 'hunter2-made-up-secret'
 
 describe('judgeProbe', () => {
   it('is good only for a correct answer within 3 s', () => {
@@ -283,6 +284,102 @@ describe.skipIf(!hasDatabase)('the connection breaker', () => {
     expect(state.autoPauses).toHaveLength(1)
     // Lifted moments ago: the watch runs, and a probe is due.
     expect(state.watchUntil).not.toBeNull()
+  })
+
+  it('keeps why it fails with the pause, and each probe refreshes it (#918)', async () => {
+    const breakers = new ConnectionBreakers(() => 0.5)
+    const good = at
+    await breakers.record(env(), ref(), { kind: 'call', ok: true, elapsedMs: 90 })
+    // Nothing is written on a good call: the registry keeps it until a pause needs it.
+    expect(await connectionPauses()).toEqual([])
+    at += 1_000
+    let failedAt = at
+    for (let i = 0; i <= 3; i++) {
+      failedAt = at
+      await breakers.record(env(), ref(), {
+        kind: 'call',
+        ok: false,
+        failure: { class: 'connect', netCode: 'ECONNREFUSED' },
+      })
+      at += 20_000
+    }
+    let [pause] = await connectionPauses()
+    expect(pause?.cause).toBe(BREAKER_CAUSES.unreachable)
+    expect(pause?.details.diagnosis).toEqual({
+      lastGood: { at: new Date(good).toISOString(), ms: 90 },
+      lastFailure: {
+        at: new Date(failedAt).toISOString(),
+        source: 'call',
+        class: 'connect',
+        netCode: 'ECONNREFUSED',
+      },
+      recent: [],
+    })
+    const [started] = await query<{ details: Record<string, unknown> }>(
+      `select details from restro.log_entries where kind = 'pause.started' and details ->> 'pauseId' = $1`,
+      [pause?.id],
+    )
+    expect(started?.details).toMatchObject({ failureClass: 'connect', netCode: 'ECONNREFUSED' })
+
+    // The probe throws an error whose text holds a made-up secret and a URL.
+    const failing = {
+      probe: async () => {
+        probes += 1
+        throw new TypeError(`fetch failed for https://pos.example.test/?key=${SECRET}`, {
+          cause: Object.assign(new Error(`connect ECONNRESET ${SECRET}`), { code: 'ECONNRESET' }),
+        })
+      },
+    } as unknown as ServiceConnector
+    at = (await breakers.state(env(), ref())).open?.nextProbeAt ?? at
+    const probedAt = at
+    expect(
+      await runProbe(env(), ref(), { ...deps(breakers), connectorFor: () => failing }),
+    ).toEqual({ kind: 'probed', outcome: 'bad' })
+    ;[pause] = await connectionPauses()
+    expect(pause?.details.diagnosis).toMatchObject({
+      lastGood: { at: new Date(good).toISOString(), ms: 90 },
+      lastFailure: {
+        at: new Date(probedAt).toISOString(),
+        source: 'probe',
+        class: 'connect',
+        netCode: 'ECONNRESET',
+      },
+      recent: [{ at: new Date(probedAt).toISOString(), outcome: 'bad', class: 'connect' }],
+    })
+
+    // A good probe is recorded too, and a restarted worker reads the diagnosis back.
+    at = (await breakers.state(env(), ref())).open?.nextProbeAt ?? at
+    await runProbe(env(), ref(), deps(new ConnectionBreakers(() => 0.5)))
+    ;[pause] = await connectionPauses()
+    const diagnosis = pause?.details.diagnosis as { recent: { outcome: string }[] }
+    expect(diagnosis.recent.map((probe) => probe.outcome)).toEqual(['bad', 'good'])
+
+    // Leak check: nothing of the error's text on the row or in the Log.
+    const log = await query(
+      `select details from restro.log_entries where details ->> 'pauseId' = $1`,
+      [pause?.id],
+    )
+    for (const text of [JSON.stringify(pause?.details), JSON.stringify(log)]) {
+      expect(text).not.toContain(SECRET)
+      expect(text).not.toContain('example.test')
+    }
+  })
+
+  it('a refused login keeps the refusal as the failure, from the call', async () => {
+    const breakers = new ConnectionBreakers(() => 0.5)
+    await breakers.record(env(), ref(), { ...refusal, ms: 40 })
+    const [pause] = await connectionPauses()
+    expect(pause?.details.diagnosis).toEqual({
+      lastGood: null,
+      lastFailure: {
+        at: new Date(at).toISOString(),
+        source: 'call',
+        class: 'refused',
+        posCode: 'credentials',
+        ms: 40,
+      },
+      recent: [],
+    })
   })
 
   it('the tick finds each paused connection with its probe time', async () => {

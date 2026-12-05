@@ -41,6 +41,7 @@ import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
 import { TEAM_ALERT_KINDS } from './alert-rules'
+import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
 import { holdsOperatorGrant, resolveGrants } from './grants'
 import type { LogKind } from './log'
@@ -663,6 +664,12 @@ export interface LogLine {
    * menu of the venue holds any more. Never an id (rule 3). Empty for every other entry.
    */
   readonly items: readonly (LogItemName | null)[]
+  /**
+   * Why a connection pause started (#918), on its `pause.started` entry: the failure's class and
+   * time, and its fixed codes for Restro's team only. Null for every other entry and for an entry
+   * written before it was kept.
+   */
+  readonly failure: FailureView | null
 }
 
 /** An item's public name in the guest menu, with that menu's default language to fall back on. */
@@ -987,6 +994,10 @@ export async function readLog(
                     .filter((key) => key !== '') ?? [])
                 : [],
             items: itemIdsOfLine(row.kind, row.details).map((id) => itemNames.get(id) ?? null),
+            failure:
+              row.kind === 'pause.started' && scopeText === 'connection'
+                ? failureView(failureOfLogDetails(row.details), reader.operator)
+                : null,
           }
         }),
       },

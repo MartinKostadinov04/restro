@@ -14,6 +14,10 @@
 // The database stays the gate for orders (`connectionPaused`); the registry only adds the hold
 // after a write timed out (the next order waits for a good probe).
 // Steps of one instance run one at a time; a process runs one registry (`SHARED_BREAKERS`).
+// Beside the state, the registry keeps why the connection fails (#918, `connection-diagnosis.ts`
+// in core): the last good call, the last failure and the last five probes, in memory, and writes
+// them with the pause and with each probe's progress. A good call writes no row of its own. The
+// breaker decides without them.
 
 import { randomUUID } from 'node:crypto'
 
@@ -27,8 +31,12 @@ import {
   type BreakerState,
   BreakerStateSchema,
   breakerGate,
+  type ConnectionDiagnosis,
   closedBreaker,
+  diagnosisOf,
+  emptyDiagnosis,
   nextProbeAt,
+  noteDiagnosis,
   stepBreaker,
 } from '@restro/core/service'
 import { type DbPool, pauses, venues, withTenant } from '@restro/db'
@@ -118,25 +126,51 @@ export async function restoreBreaker(
   ref: ConnectionRef,
   now: number,
 ): Promise<BreakerState> {
+  return (await restore(pool, ref, now)).state
+}
+
+/** The breaker and the diagnosis as the database left them (the diagnosis: the active pause's). */
+async function restore(
+  pool: DbPool,
+  ref: ConnectionRef,
+  now: number,
+): Promise<{ state: BreakerState; diagnosis: ConnectionDiagnosis }> {
   const pause = await activePause(pool, ref)
   if (pause !== null) {
-    const saved = BreakerStateSchema.safeParse(pause.details.breaker)
-    if (saved.success && saved.data.open !== null) return saved.data
-    const since = pause.startedAt.getTime()
     return {
-      ...closedBreaker(),
-      autoPauses: [since],
-      open: {
-        since,
-        cause: pause.cause,
-        refused: false,
-        holdUntil: since + BREAKER.minPauseMs,
-        goodInRow: 0,
-        attempt: 0,
-        nextProbeAt: pause.nextProbeAt?.getTime() ?? now,
-      },
+      state: restoredOpen(pause, now),
+      diagnosis: diagnosisOf(pause.details) ?? emptyDiagnosis(),
     }
   }
+  return { state: await restoredClosed(pool, ref, now), diagnosis: emptyDiagnosis() }
+}
+
+/** An active pause's breaker: its saved state, or one rebuilt from the row. */
+function restoredOpen(pause: ActivePause, now: number): BreakerState {
+  const saved = BreakerStateSchema.safeParse(pause.details.breaker)
+  if (saved.success && saved.data.open !== null) return saved.data
+  const since = pause.startedAt.getTime()
+  return {
+    ...closedBreaker(),
+    autoPauses: [since],
+    open: {
+      since,
+      cause: pause.cause,
+      refused: false,
+      holdUntil: since + BREAKER.minPauseMs,
+      goodInRow: 0,
+      attempt: 0,
+      nextProbeAt: pause.nextProbeAt?.getTime() ?? now,
+    },
+  }
+}
+
+/** No active pause: closed, with the recent automatic pauses and the watch after the last lift. */
+async function restoredClosed(
+  pool: DbPool,
+  ref: ConnectionRef,
+  now: number,
+): Promise<BreakerState> {
   const recent = await withTenant(pool, ref.tenantId, (tx) =>
     tx
       .select({ startedAt: pauses.startedAt, liftedAt: pauses.liftedAt })
@@ -175,6 +209,7 @@ function closedAfterLift(state: BreakerState, now: number): BreakerState {
 /** The breakers of this process, one per instance. */
 export class ConnectionBreakers {
   readonly #states = new Map<string, BreakerState>()
+  readonly #diagnoses = new Map<string, ConnectionDiagnosis>()
   readonly #chains = new Map<string, Promise<unknown>>()
   readonly #random: () => number
 
@@ -197,14 +232,23 @@ export class ConnectionBreakers {
     const key = `${ref.tenantId}:${ref.integrationId}`
     const known = this.#states.get(key)
     if (known !== undefined) return known
-    const restored = await restoreBreaker(env.pool, ref, env.now().getTime())
-    this.#states.set(key, restored)
-    return restored
+    const restored = await restore(env.pool, ref, env.now().getTime())
+    this.#states.set(key, restored.state)
+    if (!this.#diagnoses.has(key)) this.#diagnoses.set(key, restored.diagnosis)
+    return restored.state
   }
 
   /** The instance's breaker (restored from the database on first use). */
   state(env: BreakerEnvironment, ref: ConnectionRef): Promise<BreakerState> {
     return this.#serial(ref, () => this.#load(env, ref))
+  }
+
+  /** Why the instance's connection fails, as this process saw it (#918). */
+  diagnosis(env: BreakerEnvironment, ref: ConnectionRef): Promise<ConnectionDiagnosis> {
+    return this.#serial(ref, async () => {
+      await this.#load(env, ref)
+      return this.#diagnoses.get(`${ref.tenantId}:${ref.integrationId}`) ?? emptyDiagnosis()
+    })
   }
 
   /** Whether an order may go: `hold` means a probe must be good first. */
@@ -215,26 +259,30 @@ export class ConnectionBreakers {
   /** Feeds the breaker what happened, writes what it answers, and queues the next probe. */
   record(env: BreakerEnvironment, ref: ConnectionRef, event: BreakerEvent): Promise<BreakerState> {
     return this.#serial(ref, async () => {
+      const key = `${ref.tenantId}:${ref.integrationId}`
       const before = await this.#load(env, ref)
       const now = env.now().getTime()
       const stepped = stepBreaker(before, event, now, this.#random)
+      // What is seen is kept whatever the breaker decides; it decides without it.
+      const diagnosis = noteDiagnosis(this.#diagnoses.get(key) ?? emptyDiagnosis(), event, now)
+      this.#diagnoses.set(key, diagnosis)
       let after = stepped.state
       try {
         for (const action of stepped.actions) {
-          after = await act(env, ref, after, action, event, now)
+          after = await act(env, ref, after, action, event, now, diagnosis)
         }
         if (
           stepped.actions.length === 0 &&
           after.open !== null &&
           JSON.stringify(after.open) !== JSON.stringify(before.open)
         ) {
-          after = await progress(env, ref, after, event, now)
+          after = await progress(env, ref, after, event, now, diagnosis)
         }
       } catch (error) {
         // The step is kept in memory; the next one writes again.
         env.log.error({ integrationId: ref.integrationId, err: error }, 'a breaker step failed')
       }
-      this.#states.set(`${ref.tenantId}:${ref.integrationId}`, after)
+      this.#states.set(key, after)
       const at = nextProbeAt(after)
       if (at !== null && at !== nextProbeAt(before)) await queueProbe(env, ref, at)
       return after
@@ -276,6 +324,7 @@ async function act(
   action: BreakerAction,
   event: BreakerEvent,
   now: number,
+  diagnosis: ConnectionDiagnosis,
 ): Promise<BreakerState> {
   if (action.kind === 'pause') {
     const served = await linkedVenues(env.pool, ref)
@@ -288,6 +337,7 @@ async function act(
         unstable: action.unstable,
         nextProbeAt: isoOrNull(nextProbeAt(state)),
         breaker: state,
+        diagnosis,
       })
     }
     env.log.warn(
@@ -306,6 +356,7 @@ async function act(
       nextProbeAt: null,
       breaker: state,
       lift: true,
+      diagnosis,
     })
   }
   env.log.info({ integrationId: ref.integrationId, now }, 'the connection pause is lifted')
@@ -319,6 +370,7 @@ async function progress(
   state: BreakerState,
   event: BreakerEvent,
   now: number,
+  diagnosis: ConnectionDiagnosis,
 ): Promise<BreakerState> {
   const pause = await activePause(env.pool, ref)
   if (pause === null) return closedAfterLift(state, now)
@@ -329,6 +381,7 @@ async function progress(
     nextProbeAt: isoOrNull(nextProbeAt(state)),
     breaker: state,
     lift: false,
+    diagnosis,
   })
   return details?.already === true ? closedAfterLift(state, now) : state
 }

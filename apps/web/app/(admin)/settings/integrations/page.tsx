@@ -28,6 +28,7 @@ export default async function SettingsIntegrationsPage() {
       pool: getPool(),
       tenantId: organization.id,
       canManage: canManageIntegration(organization.role),
+      operator: await isOperator(tenant.user.id),
     },
     { sealPublicKey: serverEnv().SEAL_PUBLIC_KEY },
   )

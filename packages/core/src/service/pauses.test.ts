@@ -443,6 +443,114 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
       expect(otherPauses.rows[0]?.n).toBe(1)
     })
 
+    it('keeps why it fails on the row and in the Log, and refreshes it with each probe (#918)', async () => {
+      const since = Date.now()
+      const at = new Date(since).toISOString()
+      const diagnosis = {
+        lastGood: { at: new Date(since - 60_000).toISOString(), ms: 120 },
+        lastFailure: { at, source: 'call', class: 'connect', netCode: 'ECONNREFUSED' },
+        recent: [],
+      }
+      const paused = await run(
+        { ...pauseCommand(), breaker: { open: { since } }, diagnosis },
+        worker(),
+      )
+      const pauseId = paused.details.pauseId as string
+      expect(await activePauses(integrationId)).toMatchObject([{ details: { diagnosis } }])
+      const started = await world.owner.query(
+        `select details from restro.log_entries where kind = 'pause.started'
+         and details ->> 'pauseId' = $1`,
+        [pauseId],
+      )
+      expect(started.rows[0]?.details).toEqual({
+        pauseId,
+        scope: 'connection',
+        unstable: false,
+        failureClass: 'connect',
+        netCode: 'ECONNREFUSED',
+      })
+
+      const probed = {
+        ...diagnosis,
+        lastFailure: { at, source: 'probe', class: 'timeout', ms: 3000 },
+        recent: [{ at, outcome: 'bad', class: 'timeout', ms: 3000 }],
+      }
+      await run(
+        {
+          type: 'pause.transition',
+          pauseId,
+          probeCount: 1,
+          nextProbeAt: new Date(since + 30_000).toISOString(),
+          breaker: { open: { since, attempt: 1 } },
+          lift: false,
+          diagnosis: probed,
+        },
+        worker(),
+      )
+      expect(await activePauses(integrationId)).toMatchObject([{ details: { diagnosis: probed } }])
+      // A transition without one leaves the last one on the row.
+      await run(
+        {
+          type: 'pause.transition',
+          pauseId,
+          probeCount: 2,
+          nextProbeAt: new Date(since + 60_000).toISOString(),
+          breaker: { open: { since, attempt: 2 } },
+          lift: false,
+        },
+        worker(),
+      )
+      expect(await activePauses(integrationId)).toMatchObject([{ details: { diagnosis: probed } }])
+    })
+
+    it('refuses a diagnosis that holds text of its own', async () => {
+      const leaked = await run(
+        {
+          ...pauseCommand(),
+          diagnosis: {
+            lastGood: null,
+            lastFailure: {
+              at: new Date().toISOString(),
+              source: 'call',
+              class: 'other',
+              message: 'GET https://admin:s3cr3t@pos.example/api failed',
+            },
+            recent: [],
+          },
+        },
+        worker(),
+      )
+      expect(leaked.status).toBe('refused')
+      expect(await activePauses(integrationId)).toEqual([])
+    })
+
+    it('reads a row written before the diagnosis as before, and moves it on', async () => {
+      const paused = await run(pauseCommand(), worker())
+      const pauseId = paused.details.pauseId as string
+      const [row] = await activePauses(integrationId)
+      expect(row?.details).not.toHaveProperty('diagnosis')
+      expect(await tablePauses(table(0))).toEqual(['connection'])
+      expect(
+        await run(
+          {
+            type: 'pause.transition',
+            pauseId,
+            probeCount: 1,
+            nextProbeAt: new Date(Date.now() + 15_000).toISOString(),
+            breaker: { open: { since: 1 } },
+            lift: false,
+          },
+          worker(),
+        ),
+      ).toMatchObject({ details: { lifted: false } })
+      const started = await world.owner.query(
+        `select details from restro.log_entries where kind = 'pause.started'
+         and details ->> 'pauseId' = $1`,
+        [pauseId],
+      )
+      expect(started.rows[0]?.details).not.toHaveProperty('failureClass')
+    })
+
     it('alerts Restro’s admin team once when it pauses unstably', async () => {
       await run(pauseCommand(true), worker())
       await run(pauseCommand(true), worker())

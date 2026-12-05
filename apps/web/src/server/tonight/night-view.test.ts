@@ -211,6 +211,7 @@ const line = (fields: Partial<LogLine> = {}): LogLine => ({
   callKinds: [],
   settingKeys: [],
   items: [],
+  failure: null,
   ...fields,
 })
 

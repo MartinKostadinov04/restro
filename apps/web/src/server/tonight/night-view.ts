@@ -8,6 +8,7 @@ import { REFUSAL_CODES } from '@restro/core'
 import {
   type AlertLocale,
   alertMessage,
+  type FailureView,
   type LogItemName,
   type LogKind,
   type LogLine,
@@ -523,6 +524,11 @@ export interface LogLineView {
     /** Marked in the Studio (#516) rather than in Tonight. */
     readonly studio: boolean
   }
+  /**
+   * Why a connection pause started (#918), on its `pause.started` line: the failure's class and
+   * time, its fixed codes for Restro's team only. Absent where none was kept.
+   */
+  readonly failure?: FailureView
 }
 
 /**
@@ -706,6 +712,7 @@ export function logLineView(
           },
         }
       : {}),
+    ...(line.failure === null ? {} : { failure: line.failure }),
     ...(line.kind === 'sold_out.marked' || line.kind === 'sold_out.cleared'
       ? {
           soldOut: {

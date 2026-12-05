@@ -6,6 +6,7 @@
 import type { LogLineView } from '@/server/tonight/night-view'
 
 import { callKindsText } from './call-kinds'
+import { connectionReason } from './connection-reason'
 
 /** One kind of Log entry (core's `LogKind`, as the view carries it). */
 type LogKind = LogLineView['kind']
@@ -261,11 +262,15 @@ export const SENTENCES = {
         })
       : c.say('lg_so_state', { ref: ref(l), state: stateText(l, c) }),
   'sent_order.landed_late': (l, c) => c.say('lg_so_late', { ref: ref(l) }),
-  'pause.started': (l, c) => {
-    const cause = causeText(l, c)
-    const base = c.say('lg_paused', { scope: scopeText(l, c) })
-    return cause === null ? base : `${base} · ${cause}`
-  },
+  // A connection pause says why after its cause (#918): the failure's words, never its text.
+  'pause.started': (l, c) =>
+    [
+      c.say('lg_paused', { scope: scopeText(l, c) }),
+      causeText(l, c),
+      connectionReason(c.say, l.failure, c.source),
+    ]
+      .filter((part): part is string => part !== null)
+      .join(' · '),
   'pause.lifted': (l, c) => c.say('lg_lifted', { scope: scopeText(l, c) }),
   'alert.raised': (l, c) => c.say('lg_alert', { alert: l.alertTitle ?? '' }),
   'alert.done': (l, c) => c.say('lg_alert_done', { alert: l.alertTitle ?? '' }),

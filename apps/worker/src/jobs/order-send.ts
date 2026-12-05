@@ -71,9 +71,11 @@ import {
   BEFORE_READ_PAUSE_MS,
   BEFORE_READ_TRIES,
   type BreakerEvent,
+  type FailureFields,
   READ_BACK_EVERY_MS,
   type SentOrderLine,
   sentOrderLinesOf,
+  wholeMs,
 } from '@restro/core/service'
 import {
   authOrganization,
@@ -102,6 +104,7 @@ import {
 } from '../service-connectors'
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
 import { bounded, probeConnection } from './connection'
+import { failureOfError, readingFailure } from './connection-failure'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { noteStock, readAvailability } from './stock'
 import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
@@ -334,14 +337,17 @@ async function sendOne(
   }
 
   const readTable = async (): Promise<Reading<TableBills>> => {
+    const started = clock()
     try {
-      const started = clock()
       const answer = await bounded(budget, timings.readTimeoutMs, () =>
         prepared.connector.readTable(context, prepared.table),
       )
       if (answer.kind !== 'answered') {
         // No turn: the read never left, so the connection is not to blame.
-        if (answer.kind === 'late') await record({ kind: 'call', ok: false })
+        if (answer.kind === 'late') {
+          const failure = { class: 'timeout', ms: wholeMs(clock() - started) } as const
+          await record({ kind: 'call', ok: false, failure })
+        }
         return {
           complete: false,
           reason: answer.kind === 'late' ? 'the read timed out' : 'the POS was busy',
@@ -351,13 +357,19 @@ async function sendOne(
       // A definite busy says nothing of the connection, as with no turn: no failed call.
       if (parsed.success && !parsed.data.complete && parsed.data.busy === true) return parsed.data
       const complete = parsed.success && parsed.data.complete
-      await record({ kind: 'call', ok: complete, elapsedMs: clock() - started })
+      const elapsedMs = clock() - started
+      await record({
+        kind: 'call',
+        ok: complete,
+        elapsedMs,
+        ...(complete ? {} : { failure: readingFailure(parsed.success, elapsedMs) }),
+      })
       return parsed.success
         ? parsed.data
         : { complete: false, reason: 'the reading did not have the expected shape' }
     } catch (error) {
       env.log.warn({ tableId: payload.tableId, err: error }, 'the table could not be read')
-      await record({ kind: 'call', ok: false })
+      await record({ kind: 'call', ok: false, failure: failureOfError(error, clock() - started) })
       return { complete: false, reason: 'the table could not be read' }
     }
   }
@@ -399,19 +411,29 @@ async function sendOne(
     if (to === 'added' && settled.kind === 'settled') await queueReading(env, payload)
     return settled
   }
+  // What kind of failure the last add was, for the diagnosis (#918); fixed codes only.
+  let addFailure: FailureFields | undefined
   const add = async () => {
+    const started = clock()
+    addFailure = undefined
     try {
       const answer = await bounded(budget, timings.writeTimeoutMs, () =>
         prepared.connector.addLines(context, { ...request, excludeBills: [...excludeBills] }),
       )
-      if (answer.kind === 'answered') return answer.value
+      if (answer.kind === 'answered') {
+        if (answer.value.kind === 'unknown') {
+          addFailure = { class: 'unknown', ms: wholeMs(clock() - started) }
+        }
+        return answer.value
+      }
       // No turn: the sent order never left. Late: it may still land, so it is read back.
-      return answer.kind === 'no_turn'
-        ? ({ kind: 'no_turn' } as const)
-        : ({ kind: 'unknown', reason: 'the add timed out' } as const)
+      if (answer.kind === 'no_turn') return { kind: 'no_turn' } as const
+      addFailure = { class: 'timeout', ms: wholeMs(clock() - started) }
+      return { kind: 'unknown', reason: 'the add timed out' } as const
     } catch (error) {
       // A throw after the request left may mean it landed: treated as unknown, never resent.
       env.log.warn({ sentOrderId, err: error }, 'the sent order could not be added')
+      addFailure = failureOfError(error, clock() - started)
       return { kind: 'unknown', reason: 'the add threw' } as const
     }
   }
@@ -446,12 +468,12 @@ async function sendOne(
   if (outcome.kind === 'refused' && outcome.refusal.code === 'busy') {
     // A definite busy says nothing of the connection, as with no turn.
   } else if (outcome.kind === 'refused' && outcome.refusal.code === 'read_failed') {
-    await record({ kind: 'call', ok: false })
+    await record({ kind: 'call', ok: false, failure: { class: 'refused', posCode: 'read_failed' } })
   } else if (outcome.kind === 'refused' && LOGIN_SCOPES.has(outcome.refusal.scope)) {
     // The login or the venue was refused: the connection pauses at once.
     await record({ kind: 'refused', cause: outcome.refusal.code })
   } else if (outcome.kind === 'unknown') {
-    await record({ kind: 'write_timeout' })
+    await record({ kind: 'write_timeout', failure: addFailure })
   } else {
     await record({ kind: 'call', ok: true })
   }

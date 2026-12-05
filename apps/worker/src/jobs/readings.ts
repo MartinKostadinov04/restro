@@ -35,7 +35,7 @@ import {
   type TableReadJob,
   TableReadJobSchema,
 } from '@restro/core'
-import { applyService, type TableReading } from '@restro/core/service'
+import { applyService, type FailureFields, type TableReading } from '@restro/core/service'
 import {
   authOrganization,
   billReadings,
@@ -59,6 +59,7 @@ import {
   serviceContext,
 } from '../service-connectors'
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
+import { failureOfError, readingFailure } from './connection-failure'
 import { connectionPaused, type InstanceBudgets, SHARED_BUDGETS } from './floor'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
@@ -192,6 +193,8 @@ export async function readTableOf(
   const context = serviceContext(now, budgets.paceOf(integrationId, connector))
   const table = posRef(found.place.placeId)
   let reading: TableReading
+  let failure: FailureFields | undefined
+  const started = Date.now()
   try {
     const answer = await budget.run(() => connector.readTable(context, table))
     const parsed = readingSchema(TableBillsSchema).safeParse(answer)
@@ -201,14 +204,16 @@ export async function readTableOf(
     reading = parsed.success
       ? toTableReading(parsed.data)
       : { complete: false, reason: 'the reading did not have the expected shape' }
+    if (!reading.complete) failure = readingFailure(parsed.success, Date.now() - started)
   } catch (error) {
     log.warn({ integrationId, tableId, err: error }, 'the table could not be read')
     reading = { complete: false, reason: 'the table could not be read' }
+    failure = failureOfError(error, Date.now() - started)
   }
   await (deps.breakers ?? SHARED_BREAKERS).record(
     env,
     { tenantId, integrationId },
-    { kind: 'call', ok: reading.complete },
+    { kind: 'call', ok: reading.complete, failure },
   )
 
   const { result } = await applyService(

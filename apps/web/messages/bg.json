@@ -1420,7 +1420,20 @@
         "too_many_missing": "Последното пълно четене намери по-малко артикули от тези в менюто и не скри нищо: щеше да скрие {wouldHide} от {active, plural, one {# артикул} other {# артикула}}. Проверете заведението и менютата му в {source}.",
         "empty_read": "Последното пълно четене не намери нито един артикул и не скри нищо: щеше да скрие {wouldHide} от {active, plural, one {# артикул} other {# артикула}}. Проверете заведението и менютата му в {source}."
       },
-      "connection": "Връзка"
+      "connection": "Връзка",
+      "ordering": {
+        "label": "Поръчки",
+        "since": "На пауза от {time}.",
+        "sinceWhy": "На пауза от {time}: {reason}.",
+        "lastGood": "Последен успешен отговор: {time}.",
+        "nextCheck": "Следваща проверка: {time}.",
+        "recent": "Последни проверки",
+        "outcome": {
+          "good": "успешна",
+          "bad": "неуспешна",
+          "refused": "отказана"
+        }
+      }
     },
     "statusDetail": {
       "wrong_credentials": "Грешен потребител или парола.",
@@ -2388,6 +2401,16 @@
     "lg_so_answer": "Поръчка {ref}: {answer}",
     "lg_paused": "Поръчките са спрени: {scope}",
     "lg_lifted": "Поръчките са пуснати: {scope}",
+    "cw_timeout": "{source} не отговори навреме ({s} с)",
+    "cw_timeout_bare": "{source} не отговори навреме",
+    "cw_connect": "няма връзка с {source}",
+    "cw_http_5xx": "{source} върна грешка",
+    "cw_http_4xx": "{source} отказа заявката на Restro",
+    "cw_degraded": "{source} съобщава, че не работи напълно",
+    "cw_slow": "{source} отговори твърде бавно",
+    "cw_unparseable": "отговорът на {source} не може да бъде разчетен",
+    "cw_refused": "{source} отказа",
+    "cw_unclear": "{source} не даде ясен отговор",
     "lg_alert": "Известие: {alert}",
     "lg_alert_done": "Известието е прието: {alert}",
     "lg_alert_cleared": "Изчистено в края на вечерта: {alert}",

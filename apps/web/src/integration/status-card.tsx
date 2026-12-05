@@ -4,6 +4,9 @@
 // when it last looked (in the instance's time zone), and whether a connection check or a pull is
 // waiting or running right now. "Check again" queues the connection check. Under it the warnings:
 // the till's currency, and each venue whose last full sync was held back (T62, CF-02), by name.
+// While the connection pause is active, an Ordering row says since when, why, the last good answer
+// and the next check (#918), on the venue's clock; Restro's team also sees the codes and the last
+// probes. The read gives the codes to the team only, so an owner's card never holds them.
 import { AlertTriangleIcon, CheckCircle2Icon, CircleDashedIcon, Loader2Icon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useState, useTransition } from 'react'
@@ -17,7 +20,9 @@ import type {
   InstanceView,
   IntegrationErrorCode,
   IntegrationStatus,
+  OrderingPauseView,
 } from '@/server/integration/view'
+import { connectionReason, type Say, teamCodes } from '@/service/connection-reason'
 
 import { ErrorNote, Notice } from './error-note'
 import { useClearWhenIdle } from './use-clear-when-idle'
@@ -54,6 +59,70 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <dt className="text-sm font-medium text-foreground">{label}</dt>
       <dd className="text-sm text-muted-foreground sm:col-span-2">{children}</dd>
     </div>
+  )
+}
+
+/** The Ordering row's sentence: since when and why, the last good answer, the next check. */
+export function orderingSentence(
+  t: (key: string, values: Record<string, string>) => string,
+  say: Say,
+  ordering: OrderingPauseView,
+  source: string,
+): string {
+  const reason = connectionReason(say, ordering.failure, source)
+  return [
+    reason === null
+      ? t('status.ordering.since', { time: ordering.since })
+      : t('status.ordering.sinceWhy', { time: ordering.since, reason }),
+    ordering.lastGood === null ? null : t('status.ordering.lastGood', { time: ordering.lastGood }),
+    ordering.nextCheck === null
+      ? null
+      : t('status.ordering.nextCheck', { time: ordering.nextCheck }),
+  ]
+    .filter((part): part is string => part !== null)
+    .join(' ')
+}
+
+function OrderingRow({ ordering, source }: { ordering: OrderingPauseView; source: string }) {
+  const t = useTranslations('integration')
+  const tonight = useTranslations('tonight')
+  const say: Say = (key, values) => tonight(key as never, values as never)
+  const codes = teamCodes(ordering.failure)
+  return (
+    <Row label={t('status.ordering.label')}>
+      <span className="block text-foreground" data-testid="status-ordering">
+        {orderingSentence((key, values) => t(key as never, values as never), say, ordering, source)}
+      </span>
+      {codes === null && ordering.recent.length === 0 ? null : (
+        <span
+          className="mt-1 block space-y-0.5 font-mono text-xs"
+          data-testid="status-ordering-team"
+        >
+          {codes === null ? null : <span className="block">{codes}</span>}
+          {ordering.recent.length === 0 ? null : (
+            <span className="block">{t('status.ordering.recent')}</span>
+          )}
+          {ordering.recent.map((probe, index) => (
+            <span
+              // The probes are a fixed list, oldest first; two may share a minute.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the list never reorders
+              key={index}
+              className="block"
+              data-testid="status-ordering-probe"
+            >
+              {[
+                probe.time,
+                t(`status.ordering.outcome.${probe.outcome}`),
+                probe.class,
+                `${probe.ms} ms`,
+              ]
+                .filter((part) => part !== null)
+                .join(' · ')}
+            </span>
+          ))}
+        </span>
+      )}
+    </Row>
   )
 }
 
@@ -125,6 +194,9 @@ export function StatusCard({
             </span>
           ) : null}
         </Row>
+        {instance.ordering === null ? null : (
+          <OrderingRow ordering={instance.ordering} source={source} />
+        )}
         <Row label={t('status.address')}>{instance.host}</Row>
         <Row label={t('status.lastChecked')}>
           {moment(instance.lastCheckedAt) ?? t('status.never')}

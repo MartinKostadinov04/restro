@@ -26,12 +26,15 @@ import {
   updateIntegration,
 } from '@restro/core/apply'
 import { parseSealPublicKey, SealError } from '@restro/core/seal'
+import { diagnosisOf, failureView, pauseFailure } from '@restro/core/service'
 import {
   type DbPool,
   type Integration,
   integrations,
   type JobRun,
   jobRuns,
+  pauses,
+  type ReadTx,
   sourceLinks,
   venues,
   withTenant,
@@ -43,6 +46,7 @@ import type { ConnectorServer, Enqueue } from '../../connectors/server-types'
 import { absenceHeldOf, type HeldSyncEntry } from '../../connectors/sync-reads'
 import { type TillVenueLink, tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
+import { clockIn } from '../tonight/night-view'
 import { syncAllGate, syncGate } from './gating'
 import type {
   ActiveJob,
@@ -55,6 +59,7 @@ import type {
   IntegrationsView,
   LinkedMenuSource,
   MenuSourceView,
+  OrderingPauseView,
   RunView,
   SystemOption,
   VenueRef,
@@ -65,6 +70,8 @@ export interface IntegrationScope {
   readonly pool: DbPool
   readonly tenantId: string
   readonly canManage: boolean
+  /** Restro's admin team: they also see why a connection fails in codes (#918). */
+  readonly operator?: boolean
 }
 
 /** Who is asking, for one venue's card. */
@@ -265,6 +272,7 @@ async function instanceView(
       .limit(HISTORY_LENGTH),
     settings: await connector.loadInstanceSettings(tx, row),
     held: await connector.readHeldSyncs(tx, row.id),
+    ordering: await orderingPause(tx, row.id, scope.operator === true),
   }))
   const hasCredentials = row.credentialsSealed !== null
   const status = row.status as IntegrationStatus
@@ -292,6 +300,67 @@ async function instanceView(
     }),
     runs: read.runs.map((run) => toRunView(run, live)),
     settings: read.settings,
+    ordering: read.ordering,
+  }
+}
+
+/**
+ * The instance's active connection pause as the Status card shows it (#918), read from the pause
+ * row the breaker writes: when it started, the last good answer, the next check, and why. Times on
+ * the clock of the venue the pause started at. The codes and the last probes are for Restro's team.
+ */
+async function orderingPause(
+  tx: ReadTx,
+  integrationId: string,
+  operator: boolean,
+): Promise<OrderingPauseView | null> {
+  const [pause] = await tx
+    .select({
+      startedAt: pauses.startedAt,
+      nextProbeAt: pauses.nextProbeAt,
+      details: pauses.details,
+      timezone: venues.timezone,
+    })
+    .from(pauses)
+    .innerJoin(venues, eq(venues.id, pauses.venueId))
+    .where(
+      and(
+        eq(pauses.scope, 'connection'),
+        eq(pauses.targetId, integrationId),
+        isNull(pauses.liftedAt),
+      ),
+    )
+    .orderBy(desc(pauses.startedAt))
+    .limit(1)
+  return pause === undefined ? null : orderingPauseOf(pause, operator)
+}
+
+/** The Ordering row of an active connection pause, from its row and its venue's time zone. */
+export function orderingPauseOf(
+  pause: {
+    readonly startedAt: Date
+    readonly nextProbeAt: Date | null
+    readonly details: Readonly<Record<string, unknown>>
+    readonly timezone: string
+  },
+  operator: boolean,
+): OrderingPauseView {
+  const clock = clockIn(pause.timezone)
+  const diagnosis = diagnosisOf(pause.details)
+  const failure = diagnosis === null ? null : pauseFailure(diagnosis, pause.details.breaker)
+  return {
+    since: clock(pause.startedAt) ?? '',
+    lastGood: clock(diagnosis?.lastGood?.at ?? null),
+    nextCheck: clock(pause.nextProbeAt),
+    failure: failureView(failure, operator),
+    recent: operator
+      ? (diagnosis?.recent ?? []).map((probe) => ({
+          time: clock(probe.at) ?? '',
+          outcome: probe.outcome,
+          class: probe.class ?? null,
+          ms: probe.ms,
+        }))
+      : [],
   }
 }
 
