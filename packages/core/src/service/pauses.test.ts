@@ -560,6 +560,46 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
       )
       expect(rows).toEqual([{ audience: 'restro', subject_id: integrationId }])
     })
+
+    it('alerts Restro’s admin team once per pause that Restro can’t read the POS’s answers (#919)', async () => {
+      const unreadableAlerts = () =>
+        world.owner.query(
+          `select audience, subject_id, details from restro.alerts where kind = $1 and subject_id = $2
+           order by raised_at, id`,
+          ['connection_unreadable', integrationId],
+        )
+      const before = (await unreadableAlerts()).rows.length
+      const unreadable = { ...pauseCommand(), cause: 'pos_answer_unreadable' }
+      const first = await run(unreadable, worker())
+      const firstId = first.details.pauseId as string
+      // A repeat joins the same pause and raises nothing more.
+      expect(await run(unreadable, worker())).toMatchObject({
+        details: { already: true, pauseId: firstId },
+      })
+      let rows = (await unreadableAlerts()).rows.slice(before)
+      expect(rows).toEqual([
+        { audience: 'restro', subject_id: integrationId, details: { pauseId: firstId } },
+      ])
+      expect(await activePauses(integrationId)).toMatchObject([{ cause: 'pos_answer_unreadable' }])
+
+      // A new pause, once the first lifted, is told again; another cause is not.
+      await world.owner.query('update restro.pauses set lifted_at = now() where id = $1', [firstId])
+      const second = await run(unreadable, worker())
+      const secondId = second.details.pauseId as string
+      await world.owner.query('update restro.pauses set lifted_at = now() where id = $1', [
+        secondId,
+      ])
+      await run(pauseCommand(), worker())
+      rows = (await unreadableAlerts()).rows.slice(before)
+      expect(rows.map((row) => row.details)).toEqual([{ pauseId: firstId }, { pauseId: secondId }])
+      const raised = await world.owner.query(
+        `select count(*)::int as n from restro.log_entries
+          where kind = 'alert.raised' and reason = 'connection_unreadable'
+            and details ->> 'pauseId' = any($1)`,
+        [[firstId, secondId]],
+      )
+      expect(raised.rows[0]?.n).toBe(2)
+    })
   })
 
   describe('a table pause', () => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-settings'
 import {
   ALERT_RULES,
+  CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
   MENU_CHANGED_A_LOT_KIND,
   ORDER_PACE_KIND,
@@ -130,6 +131,17 @@ describe('ruleOf (D120: who is told, how often)', () => {
         MENU_CHANGED_A_LOT_KIND,
       ].sort(),
     )
+  })
+})
+
+describe('an answer Restro can’t read (#919)', () => {
+  it('tells Restro’s team alone, at once, with no reminder', () => {
+    const rule = ruleOf(CONNECTION_UNREADABLE_KIND, 'restro')
+    expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+    expect(rule.push).toBeNull()
+    expect(rule.venueTelegram).toBeNull()
+    expect(rule.back).toBe(false)
+    expect(TEAM_ALERT_KINDS).toContain(CONNECTION_UNREADABLE_KIND)
   })
 })
 

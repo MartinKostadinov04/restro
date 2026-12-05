@@ -60,6 +60,7 @@ function causeText(line: LogLineView, c: SentenceContext): string | null {
     case 'no_rights':
     case 'cash_desk_missing':
     case 'period_closed':
+    case 'pos_answer_unreadable':
     case 'other':
       return c.say(`lg_cz_${line.cause}`, { source: c.source })
     default:
@@ -275,8 +276,9 @@ export const SENTENCES = {
     [
       c.say('lg_paused', { scope: scopeText(l, c) }),
       causeText(l, c),
-      // A refusal's cause is already said in its own words: not "refused the request" as well.
-      l.cause !== null && l.failure?.class === 'refused'
+      // A refusal's cause is already said in its own words: not "refused the request" as well;
+      // nor "the answer could not be read" after "Restro can't read the answers" (#919).
+      (l.cause !== null && l.failure?.class === 'refused') || l.cause === 'pos_answer_unreadable'
         ? null
         : connectionReason(c.say, l.failure, c.source),
     ]

@@ -75,6 +75,7 @@ const RESTRO_WORDS: Readonly<Record<PauseCause, string>> = {
   no_rights: 'b_restro_no_rights',
   cash_desk_missing: 'b_restro_cash_desk_missing',
   period_closed: 'b_restro_period_closed',
+  pos_answer_unreadable: 'b_restro_pos_answer_unreadable',
 }
 
 /**

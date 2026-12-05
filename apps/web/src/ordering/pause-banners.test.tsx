@@ -148,6 +148,11 @@ describe('the words of a Restro pause, by cause (#921)', () => {
       'The day is closed in Mistral, so Restro paused ordering. Open the new day in Mistral; ordering resumes by itself.',
       'Денят в Mistral е приключен, затова Restro спря поръчките. Отворете новия ден в Mistral и поръчките ще се пуснат сами.',
     ],
+    [
+      'pos_answer_unreadable',
+      "Restro can't read Mistral's answers, so Restro paused ordering. Restro's team has been told and is fixing it; ordering resumes by itself once it's fixed.",
+      'Restro не може да разчете отговорите на Mistral, затова Restro спря поръчките. Екипът на Restro е уведомен и го поправя. След това поръчките ще се пуснат сами.',
+    ],
   ]
 
   it.each(WORDS)('words %s in English and Bulgarian', (cause, en, bg) => {

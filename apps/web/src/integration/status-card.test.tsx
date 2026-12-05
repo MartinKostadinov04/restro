@@ -349,4 +349,26 @@ describe('the Ordering row while the connection is paused (#918)', () => {
       'Paused since 22:14: barsy refused the request.',
     )
   })
+
+  it('words a pause because Restro can’t read the answers by its cause (#919)', () => {
+    const ordering = {
+      since: '22:14',
+      lastGood: null,
+      nextCheck: null,
+      failure: { class: 'unparseable' as const, ms: 40, team: null },
+      cause: 'pos_answer_unreadable' as const,
+      recent: [],
+    }
+    const first = card({ ordering })
+    expect(screen.getByTestId('status-ordering').textContent).toBe(
+      "Paused since 22:14: Restro can't read barsy's answers.",
+    )
+    first.unmount()
+    renderWithIntl(<StatusCard instance={instanceView({ ordering })} canManage />, {
+      locale: 'bg',
+    })
+    expect(screen.getByTestId('status-ordering').textContent).toBe(
+      'На пауза от 22:14: Restro не може да разчете отговорите на barsy.',
+    )
+  })
 })

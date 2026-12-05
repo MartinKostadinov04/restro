@@ -257,7 +257,12 @@ export async function runPreOpeningChecks(
         continue
       }
       failed += 1
-      cause = verdict.cause ?? BREAKER_CAUSES.unreachable
+      // An answer Restro can't read is its own cause (#919): only Restro's team can fix it.
+      cause =
+        verdict.cause ??
+        (verdict.failure?.class === 'unparseable'
+          ? BREAKER_CAUSES.unreadable
+          : BREAKER_CAUSES.unreachable)
       // The venue opens in a venue pause until probes pass (D120): a refusal trips the breaker as
       // it does at any hour, and so does a POS that does not answer.
       await breakers.record(

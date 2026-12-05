@@ -15,6 +15,11 @@ export const ORDER_UNCONFIRMED_KIND = 'order_unconfirmed'
 export const ORDER_RATE_KIND = 'order_rate'
 export const ORDER_PACE_KIND = 'order_pace'
 export const CONNECTION_UNSTABLE_KIND = 'connection_unstable'
+/**
+ * A connection paused because Restro can't read the POS's answers (#919): only Restro's team can
+ * fix the connector, so the team is told at once, once per pause. Audience `restro`.
+ */
+export const CONNECTION_UNREADABLE_KIND = 'connection_unreadable'
 /** An active venue-level pause (#83 raises it; it closes by itself when the pause lifts). */
 export const PAUSED_KIND = 'ordering_paused'
 /** The pre-opening check could not work with the POS (D120; a later ticket raises it). */
@@ -151,6 +156,7 @@ export const TEAM_ALERT_KINDS = [
   ORDER_RATE_KIND,
   ORDER_PACE_KIND,
   CONNECTION_UNSTABLE_KIND,
+  CONNECTION_UNREADABLE_KIND,
   PAYING_UNSTABLE_KIND,
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
@@ -308,6 +314,13 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
   [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
+  // An answer Restro can't read (#919): the team at once, once per pause, with no reminder. Nobody
+  // at the venue can act on it (they get the pause's own alert), and only a fix to the connector
+  // ends it.
+  [CONNECTION_UNREADABLE_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+  },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
   // A hold the provider refused over the guest's email (#915). No address our own boundary accepts

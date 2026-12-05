@@ -387,3 +387,122 @@ describe('the state', () => {
     )
   })
 })
+
+describe('an answer Restro can’t read (#919)', () => {
+  const unreadable = { class: 'unparseable', ms: 120 } as const
+  const garbled = { kind: 'call', ok: false, failure: unreadable } as const
+  const garbledProbe = { kind: 'probe', outcome: 'bad', cause: null, failure: unreadable } as const
+  const timedOut = { class: 'timeout', ms: 3000 } as const
+
+  it('pauses as its own cause when a failing minute of calls ends on one', () => {
+    const { state, actions } = run([
+      [0, garbled],
+      [30 * S, garbled],
+      [60 * S, garbled],
+    ])
+    expect(actions).toEqual([
+      { at: 60 * S, kind: 'pause', cause: 'pos_answer_unreadable', unstable: false },
+    ])
+    expect(breakerGate(state, 60 * S)).toBe('paused')
+  })
+
+  it('names the pause by the failure that started it, also on the tick', () => {
+    const lastGarbled = run([
+      [0, { kind: 'call', ok: false, failure: timedOut }],
+      [10 * S, fail],
+      [20 * S, garbled],
+      [60 * S, { kind: 'tick' }],
+    ])
+    expect(lastGarbled.actions).toEqual([
+      { at: 60 * S, kind: 'pause', cause: 'pos_answer_unreadable', unstable: false },
+    ])
+    const lastTimedOut = run([
+      [0, garbled],
+      [10 * S, garbled],
+      [20 * S, { kind: 'call', ok: false, failure: timedOut }],
+      [60 * S, { kind: 'tick' }],
+    ])
+    expect(lastTimedOut.actions).toEqual([
+      { at: 60 * S, kind: 'pause', cause: 'pos_unreachable', unstable: false },
+    ])
+  })
+
+  it('pauses as its own cause on probes during the watch, and on a write that reports it', () => {
+    const paused = tripped().state
+    const watching = probeUntil(paused, 60 * S, 120 * S, () => good).state
+    expect(watching.open).toBeNull()
+    const probed = run(
+      [
+        [3 * MIN, garbledProbe],
+        [3 * MIN + 15 * S, garbledProbe],
+      ],
+      watching,
+    )
+    expect(probed.actions).toEqual([
+      { at: 3 * MIN + 15 * S, kind: 'pause', cause: 'pos_answer_unreadable', unstable: false },
+    ])
+    const written = run(
+      [
+        [3 * MIN, fail],
+        [3 * MIN + S, { kind: 'write_timeout', failure: unreadable }],
+      ],
+      watching,
+    )
+    expect(written.actions.map((a) => a.cause)).toEqual(['pos_answer_unreadable'])
+  })
+
+  it('probes on the refusal schedule: 60 s, 2 min, then 5 min', () => {
+    const paused = run([
+      [0, garbled],
+      [30 * S, garbled],
+      [60 * S, garbled],
+    ]).state
+    expect(paused.open?.refused).toBe(false)
+    const { probes } = probeUntil(paused, 60 * S, 60 * S + 15 * MIN, () => garbledProbe)
+    expect(probes.slice(0, 4)).toEqual([2 * MIN, 4 * MIN, 9 * MIN, 14 * MIN])
+    // Any bad probe keeps that schedule while the pause lasts.
+    const timedOutProbes = probeUntil(paused, 60 * S, 60 * S + 10 * MIN, () => bad).probes
+    expect(timedOutProbes.slice(0, 3)).toEqual([2 * MIN, 4 * MIN, 9 * MIN])
+  })
+
+  it('lifts by 3 good probes in a row, as any pause', () => {
+    const paused = run([
+      [0, garbled],
+      [30 * S, garbled],
+      [60 * S, garbled],
+    ]).state
+    const { actions, probes } = probeUntil(paused, 60 * S, 60 * S + 5 * MIN, () => good)
+    expect(probes.slice(0, 3)).toEqual([2 * MIN, 2 * MIN + 15 * S, 2 * MIN + 30 * S])
+    expect(actions).toEqual([{ at: 2 * MIN + 30 * S, kind: 'lift' }])
+  })
+
+  it('leaves every other class to pause as `pos_unreachable`, on its failing gaps', () => {
+    for (const failure of [
+      timedOut,
+      { class: 'connect' } as const,
+      { class: 'http_5xx' } as const,
+    ]) {
+      const { state, actions } = run([
+        [0, { kind: 'call', ok: false, failure }],
+        [30 * S, { kind: 'call', ok: false, failure }],
+        [60 * S, { kind: 'call', ok: false, failure }],
+      ])
+      expect(actions).toEqual([
+        { at: 60 * S, kind: 'pause', cause: 'pos_unreachable', unstable: false },
+      ])
+      expect(state.open?.nextProbeAt).toBe(75 * S)
+    }
+  })
+
+  it('forgets it after a good call, and a state saved before it reads the same', () => {
+    const recovered = run([
+      [0, garbled],
+      [10 * S, ok],
+    ]).state
+    expect(recovered).toEqual(run([[10 * S, ok]]).state)
+    const marked = run([[0, garbled]]).state
+    expect(marked.unreadable).toBe(true)
+    expect(BreakerStateSchema.parse(JSON.parse(JSON.stringify(marked)))).toEqual(marked)
+    expect(BreakerStateSchema.parse(closedBreaker())).toEqual(closedBreaker())
+  })
+})

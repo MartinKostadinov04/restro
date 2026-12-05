@@ -128,6 +128,13 @@ const KINDS: readonly [string, Record<string, unknown>, Step, string, string][] 
     'Club Nova: връзката с barsy е нестабилна',
   ],
   [
+    'connection_unreadable',
+    { pauseId: 'pa_1' },
+    'new',
+    'Club Nova: barsy’s answers changed and Restro can’t read them. The connector needs a fix.',
+    'Club Nova: отговорите на barsy са се променили и Restro не може да ги разчете. Конекторът трябва да се поправи.',
+  ],
+  [
     'table_code_block',
     {},
     'new',
@@ -317,6 +324,11 @@ describe('the paused alert’s body, by cause (#921)', () => {
       'period_closed',
       'The day is closed in barsy. Open the new day in barsy; ordering resumes by itself.',
       'Денят в barsy е приключен. Отворете новия ден в barsy и поръчките ще се пуснат сами.',
+    ],
+    [
+      'pos_answer_unreadable',
+      'Restro can’t read barsy’s answers. Restro’s team has been told and is fixing it; ordering resumes by itself once it’s fixed.',
+      'Restro не може да разчете отговорите на barsy. Екипът на Restro е уведомен и го поправя. След това поръчките ще се пуснат сами.',
     ],
   ]
 
@@ -801,5 +813,22 @@ describe('a menu that changed a lot (D191)', () => {
     )
     expect(`${words.title} ${words.body}`).not.toContain('Gin tonic')
     expect(alertMessage(alert('6', -1), at('en'), 'new').title).toContain('0 items gone, 0 new')
+  })
+})
+
+describe('the team’s alert about an answer Restro can’t read (#919)', () => {
+  it('names the venue and the POS, and nothing else of the venue', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const message = alertMessage(
+        { kind: 'connection_unreadable', details: { pauseId: 'pa_1', secret: 'x' } },
+        context(locale),
+        'new',
+        'team',
+      )
+      expect(message.body).toBe('')
+      expect(message.title).toMatch(/^Club Nova: /)
+      expect(message.title).toContain('barsy')
+      expect(message.title).not.toMatch(/7|pa_1|secret/)
+    }
   })
 })
