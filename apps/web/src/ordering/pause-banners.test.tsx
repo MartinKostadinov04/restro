@@ -150,8 +150,8 @@ describe('the words of a Restro pause, by cause (#921)', () => {
     ],
     [
       'pos_answer_unreadable',
-      "Restro can't read Mistral's answers, so Restro paused ordering. Restro's team has been told and is fixing it; ordering resumes by itself once it's fixed.",
-      'Restro не може да разчете отговорите на Mistral, затова Restro спря поръчките. Екипът на Restro е уведомен и го поправя. След това поръчките ще се пуснат сами.',
+      "Restro can't read Mistral's answers, so Restro paused ordering. Restro's team has been told; ordering resumes by itself once they fix it. You don't need to do anything.",
+      'Restro не може да разчете отговорите на Mistral, затова Restro спря поръчките. Екипът на Restro е уведомен. Поръчките ще се пуснат сами, щом екипът отстрани проблема. Не е нужно да правите нищо.',
     ],
   ]
 
