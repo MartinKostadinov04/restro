@@ -7,6 +7,7 @@ import pg from 'pg'
 import { runScript } from './global-setup'
 import { addressOfVenue } from './menu-path'
 import { signInAs } from './sign-in'
+import { expectHydrated } from './support'
 
 // Sold out tonight, end to end on a production build with the REAL worker running beside it (brief
 // S3-08, D46, rule 5). The venue is the fixture of scripts/seed-sold-out-e2e.ts: three hand-made
@@ -59,14 +60,30 @@ async function openComposer(target: Page = page) {
   await target.goto(composerUrl())
   await expect(target.getByTestId('composer')).toBeVisible()
   await expect(target.getByTestId('item-row').first()).toBeVisible()
+  // The composer is one client tree: once a control in it is hydrated, the rest answers clicks.
+  await expectHydrated(target.getByTestId('item-menu').first())
 }
 
 const rowOf = (target: Page, name: string) =>
   target.getByTestId('item-row').filter({ has: target.getByRole('button', { name, exact: true }) })
 
+/**
+ * Marks a drink from its row's menu and waits for the server action's answer, so that a page opened
+ * next (a member's, a guest's) reads the mark from the database. The row shows it at once, before
+ * the action has answered.
+ */
 async function markFromRowMenu(target: Page, name: string) {
-  await rowOf(target, name).getByTestId('item-menu').click()
+  const menu = rowOf(target, name).getByTestId('item-menu')
+  // A click before React has hydrated the button opens no menu.
+  await expectHydrated(menu)
+  await menu.click()
+  const answered = target.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.request().headers()['next-action'] !== undefined,
+  )
   await target.getByTestId('item-mark-sold-out').click()
+  await answered
 }
 
 /**
@@ -360,7 +377,7 @@ test('a plain member sees the marks and the chip, and can change nothing', async
   } finally {
     await context.close()
   }
-  await page.reload()
+  await openComposer()
   await page.getByTestId('sold-out-chip').click()
   await page.getByTestId('sold-out-entry-unmark').click()
   await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)

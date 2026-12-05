@@ -17,7 +17,7 @@ import { svgFromDataUri } from '../src/tables/svg-uri'
 import { runScript, startScript } from './global-setup'
 import { addressOfVenue, type VenueAddress } from './menu-path'
 import { signInAs } from './sign-in'
-import { ADMIN_EMAIL, GUEST_SLUG } from './support'
+import { ADMIN_EMAIL, expectHydrated, GUEST_SLUG } from './support'
 
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
 const MEMBER_EMAIL = 'tables-member@demo-club.test'
@@ -112,20 +112,24 @@ async function act(trigger: () => Promise<unknown>) {
 
 /** Opens a card's (or an area's) "more" menu and does one of its actions. */
 async function menuAction(owner: Locator, menuId: 'table-menu' | 'hall-menu', actionId: string) {
-  await owner.getByTestId(menuId).first().click()
+  const menu = owner.getByTestId(menuId).first()
+  // A click before React has hydrated the menu button opens no menu.
+  await expectHydrated(menu)
+  await menu.click()
   await act(() => page.getByTestId(actionId).click())
 }
 
 /** The address in a row's code, read from the enlarged picture's dialog. */
 async function addressOf(row: Locator): Promise<string> {
   const dialog = page.getByTestId('qr-dialog')
-  // A click that lands while the page is still settling (or while an earlier dialog is closing)
-  // may not open it: try again until it opens.
-  await expect(async () => {
-    await row.getByTestId('qr-thumb').click()
-    await expect(dialog).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 20_000 })
+  const thumb = row.getByTestId('qr-thumb')
+  // A click before React has hydrated the thumbnail opens nothing.
+  await expectHydrated(thumb)
+  await thumb.click()
+  await expect(dialog).toBeVisible()
   const address = (await dialog.getByTestId('qr-dialog-address').textContent()) ?? ''
+  // Escape is heard once the dialog's layer has mounted, which is when focus moves into it.
+  await expect(page.locator('[data-testid="qr-dialog"]:focus-within')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   return address
