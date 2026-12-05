@@ -718,6 +718,8 @@ async function tellMenuChangedALot(
         hidden: change.hidden,
         added: change.added,
         integrationId: scope.integrationId,
+        raisedBy: 'read',
+        menuId: null,
       },
       {
         tenantId: scope.tenantId,

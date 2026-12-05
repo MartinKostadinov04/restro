@@ -192,7 +192,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       // The read itself was complete, so the cursor moved.
       expect((await syncState()).cursor).toBe(world.clock.toISOString())
       expect(await menuAlerts()).toEqual([
-        { details: { hidden: 65, added: 0, integrationId: world.integrationId } },
+        { details: { hidden: 65, added: 0, raisedBy: 'read', integrationId: world.integrationId } },
       ])
     })
 

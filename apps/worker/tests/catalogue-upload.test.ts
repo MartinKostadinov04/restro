@@ -500,7 +500,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     })
     expect(run?.details).not.toHaveProperty('absence_held')
     expect(await alertsOf(venueId)).toEqual([
-      { details: { hidden: 7, added: 1, integrationId }, audience: 'venue' },
+      { details: { hidden: 7, added: 1, raisedBy: 'read', integrationId }, audience: 'venue' },
     ])
 
     // The same package again changes nothing, and tells nobody again.
@@ -631,7 +631,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
 
     // And the venue's people were told, once, with counts only.
     expect(await alertsOf(venueId)).toEqual([
-      { details: { hidden: 6, added: 1, integrationId }, audience: 'venue' },
+      { details: { hidden: 6, added: 1, raisedBy: 'read', integrationId }, audience: 'venue' },
     ])
   })
 

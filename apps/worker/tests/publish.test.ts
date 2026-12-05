@@ -206,7 +206,7 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
   const menuAlerts = () =>
     world.query<{ details: Record<string, unknown> }>(
       `select details from restro.alerts
-       where venue_id = $1 and kind = 'menu_changed_a_lot' and done_at is null`,
+       where venue_id = $1 and kind = 'menu_changed_a_lot' and done_at is null order by raised_at`,
       [world.venueId],
     )
   const snapshotRows = () =>
@@ -367,7 +367,7 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       expect(await menuAlerts()).toEqual([])
     })
 
-    it('D191: an automatic publish that hides 40% of 13 items goes live and raises the alert once', async () => {
+    it('D191: an automatic publish that hides 40% of 13 items goes live and raises the alert; a second big change raises a second', async () => {
       const more = Array.from({ length: 8 }, () => newId('nd'))
       await change(
         more.flatMap((id, index) => [
@@ -393,15 +393,22 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       )
       const alerts = await menuAlerts()
       expect(alerts).toHaveLength(1)
-      expect(alerts[0]?.details).toMatchObject({ hidden: 5, added: 0 })
+      expect(alerts[0]?.details).toMatchObject({ hidden: 5, added: 0, raisedBy: 'publish' })
 
-      // The next automatic publish the same day hides 5 of 8 again: it goes live, and the open
-      // alert stands for it (one per venue and service day until a person presses Done).
+      // The next automatic publish the same night hides 5 of 8: another change no read announced,
+      // so it is told too, with its own counts, while the first alert is still open (D191 point 3).
       await change(more.slice(5, 8).map((id) => manual(id, 'visible', false)))
       await change(items.slice(0, 2).map((id) => manual(id, 'visible', false)))
       await runJob(JOB_NAMES.publishMenu, publishPayload('auto_sync'))
-      expect((await lastRun('publish_menu')).counters).toMatchObject({ snapshot_version: 3 })
-      expect(await menuAlerts()).toHaveLength(1)
+      const second = await lastRun('publish_menu')
+      expect(second.counters).toMatchObject({ snapshot_version: 3 })
+      expect(second.details?.notes).toContain(
+        'the menu changed a lot: 5 of 8 items gone, 0 new; alert raised',
+      )
+      expect((await menuAlerts()).map((alert) => alert.details)).toMatchObject([
+        { hidden: 5, added: 0 },
+        { hidden: 5, added: 0 },
+      ])
     })
 
     it('a refused publish (V10) is recorded as failed and is not retried', async () => {

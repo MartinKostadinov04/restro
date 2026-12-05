@@ -1,16 +1,22 @@
 // A safety net on rule 6 (see conclude-full-pull.ts): even after a complete full pull, a read that
 // found nothing, or sharply less than we hold, is not evidence that everything was removed. It is
 // far more likely that the scope of the read changed (another menu category, another barsy venue,
-// an empty answer for a user without the right) than that a venue deleted its whole menu. In that
-// case the pull concludes nothing about absence and says why (T62, B1-F1, B1-F4).
+// an empty answer for a user without the right) than that a venue deleted its whole menu (T62,
+// B1-F1, B1-F4).
 //
-// This only ever adds cases where nothing is concluded. It never makes a pull conclude more than
+// Who holds on this verdict: the floor, whose tables read concludes nothing about absence when it
+// holds, and says why. The menu does not hold on it any more (D191): a complete menu read is
+// adopted however much it changes, and the same threshold only decides that the change was big
+// enough to tell people (`menu_changed_a_lot`). The one menu hold left is a read that lists no
+// section while its root still lists items (`concludeVenuePull`).
+//
+// Where it holds, it only ever adds cases where nothing is concluded. It never makes a pull conclude more than
 // `concludeFullPull` does, and it never looks at an incomplete pull (that one concludes nothing
 // already).
 //
 // Pure: no I/O, no clock.
 
-/** More than this share of the active links going missing in one pull is held for a person. */
+/** More than this share going missing in one pull: the floor holds, the menu tells people (D191). */
 export const ABSENCE_HOLD_RATIO = 0.3
 
 /** A pull hides at least this many links before the share above counts (a small menu may shrink). */

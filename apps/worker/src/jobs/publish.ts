@@ -254,7 +254,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
                 ? []
                 : await tellMenuChangedALot(
                     context,
-                    { tenantId, venueId, runId: run.id },
+                    { tenantId, venueId, menuId, runId: run.id },
                     result.changedALot,
                   )
 
@@ -597,12 +597,18 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
 
 /**
  * Raises D191's notice for an automatic publish that changed the menu a lot. Counts and the
- * venue's instance only; the read before it usually raised it already, and then this adds none
- * (one open notice per venue and service day). The publish stands whatever happens here.
+ * venue's instance only. When a read announced this change since the menu's previous published
+ * snapshot, this adds none (`menu.changed_a_lot`); otherwise (a big hide no read reported) it
+ * raises its own. The publish stands whatever happens here.
  */
 async function tellMenuChangedALot(
   context: WorkerContext,
-  scope: { readonly tenantId: string; readonly venueId: string; readonly runId: string },
+  scope: {
+    readonly tenantId: string
+    readonly venueId: string
+    readonly menuId: string
+    readonly runId: string
+  },
   change: MenuChangedALot,
 ): Promise<string[]> {
   const note = `the menu changed a lot: ${change.hidden} of ${change.previouslyVisible} items gone, ${change.added} new`
@@ -612,6 +618,9 @@ async function tellMenuChangedALot(
         .select({ integrationId: tillVenueLinks.integrationId })
         .from(tillVenueLinks)
         .where(eq(tillVenueLinks.venueId, scope.venueId))
+        // A venue links to one till venue at most (`venue_id` is unique there), so this is its
+        // menu source's connection; the order only makes the pick explicit.
+        .orderBy(tillVenueLinks.integrationId)
         .limit(1),
     )
     const { result } = await applyService(
@@ -621,6 +630,8 @@ async function tellMenuChangedALot(
         hidden: change.hidden,
         added: change.added,
         integrationId: link?.integrationId ?? null,
+        raisedBy: 'publish',
+        menuId: scope.menuId,
       },
       {
         tenantId: scope.tenantId,

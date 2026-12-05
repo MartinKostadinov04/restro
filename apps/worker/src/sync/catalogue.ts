@@ -500,8 +500,8 @@ function changedALotNote(change: MenuChangedALotRun, scopes: readonly ScopedChan
 
 /**
  * Tells the venue's alert recipients and Restro's team that the menu changed a lot (D191), through
- * the service write path; counts and the instance only. One notice per venue and service day: the
- * publish after this read adds none. The read stands whatever happens here.
+ * the service write path; counts and the instance only. Every big read raises its own, open ones
+ * or not; the automatic publish of this change adds none. The read stands whatever happens here.
  */
 async function raiseMenuChangedALot(
   ctx: PullContext,
@@ -511,7 +511,14 @@ async function raiseMenuChangedALot(
   try {
     const { result } = await applyService(
       ctx.env.pool,
-      { type: 'menu.changed_a_lot', hidden: change.hidden, added: change.added, integrationId },
+      {
+        type: 'menu.changed_a_lot',
+        hidden: change.hidden,
+        added: change.added,
+        integrationId,
+        raisedBy: 'read',
+        menuId: null,
+      },
       {
         tenantId: ctx.session.tenantId,
         venueId: ctx.target.venueId,

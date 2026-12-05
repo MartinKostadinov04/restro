@@ -6,12 +6,15 @@
 // recipients and Restro's team, so a person checks the menu in the Studio. The worker sends it;
 // its details hold counts and the instance only, never an item (the words name none).
 //
-// One open alert per venue and service day: the read and the publish that follows it report the
-// same change, so the second adds none, and a repeat later that night adds none either until a
-// person presses Done.
+// Every big change that is adopted tells people (D191 point 3), each one with its own alert: a
+// read (or an upload) that adopts a big change always raises one, however many are open. The
+// automatic publish that follows such a read is the same change, so it raises only when no read
+// announced a change since the venue's previous published snapshot of that menu: it alone tells
+// people about a big hide no read reported (the venue's own hides). One alert per job: a retried run
+// adds none.
 
-import { alerts } from '@restro/db'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { alerts, snapshots } from '@restro/db'
+import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
@@ -21,38 +24,87 @@ import { accepted, type ServiceResult } from './results'
 
 const COUNT = z.int().min(0).max(1_000_000)
 
-const schema = z.strictObject({
-  type: z.literal('menu.changed_a_lot'),
-  /** Items guests could order before that this read or publish took away. */
-  hidden: COUNT,
-  /** Items this read or publish added. */
-  added: COUNT,
-  /** The instance the menu came from (its kind names `{source}`), or null when not known. */
-  integrationId: z
-    .string()
-    .regex(/^in_[0-9A-Za-z]+$/)
-    .nullable(),
-})
+const schema = z
+  .strictObject({
+    type: z.literal('menu.changed_a_lot'),
+    /** Items guests could order before that this read or publish took away. */
+    hidden: COUNT,
+    /** Items this read or publish added. */
+    added: COUNT,
+    /** The instance the menu came from (its kind names `{source}`), or null when not known. */
+    integrationId: z
+      .string()
+      .regex(/^in_[0-9A-Za-z]+$/)
+      .nullable(),
+    /** What adopted the change: a menu read (or upload), or the automatic publish of a menu. */
+    raisedBy: z.enum(['read', 'publish']),
+    /** The menu the automatic publish published (`nd_…`); null for a read. */
+    menuId: z
+      .string()
+      .regex(/^nd_[0-9A-Za-z]+$/)
+      .nullable(),
+  })
+  .refine((command) => (command.raisedBy === 'publish') === (command.menuId !== null), {
+    message: 'a publish names its menu, a read names none',
+  })
 
-/** `menu.changed_a_lot`: one open alert per venue and service day; a repeat adds none. */
-export async function raiseMenuChangedALot(
-  stx: ServiceTx,
-  command: z.infer<typeof schema>,
-): Promise<ServiceResult> {
-  stx.rows.claim('alert', [`${MENU_CHANGED_A_LOT_KIND}:${stx.venueId}:${stx.serviceDate}`])
-  const [open] = await stx.tx
+/** Whether a read announced a change since the menu's previous published snapshot. */
+async function readAnnouncedIt(stx: ServiceTx, menuId: string): Promise<boolean> {
+  // The latest published snapshot is the one this publish just made; the one before it is where
+  // the change it published began. Both times are the database's (`created_at`, `raised_at`).
+  const [previous] = await stx.tx
+    .select({ createdAt: snapshots.createdAt })
+    .from(snapshots)
+    .where(
+      and(
+        eq(snapshots.venueId, stx.venueId),
+        eq(snapshots.menuId, menuId),
+        isNotNull(snapshots.publishedAt),
+      ),
+    )
+    .orderBy(desc(snapshots.version))
+    .limit(1)
+    .offset(1)
+  const [announced] = await stx.tx
     .select({ id: alerts.id })
     .from(alerts)
     .where(
       and(
         eq(alerts.kind, MENU_CHANGED_A_LOT_KIND),
         eq(alerts.subjectId, stx.venueId),
-        eq(alerts.serviceDate, stx.serviceDate),
-        isNull(alerts.doneAt),
+        sql`${alerts.details} ->> 'raisedBy' = 'read'`,
+        ...(previous === undefined ? [] : [gte(alerts.raisedAt, previous.createdAt)]),
       ),
     )
-    .for('update')
-  if (open !== undefined) return accepted(null, { details: { raised: 0 } })
+    .limit(1)
+  return announced !== undefined
+}
+
+/**
+ * `menu.changed_a_lot`: a new alert for every big change adopted (see the header); the publish of
+ * a change a read announced adds none, and so does a retried job.
+ */
+export async function raiseMenuChangedALot(
+  stx: ServiceTx,
+  command: z.infer<typeof schema>,
+): Promise<ServiceResult> {
+  // One at a time per venue, so a read and a publish never both decide "not announced yet".
+  stx.rows.claim('alert', [`${MENU_CHANGED_A_LOT_KIND}:${stx.venueId}`])
+  const [sameJob] = await stx.tx
+    .select({ id: alerts.id })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.kind, MENU_CHANGED_A_LOT_KIND),
+        eq(alerts.subjectId, stx.venueId),
+        eq(alerts.jobId, stx.provenance.jobId),
+      ),
+    )
+    .limit(1)
+  if (sameJob !== undefined) return accepted(null, { details: { raised: 0 } })
+  if (command.menuId !== null && (await readAnnouncedIt(stx, command.menuId))) {
+    return accepted(null, { details: { raised: 0 } })
+  }
   const id = newId('al')
   await stx.tx.insert(alerts).values({
     id,
@@ -66,6 +118,7 @@ export async function raiseMenuChangedALot(
     details: {
       hidden: command.hidden,
       added: command.added,
+      raisedBy: command.raisedBy,
       ...(command.integrationId === null ? {} : { integrationId: command.integrationId }),
     },
     ...stx.provenance,
