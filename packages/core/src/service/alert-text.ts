@@ -208,15 +208,15 @@ const EN: Strings = {
     unconfirmed_orders: (source) =>
       `Orders couldn’t be confirmed in ${source}. Check those orders in the Log. Ordering resumes by itself when ${source} answers again.`,
     training_mode: (source) =>
-      `${source} is in training mode. Switch ${source} back to live mode; ordering resumes by itself.`,
+      `${source} is in training mode. Switch training mode off in ${source}; ordering resumes by itself.`,
     fiscal_device: (source) =>
       `${source}’s fiscal device isn’t working. Fix the fiscal device; ordering resumes by itself.`,
     credentials: (source) =>
-      `${source} refused Restro’s login. The owner should check Restro’s user in ${source}.`,
+      `${source} refused Restro’s login. The owner should check Restro’s user in ${source} and its password under Settings → Integrations; ordering resumes by itself.`,
     no_rights: (source) =>
-      `Restro’s user in ${source} lacks a right it needs. The owner should check its rights in ${source}.`,
+      `Restro’s user in ${source} lacks a right it needs. The owner should check its rights in ${source}; ordering resumes by itself.`,
     cash_desk_missing: (source) =>
-      `Restro’s cash desk is missing in ${source}. The owner should set it up again in ${source}.`,
+      `Restro’s cash desk is missing in ${source}. The owner should set it up again in ${source}; ordering resumes by itself.`,
     period_closed: (source) =>
       `The day is closed in ${source}. Open the new day in ${source}; ordering resumes by itself.`,
     other: (source) => `There is a problem with ${source}. Restro’s team has been told.`,
@@ -356,15 +356,15 @@ const BG: Strings = {
     unconfirmed_orders: (source) =>
       `Поръчки не можаха да се потвърдят в ${source}. Проверете ги в Дневника. Поръчките се пускат сами, щом ${source} отговори отново.`,
     training_mode: (source) =>
-      `${source} е в режим на обучение. Върнете ${source} в нормален режим и поръчките ще се пуснат сами.`,
+      `${source} е в режим на обучение. Изключете режима на обучение в ${source} и поръчките ще се пуснат сами.`,
     fiscal_device: (source) =>
       `Фискалното устройство на ${source} не работи. Оправете фискалното устройство и поръчките ще се пуснат сами.`,
     credentials: (source) =>
-      `${source} отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в ${source}.`,
+      `${source} отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в ${source} и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.`,
     no_rights: (source) =>
-      `Потребителят на Restro в ${source} няма нужните права. Собственикът трябва да провери правата му в ${source}.`,
+      `Потребителят на Restro в ${source} няма нужните права. Собственикът трябва да провери правата му в ${source}. След това поръчките ще се пуснат сами.`,
     cash_desk_missing: (source) =>
-      `Касата на Restro липсва в ${source}. Собственикът трябва да я настрои отново в ${source}.`,
+      `Касата на Restro липсва в ${source}. Собственикът трябва да я настрои отново в ${source}. След това поръчките ще се пуснат сами.`,
     period_closed: (source) =>
       `Денят в ${source} е приключен. Отворете новия ден в ${source} и поръчките ще се пуснат сами.`,
     other: (source) => `Има проблем с ${source}. Екипът на Restro е уведомен.`,

@@ -290,8 +290,8 @@ describe('the paused alert’s body, by cause (#921)', () => {
     ],
     [
       'training_mode',
-      'barsy is in training mode. Switch barsy back to live mode; ordering resumes by itself.',
-      'barsy е в режим на обучение. Върнете barsy в нормален режим и поръчките ще се пуснат сами.',
+      'barsy is in training mode. Switch training mode off in barsy; ordering resumes by itself.',
+      'barsy е в режим на обучение. Изключете режима на обучение в barsy и поръчките ще се пуснат сами.',
     ],
     [
       'fiscal_device',
@@ -300,18 +300,18 @@ describe('the paused alert’s body, by cause (#921)', () => {
     ],
     [
       'credentials',
-      'barsy refused Restro’s login. The owner should check Restro’s user in barsy.',
-      'barsy отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в barsy.',
+      'barsy refused Restro’s login. The owner should check Restro’s user in barsy and its password under Settings → Integrations; ordering resumes by itself.',
+      'barsy отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в barsy и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
     ],
     [
       'no_rights',
-      'Restro’s user in barsy lacks a right it needs. The owner should check its rights in barsy.',
-      'Потребителят на Restro в barsy няма нужните права. Собственикът трябва да провери правата му в barsy.',
+      'Restro’s user in barsy lacks a right it needs. The owner should check its rights in barsy; ordering resumes by itself.',
+      'Потребителят на Restro в barsy няма нужните права. Собственикът трябва да провери правата му в barsy. След това поръчките ще се пуснат сами.',
     ],
     [
       'cash_desk_missing',
-      'Restro’s cash desk is missing in barsy. The owner should set it up again in barsy.',
-      'Касата на Restro липсва в barsy. Собственикът трябва да я настрои отново в barsy.',
+      'Restro’s cash desk is missing in barsy. The owner should set it up again in barsy; ordering resumes by itself.',
+      'Касата на Restro липсва в barsy. Собственикът трябва да я настрои отново в barsy. След това поръчките ще се пуснат сами.',
     ],
     [
       'period_closed',

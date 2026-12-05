@@ -120,8 +120,8 @@ describe('the words of a Restro pause, by cause (#921)', () => {
     ],
     [
       'training_mode',
-      'Mistral is in training mode, so Restro paused ordering. Switch Mistral back to live mode; ordering resumes by itself.',
-      'Mistral е в режим на обучение, затова Restro спря поръчките. Върнете Mistral в нормален режим и поръчките ще се пуснат сами.',
+      'Mistral is in training mode, so Restro paused ordering. Switch training mode off in Mistral; ordering resumes by itself.',
+      'Mistral е в режим на обучение, затова Restro спря поръчките. Изключете режима на обучение в Mistral и поръчките ще се пуснат сами.',
     ],
     [
       'fiscal_device',
@@ -130,18 +130,18 @@ describe('the words of a Restro pause, by cause (#921)', () => {
     ],
     [
       'credentials',
-      "Mistral refused Restro's login, so Restro paused ordering. The owner should check Restro's user in Mistral.",
-      'Mistral отказа влизането на Restro, затова Restro спря поръчките. Собственикът трябва да провери потребителя на Restro в Mistral.',
+      "Mistral refused Restro's login, so Restro paused ordering. The owner should check Restro's user in Mistral and its password under Settings → Integrations; ordering resumes by itself.",
+      'Mistral отказа влизането на Restro, затова Restro спря поръчките. Собственикът трябва да провери потребителя на Restro в Mistral и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
     ],
     [
       'no_rights',
-      "Restro's user in Mistral lacks a right it needs, so Restro paused ordering. The owner should check its rights in Mistral.",
-      'Потребителят на Restro в Mistral няма нужните права, затова Restro спря поръчките. Собственикът трябва да провери правата му в Mistral.',
+      "Restro's user in Mistral lacks a right it needs, so Restro paused ordering. The owner should check its rights in Mistral; ordering resumes by itself.",
+      'Потребителят на Restro в Mistral няма нужните права, затова Restro спря поръчките. Собственикът трябва да провери правата му в Mistral. След това поръчките ще се пуснат сами.',
     ],
     [
       'cash_desk_missing',
-      "Restro's cash desk is missing in Mistral, so Restro paused ordering. The owner should set it up again in Mistral.",
-      'Касата на Restro липсва в Mistral, затова Restro спря поръчките. Собственикът трябва да я настрои отново в Mistral.',
+      "Restro's cash desk is missing in Mistral, so Restro paused ordering. The owner should set it up again in Mistral; ordering resumes by itself.",
+      'Касата на Restro липсва в Mistral, затова Restro спря поръчките. Собственикът трябва да я настрои отново в Mistral. След това поръчките ще се пуснат сами.',
     ],
     [
       'period_closed',
