@@ -48,6 +48,7 @@ import {
 import { DEVICE_PAIRING_COMMANDS } from './device-pairing'
 import { tableReturned, tableVanished } from './floor-pause'
 import { SHARE_COMMANDS } from './group-payment'
+import { menuChangedALot } from './menu-change'
 import { markNightReportSent } from './night-report-sent'
 import { editOrder, type OrderEditCommand, tidyTableOrder } from './order'
 import {
@@ -832,6 +833,8 @@ export const SERVICE_COMMANDS = {
   }),
   // #82: a failed pre-opening check alerts the venue's staff and Restro's admin team, once a night.
   'hours.pre_opening_alert': preOpeningAlert(),
+  // D191 (#922): a complete menu read, or its automatic publish, that changed the menu a lot.
+  'menu.changed_a_lot': menuChangedALot(),
   // #84: an ended service day's retention, its cleared action ids and its totals.
   'service_day.close': defineCommand({
     schema: z.strictObject({ type: z.literal('service_day.close'), serviceDate: z.iso.date() }),

@@ -375,7 +375,7 @@ All calls carry `?bid=<venue>`, because prices and for-sale flags depend on the 
 5. **Modifiers.** `Modificators_getlist`.
 6. **Map.** Turn every changed source record into change-set writes (see Barsy to canonical mapping) and apply them in chunks through `apply()`, all tagged with the job id.
 7. **Images.** Queue a download for each new or changed `picture`. Images are fetched in the background and never block the pull.
-8. **Deletions.** Only if every page succeeded: source links that are `active` but absent from this pull become `missing`, and their nodes are hidden. A pull with any failed page skips this step entirely. Absence is concluded over all of the venue's menus (one per root), not per menu.
+8. **Deletions.** Only if every page succeeded: source links that are `active` but absent from this pull become `missing`, and their nodes are hidden. A pull with any failed page skips this step entirely. Absence is concluded over all of the venue's menus (one per root), not per menu. A complete read is adopted however much it hides, even when it lists no items at all; one that hides more than 30% of the active items (and at least 5), or lists none, raises the `menu_changed_a_lot` alert instead of a hold (D191). The floor's own 30% hold is unchanged.
 9. **Close.** Record counters (categories and articles seen, created, updated, unchanged, missing, failed), mark the job complete, queue a resolve. The publisher ignores a menu while its pull job is still running.
 
 Barsy publishes no rate limit beyond the 30-second limit per call. Keep at most two concurrent requests per installation, and prefer one multi-method request over many small calls.
@@ -639,7 +639,7 @@ Validation runs at three points, and each failure has one fixed consequence: a b
 | V8 | The image meets the minimum size the installed faces declare | Node | Warning; faces use their no-image layout |
 | V9 | A Section has at least one visible Item | Menu (publish gate) | Section hidden, warning |
 | V10 | The menu has at least one visible Item | Menu | Publish blocked |
-| V11 | One change set hides or removes no more than 30% of visible Items | Menu | Automatic publish blocked; a person must approve. Protects against a wrong catalog root or a broken pull |
+| V11 | One change set hides or removes more than 30% of visible Items (and at least 5) | Menu | No longer blocks (D191): the automatic publish goes out and raises the `menu_changed_a_lot` alert to the venue and Restro's team, with counts only |
 | V12 | No open stale override on a field whose policy is `review` | Menu | Warning in the publish dialog |
 
 Rejected writes and left-out nodes appear in the editor's Data issues panel with the source, job, row or Barsy id, and the reason. A node left out of a snapshot is never silently gone: the editor shows it with its blocking issue.
@@ -658,7 +658,7 @@ The shell never reads the database. It reads one immutable snapshot per menu and
 | Barsy deletes an Item | Hide and publish automatically |
 | New Item from Barsy | Publish automatically (decided 2026-10-08). The "hold for review" and "publish hidden" options were removed (D96): new till items go live without review |
 | Hand edit in the editor | Published when someone presses Publish |
-| Any change set that trips V11 | Hold for review whatever its type |
+| Any change set that trips V11 | Publish automatically, and raise the `menu_changed_a_lot` alert (D191) |
 
 Automatic publishes within a 30-second window are merged into one snapshot.
 
@@ -962,7 +962,7 @@ This table covers the menu side and the failures of ordering onto the bill (D116
 | A forged webhook | Signature check fails; stored and answered 401 | No unsigned payload is processed |
 | Our receiver is down | Barsy retries and holds the changes; the daily health job restarts a deactivated subscription and reconciles | No change is lost, even past Barsy's 14-day cut-off |
 | A Barsy call exceeds 30 seconds | The page size halves and the call retries | Large catalogs still sync |
-| A wrong catalog root or mapping hides most Items | V11 blocks automatic publish | A bad configuration never reaches guests unreviewed |
+| A wrong catalog root or mapping hides most Items | The complete read is adopted and published, and the `menu_changed_a_lot` alert tells the venue and Restro's team how many items went and came (D191) | A big change never goes unnoticed; a read with a failed page still concludes nothing (rule 6) |
 | A mapping bug | Fix the mapping, bump `mapping_version`, replay tier 1 | Repaired without calling Barsy |
 | Barsy credentials revoked | Calls return 401; the integration goes to error and the tenant admin is alerted | Data stays as it was |
 | The POS key is invalidated (the POS was registered elsewhere) | Order calls fail with the POS error and alert | Only one owner may re-register; nothing registers itself automatically |
@@ -1176,7 +1176,7 @@ The full stack design, costs, environments and how CI enforces the nine rules ar
 
 - [x] Placement: decided 2026-10-08. Our own section map, generated from the Barsy category tree as the default composition and editable per venue. A new Barsy item lands at the end of the section its Barsy category maps to.
 - [ ] Display price: Barsy's base price plus promotion badges, or the live current price?
-- [x] New Barsy Items: decided 2026-10-08. Publish automatically; V11 still blocks mass changes. The show/hold rule was removed (D96).
+- [x] New Barsy Items: decided 2026-10-08. Publish automatically. The show/hold rule was removed (D96). V11 no longer blocks mass changes: they publish and raise a notification (D191).
 - [ ] Allergens: which Barsy characteristic key holds them for each client, or are they entered in our editor? First check what Bulgarian law requires (and re-check per country before any expansion), then whether pilot venues hold allergens in Barsy.
 - [x] Languages: decided 2026-10-08, refined 2026-10-12 (D77). Per venue, from one core function: one main language, the languages its owner switched on, and the languages the till fills for about 20% of the texts or more; more are added by hand in our translations tab; BG + EN for the pilot. Open: should our translations later be written back to Barsy? That is back-office work, which rule 7 excludes (D110); it would need its own decision.
 - [x] Nightly pull time per venue (clubs close late): decided 2026-10-12 (D82). A venue setting, `full_pull_time` in the venue's time zone, default 12:00.

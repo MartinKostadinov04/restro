@@ -433,6 +433,9 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                   ...(outcome.absenceHeld !== undefined
                     ? { absenceHeld: outcome.absenceHeld }
                     : {}),
+                  ...(outcome.menuChangedALot !== undefined
+                    ? { menuChangedALot: outcome.menuChangedALot }
+                    : {}),
                   refused: outcome.refused,
                 }
               }),

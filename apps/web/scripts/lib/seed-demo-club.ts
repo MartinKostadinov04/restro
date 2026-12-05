@@ -707,15 +707,12 @@ export async function seedDemoClub(
   })
 
   // The snapshot and its files, as the publish job writes them.
-  const published = await publishMenu(pool, tenantId, {
+  await publishMenu(pool, tenantId, {
     menuId: menu.id,
     venueId,
     reason: 'manual',
     actor: 'system',
   })
-  if (published.status === 'held') {
-    throw new Error('the club menu was held, not published: check the composer for data issues')
-  }
   const filesOut = await publishFiles(pool, tenantId, venueId, menu.id, options.publish)
 
   const [venue] = await withTenant(pool, tenantId, (tx) =>

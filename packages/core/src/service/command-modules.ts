@@ -80,6 +80,8 @@ export const COMMAND_MODULES = {
   'pay_first.set': 'ordering',
   'hours.close_tables': 'ordering',
   'hours.pre_opening_alert': 'ordering',
+  // The menu's own notice (D191): the menu is every venue's, whatever its modules.
+  'menu.changed_a_lot': null,
   'reading.record': 'ordering',
   'connection.pause': 'ordering',
   'pause.transition': 'ordering',

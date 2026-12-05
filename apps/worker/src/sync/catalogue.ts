@@ -64,6 +64,7 @@ import {
   MAX_RETIRED_TOKENS,
   type NodeId,
   prepareJob,
+  type ScopedChange,
   type ScopedHold,
   type ScopedLink,
   sha256Hex,
@@ -81,6 +82,7 @@ import {
   updateSyncState,
   upsertPlaces,
 } from '@restro/core/apply'
+import { applyService } from '@restro/core/service'
 
 import { type AppliedTotals, applyMapped, applyOps, emptyTotals } from './apply-chunks'
 import type { IntegrationSession, SyncEnvironment } from './context'
@@ -116,6 +118,8 @@ export interface PullOutcome {
   readonly deletionCheckSkipped: boolean
   /** Set when a complete read was held back from concluding absence (T62): why, and how much. */
   readonly absenceHeld?: AbsenceHeld
+  /** Set when a complete read was adopted although it changed the menu a lot (D191). */
+  readonly menuChangedALot?: MenuChangedALotRun
   readonly refused: ApplyRejection[]
   /** True when every page was read (the cursor may advance). */
   readonly complete: boolean
@@ -452,14 +456,25 @@ async function queuePhotos(
   return { queued, elsewhere }
 }
 
-// --- holding a suspicious conclusion (T62) ----------------------------------------------------
+// --- holding a suspicious conclusion (T62), adopting a big change (D191) ------------------------
+
+/** A big change a complete read adopted (D191), as the run records it. */
+export interface MenuChangedALotRun {
+  /** Items the read took off this venue's menu: gone from the catalogue, or from its root. */
+  readonly hidden: number
+  /** Items the read added. */
+  readonly added: number
+  /** Items on the menu before the read (the larger scope's). */
+  readonly active: number
+}
 
 const percentOf = (part: number, whole: number) =>
   whole === 0 ? 100 : Math.round((100 * part) / whole)
 
 /**
- * The run note for a held conclusion (read in the Integration tab's run history): the catalogue's
- * items, the venue's sections, or the items of the venue's menu its root no longer holds.
+ * The run note for a held conclusion (read in the Integration tab's run history). Since D191 only
+ * the venue's sections hold (a read that saw no section while its root still lists items); the
+ * other wordings stay for a hold `concludeVenuePull` may report.
  */
 function heldNote(held: ScopedHold): string {
   const thing =
@@ -473,6 +488,52 @@ function heldNote(held: ScopedHold): string {
   }
   const share = percentOf(held.wouldHide, held.active)
   return `deletion check held: the read would hide ${held.wouldHide} of ${held.active} ${thing} (${share}%); nothing was hidden`
+}
+
+/** The run note for a big change a complete read adopted (D191); the run history words it too. */
+function changedALotNote(change: MenuChangedALotRun, scopes: readonly ScopedChange[]): string {
+  const why = scopes.some((scope) => scope.reason === 'empty_read')
+    ? 'the read found no items'
+    : `${percentOf(change.hidden, change.active)}% of the items are gone`
+  return `menu changed a lot, adopted as read (D191): ${why}; ${change.hidden} of ${change.active} items gone, ${change.added} new`
+}
+
+/**
+ * Tells the venue's alert recipients and Restro's team that the menu changed a lot (D191), through
+ * the service write path; counts and the instance only. Every big read raises its own, open ones
+ * or not; the automatic publish of this change adds none. The read stands whatever happens here.
+ */
+async function raiseMenuChangedALot(
+  ctx: PullContext,
+  integrationId: string,
+  change: MenuChangedALotRun,
+): Promise<string[]> {
+  try {
+    const { result } = await applyService(
+      ctx.env.pool,
+      {
+        type: 'menu.changed_a_lot',
+        hidden: change.hidden,
+        added: change.added,
+        integrationId,
+        raisedBy: 'read',
+        menuId: null,
+      },
+      {
+        tenantId: ctx.session.tenantId,
+        venueId: ctx.target.venueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: ctx.runId,
+        now: ctx.env.now(),
+      },
+    )
+    if (result.status !== 'accepted') return [`the menu-change alert was refused (${result.code})`]
+    return Number(result.details.raised ?? 0) > 0 ? ['menu-change alert raised'] : []
+  } catch (error) {
+    ctx.env.log.warn({ err: error, venueId: ctx.target.venueId }, 'the menu-change alert failed')
+    return ['the menu-change alert could not be raised']
+  }
 }
 
 /** The run note for a held conclusion about the tables. */
@@ -495,6 +556,7 @@ async function syncFetched(
   notes: string[]
   deletionCheckSkipped: boolean
   absenceHeld: AbsenceHeld | undefined
+  menuChangedALot: MenuChangedALotRun | undefined
   totals: AppliedTotals
   complete: boolean
 }> {
@@ -505,6 +567,7 @@ async function syncFetched(
   const notes: string[] = []
   let deletionCheckSkipped = false
   let absenceHeld: AbsenceHeld | undefined
+  let menuChangedALot: MenuChangedALotRun | undefined
   const counters: Record<string, number> = {}
 
   // One menu per root the till designates for the venue (D88): its public menu, its till tree.
@@ -668,10 +731,15 @@ async function syncFetched(
   }
 
   // Rule 6: absence concludes only after a complete full pull: per catalogue for items, per
-  // venue for its sections and its menu (CF-16), each held when the read looks wrong (T62).
+  // venue for its sections and its menu (CF-16). A complete read is adopted however much it
+  // changes (D191); a big change is noted and raises a notice instead of a hold.
   const moves: ChangeSetOp[] = []
   let hideOps: ChangeSetOp[] = []
   let missing = 0
+  let articlesGone = 0
+  let bigChanges: readonly ScopedChange[] = []
+  /** Items of the venue's catalogue that were active before this read (new ones are not counted). */
+  let catalogueActiveBefore = 0
   let deleted = 0
   let hiddenHere = 0
   const complete = fetched.pagesOk.every((ok) => ok)
@@ -709,6 +777,12 @@ async function syncFetched(
           sections.push(scoped(key, stored))
         }
       }
+      catalogueActiveBefore = items.filter(
+        (item) =>
+          catalogueId !== null &&
+          item.catalogueId === catalogueId &&
+          before.get(item.key)?.state === 'active',
+      ).length
       const activeIntents = (types: readonly string[]) =>
         new Set(
           mapping.linkStates
@@ -746,12 +820,13 @@ async function syncFetched(
       for (const held of conclusion.held) notes.push(heldNote(held))
       const first = conclusion.held[0]
       if (first !== undefined) {
-        // A complete read that found nothing, or would hide most of a catalogue or a menu, is far
-        // more likely a changed scope than a menu deleted at the till. Nothing it held is moved:
-        // the links the read did see were marked above.
+        // Only a read that saw no menu section while its root still lists items holds now: the
+        // guest menu would lose every section with no item counted as gone. Nothing it held is
+        // moved: the links the read did see were marked above.
         deletionCheckSkipped = true
         absenceHeld = { reason: first.reason, wouldHide: first.wouldHide, active: first.active }
       }
+      bigChanges = conclusion.changedALot
       for (const move of conclusion.moves) {
         const stored = after.get(move.key)
         if (!stored || (move.to !== 'missing' && move.to !== 'deleted')) continue
@@ -762,6 +837,7 @@ async function syncFetched(
         })
         if (move.to === 'missing') missing += 1
         else deleted += 1
+        if (move.to === 'missing' && stored.externalType === 'article') articlesGone += 1
       }
       if (conclusion.raced > 0) {
         notes.push(
@@ -794,6 +870,23 @@ async function syncFetched(
     observedAt: startIso,
   }
   await applyOps(env, tenantId, base, [...seenOps, ...moves, ...hideOps], totals)
+
+  // D191: the read is adopted; a big change is said in the run and told to people, once.
+  if (bigChanges.length > 0) {
+    menuChangedALot = {
+      hidden: articlesGone + hiddenHere,
+      added: created,
+      // How many were on the menu before the read: a scope's own count takes in the items this
+      // read added to the catalogue, the venue's `shown` does not.
+      active: Math.max(
+        ...bigChanges.map((change) =>
+          change.scope === 'catalogue' ? catalogueActiveBefore : change.active,
+        ),
+      ),
+    }
+    notes.push(changedALotNote(menuChangedALot, bigChanges))
+    notes.push(...(await raiseMenuChangedALot(ctx, integrationId, menuChangedALot)))
+  }
 
   counters.menus = mappings.length
   counters.categories_seen = mapping.counts.sections
@@ -828,7 +921,7 @@ async function syncFetched(
     counters.texts_total = mapping.languages.total
     counters.languages_from_till = languages.fromTill.length
   }
-  return { counters, notes, deletionCheckSkipped, absenceHeld, totals, complete }
+  return { counters, notes, deletionCheckSkipped, absenceHeld, menuChangedALot, totals, complete }
 }
 
 /**
@@ -927,6 +1020,7 @@ export async function runFullPull(ctx: PullContext): Promise<PullOutcome> {
     notes,
     deletionCheckSkipped: result.deletionCheckSkipped,
     ...(result.absenceHeld !== undefined ? { absenceHeld: result.absenceHeld } : {}),
+    ...(result.menuChangedALot !== undefined ? { menuChangedALot: result.menuChangedALot } : {}),
     refused: result.totals.rejected,
     complete: result.complete,
     treeHash: treeHashOf(tree),

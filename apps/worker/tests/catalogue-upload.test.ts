@@ -6,7 +6,8 @@
 // What it proves: a package lands as till values citing source records and nothing of the manual
 // layer; a second, smaller package retires the absent items the full sync's way (a link state, never
 // a delete) and keeps a picture a person added to an item still there; a package that takes most
-// of the menu away is held (T62), not retired; a refused package, an unreachable simulator, a link
+// of the menu away replaces the old items and raises one alert (D191), keeping Restro's own
+// section, rename, hide and picture; a refused package, an unreachable simulator, a link
 // in place of menu.json, a hand-made venue, a venue of another source and someone who is not an
 // operator all change nothing and leave one failed run with a plain line.
 import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -90,6 +91,40 @@ function testBar(items: readonly TestItem[]): string {
       name: item.name,
       category_id: 'test-drinks',
       group_id: 'test-soft',
+      description: 'Made up for a test',
+      price: { amount_minor: item.price, amount: item.price / 100, currency: 'EUR' },
+      image: { path: `images/${item.id}.png`, alt: 'made up' },
+    })),
+  })
+}
+
+/** A made-up `menu.json` with several sections ("Test Bar"), one group per section. */
+function testBarOf(
+  sections: readonly { id: string; name: string; items: readonly TestItem[] }[],
+): string {
+  const all = sections.flatMap((section) =>
+    section.items.map((item) => ({ ...item, section: section.id })),
+  )
+  return JSON.stringify({
+    schema_version: '1.0.0',
+    dataset_type: 'menu_import_test',
+    language: 'bg',
+    currency: 'EUR',
+    venue: { name: 'Test Bar' },
+    categories: sections.map((section) => ({ id: section.id, name: section.name })),
+    groups: sections.map((section) => ({
+      id: `${section.id}-group`,
+      category_id: section.id,
+      name: section.name,
+      item_ids: section.items.map((item) => item.id),
+    })),
+    counts: { products: all.length, bundles: 0, total: all.length },
+    items: all.map((item) => ({
+      id: item.id,
+      type: 'product',
+      name: item.name,
+      category_id: item.section,
+      group_id: `${item.section}-group`,
       description: 'Made up for a test',
       price: { amount_minor: item.price, amount: item.price / 100, currency: 'EUR' },
       image: { path: `images/${item.id}.png`, alt: 'made up' },
@@ -279,6 +314,20 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
       )[0]?.n,
     )
 
+  const placementsOf = (itemIds: readonly string[]) =>
+    query<{ item_id: string; section_id: string }>(
+      'select item_id, section_id from restro.placements where item_id = any($1) order by section_id',
+      [itemIds],
+    )
+
+  /** The venue's open menu-change alerts (D191): their details and audience. */
+  const alertsOf = (venueId: string) =>
+    query<{ details: Record<string, unknown>; audience: string }>(
+      `select details, audience from restro.alerts
+       where venue_id = $1 and kind = 'menu_changed_a_lot' and done_at is null`,
+      [venueId],
+    )
+
   /** What a refused upload must leave as it was. */
   const snapshot = async (integrationId: string) => ({
     nodes: await countOf('nodes'),
@@ -303,7 +352,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     expect(outcome).toMatchObject({
       kind: 'loaded',
       counters: { sections: 1, items: 3, retired: 0 },
-      absenceHeld: null,
+      menuChangedALot: null,
     })
 
     // The simulator serves the scenario, loaded through its control route.
@@ -394,7 +443,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     expect(outcome).toMatchObject({
       kind: 'loaded',
       counters: { items: 2, retired: 1 },
-      absenceHeld: null,
+      menuChangedALot: null,
     })
 
     // Collapsed onto the nodes that exist: no new node; the absent item's link is missing, never
@@ -414,7 +463,10 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     ).toEqual({ asset_id: assetId, alt: {}, focal: null })
   })
 
-  it('holds a package that would take most of the menu away (T62): nothing is retired', async () => {
+  // D191 (Martin 12-05, his explicit yes under D67): this asserted that a package taking most of
+  // the menu away was held (T62) and retired nothing. A complete read is adopted now: the upload
+  // replaces the old items, and the venue's alert recipients and Restro's team are told once.
+  it('D191: a package that takes most of the menu away replaces the old items and raises one alert', async () => {
     const integrationId = await instance()
     const venueId = await venue(integrationId)
     const many = Array.from({ length: 8 }, (_, index) => ({
@@ -423,20 +475,164 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
       price: 300 + index * 10,
     }))
     await upload({ integrationId, venueId }, await landed(testBar(many)))
+    const fresh = { id: 'test-item-new', name: 'Test item new', price: 510 }
     const outcome = await upload(
       { integrationId, venueId },
-      await landed(testBar(many.slice(0, 1))),
+      await landed(testBar([...many.slice(0, 1), fresh])),
     )
-    expect(outcome).toMatchObject({ kind: 'loaded', counters: { retired: 0 } })
-    expect(outcome.kind === 'loaded' ? outcome.absenceHeld?.reason : null).toBe('too_many_missing')
-    const links = await linksOf(integrationId)
-    expect(links.filter((row) => row.state !== 'active')).toEqual([])
+    expect(outcome).toMatchObject({
+      kind: 'loaded',
+      counters: { items: 2, retired: 7 },
+      menuChangedALot: { hidden: 7, added: 1, active: 8 },
+    })
+    const articles = (await linksOf(integrationId)).filter((row) => row.external_type === 'article')
+    expect(articles.filter((row) => row.state === 'active').map((row) => row.external_id)).toEqual([
+      'test-item-1',
+      'test-item-new',
+    ])
+    expect(articles.filter((row) => row.state === 'missing')).toHaveLength(7)
+    expect(articles.filter((row) => row.state === 'deleted')).toEqual([])
     const run = await lastRun(integrationId)
     expect(run?.status).toBe('completed')
     expect(run?.details).toMatchObject({
-      deletionCheckSkipped: true,
-      absence_held: { reason: 'too_many_missing', would_hide: 7, active: 8 },
+      deletionCheckSkipped: false,
+      menu_changed_a_lot: { hidden: 7, added: 1, active: 8 },
     })
+    expect(run?.details).not.toHaveProperty('absence_held')
+    expect(await alertsOf(venueId)).toEqual([
+      { details: { hidden: 7, added: 1, raisedBy: 'read', integrationId }, audience: 'venue' },
+    ])
+
+    // The same package again changes nothing, and tells nobody again.
+    const again = await upload(
+      { integrationId, venueId },
+      await landed(testBar([...many.slice(0, 1), fresh])),
+    )
+    expect(again).toMatchObject({ kind: 'loaded', menuChangedALot: null })
+    expect(await alertsOf(venueId)).toHaveLength(1)
+  })
+
+  // D191 point 4: what Restro's layers hold survives a complete read that replaces most of the
+  // menu: a placement in Restro's own section, a rename, a hide and a picture, on the items still
+  // there. The dropped items are missing (never deleted), and a new item lands in its POS section.
+  it('D191: a big replacing read keeps Restro’s own section, rename, hide and picture', async () => {
+    const integrationId = await instance()
+    const venueId = await venue(integrationId)
+    const items = Array.from({ length: 10 }, (_, index) => ({
+      id: `test-drink-${index + 1}`,
+      name: `Test drink ${index + 1}`,
+      price: 400 + index * 10,
+    }))
+    await upload(
+      { integrationId, venueId },
+      await landed(testBarOf([{ id: 'test-drinks', name: 'Test drinks', items }])),
+    )
+    const nodeOf = async (externalId: string) =>
+      (await linksOf(integrationId)).find(
+        (row) => row.external_type === 'article' && row.external_id === externalId,
+      )?.node_id as NodeId
+    const [moved, renamed, hidden, pictured] = (await Promise.all(
+      ['test-drink-1', 'test-drink-2', 'test-drink-3', 'test-drink-4'].map(nodeOf),
+    )) as [NodeId, NodeId, NodeId, NodeId]
+    const [menu] = await query<{ id: string }>('select id from restro.menus where venue_id = $1', [
+      venueId,
+    ])
+    const posSection = (await placementsOf([moved as string]))[0]?.section_id as NodeId
+    const ownSection = newId('nd') as NodeId
+    const assetId = newId('as')
+    await createAsset(pool, tenantId, {
+      id: assetId,
+      origin: 'upload',
+      contentType: 'image/png',
+      checksum: 'd'.repeat(64),
+      width: 4,
+      height: 4,
+      storageKey: `tenants/${tenantId}/assets/${assetId}/original.png`,
+    })
+    type FieldValue = Extract<ChangeSet['ops'][number], { op: 'setField' }>['value']
+    const manual = (node: NodeId, fieldKey: string, value: FieldValue) =>
+      ({
+        op: 'setField',
+        node: { id: node },
+        fieldKey,
+        layer: 'manual',
+        scope: 'master',
+        value,
+      }) as const
+    const own: ChangeSet = {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'createNode',
+          id: ownSection,
+          nodeType: 'section',
+          parent: { id: menu?.id as NodeId },
+          status: 'active',
+          sortKey: 'end',
+        },
+        manual(ownSection, 'title', { bg_BG: 'Препоръчано' }),
+        { op: 'setPlacement', item: { id: moved }, section: { id: ownSection }, sortKey: 'end' },
+        { op: 'removePlacement', item: { id: moved }, section: { id: posSection } },
+        manual(renamed, 'name', { bg_BG: 'Тестово име' }),
+        manual(hidden, 'visible', false),
+        manual(pictured, 'image', { asset_id: assetId, alt: {}, focal: null }),
+      ],
+    }
+    expect((await apply(pool, tenantId, own)).rejected).toEqual([])
+
+    // The till keeps four of the ten (60% gone) and adds one in a new section.
+    const outcome = await upload(
+      { integrationId, venueId },
+      await landed(
+        testBarOf([
+          { id: 'test-drinks', name: 'Test drinks', items: items.slice(0, 4) },
+          {
+            id: 'test-snacks',
+            name: 'Test snacks',
+            items: [{ id: 'test-snack-1', name: 'Test snack', price: 350 }],
+          },
+        ]),
+      ),
+    )
+    expect(outcome).toMatchObject({
+      kind: 'loaded',
+      counters: { retired: 6 },
+      menuChangedALot: { hidden: 6, added: 1, active: 10 },
+    })
+
+    // The dropped items are missing, never deleted; the four kept are active.
+    const articles = (await linksOf(integrationId)).filter((row) => row.external_type === 'article')
+    const stateOf = (id: string) => articles.find((row) => row.external_id === id)?.state
+    for (const item of items.slice(4)) expect(stateOf(item.id)).toBe('missing')
+    for (const item of items.slice(0, 4)) expect(stateOf(item.id)).toBe('active')
+
+    // Restro's own section still holds the moved item, and the read did not put it back.
+    expect((await placementsOf([moved])).map((row) => row.section_id)).toEqual([ownSection])
+    // The rename, the hide and the picture are still the manual layer's.
+    const manualOf = async (node: NodeId, fieldKey: string) =>
+      (await valuesOf([node])).find((row) => row.field_key === fieldKey && row.layer === 'manual')
+        ?.value
+    expect(await manualOf(renamed, 'name')).toEqual({ bg_BG: 'Тестово име' })
+    expect(await manualOf(hidden, 'visible')).toBe(false)
+    expect(await manualOf(pictured, 'image')).toEqual({ asset_id: assetId, alt: {}, focal: null })
+
+    // The new item is placed in its own POS section.
+    const links = await linksOf(integrationId)
+    const snack = links.find((row) => row.external_id === 'test-snack-1')?.node_id as string
+    const snacks = links.find(
+      (row) => row.external_type === 'category' && row.external_id.includes('test-snacks'),
+    )?.node_id
+    expect(snacks).toBeDefined()
+    expect((await placementsOf([snack])).map((row) => row.section_id)).toEqual([snacks])
+
+    // And the venue's people were told, once, with counts only.
+    expect(await alertsOf(venueId)).toEqual([
+      { details: { hidden: 6, added: 1, raisedBy: 'read', integrationId }, audience: 'venue' },
+    ])
   })
 
   it('a refused package changes nothing and records a failed run with the loader’s line', async () => {

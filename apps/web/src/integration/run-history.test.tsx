@@ -300,6 +300,56 @@ describe('the run history (collapsed: one line, the list under a button)', () =>
     expect(screen.getByTestId('run-held').textContent).toBe('Задържана')
   })
 
+  it('D191: shows "Menu changed a lot" on a read adopted as read, and its counts when opened', async () => {
+    const user = userEvent.setup()
+    renderHistory([
+      run({
+        id: 'jb_changed',
+        details: {
+          notes: [],
+          refused: [],
+          deletionCheckSkipped: false,
+          menuChangedALot: { hidden: 7, added: 1, active: 8 },
+        },
+      }),
+      run({ id: 'jb_plain' }),
+    ])
+    await open(user)
+    const [changedRow, plainRow] = screen.getAllByTestId('run-row') as HTMLElement[]
+    expect(within(changedRow as HTMLElement).getByTestId('run-changed-a-lot').textContent).toBe(
+      'Menu changed a lot',
+    )
+    expect(within(changedRow as HTMLElement).queryByTestId('run-held')).toBeNull()
+    expect(within(plainRow as HTMLElement).queryByTestId('run-changed-a-lot')).toBeNull()
+    await user.click(
+      within(changedRow as HTMLElement).getByRole('button', { name: /Show the details/ }),
+    )
+    expect(screen.getByTestId('run-changed-a-lot-line').textContent).toBe(
+      "7 of 8 items gone, 1 new. Restro took the new menu and kept the venue's own changes on the items still in it. Check it in the Studio.",
+    )
+    expect(
+      within(screen.getByTestId('run-details')).queryByText('Nothing else to report.'),
+    ).toBeNull()
+  })
+
+  it('D191: says it in Bulgarian, singular and plural', async () => {
+    const user = userEvent.setup()
+    renderHistory(
+      [
+        run({
+          details: { notes: [], refused: [], menuChangedALot: { hidden: 1, added: 1, active: 5 } },
+        }),
+      ],
+      { locale: 'bg' },
+    )
+    await open(user)
+    expect(screen.getByTestId('run-changed-a-lot').textContent).toBe('Менюто се промени много')
+    await user.click(screen.getByRole('button', { name: /Покажи подробностите/ }))
+    expect(screen.getByTestId('run-changed-a-lot-line').textContent).toBe(
+      '1 от 5 артикула изчезна, 1 е нов. Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото.',
+    )
+  })
+
   it('names the venue each run was for, and a dash for a connection check or an older run', async () => {
     const user = userEvent.setup()
     renderHistory([

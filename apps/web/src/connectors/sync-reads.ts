@@ -8,7 +8,7 @@ import { isLocale, type NodeId } from '@restro/core'
 import { fieldValues, jobRuns, type ReadTx, sourceRecords } from '@restro/db'
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 
-import type { AbsenceHeldView, HeldSync } from '@/server/integration/view'
+import type { AbsenceHeldView, HeldSync, MenuChangedALotView } from '@/server/integration/view'
 
 /** The kind the worker gives the run of a full pull. */
 const FULL_PULL_KIND = 'barsy_full_pull'
@@ -39,6 +39,20 @@ export function absenceHeldOf(details: unknown): AbsenceHeldView | null {
   if (reason !== 'empty_read' && reason !== 'too_many_missing') return null
   if (!isCount(wouldHide) || !isCount(active)) return null
   return { reason, wouldHide, active }
+}
+
+/**
+ * The `menu_changed_a_lot` of a run's details (`{ hidden, added, active }`, written by a read or an
+ * upload that changed the menu a lot and was adopted as read, D191), or null when the run has none
+ * or it does not look as expected.
+ */
+export function menuChangedALotOf(details: unknown): MenuChangedALotView | null {
+  if (typeof details !== 'object' || details === null) return null
+  const changed = (details as { menu_changed_a_lot?: unknown }).menu_changed_a_lot
+  if (typeof changed !== 'object' || changed === null) return null
+  const { hidden, added, active } = changed as Record<string, unknown>
+  if (!isCount(hidden) || !isCount(added) || !isCount(active)) return null
+  return { hidden, added, active }
 }
 
 /** A held conclusion and the venue (ours, `vn_…`) of the run that held it; null: an older run, which names none. */

@@ -245,13 +245,12 @@ export async function seedDemoBarTable(
     await setStyle(pool, tenantId, demo.venueId, options.style)
     await setGuestFeatures(pool, tenantId, { venueId: demo.venueId, features: options.features })
     const menu = await provisionMenu(pool, tenantId, demo.venueId)
-    const published = await publishMenu(pool, tenantId, {
+    await publishMenu(pool, tenantId, {
       menuId: menu.id,
       venueId: demo.venueId,
       reason: 'manual',
       actor: 'system',
     })
-    if (published.status === 'held') throw new Error('the e2e menu was held, not published')
     const store = await createPublishStore(publishStoreConfig(process.env))
     const deps = { pool, store, now: () => new Date() }
     const scope = { tenantId, menuId: menu.id, venueId: demo.venueId }

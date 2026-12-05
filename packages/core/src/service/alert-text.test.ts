@@ -666,3 +666,41 @@ describe('a song report’s alert (#530)', () => {
     }
   })
 })
+
+describe('a menu that changed a lot (D191)', () => {
+  const at = (locale: AlertLocale) => ({ ...context(locale), tableLabel: null, source: 'test POS' })
+  const alert = (hidden: unknown, added: unknown) => ({
+    kind: 'menu_changed_a_lot',
+    details: { hidden, added, integrationId: 'in_test' },
+  })
+
+  it('says how many items went and came, and that Restro took the new menu', () => {
+    expect(alertMessage(alert(8, 2), at('en'), 'new')).toEqual({
+      title: 'Club Nova: the menu from test POS changed a lot (8 items gone, 2 new)',
+      body: 'Restro took the new menu and kept the venue’s own changes on the items still in it. Check it in the Studio.',
+    })
+    expect(alertMessage(alert(8, 2), at('bg'), 'new')).toEqual({
+      title: 'Club Nova: менюто от test POS се промени много (8 артикула изчезнаха, 2 са нови)',
+      body: 'Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото.',
+    })
+  })
+
+  it('words one item in the singular (an emptied menu of one, a single new item)', () => {
+    expect(alertMessage(alert(1, 1), at('en'), 'new').title).toBe(
+      'Club Nova: the menu from test POS changed a lot (1 item gone, 1 new)',
+    )
+    expect(alertMessage(alert(1, 1), at('bg'), 'new').title).toBe(
+      'Club Nova: менюто от test POS се промени много (1 артикул изчезна, 1 е нов)',
+    )
+  })
+
+  it('reads only the counts from its details, never a name', () => {
+    const words = alertMessage(
+      { kind: 'menu_changed_a_lot', details: { hidden: 6, added: 0, name: 'Gin tonic' } },
+      at('en'),
+      'new',
+    )
+    expect(`${words.title} ${words.body}`).not.toContain('Gin tonic')
+    expect(alertMessage(alert('6', -1), at('en'), 'new').title).toContain('0 items gone, 0 new')
+  })
+})

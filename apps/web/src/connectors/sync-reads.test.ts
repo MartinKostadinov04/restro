@@ -5,6 +5,7 @@ import {
   type FullPullRunRow,
   hasPublicName,
   heldSyncsOf,
+  menuChangedALotOf,
   usesOwnName,
   venueHintOf,
 } from './sync-reads'
@@ -35,6 +36,30 @@ describe('absenceHeldOf (details.absence_held of a run)', () => {
     ).toBeNull()
     expect(
       absenceHeldOf({ absence_held: { reason: 'empty_read', would_hide: '3', active: 2 } }),
+    ).toBeNull()
+  })
+})
+
+describe('menuChangedALotOf (details.menu_changed_a_lot of a run, D191)', () => {
+  it('reads the counts of a read adopted as read', () => {
+    expect(
+      menuChangedALotOf({
+        notes: [],
+        refused: [],
+        menu_changed_a_lot: { hidden: 61, added: 0, active: 65 },
+      }),
+    ).toEqual({ hidden: 61, added: 0, active: 65 })
+  })
+
+  it('is null for a run without it, or with something that does not look right', () => {
+    expect(menuChangedALotOf(null)).toBeNull()
+    expect(menuChangedALotOf({ notes: [], refused: [] })).toBeNull()
+    expect(menuChangedALotOf({ menu_changed_a_lot: null })).toBeNull()
+    expect(
+      menuChangedALotOf({ menu_changed_a_lot: { hidden: -1, added: 0, active: 2 } }),
+    ).toBeNull()
+    expect(
+      menuChangedALotOf({ menu_changed_a_lot: { hidden: 3, added: '1', active: 5 } }),
     ).toBeNull()
   })
 })

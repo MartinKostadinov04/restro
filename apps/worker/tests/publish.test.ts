@@ -3,7 +3,8 @@
 //
 //   - publish-menu writes the snapshot file and current.json; unchanged writes nothing new;
 //   - a rollback moves current.json back (publish-files), and the files are repairable;
-//   - a held publish (V11) writes no files; a refused one (V10) is recorded, not retried;
+//   - an automatic publish that hides a lot goes live and raises one alert (D191: V11 holds
+//     nothing any more); a refused one (V10) is recorded, not retried;
 //   - two automatic publishes inside the merge window are one publish (one waiting job per key);
 //   - asset-variants: widths, aspect ratio, no metadata, a small original, idempotence, the backfill.
 import { createHash } from 'node:crypto'
@@ -201,6 +202,13 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
     const bytes = await store.get(file)
     return bytes === null ? null : (JSON.parse(new TextDecoder().decode(bytes)) as unknown)
   }
+  /** The venue's open menu-change alerts (D191). */
+  const menuAlerts = () =>
+    world.query<{ details: Record<string, unknown> }>(
+      `select details from restro.alerts
+       where venue_id = $1 and kind = 'menu_changed_a_lot' and done_at is null order by raised_at`,
+      [world.venueId],
+    )
   const snapshotRows = () =>
     world.query<{ id: string; version: number; status: string; reason: string }>(
       `select id, version, status, reason from restro.snapshots
@@ -334,31 +342,73 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       })
     })
 
-    it('a held publish (V11) writes no files and says why', async () => {
+    // D191 (Martin 12-05, his explicit yes under D67): this asserted that V11 held an automatic
+    // publish hiding 3 of 5 items and wrote no files. It goes live now; under 5 items gone it is not
+    // even a big change, so nobody is told.
+    it('D191: an automatic publish that hides 3 of 5 items goes live and writes its files', async () => {
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      const pointerBefore = await readJson(currentPath(scope().menuId, scope().venueId))
-      // Three of five items hidden: more than 30% of what was visible.
       await change(items.slice(0, 3).map((id) => manual(id, 'visible', false)))
       store.puts.length = 0
       await runJob(JOB_NAMES.publishMenu, publishPayload('auto_sync'))
 
-      expect(store.puts).toEqual([])
-      expect(await readJson(currentPath(scope().menuId, scope().venueId))).toEqual(pointerBefore)
+      expect(await readJson(currentPath(scope().menuId, scope().venueId))).toMatchObject({
+        version: 2,
+      })
+      expect(store.puts.length).toBeGreaterThan(0)
       const rows = await snapshotRows()
       expect(rows.map((row) => [row.version, row.status])).toEqual([
         [1, 'published'],
-        [2, 'held'],
+        [2, 'published'],
       ])
       const run = await lastRun('publish_menu')
       expect(run.status).toBe('completed')
-      expect(run.counters).toMatchObject({ held: 1, snapshot_version: 2 })
-      expect(run.details?.notes[0]).toContain('held for review (V11): 3 of 5 visible items')
+      expect(run.counters).toMatchObject({ published: 1, snapshot_version: 2 })
+      expect(run.counters).not.toHaveProperty('held')
+      expect(await menuAlerts()).toEqual([])
+    })
 
-      // A person publishes it: the files follow, and nothing stays held.
-      await runJob(JOB_NAMES.publishMenu, publishPayload('manual'))
+    it('D191: an automatic publish that hides 40% of 13 items goes live and raises the alert; a second big change raises a second', async () => {
+      const more = Array.from({ length: 8 }, () => newId('nd'))
+      await change(
+        more.flatMap((id, index) => [
+          { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
+          manual(id, 'name', { bg_BG: `Още ${index}`, en_US: `More ${index}` }),
+          manual(id, 'price', eur(700 + index)),
+          manual(id, 'allergens', []),
+          { op: 'setPlacement', item: { id }, section: { id: section }, sortKey: 'end' },
+        ]),
+      )
+      await runJob(JOB_NAMES.publishMenu, publishPayload())
+      // Five of the thirteen hidden at once (38%), then one more.
+      await change(more.slice(0, 5).map((id) => manual(id, 'visible', false)))
+      await runJob(JOB_NAMES.publishMenu, publishPayload('auto_sync'))
+
       expect(await readJson(currentPath(scope().menuId, scope().venueId))).toMatchObject({
-        version: 3,
+        version: 2,
       })
+      const run = await lastRun('publish_menu')
+      expect(run.counters).toMatchObject({ published: 1, snapshot_version: 2 })
+      expect(run.details?.notes).toContain(
+        'the menu changed a lot: 5 of 13 items gone, 0 new; alert raised',
+      )
+      const alerts = await menuAlerts()
+      expect(alerts).toHaveLength(1)
+      expect(alerts[0]?.details).toMatchObject({ hidden: 5, added: 0, raisedBy: 'publish' })
+
+      // The next automatic publish the same night hides 5 of 8: another change no read announced,
+      // so it is told too, with its own counts, while the first alert is still open (D191 point 3).
+      await change(more.slice(5, 8).map((id) => manual(id, 'visible', false)))
+      await change(items.slice(0, 2).map((id) => manual(id, 'visible', false)))
+      await runJob(JOB_NAMES.publishMenu, publishPayload('auto_sync'))
+      const second = await lastRun('publish_menu')
+      expect(second.counters).toMatchObject({ snapshot_version: 3 })
+      expect(second.details?.notes).toContain(
+        'the menu changed a lot: 5 of 8 items gone, 0 new; alert raised',
+      )
+      expect((await menuAlerts()).map((alert) => alert.details)).toMatchObject([
+        { hidden: 5, added: 0 },
+        { hidden: 5, added: 0 },
+      ])
     })
 
     it('a refused publish (V10) is recorded as failed and is not retried', async () => {

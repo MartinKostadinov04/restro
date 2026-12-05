@@ -1,5 +1,6 @@
 // The barsy sync safety fixes (brief CF-02, T62, B1-F1/F2/F4/F6): a complete full pull that finds
-// nothing, or would hide most of the menu, concludes nothing (links and tables); a changed menu
+// nothing, or hides most of the menu, is adopted and raises one alert (D191; it was held before),
+// while the tables still conclude nothing from such a read; a changed menu
 // category or sync setting makes the next incremental queue a full pull instead of running as a
 // partial one; and an incremental run that holds a combo but not its option articles never clears
 // the option names. On a real Postgres, as restro_app, through the jobs' real handlers, against the
@@ -80,6 +81,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       notes: string[]
       deletionCheckSkipped?: boolean
       absence_held?: { reason: string; would_hide: number; active: number }
+      menu_changed_a_lot?: { hidden: number; added: number; active: number }
     } | null
   }
   const lastRun = async (kind: 'barsy_full_pull' | 'barsy_incremental') => {
@@ -139,6 +141,13 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       world.integrationId,
       JSON.stringify(patch),
     ])
+  /** The venue's open menu-change alerts (D191): counts and the instance only. */
+  const menuAlerts = () =>
+    world.query<{ details: Record<string, unknown> }>(
+      `select details from restro.alerts
+       where venue_id = $1 and kind = 'menu_changed_a_lot' and done_at is null`,
+      [world.venueId],
+    )
   const placeCounts = async () => {
     const rows = await world.query<{ state: string; n: string }>(
       `select state, count(*) as n from restro.places where integration_id = $1 group by state`,
@@ -147,9 +156,13 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
     return Object.fromEntries(rows.map((row) => [row.state, Number(row.n)]))
   }
 
-  // --- 1. an empty or sharply smaller read concludes nothing -----------------------------------
+  // --- 1. an empty or sharply smaller read is adopted, and said (D191) ---------------------------
 
-  describe('absence is not concluded from an empty or sharply smaller read (links)', () => {
+  // D191 (Martin 12-05, his explicit yes under D67): the tests of this section asserted that an
+  // empty or sharply smaller complete read was held (T62). Such a read is adopted now, and the
+  // venue's alert recipients and Restro's team are told once. A failed page still concludes
+  // nothing (rule 6, section 2 of sync.test.ts), and the tables keep their hold (section 1b).
+  describe('absence is concluded from an empty or sharply smaller complete read, with an alert (D191)', () => {
     beforeEach(async () => {
       addArticles(7)
       await fullPull()
@@ -157,53 +170,51 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       advance(10)
     })
 
-    it('a complete pull that returns 0 articles over a menu with active links hides nothing and says why', async () => {
+    it('D191: a complete pull that returns 0 articles is adopted: every item goes missing, one alert says so', async () => {
       fake.articles = []
       await fullPull()
 
       const run = await lastRun('barsy_full_pull')
       expect(run.status).toBe('completed')
-      expect(run.counters).toMatchObject({ missing: 0, deleted: 0, failed_pages: 0 })
-      expect(run.error_summary).toBe(
-        'deletion check held: the read found no items but 65 are on the menu; nothing was hidden',
-      )
+      expect(run.counters).toMatchObject({ deleted: 0, failed_pages: 0 })
       expect(run.details).toMatchObject({
-        notes: [
-          'deletion check held: the read found no items but 65 are on the menu; nothing was hidden',
-        ],
-        deletionCheckSkipped: true,
-        absence_held: { reason: 'empty_read', would_hide: 65, active: 65 },
+        deletionCheckSkipped: false,
+        menu_changed_a_lot: { hidden: 65, added: 0, active: 65 },
       })
-      // Every link is as it was.
-      expect(await activeArticleIds()).toHaveLength(65)
-      expect((await links()).every((l) => l.state === 'active')).toBe(true)
+      expect(run.details).not.toHaveProperty('absence_held')
+      expect(run.details?.notes).toContain(
+        'menu changed a lot, adopted as read (D191): the read found no items; 65 of 65 items gone, 0 new',
+      )
+      // Missing, never deleted.
+      const articles = await articleLinks()
+      expect(articles).toHaveLength(65)
+      expect(articles.every((l) => l.state === 'missing')).toBe(true)
       // The read itself was complete, so the cursor moved.
       expect((await syncState()).cursor).toBe(world.clock.toISOString())
+      expect(await menuAlerts()).toEqual([
+        { details: { hidden: 65, added: 0, raisedBy: 'read', integrationId: world.integrationId } },
+      ])
     })
 
-    it('a pull that would hide 61 of 65 is held; the 4 it did see are marked seen', async () => {
+    it('D191: a pull that hides 61 of 65 is adopted: 61 go missing, the 4 it saw stay, one alert', async () => {
       fake.articles = fake.articles.filter((article) =>
         [90001, 90002, 90003, 90004].includes(Number(article.article_id)),
       )
       await fullPull()
 
       const run = await lastRun('barsy_full_pull')
-      expect(run.counters).toMatchObject({ missing: 0, deleted: 0, articles_seen: 4 })
-      expect(run.error_summary).toBe(
-        'deletion check held: the read would hide 61 of 65 items (94%); nothing was hidden',
-      )
+      expect(run.counters).toMatchObject({ deleted: 0, articles_seen: 4 })
       expect(run.details).toMatchObject({
-        deletionCheckSkipped: true,
-        absence_held: { reason: 'too_many_missing', would_hide: 61, active: 65 },
+        deletionCheckSkipped: false,
+        menu_changed_a_lot: { hidden: 61, added: 0, active: 65 },
       })
-      expect(await activeArticleIds()).toHaveLength(65)
-      // The seen ops were applied: the four were seen by this run, the others were not.
-      const stamp = world.clock.getTime()
-      const articles = await articleLinks()
-      const seenNow = articles.filter((l) => l.last_seen_at.getTime() === stamp)
-      expect(seenNow.map((l) => Number(l.external_id)).sort((a, b) => a - b)).toEqual([
-        90001, 90002, 90003, 90004,
-      ])
+      expect(run.details).not.toHaveProperty('absence_held')
+      expect(run.error_summary).toContain(
+        'menu changed a lot, adopted as read (D191): 94% of the items are gone; 61 of 65 items gone, 0 new',
+      )
+      expect(await activeArticleIds()).toEqual([90001, 90002, 90003, 90004])
+      expect((await articleLinks()).filter((l) => l.state === 'missing')).toHaveLength(61)
+      expect(await menuAlerts()).toHaveLength(1)
     })
 
     it('a pull that drops 2 of 65 is not held: those 2 go missing as before', async () => {
@@ -220,12 +231,17 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       expect(missing.map((l) => l.external_id).sort()).toEqual(['90001', '90002'])
     })
 
-    it('the share is exact: 19 of 65 (29%) goes through, 20 of 65 (31%) is held', async () => {
+    // D191: this asserted that 20 of 65 was held; it is adopted and reported now, at the same
+    // threshold (more than 30%, and at least 5).
+    it('D191: the share is exact: 19 of 65 (29%) is not reported, 20 of 65 (31%) is adopted and reported', async () => {
       const ids = await activeArticleIds()
       const dropped = new Set(ids.slice(0, 19))
       keepArticles((id) => !dropped.has(id))
       await fullPull()
-      expect((await lastRun('barsy_full_pull')).counters).toMatchObject({ missing: 19 })
+      const small = await lastRun('barsy_full_pull')
+      expect(small.counters).toMatchObject({ missing: 19 })
+      expect(small.details).not.toHaveProperty('menu_changed_a_lot')
+      expect(await menuAlerts()).toEqual([])
 
       // Back to a full menu, then 20 gone at once.
       advance(10)
@@ -237,13 +253,15 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       keepArticles((id) => !droppedTwenty.has(id))
       await fullPull()
       const run = await lastRun('barsy_full_pull')
-      expect(run.counters).toMatchObject({ missing: 0 })
       expect(run.details).toMatchObject({
-        absence_held: { reason: 'too_many_missing', would_hide: 20, active: 65 },
+        menu_changed_a_lot: { hidden: 20, added: 0, active: 65 },
       })
-      expect(run.error_summary).toBe(
-        'deletion check held: the read would hide 20 of 65 items (31%); nothing was hidden',
+      expect(run.details).not.toHaveProperty('absence_held')
+      expect(run.error_summary).toContain(
+        'menu changed a lot, adopted as read (D191): 31% of the items are gone; 20 of 65 items gone, 0 new',
       )
+      expect((await articleLinks()).filter((l) => l.state === 'missing')).toHaveLength(20)
+      expect(await menuAlerts()).toHaveLength(1)
     })
 
     it('a read that saw no menu section while sections are active is held too', async () => {
@@ -267,25 +285,25 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       expect((await links()).every((l) => l.state === 'active')).toBe(true)
     })
 
-    it('the hold lasts only as long as the read is suspicious: a sane read concludes as usual', async () => {
+    // D191: this asserted that an empty read stayed held for a week. It is adopted now; the next
+    // read that lists the menu again brings its items back, and tells nobody a second time.
+    it('D191: after an adopted empty read, the next read brings the menu back as listed', async () => {
       const all = fake.articles
       fake.articles = []
       await fullPull()
-      expect((await lastRun('barsy_full_pull')).details?.absence_held).toBeDefined()
+      expect((await lastRun('barsy_full_pull')).details?.menu_changed_a_lot).toBeDefined()
+      expect(await activeArticleIds()).toEqual([])
 
-      // Still empty a week later: still nothing hidden, nothing deleted.
-      world.clock = new Date(world.clock.getTime() + 8 * DAY)
-      await fullPull()
-      expect((await lastRun('barsy_full_pull')).counters).toMatchObject({ missing: 0, deleted: 0 })
-      expect((await links()).every((l) => l.state === 'active')).toBe(true)
-
-      // The menu is back, with one article gone: that one goes missing, nothing is held.
+      // The menu is back, with one article gone: that one stays missing, the rest come back.
       fake.articles = all.filter((article) => Number(article.article_id) !== 90007)
       advance(10)
       await fullPull()
       const run = await lastRun('barsy_full_pull')
-      expect(run.counters).toMatchObject({ missing: 1 })
       expect(run.details).not.toHaveProperty('absence_held')
+      expect(run.details).not.toHaveProperty('menu_changed_a_lot')
+      expect(await activeArticleIds()).toHaveLength(64)
+      expect((await articleLinks()).find((l) => l.external_id === '90007')?.state).toBe('missing')
+      expect(await menuAlerts()).toHaveLength(1)
     })
 
     it('option groups and options going missing with their combos are not a menu emptying', async () => {
@@ -512,7 +530,8 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
     it('A to B to A never reuses a stale cursor: each switch reads everything', async () => {
       const hashA = (await syncState()).scope_hash
 
-      // A -> B: queued; the full pull reads B (a small category) and holds, so nothing is hidden.
+      // A -> B: queued; the full pull reads B (a small category). D191 (Martin's yes, D67): this
+      // asserted that the read held and hid nothing; it is adopted now and reported as a big change.
       await setCatalogueRoot(
         world.pool,
         world.tenantId,
@@ -523,9 +542,10 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       await incremental()
       expect(fullPullJobs()).toHaveLength(1)
       await fullPull()
-      const heldRun = await lastRun('barsy_full_pull')
-      expect(heldRun.details?.absence_held).toBeDefined()
-      expect((await links()).every((l) => l.state === 'active')).toBe(true)
+      const changedRun = await lastRun('barsy_full_pull')
+      expect(changedRun.details?.absence_held).toBeUndefined()
+      expect(changedRun.details?.menu_changed_a_lot).toBeDefined()
+      expect((await links()).some((l) => l.state === 'missing')).toBe(true)
       const hashB = (await syncState()).scope_hash
       expect(hashB).not.toBe(hashA)
 
@@ -544,6 +564,8 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       expect(fake.callsOf('Articles_getlist')).toHaveLength(articleCalls)
       await fullPull()
       expect((await syncState()).scope_hash).toBe(hashA)
+      // A read in full again: what B left out is listed, and back.
+      expect((await links()).every((l) => l.state === 'active')).toBe(true)
 
       // Back on A and fully read: the incremental goes on as before.
       advance(20)
@@ -552,7 +574,10 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       expect((await lastRun('barsy_incremental')).error_summary).toBeNull()
     })
 
-    it('a wrong menu category can no longer hide the menu: queued, read in full, held', async () => {
+    // D191 (Martin 12-05, his explicit yes under D67): this asserted that the read under a wrong
+    // menu category was held. A complete read is adopted now: the menu shows what the category
+    // holds, and the venue's people and Restro's team are told the menu changed a lot.
+    it('D191: a wrong menu category is a big change: queued, read in full, adopted and reported', async () => {
       const menuBefore = (await links()).filter((l) => l.state === 'active').length
       expect(menuBefore).toBeGreaterThan(50)
       await setCatalogueRoot(
@@ -567,14 +592,14 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
 
       const run = await lastRun('barsy_full_pull')
       expect(run.status).toBe('completed')
-      expect(run.counters).toMatchObject({ missing: 0, deleted: 0 })
-      expect(run.details?.deletionCheckSkipped).toBe(true)
-      expect(run.details?.absence_held).toMatchObject({
-        would_hide: expect.any(Number),
-        active: expect.any(Number),
-      })
-      expect(run.error_summary).toContain('deletion check held:')
-      expect((await links()).filter((l) => l.state === 'active')).toHaveLength(menuBefore)
+      expect(run.counters).toMatchObject({ deleted: 0 })
+      expect(run.details?.deletionCheckSkipped).toBe(false)
+      expect(run.details).not.toHaveProperty('absence_held')
+      const changed = run.details?.menu_changed_a_lot
+      expect(changed?.hidden).toBeGreaterThanOrEqual(5)
+      expect(changed?.hidden).toBeGreaterThanOrEqual(run.counters.hidden_here ?? 0)
+      expect(run.error_summary).toContain('menu changed a lot, adopted as read (D191)')
+      expect(await menuAlerts()).toHaveLength(1)
     })
   })
 

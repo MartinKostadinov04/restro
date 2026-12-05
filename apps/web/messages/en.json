@@ -1531,7 +1531,9 @@
         "link_taken": "The {source} object is linked to another item",
         "already_linked": "The item already has a {source} link"
       },
-      "held": "Held"
+      "held": "Held",
+      "changedALot": "Menu changed a lot",
+      "changedALotLine": "{hidden} of {active, plural, one {# item} other {# items}} gone, {added} new. Restro took the new menu and kept the venue's own changes on the items still in it. Check it in the Studio."
     },
     "errors": {
       "not_allowed": "Only owners and admins can do this.",

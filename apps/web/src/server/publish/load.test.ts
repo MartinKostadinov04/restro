@@ -16,6 +16,7 @@ import {
   createIntegration,
   finishJobRun,
   loadCurrentSnapshot,
+  loadDraft,
   mapBarsyVenue,
   type ProvisionedMenu,
   provisionMenu,
@@ -131,6 +132,41 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       },
       { now: at(minutes) },
     )
+  /**
+   * A publish V11 held before D191, as such a row was stored: D191 holds nothing any more, but rows
+   * held before it are still shown, approved and rejected. Written through the owner pool from
+   * the draft as it is now.
+   */
+  async function heldBeforeD191(minutes: number): Promise<{ snapshot: { id: SnapshotId } }> {
+    const where = { menuId: menu.id, venueId }
+    const draft = (await loadDraft(app, tenant, where, { now: at(minutes) })).snapshot
+    const was = Object.keys((await loadCurrentSnapshot(app, tenant, where))?.body?.items ?? {})
+    const hidden = was.filter((id) => !Object.hasOwn(draft.items, id)).sort()
+    await owner.query(
+      `insert into restro.snapshots
+         (id, tenant_id, menu_id, venue_id, version, hash, body, status, reason, actor,
+          held_reason, created_at)
+       values ($1, $2, $3, $4, $5, $6, $7, 'held', 'auto_sync', $8, $9, $10)`,
+      [
+        draft.snapshot.id,
+        tenant,
+        menu.id,
+        venueId,
+        draft.snapshot.version,
+        draft.snapshot.hash,
+        JSON.stringify(draft),
+        `integration:${integrationId}`,
+        JSON.stringify({
+          code: 'V11',
+          hidden: hidden.length,
+          previously_visible: was.length,
+          hidden_item_ids: hidden,
+        }),
+        at(minutes),
+      ],
+    )
+    return { snapshot: { id: draft.snapshot.id as SnapshotId } }
+  }
   const _configOf = async () =>
     (
       await withTenant(app, tenant, (tx) =>
@@ -475,15 +511,15 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     })
   })
 
-  describe('a held publish (V11)', () => {
+  // D191 (Martin's yes, D67): V11 holds no publish any more; these rows are held as they were
+  // before it, and the banner, approve and reject still answer for them.
+  describe('a publish V11 held before D191', () => {
     let heldId: string
 
     it('shows what it would hide, as a share of what is live', async () => {
       // Three of five items hidden: more than 30% of what is visible.
       await change(items.slice(0, 3).map((id) => manual(id, 'visible', false)))
-      const held = await publish('auto_sync', 20)
-      expect(held.status).toBe('held')
-      heldId = held.snapshot.id
+      heldId = (await heldBeforeD191(20)).snapshot.id
 
       const result = await view()
       expect(result.held).toMatchObject({
@@ -560,8 +596,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     it('rejecting turns down every held publish of the menu, and leaves the live menu alone', async () => {
       // A second hold, with different content.
       await change([manual(items[3] as string, 'visible', false)])
-      const second = await publish('auto_sync', 25)
-      expect(second.status).toBe('held')
+      const second = await heldBeforeD191(25)
       const liveBefore = (await current())?.id
 
       expect(await rejectHeldPublish(scope({ canPublish: false }), heldId)).toEqual({

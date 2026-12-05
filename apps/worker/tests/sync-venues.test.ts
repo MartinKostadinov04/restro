@@ -9,7 +9,8 @@
 //   - an item outside one venue's root is never concluded absent by its pull; one its root no
 //     longer holds is hidden in that venue only, and comes back when the root holds it again;
 //   - a deleted or recreated article is concluded once per catalogue;
-//   - a venue whose root would drop most of its menu holds (CF-02 per venue);
+//   - a venue whose root drops most of its menu adopts that read in that venue only, and says so
+//     (D191; it held before);
 //   - the tables of a newly mapped venue are read without a catalogue root (T67);
 //   - the publishing rules are the venue's (CF-09b, CF-04): after a pull that changed a shared
 //     catalogue, each venue on it publishes by its own rule, and holds new items by its own rule.
@@ -347,7 +348,9 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
     expect(Number(moves[0]?.n)).toBe(2) // active → missing, missing → deleted
   })
 
-  it('a venue whose new root would hide most of its menu holds that venue only (CF-02 per venue)', async () => {
+  // D191 (Martin's yes, D67): this asserted that the read held. A complete read is adopted now, in
+  // the venue whose root changed only, and the run says the menu changed a lot.
+  it('D191: a venue whose new root hides most of its menu adopts it in that venue only, and says so', async () => {
     await pullA()
     advance(MINUTE)
     await pullB()
@@ -359,14 +362,16 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
     advance(10 * MINUTE)
     await pullB()
     const run = await lastRun()
-    expect(run.counters).toMatchObject({ missing: 0, hidden_here: 0 })
-    expect(run.error_summary).toMatch(
-      /^deletion check held: the read would hide \d+ of \d+ items of this venue’s menu \(\d+%\); nothing was hidden$/,
-    )
-    expect(run.details).toMatchObject({ deletionCheckSkipped: true })
-    expect(await visibleIn(venueB, menuB, '7408')).toBe(true)
-    expect((await sectionParents(menuB)).length).toBeGreaterThan(0)
-    expect((await links('category')).every((link) => link.state === 'active')).toBe(true)
+    expect(run.counters.hidden_here).toBeGreaterThanOrEqual(5)
+    expect(run.error_summary).toContain('menu changed a lot, adopted as read (D191)')
+    expect(run.details).toMatchObject({ deletionCheckSkipped: false })
+    expect(run.details).not.toHaveProperty('absence_held')
+    expect(run.details).toHaveProperty('menu_changed_a_lot')
+    // B's drink is gone from B's menu; nothing of the catalogue is concluded absent, and A keeps it.
+    expect(await visibleIn(venueB, menuB, '7408')).toBe(false)
+    expect((await linkOf('article', '7408')).state).toBe('active')
+    expect(await visibleIn(world.venueId, world.menuId, '7408')).toBe(true)
+    expect((await sectionParents(world.menuId)).length).toBeGreaterThan(0)
   })
 
   describe('the publishing rules belong to the venue (CF-09b)', () => {
