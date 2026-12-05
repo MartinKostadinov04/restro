@@ -11,7 +11,8 @@
 //   write): those probes are the breaker's.
 // - Only between the venue's opening and closing, in its zone (`serviceNightAt`).
 // - After a failed check the next comes 15–20 s later, so the breaker's "no success for 60 s, with
-//   at least 3 attempts" rule can decide (D120); one failed check never pauses.
+//   at least 3 attempts" rule can decide (D120); one failed check never pauses. A check dropped
+//   while the connection is failing keeps that pace.
 
 import { type ServiceClock, serviceNightAt } from '../service-hours'
 import { jittered } from './breaker'
@@ -92,14 +93,17 @@ export type IdleCheckOutcome = 'good' | 'bad' | 'refused' | 'no_turn'
 
 /**
  * When the next check is due after one ended at `now`: 15–20 s after a failed or refused one,
- * otherwise about a minute (a check that got no turn is dropped and waits its minute).
+ * otherwise about a minute. A check that got no turn is dropped and waits its minute, unless the
+ * connection is `failing` (the breaker counts failed calls since the last good one): then it keeps
+ * the 15–20 s pace, so a dropped check never puts the breaker's decision off by a minute.
  */
 export function nextIdleCheckAt(
   outcome: IdleCheckOutcome,
   now: number,
   random: () => number,
+  failing = false,
 ): number {
-  if (outcome === 'bad' || outcome === 'refused') {
+  if (outcome === 'bad' || outcome === 'refused' || (outcome === 'no_turn' && failing)) {
     const [from, to] = IDLE_CHECK.failedGapMs
     return now + from + Math.round(random() * (to - from))
   }

@@ -148,4 +148,18 @@ describe('the gaps', () => {
     )
     expect(nextIdleCheckAt('bad', 0, () => 0)).toBe(15 * S)
   })
+
+  it('a dropped check keeps the 15–20 s pace while the connection is failing', () => {
+    // Failures at 0 s and 18 s, then a check that got no turn at 36 s: the next is 15–20 s on,
+    // not a minute, so the breaker decides on time.
+    fc.assert(
+      fc.property(fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true }), (draw) => {
+        const gap = nextIdleCheckAt('no_turn', 36 * S, () => draw, true) - 36 * S
+        expect(gap).toBeGreaterThanOrEqual(15 * S)
+        expect(gap).toBeLessThanOrEqual(20 * S)
+      }),
+    )
+    // Not failing: a dropped check waits its minute.
+    expect(nextIdleCheckAt('no_turn', 0, mid, false)).toBe(IDLE_CHECK.gapMs)
+  })
 })

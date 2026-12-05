@@ -14,11 +14,16 @@
 //   recorded through the breaker registry as an order's calls are: the breaker's rules decide
 //   (D120, D122 §6). One failed check never pauses; the next comes 15–20 s later, so the rule "no
 //   success for 60 s, with at least 3 attempts" can.
-// - A probe that gets no turn at the budget never left: it is dropped, nothing is recorded, and no
-//   order waits for it. A good check writes nothing to the database.
+// - It never delays an order (D192 point 3): with no room in the instance's per-second budget (as
+//   a table read, `hasRoomForRead`) or no turn at it, the check never leaves, is dropped and
+//   records nothing. While the connection is failing a dropped check keeps the 15–20 s pace. A
+//   good check writes nothing to the database.
+// - A pause or the breaker's own probes that began while the probe ran win: the answer is dropped,
+//   asked in the same serialised step that would record it (`recordUnless`).
 // - Never while the connection is paused or its breaker probes it itself (a pause, the watch after
-//   a lift, the hold after a timed-out write), never outside the venue's service hours, never on
-//   the simulated POS in production. It sends no alert of its own: a pause it leads to is alerted
+//   a lift, the hold after a timed-out write), never outside the venue's service hours or where
+//   Ordering is off, never on the simulated POS in production. A connection whose connector cannot
+//   be set up is skipped with a fixed code; the others are checked. It sends no alert of its own: a pause it leads to is alerted
 //   as any pause.
 // - One waiting and one running check per instance (pg-boss's `short` policy with the instance's
 //   singleton key and group, as `connection-probe`), so a restart never doubles one.
@@ -68,7 +73,7 @@ import {
 } from '../service-connectors'
 import { type BreakerEnvironment, type ConnectionRef, SHARED_BREAKERS } from './breaker'
 import { type ConnectionJobDeps, type ProbeVerdict, probeOnce } from './connection'
-import { connectionPaused } from './floor'
+import { connectionPaused, SHARED_BUDGETS } from './floor'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
 /** When this process checks each connection next, and when it last checked it. */
@@ -172,6 +177,9 @@ async function servedVenues(
 const inServiceAt = (served: readonly ServedVenue[]) =>
   served.some((venue) => venue.ordering && venue.inService)
 
+/** True when a venue the instance serves has Ordering on, in hours or not. */
+const orderingAt = (served: readonly ServedVenue[]) => served.some((venue) => venue.ordering)
+
 /** True while the breaker is open or probes the connection itself (the watch, a hold). */
 const breakerProbes = (state: BreakerState) => state.open !== null || nextProbeAt(state) !== null
 
@@ -180,13 +188,19 @@ export type IdleCheckRun =
   /** No connector to check: the instance is gone, or none can be built (the simulated POS in production). */
   | { readonly kind: 'skipped'; readonly reason: string }
   /** Nothing until the tick finds the connection quiet and in service hours again. */
-  | { readonly kind: 'stopped'; readonly reason: 'outside_hours' | 'probing' }
+  | { readonly kind: 'stopped'; readonly reason: 'ordering_off' | 'outside_hours' | 'probing' }
   /** Not yet: the next look is queued for its time. */
   | { readonly kind: 'waiting'; readonly reason: 'not_due' | 'recent_call'; readonly at: number }
   /** The probe left; `dropped` when a pause began meanwhile and its answer was not recorded. */
   | { readonly kind: 'checked'; readonly outcome: IdleCheckOutcome | 'dropped' }
 
-/** The connector of an instance, or why there is none to check. */
+/** Why a connector could not be set up other than a refusal (a missing scenario file, say). */
+const SETUP_FAILED = 'connector_setup_failed'
+
+/**
+ * The connector of an instance, or why there is none to check: a refusal's code, or
+ * `connector_setup_failed` for any other error (its text is never kept: it may carry a host).
+ */
 function buildConnector(
   integration: ServedVenue['integration'],
   deps: Pick<IdleCheckDeps, 'sim' | 'connectorFor'>,
@@ -197,7 +211,7 @@ function buildConnector(
     return { connector: (deps.connectorFor ?? serviceConnectorFor)(integration, deps.sim) }
   } catch (error) {
     if (error instanceof ServiceConnectorRefused) return { reason: error.code }
-    throw error
+    return { reason: SETUP_FAILED }
   }
 }
 
@@ -261,16 +275,21 @@ export async function runIdleCheck(
     return { kind: 'skipped', reason: found.reason }
   }
 
-  const probing = async () =>
-    breakerProbes(await breakers.state(env, ref)) ||
-    (await connectionPaused(env.pool, ref.tenantId, ref.integrationId))
+  /** The connection is paused, or its breaker probes it itself, with the breaker's state. */
+  const probingWith = async (state: BreakerState) =>
+    breakerProbes(state) || (await connectionPaused(env.pool, ref.tenantId, ref.integrationId))
   const now = env.now()
+  const served = await servedVenues(env.pool, ref.tenantId, now, ref.integrationId)
+  if (!orderingAt(served)) {
+    idle.due(ref, null)
+    return { kind: 'stopped', reason: 'ordering_off' }
+  }
   const memory = idle.read(ref)
   const step = idleCheckStep(
     {
       now: now.getTime(),
-      inService: inServiceAt(await servedVenues(env.pool, ref.tenantId, now, ref.integrationId)),
-      probing: await probing(),
+      inService: inServiceAt(served),
+      probing: await probingWith(await breakers.state(env, ref)),
       lastGoodAt: breakers.lastGoodAt(ref),
       lastCheckAt: memory.lastCheckAt,
       dueAt: memory.dueAt,
@@ -287,17 +306,21 @@ export async function runIdleCheck(
     return { kind: 'waiting', reason: step.reason, at: step.at }
   }
 
-  const verdict = await probeOnce(env, ref, found.connector, deps)
+  // Never in an order's way: with no room in the instance's per-second budget the check does not
+  // leave, as a table read (`readings.ts`); with no turn at the budget it never left either.
+  const budgets = deps.budgets ?? SHARED_BUDGETS
+  const verdict = budgets.hasRoomForRead(ref.integrationId, found.connector)
+    ? await probeOnce(env, ref, found.connector, deps)
+    : 'no_turn'
   let outcome: IdleCheckOutcome | 'dropped'
   if (verdict === 'no_turn') {
-    // It never left: dropped, nothing recorded; the next waits its minute.
+    // It never left: dropped, nothing recorded.
     outcome = 'no_turn'
-  } else if (await probing()) {
-    // A pause began while the probe ran: its own probes decide from here.
-    outcome = 'dropped'
   } else {
-    await breakers.record(env, ref, callEventOf(verdict))
-    outcome = verdict.outcome
+    // A pause or the breaker's own probes that began while the probe ran decide from here: asked
+    // in the step that would record the answer, so nothing can begin in between.
+    const recorded = await breakers.recordUnless(env, ref, callEventOf(verdict), probingWith)
+    outcome = recorded === null ? 'dropped' : verdict.outcome
   }
   const answeredAt = env.now().getTime()
   if (outcome !== 'no_turn') idle.checked(ref, answeredAt)
@@ -305,7 +328,9 @@ export async function runIdleCheck(
     idle.due(ref, null)
     return { kind: 'checked', outcome }
   }
-  const at = nextIdleCheckAt(outcome, answeredAt, random)
+  // While the connection is failing, a dropped check keeps the 15–20 s pace.
+  const failing = outcome === 'no_turn' && (await breakers.state(env, ref)).failingSince !== null
+  const at = nextIdleCheckAt(outcome, answeredAt, random, failing)
   idle.due(ref, at)
   await queueIdleCheck(env, ref, at)
   return { kind: 'checked', outcome }
@@ -339,10 +364,11 @@ async function queueIdleCheck(
  * simulated POS in production).
  */
 export async function idleCheckTargets(
-  pool: DbPool,
+  env: Pick<BreakerEnvironment, 'pool' | 'log'>,
   now: Date,
   deps: Pick<IdleCheckDeps, 'sim' | 'connectorFor'>,
 ): Promise<ConnectionRef[]> {
+  const { pool } = env
   const organisations = await withSystem(pool, (tx) =>
     tx.select({ id: authOrganization.id }).from(authOrganization),
   )
@@ -365,8 +391,14 @@ export async function idleCheckTargets(
       const first = ofInstance[0]
       if (first === undefined || !inServiceAt(ofInstance) || paused.has(integrationId)) continue
       // No connector to check (none wired for its kind, or the simulated POS in production): the
-      // job would only skip it.
-      if ('reason' in buildConnector(first.integration, deps)) continue
+      // job would only skip it. One that fails to set up is logged with a fixed code; the rest go on.
+      const built = buildConnector(first.integration, deps)
+      if ('reason' in built) {
+        if (built.reason === SETUP_FAILED) {
+          env.log.warn({ integrationId, code: SETUP_FAILED }, 'an idle check target was skipped')
+        }
+        continue
+      }
       found.push({ tenantId: organisation.id, integrationId })
     }
   }
@@ -381,7 +413,7 @@ export async function queueIdleChecks(
   const idle = deps.idle ?? SHARED_IDLE_CHECKS
   const random = deps.random ?? Math.random
   const now = env.now().getTime()
-  const targets = await idleCheckTargets(env.pool, env.now(), deps)
+  const targets = await idleCheckTargets(env, env.now(), deps)
   let queued = 0
   for (const ref of targets) {
     let at = idle.read(ref).dueAt
