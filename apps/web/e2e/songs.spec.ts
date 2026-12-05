@@ -379,18 +379,27 @@ test.describe('the states of the screen', () => {
 // #885, #790: the module's group in the desktop sidebar, and its Settings label, which is the
 // longest of the four ("Настройки на заявките за песни", thirty characters). #790 settled that the
 // visible label is the full name, so it wraps to a second line rather than being cut: this reads
-// the drawn box in both languages and fails on a clip, an ellipsis or sideways scroll.
+// the drawn box in both languages and fails on a clip or sideways scroll.
+//
+// The sidebar button's own rule gives its last span `overflow: hidden` with `text-overflow:
+// ellipsis`, and `venue-nav.tsx` leaves both and overrides `white-space` instead. So the ellipsis
+// is never reached: with `white-space: normal` the words wrap before anything overflows, and the
+// button grows (`h-auto min-h-8`). That is what this reads — `nowrap` false and nothing cut —
+// rather than the ellipsis property, which is set on every sidebar label and says nothing on its own.
 test.describe('the sidebar’s Song requests group (#885)', () => {
   /** The drawn label: its words, whether anything is cut off, and how many lines it takes. */
   const labelBox = (page: Page, key: string) =>
     page.locator(`[data-nav="${key}"] > span`).evaluate((span) => {
       const style = getComputedStyle(span)
       const lineHeight = Number.parseFloat(style.lineHeight)
+      const button = span.parentElement as HTMLElement
       return {
         text: (span.textContent ?? '').trim(),
         cutSideways: span.scrollWidth > span.clientWidth + 1,
         cutDown: span.scrollHeight > span.clientHeight + 1,
-        ellipsis: style.textOverflow === 'ellipsis',
+        // The button holding it grows with the label instead of cutting it off.
+        buttonCutDown: button.scrollHeight > button.clientHeight + 1,
+        nowrap: style.whiteSpace === 'nowrap' || style.whiteSpace === 'pre',
         lines: Math.round(span.getBoundingClientRect().height / lineHeight),
       }
     })
@@ -415,12 +424,12 @@ test.describe('the sidebar’s Song requests group (#885)', () => {
         'href',
         `/venues/${venueId}/songs/settings`,
       )
-      const whole = { cutSideways: false, cutDown: false, ellipsis: false }
+      const whole = { cutSideways: false, cutDown: false, buttonCutDown: false, nowrap: false }
       const queue = await labelBox(page, 'songs')
       expect({ ...queue, lines: undefined }).toEqual({ ...whole, text: dj, lines: undefined })
       expect(queue.lines).toBe(1)
-      // The long one: every word of it there, nothing cut off and nothing ellipsised. How many
-      // lines it takes is the font's business (one or two, #790); being whole is this test's.
+      // The long one: every word of it there and nothing cut off. How many lines it takes is the
+      // font's business (one or two, #790); being whole is this test's.
       const label = await labelBox(page, 'settings-songs')
       expect({ ...label, lines: undefined }).toEqual({ ...whole, text: settings, lines: undefined })
       expect(label.lines).toBeGreaterThanOrEqual(1)
