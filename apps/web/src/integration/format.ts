@@ -15,6 +15,10 @@ export const COUNTER_KEYS = [
   'failed_pages',
   'refused_writes',
   'items_held',
+  // An operator's test catalogue (`catalogue_upload`, #895).
+  'sections',
+  'items',
+  'retired',
   'venues',
   'languages',
   // A table read (`floor_read`).

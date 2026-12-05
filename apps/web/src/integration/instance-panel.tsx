@@ -96,15 +96,19 @@ export function InstancePanel({
   instance,
   canManage,
   sealReady,
+  testCatalogue = false,
 }: {
   instance: InstanceView
   canManage: boolean
   sealReady: boolean
+  /** The person is an operator, outside production, where uploads are taken (#895). */
+  testCatalogue?: boolean
 }) {
   const t = useTranslations('integration')
   const headingId = useId()
   const ui = connectorUi(instance.kind)
   const SettingsCard = ui?.InstanceSettingsCard ?? null
+  const TestCatalogueCard = testCatalogue ? (ui?.TestCatalogueCard ?? null) : null
   const badge = STATUS_BADGE[instance.status]
   const Icon = badge.icon
 
@@ -150,6 +154,7 @@ export function InstancePanel({
         <SettingsCard integrationId={instance.id} canManage={canManage} data={instance.settings} />
       ) : null}
       <SyncCard instance={instance} />
+      {TestCatalogueCard ? <TestCatalogueCard instance={instance} /> : null}
       <FormSection
         title={t('history.title')}
         description={t('history.description', { source: instance.source })}

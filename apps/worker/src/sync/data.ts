@@ -350,7 +350,7 @@ export const linkKeyOf = (link: { externalType: string; externalId: string }) =>
 
 /** Every source link of the integration, by `<externalType>:<externalId>`. */
 export async function readLinks(
-  env: SyncEnvironment,
+  env: Pick<SyncEnvironment, 'pool'>,
   tenantId: string,
   integrationId: string,
 ): Promise<Map<string, StoredLink>> {

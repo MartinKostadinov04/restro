@@ -124,6 +124,21 @@ export interface WorkerConfig {
    * emails carry no link. The key is a secret, never logged.
    */
   readonly guestLink?: GuestLinkConfig | null
+  /**
+   * An operator's test catalogue upload (#895, D190): the folder the web app leaves each upload's
+   * `menu.json` in (CATALOGUE_IMPORT_DIR, a volume both share) and the simulator's control token
+   * (SIM_POS_CONTROL_TOKEN), or null without the folder: the `catalogue-upload` job is then not
+   * registered. Optional in the type so a test's hand-written configuration need not name it. The
+   * token is a secret, never logged.
+   */
+  readonly catalogueUpload?: CatalogueUploadConfig | null
+}
+
+/** Where an uploaded test catalogue waits, and how the simulator is told to load it (#895). */
+export interface CatalogueUploadConfig {
+  readonly importDir: string
+  /** The simulator's control token, or null for a simulator that asks for none (local only). */
+  readonly controlToken: string | null
 }
 
 /** How the worker writes a guest's own booking link (#579): `guest-email/link.ts`. */
@@ -386,6 +401,8 @@ function environmentSchema(defaultWorkerId: () => string) {
       BARSY_ALLOWED_HOST_SUFFIXES: z.preprocess(commaList, z.array(z.string()).optional()),
       BARSY_PRODUCTION_HOSTS: z.preprocess(commaList, z.array(z.string()).optional()),
       SIM_POS_ALLOWED_HOSTS: z.preprocess(commaList, z.array(z.string()).optional()),
+      SIM_POS_CONTROL_TOKEN: z.preprocess(unsetWhenBlank, z.string().trim().min(1).optional()),
+      CATALOGUE_IMPORT_DIR: z.preprocess(unsetWhenBlank, z.string().trim().min(1).optional()),
       WORKER_PRIVATE_HOSTS: z.preprocess(commaList, z.array(z.string()).optional()),
       // Passed on to @restro/assets (assetStoreConfig), which names the problems itself.
       ASSET_STORE: z.string().optional(),
@@ -672,6 +689,13 @@ function environmentSchema(defaultWorkerId: () => string) {
           env.GUEST_LINK_KEY !== undefined && env.PUBLIC_BASE_URL !== undefined
             ? { key: env.GUEST_LINK_KEY, baseUrl: env.PUBLIC_BASE_URL.replace(/\/$/, '') }
             : null,
+        catalogueUpload:
+          env.CATALOGUE_IMPORT_DIR === undefined
+            ? null
+            : {
+                importDir: env.CATALOGUE_IMPORT_DIR,
+                controlToken: env.SIM_POS_CONTROL_TOKEN ?? null,
+              },
         alerts: {
           telegramToken: env.TELEGRAM_BOT_TOKEN ?? null,
           teamChatId: env.TELEGRAM_TEAM_CHAT_ID ?? null,
@@ -717,6 +741,8 @@ function describeIssue(issue: z.core.$ZodIssue): string {
  * | `BARSY_PRODUCTION_HOSTS` | comma-separated hosts of live venues; every env but production refuses them | none |
  * | `WORKER_PRIVATE_HOSTS` | comma-separated single-label names the internal endpoints also answer (Docker Compose: the worker's service name); `localhost` and `*.railway.internal` always | none |
  * | `SIM_POS_ALLOWED_HOSTS` | comma-separated hosts a staging demo's simulated POS runs on; local hosts are always allowed; production refuses a `sim` instance outright | none |
+ * | `CATALOGUE_IMPORT_DIR` | the folder the web app leaves an operator's uploaded test catalogue in (#895; the same volume as the web app's); without it no `catalogue-upload` job runs | unset |
+ * | `SIM_POS_CONTROL_TOKEN` | the simulator's control token, sent when a test catalogue is loaded into it (#895) | unset |
  * | `ASSET_STORE`, `LOCAL_ASSET_DIR`, `R2_*` | where barsy photos go (see @restro/assets) | local in development |
  * | `REVEAL_SERVICE_TOKEN` | bearer token of the reveal endpoint (32+ characters); without it the endpoint is off | unset |
  * | `BILL_ID_KEY` | key of a reading's `rd_` and `bn_` ids (32+ characters, #74); without it no table reading runs | unset |

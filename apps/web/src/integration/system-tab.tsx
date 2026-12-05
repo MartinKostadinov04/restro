@@ -19,11 +19,14 @@ export function SystemTab({
   instances,
   canManage,
   sealReady,
+  testCatalogue = false,
 }: {
   system: SystemOption
   instances: readonly InstanceView[]
   canManage: boolean
   sealReady: boolean
+  /** The person may load a test catalogue (#895): an operator, outside production. */
+  testCatalogue?: boolean
 }) {
   const t = useTranslations('integration.system')
   const [adding, setAdding] = useState(false)
@@ -66,6 +69,7 @@ export function SystemTab({
           instance={instance}
           canManage={canManage}
           sealReady={sealReady}
+          testCatalogue={testCatalogue}
         />
       ))}
     </div>

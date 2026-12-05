@@ -19,18 +19,19 @@ import { fileURLToPath } from 'node:url'
 
 import {
   type ChangeSet,
-  type ChangeSetOp,
   connectorLabel,
-  type LocalizedText,
   type NodeId,
-  newId,
-  type SourceLink,
-  tillSource,
+  SIM_CATALOGUE_MAPPING_VERSION,
+  type SimCatalogue,
+  type SimCatalogueExternalType,
+  type SimCatalogueRecord,
+  simCataloguePullChangeSet,
+  simCatalogueSourceRecords,
+  simGroupKey,
+  simOptionKey,
+  simRecordKey,
 } from '@restro/core'
 import { z } from 'zod'
-
-/** The mapping version the demo's POS values record. */
-export const DEMO_BAR_MAPPING_VERSION = 1
 
 /** The scenario the seed starts from (the one `pnpm sim:serve` starts from too). */
 export const DEMO_BAR_SCENARIO = 'quiet-night'
@@ -126,61 +127,47 @@ export function loadDemoBarScenario(name: string = DEMO_BAR_SCENARIO): DemoBarSc
 }
 
 // --- the records and the change set ---------------------------------------------------------------
+// The pure part lives in core (`simCatalogueSourceRecords`, `simCataloguePullChangeSet`), where the
+// worker's test-catalogue upload reaches it too (#895); this file only turns a scenario into that
+// catalogue.
 
-const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
-const text = (value: z.output<typeof Localized>): LocalizedText =>
-  value.en_US === undefined ? { bg_BG: value.bg_BG } : { bg_BG: value.bg_BG, en_US: value.en_US }
+export type DemoBarExternalType = SimCatalogueExternalType
 
-export type DemoBarExternalType = 'category' | 'article' | 'option_group' | 'option'
+/** The mapping version the demo's POS values record. */
+export const DEMO_BAR_MAPPING_VERSION = SIM_CATALOGUE_MAPPING_VERSION
 
 /** The external id of an option group and of an option (the article's own id is the article's). */
-export const groupKey = (article: string, group: string) => `${article}:${group}`
-export const optionKey = (article: string, group: string, option: string) =>
-  `${article}:${group}:${option}`
+export const groupKey = simGroupKey
+export const optionKey = simOptionKey
+
+/** The key `DemoBarPullInput.records` is keyed by. */
+export const recordKey = simRecordKey
+
+/** The scenario's menu as the catalogue one read of the simulated POS returns. */
+export function demoBarCatalogue(scenario: DemoBarScenario): SimCatalogue {
+  return {
+    sections: scenario.sections.map((section) => ({
+      id: section.id,
+      title: section.title,
+      items: section.items.map((item) => {
+        const article = scenario.articles.get(item.article)
+        if (article === undefined) throw new Error(`no article ${item.article}`)
+        return {
+          article: item.article,
+          articleName: article.name,
+          name: item.name,
+          priceMinor: article.priceMinor,
+          ...(item.soldOut === undefined ? {} : { soldOut: item.soldOut }),
+          ...(item.optionGroups === undefined ? {} : { optionGroups: item.optionGroups }),
+        }
+      }),
+    })),
+  }
+}
 
 /** The tier-1 records the seed cites: one per category, article, option group and option. */
-export function demoBarSourceRecords(scenario: DemoBarScenario): {
-  externalType: DemoBarExternalType
-  externalId: string
-  raw: string
-  payload: unknown
-}[] {
-  const records: {
-    externalType: DemoBarExternalType
-    externalId: string
-    raw: string
-    payload: unknown
-  }[] = []
-  const add = (externalType: DemoBarExternalType, externalId: string, payload: object) =>
-    records.push({ externalType, externalId, raw: JSON.stringify(payload), payload })
-  for (const section of scenario.sections) {
-    add('category', section.id, { simulated: true, id: section.id, name: section.title.bg_BG })
-    for (const item of section.items) {
-      const article = scenario.articles.get(item.article)
-      add('article', item.article, {
-        simulated: true,
-        id: item.article,
-        name: article?.name,
-        price_minor: article?.priceMinor,
-      })
-      for (const group of item.optionGroups ?? []) {
-        add('option_group', groupKey(item.article, group.id), {
-          simulated: true,
-          id: group.id,
-          min: group.min,
-          max: group.max,
-        })
-        for (const option of group.options) {
-          add('option', optionKey(item.article, group.id, option.id), {
-            simulated: true,
-            id: option.id,
-            price_delta_minor: option.priceDeltaMinor,
-          })
-        }
-      }
-    }
-  }
-  return records
+export function demoBarSourceRecords(scenario: DemoBarScenario): SimCatalogueRecord[] {
+  return simCatalogueSourceRecords(demoBarCatalogue(scenario))
 }
 
 /** Inputs of `demoBarPullChangeSet`. */
@@ -194,124 +181,12 @@ export interface DemoBarPullInput {
   readonly observedAt?: string
 }
 
-/** The key `DemoBarPullInput.records` is keyed by. */
-export const recordKey = (type: DemoBarExternalType, externalId: string) => `${type}:${externalId}`
-
 /**
  * What a read of the simulated POS's catalogue produces: the sections, items, option groups and
  * options with their links, the till-layer values (price and for-sale for this venue) and the
  * placements at the end of each section. A second run collapses onto the nodes that exist.
  */
 export function demoBarPullChangeSet(input: DemoBarPullInput): ChangeSet {
-  const { integrationId, venueId, menuId, scenario } = input
-  const link = (externalType: DemoBarExternalType, externalId: string): SourceLink => ({
-    integration: integrationId,
-    externalType,
-    externalId,
-  })
-  const venueScope = `venue:${venueId}` as const
-  const record = (type: DemoBarExternalType, externalId: string) =>
-    input.records.get(recordKey(type, externalId)) ?? ''
-  const ops: ChangeSetOp[] = []
-
-  const till = (
-    type: DemoBarExternalType,
-    externalId: string,
-    fieldKey: string,
-    value: unknown,
-    scope: 'master' | `venue:${string}` = 'master',
-  ): ChangeSetOp => ({
-    op: 'setField',
-    node: { link: link(type, externalId) },
-    fieldKey,
-    layer: 'till',
-    scope,
-    value: value as never,
-    sourceRecordId: record(type, externalId),
-    mappingVersion: DEMO_BAR_MAPPING_VERSION,
-  })
-
-  for (const section of scenario.sections) {
-    const sectionLink = link('category', section.id)
-    const sectionId = newId('nd')
-    ops.push(
-      {
-        op: 'createNode',
-        id: sectionId,
-        nodeType: 'section',
-        parent: { id: menuId },
-        status: 'active',
-        sortKey: 'end',
-      },
-      { op: 'linkSource', node: { id: sectionId }, link: sectionLink },
-      till('category', section.id, 'title', text(section.title)),
-    )
-    for (const item of section.items) {
-      const article = scenario.articles.get(item.article)
-      if (article === undefined) throw new Error(`no article ${item.article}`)
-      const itemLink = link('article', item.article)
-      const itemId = newId('nd')
-      ops.push(
-        { op: 'createNode', id: itemId, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: itemId }, link: itemLink },
-        till('article', item.article, 'name', text(item.name)),
-        till('article', item.article, 'price', eur(article.priceMinor), venueScope),
-        // A sold-out article is the POS's own mark: not for sale at this venue (rule 5 only ever
-        // makes it more cautious).
-        till('article', item.article, 'for_sale', item.soldOut !== true, venueScope),
-        till('article', item.article, 'visible', true),
-        {
-          op: 'setPlacement',
-          item: { link: itemLink },
-          section: { link: sectionLink },
-          sortKey: 'end',
-        },
-      )
-      for (const group of item.optionGroups ?? []) {
-        const key = groupKey(item.article, group.id)
-        const groupLink = link('option_group', key)
-        const groupId = newId('nd')
-        ops.push(
-          {
-            op: 'createNode',
-            id: groupId,
-            nodeType: 'modifier_group',
-            parent: { link: itemLink },
-            status: 'active',
-            sortKey: 'end',
-          },
-          { op: 'linkSource', node: { id: groupId }, link: groupLink },
-          till('option_group', key, 'name', text(group.name)),
-          till('option_group', key, 'min', group.min),
-          till('option_group', key, 'max', group.max),
-        )
-        for (const option of group.options) {
-          const optKey = optionKey(item.article, group.id, option.id)
-          const optionId = newId('nd')
-          ops.push(
-            {
-              op: 'createNode',
-              id: optionId,
-              nodeType: 'option',
-              parent: { link: groupLink },
-              status: 'active',
-              sortKey: 'end',
-            },
-            { op: 'linkSource', node: { id: optionId }, link: link('option', optKey) },
-            till('option', optKey, 'name', text(option.name)),
-            till('option', optKey, 'price_delta', eur(option.priceDeltaMinor)),
-          )
-        }
-      }
-    }
-  }
-
-  return {
-    id: newId('cs'),
-    source: tillSource(integrationId),
-    jobId: newId('jb'),
-    actor: `integration:${integrationId}`,
-    observedAt: input.observedAt ?? new Date().toISOString(),
-    ops,
-  }
+  const { scenario, ...rest } = input
+  return simCataloguePullChangeSet({ ...rest, catalogue: demoBarCatalogue(scenario) })
 }

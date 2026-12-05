@@ -1,10 +1,12 @@
 import { getTranslations } from 'next-intl/server'
 
+import { simOffered } from '@/connectors/server'
 import { IntegrationsScreen } from '@/integration/integrations-screen'
 import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
 import { loadIntegrationsView } from '@/server/integration/service'
 import { canManageIntegration } from '@/server/roles'
+import { isOperator } from '@/server/staff/service'
 import { organizationSettingsGuard } from '@/server/venue-page-guard'
 
 export async function generateMetadata() {
@@ -29,6 +31,12 @@ export default async function SettingsIntegrationsPage() {
     },
     { sealPublicKey: serverEnv().SEAL_PUBLIC_KEY },
   )
+  // "Load a test catalogue" (#895, D190): only Restro's operators, never in production, and only
+  // where the deployment has a folder the worker reads uploads from.
+  const testCatalogue =
+    simOffered() &&
+    serverEnv().CATALOGUE_IMPORT_DIR !== undefined &&
+    (await isOperator(tenant.user.id))
 
   return (
     <section aria-labelledby="settings-integrations-heading" className="space-y-4">
@@ -38,7 +46,7 @@ export default async function SettingsIntegrationsPage() {
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">{t('integrations.description')}</p>
       </div>
-      <IntegrationsScreen view={view} />
+      <IntegrationsScreen view={view} testCatalogue={testCatalogue} />
     </section>
   )
 }
