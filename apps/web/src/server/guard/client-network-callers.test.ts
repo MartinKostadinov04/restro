@@ -1,8 +1,9 @@
-// #938: every limiter reads the client's address by the deployment's setting. `clientNetwork`
-// defaults to the `cloudflare` reading, which trusts `CF-Connecting-IP` and `X-Real-IP`; where no
-// Cloudflare stands in front (staging, `CLIENT_ADDRESS_FROM=proxy`), a visitor could send either
-// header and get a fresh count on every request. So each call in the app passes
-// `clientAddressFrom()`, and this test fails on one that does not.
+// #938: every limiter reads the client's address by the deployment's setting. Three limiters
+// once read it the `cloudflare` way whatever the setting said, which trusts `CF-Connecting-IP` and
+// `X-Real-IP`; where no Cloudflare stands in front (staging, `CLIENT_ADDRESS_FROM=proxy`), a
+// visitor could send either header and get a fresh count on every request. `clientNetwork`'s
+// source is now required (typecheck catches a call without one); this test also catches a call that
+// hard-codes one: each call in the app passes `clientAddressFrom()`.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'

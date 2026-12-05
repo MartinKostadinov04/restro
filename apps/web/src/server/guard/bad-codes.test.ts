@@ -85,16 +85,20 @@ describe("the client's network", () => {
           'x-real-ip': '10.0.0.1',
           'x-forwarded-for': '1.1.1.1',
         }),
+        'cloudflare',
       ),
     ).toBe('203.0.113.7')
     expect(
-      clientNetwork(headers({ 'x-real-ip': ' 198.51.100.2 ', 'x-forwarded-for': '1.1.1.1' })),
+      clientNetwork(
+        headers({ 'x-real-ip': ' 198.51.100.2 ', 'x-forwarded-for': '1.1.1.1' }),
+        'cloudflare',
+      ),
     ).toBe('198.51.100.2')
     // The first entries are what the client claimed; the last is our proxy's.
-    expect(clientNetwork(headers({ 'x-forwarded-for': '6.6.6.6, 198.51.100.3' }))).toBe(
-      '198.51.100.3',
-    )
-    expect(clientNetwork(headers({}))).toBe('unknown')
+    expect(
+      clientNetwork(headers({ 'x-forwarded-for': '6.6.6.6, 198.51.100.3' }), 'cloudflare'),
+    ).toBe('198.51.100.3')
+    expect(clientNetwork(headers({}), 'cloudflare')).toBe('unknown')
   })
 
   it('is an IPv4 address as it is, and an IPv6 address by its /64', () => {
@@ -139,13 +143,12 @@ describe('the proxy mode of clientNetwork (CLIENT_ADDRESS_FROM=proxy)', () => {
     expect(clientNetwork(others, 'proxy')).toBe('unknown')
   })
 
-  it('leaves the cloudflare chain as it was, given or not', () => {
+  it('leaves the cloudflare chain as it was', () => {
     const all = headers({
       'cf-connecting-ip': '203.0.113.7',
       'x-real-ip': '10.0.0.1',
       'x-forwarded-for': '1.1.1.1, 198.51.100.3',
     })
-    expect(clientNetwork(all)).toBe('203.0.113.7')
     expect(clientNetwork(all, 'cloudflare')).toBe('203.0.113.7')
     const onlyForwarded = headers({ 'x-forwarded-for': '1.1.1.1, 198.51.100.3' })
     expect(clientNetwork(onlyForwarded, 'cloudflare')).toBe('198.51.100.3')
