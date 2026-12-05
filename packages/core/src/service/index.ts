@@ -153,6 +153,7 @@ export {
   type ConnectionFailure,
   ConnectionFailureSchema,
   diagnosisOf,
+  diagnosisSince,
   emptyDiagnosis,
   type FailureView,
   failureLogDetails,

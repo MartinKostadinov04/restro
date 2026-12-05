@@ -16,8 +16,9 @@
 // Steps of one instance run one at a time; a process runs one registry (`SHARED_BREAKERS`).
 // Beside the state, the registry keeps why the connection fails (#918, `connection-diagnosis.ts`
 // in core): the last good call, the last failure and the last five probes, in memory, and writes
-// them with the pause and with each probe's progress. A good call writes no row of its own. The
-// breaker decides without them.
+// them with the pause and with each probe's progress. A new pause keeps only its own probes. A
+// diagnosis the schema refuses is left out of the command (logged), never the pause itself. A good
+// call writes no row of its own. The breaker decides without them.
 
 import { randomUUID } from 'node:crypto'
 
@@ -32,8 +33,10 @@ import {
   BreakerStateSchema,
   breakerGate,
   type ConnectionDiagnosis,
+  ConnectionDiagnosisSchema,
   closedBreaker,
   diagnosisOf,
+  diagnosisSince,
   emptyDiagnosis,
   nextProbeAt,
   noteDiagnosis,
@@ -243,14 +246,6 @@ export class ConnectionBreakers {
     return this.#serial(ref, () => this.#load(env, ref))
   }
 
-  /** Why the instance's connection fails, as this process saw it (#918). */
-  diagnosis(env: BreakerEnvironment, ref: ConnectionRef): Promise<ConnectionDiagnosis> {
-    return this.#serial(ref, async () => {
-      await this.#load(env, ref)
-      return this.#diagnoses.get(`${ref.tenantId}:${ref.integrationId}`) ?? emptyDiagnosis()
-    })
-  }
-
   /** Whether an order may go: `hold` means a probe must be good first. */
   async gate(env: BreakerEnvironment, ref: ConnectionRef): Promise<BreakerGate> {
     return breakerGate(await this.state(env, ref), env.now().getTime())
@@ -264,7 +259,12 @@ export class ConnectionBreakers {
       const now = env.now().getTime()
       const stepped = stepBreaker(before, event, now, this.#random)
       // What is seen is kept whatever the breaker decides; it decides without it.
-      const diagnosis = noteDiagnosis(this.#diagnoses.get(key) ?? emptyDiagnosis(), event, now)
+      const noted = noteDiagnosis(this.#diagnoses.get(key) ?? emptyDiagnosis(), event, now)
+      // A new pause starts with its own probes only: none from an earlier pause or the watch.
+      const opened = stepped.actions.some((action) => action.kind === 'pause')
+        ? stepped.state.open
+        : null
+      const diagnosis = opened === null ? noted : diagnosisSince(noted, opened.since)
       this.#diagnoses.set(key, diagnosis)
       let after = stepped.state
       try {
@@ -316,6 +316,22 @@ async function breakerStep(
 
 const isoOrNull = (at: number | null) => (at === null ? null : new Date(at).toISOString())
 
+/**
+ * The diagnosis as a command field: checked against core's schema first, so a diagnosis the schema
+ * refuses never refuses the pause or the lift with it. Then the command goes without one, and one
+ * line is logged (the instance only: nothing of the diagnosis).
+ */
+function diagnosisField(
+  env: BreakerEnvironment,
+  ref: ConnectionRef,
+  diagnosis: ConnectionDiagnosis,
+): { diagnosis?: ConnectionDiagnosis } {
+  const checked = ConnectionDiagnosisSchema.safeParse(diagnosis)
+  if (checked.success) return { diagnosis: checked.data }
+  env.log.warn({ integrationId: ref.integrationId }, 'the connection diagnosis was left out')
+  return {}
+}
+
 /** Writes a pause or a lift. */
 async function act(
   env: BreakerEnvironment,
@@ -326,6 +342,7 @@ async function act(
   now: number,
   diagnosis: ConnectionDiagnosis,
 ): Promise<BreakerState> {
+  const field = diagnosisField(env, ref, diagnosis)
   if (action.kind === 'pause') {
     const served = await linkedVenues(env.pool, ref)
     if (served.length === 0) env.log.warn({ integrationId: ref.integrationId }, 'no venue to pause')
@@ -337,7 +354,7 @@ async function act(
         unstable: action.unstable,
         nextProbeAt: isoOrNull(nextProbeAt(state)),
         breaker: state,
-        diagnosis,
+        ...field,
       })
     }
     env.log.warn(
@@ -356,7 +373,7 @@ async function act(
       nextProbeAt: null,
       breaker: state,
       lift: true,
-      diagnosis,
+      ...field,
     })
   }
   env.log.info({ integrationId: ref.integrationId, now }, 'the connection pause is lifted')
@@ -381,7 +398,7 @@ async function progress(
     nextProbeAt: isoOrNull(nextProbeAt(state)),
     breaker: state,
     lift: false,
-    diagnosis,
+    ...diagnosisField(env, ref, diagnosis),
   })
   return details?.already === true ? closedAfterLift(state, now) : state
 }

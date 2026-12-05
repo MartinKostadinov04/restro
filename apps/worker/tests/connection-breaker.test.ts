@@ -382,6 +382,70 @@ describe.skipIf(!hasDatabase)('the connection breaker', () => {
     })
   })
 
+  it('a new pause shows its own probes only, none from an earlier pause (#918)', async () => {
+    const recentOf = (row: { details: Record<string, unknown> } | undefined) =>
+      (row?.details.diagnosis as { recent: { at: string; outcome: string }[] } | undefined)
+        ?.recent ?? []
+    const breakers = new ConnectionBreakers(() => 0.5)
+    await breakers.record(env(), ref(), refusal)
+    // Three good probes lift the first pause.
+    for (let i = 0; i < 3; i++) {
+      const state = await breakers.state(env(), ref())
+      at = state.open?.nextProbeAt ?? at
+      await runProbe(env(), ref(), deps(breakers))
+    }
+    let [first] = await connectionPauses()
+    expect(first?.lifted_at).not.toBeNull()
+    const firstProbes = recentOf(first)
+    expect(firstProbes).toHaveLength(3)
+
+    // Refused again: a second pause.
+    at += 5_000
+    const secondSince = at
+    await breakers.record(env(), ref(), refusal)
+    let [, second] = await connectionPauses()
+    expect(second?.lifted_at).toBeNull()
+    expect(second?.details.diagnosis).toMatchObject({ recent: [] })
+
+    // Its first probe is the one it shows.
+    answer = { ...LIVE, mode: 'training' }
+    at = (await breakers.state(env(), ref())).open?.nextProbeAt ?? at
+    await runProbe(env(), ref(), deps(breakers))
+    ;[first, second] = await connectionPauses()
+    const recent = recentOf(second)
+    expect(recent.map((probe) => probe.outcome)).toEqual(['refused'])
+    for (const probe of recent) {
+      expect(Date.parse(probe.at)).toBeGreaterThanOrEqual(secondSince)
+      expect(firstProbes.map((one) => one.at)).not.toContain(probe.at)
+    }
+    // The first pause's row keeps its own.
+    expect(recentOf(first)).toEqual(firstProbes)
+  })
+
+  it('still pauses, without the diagnosis, when the schema refuses it (#918)', async () => {
+    const lines: string[] = []
+    const watched = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => lines.push(line) },
+    })
+    const breakers = new ConnectionBreakers(() => 0.5)
+    // A failure class the schema does not know.
+    await breakers.record({ ...env(), log: watched }, ref(), {
+      ...refusal,
+      failure: { class: 'made-up-class' } as never,
+    })
+    const [pause, ...more] = await connectionPauses()
+    expect(more).toEqual([])
+    expect(pause).toMatchObject({ cause: 'credentials', lifted_at: null })
+    expect(pause?.details).not.toHaveProperty('diagnosis')
+    expect(await breakers.gate(env(), ref())).toBe('paused')
+    const left = lines.filter((line) => line.includes('the connection diagnosis was left out'))
+    expect(left).toHaveLength(1)
+    expect(JSON.parse(left[0] ?? '{}')).toMatchObject({ integrationId: demo.integrationId })
+    expect(left[0]).not.toContain('made-up-class')
+  })
+
   it('the tick finds each paused connection with its probe time', async () => {
     await new ConnectionBreakers(() => 0.5).record(env(), ref(), refusal)
     const paused = await pausedConnections(pool)

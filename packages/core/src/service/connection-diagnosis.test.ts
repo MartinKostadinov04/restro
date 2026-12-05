@@ -10,6 +10,7 @@ import {
   type ConnectionDiagnosis,
   ConnectionDiagnosisSchema,
   diagnosisOf,
+  diagnosisSince,
   emptyDiagnosis,
   failureLogDetails,
   failureOfLogDetails,
@@ -269,6 +270,23 @@ describe('the breaker with the diagnosis fields', () => {
         },
       ),
     )
+  })
+})
+
+describe('diagnosisSince', () => {
+  it('keeps only the probes at or after a new pause opened, and the last good and failed', () => {
+    const before: ConnectionDiagnosis = {
+      lastGood: { at: iso(T0 - 30_000), ms: 90 },
+      lastFailure: { at: iso(T0), source: 'call', class: 'timeout', ms: 3000 },
+      recent: [
+        { at: iso(T0 - 120_000), outcome: 'bad', class: 'connect', ms: 12 },
+        { at: iso(T0 - 30_000), outcome: 'good', ms: 90 },
+        { at: iso(T0), outcome: 'bad', class: 'timeout', ms: 3000 },
+      ],
+    }
+    expect(diagnosisSince(before, T0)).toEqual({ ...before, recent: [before.recent[2]] })
+    expect(diagnosisSince(before, T0 + 1).recent).toEqual([])
+    expect(diagnosisSince(emptyDiagnosis(), T0)).toEqual(emptyDiagnosis())
   })
 })
 

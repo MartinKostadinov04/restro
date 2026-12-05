@@ -152,6 +152,15 @@ export function noteDiagnosis(
   }
 }
 
+/**
+ * The diagnosis a new pause starts with: the probes at or after `since` (when the breaker opened)
+ * only, so a pause never shows the probes of an earlier one. The last good call and the last
+ * failure stay (`pauseFailure` already weighs the failure against the pause's start).
+ */
+export function diagnosisSince(diagnosis: ConnectionDiagnosis, since: number): ConnectionDiagnosis {
+  return { ...diagnosis, recent: diagnosis.recent.filter((probe) => Date.parse(probe.at) >= since) }
+}
+
 /** The diagnosis a pause row keeps, or null for a row written before it was kept (or a bad one). */
 export function diagnosisOf(
   details: Readonly<Record<string, unknown>>,

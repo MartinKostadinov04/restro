@@ -155,6 +155,8 @@ export async function probeOnce(
     const ms = wholeMs(elapsedMs)
     return { outcome: 'bad', cause: null, ms, failure: failureOfError(error, ms) }
   }
+  // The probe's own start, for a failure outside the call (its time is the time so far, never 0).
+  const began = clock()
   try {
     const answer = await bounded(budget, BREAKER.probeBudgetMs, async () => {
       const started = clock()
@@ -187,7 +189,7 @@ export async function probeOnce(
     const failure = verdict.outcome === 'good' ? null : failureOfProbe(parsed.data, elapsedMs)
     return { ...verdict, ms, ...(failure === null ? {} : { failure }) }
   } catch (error) {
-    return failed(error, 0)
+    return failed(error, clock() - began)
   }
 }
 

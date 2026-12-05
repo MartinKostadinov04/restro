@@ -471,7 +471,7 @@ async function sendOne(
     await record({ kind: 'call', ok: false, failure: { class: 'refused', posCode: 'read_failed' } })
   } else if (outcome.kind === 'refused' && LOGIN_SCOPES.has(outcome.refusal.scope)) {
     // The login or the venue was refused: the connection pauses at once.
-    await record({ kind: 'refused', cause: outcome.refusal.code })
+    await record({ kind: 'refused', cause: outcome.refusal.code, source: 'write' })
   } else if (outcome.kind === 'unknown') {
     await record({ kind: 'write_timeout', failure: addFailure })
   } else {
