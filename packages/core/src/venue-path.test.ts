@@ -16,6 +16,8 @@ describe('venuePath', () => {
     expect(venuePath(VENUE, 'reservations')).toBe(`/venues/${VENUE}/reservations`)
     expect(venuePath(VENUE, 'ordering-settings')).toBe(`/venues/${VENUE}/ordering/settings`)
     expect(venuePath(VENUE, 'reservations-settings')).toBe(`/venues/${VENUE}/reservations/settings`)
+    expect(venuePath(VENUE, 'songs')).toBe(`/venues/${VENUE}/songs`)
+    expect(venuePath(VENUE, 'songs-settings')).toBe(`/venues/${VENUE}/songs/settings`)
     expect(venuePath(VENUE, 'settings')).toBe(`/venues/${VENUE}/settings`)
     expect(venuePath(VENUE, 'design')).toBe(`/venues/${VENUE}/design`)
     expect(venuePath(VENUE, 'tables-print')).toBe(`/venues/${VENUE}/tables/print`)

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MODULES_BEFORE_THE_SWITCH } from '@restro/core'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,6 +134,13 @@ describe('DeviceScreenRow: a shared device’s row (#717)', () => {
   })
 })
 
+/** A venue with all three modules on (D155, #885): the venue every section is offered at. */
+const ALL_MODULES_ON = {
+  roles: false,
+  alerts: false,
+  modules: { ...MODULES_BEFORE_THE_SWITCH, song_requests: true },
+}
+
 describe('SettingsSections: one module’s sections in the URL (D97, D156)', () => {
   const sections = {
     general: <p>general section</p>,
@@ -225,20 +233,22 @@ describe('SettingsSections: one module’s sections in the URL (D97, D156)', () 
     expect(settingsSectionOf('paying', false, { roles: true, alerts: true })).toBe('hours')
     // An unoffered section stays in its own module's Settings (critique L1).
     expect(settingsSectionOf('alerts', true)).toBe('hours')
-    // Every section has a module, and each module's first section is offered to every role.
+    // Every section has a module, and each module's first section is offered to every role. Read at
+    // a venue with all three modules on (#885): the assertion is unchanged, but a venue from before
+    // the switch has song requests off, and an off module offers no section at all.
     for (const [module, first] of Object.entries(FIRST_SECTION_OF)) {
       expect(SETTINGS_MODULE_OF[first]).toBe(module)
-      expect(settingsSectionsOf(false, undefined, module as SettingsModule)).toContain(first)
+      expect(settingsSectionsOf(false, ALL_MODULES_ON, module as SettingsModule)).toContain(first)
     }
   })
 
-  it('offers Song requests among the venue’s sections only while the module is on (#529)', () => {
-    const modules = { ordering: true, reservations: true, song_requests: true }
-    expect(settingsSectionsOf(false, { roles: false, alerts: false, modules }, 'venue')).toEqual([
-      'general',
-      'versioning',
-      'songs',
-    ])
+  // #529 put this section in the venue's own Settings while song requests had no sidebar group to
+  // hang a Settings under; #885 gave the module its group, so the section is the module's (D155).
+  it('offers Song requests as its module’s own section, only while the module is on (#885)', () => {
+    expect(settingsSectionsOf(false, ALL_MODULES_ON, 'songs')).toEqual(['songs'])
+    expect(settingsSectionsOf(false, ALL_MODULES_ON, 'venue')).toEqual(['general', 'versioning'])
+    // Off: neither its own Settings nor the venue's offers it, which is what hides the screen.
+    expect(settingsSectionsOf(false, { roles: false, alerts: false }, 'songs')).toEqual([])
     expect(settingsSectionsOf(false, { roles: false, alerts: false }, 'venue')).toEqual([
       'general',
       'versioning',
@@ -279,6 +289,14 @@ describe('SettingsSections: one module’s sections in the URL (D97, D156)', () 
 
 const everything = { hasTill: true, rights: { roles: true, alerts: true, paying: true } }
 const nothing = { hasTill: false, rights: NO_SETTINGS_RIGHTS }
+/**
+ * `everything` at a venue that has song requests on (#885). The other two read the modules a venue
+ * from before the switch has (`MODULES_BEFORE_THE_SWITCH`), where song requests are off.
+ */
+const withSongs = {
+  hasTill: true,
+  rights: { ...everything.rights, modules: { ...MODULES_BEFORE_THE_SWITCH, song_requests: true } },
+}
 const parse = (search: string) => Object.fromEntries(new URLSearchParams(search))
 
 describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
@@ -327,6 +345,16 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
       everything,
       '/venues/vn_1/reservations/settings',
     ],
+    // #885: the address Song requests' settings had while the section was the venue's own
+    // (`/venues/<id>/settings?section=songs`, #529) reaches the module's Settings, by the same rule
+    // that moves Alerts to Ordering's. At a venue with the module off the section is not offered,
+    // so it opens the venue's own Settings on General, and the page's guard refuses the new screen.
+    ['settings', 'section=songs', withSongs, '/venues/vn_1/songs/settings'],
+    ['settings', 'section=songs', everything, '/venues/vn_1/settings'],
+    ['songs-settings', '', withSongs, null],
+    ['songs-settings', 'section=songs', withSongs, '/venues/vn_1/songs/settings'],
+    ['songs-settings', 'section=general', withSongs, '/venues/vn_1/settings'],
+    ['songs-settings', 'section=nonsense', withSongs, '/venues/vn_1/songs/settings'],
     ['design', 'menu=mn_1', everything, null],
     ['design', 'menu=mn_1&item=nd_4', everything, '/venues/vn_1/design?menu=mn_1'],
     ['tables-print', 'view=log', everything, '/venues/vn_1/tables/print'],
@@ -346,8 +374,10 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
       ['ordering-settings', 'section=nonsense&connection=refresh'],
       ['ordering-settings', 'section=reservations'],
       ['reservations-settings', 'section=general'],
+      ['settings', 'section=songs'],
+      ['songs-settings', 'section=general&view=log'],
     ] as const
-    for (const settings of [everything, nothing]) {
+    for (const settings of [everything, nothing, withSongs]) {
       for (const [screenName, search] of links) {
         const target = canonicalScreenAddress(screenName, parse(search), settings)
         const query = Object.fromEntries(

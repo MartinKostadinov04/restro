@@ -1,5 +1,5 @@
 // The sidebar of a venue's page (D161), declared once: groups by what the venue does — its menu,
-// its modules (ordering, reservations; D155) and the venue itself — each entry opening one screen
+// its modules (ordering, reservations, song requests; D155) and the venue itself — each entry opening one screen
 // at its own path (`venuePath`, #460). Each module has its own "Settings" (D156). A new module is one
 // group here plus its screens. The page's guard decides again who may open what: a missing entry is
 // a convenience, never the guard. A module the venue switched off (D155, #461) loses its group, and
@@ -10,6 +10,7 @@ import {
   ConciergeBellIcon,
   LayoutListIcon,
   type LucideIcon,
+  MusicIcon,
   QrCodeIcon,
   SettingsIcon,
 } from 'lucide-react'
@@ -27,7 +28,7 @@ export interface VenueNavEntry {
   readonly screen: VenueScreen
 }
 
-export type VenueNavGroupKey = 'menu' | 'ordering' | 'reservations' | 'venue'
+export type VenueNavGroupKey = 'menu' | 'ordering' | 'reservations' | 'songs' | 'venue'
 
 export interface VenueNavGroup {
   readonly key: VenueNavGroupKey
@@ -39,7 +40,8 @@ export interface VenueNavGroup {
 
 const settingsEntry = (module: SettingsModule): VenueNavEntry => ({
   key: `settings-${module}`,
-  // The visible label is the full name ("Ordering settings"), so four Settings never read alike.
+  // The visible label is the full name ("Ordering settings"), so no two Settings read alike (#790);
+  // it wraps to a second line rather than being cut, which the longest of them now needs.
   labelKey: `nav.settingsOf.${module}`,
   icon: SettingsIcon,
   screen: SETTINGS_SCREEN_OF[module],
@@ -81,6 +83,20 @@ export const VENUE_NAV_GROUPS: readonly VenueNavGroup[] = [
         screen: 'reservations',
       },
       settingsEntry('reservations'),
+    ],
+  },
+  {
+    // Song requests (D155, #885). Two labels for one place, each meaning something: the group names
+    // the feature ("Song requests"), the entry names who works it ("DJ", GLOSSARY "DJ"), so the
+    // phone's bottom bar matches the sidebar entry the owner tapped. The entry is deliberately the
+    // same key, label and icon as the bar's own (venue-bar-defs.ts), which is why the bar and
+    // `songsOfferedBy` do not change: they read this one now.
+    key: 'songs',
+    labelKey: 'nav.groups.songs',
+    module: 'song_requests',
+    entries: [
+      { key: 'songs', labelKey: 'nav.songs', icon: MusicIcon, screen: 'songs' },
+      settingsEntry('songs'),
     ],
   },
   { key: 'venue', labelKey: 'nav.groups.venue', entries: [settingsEntry('venue')] },

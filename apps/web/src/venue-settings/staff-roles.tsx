@@ -1,7 +1,7 @@
 'use client'
 
 // Staff and roles › Roles and › Shared devices (#87, plan §3). A role is a row; its sheet shows the
-// name (own roles rename in place) and the permissions as ticks in four groups, each tick saving at
+// name (own roles rename in place) and the permissions as ticks in five groups, each tick saving at
 // once with Undo.
 //
 // The venue's Staff and Manager roles are ticked here in place, like a role it made itself (Martin
@@ -55,7 +55,13 @@ type Runner = ReturnType<typeof useSettingsRun>
 /**
  * The permissions in the groups the sheet shows (plan §6), in the order a person reads them, each
  * with the line under its name where there is one. Reservations are a group of their own (D141,
- * #324): working the door is a permission, not a job title, so any role may hold some of it.
+ * #324): working the door is a permission, not a job title, so any role may hold some of it. Song
+ * requests are the same (D171, #885): a venue gives `songs.queue` to the role its DJ signs in with
+ * and nothing else, so until this group existed the one role D171 describes could not be made here
+ * at all. Its line says three things a tick cannot: the door to new requests is `ordering.pause`
+ * and not a song key of its own (D171), a role holding the queue and at most that pause is a
+ * DJ-only sign-in that opens the DJ screen and no other (`holdsSongRightsOnly`), and
+ * `settings.songs` holds the prices, so it is settings-class and a PIN never reaches it.
  */
 export const PERMISSION_GROUPS = [
   {
@@ -88,6 +94,11 @@ export const PERMISSION_GROUPS = [
       'settings.reservations',
       'settings.guests',
     ],
+  },
+  {
+    key: 'sf_g_songs',
+    note: 'sf_songs_note',
+    permissions: ['songs.queue', 'settings.songs'],
   },
   {
     key: 'sf_g_settings',

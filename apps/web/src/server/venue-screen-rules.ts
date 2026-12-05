@@ -16,7 +16,8 @@
 //   send it to its first screen.
 // - Song requests is for a role holding `songs.queue`, on a device too (D171, #526). A DJ-only
 //   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
-//   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill.
+//   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill — its
+//   Settings included, which holds the prices and is settings-class on purpose (#885).
 // - Everyone else opens every screen; what they may change on it is each screen's rights (the
 //   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
 //
@@ -35,6 +36,7 @@ export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = 
   reservations: 'reservations',
   'reservations-settings': 'reservations',
   songs: 'song_requests',
+  'songs-settings': 'song_requests',
   settings: null,
 }
 
@@ -89,6 +91,7 @@ const SCREEN_ORDER: readonly VenueScreen[] = [
   'reservations',
   'reservations-settings',
   'songs',
+  'songs-settings',
   'settings',
 ]
 

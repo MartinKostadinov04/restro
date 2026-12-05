@@ -10,7 +10,7 @@
 // screens the venue has on (K19). Fewer than two destinations is no bar at all (K10), because one
 // is nothing to choose between.
 import type { VenueScreen } from '@restro/core'
-import { MusicIcon, PaletteIcon } from 'lucide-react'
+import { PaletteIcon } from 'lucide-react'
 
 import { VENUE_NAV_GROUPS, type VenueNavEntry } from './venue-nav-defs'
 
@@ -31,6 +31,7 @@ const MORE_SCREEN_ORDER: readonly VenueScreen[] = [
   'design',
   'ordering-settings',
   'reservations-settings',
+  'songs-settings',
   'settings',
 ]
 
@@ -45,22 +46,12 @@ const DESIGN_ENTRY: VenueNavEntry = {
   screen: 'design',
 }
 
-/**
- * The DJ's song requests (#526) are not a sidebar entry either: the sidebar's seven entries
- * (D161's plan, held by `venue-nav-defs.test.ts`) stay as they are, and the screen is reached from
- * Tonight, from this bar on a phone, and as the first screen of a DJ-only sign-in.
- */
-const SONGS_ENTRY: VenueNavEntry = {
-  key: 'songs',
-  labelKey: 'nav.songs',
-  icon: MusicIcon,
-  screen: 'songs',
-}
-
+// The DJ's song requests used to be declared here too, because the sidebar had no entry for them
+// (#526). Since #885 the Song requests group has one, with the same key, label and icon this file
+// used, so the bar reads it from the groups like every other screen and nothing it draws changed.
 const ENTRIES: readonly VenueNavEntry[] = [
   ...VENUE_NAV_GROUPS.flatMap((group) => group.entries),
   DESIGN_ENTRY,
-  SONGS_ENTRY,
 ]
 
 function entriesOf(screens: readonly VenueScreen[]): VenueNavEntry[] {
@@ -107,8 +98,13 @@ export type SongsOfferedBy = 'row' | 'bar' | null
  * Decided by what is offered, never by the viewport: on a shared device the row (every width,
  * where it has a second screen to choose between), on a person's own sign-in the phone's bar, but
  * only while `venueBarOf` really puts the songs on it, not under More (`MAX_BEFORE_MORE`). The bar
- * is a phone's, so a link behind it is hidden below 768 px alone; nothing offers the songs to a
- * desktop's sidebar, which has no entry for them.
+ * is a phone's, so a link behind it is hidden below 768 px alone.
+ *
+ * Since #885 the desktop sidebar has an entry for the songs as well, so by this function's own
+ * logic Tonight's link does now repeat a route a person already has. Both are kept on purpose
+ * (Menu design, 12-04): the link is what an owner standing on Tonight reaches for, and
+ * `songs.spec.ts` holds it visible and clickable there. So this function still reports only the
+ * device's row and the phone's bar, and the sidebar entry is not one of its answers.
  * The decision is by condition; the CSS only scopes it to where the bar exists (it is `md:hidden`),
  * so do not turn it into a pure condition: a desktop would then have no way in.
  * `order` is the bar's own list, as in `venueBarOf`; a test passes a longer one.

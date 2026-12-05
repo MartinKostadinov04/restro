@@ -6,8 +6,8 @@
 
 /**
  * A venue's screens, each at its own path. The menu's (Studio, Tables & QR, with the Design page and
- * the printed sheet of table codes beside them), each module's (Tonight and Reservations, and their
- * Settings; D155, D156) and the venue's own Settings.
+ * the printed sheet of table codes beside them), each module's (Tonight, Reservations and the DJ's
+ * song requests, and their Settings; D155, D156) and the venue's own Settings.
  */
 export const VENUE_SCREEN_PATHS = {
   studio: 'studio',
@@ -19,6 +19,7 @@ export const VENUE_SCREEN_PATHS = {
   reservations: 'reservations',
   'reservations-settings': 'reservations/settings',
   songs: 'songs',
+  'songs-settings': 'songs/settings',
   settings: 'settings',
 } as const
 
