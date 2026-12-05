@@ -20,6 +20,13 @@ export const CONNECTION_UNSTABLE_KIND = 'connection_unstable'
  * fix the connector, so the team is told at once, once per pause. Audience `restro`.
  */
 export const CONNECTION_UNREADABLE_KIND = 'connection_unreadable'
+/**
+ * Pauses on several connections of one POS kind that started within minutes of each other (#920):
+ * Restro's team gets one grouped alert that says what was seen and the reason most of them share
+ * (an outage on the POS's side, or venues closing their day at the same hour). Audience `restro`; its row sits on the newest paused connection's venue, but it names no
+ * venue: only the count, the POS kind and the shared reason.
+ */
+export const CONNECTIONS_PAUSED_TOGETHER_KIND = 'connections_paused_together'
 /** An active venue-level pause (#83 raises it; it closes by itself when the pause lifts). */
 export const PAUSED_KIND = 'ordering_paused'
 /** The pre-opening check could not work with the POS (D120; a later ticket raises it). */
@@ -157,6 +164,7 @@ export const TEAM_ALERT_KINDS = [
   ORDER_PACE_KIND,
   CONNECTION_UNSTABLE_KIND,
   CONNECTION_UNREADABLE_KIND,
+  CONNECTIONS_PAUSED_TOGETHER_KIND,
   PAYING_UNSTABLE_KIND,
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
@@ -320,6 +328,15 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [CONNECTION_UNREADABLE_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+  },
+  // Venues on one POS paused together (#920): the worker's own grouping decides when one is due (at
+  // most one per 10 minutes per POS kind, and only when the count grew: `PAUSE_GROUP`), across the
+  // venues whose rows hold them, so the planner adds no gap or reminder of its own. It is told at
+  // any hour: a POS vendor's outage is the team's whatever the anchor venue's hours.
+  [CONNECTIONS_PAUSED_TOGETHER_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
   },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },

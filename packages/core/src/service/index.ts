@@ -33,6 +33,7 @@ export {
   ALERT_RULES,
   CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
+  CONNECTIONS_PAUSED_TOGETHER_KIND,
   type KindRule,
   MENU_CHANGED_A_LOT_KIND,
   ORDER_PACE_KIND,
@@ -396,6 +397,19 @@ export {
   type Who,
 } from './night-read'
 export { ORDER_RATE_ALERT } from './order-rate'
+export {
+  type DueGroup,
+  GROUP_REASONS,
+  type GroupedPause,
+  type GroupReason,
+  groupReasonOf,
+  groupsDue,
+  PAUSE_GROUP,
+  PAUSE_GROUP_WINDOW_MINUTES,
+  type PriorGroupAlert,
+  pauseReasonOf,
+  sharedReason,
+} from './pause-group'
 export {
   CONNECTION_UNSTABLE_ALERT,
   LIFT_REASONS,

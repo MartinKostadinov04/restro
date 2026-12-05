@@ -84,6 +84,7 @@ export const COMMAND_MODULES = {
   'menu.changed_a_lot': null,
   'reading.record': 'ordering',
   'connection.pause': 'ordering',
+  'connections.paused_together': 'ordering',
   'pause.transition': 'ordering',
   sweep: 'ordering',
   'paying.breaker': 'ordering',

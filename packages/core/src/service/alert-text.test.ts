@@ -832,3 +832,54 @@ describe('the team’s alert about an answer Restro can’t read (#919)', () => 
     }
   })
 })
+
+describe('the team’s alert about venues on one POS that paused together (#920)', () => {
+  const grouped = (details: Record<string, unknown>, locale: AlertLocale) =>
+    alertMessage({ kind: 'connections_paused_together', details }, context(locale), 'new', 'team')
+
+  it('says the count, the POS and the window, and the shared reason in #918’s words', () => {
+    expect(grouped({ count: 3, minutes: 5, reason: 'timeout', posKind: 'barsy' }, 'en')).toEqual({
+      title:
+        '3 connections to barsy paused ordering within 5 minutes. Shared reason: barsy did not answer in time.',
+      body: '',
+    })
+    expect(grouped({ count: 3, minutes: 5, reason: 'timeout' }, 'bg').title).toBe(
+      '3 връзки с barsy спряха поръчките в рамките на 5 минути. Обща причина: barsy не отговори навреме.',
+    )
+    expect(
+      grouped({ count: 2, minutes: 5, reason: 'pos_answer_unreadable' }, 'en').title,
+    ).toContain('Shared reason: Restro can’t read barsy’s answers.')
+    expect(grouped({ count: 2, minutes: 5, reason: 'unparseable' }, 'bg').title).toContain(
+      'отговорът на barsy не може да бъде разчетен.',
+    )
+  })
+
+  it('falls back to a neutral reason when none is shared, or one is not a known reason', () => {
+    expect(grouped({ count: 2, minutes: 5 }, 'en').title).toContain(
+      'Shared reason: none, the reasons differ.',
+    )
+    expect(grouped({ count: 2, minutes: 5, reason: 'secret' }, 'bg').title).toContain(
+      'Обща причина: няма, причините са различни.',
+    )
+  })
+
+  it('names no venue and nothing else from its details', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const message = grouped(
+        { count: 2, minutes: 5, reason: 'connect', venueId: 'vn_secret', tableId: 'tb_9' },
+        locale,
+      )
+      expect(message.body).toBe('')
+      expect(message.title).not.toMatch(/Club Nova|vn_secret|tb_9|7/)
+    }
+  })
+
+  it('never words a round or a cash desk the way the glossary forbids', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      for (const reason of [undefined, 'timeout', 'unparseable', 'credentials']) {
+        const { title } = grouped({ count: 4, minutes: 5, reason }, locale)
+        expect(title).not.toMatch(/round|кръг|каса/i)
+      }
+    }
+  })
+})

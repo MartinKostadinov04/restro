@@ -28,6 +28,7 @@ import {
   BUDGET_WAIT_MS,
   type FailureFields,
   nextProbeAt,
+  PAUSE_GROUP,
   probeDue,
   wholeMs,
 } from '@restro/core/service'
@@ -58,6 +59,7 @@ import {
 } from './breaker'
 import { failureOfError, failureOfProbe } from './connection-failure'
 import { type InstanceBudgets, SHARED_BUDGETS } from './floor'
+import { raisePausedTogether } from './paused-together'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
 /** How a bounded POS call ended. */
@@ -335,7 +337,8 @@ export function createConnectionJobs(deps: ConnectionJobDeps): JobDefinition[] {
     async handler(_jobs, context) {
       const now = context.now().getTime()
       let queued = 0
-      for (const paused of await pausedConnections(context.pool)) {
+      const pausedNow = await pausedConnections(context.pool)
+      for (const paused of pausedNow) {
         try {
           const job = prepareJob(
             JOB_NAMES.connectionProbe,
@@ -356,6 +359,10 @@ export function createConnectionJobs(deps: ConnectionJobDeps): JobDefinition[] {
         }
       }
       if (queued > 0) context.log.info({ queued }, 'connection probes queued')
+      // Two or more paused connections may be one outage on one POS (#920).
+      if (pausedNow.length >= PAUSE_GROUP.minConnections) {
+        await raisePausedTogether(context.pool, context.log, now)
+      }
     },
   })
 
