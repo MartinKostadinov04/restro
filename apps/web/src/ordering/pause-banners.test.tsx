@@ -141,7 +141,7 @@ describe('the words of a Restro pause, by cause (#921)', () => {
     [
       'cash_desk_missing',
       "Restro's cash desk is missing in Mistral, so Restro paused ordering. The owner should set it up again in Mistral; ordering resumes by itself.",
-      'Касата на Restro липсва в Mistral, затова Restro спря поръчките. Собственикът трябва да я настрои отново в Mistral. След това поръчките ще се пуснат сами.',
+      'Работното място на Restro липсва в Mistral, затова Restro спря поръчките. Собственикът трябва да го настрои отново в Mistral. След това поръчките ще се пуснат сами.',
     ],
     [
       'period_closed',

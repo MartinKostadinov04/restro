@@ -325,7 +325,7 @@ describe("the Log's sentences", () => {
       [
         'cash_desk_missing',
         "Restro's cash desk is missing in Mistral",
-        'касата на Restro липсва в Mistral',
+        'работното място на Restro липсва в Mistral',
       ],
       ['period_closed', 'the day is closed in Mistral', 'денят в Mistral е приключен'],
       ['other', 'a problem with Mistral', 'проблем с Mistral'],

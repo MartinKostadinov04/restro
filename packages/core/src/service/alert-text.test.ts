@@ -311,7 +311,7 @@ describe('the paused alert’s body, by cause (#921)', () => {
     [
       'cash_desk_missing',
       'Restro’s cash desk is missing in barsy. The owner should set it up again in barsy; ordering resumes by itself.',
-      'Касата на Restro липсва в barsy. Собственикът трябва да я настрои отново в barsy. След това поръчките ще се пуснат сами.',
+      'Работното място на Restro липсва в barsy. Собственикът трябва да го настрои отново в barsy. След това поръчките ще се пуснат сами.',
     ],
     [
       'period_closed',

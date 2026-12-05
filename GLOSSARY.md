@@ -59,6 +59,11 @@ _Avoid_: till, cash register, ERP
 A kind of POS that Restro can connect to, such as barsy.
 _Avoid_: vendor, provider
 
+**Restro's cash desk**:
+The place inside the venue's POS that the POS books Restro's orders to. The venue's admin assigns it to Restro's POS user, and its approval mode must match "Orders wait for the bar's approval" (D116, D120).
+_Avoid_: каса, till
+_Interface_: "Restro's cash desk" / „работното място на Restro“.
+
 **Instance**:
 One organisation's connection to one installation of a POS system, with its own credentials, settings and sync history.
 _Avoid_: integration, connection, account
