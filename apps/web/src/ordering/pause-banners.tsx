@@ -5,7 +5,7 @@
 // Restro's admin team only (nobody at the venue can lift it, D120, D122 §6); a staff pause has
 // "Resume ordering": a manager's PIN on the shared tablet, one tap for a manager on their own
 // session, no button for anyone else.
-import { venuePath } from '@restro/core'
+import { type PauseCause, venuePath } from '@restro/core'
 import { CirclePauseIcon, CreditCardIcon, OctagonAlertIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -65,6 +65,18 @@ function StaffBanner({ banner, view }: { banner: PauseBanner; view: TonightView 
   )
 }
 
+/** The banner's words for each cause (#921); a cause with none reads `b_restro_other`. */
+const RESTRO_WORDS: Readonly<Record<PauseCause, string>> = {
+  pos_unreachable: 'b_restro',
+  unconfirmed_orders: 'b_restro_unconfirmed_orders',
+  training_mode: 'b_restro_training_mode',
+  fiscal_device: 'b_restro_fiscal_device',
+  credentials: 'b_restro_credentials',
+  no_rights: 'b_restro_no_rights',
+  cash_desk_missing: 'b_restro_cash_desk_missing',
+  period_closed: 'b_restro_period_closed',
+}
+
 /**
  * Restro's own pause. Its button lifts it for Restro's admin team, with no Undo: only the worker's
  * breaker starts such a pause, and nothing puts it back as it was.
@@ -81,7 +93,9 @@ function RestroBanner({ banner, view }: { banner: PauseBanner; view: TonightView
     >
       <OctagonAlertIcon aria-hidden className="size-5 shrink-0 text-info" />
       <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">
-        {t('b_restro', { source: view.source })}
+        {t(banner.cause === null ? 'b_restro_other' : RESTRO_WORDS[banner.cause], {
+          source: view.source,
+        })}
       </p>
       {view.operator ? (
         <Button

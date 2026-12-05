@@ -2,6 +2,8 @@
 // system's name, for the Status card's Ordering row and the Log's `pause.started` line, both in
 // the `tonight` messages (`cw_*`). Built from fixed codes only: a failure never holds an error's
 // text, so none can reach these words. The codes themselves are for Restro's team (`teamCodes`).
+import { refusedPauseCauseOf } from '@restro/core'
+
 import type { OrderingPauseView } from '@/server/integration/view'
 
 /** A failure as a screen gets it: its class and time, and its codes for Restro's team only. */
@@ -27,13 +29,22 @@ export const REASON_KEYS: Readonly<Record<FailureOnScreen['class'], string>> = {
 /** Whole seconds, at least one, for a timeout's words. */
 const seconds = (ms: number) => Math.max(1, Math.round(ms / 1000))
 
-/** The reason in words, e.g. "sim-pos could not be reached"; null where no failure is known. */
+/**
+ * The reason in words, e.g. "sim-pos could not be reached"; null where no failure is known. A
+ * refusal says its pause's cause where the cause has words (`lg_cz_*`, #921): "the POS is in
+ * training mode", not "the POS refused the request"; `cw_refused` stays for any other.
+ */
 export function connectionReason(
   say: Say,
   failure: FailureOnScreen | null | undefined,
   source: string,
+  cause?: string | null,
 ): string | null {
   if (failure === null || failure === undefined) return null
+  if (failure.class === 'refused') {
+    const refused = refusedPauseCauseOf(cause)
+    if (refused !== null) return say(`lg_cz_${refused}`, { source })
+  }
   if (failure.class === 'timeout') {
     return failure.ms === null
       ? say('cw_timeout_bare', { source })

@@ -54,6 +54,14 @@ function causeText(line: LogLineView, c: SentenceContext): string | null {
       return c.say('lg_cz_vanished', { source: c.source })
     case 'unreachable':
       return c.say('rs_unreachable', { source: c.source })
+    case 'training_mode':
+    case 'fiscal_device':
+    case 'credentials':
+    case 'no_rights':
+    case 'cash_desk_missing':
+    case 'period_closed':
+    case 'other':
+      return c.say(`lg_cz_${line.cause}`, { source: c.source })
     default:
       return null
   }
@@ -267,7 +275,10 @@ export const SENTENCES = {
     [
       c.say('lg_paused', { scope: scopeText(l, c) }),
       causeText(l, c),
-      connectionReason(c.say, l.failure, c.source),
+      // A refusal's cause is already said in its own words: not "refused the request" as well.
+      l.cause !== null && l.failure?.class === 'refused'
+        ? null
+        : connectionReason(c.say, l.failure, c.source),
     ]
       .filter((part): part is string => part !== null)
       .join(' · '),

@@ -22,6 +22,7 @@ const row = (details: Record<string, unknown>) => ({
   startedAt: new Date(since),
   nextProbeAt: new Date(since + 2 * 60_000),
   details: { breaker: { open: { since } }, unstable: false, ...details },
+  cause: 'pos_unreachable',
   timezone: 'Europe/Sofia',
 })
 
@@ -32,6 +33,7 @@ describe('the Ordering row of a connection pause', () => {
       lastGood: '22:13',
       nextCheck: '22:16',
       failure: { class: 'http_5xx', ms: 812, team: null },
+      cause: 'pos_unreachable',
       recent: [],
     })
   })
@@ -46,6 +48,7 @@ describe('the Ordering row of a connection pause', () => {
         ms: 812,
         team: { class: 'http_5xx', httpStatus: 503, ms: 812 },
       },
+      cause: 'pos_unreachable',
       recent: [
         { time: '22:14', outcome: 'bad', class: 'http_5xx', ms: 812 },
         { time: '22:15', outcome: 'good', class: null, ms: 120 },
@@ -59,8 +62,16 @@ describe('the Ordering row of a connection pause', () => {
       lastGood: null,
       nextCheck: '22:16',
       failure: null,
+      cause: 'pos_unreachable',
       recent: [],
     })
+  })
+
+  it('carries the cause for everyone when it has words, and null when it has none', () => {
+    expect(orderingPauseOf({ ...row({ diagnosis }), cause: 'training_mode' }, false).cause).toBe(
+      'training_mode',
+    )
+    expect(orderingPauseOf({ ...row({ diagnosis }), cause: 'made_up' }, false).cause).toBeNull()
   })
 
   it('gives no reason for a failure older than the pause', () => {

@@ -360,6 +360,36 @@ describe('a Log line', () => {
     ).toBe('unreachable')
     expect(logLineView(line({ kind: 'pause.started', cause: 'made_up' }), input).cause).toBeNull()
   })
+
+  it('words each cause of a connection pause, and "a problem" for one with none (#921)', () => {
+    const connection = { kind: 'connection' as const, name: null }
+    for (const cause of [
+      'training_mode',
+      'fiscal_device',
+      'credentials',
+      'no_rights',
+      'cash_desk_missing',
+      'period_closed',
+    ]) {
+      expect(
+        logLineView(line({ kind: 'pause.started', cause, scope: connection }), input).cause,
+      ).toBe(cause)
+    }
+    expect(
+      logLineView(
+        line({ kind: 'pause.started', cause: 'unconfirmed_orders', scope: connection }),
+        input,
+      ).cause,
+    ).toBe('unconfirmed')
+    expect(
+      logLineView(line({ kind: 'pause.started', cause: 'made_up', scope: connection }), input)
+        .cause,
+    ).toBe('other')
+    // Not a connection pause, or not a start: no words, so no code.
+    expect(
+      logLineView(line({ kind: 'pause.lifted', cause: 'made_up', scope: connection }), input).cause,
+    ).toBeNull()
+  })
 })
 
 const night = (fields: Partial<NightRead> = {}): NightRead => ({

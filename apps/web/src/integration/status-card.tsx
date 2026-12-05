@@ -69,7 +69,7 @@ export function orderingSentence(
   ordering: OrderingPauseView,
   source: string,
 ): string {
-  const reason = connectionReason(say, ordering.failure, source)
+  const reason = connectionReason(say, ordering.failure, source, ordering.cause)
   return [
     reason === null
       ? t('status.ordering.since', { time: ordering.since })

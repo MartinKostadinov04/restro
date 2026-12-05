@@ -16,6 +16,7 @@
 // #503), so the words stay calm and leave it to the owner.
 
 import { CURRENCIES, type Currency, formatMoney } from '../money'
+import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
 
@@ -76,6 +77,8 @@ interface Strings {
   readonly unconfirmedBody: (items: string, reference: string | null, source: string) => string
   readonly paused: (where: string) => string
   readonly stillPaused: (where: string) => string
+  /** Under the paused title, for the venue's people: what happened and who must act (#921). */
+  readonly pausedBody: Readonly<Record<PauseCause | 'other', (source: string) => string>>
   readonly back: (where: string) => string
   readonly preOpening: (venue: string, source: string) => string
   /** D191: a complete menu read was published as received; counts only, never an item. */
@@ -199,6 +202,25 @@ const EN: Strings = {
     `${joinedParts([items, reference === null ? '' : `ref ${reference}`])}. Check the bill in ${source}.`,
   paused: (where) => `Ordering is paused at ${where}`,
   stillPaused: (where) => `Ordering is still paused at ${where}`,
+  pausedBody: {
+    pos_unreachable: (source) =>
+      `Restro can’t reach ${source}. Ordering resumes by itself when the connection is back. You don’t need to do anything.`,
+    unconfirmed_orders: (source) =>
+      `Orders couldn’t be confirmed in ${source}. Check those orders in the Log. Ordering resumes by itself when ${source} answers again.`,
+    training_mode: (source) =>
+      `${source} is in training mode. Switch training mode off in ${source}; ordering resumes by itself.`,
+    fiscal_device: (source) =>
+      `${source}’s fiscal device isn’t working. Fix the fiscal device; ordering resumes by itself.`,
+    credentials: (source) =>
+      `${source} refused Restro’s login. The owner should check Restro’s user in ${source} and its password under Settings → Integrations; ordering resumes by itself.`,
+    no_rights: (source) =>
+      `Restro’s user in ${source} lacks a right it needs. The owner should check its rights in ${source}; ordering resumes by itself.`,
+    cash_desk_missing: (source) =>
+      `Restro’s cash desk is missing in ${source}. The owner should set it up again in ${source}; ordering resumes by itself.`,
+    period_closed: (source) =>
+      `The day is closed in ${source}. Open the new day in ${source}; ordering resumes by itself.`,
+    other: (source) => `There is a problem with ${source}. Restro’s team has been told.`,
+  },
   back: (where) => `Ordering is back at ${where}`,
   preOpening: (venue, source) => `${venue} can’t open: Restro can’t work with ${source}`,
   menuChangedALot: (venue, source, hidden, added) =>
@@ -328,6 +350,25 @@ const BG: Strings = {
     `${joinedParts([items, reference === null ? '' : `номер ${reference}`])}. Проверете сметката в ${source}.`,
   paused: (where) => `Поръчките в ${where} са спрени`,
   stillPaused: (where) => `Поръчките в ${where} все още са спрени`,
+  pausedBody: {
+    pos_unreachable: (source) =>
+      `Restro няма връзка с ${source}. Поръчките ще се пуснат сами, щом връзката се върне. Не е нужно да правите нищо.`,
+    unconfirmed_orders: (source) =>
+      `Поръчки не можаха да се потвърдят в ${source}. Проверете ги в Дневника. Поръчките се пускат сами, щом ${source} отговори отново.`,
+    training_mode: (source) =>
+      `${source} е в режим на обучение. Изключете режима на обучение в ${source} и поръчките ще се пуснат сами.`,
+    fiscal_device: (source) =>
+      `Фискалното устройство на ${source} не работи. Оправете фискалното устройство и поръчките ще се пуснат сами.`,
+    credentials: (source) =>
+      `${source} отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в ${source} и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.`,
+    no_rights: (source) =>
+      `Потребителят на Restro в ${source} няма нужните права. Собственикът трябва да провери правата му в ${source}. След това поръчките ще се пуснат сами.`,
+    cash_desk_missing: (source) =>
+      `Работното място на Restro липсва в ${source}. Собственикът трябва да го настрои отново в ${source}. След това поръчките ще се пуснат сами.`,
+    period_closed: (source) =>
+      `Денят в ${source} е приключен. Отворете новия ден в ${source} и поръчките ще се пуснат сами.`,
+    other: (source) => `Има проблем с ${source}. Екипът на Restro е уведомен.`,
+  },
   back: (where) => `Поръчките в ${where} са пуснати отново`,
   preOpening: (venue, source) => `${venue} не може да отвори: Restro не може да работи с ${source}`,
   menuChangedALot: (venue, source, hidden, added) =>
@@ -552,6 +593,24 @@ function aboutBooking(alert: AlertWords, context: MessageContext): boolean {
 }
 
 /**
+ * What the paused alert says under its title (#921), by the pause's cause: what happened and who
+ * must act. The venue's people read it; Restro's team chat keeps the title alone. A staff pause, or
+ * an alert with no cause, says nothing more; a cause with no words of its own is "a problem",
+ * never its code.
+ */
+function pausedBodyOf(
+  cause: unknown,
+  words: Strings,
+  source: string,
+  receiver: Receiver | undefined,
+): string {
+  if (receiver === 'team' || typeof cause !== 'string' || cause === '' || cause === 'staff') {
+    return ''
+  }
+  return words.pausedBody[pauseCauseOf(cause) ?? 'other'](source)
+}
+
+/**
  * The words of one alert at one step of its delivery, for one receiver. Left out, the receiver is
  * anyone but an owner's push: the words with no amount (Tonight's Log reads them so).
  */
@@ -581,7 +640,10 @@ export function alertMessage(
         alert.details.scope === 'bar' && barName !== null ? `${barName}, ${venueName}` : venueName
       if (step === 'back') return { title: words.back(where), body: '' }
       const still = step === 'reminder' || step === 'still_paused'
-      return { title: still ? words.stillPaused(where) : words.paused(where), body: '' }
+      return {
+        title: still ? words.stillPaused(where) : words.paused(where),
+        body: pausedBodyOf(alert.details.cause, words, source, receiver),
+      }
     }
     case 'pre_opening_check':
       return { title: words.preOpening(venueName, source), body: '' }

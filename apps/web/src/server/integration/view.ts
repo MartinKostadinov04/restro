@@ -7,6 +7,7 @@
 // Neutral: no system is named here. What a connector supplies (its system settings, the part of a
 // venue's Menu source that is its own) arrives as kind-tagged data from `connectors/data.ts`.
 
+import type { PauseCause } from '@restro/core'
 import type { FailureClass, FailureView } from '@restro/core/service'
 
 import type { InstanceSettingsData, VenueSourceData } from '@/connectors/data'
@@ -170,6 +171,11 @@ export interface OrderingPauseView {
    * written before the diagnosis was kept, or a pause no failure explains.
    */
   readonly failure: FailureView | null
+  /**
+   * The pause's cause when it has words of its own (#921), else null. For everyone, unlike the
+   * codes: it names what the owner fixes. The card words a refusal by it.
+   */
+  readonly cause: PauseCause | null
   /** The last probes, oldest first: for Restro's team only, empty for everyone else. */
   readonly recent: readonly ProbeLineView[]
 }

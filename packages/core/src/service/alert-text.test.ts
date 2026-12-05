@@ -265,6 +265,105 @@ describe('alertMessage, in both languages, for every kind', () => {
   })
 })
 
+describe('the paused alert’s body, by cause (#921)', () => {
+  const paused = (
+    cause: unknown,
+    locale: AlertLocale,
+    receiver?: 'push' | 'venueTelegram' | 'team',
+  ) =>
+    alertMessage(
+      { kind: 'ordering_paused', details: cause === undefined ? {} : { scope: 'venue', cause } },
+      context(locale),
+      'new',
+      receiver,
+    )
+  const BODIES: readonly [string, string, string][] = [
+    [
+      'pos_unreachable',
+      'Restro can’t reach barsy. Ordering resumes by itself when the connection is back. You don’t need to do anything.',
+      'Restro няма връзка с barsy. Поръчките ще се пуснат сами, щом връзката се върне. Не е нужно да правите нищо.',
+    ],
+    [
+      'unconfirmed_orders',
+      'Orders couldn’t be confirmed in barsy. Check those orders in the Log. Ordering resumes by itself when barsy answers again.',
+      'Поръчки не можаха да се потвърдят в barsy. Проверете ги в Дневника. Поръчките се пускат сами, щом barsy отговори отново.',
+    ],
+    [
+      'training_mode',
+      'barsy is in training mode. Switch training mode off in barsy; ordering resumes by itself.',
+      'barsy е в режим на обучение. Изключете режима на обучение в barsy и поръчките ще се пуснат сами.',
+    ],
+    [
+      'fiscal_device',
+      'barsy’s fiscal device isn’t working. Fix the fiscal device; ordering resumes by itself.',
+      'Фискалното устройство на barsy не работи. Оправете фискалното устройство и поръчките ще се пуснат сами.',
+    ],
+    [
+      'credentials',
+      'barsy refused Restro’s login. The owner should check Restro’s user in barsy and its password under Settings → Integrations; ordering resumes by itself.',
+      'barsy отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в barsy и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
+    ],
+    [
+      'no_rights',
+      'Restro’s user in barsy lacks a right it needs. The owner should check its rights in barsy; ordering resumes by itself.',
+      'Потребителят на Restro в barsy няма нужните права. Собственикът трябва да провери правата му в barsy. След това поръчките ще се пуснат сами.',
+    ],
+    [
+      'cash_desk_missing',
+      'Restro’s cash desk is missing in barsy. The owner should set it up again in barsy; ordering resumes by itself.',
+      'Работното място на Restro липсва в barsy. Собственикът трябва да го настрои отново в barsy. След това поръчките ще се пуснат сами.',
+    ],
+    [
+      'period_closed',
+      'The day is closed in barsy. Open the new day in barsy; ordering resumes by itself.',
+      'Денят в barsy е приключен. Отворете новия ден в barsy и поръчките ще се пуснат сами.',
+    ],
+  ]
+
+  it.each(BODIES)(
+    'says what %s means, to the venue’s people, in both languages',
+    (cause, en, bg) => {
+      expect(paused(cause, 'en').body).toBe(en)
+      expect(paused(cause, 'bg').body).toBe(bg)
+      expect(paused(cause, 'en', 'push').body).toBe(en)
+      expect(paused(cause, 'bg', 'venueTelegram').body).toBe(bg)
+    },
+  )
+
+  it('keeps Restro’s team chat on the title alone', () => {
+    for (const [cause] of BODIES) expect(paused(cause, 'en', 'team').body).toBe('')
+  })
+
+  it('says "a problem" for a cause with no words, and never its code', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const message = paused('made_up_code', locale)
+      expect(message.body).toBe(
+        locale === 'en'
+          ? 'There is a problem with barsy. Restro’s team has been told.'
+          : 'Има проблем с barsy. Екипът на Restro е уведомен.',
+      )
+      expect(message.body).not.toContain('made_up_code')
+    }
+  })
+
+  it('says nothing more for a staff pause, an alert with no cause, or the back step', () => {
+    expect(paused('staff', 'en').body).toBe('')
+    expect(paused(undefined, 'en').body).toBe('')
+    expect(
+      alertMessage(
+        { kind: 'ordering_paused', details: { cause: 'training_mode' } },
+        context('en'),
+        'back',
+      ).body,
+    ).toBe('')
+  })
+
+  it('keeps the title as it was', () => {
+    expect(paused('training_mode', 'en').title).toBe('Ordering is paused at Club Nova')
+    expect(paused('training_mode', 'bg').title).toBe('Поръчките в Club Nova са спрени')
+  })
+})
+
 describe('reminderMessage, digestMessage, linkedMessage', () => {
   const one = alertMessage(unconfirmed, context('en'), 'new')
 
