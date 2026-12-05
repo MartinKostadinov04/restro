@@ -5,8 +5,6 @@
 
 import { z } from 'zod'
 
-import { REFUSAL_CODES } from '../connectors/service/schemas'
-
 /** What kind of failure it was. */
 export const FAILURE_CLASSES = [
   /** The call outlived its budget (late, an abort, a timeout). */
@@ -47,8 +45,29 @@ export const NET_CODES = [
 ] as const
 export type NetCode = (typeof NET_CODES)[number]
 
-/** A refusal's own code, or a probe's (training mode; a fiscal device out is a refusal code too). */
-export const POS_CODES = [...REFUSAL_CODES, 'training_mode'] as const
+/**
+ * A refusal's own code, or a probe's (training mode; a fiscal device out is a refusal code too).
+ * Written out: the service path imports no connector file (`no-outbound.test.ts`). The diagnosis
+ * test holds it equal to the connectors' `REFUSAL_CODES` and `training_mode`.
+ */
+export const POS_CODES = [
+  'bill_closed',
+  'bill_locked',
+  'needs_first_item',
+  'item_unavailable',
+  'line_refused',
+  'amount_mismatch',
+  'already_done',
+  'busy',
+  'read_failed',
+  'credentials',
+  'no_rights',
+  'cash_desk_missing',
+  'period_closed',
+  'fiscal_device',
+  'not_supported',
+  'training_mode',
+] as const
 export type PosCode = (typeof POS_CODES)[number]
 
 /** The error classes of ours kept by name on an `other` failure; any other class is left out. */

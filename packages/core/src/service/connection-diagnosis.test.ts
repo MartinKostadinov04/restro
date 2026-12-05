@@ -5,6 +5,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
+import { REFUSAL_CODES } from '../connectors/service/schemas'
 import { type BreakerEvent, closedBreaker, stepBreaker } from './breaker'
 import {
   type ConnectionDiagnosis,
@@ -19,7 +20,7 @@ import {
   pauseFailure,
   RECENT_PROBES,
 } from './connection-diagnosis'
-import { FAILURE_CLASSES, NET_CODES } from './connection-failure'
+import { FAILURE_CLASSES, NET_CODES, POS_CODES } from './connection-failure'
 
 const T0 = Date.parse('2026-12-04T20:14:00.000Z')
 const iso = (at: number) => new Date(at).toISOString()
@@ -70,6 +71,10 @@ describe('the diagnosis schema', () => {
       ms: 1,
     }))
     expect(ConnectionDiagnosisSchema.safeParse({ ...full, recent }).success).toBe(false)
+  })
+
+  it('keeps every refusal code and training mode as a POS code, and no other', () => {
+    expect(POS_CODES).toEqual([...REFUSAL_CODES, 'training_mode'])
   })
 
   it('names every class and network code the ticket lists', () => {

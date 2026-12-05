@@ -1350,7 +1350,7 @@ describe.skipIf(!hasDatabase)(
 
     describe('the Ordering row while the connection is paused (#918)', () => {
       it('reads the active connection pause on the venue’s clock, its codes for Restro’s team only', async () => {
-        const id = await connectedInstance('https://paused.barsyonline.com')
+        const id = await connectedInstance('paused.barsyonline.com')
         expect((await instanceOf(id)).ordering).toBeNull()
 
         const since = Date.now()
