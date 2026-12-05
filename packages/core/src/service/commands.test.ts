@@ -6,6 +6,7 @@ import { SERVICE_COMMANDS, ServiceCommandSchema } from './commands'
 import { actorText, ServiceContextSchema } from './context'
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  holdsSongRightsOnly,
   holdsStaffRightsOnly,
   isSettingsPermission,
   PERMISSIONS,
@@ -126,6 +127,36 @@ describe('the service commands', () => {
       if (!definition.origins.includes('guest')) continue
       const parsed = definition.schema.safeParse({ type, tableId: TABLE })
       expect(parsed.success, type).toBe(false)
+    }
+  })
+
+  // #885 puts a line under the Song requests group of Staff and roles that tells an owner three
+  // things about their staff's rights. The words are owner-facing, so what they claim is held here
+  // rather than in a comment (D171).
+  it('holds what the Song requests role line tells an owner (#885, D171)', () => {
+    // 1. The door to new requests is not a song key: it reuses `ordering.pause`, so an owner who
+    //    ticks the queue alone gets a DJ who cannot open or close requests.
+    for (const type of ['songs.open_door', 'songs.close_door'] as const) {
+      expect(SERVICE_COMMANDS[type].permission, type).toBe('ordering.pause')
+      expect(isSettingsPermission(SERVICE_COMMANDS[type].permission as Permission), type).toBe(
+        false,
+      )
+    }
+    // 2. A role holding the queue, and at most that pause besides, is a DJ-only sign-in (which
+    //    `venueScreenAnswer` sends to the DJ screen and no other, `venue-page-guard.test.ts`).
+    expect(holdsSongRightsOnly(['songs.queue'])).toBe(true)
+    expect(holdsSongRightsOnly(['songs.queue', 'ordering.pause'])).toBe(true)
+    expect(holdsSongRightsOnly(['ordering.pause'])).toBe(false)
+    expect(holdsSongRightsOnly(['songs.queue', 'settings.songs'])).toBe(false)
+    expect(holdsSongRightsOnly(['songs.queue', 'table.open'])).toBe(false)
+    // 3. The settings and the prices need the person's own sign-in: settings-class, so the engine
+    //    refuses a PIN on a shared device (`own_sign_in_required`), and a stale sign-in is asked
+    //    for the password again.
+    for (const type of ['song_settings.set', 'song_prices.set'] as const) {
+      const definition = SERVICE_COMMANDS[type]
+      expect(definition.permission, type).toBe('settings.songs')
+      expect(isSettingsPermission(definition.permission as Permission), type).toBe(true)
+      expect('freshSignIn' in definition && definition.freshSignIn, type).toBe(true)
     }
   })
 
