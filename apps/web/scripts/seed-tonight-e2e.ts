@@ -826,7 +826,8 @@ async function night(name: string): Promise<void> {
       await pause(
         'connection',
         `in_${'E2eTonightPos'.padEnd(22, '0')}`,
-        'breaker',
+        // The cause the breaker writes when the POS can't be reached (#921: the banner words it).
+        'pos_unreachable',
         true,
         'system',
         {
