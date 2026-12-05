@@ -49,6 +49,7 @@ export function instanceView(overrides: Partial<InstanceView> = {}): InstanceVie
     gate: { enabled: true },
     runs: [],
     settings: barsySettings(),
+    ordering: null,
     ...overrides,
   }
 }

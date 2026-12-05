@@ -25,6 +25,7 @@
 import { z } from 'zod'
 
 import { SERVICE_TIMINGS } from '../timings'
+import type { FailureFields, FailureSource } from './connection-failure'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -102,14 +103,30 @@ export const BreakerStateSchema = z.strictObject({
 })
 export type BreakerState = z.output<typeof BreakerStateSchema>
 
-/** What happened on the connection. */
+/**
+ * What happened on the connection. `failure`, `ms` and `source` are for the diagnosis only
+ * (`connection-diagnosis.ts`, #918): the step below never reads them, so it decides the same with
+ * or without them.
+ */
 export type BreakerEvent =
   /** Any POS call through the connection: a read, a write, a read-back. */
-  | { readonly kind: 'call'; readonly ok: boolean; readonly elapsedMs?: number }
+  | {
+      readonly kind: 'call'
+      readonly ok: boolean
+      readonly elapsedMs?: number
+      readonly failure?: FailureFields
+    }
   /** A write ended `unknown` (a failed call too). */
-  | { readonly kind: 'write_timeout' }
+  | { readonly kind: 'write_timeout'; readonly failure?: FailureFields }
   /** A refusal scoped to the login or the venue; `cause` is its code. */
-  | { readonly kind: 'refused'; readonly cause: string }
+  | {
+      readonly kind: 'refused'
+      readonly cause: string
+      /** Where it was seen when not a call (the pre-opening check's probe). */
+      readonly source?: FailureSource
+      readonly ms?: number
+      readonly failure?: FailureFields
+    }
   /** A sent order ended Unconfirmed. */
   | { readonly kind: 'unconfirmed'; readonly tableId: string }
   /**
@@ -120,6 +137,8 @@ export type BreakerEvent =
       readonly kind: 'probe'
       readonly outcome: 'good' | 'bad' | 'refused'
       readonly cause: string | null
+      readonly ms?: number
+      readonly failure?: FailureFields
     }
   /** Time passed. */
   | { readonly kind: 'tick' }

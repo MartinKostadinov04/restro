@@ -23,20 +23,19 @@ export default async function SettingsIntegrationsPage() {
   const tenant = await organizationSettingsGuard()
   const { organization } = tenant
   const t = await getTranslations('settings')
+  const operator = await isOperator(tenant.user.id)
   const view = await loadIntegrationsView(
     {
       pool: getPool(),
       tenantId: organization.id,
       canManage: canManageIntegration(organization.role),
+      operator,
     },
     { sealPublicKey: serverEnv().SEAL_PUBLIC_KEY },
   )
   // "Load a test catalogue" (#895, D190): only Restro's operators, never in production, and only
   // where the deployment has a folder the worker reads uploads from.
-  const testCatalogue =
-    simOffered() &&
-    serverEnv().CATALOGUE_IMPORT_DIR !== undefined &&
-    (await isOperator(tenant.user.id))
+  const testCatalogue = simOffered() && serverEnv().CATALOGUE_IMPORT_DIR !== undefined && operator
 
   return (
     <section aria-labelledby="settings-integrations-heading" className="space-y-4">

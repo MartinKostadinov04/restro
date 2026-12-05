@@ -269,6 +269,33 @@ describe("the Log's sentences", () => {
         en,
       ),
     ).toBe("Ordering paused: the connection to Mistral · Mistral didn't answer")
+    // Why, after the cause (#918); the codes are never in the sentence.
+    expect(
+      logSentence(
+        line('pause.started', {
+          scope: { kind: 'connection', name: null },
+          cause: 'unreachable',
+          failure: {
+            class: 'connect',
+            ms: null,
+            team: { class: 'connect', netCode: 'ECONNREFUSED' },
+          },
+        }),
+        en,
+      ),
+    ).toBe(
+      "Ordering paused: the connection to Mistral · Mistral didn't answer · Mistral could not be reached",
+    )
+    expect(
+      logSentence(
+        line('pause.started', {
+          scope: { kind: 'connection', name: null },
+          cause: 'unreachable',
+          failure: { class: 'timeout', ms: 3000, team: null },
+        }),
+        context('bg', new Set()),
+      ),
+    ).toContain(' · Mistral не отговори навреме (3 с)')
     expect(logSentence(line('pause.lifted', { scope: { kind: 'table', name: null } }), en)).toBe(
       'Ordering back on: Table 7',
     )

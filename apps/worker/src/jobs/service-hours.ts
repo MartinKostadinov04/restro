@@ -248,7 +248,12 @@ export async function runPreOpeningChecks(
       if (verdict === 'no_turn') continue
       // A good probe is the breaker's too: it counts toward lifting a pause the check started.
       if (verdict.outcome === 'good') {
-        await breakers.record(env, ref, { kind: 'probe', outcome: 'good', cause: null })
+        await breakers.record(env, ref, {
+          kind: 'probe',
+          outcome: 'good',
+          cause: null,
+          ms: verdict.ms,
+        })
         continue
       }
       failed += 1
@@ -259,8 +264,8 @@ export async function runPreOpeningChecks(
         env,
         ref,
         verdict.outcome === 'refused'
-          ? { kind: 'probe', outcome: 'refused', cause }
-          : { kind: 'refused', cause },
+          ? { kind: 'probe', outcome: 'refused', cause, ms: verdict.ms, failure: verdict.failure }
+          : { kind: 'refused', cause, source: 'probe', ms: verdict.ms, failure: verdict.failure },
       )
     }
     if (cause === null || !check.alert) continue

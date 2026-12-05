@@ -11,6 +11,8 @@
 // connection stays paused, probes back off); no answer, a late or degraded one is bad. A probe that
 // gets no turn at the budget never left: it is tried again in 15 s, nothing recorded.
 // The send runs the same probe inline when the breaker holds orders after a write timed out.
+// Each probe also says how long it took and, when it is not good, what kind of failure it was
+// (`connection-failure.ts`, #918): the breaker's registry keeps that for the pause row.
 
 import {
   type ConnectionProbeJob,
@@ -21,7 +23,14 @@ import {
   prepareJob,
   type ServiceReader,
 } from '@restro/core'
-import { BREAKER, BUDGET_WAIT_MS, nextProbeAt, probeDue } from '@restro/core/service'
+import {
+  BREAKER,
+  BUDGET_WAIT_MS,
+  type FailureFields,
+  nextProbeAt,
+  probeDue,
+  wholeMs,
+} from '@restro/core/service'
 import {
   authOrganization,
   type DbPool,
@@ -47,6 +56,7 @@ import {
   type ConnectionRef,
   SHARED_BREAKERS,
 } from './breaker'
+import { failureOfError, failureOfProbe } from './connection-failure'
 import { type InstanceBudgets, SHARED_BUDGETS } from './floor'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
@@ -95,6 +105,10 @@ export async function bounded<T>(
 export interface ProbeVerdict {
   readonly outcome: 'good' | 'bad' | 'refused'
   readonly cause: string | null
+  /** How long it took (whole milliseconds), for the diagnosis. */
+  readonly ms?: number
+  /** What kind of failure it was, when it was not good (#918); never the error's text. */
+  readonly failure?: FailureFields
 }
 
 /** The refusal causes a probe finds in an answer (D122 §6). */
@@ -135,27 +149,47 @@ export async function probeOnce(
   const budgets = deps.budgets ?? SHARED_BUDGETS
   const budget = budgets.forInstance(ref.integrationId)
   const clock = deps.clock ?? (() => performance.now())
+  const failed = (error: unknown, elapsedMs: number): ProbeVerdict => {
+    // The error itself goes to the server's log only; the verdict keeps its class.
+    env.log.warn({ integrationId: ref.integrationId, err: error }, 'the probe failed')
+    const ms = wholeMs(elapsedMs)
+    return { outcome: 'bad', cause: null, ms, failure: failureOfError(error, ms) }
+  }
+  // The probe's own start, for a failure outside the call (its time is the time so far, never 0).
+  const began = clock()
   try {
     const answer = await bounded(budget, BREAKER.probeBudgetMs, async () => {
       const started = clock()
-      const result = await connector.probe(
-        serviceContext(env.now, budgets.paceOf(ref.integrationId, connector)),
-      )
-      return { result, elapsedMs: clock() - started }
+      try {
+        const result = await connector.probe(
+          serviceContext(env.now, budgets.paceOf(ref.integrationId, connector)),
+        )
+        return { kind: 'result', result, elapsedMs: clock() - started } as const
+      } catch (error) {
+        return { kind: 'threw', error, elapsedMs: clock() - started } as const
+      }
     })
     if (answer.kind === 'no_turn') return 'no_turn'
-    if (answer.kind === 'late') return { outcome: 'bad', cause: null }
+    if (answer.kind === 'late') {
+      const ms = BREAKER.probeBudgetMs
+      return { outcome: 'bad', cause: null, ms, failure: { class: 'timeout', ms } }
+    }
+    const { elapsedMs } = answer.value
+    if (answer.value.kind === 'threw') return failed(answer.value.error, elapsedMs)
     const parsed = ProbeResultSchema.safeParse(answer.value.result)
     // A definite busy says nothing of the connection: the probe is tried again, as with no turn.
     if (parsed.success && parsed.data.kind === 'refused' && parsed.data.refusal.code === 'busy') {
       return 'no_turn'
     }
-    return parsed.success
-      ? judgeProbe(parsed.data, answer.value.elapsedMs)
-      : { outcome: 'bad', cause: null }
+    const ms = wholeMs(elapsedMs)
+    if (!parsed.success) {
+      return { outcome: 'bad', cause: null, ms, failure: { class: 'unparseable', ms } }
+    }
+    const verdict = judgeProbe(parsed.data, elapsedMs)
+    const failure = verdict.outcome === 'good' ? null : failureOfProbe(parsed.data, elapsedMs)
+    return { ...verdict, ms, ...(failure === null ? {} : { failure }) }
   } catch (error) {
-    env.log.warn({ integrationId: ref.integrationId, err: error }, 'the probe failed')
-    return { outcome: 'bad', cause: null }
+    return failed(error, clock() - began)
   }
 }
 

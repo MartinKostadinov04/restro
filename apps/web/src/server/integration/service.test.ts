@@ -23,7 +23,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { sealKeyId } from '@restro/core/seal'
-import { hasOpenPrepayment } from '@restro/core/service'
+import { applyService, hasOpenPrepayment } from '@restro/core/service'
 import {
   barsyVenues,
   createPool,
@@ -202,6 +202,8 @@ describe.skipIf(!hasDatabase)(
       await app?.end()
       if (owner) {
         for (const table of [
+          'log_entries',
+          'pauses',
           'job_runs',
           'source_records',
           'menus',
@@ -1343,6 +1345,68 @@ describe.skipIf(!hasDatabase)(
           [id],
         )
         expect(both.rows.map((row) => row.venue).sort()).toEqual([venueA.id, venueC.id].sort())
+      })
+    })
+
+    describe('the Ordering row while the connection is paused (#918)', () => {
+      it('reads the active connection pause on the venue’s clock, its codes for Restro’s team only', async () => {
+        const id = await connectedInstance('paused.barsyonline.com')
+        expect((await instanceOf(id)).ordering).toBeNull()
+
+        const since = Date.now()
+        const at = new Date(since).toISOString()
+        const paused = await applyService(
+          app,
+          {
+            type: 'connection.pause',
+            integrationId: id,
+            cause: 'pos_unreachable',
+            unstable: false,
+            nextProbeAt: new Date(since + 60_000).toISOString(),
+            breaker: { open: { since } },
+            diagnosis: {
+              lastGood: { at: new Date(since - 60_000).toISOString(), ms: 140 },
+              lastFailure: { at, source: 'call', class: 'connect', netCode: 'ECONNREFUSED' },
+              recent: [{ at, outcome: 'bad', class: 'connect', ms: 40 }],
+            },
+          },
+          {
+            tenantId: tenant,
+            venueId: venueA.id,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: `jb-${newId('tn').slice(3)}`,
+          },
+        )
+        expect(paused.result.status).toBe('accepted')
+
+        const clock = new Intl.DateTimeFormat('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+          timeZone: venueA.timezone,
+        })
+        const time = (ms: number) => clock.format(new Date(ms))
+        expect((await instanceOf(id)).ordering).toEqual({
+          since: expect.any(String),
+          lastGood: time(since - 60_000),
+          nextCheck: time(since + 60_000),
+          failure: { class: 'connect', ms: null, team: null },
+          recent: [],
+        })
+        const team = (await instanceOf(id, orgScope({ operator: true }))).ordering
+        expect(team?.failure).toEqual({
+          class: 'connect',
+          ms: null,
+          team: { class: 'connect', netCode: 'ECONNREFUSED' },
+        })
+        expect(team?.recent).toEqual([
+          { time: time(since), outcome: 'bad', class: 'connect', ms: 40 },
+        ])
+
+        // Lifted: no row.
+        await owner.query(`update restro.pauses set lifted_at = now() where target_id = $1`, [id])
+        expect((await instanceOf(id)).ordering).toBeNull()
       })
     })
   },

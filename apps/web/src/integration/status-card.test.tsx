@@ -207,3 +207,91 @@ describe('the Status card of an instance', () => {
     })
   })
 })
+
+describe('the Ordering row while the connection is paused (#918)', () => {
+  const ordering = (team: boolean): NonNullable<InstanceView['ordering']> => ({
+    since: '22:14',
+    lastGood: '22:13',
+    nextCheck: '22:16',
+    failure: {
+      class: 'timeout',
+      ms: 3000,
+      team: team ? { class: 'timeout', ms: 3000 } : null,
+    },
+    recent: team
+      ? [
+          { time: '22:14', outcome: 'bad', class: 'timeout', ms: 3000 },
+          { time: '22:15', outcome: 'bad', class: 'connect', ms: 40 },
+        ]
+      : [],
+  })
+
+  it('tells an owner since when, why, the last good answer and the next check, and no codes', () => {
+    card({ ordering: ordering(false) })
+    expect(screen.getByTestId('status-ordering').textContent).toBe(
+      'Paused since 22:14: barsy did not answer in time (3 s). Last good answer 22:13. Next check 22:16.',
+    )
+    expect(screen.queryByTestId('status-ordering-team')).toBeNull()
+  })
+
+  it('says it in Bulgarian on the same clock', () => {
+    renderWithIntl(
+      <StatusCard instance={instanceView({ ordering: ordering(false) })} canManage />,
+      {
+        locale: 'bg',
+      },
+    )
+    expect(screen.getByTestId('status-ordering').textContent).toBe(
+      'На пауза от 22:14: barsy не отговори навреме (3 с). Последен успешен отговор: 22:13. Следваща проверка: 22:16.',
+    )
+  })
+
+  it('shows Restro’s team the codes and the last probes too', () => {
+    card({ ordering: ordering(true) })
+    const team = screen.getByTestId('status-ordering-team')
+    expect(team.textContent).toContain('timeout · 3000 ms')
+    expect(
+      screen.getAllByTestId('status-ordering-probe').map((probe) => probe.textContent),
+    ).toEqual(['22:14 · failed · timeout · 3000 ms', '22:15 · failed · connect · 40 ms'])
+  })
+
+  it('has no Ordering row without an active connection pause', () => {
+    card({ ordering: null })
+    expect(screen.queryByTestId('status-ordering')).toBeNull()
+    expect(screen.queryByText('Ordering')).toBeNull()
+  })
+
+  it('says since when without a reason for a row written before the diagnosis', () => {
+    card({
+      ordering: { since: '22:14', lastGood: null, nextCheck: null, failure: null, recent: [] },
+    })
+    expect(screen.getByTestId('status-ordering').textContent).toBe('Paused since 22:14.')
+  })
+
+  it('words each class with the system’s name', () => {
+    const words = {
+      connect: 'barsy could not be reached',
+      http_5xx: 'barsy answered with an error',
+      http_4xx: "barsy did not accept Restro's request",
+      degraded: 'barsy reports that it is not working fully',
+      slow: 'barsy answered too slowly',
+      unparseable: "barsy's answer could not be read",
+      refused: 'barsy refused the request',
+      unknown: 'barsy gave no clear answer',
+      other: 'barsy gave no clear answer',
+    } as const
+    for (const [kind, text] of Object.entries(words)) {
+      const { unmount } = card({
+        ordering: {
+          since: '22:14',
+          lastGood: null,
+          nextCheck: null,
+          failure: { class: kind as keyof typeof words, ms: null, team: null },
+          recent: [],
+        },
+      })
+      expect(screen.getByTestId('status-ordering').textContent).toBe(`Paused since 22:14: ${text}.`)
+      unmount()
+    }
+  })
+})

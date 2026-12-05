@@ -7,6 +7,8 @@
 // Neutral: no system is named here. What a connector supplies (its system settings, the part of a
 // venue's Menu source that is its own) arrives as kind-tagged data from `connectors/data.ts`.
 
+import type { FailureClass, FailureView } from '@restro/core/service'
+
 import type { InstanceSettingsData, VenueSourceData } from '@/connectors/data'
 
 /** `integrations.status`. */
@@ -127,6 +129,37 @@ export interface InstanceView {
   readonly runs: readonly RunView[]
   /** The system settings card's data, supplied by the connector. */
   readonly settings: InstanceSettingsData
+  /** The connection pause while one is active (#918); null when ordering is not paused by it. */
+  readonly ordering: OrderingPauseView | null
+}
+
+/** One of the last probes of a paused connection, for Restro's team (#918). */
+export interface ProbeLineView {
+  /** Its time, `HH:mm` on the venue's clock. */
+  readonly time: string
+  readonly outcome: 'good' | 'bad' | 'refused'
+  readonly class: FailureClass | null
+  readonly ms: number
+}
+
+/**
+ * The instance's connection pause while one is active (#918): the "Ordering" row of the Status
+ * card. Times are `HH:mm` on the clock of the venue the pause started at. Fixed codes and numbers
+ * only: never an error's text.
+ */
+export interface OrderingPauseView {
+  readonly since: string
+  /** The last good answer Restro had from the system; null where none is known. */
+  readonly lastGood: string | null
+  /** When the next check runs; null where none is planned. */
+  readonly nextCheck: string | null
+  /**
+   * Why: the failure since the pause started, its codes for Restro's team only. Null for a row
+   * written before the diagnosis was kept, or a pause no failure explains.
+   */
+  readonly failure: FailureView | null
+  /** The last probes, oldest first: for Restro's team only, empty for everyone else. */
+  readonly recent: readonly ProbeLineView[]
 }
 
 /** Settings -> Integrations: the chosen systems and their instances. */

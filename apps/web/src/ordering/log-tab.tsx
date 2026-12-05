@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { logAction } from '@/server/tonight/night-actions'
 import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
-
+import { teamCodes } from '@/service/connection-reason'
 import { DayPicker } from '@/service/day-picker'
 import { useLiveFeed } from '@/service/live-feed'
 import { logSentence, type Say } from '@/service/log-sentence'
@@ -167,6 +167,15 @@ function Content({ initial, frame }: { initial: LogView; frame: Frame }) {
                     )}
                   </span>
                   {meta(line)}
+                  {teamCodes(line.failure) === null ? null : (
+                    // Restro's team only: the read leaves the codes out for everyone else.
+                    <span
+                      className="block font-mono text-xs text-muted-foreground"
+                      data-testid="log-failure-codes"
+                    >
+                      {teamCodes(line.failure)}
+                    </span>
+                  )}
                 </span>
                 {opens === null ? null : (
                   <ChevronRightIcon

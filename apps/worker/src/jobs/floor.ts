@@ -28,7 +28,7 @@ import {
   VenueSyncJobSchema,
 } from '@restro/core'
 import { applyFloor, finishJobRun, startJobRun } from '@restro/core/apply'
-import { applyService, BUDGET_WAIT_MS } from '@restro/core/service'
+import { applyService, BUDGET_WAIT_MS, type FailureFields } from '@restro/core/service'
 import {
   authOrganization,
   type DbPool,
@@ -55,6 +55,7 @@ import {
 import { createLimiter, type Limiter } from '../sync/limiter'
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
 import { CallPacer, type PacerClock } from './call-pacer'
+import { failureOfError, readingFailure } from './connection-failure'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
 const MINUTE = 60_000
@@ -306,23 +307,29 @@ export async function readFloorOf(
   const budgets = deps.budgets ?? SHARED_BUDGETS
   const budget = budgets.forInstance(integrationId)
   const posContext = serviceContext(now, budgets.paceOf(integrationId, connector))
-  const call = (ok: boolean) =>
+  const call = (ok: boolean, failure?: FailureFields) =>
     (deps.breakers ?? SHARED_BREAKERS).record(
       env,
       { tenantId, integrationId },
-      { kind: 'call', ok },
+      { kind: 'call', ok, failure },
     )
   let reading: Awaited<ReturnType<ServiceReader['readFloor']>>
+  const started = Date.now()
   try {
     reading = await budget.run(() => connector.readFloor(posContext))
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'the floor could not be read'
     log.warn({ integrationId, venueId, err: error }, 'the floor could not be read')
-    await call(false)
+    await call(false, failureOfError(error, Date.now() - started))
     return finish('failed', { kind: 'failed', reason }, {}, [`failed: ${reason}`])
   }
   // A definite busy says nothing of the connection: no failed call.
-  if (reading.complete || reading.busy !== true) await call(reading.complete)
+  if (reading.complete || reading.busy !== true) {
+    await call(
+      reading.complete,
+      reading.complete ? undefined : readingFailure(true, Date.now() - started),
+    )
+  }
   if (!reading.complete) {
     // Rule 6: nothing is concluded. `applyFloor` would refuse it too; the run says why.
     return finish('failed', { kind: 'incomplete', reason: reading.reason }, {}, [

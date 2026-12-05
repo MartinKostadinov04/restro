@@ -30,6 +30,12 @@ import { and, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
+import {
+  ConnectionDiagnosisSchema,
+  diagnosisOf,
+  failureLogDetails,
+  pauseFailure,
+} from './connection-diagnosis'
 import { defineCommand, type ServiceTx } from './definition'
 import { TABLE_VANISHED_CAUSE } from './floor-pause'
 import { COVERED_VENUES_KEY } from './pause-scope'
@@ -386,6 +392,8 @@ export function pauseConnection() {
       unstable: z.boolean(),
       nextProbeAt: z.iso.datetime({ offset: true }),
       breaker: BreakerJson,
+      /** Why the connection fails, as the worker saw it (#918); fixed codes and numbers only. */
+      diagnosis: ConnectionDiagnosisSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -416,6 +424,7 @@ export function pauseConnection() {
               breaker: command.breaker,
               unstable: command.unstable,
               [COVERED_VENUES_KEY]: [stx.venueId],
+              ...(command.diagnosis === undefined ? {} : { diagnosis: command.diagnosis }),
             },
             ...stx.provenance,
           })
@@ -425,7 +434,12 @@ export function pauseConnection() {
           await stx.log({
             kind: 'pause.started',
             reason: command.cause,
-            details: { pauseId: id, scope: 'connection', unstable: command.unstable },
+            details: {
+              pauseId: id,
+              scope: 'connection',
+              unstable: command.unstable,
+              ...startedBecause(command.diagnosis ?? null, command.breaker),
+            },
           })
           if (command.unstable) await alertUnstable(stx, command.integrationId, id)
           return accepted(null, { details: { pauseId: id, already: false, settled } })
@@ -446,12 +460,25 @@ export function pauseConnection() {
         await stx.log({
           kind: 'pause.started',
           reason: active.cause,
-          details: { pauseId: active.id, scope: 'connection' },
+          details: {
+            pauseId: active.id,
+            scope: 'connection',
+            ...startedBecause(diagnosisOf(active.details), active.details.breaker),
+          },
         })
       }
       return accepted(null, { details: { pauseId: active.id, already: true, settled } })
     },
   })
+}
+
+/** The failure that started a connection pause, as its Log entry's flat facts; none without one. */
+function startedBecause(
+  diagnosis: z.output<typeof ConnectionDiagnosisSchema> | null,
+  breaker: unknown,
+): Record<string, string | number> {
+  const failure = pauseFailure(diagnosis, breaker)
+  return failure === null ? {} : failureLogDetails(failure)
 }
 
 /** One open alert to Restro's admin team per unstable connection. */
@@ -505,6 +532,8 @@ export function transitionPause() {
       nextProbeAt: z.iso.datetime({ offset: true }).nullable(),
       breaker: BreakerJson,
       lift: z.boolean(),
+      /** Why the connection fails, refreshed with each probe (#918). */
+      diagnosis: ConnectionDiagnosisSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -527,7 +556,11 @@ export function transitionPause() {
         touchAll(stx, held)
         return accepted(null, { details: { lifted: true, already: true } })
       }
-      const details = { ...locked.details, breaker: command.breaker }
+      const details = {
+        ...locked.details,
+        breaker: command.breaker,
+        ...(command.diagnosis === undefined ? {} : { diagnosis: command.diagnosis }),
+      }
       if (!command.lift) {
         await stx.tx
           .update(pauses)

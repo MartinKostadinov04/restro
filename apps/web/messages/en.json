@@ -1422,7 +1422,20 @@
         "too_many_missing": "The last full read found fewer items than the menu has and hid nothing: it would have hidden {wouldHide} of {active, plural, one {# item} other {# items}}. Check the venue and its menus in {source}.",
         "empty_read": "The last full read found no items at all and hid nothing: it would have hidden {wouldHide} of {active, plural, one {# item} other {# items}}. Check the venue and its menus in {source}."
       },
-      "connection": "Connection"
+      "connection": "Connection",
+      "ordering": {
+        "label": "Ordering",
+        "since": "Paused since {time}.",
+        "sinceWhy": "Paused since {time}: {reason}.",
+        "lastGood": "Last good answer {time}.",
+        "nextCheck": "Next check {time}.",
+        "recent": "Latest checks",
+        "outcome": {
+          "good": "good",
+          "bad": "failed",
+          "refused": "refused"
+        }
+      }
     },
     "statusDetail": {
       "wrong_credentials": "Wrong user or password.",
@@ -2390,6 +2403,16 @@
     "lg_so_answer": "Sent order {ref}: {answer}",
     "lg_paused": "Ordering paused: {scope}",
     "lg_lifted": "Ordering back on: {scope}",
+    "cw_timeout": "{source} did not answer in time ({s} s)",
+    "cw_timeout_bare": "{source} did not answer in time",
+    "cw_connect": "{source} could not be reached",
+    "cw_http_5xx": "{source} answered with an error",
+    "cw_http_4xx": "{source} did not accept Restro's request",
+    "cw_degraded": "{source} reports that it is not working fully",
+    "cw_slow": "{source} answered too slowly",
+    "cw_unparseable": "{source}'s answer could not be read",
+    "cw_refused": "{source} refused the request",
+    "cw_unclear": "{source} gave no clear answer",
     "lg_alert": "Alert: {alert}",
     "lg_alert_done": "Alert done: {alert}",
     "lg_alert_cleared": "Cleared at the end of the night: {alert}",

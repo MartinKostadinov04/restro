@@ -35,7 +35,7 @@ import {
   type StockMark,
   type StockResult,
 } from '@restro/core/apply'
-import { applyService, OUT_OF_STOCK_ALERT } from '@restro/core/service'
+import { applyService, type FailureFields, OUT_OF_STOCK_ALERT, wholeMs } from '@restro/core/service'
 import {
   authOrganization,
   type DbPool,
@@ -56,6 +56,7 @@ import {
 } from '../service-connectors'
 import type { Limiter } from '../sync/limiter'
 import { bounded } from './connection'
+import { failureOfError, readingFailure } from './connection-failure'
 import { connectionPaused, type InstanceBudgets, SHARED_BUDGETS } from './floor'
 import { defineJob, type JobDefinition, type JobQueue } from './types'
 
@@ -164,7 +165,12 @@ async function announce(
 }
 
 /** How one availability read went, for the connection's breaker (#79): as the table read's. */
-export type HearCall = (call: { readonly ok: boolean; readonly elapsedMs?: number }) => unknown
+export type HearCall = (call: {
+  readonly ok: boolean
+  readonly elapsedMs?: number
+  /** What kind of failure it was (#918): fixed codes only. */
+  readonly failure?: FailureFields
+}) => unknown
 
 /**
  * Reads the availability of these POS items, bounded by the instance's budget. Incomplete when
@@ -189,19 +195,27 @@ export async function readAvailability(
       read.call(connector, context, [...items]),
     )
     if (answer.kind !== 'answered') {
-      if (answer.kind === 'late') await hear({ ok: false })
+      if (answer.kind === 'late') {
+        await hear({ ok: false, failure: { class: 'timeout', ms: wholeMs(Date.now() - started) } })
+      }
       return { complete: false, reason: 'the read did not answer' }
     }
     const parsed = readingSchema(AvailabilitySchema).safeParse(answer.value)
     // A definite busy says nothing of the connection: no failed call.
     if (!parsed.success || parsed.data.complete || parsed.data.busy !== true) {
-      await hear({ ok: parsed.success && parsed.data.complete, elapsedMs: Date.now() - started })
+      const ok = parsed.success && parsed.data.complete
+      const elapsedMs = Date.now() - started
+      await hear({
+        ok,
+        elapsedMs,
+        ...(ok ? {} : { failure: readingFailure(parsed.success, elapsedMs) }),
+      })
     }
     return parsed.success
       ? parsed.data
       : { complete: false, reason: 'the reading did not have the expected shape' }
-  } catch {
-    await hear({ ok: false })
+  } catch (error) {
+    await hear({ ok: false, failure: failureOfError(error, Date.now() - started) })
     return { complete: false, reason: 'the availability could not be read' }
   }
 }
