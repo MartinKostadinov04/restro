@@ -322,6 +322,25 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     expect(await deviceRow(deviceId)).toBeUndefined()
   })
 
+  it('refuses the try of a code whose device is already shared, as the pairing would (#873)', async () => {
+    const { code, deviceId } = await issue()
+    // A device row under the code's device id: the pairing would be refused `already_shared`, so
+    // the try is refused the same way, before the web app makes any account for it.
+    await world.owner.query(
+      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+       values ($1, $2, $3, 'First', $4, 'staff', 'user:first', 'jb_test')`,
+      [deviceId, world.tenantId, world.venueId, `sess-first-${deviceId}`],
+    )
+    expect(await tryCode(code)).toMatchObject({ status: 'refused', code: 'already_shared' })
+    // Not a wrong try: nothing counted against the code.
+    expect(await codeRow(deviceId)).toMatchObject({ ended_at: null, wrong_tries: 0 })
+    expect(await pair(await tablet(), deviceId, code)).toMatchObject({
+      status: 'refused',
+      code: 'already_shared',
+    })
+    await world.owner.query('delete from restro.shared_devices where id = $1', [deviceId])
+  })
+
   it('locks a code at the fifth wrong try, and then refuses the right one', async () => {
     const { code, deviceId } = await issue()
     // Same selector, another secret part.

@@ -274,6 +274,12 @@ export const JOB_NAMES = {
    * anyone else.
    */
   songRefresh: 'song-refresh',
+  /**
+   * Scheduled, daily (#873; D153, D83): deletes the bar tablet codes' pointers (Better Auth
+   * `verification` rows named `device-pairing:<selector>`) whose expiry has passed. Only those rows:
+   * Better Auth's own verification rows are its own. Not sent by anyone else.
+   */
+  pairingPointerSweep: 'pairing-pointer-sweep',
 } as const
 
 /** One of the queue names. */

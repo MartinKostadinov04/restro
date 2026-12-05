@@ -4,7 +4,9 @@
 // (`deviceAccountHolds`, from `getAccess`). Only the owner adds or removes; another
 // organisation's owner reaches nothing; a used, expired, locked or cancelled code pairs nothing;
 // a network's wrong codes block it; a removed device is refused at its next request; the device's
-// account is in no list of people; nothing logged holds the code or the key.
+// account is in no list of people; nothing logged holds the code or the key. A pairing refused for
+// a reason known before it starts makes no account at all (#873); one refused in the moment
+// between the code's check and the pairing leaves an inert account, the limitation #935 tracks.
 import { createHash } from 'node:crypto'
 
 import type { DbPool } from '@restro/db'
@@ -36,6 +38,23 @@ vi.mock('next/headers', async () => (await import('./attack-session')).headersMo
 vi.mock('next-intl/server', async () => (await import('./attack-session')).intlModule)
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
+
+// Something to do between the code's check and the pairing, for the one test of that moment.
+const beforePair = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }))
+vi.mock('@restro/core/service', async (original) => {
+  const service = await original<typeof import('@restro/core/service')>()
+  return {
+    ...service,
+    applyService: async (...args: Parameters<typeof service.applyService>) => {
+      const run = beforePair.run
+      if ((args[1] as { readonly type?: string }).type === 'device.pair' && run !== null) {
+        beforePair.run = null
+        await run()
+      }
+      return service.applyService(...args)
+    },
+  }
+})
 
 /** What the tablet got back: the answer and its cookies by name. */
 interface Paired {
@@ -122,6 +141,25 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
         [deviceId],
       )
     ).rows[0]
+
+  /**
+   * The device accounts made since `since`: members of the organisation, and accounts on the
+   * device domain that belong to no organisation (made, then stopped before their member row).
+   */
+  const accountsSince = async (org: SeededOrg, since: Date) => {
+    const members = await owner.query<{ id: string }>(
+      `select u.id from restro.auth_user u join restro.auth_member m on m.user_id = u.id
+        where m.organization_id = $1 and u.created_at >= $2`,
+      [org.tenantId, since],
+    )
+    const loose = await owner.query<{ id: string }>(
+      `select u.id from restro.auth_user u
+        where u.email like '%@devices.restro.invalid' and u.created_at >= $1
+          and not exists (select 1 from restro.auth_member m where m.user_id = u.id)`,
+      [since],
+    )
+    return [...members.rows, ...loose.rows].map((row) => row.id)
+  }
 
   const sessionsOf = async (userId: string) =>
     (
@@ -432,7 +470,8 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     ).toBe(false)
   }, 60_000)
 
-  it('refuses an expired code, and a cancelled one', async () => {
+  it('refuses an expired code, and a cancelled one, and makes no account for either', async () => {
+    const before = new Date()
     const expired = await addAt(a, 'Too late')
     await owner.query(
       "update restro.device_pairing_codes set expires_at = now() - interval '1 second' where device_id = $1",
@@ -455,9 +494,11 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       ok: false,
       error: 'code_wrong',
     })
+    expect(await accountsSince(a, before)).toEqual([])
   }, 60_000)
 
-  it('locks a code at its fifth wrong try; the right code then pairs nothing', async () => {
+  it('locks a code at its fifth wrong try; the right code then pairs nothing, and no account is made', async () => {
+    const before = new Date()
     const added = await addAt(a, 'Guessed at')
     const from = network()
     const selector = added.code.slice(0, 3)
@@ -472,6 +513,8 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect(await codeRow(added.deviceId)).toMatchObject({ end_reason: 'locked', wrong_tries: 5 })
     expect((await pair(added.code, network())).answer).toMatchObject({ ok: false })
     expect((await deviceRow(added.deviceId))?.account_user_id ?? null).toBeNull()
+    // Neither the wrong codes nor the right one after the lock made an account.
+    expect(await accountsSince(a, before)).toEqual([])
   }, 60_000)
 
   it('blocks a network at its tenth wrong code, whatever codes they were', async () => {
@@ -558,7 +601,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     }
   }, 60_000)
 
-  it('deletes the session of a pairing that fails after it was made, and leaves its account inert', async () => {
+  it('refuses a second tablet on a code whose device is already shared before any account is made', async () => {
     const added = await addAt(a, 'Lost the race')
     // Another tablet got there first: a device row under this code's device id already exists.
     await owner.query(
@@ -570,27 +613,60 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     const tablet = await pair(added.code, network())
     expect(tablet.answer).toEqual({ ok: false, error: 'failed' })
     expect(tablet.cookies.size).toBe(0)
-    const { rows } = await owner.query<{ id: string; name: string; email: string }>(
-      `select u.id, u.name, u.email from restro.auth_user u
-         join restro.auth_member m on m.user_id = u.id
-        where m.organization_id = $1 and u.created_at >= $2`,
-      [a.tenantId, before],
+    // Refused at the code's check (#873): no account, no member row, and not a wrong try.
+    expect(await accountsSince(a, before)).toEqual([])
+    expect(await codeRow(added.deviceId)).toMatchObject({ ended_at: null, wrong_tries: 0 })
+    await owner.query('delete from restro.shared_devices where id = $1', [added.deviceId])
+  }, 60_000)
+
+  it('pairs with the right code after refusals, making exactly one account', async () => {
+    const added = await addAt(a, 'Right after wrong')
+    const selector = added.code.slice(0, 3)
+    const right = added.code.replaceAll('-', '')
+    const wrong = `${selector}${right.slice(3) === '000000' ? '000001' : '000000'}`
+    const before = new Date()
+    expect((await pair(wrong, network())).answer).toEqual({ ok: false, error: 'code_wrong' })
+    expect(await accountsSince(a, before)).toEqual([])
+    expect((await pair(added.code, network())).answer).toEqual({ ok: true })
+    const accounts = await accountsSince(a, before)
+    expect(accounts).toHaveLength(1)
+    expect((await deviceRow(added.deviceId))?.account_user_id).toBe(accounts[0])
+  }, 60_000)
+
+  it('deletes the session of a pairing refused after its account was made, and leaves the account inert (#935)', async () => {
+    const added = await addAt(a, 'Cancelled meanwhile')
+    // The owner cancels the code in the moment between its check and the pairing: limitation (b)
+    // of the plugin's header, which #935 tracks.
+    beforePair.run = async () => {
+      await owner.query(
+        `update restro.device_pairing_codes set ended_at = now(), end_reason = 'cancelled'
+          where device_id = $1`,
+        [added.deviceId],
+      )
+    }
+    const before = new Date()
+    const tablet = await pair(added.code, network())
+    expect(beforePair.run).toBeNull()
+    expect(tablet.answer).toEqual({ ok: false, error: 'code_wrong' })
+    expect(tablet.cookies.size).toBe(0)
+    const accounts = await accountsSince(a, before)
+    expect(accounts).toHaveLength(1)
+    const { rows } = await owner.query<{ name: string; email: string }>(
+      'select name, email from restro.auth_user where id = $1',
+      [accounts[0]],
     )
-    expect(rows).toHaveLength(1)
-    const [left] = rows
     // What stays: the account and its member row, a device's by name and domain, signed out,
     // bound to no device, so nothing ever lets it in.
-    expect(left?.name).toBe('Restro device')
-    expect(isDeviceAccountEmail(left?.email ?? '')).toBe(true)
-    expect(await sessionsOf(left?.id ?? '')).toBe(0)
+    expect(rows[0]?.name).toBe('Restro device')
+    expect(isDeviceAccountEmail(rows[0]?.email ?? '')).toBe(true)
+    expect(await sessionsOf(accounts[0] ?? '')).toBe(0)
     expect(
       (
         await owner.query('select 1 from restro.shared_devices where account_user_id = $1', [
-          left?.id,
+          accounts[0],
         ])
       ).rowCount,
     ).toBe(0)
-    await owner.query('delete from restro.shared_devices where id = $1', [added.deviceId])
   }, 60_000)
 
   it('logs nothing that holds a code or a key, and the Log names devices by id', async () => {

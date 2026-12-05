@@ -355,6 +355,8 @@ describe('buildJobs', () => {
       JOB_NAMES.songNightTick,
       // The song door's automatic stop (#709): the venue's hours, database only.
       JOB_NAMES.songDoorTick,
+      // The daily sweep of expired pairing pointers (#873), database only.
+      JOB_NAMES.pairingPointerSweep,
       // The floor reading (#71) needs no sealing keys: the simulated POS has no credentials.
       JOB_NAMES.floorRead,
       JOB_NAMES.floorReadTick,
@@ -426,6 +428,8 @@ describe('buildJobs', () => {
       JOB_NAMES.songNightTick,
       // The song door's automatic stop (#709): the venue's hours, database only.
       JOB_NAMES.songDoorTick,
+      // The daily sweep of expired pairing pointers (#873), database only.
+      JOB_NAMES.pairingPointerSweep,
       JOB_NAMES.barsyConnect,
       JOB_NAMES.barsyFullPull,
       JOB_NAMES.barsyIncremental,

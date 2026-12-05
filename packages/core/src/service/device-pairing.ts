@@ -17,7 +17,9 @@
 // - `device.code_issue` (the owner, Settings › Team): the code's row, with the device's id kept
 //   for it, so the Log names one device from the code to its removal.
 // - `device.code_try` (the tablet, before it has any identity, so a `guest` actor): checks the code
-//   and counts a wrong one against it; nothing is made yet.
+//   and counts a wrong one against it; nothing is made yet. It refuses everything `device.pair`
+//   would refuse about the code as it stands, so the web app makes the device's account only for
+//   a code that can still pair (#873).
 // - `device.pair` (the tablet's new account, with its session): checks the code again under its
 //   lock, uses it up and makes the shared device bound to that session and the device key's hash.
 // Stopping a paired device is `device.revoke`, as for every shared device (`staff.ts`).
@@ -72,6 +74,13 @@ export const DEVICE_CODE_SELECTOR_LENGTH = 3
  * read 2026-12-04).
  */
 export const DEVICE_CODE_VALID_SECONDS = 5 * 60
+
+/**
+ * The start of a code's pointer (a Better Auth `verification` row's identifier,
+ * `device-pairing:<selector>`): the web app writes and drops them, the worker's daily sweep
+ * removes the ones past their expiry (#873).
+ */
+export const DEVICE_PAIRING_POINTER_PREFIX = 'device-pairing:'
 
 /** The most codes an organisation may have waiting for a tablet at once. */
 export const DEVICE_CODE_LIVE_MAX = 5
@@ -267,7 +276,9 @@ export async function cancelDeviceCode(
 /**
  * `device.code_try`: the code typed on the tablet. Right: accepted with the device's id and name,
  * and nothing written. Wrong: one more wrong try on the code its selector finds, kept although the
- * answer is a refusal; the fifth locks the code. Past its five minutes: marked expired.
+ * answer is a refusal; the fifth locks the code. Past its five minutes: marked expired. Right, but
+ * a device row holds its device id already: refused `already_shared`, as `device.pair` would be,
+ * so no account is made for a pairing that cannot go through (#873).
  */
 export async function tryDeviceCode(
   stx: ServiceTx,
@@ -280,6 +291,11 @@ export async function tryDeviceCode(
     return refused(null, 'code_expired')
   }
   if (sameHash(code.codeHash, command.codeHash)) {
+    const [shared] = await stx.tx
+      .select({ id: sharedDevices.id })
+      .from(sharedDevices)
+      .where(eq(sharedDevices.id, code.deviceId))
+    if (shared !== undefined) return refused(null, 'already_shared')
     return accepted(null, { details: { deviceId: code.deviceId, name: code.name } })
   }
   // The answer is told from the count this command read; the count itself is raised in SQL. The
