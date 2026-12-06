@@ -640,6 +640,11 @@ export interface LogLine {
   readonly heldCount: number | null
   /** How many codes a `table_code.revealed` entry showed at once; null for any other entry. */
   readonly codeCount: number | null
+  /**
+   * How many tables an `alert.raised` entry of a floor alert counts (#960: new or gone tables), so
+   * its words say the count; absent or null for any other entry.
+   */
+  readonly alertCount?: number | null
   /** A payment's amount in minor units: with the tip for `night.view_full`, else without it. */
   readonly amountMinor: number | null
   /** The provider a payment's refund or dispute entry names (its kind); null for any other entry. */
@@ -970,6 +975,10 @@ export async function readLog(
             heldCount: typeof row.details.holdsCount === 'number' ? row.details.holdsCount : null,
             codeCount:
               row.kind === 'table_code.revealed' && typeof row.details.count === 'number'
+                ? row.details.count
+                : null,
+            alertCount:
+              row.kind === 'alert.raised' && typeof row.details.count === 'number'
                 ? row.details.count
                 : null,
             // A refund line names the refund's own amount, not the payment's (#222).

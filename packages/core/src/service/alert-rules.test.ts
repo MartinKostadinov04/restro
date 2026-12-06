@@ -6,6 +6,8 @@ import {
   CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
+  FLOOR_TABLES_GONE_KIND,
+  FLOOR_TABLES_NEW_KIND,
   MENU_CHANGED_A_LOT_KIND,
   ORDER_PACE_KIND,
   ORDER_RATE_KIND,
@@ -117,7 +119,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings and a big menu change outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change and the floor’s tables outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -132,6 +134,9 @@ describe('ruleOf (D120: who is told, how often)', () => {
         MENU_CHANGED_A_LOT_KIND,
         // #920: a POS vendor's outage is the team's whatever the anchor venue's hours.
         CONNECTIONS_PAUSED_TOGETHER_KIND,
+        // #960: a floor read runs at any hour; its new and gone tables are the owner's to sort.
+        FLOOR_TABLES_NEW_KIND,
+        FLOOR_TABLES_GONE_KIND,
       ].sort(),
     )
   })
@@ -235,5 +240,22 @@ describe('a guest’s song report (#530)', () => {
     expect(rule.push?.reminder).toBeNull()
     expect(rule.team).toBeNull()
     expect(SONG_REPORT_KIND).toBe('song_report')
+  })
+})
+
+describe('the floor’s new and gone tables (#960)', () => {
+  it('pushes to the people who tag tables once, at any hour, and to no group or team', () => {
+    for (const kind of [FLOOR_TABLES_NEW_KIND, FLOOR_TABLES_GONE_KIND]) {
+      const rule = ruleOf(kind, 'venue')
+      expect(rule.push).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
+      expect(rule.venueTelegram).toBeNull()
+      expect(rule.team).toBeNull()
+      expect(rule.outsideServiceHours).toBe(true)
+      expect([rule.untilDone ?? false, rule.closesByAnswer, rule.closesItself]).toEqual([
+        false,
+        false,
+        false,
+      ])
+    }
   })
 })

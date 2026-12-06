@@ -89,7 +89,7 @@ import {
   UndefinedBehaviour,
 } from '@restro/sim-pos'
 import fc from 'fast-check'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import { recoverPayments } from '../src/jobs/payment-recovery'
@@ -1624,6 +1624,65 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     const { row } = await drive(id)
     expect(row).toMatchObject({ state: 'released', reason: 'busy' })
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+  })
+
+  // D195, #960: a Payment table gone from the POS's floor is never claimed; the queue uses another
+  // or waits. (With every payment table of a bar gone, paying is off there: the Pay is refused.)
+  describe('a gone payment table (D195)', () => {
+    let pm1: string
+    let pm2: string
+    const setGone = (ids: readonly string[], state: 'missing' | 'active') =>
+      query(`update restro.places set state = $2 where table_id = any($1)`, [ids, state])
+    /** How often each payment table was taken (its lease's fence rises on every take). */
+    const takes = async () => {
+      const rows = await query<{ key: string; fence: string }>(
+        `select key, fence from restro.locks where scope = 'payment_table' and key = any($1)`,
+        [[pm1, pm2]],
+      )
+      const fence = (id: string) => Number(rows.find((row) => row.key === id)?.fence ?? 0)
+      return [fence(pm1), fence(pm2)] as const
+    }
+
+    beforeAll(async () => {
+      const rows = await query<{ id: string; number: string }>(
+        `select id, number from restro.tables where venue_id = $1 and number in ('PM1', 'PM2')`,
+        [demo.venueId],
+      )
+      pm1 = rows.find((row) => row.number === 'PM1')?.id as string
+      pm2 = rows.find((row) => row.number === 'PM2')?.id as string
+    })
+    afterEach(async () => {
+      await setGone([pm1, pm2], 'active')
+    })
+
+    it('is never claimed: the queue uses another', async () => {
+      // The queue offers the free tables in id order: the one it would take first is gone.
+      const pm1First = pm1 < pm2
+      await setGone([pm1First ? pm1 : pm2], 'missing')
+      const [pm1Before, pm2Before] = await takes()
+      const { row } = await drive(await held(1))
+      expect(row).toMatchObject({ settled: true, state: 'captured' })
+      expect(await takes()).toEqual(
+        pm1First ? [pm1Before, pm2Before + 1] : [pm1Before + 1, pm2Before],
+      )
+    })
+
+    it('is never claimed: with the other busy the queue waits, and takes it once it is back', async () => {
+      await setGone([pm1], 'missing')
+      sim.host.engine.waiter.addRound(PAYMENT_TABLES[1] as string, [{ article: '2001' }])
+      const [pm1Before] = await takes()
+      const id = await held(1)
+      expect(await preparePayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'queued',
+      })
+      expect(await stored(id)).toMatchObject({ state: 'queued', payment_table_id: null })
+      expect((await takes())[0]).toBe(pm1Before)
+      await setGone([pm1], 'active')
+      const { row } = await drive(id)
+      expect(row).toMatchObject({ settled: true, state: 'captured' })
+      expect((await takes())[0]).toBe(pm1Before + 1)
+    })
   })
 
   // Repair-review loops (A5). A hold is never left without a release or capture path, and the

@@ -1865,6 +1865,14 @@
       "title": "How do I use my own link?",
       "back": "Back to Tables & QR",
       "missing": "The guide is not available on this server. It is the file docs/guides/qr-links.md of the project."
+    },
+    "newTables": "{count, plural, one {# new table in {source}. Tag it in the Table manager.} other {# new tables in {source}. Tag them in the Table manager.}}",
+    "gone": {
+      "line": "{count, plural, one {# table is gone from {source}. Restro keeps it for at least 7 days in case it comes back.} other {# tables are gone from {source}. Restro keeps them for at least 7 days in case they come back.}}",
+      "removeNow": "Remove now",
+      "removeNowLabel": "Remove now: {count, plural, one {the table gone from {source}} other {the # tables gone from {source}}}",
+      "confirm": "Any printed codes on these tables will stop working.",
+      "left": "{left, plural, one {# table is open for phones or a payment is still using it, so it is removed once that ends.} other {# tables are open for phones or a payment is still using them, so they are removed once that ends.}}"
     }
   },
   "tablePage": {

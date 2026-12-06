@@ -24,6 +24,8 @@ import {
   digestMessage,
   doneButtonText,
   doneLine,
+  FLOOR_TABLES_GONE_KIND,
+  FLOOR_TABLES_NEW_KIND,
   linkedMessage,
   type MessageContext,
   PAUSED_KIND,
@@ -85,10 +87,23 @@ const RETRY_AFTER_MS = 30_000
 
 /**
  * The path a tap on a push opens: the venue's Log (D120 "a tap opens it in the Log"). A role without
- * the Log falls to Tonight's first view.
+ * the Log falls to Tonight's first view. The floor's new and gone tables (#960) open the Table
+ * manager, where the owner tags them or removes them.
  */
-export function pushUrlOf(venueId: string): string {
+export function pushUrlOf(venueId: string, kind?: string): string {
+  if (kind === FLOOR_TABLES_NEW_KIND || kind === FLOOR_TABLES_GONE_KIND) {
+    return venuePath(venueId, 'tables')
+  }
   return venuePath(venueId, 'tonight', { view: 'log' })
+}
+
+/** The kind a push's alerts open with: a floor alert's when every one of them is one (#960). */
+function floorKindOf(alerts: readonly (LoadedAlert | undefined)[]): string | undefined {
+  const kinds = alerts.map((alert) => alert?.planned.kind)
+  return kinds.length > 0 &&
+    kinds.every((kind) => kind === FLOOR_TABLES_NEW_KIND || kind === FLOOR_TABLES_GONE_KIND)
+    ? kinds[0]
+    : undefined
 }
 
 interface Recipient extends PushRecipient {
@@ -554,7 +569,7 @@ async function sendStep(deps: DeliveryDeps, input: StepInput): Promise<boolean> 
             title: message.title,
             body: message.body,
             tag: `${venue.id}:${carried[group.indexes[0] ?? 0]?.planned.kind ?? 'alert'}`,
-            url: pushUrlOf(venue.id),
+            url: pushUrlOf(venue.id, floorKindOf(group.indexes.map((index) => carried[index]))),
           }
           return group.recipients.flatMap((recipient) =>
             recipient.devices.map((device) => ({ device, payload })),

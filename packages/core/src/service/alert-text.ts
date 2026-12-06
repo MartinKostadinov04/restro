@@ -85,6 +85,13 @@ interface Strings {
   /** D191: a complete menu read was published as received; counts only, never an item. */
   readonly menuChangedALot: (venue: string, source: string, hidden: number, added: number) => string
   readonly menuChangedALotBody: string
+  /**
+   * #960: a floor reading's new tables and gone tables, counts only, never a table. The words are
+   * the web app's `tables.newTables` and `tables.gone.line` (a test pins them equal), after the
+   * venue's name.
+   */
+  readonly floorTablesNew: (venue: string, source: string, count: number) => string
+  readonly floorTablesGone: (venue: string, source: string, count: number) => string
   readonly pace: (venue: string, table: string) => string
   readonly rate: (venue: string, table: string) => string
   readonly unstable: (venue: string, source: string) => string
@@ -241,6 +248,14 @@ const EN: Strings = {
     `${venue}: the menu from ${source} changed a lot (${hidden} ${hidden === 1 ? 'item' : 'items'} gone, ${added} new)`,
   menuChangedALotBody:
     'Restro took the new menu and kept the venue’s own changes on the items still in it. Check it in the Studio.',
+  floorTablesNew: (venue, source, count) =>
+    count === 1
+      ? `${venue}: 1 new table in ${source}. Tag it in the Table manager.`
+      : `${venue}: ${count} new tables in ${source}. Tag them in the Table manager.`,
+  floorTablesGone: (venue, source, count) =>
+    count === 1
+      ? `${venue}: 1 table is gone from ${source}. Restro keeps it for at least 7 days in case it comes back.`
+      : `${venue}: ${count} tables are gone from ${source}. Restro keeps them for at least 7 days in case they come back.`,
   pace: (venue, table) => `${venue}: ${table} hit the order pace limit`,
   rate: (venue, table) => `${venue}: ${table} changed its order too fast`,
   unstable: (venue, source) => `${venue}: the connection to ${source} is unstable`,
@@ -413,6 +428,14 @@ const BG: Strings = {
     `${venue}: менюто от ${source} се промени много (${hidden} ${hidden === 1 ? 'артикул изчезна' : 'артикула изчезнаха'}, ${added} ${added === 1 ? 'е нов' : 'са нови'})`,
   menuChangedALotBody:
     'Restro прие новото меню и запази промените на заведението по артикулите, които са останали в него. Проверете го в студиото.',
+  floorTablesNew: (venue, source, count) =>
+    count === 1
+      ? `${venue}: 1 нова маса в ${source}. Отбележете я в „Управление на масите“.`
+      : `${venue}: ${count} нови маси в ${source}. Отбележете ги в „Управление на масите“.`,
+  floorTablesGone: (venue, source, count) =>
+    count === 1
+      ? `${venue}: 1 маса изчезна от ${source}. Restro я пази поне 7 дни, в случай че се върне.`
+      : `${venue}: ${count} маси изчезнаха от ${source}. Restro ги пази поне 7 дни, в случай че се върнат.`,
   pace: (venue, table) => `${venue}: ${table} достигна лимита за поръчки`,
   rate: (venue, table) => `${venue}: поръчката на ${table} се променя твърде бързо`,
   unstable: (venue, source) => `${venue}: връзката с ${source} е нестабилна`,
@@ -716,6 +739,16 @@ export function alertMessage(
           countIn(alert.details.added),
         ),
         body: words.menuChangedALotBody,
+      }
+    case 'floor_tables_new':
+      return {
+        title: words.floorTablesNew(venueName, source, countIn(alert.details.count)),
+        body: '',
+      }
+    case 'floor_tables_gone':
+      return {
+        title: words.floorTablesGone(venueName, source, countIn(alert.details.count)),
+        body: '',
       }
     case 'order_pace':
       return { title: words.pace(venueName, table), body: '' }

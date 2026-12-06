@@ -34,6 +34,8 @@ export {
   CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
+  FLOOR_TABLES_GONE_KIND,
+  FLOOR_TABLES_NEW_KIND,
   type KindRule,
   MENU_CHANGED_A_LOT_KIND,
   ORDER_PACE_KIND,
@@ -230,6 +232,7 @@ export {
   SERVICE_STATEMENT_TIMEOUT,
   type ServiceOptions,
 } from './engine'
+export { GONE_ARCHIVE_REASONS, MAX_GONE_TABLES, TABLE_LINKED_REASON } from './gone-tables'
 export { holdsOperatorGrant } from './grants'
 export {
   type HoldRow,
@@ -279,6 +282,7 @@ export {
   reportGuestEvents,
 } from './guest'
 export { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
+export { tableCountsAsGuest, tableIsGone, tableIsNotGone } from './guest-tables'
 export { identifyStaffByPin, type PinIdentity } from './identify'
 export {
   firstIdleCheckAt,

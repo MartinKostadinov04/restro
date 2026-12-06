@@ -1,8 +1,9 @@
 // The floor reading job (#71) on Postgres through its real code, against a real simulator server
 // over HTTP (`createSimServer`, the one `pnpm sim:serve` runs): Demo Bar's two bars, twelve tables
 // and four payment tables come out of `readFloor` into the venue; a partial reading concludes
-// nothing; a vanished table pauses its open sitting (never ends it) and a returned one lifts the
-// pause; two venues share one POS instance (picking their halls or bars, taking turns on one
+// nothing; a vanished table is gone (D195), pauses its open sitting (never ends it) and a returned
+// one lifts the pause; a complete reading is adopted however many tables it no longer lists, an
+// empty one is held, and a table gone long enough is archived; two venues share one POS instance (picking their halls or bars, taking turns on one
 // budget, stopped together by one connection pause); and a `sim` instance is refused in
 // production, before the host is asked.
 import { type IntegrationId, JOB_NAMES, newId, type VenueId } from '@restro/core'
@@ -314,22 +315,73 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     expect(lifted[0]?.lift_reason).toBe('table_returned')
   })
 
-  // #942: a held read says so in its run's details (the history's "Held" badge reads them), with
-  // its counts; nothing goes missing and no note carries the worker's text.
-  it('records a held absence conclusion as absence_held with its counts, and marks nothing missing', async () => {
+  const alertsOf = (venueId: string) =>
+    query<{ kind: string; details: { count: number } }>(
+      `select kind, details from restro.alerts where venue_id = $1 and kind like 'floor_tables_%' order by kind`,
+      [venueId],
+    )
+
+  // D195: a complete reading is adopted, however many tables it no longer lists (the 30% hold is
+  // gone); the owner gets one grouped notification with the count; the history holds nothing.
+  it('adopts a complete reading that no longer lists ten of sixteen tables, with one grouped notification', async () => {
     resetSim()
-    const demo = await venue('Held Bar', await liveInstance())
+    const demo = await venue('Adopt Bar', await liveInstance())
     await read(demo)
     const before = await tablesOf(demo.venueId)
     expect(before).toHaveLength(16)
-    // Ten of the sixteen tables leave the POS in one go: far more than the hold lets through.
+    expect(await alertsOf(demo.venueId)).toEqual([
+      { kind: 'floor_tables_new', details: expect.objectContaining({ count: 16 }) },
+    ])
     const state = sim.host.engine.state
     state.tables.splice(0, 10)
 
     const outcome = await read(demo)
     expect(outcome).toMatchObject({
       kind: 'read',
-      counters: { tables_listed: 6, tables_vanished: 0, sittings_paused: 0 },
+      counters: { tables_listed: 6, tables_vanished: 10, tables_archived: 0, tables_new: 0 },
+    })
+    // Gone, not deleted and not archived.
+    expect(await tablesOf(demo.venueId)).toEqual(before)
+    const missing = await query<{ missing_reads: number }>(
+      `select missing_reads from restro.places where integration_id = $1 and state = 'missing'`,
+      [demo.integrationId],
+    )
+    expect(missing.map((place) => place.missing_reads)).toEqual(Array(10).fill(1))
+    const alerts = await alertsOf(demo.venueId)
+    expect(alerts).toEqual([
+      { kind: 'floor_tables_gone', details: expect.objectContaining({ count: 10 }) },
+      { kind: 'floor_tables_new', details: expect.objectContaining({ count: 16 }) },
+    ])
+    // Counts only: no table's name or number rides on the alert.
+    expect(JSON.stringify(alerts)).not.toMatch(/"number"|"name"/)
+
+    const runs = await runsOf(demo.venueId)
+    expect(runs.at(-1)?.status).toBe('completed')
+    expect(runs.at(-1)?.details).not.toHaveProperty('absence_held')
+
+    // The reading after counts a second miss and notifies nothing again.
+    await read(demo)
+    const counted = await query<{ missing_reads: number }>(
+      `select missing_reads from restro.places where integration_id = $1 and state = 'missing'`,
+      [demo.integrationId],
+    )
+    expect(counted.map((place) => place.missing_reads)).toEqual(Array(10).fill(2))
+    expect(await alertsOf(demo.venueId)).toHaveLength(2)
+  })
+
+  // #942: a reading that lists no tables concludes nothing; its run says so in `absence_held`.
+  it('holds a reading that lists no tables: records absence_held, marks nothing missing', async () => {
+    resetSim()
+    const demo = await venue('Held Bar', await liveInstance())
+    await read(demo)
+    const before = await tablesOf(demo.venueId)
+    expect(before).toHaveLength(16)
+    sim.host.engine.state.tables.splice(0)
+
+    const outcome = await read(demo)
+    expect(outcome).toMatchObject({
+      kind: 'read',
+      counters: { tables_listed: 0, tables_vanished: 0, sittings_paused: 0 },
     })
     expect(await tablesOf(demo.venueId)).toEqual(before)
     const missing = await query(
@@ -341,15 +393,86 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     const runs = await runsOf(demo.venueId)
     const held = runs.at(-1)
     expect(held?.status).toBe('completed')
-    expect(held?.details.absence_held).toEqual({
-      reason: 'too_many_missing',
-      would_hide: 10,
-      active: 16,
-    })
+    expect(held?.details.absence_held).toEqual({ reason: 'empty_read', would_hide: 16, active: 16 })
     expect(held?.details.notes).toEqual([])
     expect(held?.details).not.toHaveProperty('note_codes')
-    // The read before it held nothing.
     expect(runs.at(-2)?.details).not.toHaveProperty('absence_held')
+    expect((await alertsOf(demo.venueId)).map((alert) => alert.kind)).toEqual(['floor_tables_new'])
+  })
+
+  // D195 §4: a table gone 7 days over 3 complete readings is archived by the reading, its code
+  // file queued for removal; one still open for phones waits.
+  it('archives a table gone 7 days over 3 complete readings, leaving one open for phones', async () => {
+    resetSim()
+    const demo = await venue('Archive Bar', await liveInstance())
+    await read(demo)
+    const tables = await tablesOf(demo.venueId)
+    const t9 = tables.find((table) => table.number === '9')
+    const t10 = tables.find((table) => table.number === '10')
+    if (t9 === undefined || t10 === undefined) throw new Error('no tables 9 and 10')
+    await query(
+      `update restro.tables set tag = 'guest', qr_token = replace(id, 'tb_', 'code_'),
+              qr_code_hash = encode(sha256(convert_to(id, 'UTF8')), 'hex')
+        where id = $1`,
+      [t9.id],
+    )
+    await query(
+      `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'one', 'staff', 'system', 'test')`,
+      [newId('st'), tenantId, demo.venueId, t10.id, new Date().toISOString().slice(0, 10)],
+    )
+    const state = sim.host.engine.state
+    for (const number of ['9', '10']) {
+      state.tables.splice(
+        state.tables.findIndex((table) => table.number === number),
+        1,
+      )
+    }
+    await read(demo)
+    // Two readings so far; the next one is the third, a week on.
+    await query(
+      `update restro.places set missing_since = now() - interval '8 days', missing_reads = 2
+        where table_id = any($1)`,
+      [[t9.id, t10.id]],
+    )
+    const sent: { name: string; data: unknown }[] = []
+    simClock.advance(1100)
+    const outcome = await readFloorOf(
+      {
+        ...env(),
+        enqueue: async (name, data) => {
+          sent.push({ name, data })
+          return null
+        },
+      },
+      { tenantId, integrationId: demo.integrationId, venueId: demo.venueId },
+      { sim: policy, budgets: simBudgets(simClock) },
+    )
+    expect(outcome).toMatchObject({
+      kind: 'read',
+      counters: { tables_vanished: 0, tables_archived: 1, archive_left: 1 },
+    })
+    const after = await tablesOf(demo.venueId)
+    expect(after.find((table) => table.id === t9.id)?.archived_at).not.toBeNull()
+    expect(after.find((table) => table.id === t10.id)?.archived_at).toBeNull()
+    const [code] = await query<{ qr_code_hash: string; qr_token: string }>(
+      'select qr_code_hash, qr_token from restro.tables where id = $1',
+      [t9.id],
+    )
+    expect(sent).toEqual([
+      {
+        name: JOB_NAMES.publishTableTokens,
+        data: expect.objectContaining({
+          venueId: demo.venueId,
+          retired: expect.arrayContaining([code?.qr_code_hash, code?.qr_token]),
+        }),
+      },
+    ])
+    // No new notification: nothing went this reading.
+    expect((await alertsOf(demo.venueId)).map((alert) => alert.kind)).toEqual([
+      'floor_tables_gone',
+      'floor_tables_new',
+    ])
   })
 
   it('shares one POS instance between two venues that pick their halls or their bars', async () => {

@@ -64,6 +64,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
+import { tableIsNotGone } from './guest-tables'
 import {
   freePaymentTable,
   type LeaseKey,
@@ -457,6 +458,8 @@ export function paymentClaimTable() {
                   inArray(venueTables.id, command.freeTables),
                   eq(venueTables.isPaymentTable, true),
                   isNull(venueTables.archivedAt),
+                  // Gone from the POS's floor since the worker read it (D195, #960): not taken.
+                  tableIsNotGone,
                   sameBar,
                 ),
               )
