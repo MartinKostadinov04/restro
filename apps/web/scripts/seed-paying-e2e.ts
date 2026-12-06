@@ -147,6 +147,12 @@ async function seed(): Promise<void> {
       const mapped = await mapBarsyVenue(pool, tenantId, integrationId, 1, venueId)
       if (!mapped.ok) throw new Error('the venue could not be mapped to the simulated POS')
     }
+    // A POS table starts Not assigned (D194 §2): the guests' tables are Guest, as the owner tags
+    // them (a payment table the tests tag stays Payment).
+    await owner.query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [venueId],
+    )
     await owner.query(
       `update restro.integrations
           set config = config || jsonb_build_object('service_capabilities', $2::jsonb)

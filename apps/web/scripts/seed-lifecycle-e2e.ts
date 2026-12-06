@@ -115,14 +115,16 @@ async function clearOrganization(organizationId: string): Promise<void> {
 /**
  * Gives the table a code as one from before #70 is kept (in plain beside its hash, not sealed), as
  * the database owner: a new code is sealed for the worker, and the test needs to know it. The
- * worker's seal job seals it like any other old code.
+ * worker's seal job seals it like any other old code. The till's table starts Not assigned (D194
+ * §2): a code makes it Guest, as the owner's tag would.
  */
 async function giveKnownCode(tableId: string): Promise<string> {
   const owner = new pg.Pool({ connectionString: process.env.DATABASE_URL_OWNER, max: 1 })
   try {
     const code = newTableToken()
     await owner.query(
-      'update restro.tables set qr_token = $1, qr_code_hash = $2, qr_code_sealed = null where id = $3',
+      `update restro.tables set tag = 'guest', qr_token = $1, qr_code_hash = $2, qr_code_sealed = null
+        where id = $3`,
       [code, await hashTableCode(code), tableId],
     )
     return code
