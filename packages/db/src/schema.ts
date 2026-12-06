@@ -4752,7 +4752,7 @@ export const songSettings = restro.table(
     /** Whether a guest's name may show at all; each guest still chooses his own (D162; D171: on). */
     showGuestNames: boolean('show_guest_names').notNull().default(true),
     /**
-     * How many free requests one guest may have waiting at once (D193, D171: 1). Only requests still
+     * How many free requests one guest may have waiting at once (D193: 1). Only requests still
      * waiting count, not those already with the DJ; paid requests are never capped. A guest is the
      * song-session cookie, per venue.
      */

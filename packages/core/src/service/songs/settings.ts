@@ -1,7 +1,8 @@
 // The venue's song-request settings and its prices (ticket #521; D162, D169, D171).
 //
-// D171 lists exactly eleven settings (D193 adds the free-request limit) and their defaults, and two of them are not on one screen with
-// the rest:
+// D171 lists ten settings and their defaults, and D193 adds an eleventh: the limit on how many
+// free requests one guest may have waiting. Two of the eleven are not on one screen with the
+// rest:
 //
 // - **The size of the awaiting-play set is the DJ's too**: "adjustable from the DJ's own screen as
 //   well, because the person who knows the number is the DJ." So it has a command of its own under
