@@ -2941,7 +2941,10 @@
     "lg_sq_settings_set_size": "The awaiting-play set was resized",
     "lg_sq_settings_prices": "Song request prices changed",
     "lg_sq_other": "Song request changed",
-    "lg_w_table_tag": "a table’s tag"
+    "lg_w_table_tag": "a table’s tag",
+    "lg_w_table_link": "the {source} table a table stands for",
+    "lg_w_tables_removed": "gone tables removed",
+    "lg_w_tables_archived": "gone tables removed automatically"
   },
   "reservations": {
     "title": "Reservations",

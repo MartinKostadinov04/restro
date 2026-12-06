@@ -1,10 +1,10 @@
 // The owner's pay-first choices on the service write path (#216; D113, D122 §5): the venue's item
 // default and whether pay-first applies at every table (Settings › Paying), and an area's or a table's
-// own choice (Tables & QR). One command, patch-shaped: it changes exactly one thing and merges it
+// own choice (the Table manager). One command, patch-shaped: it changes exactly one thing and merges it
 // into the saved settings under the venue's row lock (core/apply's `patchPayFirstSettingsIn`), so two
 // saves of different tables both stay and a deleted table never blocks one. A settings change: the
 // person's own sign-in of the last 15 minutes. The venue's choices need `settings.connect_payments`
-// (Paying), an area's or a table's `settings.payment_tables` (Tables & QR). One `settings.changed`
+// (Paying), an area's or a table's `settings.payment_tables` (the Table manager). One `settings.changed`
 // `record` Log entry per change. Undo calls the same command with the previous value.
 
 import { areas, type DbPool, integrations, places, venueTables, withTenant } from '@restro/db'
@@ -146,7 +146,7 @@ export async function readPayFirstOverview(
   })
 }
 
-/** What Tables & QR needs to draw its pay-first rows (#217). */
+/** What the Table manager needs to draw its pay-first rows (#217). */
 export interface PayFirstTablesBoard {
   /** Pay first can take effect at the venue (as the Paying card): card payments on, a POS that opens a bill. */
   readonly possible: boolean

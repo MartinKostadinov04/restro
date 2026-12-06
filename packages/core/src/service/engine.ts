@@ -141,7 +141,7 @@ export interface OwedJobs {
   readonly paymentSteps: readonly PaymentJob[]
 }
 
-// The transaction as a job queue's `db` is core/apply's (`queue-executor.ts`): the Tables & QR
+// The transaction as a job queue's `db` is core/apply's (`queue-executor.ts`): the Table manager
 // writes queue the booking file through it too.
 export type { QueueExecutor }
 

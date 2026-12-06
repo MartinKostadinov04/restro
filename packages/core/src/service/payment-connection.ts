@@ -144,7 +144,7 @@ export async function paymentTableFacts(
   }
 }
 
-/** What Tables & QR shows about payment tables: the queues still lacking one, and each table's bar. */
+/** What the Table manager shows about payment tables: the queues still lacking one, and each table's bar. */
 export interface PaymentTableBoard {
   readonly queuesMissing: readonly QueueWithoutPaymentTable[]
   /** Our `tb_` id of every table the POS gave a bar, with that bar. */

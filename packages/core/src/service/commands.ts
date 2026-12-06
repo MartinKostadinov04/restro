@@ -641,7 +641,7 @@ export const SERVICE_COMMANDS = {
     handle: setPayingChoices,
   }),
   // #216: pay first. The venue's choices (Paying) need the right to connect payments, an area's or a
-  // table's (Tables & QR) the right to mark payment tables. A settings change, serialised on the
+  // table's (the Table manager) the right to mark payment tables. A settings change, serialised on the
   // venue's row: two saves of different tables both stay.
   'pay_first.set': defineCommand({
     payingState: true,

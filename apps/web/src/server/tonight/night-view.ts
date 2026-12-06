@@ -383,6 +383,9 @@ function causeWordOf(line: LogLine): CauseWord | null {
 export type SettingWord =
   | 'pay_table'
   | 'table_tag'
+  | 'table_link'
+  | 'tables_removed'
+  | 'tables_archived'
   | 'hours'
   | 'limits'
   | 'location'
@@ -416,6 +419,11 @@ const SETTING_REASON_WORDS: Readonly<Record<string, SettingWord>> = {
   payment_table: 'pay_table',
   // The owner's tag of a POS table (D194): Not assigned, Guest or Payment.
   table_tag: 'table_tag',
+  // A Guest table linked to another POS table (Change), the owner's Remove now, and the worker's
+  // automatic archive of gone tables (D194, D195).
+  table_linked: 'table_link',
+  tables_removed: 'tables_removed',
+  tables_archived: 'tables_archived',
   telegram_linked: 'telegram',
   telegram_left: 'telegram',
   pay_first: 'pay_rule',
