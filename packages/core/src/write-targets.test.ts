@@ -76,6 +76,11 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   // a cache of an outside system's own objects. Written by `song-catalogue.ts` alone (#522), which
   // is why it is in SERVICE_WRITE_TARGETS below and not in SONG_TABLES.
   songs: 'songs',
+  // What one venue's guests have spent of the platform's daily music-search ration (#963): a
+  // counter of the search layer's own, keyed by the venue and the service's quota day. Written by
+  // `music-share.ts` alone, like `songs` by its own writer, which is why it is in
+  // SERVICE_WRITE_TARGETS below and not in SONG_TABLES.
+  musicVenueSearches: 'music_venue_searches',
 }
 
 /**
@@ -202,6 +207,10 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   // `songs/commands.ts`, and by nothing else in the repo (the test below, and the
   // dependency-cruiser rule `song-catalogue-only-from-its-two-callers`).
   'songs',
+  // #963: a venue's share of the platform's daily music-search ration. Written by
+  // `music-share.ts` and by nothing else in the repo (the test below), never by a command of
+  // `songs/commands.ts`: it is the search layer's own counter, not a row of a venue's night.
+  'musicVenueSearches',
 ]
 
 function sourceFiles(dir: string): string[] {
@@ -393,6 +402,27 @@ describe('the write-target guard', () => {
         return [
           ...drizzleWriteTargets(text).filter((name) => name === 'songs'),
           ...sqlWriteTargets(text).filter((name) => name === 'songs'),
+        ].map((name) => `${relative(repoRoot, file).replaceAll(sep, '/')}: ${name}`)
+      })
+    expect(found).toEqual([])
+  })
+
+  // #963: the per-venue share of the music-search ration has one writer too, pinned the same way
+  // as the catalogue's above — a counter that two writers increment is a counter that counts
+  // nothing. Who may *call* it is `core-service-only-from-service-callers`. Only tightens (D67).
+  it('only `music-share.ts` writes `music_venue_searches`, anywhere in the repo (#963)', () => {
+    const writer = join(serviceRoot, 'music-share.ts')
+    expect(existsSync(writer)).toBe(true)
+    expect(drizzleWriteTargets(readFileSync(writer, 'utf8'))).toContain('musicVenueSearches')
+    const files = ['apps', 'packages'].flatMap((top) => sourceFiles(join(repoRoot, top)))
+    const found = files
+      .filter((file) => file !== writer)
+      .filter((file) => !file.startsWith(join(repoRoot, 'packages', 'db') + sep))
+      .flatMap((file) => {
+        const text = readFileSync(file, 'utf8')
+        return [
+          ...drizzleWriteTargets(text).filter((name) => name === 'musicVenueSearches'),
+          ...sqlWriteTargets(text).filter((name) => name === 'music_venue_searches'),
         ].map((name) => `${relative(repoRoot, file).replaceAll(sep, '/')}: ${name}`)
       })
     expect(found).toEqual([])

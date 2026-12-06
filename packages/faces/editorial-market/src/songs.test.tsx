@@ -291,6 +291,38 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
     expect(screen.getByTestId('song-source-mark')).toBeTruthy()
   })
 
+  // #963: two limits narrow the search, and each says what it means for him. The night's own
+  // ration holds until the night is over; one room's own brake lifts in minutes. Neither counts
+  // anything out loud (D165), and neither is a refusal: whatever we hold ourselves still shows.
+  it('says the limit that narrowed the search in that limit’s own words', () => {
+    const { unmount } = draw(locale, { query: 'presl', searchStatus: 'done', narrowed: 'tonight' })
+    expect(readable(document.body)).toContain(words.search.narrowed)
+    expect(readable(document.body)).not.toContain(words.search.narrowedForNow)
+    unmount()
+    draw(locale, { query: 'presl', searchStatus: 'done', narrowed: 'forNow' })
+    expect(readable(document.body)).toContain(words.search.narrowedForNow)
+    expect(readable(document.body)).not.toContain(words.search.narrowed)
+  })
+
+  it('promises no time and counts nothing in either narrowed line', () => {
+    for (const line of [words.search.narrowed, words.search.narrowedForNow]) {
+      expect(line).not.toMatch(TIME_PROMISE)
+      expect(line).not.toMatch(DURATION)
+      expect(line).not.toMatch(/\d/)
+    }
+    expect(words.search.narrowedForNow).not.toBe(words.search.narrowed)
+  })
+
+  it('lets the narrowed line explain an empty list, and says "nothing found" only when it is not', () => {
+    const { unmount } = draw(locale, { query: 'presl', searchStatus: 'done', hits: [] })
+    expect(readable(document.body)).toContain(words.search.none)
+    unmount()
+    draw(locale, { query: 'presl', searchStatus: 'done', hits: [], narrowed: 'forNow' })
+    const read = readable(document.body)
+    expect(read).toContain(words.search.narrowedForNow)
+    expect(read).not.toContain(words.search.none)
+  })
+
   // D182 point 6, Martin 12-04: the mark shows once for each block of provider-sourced titles
   // and never on a row. Counted, so a mark added to a row fails here.
   const marks = (root: ParentNode) => root.querySelectorAll('[data-testid="song-mark-block"]')

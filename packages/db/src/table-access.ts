@@ -248,6 +248,11 @@ export const TABLE_ACCESS = {
   // each rationed call and never deletes one; the purge role drops the days gone by, which is the
   // third system table it may delete from (Martin's yes, 11-30).
   music_searches: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // One venue's share of that same ration (migration 0080; #963): tenant data, unlike the row
+  // above, because it counts what one venue's guests did and not what the platform's key spent.
+  // The app upserts it before each rationed call and never deletes one; the purge erases the rows
+  // with the venue (`VENUE_SERVICE_TABLES` in the worker's purge job), and there is no age sweep.
+  music_venue_searches: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
 
   // The guest events (migration 0045; D142; ticket #335): what a guest's phone did, append-only
   // and free of personal data. Written only by `recordEvents()` in `@restro/core/events`, so the

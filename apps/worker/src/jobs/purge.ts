@@ -362,6 +362,9 @@ const VENUE_SERVICE_TABLES = [
   'song_nights',
   'song_settings',
   'song_prices',
+  // What this venue's guests spent of the platform's daily music-search ration (#963): counters
+  // keyed by the venue and the service's quota day, which nothing else refers to.
+  'music_venue_searches',
   'sent_order_notes',
   'table_orders',
   'waiter_calls',

@@ -548,8 +548,13 @@ export interface SongsBinding {
   readonly setQuery: (query: string) => void
   readonly searchStatus: SongSearchStatus
   readonly hits: readonly SongChoice[]
-  /** The answer is narrower tonight (the ration is spent, or the service is away). */
-  readonly narrowed: boolean
+  /**
+   * The answer is narrower than usual, and which line says so (#963). `tonight`: it holds until
+   * the night is over — the platform's daily ration or this venue's share of it is spent, or the
+   * service is away. `forNow`: it lifts within minutes, because too many searches have come from
+   * this network. `false`: the search was not narrowed. Never a count of anything (D165).
+   */
+  readonly narrowed: false | 'tonight' | 'forNow'
   readonly searchWider: () => void
   readonly picked: SongChoice | null
   readonly pick: (song: SongChoice | null) => void

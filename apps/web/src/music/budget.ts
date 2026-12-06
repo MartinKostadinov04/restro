@@ -43,6 +43,20 @@ export const SERVICE_SEARCH_CEILING = 100
 export const DAILY_SEARCH_RATION = 90
 
 /**
+ * What **one venue** may spend of that day while any other venue has spent anything on it: a third
+ * of the ration (#963). One key serves every venue (D182), so without this one room's guests — or
+ * one script on their wi-fi — could end the wider search for every other club until the quota day
+ * turns, and the venue that spent the day need not be the venue that loses it.
+ *
+ * A third, and not a flat third: a venue that is the **only** one to have spent anything on the
+ * quota day may spend the whole remaining ration (`spendVenueSearchShare`). With one club live, a
+ * flat third would cut it off at 30 while we pay for 90 and leave 60 unused every day; with two
+ * live, each is held to its third again. Past its share a venue's guests get the narrower search
+ * D174 already describes, while the other venues still have units.
+ */
+export const VENUE_SEARCH_SHARE = Math.floor(DAILY_SEARCH_RATION / 3)
+
+/**
  * Where the log says the day is running out: three quarters of the ration (67 of 90). Early enough
  * for Martin to see it in the evening's logs and ask the service for more, late enough not to cry
  * wolf on a busy Saturday. No alert row and no e-mail: this is operational noise about the
