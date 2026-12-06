@@ -4960,7 +4960,8 @@ export const songRequests = restro.table(
     index('song_requests_night_idx').on(t.venueId, t.serviceDate, t.askedAt),
     // The requests this guest asked for himself (his supports are his own rows).
     index('song_requests_session_idx').on(t.tenantId, t.guestSessionHash, t.askedAt.desc()),
-    // The release sweep: the held requests whose time is running out (D163).
+    // The release sweep: the requests whose time is running out (D163). Since D193 a free request
+    // carries a release time too, and it held nothing to release.
     index('song_requests_release_by_idx').on(t.releaseBy).where(sql`${t.releaseBy} is not null`),
     check('song_requests_id_format', sql`${t.id} ~ '^sq_[0-9A-Za-z]+$'`),
     check(
