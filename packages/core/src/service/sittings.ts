@@ -753,9 +753,11 @@ export async function setTableTag(
   if (!leavesPayment && tag === 'payment' && command.tag !== 'payment') {
     return refused(null, 'busy')
   }
-  // Only a Guest table is open for phones: no other tag while it is (D194 §11).
+  // Only a Guest table is open for phones: no other tag while it is (D194 §11). Only a Guest table
+  // can be open (opening any other is refused), so no other looks for a sitting: one leaving
+  // Payment holds its lease and its row already, and a sitting comes before both (`lock-order.ts`).
   if (
-    tag !== null &&
+    tag === 'guest' &&
     command.tag !== 'guest' &&
     (await stx.rows.openSitting(command.tableId, 'share')) !== null
   ) {
