@@ -46,7 +46,9 @@ import {
   type ServiceTx,
 } from './definition'
 import { DEVICE_PAIRING_COMMANDS } from './device-pairing'
+import { floorTablesGone, floorTablesNew } from './floor-alerts'
 import { tableReturned, tableVanished } from './floor-pause'
+import { archiveGoneTables, linkPosTable, removeGoneTables } from './gone-tables'
 import { SHARE_COMMANDS } from './group-payment'
 import { menuChangedALot } from './menu-change'
 import { markNightReportSent } from './night-report-sent'
@@ -441,6 +443,10 @@ export const SERVICE_COMMANDS = {
     idempotency: 'by_nature',
     handle: setTableTag,
   }),
+  // #960: the owner's Remove now of the tables gone from the POS (D195 §2), and the link of a
+  // listed Guest table to another POS table (D194 §9), with the tag's right and fresh sign-in.
+  'tables.remove_gone': removeGoneTables(),
+  'table.link': linkPosTable(),
   // #79: staff lift a table's Unconfirmed or guard pause; pause all bars or one; a manager lifts.
   'table.resume': staffOnTable('table.resume', 'tables.resume', resumeTable),
   'ordering.pause': pauseOrdering(),
@@ -745,6 +751,11 @@ export const SERVICE_COMMANDS = {
   // The floor reading (#71): a vanished table pauses its sitting, a returned one lifts the pause.
   'floor.table_vanished': tableVanished(),
   'floor.table_returned': tableReturned(),
+  // #960: the automatic archive of gone tables (D195 §4), and the owner's notifications of new and
+  // gone tables (counts only).
+  'floor.archive_gone': archiveGoneTables(),
+  'floor.tables_new': floorTablesNew(),
+  'floor.tables_gone': floorTablesGone(),
   // #74: a reading of the table's bill, which ends the sitting when it shows the bill closed.
   'reading.record': recordReading(),
   // #77: a sent order's way to the POS: the slot, each state, and the sweep of a dead worker's.

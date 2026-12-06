@@ -117,6 +117,7 @@ import {
   SHARE_CAPTURE_TRIES,
   sentOrderLinesOf,
   type TablePayment,
+  tableIsNotGone,
   tableLabel,
   tablePaymentOf,
 } from '@restro/core/service'
@@ -1291,6 +1292,9 @@ const queueStep: RouteStep = async (env, target, payment, deps) => {
             eq(venueTables.venueId, target.venueId),
             eq(venueTables.isPaymentTable, true),
             isNull(venueTables.archivedAt),
+            // A Payment table gone from the POS's floor (D195) is never offered: lines are never
+            // moved to a table the POS no longer lists (#960).
+            tableIsNotGone,
             payment.barId === null
               ? isNull(venueTables.barId)
               : eq(venueTables.barId, payment.barId),

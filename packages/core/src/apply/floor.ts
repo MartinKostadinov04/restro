@@ -10,12 +10,21 @@
 // Rules:
 // - A reading that is not complete concludes nothing and writes nothing (rule 6, D122 §6). The
 //   caller passes the connector's `Reading`; the refusal is made here so no caller can forget it.
-// - A table the reading no longer lists is marked `missing`, never deleted, never archived, and
-//   its code stays: its open sitting pauses rather than ends (verification, platform row 20), which
-//   the caller does through `applyService`, with the ids this returns. One that is listed again
-//   comes back `active` (and is returned so the pause can lift). Even a complete reading that lists
-//   nothing, or far less than we hold, is held and marks nothing (the same net as the places read,
-//   T62).
+// - A complete reading is adopted however much it changes (D194 §10, which amends D191 §5): a
+//   table it no longer lists is gone (D195 §1), whatever its tag. Its place is marked `missing`
+//   with the time it went (`missing_since`) and a count of the complete readings that have not
+//   listed it (`missing_reads`, 1 for the reading that made it gone, +1 for each later one). It is
+//   never deleted and keeps its tag and its code; it counts nowhere (`guest-tables.ts`), and its
+//   open sitting pauses rather than ends (verification, platform row 20), which the caller does
+//   through `applyService`, with the ids this returns. One that is listed again comes back
+//   `active` with both counters cleared (and is returned so the pause can lift). Nothing relinks
+//   a table by itself (D194 §10).
+// - A complete reading that lists no table at all concludes nothing: nothing goes missing and no
+//   gone table counts a reading (D194 §10, D195 §4). It is held as `empty_read`.
+// - A gone table that has been gone `GONE_ARCHIVE_AFTER_MS` and missed `GONE_ARCHIVE_AFTER_READS`
+//   complete readings is due to be archived (D195 §4): its id is returned in `dueForArchive`, and
+//   the caller archives it through `applyService` (`floor.archive_gone`), which leaves out a table
+//   open for phones and a Payment table a payment holds until that ends.
 // - A bar is optional (D124 §1): only bars the POS reports are written, never a made-up one; a
 //   table whose POS says no bar has `bar_id` null. A bar the reading no longer lists is archived,
 //   never deleted. A bar's name follows the POS (it is never edited in Restro).
@@ -36,7 +45,7 @@
 
 import { bars, type DbPool, integrations, venues, venueTables } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { and, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import type { LinkStateName } from '../change-set'
@@ -59,10 +68,15 @@ import {
   SERVICE_CAPABILITIES_CONFIG_KEY,
   storedServiceCapabilities,
 } from '../service-capabilities-config'
-import { type AbsenceHeld, absenceHold } from '../sync/absence-hold'
+import type { AbsenceHeld } from '../sync/absence-hold'
 import { lockTenantDocument } from './lock'
 import { mirrorTillTables } from './till-tables'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
+
+/** A gone table is archived once it has been gone this long (D195 §4: a club's full week)… */
+export const GONE_ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+/** …and at least this many complete floor readings have not listed it (D195 §4). */
+export const GONE_ARCHIVE_AFTER_READS = 3
 
 /** Longest table number the platform keeps (`tables.number`). */
 const MAX_NUMBER = 40
@@ -98,15 +112,26 @@ export type FloorApplied =
       readonly listed: number
       readonly tablesCreated: number
       readonly tablesUpdated: number
-      /** Table ids newly marked missing: their open sittings pause (never end). */
+      /** Table ids newly gone (D195 §1): their open sittings pause (never end). */
       readonly vanished: readonly string[]
       /** Table ids listed again after being missing: their pause lifts. */
       readonly returned: readonly string[]
       /**
-       * Set when the reading's absence conclusion was held back (an empty or far smaller floor):
-       * why, how many tables would have gone missing and how many were active before (#942).
+       * Set when the reading's absence conclusion was held back (a reading that lists no table,
+       * D194 §10): why, how many tables would have gone missing and how many were active before
+       * (#942). A complete reading that lists tables is never held, however much it changes.
        */
       readonly held: AbsenceHeld | null
+      /**
+       * Tables new to the venue in this run, made or listed again after an archive, each Not
+       * assigned with the New badge (D194 §3): the count of the owner's notification.
+       */
+      readonly newTables: number
+      /**
+       * Gone tables now due to be archived (D195 §4: gone at least `GONE_ARCHIVE_AFTER_MS` and
+       * missed by at least `GONE_ARCHIVE_AFTER_READS` complete readings), not yet archived.
+       */
+      readonly dueForArchive: readonly string[]
       readonly barsCreated: number
       readonly barsArchived: number
       /** Tables of the reading another venue of the instance serves: skipped. */
@@ -196,6 +221,7 @@ export async function applyFloor(
       hold: placeResult.held !== null,
       now,
     })
+    const dueForArchive = await liveTables(tx, placeResult.due)
     await writeTableFacts(tx, listedTables, tableOf, barResult.ids, mirror.created, source)
     const capabilitiesRecorded =
       capabilities !== null && (await recordCapabilities(tx, input.integrationId, capabilities))
@@ -210,6 +236,8 @@ export async function applyFloor(
       vanished: placeResult.vanished,
       returned: placeResult.returned,
       held: placeResult.held,
+      newTables: mirror.newTables,
+      dueForArchive,
       barsCreated: barResult.created,
       barsArchived: barResult.archived,
       skippedClaimed: serving.length - listedTables.length,
@@ -267,7 +295,11 @@ async function claimedElsewhere(
   return new Set(rows.map((row) => row.placeId))
 }
 
-/** Stores the listed places; marks the unlisted ones missing unless the conclusion is held. */
+/**
+ * Stores the listed places (clearing their gone counters); marks the unlisted ones gone and counts
+ * this reading against the ones already gone, unless the reading lists no table at all. `due` is
+ * the table ids of the gone places now due to be archived (D195 §4).
+ */
 async function writePlaces(
   tx: WriteTx,
   tenantId: string,
@@ -312,7 +344,9 @@ async function writePlaces(
       row.salonName === hall &&
       row.state === 'active' &&
       row.isPublic &&
-      row.paymentFlag === table.paymentTable
+      row.paymentFlag === table.paymentTable &&
+      row.missingSince === null &&
+      row.missingReads === 0
     if (same) continue
     if (row.state !== 'active' && row.tableId !== null) returned.push(row.tableId)
     if (row.state === 'active') updated += 1
@@ -324,33 +358,63 @@ async function writePlaces(
         isPublic: true,
         paymentFlag: table.paymentTable,
         state: 'active',
+        missingSince: null,
+        missingReads: 0,
         updatedAt: now,
       })
       .where(eq(tillPlaces.id, row.id))
   }
 
-  // Absence (rule 6 applies to the whole reading, which is complete here): marked, never deleted.
+  // Absence (rule 6 applies to the whole reading, which is complete here): a reading that lists
+  // tables is adopted, whatever the share it drops (D194 §10); the unlisted places are gone, never
+  // deleted. A reading that lists none concludes nothing and counts for no gone place (D195 §4).
   const activeBefore = stored.filter((row) => row.state === 'active')
   const absent = activeBefore.filter((row) => !seen.has(row.placeId))
-  const verdict = absenceHold({
-    activeBefore: activeBefore.length,
-    seen: seen.size,
-    wouldGoMissing: absent.length,
-  })
+  const stillGone = stored.filter((row) => row.state === 'missing' && !seen.has(row.placeId))
   const vanished: string[] = []
-  let held: AbsenceHeld | null = null
-  if (verdict.hold) {
-    held = { reason: verdict.reason, wouldHide: absent.length, active: activeBefore.length }
-  } else {
-    for (const row of absent) {
-      await tx
-        .update(tillPlaces)
-        .set({ state: 'missing', updatedAt: now })
-        .where(eq(tillPlaces.id, row.id))
-      if (row.tableId !== null) vanished.push(row.tableId)
-    }
+  const due: string[] = []
+  if (seen.size === 0) {
+    const held: AbsenceHeld | null =
+      absent.length === 0
+        ? null
+        : { reason: 'empty_read', wouldHide: absent.length, active: activeBefore.length }
+    return { created, updated, vanished, returned, held, due }
   }
-  return { created, updated, vanished, returned, held }
+  for (const row of absent) {
+    await tx
+      .update(tillPlaces)
+      .set({ state: 'missing', missingSince: now, missingReads: 1, updatedAt: now })
+      .where(eq(tillPlaces.id, row.id))
+    if (row.tableId !== null) vanished.push(row.tableId)
+  }
+  for (const row of stillGone) {
+    // A place gone before the counters existed starts its week now.
+    const since = row.missingSince ?? now
+    const reads = row.missingReads + 1
+    await tx
+      .update(tillPlaces)
+      .set({ missingSince: since, missingReads: reads })
+      .where(eq(tillPlaces.id, row.id))
+    if (row.tableId !== null && goneLongEnough(since, reads, now)) due.push(row.tableId)
+  }
+  return { created, updated, vanished, returned, held: null, due }
+}
+
+/** D195 §4: gone at least `GONE_ARCHIVE_AFTER_MS` and missed by `GONE_ARCHIVE_AFTER_READS`. */
+export function goneLongEnough(since: Date, reads: number, now: Date): boolean {
+  return (
+    now.getTime() - since.getTime() >= GONE_ARCHIVE_AFTER_MS && reads >= GONE_ARCHIVE_AFTER_READS
+  )
+}
+
+/** Of `tableIds`, the ones not archived yet, in id order. */
+async function liveTables(tx: WriteTx, tableIds: readonly string[]): Promise<string[]> {
+  if (tableIds.length === 0) return []
+  const rows = await tx
+    .select({ id: venueTables.id })
+    .from(venueTables)
+    .where(and(inArray(venueTables.id, [...tableIds]), isNull(venueTables.archivedAt)))
+  return rows.map((row) => row.id).sort()
 }
 
 /**
@@ -394,7 +458,11 @@ async function mirrorPlaces(
       return posId === undefined ? [] : [posId]
     }),
   )
-  return { created, retiredTokens: mirrored.retiredTokens }
+  return {
+    created,
+    retiredTokens: mirrored.retiredTokens,
+    newTables: mirrored.tablesCreated + mirrored.tablesRevived,
+  }
 }
 
 /** Upserts the venue's bars; archives the ones the reading no longer lists (never deletes). */

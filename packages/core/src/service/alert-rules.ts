@@ -36,6 +36,16 @@ export const PRE_OPENING_KIND = 'pre_opening_check'
  * Restro took the new menu as received, and a person checks it in the Studio.
  */
 export const MENU_CHANGED_A_LOT_KIND = 'menu_changed_a_lot'
+/**
+ * A floor reading listed new tables (#960; D194 §3): each starts Not assigned with the New badge,
+ * and the owner tags it in the Table manager. Counts only.
+ */
+export const FLOOR_TABLES_NEW_KIND = 'floor_tables_new'
+/**
+ * A floor reading made tables gone (#960; D195 §2): one grouped notification per reading, counts
+ * only, whose action is Remove now.
+ */
+export const FLOOR_TABLES_GONE_KIND = 'floor_tables_gone'
 /** A network was blocked after 50 wrong table codes (#70; D122 §3). */
 export const TABLE_CODE_BLOCK_KIND = 'table_code_block'
 /**
@@ -316,6 +326,18 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // The floor's new and gone tables (#960): the people who tag tables, by push, at once and at any
+  // hour (a reading runs whenever the POS is reachable), once; a person presses Done.
+  [FLOOR_TABLES_NEW_KIND]: {
+    ...NOBODY,
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  [FLOOR_TABLES_GONE_KIND]: {
+    ...NOBODY,
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
   // The Restro team only (D118's trips, the breaker's unstable connection, the code block).

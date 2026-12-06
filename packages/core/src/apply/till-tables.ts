@@ -11,8 +11,12 @@
 //   non-public or placeholder ("--") place starts hidden (D95); the manager may show it. A new
 //   table starts Not assigned with the New badge (D194 §2, §3): only the owner tags it;
 // - a place the till deleted (concluded after a complete read, rule 6) archives its table and
-//   retires its code (the hash stays on the archived row, for the purge's tombstone, D83); one
-//   listed again brings the table back, without a code;
+//   retires its code (the hash stays on the archived row, for the purge's tombstone, D83);
+// - a gone place (`missing`, D195) keeps its table as it is, archived or not: the gone table's
+//   archive is the owner's Remove now or the automatic one (`floor.archive_gone`), never this;
+// - an active place whose table is archived (the till lists it again after an archive) brings the
+//   table back as a new one would start (D195 §4 via #960): Not assigned, with the New badge and
+//   without a code (its old sticker was retired);
 // - a table of the venue that none of the till venue's places points to (it came from a till
 //   venue the venue served before, or was made by hand before the till was linked) is archived
 //   and its code retired: on a venue that serves a till, the till's places are the tables (D95);
@@ -50,6 +54,8 @@ export interface MirrorResult {
   readonly retiredTokens: readonly string[]
   readonly areasCreated: number
   readonly tablesCreated: number
+  /** Archived tables brought back in this run (Not assigned, New, no code). */
+  readonly tablesRevived: number
 }
 
 /** The name of the area for places the till puts in no hall. */
@@ -108,6 +114,7 @@ export async function mirrorTillTables(
   const retiredTokens: string[] = []
   let areasCreated = 0
   let tablesCreated = 0
+  let tablesRevived = 0
 
   const existingAreas = await tx
     .select()
@@ -231,20 +238,27 @@ export async function mirrorTillTables(
       qrToken: null
       qrCodeHash: null
       qrCodeSealed: null
+      tag: 'not_assigned'
+      isNew: true
     }> = {}
     const wantedNumber = number ?? (table.name === null ? '—' : table.number)
     if (wantedNumber !== null && wantedNumber !== table.number) changes.number = wantedNumber
     if (table.areaId !== area.id) changes.areaId = area.id
-    // Listed again: the table comes back without a code (its old sticker was retired).
-    if (table.archivedAt !== null) {
+    // Listed again after an archive: the table comes back as a new one starts, Not assigned with
+    // the New badge and without a code (its old sticker was retired). A gone place's table stays
+    // as it is (see the header).
+    if (table.archivedAt !== null && place.state === 'active') {
       changes.archivedAt = null
       changes.qrToken = null
       changes.qrCodeHash = null
       changes.qrCodeSealed = null
+      changes.tag = 'not_assigned'
+      changes.isNew = true
+      tablesRevived += 1
     }
     if (Object.keys(changes).length > 0) {
       await tx.update(venueTables).set(changes).where(eq(venueTables.id, table.id))
     }
   }
-  return { linked, retiredTokens, areasCreated, tablesCreated }
+  return { linked, retiredTokens, areasCreated, tablesCreated, tablesRevived }
 }

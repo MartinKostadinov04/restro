@@ -673,7 +673,10 @@ export function logLineView(
                     ? typeof line.songRequestId === 'string'
                       ? { songRequestId: line.songRequestId }
                       : { booking: true }
-                    : {},
+                    : // A floor alert's count of tables (#960).
+                      typeof line.alertCount === 'number'
+                      ? { count: line.alertCount }
+                      : {},
           },
           {
             locale: input.locale,

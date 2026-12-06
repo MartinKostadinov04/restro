@@ -68,6 +68,8 @@ export const COMMAND_MODULES = {
   'table.mark_payment': 'ordering',
   // The Table manager's tags (D194): every venue's tables, whatever its modules.
   'table.set_tag': null,
+  'tables.remove_gone': null,
+  'table.link': null,
   'table.resume': 'ordering',
   'ordering.pause': 'ordering',
   'ordering.lift': 'ordering',
@@ -151,6 +153,9 @@ export const COMMAND_MODULES = {
   'table_code.reveal': null,
   'floor.table_vanished': null,
   'floor.table_returned': null,
+  'floor.archive_gone': null,
+  'floor.tables_new': null,
+  'floor.tables_gone': null,
   'alert.done': null,
   'alert.delivered': null,
   'alert.suppressed': null,

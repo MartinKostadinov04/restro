@@ -8,9 +8,16 @@
 //
 // What the job keeps to:
 // - A reading that is not complete concludes nothing and writes nothing (rule 6): `applyFloor`
-//   refuses it, and the run says so. A table that vanishes from a complete reading pauses its open
-//   sitting through `applyService` (it is never deleted, never ended); one listed again lifts the
-//   pause. Only the worker sends those commands.
+//   refuses it, and the run says so. A table that vanishes from a complete reading is gone (D195):
+//   it pauses its open sitting through `applyService` (it is never deleted, never ended); one listed
+//   again lifts the pause. Only the worker sends those commands.
+// - The automatic archive of gone tables (D195 §4) runs here, after a complete reading, because
+//   only a complete reading counts towards it: an outage with no complete reading archives nothing,
+//   and no other schedule is needed. A table left out (open for phones, or a Payment table a
+//   payment holds) is archived by the first complete reading after that ends. The code files of
+//   the archived tables go through the token job.
+// - The owner is told how many new tables and how many gone tables a reading found (#960): one
+//   notification of each, counts only.
 // - The instance, not the venue, owns the connection: two venues sharing one POS installation take
 //   turns on one budget (a limiter per instance, shared by every job of this process), and a
 //   connection pause is the instance's (`pauses` scope `connection`, target the `in_` id), which
@@ -23,13 +30,24 @@ import {
   type AbsenceHeld,
   CAUTIOUS_CALLS_PER_SECOND,
   JOB_NAMES,
+  MAX_RETIRED_TOKENS,
   prepareJob,
   type ServiceReader,
   type VenueSyncJob,
   VenueSyncJobSchema,
 } from '@restro/core'
-import { applyFloor, finishJobRun, startJobRun } from '@restro/core/apply'
-import { applyService, BUDGET_WAIT_MS, type FailureFields } from '@restro/core/service'
+import {
+  applyFloor,
+  archivedCodeFiles,
+  finishJobRun,
+  startJobRun,
+} from '@restro/core/apply'
+import {
+  applyService,
+  BUDGET_WAIT_MS,
+  type FailureFields,
+  MAX_GONE_TABLES,
+} from '@restro/core/service'
 import {
   authOrganization,
   type DbPool,
@@ -54,6 +72,7 @@ import {
   serviceConnectorFor,
   serviceContext,
 } from '../service-connectors'
+import type { Enqueue } from '../sync/context'
 import { createLimiter, type Limiter } from '../sync/limiter'
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
 import { CallPacer, type PacerClock } from './call-pacer'
@@ -205,6 +224,11 @@ export interface FloorEnvironment {
   readonly pool: DbPool
   readonly log: Logger
   readonly now: () => Date
+  /**
+   * Queues a job (pg-boss `send`): the token job that removes the code files of archived tables.
+   * Left out (some tests), the files wait for the next change to a table.
+   */
+  readonly enqueue?: Enqueue
 }
 
 export interface FloorJobDeps {
@@ -435,6 +459,68 @@ export async function readFloorOf(
     }
   }
 
+  // D195 §4: the gone tables due are archived, less those still open for phones or held by a
+  // payment (a later complete reading tries those again).
+  let archived = 0
+  let archiveLeft = 0
+  for (let at = 0; at < applied.dueForArchive.length; at += MAX_GONE_TABLES) {
+    const tableIds = applied.dueForArchive.slice(at, at + MAX_GONE_TABLES)
+    try {
+      const { result } = await applyService(
+        pool,
+        { type: 'floor.archive_gone', tableIds },
+        context,
+      )
+      if (result.status === 'refused') {
+        stepsRefused += 1
+        log.warn({ code: result.code, step: 'floor.archive_gone' }, 'a floor step was refused')
+      } else {
+        archived += countOf(result.details.archived)
+        archiveLeft += countOf(result.details.left)
+      }
+    } catch (error) {
+      stepsRefused += 1
+      log.warn({ err: error, step: 'floor.archive_gone' }, 'a floor step failed')
+    }
+  }
+
+  // The owner's notifications (#960): how many new tables, and how many tables went this reading.
+  const alertSteps = [
+    ...(applied.newTables > 0
+      ? [{ type: 'floor.tables_new', count: applied.newTables, integrationId } as const]
+      : []),
+    ...(applied.vanished.length > 0
+      ? [{ type: 'floor.tables_gone', count: applied.vanished.length, integrationId } as const]
+      : []),
+  ]
+  for (const step of alertSteps) {
+    try {
+      const { result } = await applyService(pool, step, context)
+      if (result.status === 'refused') {
+        stepsRefused += 1
+        log.warn({ code: result.code, step: step.type }, 'a floor step was refused')
+      }
+    } catch (error) {
+      stepsRefused += 1
+      log.warn({ err: error, step: step.type }, 'a floor step failed')
+    }
+  }
+
+  // The code files of the tables archived here or by the mirror go (the rows keep their codes).
+  const retired = [...applied.retiredTokens]
+  if (archived > 0) {
+    retired.push(
+      ...(await archivedCodeFiles(pool, tenantId, {
+        venueId: applied.venueId,
+        tableIds: applied.dueForArchive,
+      }).catch((error: unknown) => {
+        log.warn({ err: error }, 'the archived tables’ code files could not be read')
+        return []
+      })),
+    )
+  }
+  if (retired.length > 0) await queueRetiredFiles(env, tenantId, applied.venueId, retired)
+
   // A held absence conclusion is said by `absence_held` (the history's "Held" badge and its line).
   const notes: RunNoteCode[] = [
     ...(applied.skippedClaimed > 0
@@ -456,6 +542,9 @@ export async function readFloorOf(
     tables_updated: applied.tablesUpdated,
     tables_vanished: applied.vanished.length,
     tables_returned: applied.returned.length,
+    tables_new: applied.newTables,
+    tables_archived: archived,
+    archive_left: archiveLeft,
     sittings_paused: paused,
     pauses_lifted: lifted,
     steps_refused: stepsRefused,
@@ -470,6 +559,37 @@ export async function readFloorOf(
     notes,
     applied.held ?? undefined,
   )
+}
+
+/** A count from a command's answer: a whole number, or 0. */
+function countOf(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+/** Queues the token job that removes these code files (at most `MAX_RETIRED_TOKENS` a job). */
+async function queueRetiredFiles(
+  env: FloorEnvironment,
+  tenantId: string,
+  venueId: string,
+  retired: readonly string[],
+): Promise<void> {
+  if (env.enqueue === undefined) return
+  for (let at = 0; at < retired.length; at += MAX_RETIRED_TOKENS) {
+    try {
+      const tokens = prepareJob(JOB_NAMES.publishTableTokens, {
+        tenantId,
+        venueId,
+        retired: retired.slice(at, at + MAX_RETIRED_TOKENS),
+      })
+      await env.enqueue(JOB_NAMES.publishTableTokens, tokens.data, {
+        singletonKey: tokens.singletonKey,
+        ...(tokens.group === undefined ? {} : { group: tokens.group }),
+      })
+    } catch (error) {
+      // The tables are archived; only their files are late.
+      env.log.error({ err: error }, 'the table token job could not be queued')
+    }
+  }
 }
 
 /** The instance budgets of this process: the floor and table reads share them. */
@@ -552,7 +672,12 @@ export function createFloorJobs(deps: FloorJobDeps): JobDefinition[] {
         if (!parsed.success)
           throw new Error(`the ${JOB_NAMES.floorRead} job has an invalid payload`)
         const outcome = await readFloorOf(
-          { pool: context.pool, log: context.log, now: context.now },
+          {
+            pool: context.pool,
+            log: context.log,
+            now: context.now,
+            enqueue: (name, data, options) => context.queue.send(name, data, options),
+          },
           parsed.data,
           deps,
         )
