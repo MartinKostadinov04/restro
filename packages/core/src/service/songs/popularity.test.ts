@@ -495,6 +495,18 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
+  it('leaves a withdrawn support out of the free block's count (#747, D193)', async () => {
+    const first = await askFree('y6', await freshSong())
+    expect((await supportTap('y7', first, randomUUID(), false)).status).toBe('accepted')
+    const second = await askFree('y8', await freshSong())
+    for (const who of ['y9', 'y10']) {
+      expect((await supportTap(who, second, randomUUID(), false)).status).toBe('accepted')
+    }
+    // Counting the support taken back, the later request would have three and lead.
+    await withdraw('y10', second)
+    expect(await indexIn(first)).toBeLessThan(await indexIn(second))
+  })
+
   it('does not count a hold that is being let go (#747)', async () => {
     const first = await ask('z1', await freshSong())
     await stands('z1', first)
