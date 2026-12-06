@@ -5,13 +5,11 @@
 //
 // SQL conditions on `restro.tables`, for the readers' own queries. Pure: no I/O.
 
-import { venueTables } from '@restro/db'
+import { places, venueTables } from '@restro/db'
 import { and, eq, type SQL, sql } from 'drizzle-orm'
 
-import { tillPlaces } from '../connectors/till-venues'
-
 /** The table is gone: the POS table its place mirrors is missing from the floor (D195). */
-export const tableIsGone: SQL = sql`exists (select 1 from ${tillPlaces} where ${tillPlaces.tableId} = ${venueTables.id} and ${tillPlaces.state} = 'missing')`
+export const tableIsGone: SQL = sql`exists (select 1 from ${places} where ${places.tableId} = ${venueTables.id} and ${places.state} = 'missing')`
 
 /** The table is not gone (`tableIsGone`). */
 export const tableIsNotGone: SQL = sql`not ${tableIsGone}`
