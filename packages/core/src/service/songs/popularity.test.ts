@@ -504,6 +504,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     }
     // Counting the support taken back, the later request would have three and lead.
     await withdraw('y10', second)
+    expect(await indexIn(first)).toBeGreaterThanOrEqual(0)
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
