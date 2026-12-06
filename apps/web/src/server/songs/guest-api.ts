@@ -52,7 +52,8 @@ import {
 } from '@restro/shell'
 
 import { clientAddressFrom } from '../env'
-import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from '../guard/bad-codes'
+import { clientNetwork } from '../guard/bad-codes'
+import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from '../guard/network-volume'
 import { paymentHandleOf, queuePaymentStep, readCapped } from '../guest-api'
 import { enqueueJobIn } from '../jobs'
 import { logError, logInfo } from '../log'
@@ -64,8 +65,8 @@ import { queueSongQueueFileIn, type SongQueueFileScope } from './queue-file'
 export interface SongsApiDeps {
   readonly pool: DbPool
   readonly now?: () => Date
-  readonly asks?: BadCodeLimiter
-  readonly reads?: BadCodeLimiter
+  readonly asks?: VolumeLimiter
+  readonly reads?: VolumeLimiter
   /** Queues a payment's next step from its poll; tests pass their own. */
   readonly queuePayment?: typeof queuePaymentStep
   /** The chosen song's own id, remembering it first; tests pass their own. */
@@ -88,24 +89,39 @@ function refusal(code: GuestSongRefusal, status: number, cookie?: string): Respo
   return json({ ok: false, refusal: code }, status, cookie)
 }
 
-/** How many asks a network may make in the window before it waits. */
-const ASK_LIMITS = { ...BAD_CODE_LIMITS, turnstileAfter: Number.MAX_SAFE_INTEGER, blockAfter: 60 }
-/** How many reads (state and payment polls) a network may make in the window. */
-const READ_LIMITS = {
-  ...BAD_CODE_LIMITS,
-  turnstileAfter: Number.MAX_SAFE_INTEGER,
-  blockAfter: 3000,
-}
+/**
+ * What one **network** may do in the window (#962). A network is the client's address, so a venue's
+ * wi-fi is one bucket for the whole room and so is a mobile carrier's NAT: these are sized for the
+ * room, never for a guest. What a single guest may ask for is D193's, and lives in the command.
+ *
+ * The ceiling they are set against is 600 guests behind one address, 300 of them acting in a
+ * window and 150 holding a live request:
+ *   - **writes:** 300 guests x 5 actions (the ask, a few second asks, rarely a withdrawal or a
+ *     report) = 1,500, doubled for headroom;
+ *   - **reads:** 150 live requests x 100 state polls (every 6 s, `STATE_POLL_MS`) = 15,000, plus 20
+ *     card steps x 2 minutes x 30 payment polls (every 2 s, `PAYMENT_POLL_MS`) = 1,200, with
+ *     headroom. The queue poll is not here: it reads the CDN file, not the app.
+ *
+ * Crossing either blocks the whole room for the block's length, so they are deliberately far above
+ * a busy night. The window, the block and how many networks are remembered are `VOLUME_WINDOW`.
+ * Both are exported so that `guest-limits.test.ts` drives the figures that actually run.
+ */
+export const SONG_ASK_LIMITS: VolumeLimits = { ...VOLUME_WINDOW, blockAfter: 3_000 }
+/** How many reads (state and payment polls) a network may make in the window; see above. */
+export const SONG_READ_LIMITS: VolumeLimits = { ...VOLUME_WINDOW, blockAfter: 40_000 }
 
-export const songAsks = new BadCodeLimiter(ASK_LIMITS)
-export const songReads = new BadCodeLimiter(READ_LIMITS)
+export const songAsks = new VolumeLimiter(SONG_ASK_LIMITS)
+export const songReads = new VolumeLimiter(SONG_READ_LIMITS)
 
-/** True when the network may go on; counts this ask. */
-function allowed(limiter: BadCodeLimiter, request: Request): boolean {
+/**
+ * True when the network may go on; counts this action. The venue is logged on the block, so a room
+ * that has gone dark can be found (it is the venue's own id, not anything of the guest's: his
+ * address is not logged, here or anywhere).
+ */
+function allowed(limiter: VolumeLimiter, request: Request, venueId: string): boolean {
   const network = clientNetwork(request.headers, clientAddressFrom())
-  if (limiter.check(network).kind === 'blocked') return false
-  const { verdict, blockedNow } = limiter.recordWrong(network)
-  if (blockedNow) logInfo('songs_limit_reached', {})
+  const { verdict, blockedNow } = limiter.record(network)
+  if (blockedNow) logInfo('songs_limit_reached', { venueId })
   return verdict.kind !== 'blocked'
 }
 
@@ -146,7 +162,8 @@ export async function handleSongsState(request: Request, deps: SongsApiDeps): Pr
     Object.fromEntries(new URL(request.url).searchParams),
   )
   if (!parsed.success) return json({ code: 'invalid_request' }, 400)
-  if (!allowed(deps.reads ?? songReads, request)) return json({ code: 'rate_limited' }, 429)
+  if (!allowed(deps.reads ?? songReads, request, parsed.data.venue))
+    return json({ code: 'rate_limited' }, 429)
   const { organization, venue } = parsed.data
   try {
     const session = readSongSession(request, venue)
@@ -169,7 +186,8 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
   const raw = await bodyOf(request)
   const parsed = SongAskRequestSchema.safeParse(raw)
   if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   const form = parsed.data
   try {
     // The door first: a closed door must never spend a call on the music service.
@@ -247,7 +265,8 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
 export async function handleSongSupport(request: Request, deps: SongsApiDeps): Promise<Response> {
   const parsed = SongSupportRequestSchema.safeParse(await bodyOf(request))
   if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   const form = parsed.data
   try {
     const session = songSessionOf(request, form.venue)
@@ -288,7 +307,8 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
 export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): Promise<Response> {
   const parsed = SongWithdrawRequestSchema.safeParse(await bodyOf(request))
   if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   const form = parsed.data
   const session = readSongSession(request, form.venue)
   // No cookie means nothing of his to take back: the same answer as a request that is not his.
@@ -323,7 +343,8 @@ export async function handleSongResendGreeting(
 ): Promise<Response> {
   const parsed = SongResendGreetingRequestSchema.safeParse(await bodyOf(request))
   if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.asks ?? songAsks, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   const form = parsed.data
   const session = readSongSession(request, form.venue)
   // No cookie means no request of his: the same answer as one that is not his.
@@ -361,7 +382,8 @@ export async function handleSongPayment(
     Object.fromEntries(new URL(request.url).searchParams),
   )
   if (!parsed.success) return json({ code: 'invalid_request' }, 400)
-  if (!allowed(deps.reads ?? songReads, request)) return json({ code: 'rate_limited' }, 429)
+  if (!allowed(deps.reads ?? songReads, request, parsed.data.venue))
+    return json({ code: 'rate_limited' }, 429)
   const handle = paymentHandleOf(request)
   if (handle === undefined) return json({ code: 'unknown_payment' }, 404)
   const queue = deps.queuePayment ?? queuePaymentStep
@@ -398,7 +420,8 @@ export async function handleSongPayment(
 export async function handleSongReport(request: Request, deps: SongsApiDeps): Promise<Response> {
   const parsed = SongReportRequestSchema.safeParse(await bodyOf(request))
   if (!parsed.success) return reportRefusal('invalid_request', 400)
-  if (!allowed(deps.asks ?? songAsks, request)) return reportRefusal('rate_limited', 429)
+  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
+    return reportRefusal('rate_limited', 429)
   const form = parsed.data
   const session = readSongSession(request, form.venue)
   // No cookie means no request of his: the same answer as one that is not his.
