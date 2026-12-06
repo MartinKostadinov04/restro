@@ -7,7 +7,7 @@ import type { DbPool } from '@restro/db'
 import { SONG_REPORT_REFUSALS } from '@restro/shell'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BAD_CODE_LIMITS, BadCodeLimiter } from '../guard/bad-codes'
+import { VOLUME_WINDOW, VolumeLimiter } from '../guard/network-volume'
 
 const reportSong = vi.fn()
 
@@ -115,14 +115,16 @@ describe('POST /api/songs/report (#530)', () => {
   })
 
   it('answers a network past its limit with rate_limited, without calling the command', async () => {
-    const asks = new BadCodeLimiter({
-      ...BAD_CODE_LIMITS,
-      turnstileAfter: Number.MAX_SAFE_INTEGER,
-      blockAfter: 1,
-    })
+    const asks = new VolumeLimiter({ ...VOLUME_WINDOW, blockAfter: 1 })
+    const logged = vi.spyOn(console, 'info').mockImplementation(() => {})
     const response = await handleSongReport(post(body()), { pool, asks })
     expect(response.status).toBe(429)
     expect(await response.json()).toEqual({ ok: false, refusal: 'rate_limited' })
     expect(reportSong).not.toHaveBeenCalled()
+    // The block names the venue, so a room that has gone dark can be found (#962), and nothing of
+    // the guest's: not his address (203.0.113.9, the request's), not his session.
+    const line = JSON.parse(String(logged.mock.calls[0]?.[0])) as Record<string, unknown>
+    expect(line).toEqual({ level: 'info', event: 'songs_limit_reached', venueId })
+    logged.mockRestore()
   })
 })
