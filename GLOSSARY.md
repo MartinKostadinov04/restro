@@ -373,11 +373,11 @@ A song a guest asks the DJ to play, paid or free. It lives in a venue's request 
 _Avoid_: bid, track, song (alone), dedication
 
 **Asking for the same song**:
-What a guest does when the song he wants is already in the request queue: he asks for it too, at the venue's one price (D162). Nobody tops an amount up and nobody can pay his way past anybody; what more guests asking does is move the song up the queue (see Interest priority).
+What a guest does when the song they want is already in the request queue: they ask for it too, at the venue's one price (D162). Nobody tops an amount up and nobody can pay their way past anybody; what more guests asking does is move the song up the queue (see Interest priority).
 _Avoid_: support, supporter, backer, bidder, boost, bid, bid up, top up, upvote, contributor
 
 **Interest priority**:
-Why one song reaches the DJ before another: more money has been paid for it, which on a night at one price means more guests have asked for it. It is not bidding, and nobody outbids anybody — every guest pays the venue's one price and can pay nothing else, so the only way a song comes to hold more is more people wanting it. Songs holding the same amount keep their order by time.
+Why one song reaches the DJ before another: more people want it. Among the paid requests that is the money paid for the song, and among the free requests, where nothing has been paid, it is the number of guests who asked. It is not bidding, and nobody outbids anybody — every guest pays the venue's one price and can pay nothing else, so the only way a song comes to hold more is more people wanting it. Requests that are level keep their order by time.
 _Avoid_: bidding, auction, ranking by money, boosting
 
 **Paid request**:
@@ -397,7 +397,7 @@ A greeting attached to a song request. Refusing it keeps the song: only the gree
 A greeting with no song under it, asked and priced on its own. Refusing it ends the request, because there is nothing else in it.
 
 **Request queue**:
-A venue's song requests for the current service day, in the order they will reach the DJ: paid before free, more money paid for it before less, and the earlier ask before the later one.
+A venue's song requests for the current service day, in the order they will reach the DJ: paid before free; then, among the paid requests, more money paid for it before less, and among the free requests, where nothing has been paid, more guests asking for it before fewer; and in both, the earlier ask before the later one.
 _Avoid_: playlist, bids, list
 
 **Awaiting-play set**:
