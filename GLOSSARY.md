@@ -179,10 +179,12 @@ A place in an area where guests sit and scan a table code. On a POS venue, a tab
 
 **Table manager**:
 The screen that lists a venue's tables and their codes; on a POS venue, every table the POS lists, each with one table tag (D194). Replaces "Tables & QR".
+_Interface_: "Table manager" / „Управление на масите“.
 _Avoid_: Tables & QR, linker
 
 **Table tag**:
 What the owner says a POS table is: **Not assigned** (where every POS table starts; no code; the staff's own part-bill tables stay here), **Guest** (a real table with a table code) or **Payment** (a payment table). **New** is a badge on a table read for the first time, gone at the first click on its row (D194).
+_Interface_: "Not assigned" / „Неразпределена“, "Guest" / „За гости“, "Payment" / „За плащане“; badge "New" / „Нова“.
 _Avoid_: physical table, settling table, state, mark
 
 **Table code**:
