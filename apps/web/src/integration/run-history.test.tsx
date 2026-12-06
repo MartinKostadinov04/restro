@@ -476,7 +476,7 @@ describe('the run history of a floor read (#942)', () => {
     let line = within(details).getByTestId('run-held-line')
     expect(line.getAttribute('data-held-of')).toBe('tables')
     expect(line.textContent).toBe(
-      'In this read, 79 of 92 tables were missing from test POS: too many at once, so Restro kept them all open. Check the tables in test POS.',
+      'In this read, 79 of 92 tables were missing from test POS: too many at once, so Restro treated none of them as gone. Check the tables in test POS.',
     )
     expect(line.textContent).not.toMatch(/item/)
     unmount()
@@ -486,7 +486,7 @@ describe('the run history of a floor read (#942)', () => {
     expect(screen.getByTestId('run-held').textContent).toBe('Задържана')
     line = within(details).getByTestId('run-held-line')
     expect(line.textContent).toBe(
-      'При това четене 79 от 92 маси липсваха в test POS: твърде много наведнъж, затова Restro остави всички отворени. Проверете масите в test POS.',
+      'При това четене 79 от 92 маси липсваха в test POS: твърде много наведнъж, затова Restro не отбеляза нито една от тях като изчезнала. Проверете масите в test POS.',
     )
     expect(line.textContent).not.toMatch(/артикул/)
   })
@@ -501,13 +501,13 @@ describe('the run history of a floor read (#942)', () => {
     const { unmount } = renderHistory([empty], { connector: 'sim', source: 'test POS' })
     let details = await openDetails(user, 'en')
     expect(within(details).getByTestId('run-held-line').textContent).toBe(
-      'This read listed no tables at all, so Restro kept all 12 tables open. Check the tables in test POS.',
+      'This read listed no tables at all, so Restro did not treat any of the 12 tables as gone. Check the tables in test POS.',
     )
     unmount()
     renderHistory([empty], { connector: 'sim', source: 'test POS', locale: 'bg' })
     details = await openDetails(user, 'bg')
     expect(within(details).getByTestId('run-held-line').textContent).toBe(
-      'Това четене не изброи нито една маса, затова Restro остави всички 12 маси отворени. Проверете масите в test POS.',
+      'Това четене не изброи нито една маса, затова Restro не отбеляза нито една от 12 маси като изчезнала. Проверете масите в test POS.',
     )
   })
 
@@ -541,20 +541,20 @@ describe('the run history of a floor read (#942)', () => {
     {
       code: 'floor_paused',
       status: 'completed',
-      en: 'Not read: the connection to test POS is paused. Restro checks it by itself and reads the tables again once it is back.',
-      bg: 'Не е четено: връзката с test POS е на пауза. Restro я проверява сам и чете масите отново, щом връзката се върне.',
+      en: 'Not read: the connection to test POS is paused. Restro reads the tables again once the pause lifts.',
+      bg: 'Не е четено: връзката с test POS е на пауза. Restro ще прочете масите отново, щом паузата бъде снета.',
     },
     {
       code: 'floor_skipped',
       status: 'completed',
-      en: 'Not read: this venue is no longer linked to test POS.',
-      bg: 'Не е четено: това заведение вече не е свързано с test POS.',
+      en: 'Not read: this venue is no longer linked to test POS, or was deleted in Restro.',
+      bg: 'Не е четено: това заведение вече не е свързано с test POS или е изтрито в Restro.',
     },
     {
       code: 'floor_refused',
       status: 'failed',
-      en: "Not read: this connection to test POS is not allowed here, so Restro did not contact test POS. Check the connection's settings.",
-      bg: 'Не е четено: тази връзка с test POS не е разрешена тук, затова Restro не се свърза с test POS. Проверете настройките на връзката.',
+      en: "Not read: this connection to test POS can't be used here, so Restro did not contact test POS. Ask Restro's team to check it.",
+      bg: 'Не е четено: тази връзка с test POS не може да се използва тук, затова Restro не се свърза с test POS. Помолете екипа на Restro да я провери.',
     },
     {
       code: 'floor_incomplete',
