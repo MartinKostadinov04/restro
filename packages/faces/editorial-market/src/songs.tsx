@@ -500,7 +500,7 @@ function endedMoneyWord(
   isFree: boolean,
 ): string {
   if (outcome === 'withdrawn' && isFree) return words.endedFree.withdrawn
-  if ((outcome === 'notPlayed' || outcome === 'nightEnded') && isFree) {
+  if ((outcome === 'notPlayed' || outcome === 'nightEnded' || outcome === 'notInTime') && isFree) {
     return onItsOwn ? words.greetingEndedFree[outcome] : words.endedFree[outcome]
   }
   if (onItsOwn && (outcome === 'notInTime' || outcome === 'notPlayed')) {

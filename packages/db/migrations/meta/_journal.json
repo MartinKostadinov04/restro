@@ -547,6 +547,13 @@
       "when": 1796566133330,
       "tag": "0077_purge_orphan_device_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796571628530,
+      "tag": "0078_song_free_requests_per_guest",
+      "breakpoints": true
     }
   ]
 }

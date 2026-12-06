@@ -341,6 +341,7 @@ export const SONG_COMMANDS = {
       tiedGreetingsOn: z.boolean().optional(),
       freeStandingGreetingsOn: z.boolean().optional(),
       showGuestNames: z.boolean().optional(),
+      freeRequestsPerGuest: z.number().int().min(1).max(20).optional(),
     }),
     origins: ['staff'],
     permission: 'settings.songs',

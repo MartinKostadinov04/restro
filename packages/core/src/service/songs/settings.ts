@@ -1,6 +1,6 @@
 // The venue's song-request settings and its prices (ticket #521; D162, D169, D171).
 //
-// D171 lists exactly eleven settings and their defaults, and two of them are not on one screen with
+// D171 lists exactly eleven settings (D193 adds the free-request limit) and their defaults, and two of them are not on one screen with
 // the rest:
 //
 // - **The size of the awaiting-play set is the DJ's too**: "adjustable from the DJ's own screen as
@@ -42,6 +42,7 @@ export interface SetSongSettingsRequest {
   readonly tiedGreetingsOn?: boolean
   readonly freeStandingGreetingsOn?: boolean
   readonly showGuestNames?: boolean
+  readonly freeRequestsPerGuest?: number
 }
 
 /** The DJ's own control over how many requests sit with him (D171, D164). */
@@ -80,6 +81,7 @@ export async function setSongSettings(
   take('tiedGreetingsOn')
   take('freeStandingGreetingsOn')
   take('showGuestNames')
+  take('freeRequestsPerGuest')
   // Turning requests on with no price set would publish a queue nobody can join (D162).
   if (command.requestsOn === true) {
     const price = await lockCurrentSongPrice(stx)

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // The ended stage's headline for a FREE request (#767; D105, SR-9). What is proved, in both
 // languages: a free request that ended keeps its own words and loses the money clause, for the
-// three outcomes it can reach, in both kinds; the WHOLE row is checked, not only the headline (the
-// mistake #765 was corrected for); a paid row is untouched; and the unreachable outcomes have no
-// free copy.
+// four outcomes it can reach (`notInTime` since D193, #949), in both kinds; the WHOLE row is
+// checked, not only the headline (the mistake #765 was corrected for); a paid row is untouched; and
+// the unreachable outcomes have no
+// free copy (`notCompleted`).
 import { type Locale, type SongsBinding, type SongsState, stringsFor } from '@restro/shell'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -128,6 +129,7 @@ const OUTCOMES = [
   ['withdrawn', { status: 'withdrawn', reason: 'guest_withdrew' }],
   ['notPlayed', { status: 'not_played' }],
   ['nightEnded', { status: 'swept', reason: 'night_ended' }],
+  ['notInTime', { status: 'released', reason: 'not_played_in_time' }],
 ] as const
 
 const MONEY_CLAUSE = /nothing was taken|нищо не е взето/i
@@ -201,30 +203,67 @@ describe('the free strings Menu design wrote (#767, D105)', () => {
       withdrawn: 'You took it back',
       notPlayed: 'Not played',
       nightEnded: 'Not played · the night ended',
+      notInTime: 'Not played in time',
     })
     expect(en.greetingEndedFree).toEqual({
       notPlayed: 'Not read out',
       nightEnded: 'Not read out · the night ended',
+      notInTime: 'Not read out in time',
     })
     expect(bg.endedFree).toEqual({
       withdrawn: 'Оттеглихте заявката',
       notPlayed: 'Не е пусната',
       nightEnded: 'Не е пусната · вечерта свърши',
+      notInTime: 'Не е пусната навреме',
     })
     expect(bg.greetingEndedFree).toEqual({
       notPlayed: 'Не е прочетен',
       nightEnded: 'Не е прочетен · вечерта свърши',
+      notInTime: 'Не е прочетен навреме',
     })
   })
 
   it.each(LANGUAGES)('%s: only the reachable outcomes have a free form', (_n, locale) => {
     const mine = stringsFor(locale).songs.mine
-    expect(Object.keys(mine.endedFree).sort()).toEqual(['nightEnded', 'notPlayed', 'withdrawn'])
+    expect(Object.keys(mine.endedFree).sort()).toEqual([
+      'nightEnded',
+      'notInTime',
+      'notPlayed',
+      'withdrawn',
+    ])
     // "You took it back" serves both kinds, so the greeting set must not duplicate it.
-    expect(Object.keys(mine.greetingEndedFree).sort()).toEqual(['nightEnded', 'notPlayed'])
-    for (const dead of ['notInTime', 'notCompleted']) {
+    expect(Object.keys(mine.greetingEndedFree).sort()).toEqual([
+      'nightEnded',
+      'notInTime',
+      'notPlayed',
+    ])
+    // A free request still has no payment, so this outcome stays unreachable and has no free copy.
+    for (const dead of ['notCompleted']) {
       expect(Object.keys(mine.endedFree)).not.toContain(dead)
       expect(Object.keys(mine.greetingEndedFree)).not.toContain(dead)
     }
   })
 })
+
+describe.each([
+  ['English', 'en_US', 'Not played in time', 'Not read out in time'],
+  ['Bulgarian', 'bg_BG', 'Не е пусната навреме', 'Не е прочетен навреме'],
+] as const)(
+  'a free request the release time ended, in %s (D193, #949)',
+  (_n, locale, song, own) => {
+    const over = { status: 'released', reason: 'not_played_in_time' } as const
+
+    it('reads the free headline and never the paid form with the money clause', () => {
+      const one = row(locale, free(over))
+      expect(headline(one)?.textContent).toBe(song)
+      expect(one.textContent).not.toMatch(MONEY_CLAUSE)
+      expect(screen.queryByTestId('hold-released')).toBeNull()
+    })
+
+    it('does the same for a greeting on its own', () => {
+      const one = row(locale, freeAlone(over))
+      expect(headline(one)?.textContent).toBe(own)
+      expect(one.textContent).not.toMatch(MONEY_CLAUSE)
+    })
+  },
+)

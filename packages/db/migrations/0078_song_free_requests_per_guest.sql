@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."song_settings" ADD COLUMN "free_requests_per_guest" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
+ALTER TABLE "restro"."song_settings" ADD CONSTRAINT "song_settings_free_requests_per_guest" CHECK ("restro"."song_settings"."free_requests_per_guest" between 1 and 20);
