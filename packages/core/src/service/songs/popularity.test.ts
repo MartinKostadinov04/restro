@@ -203,7 +203,11 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(done.rowCount).toBe(1)
   }
 
-  const indexIn = async (id: string) => (await readQueue()).queue.map((row) => row.id).indexOf(id)
+  const indexIn = async (id: string) => {
+    const at = (await readQueue()).queue.map((row) => row.id).indexOf(id)
+    expect(at, `${id} is not in the queue`).toBeGreaterThanOrEqual(0)
+    return at
+  }
 
   /** What the request's own row says, which is what the queue is ordered by. */
   const supportersOf = async (songRequestId: string) => {
@@ -457,7 +461,6 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     // Asked later, never paid: not hidden, not refused, one guest, and behind.
     expect(await supportersOf(unpaid)).toBe(1)
     const unpaidAt = await indexIn(unpaid)
-    expect(unpaidAt).toBeGreaterThanOrEqual(0)
     expect(await indexIn(paid)).toBeLessThan(unpaidAt)
 
     // Asked earlier than the other, so once both are real the tie goes to the earlier ask.
@@ -476,7 +479,6 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await moneyOf(crowd)).toEqual({ rows: 0, total: 0 })
     expect(await supportersOf(crowd)).toBe(3)
     // The crowd asked later and still leads: three guests against one.
-    expect(await indexIn(solo)).toBeGreaterThanOrEqual(0)
     expect(await indexIn(crowd)).toBeLessThan(await indexIn(solo))
   })
 
@@ -507,7 +509,6 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     }
     // Counting the `song_supports` row taken back, the later request would have three and lead.
     await withdraw('y10', second)
-    expect(await indexIn(first)).toBeGreaterThanOrEqual(0)
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
