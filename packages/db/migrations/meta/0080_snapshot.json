@@ -1,5 +1,5 @@
 {
-  "id": "dc20fac6-1459-430e-808a-3b2a06fa3042",
+  "id": "80ac6074-a75c-4980-9683-57745224d165",
   "prevId": "112ef69a-f104-4302-835a-7c710d8b45b3",
   "version": "7",
   "dialect": "postgresql",
@@ -4374,6 +4374,13 @@
           "notNull": true,
           "default": 0
         },
+        "venues_spent": {
+          "name": "venues_spent",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "first_spent_at": {
           "name": "first_spent_at",
           "type": "timestamp with time zone",
@@ -4425,6 +4432,10 @@
         "music_searches_spent": {
           "name": "music_searches_spent",
           "value": "\"restro\".\"music_searches\".\"spent\" >= 0"
+        },
+        "music_searches_venues_spent": {
+          "name": "music_searches_venues_spent",
+          "value": "\"restro\".\"music_searches\".\"venues_spent\" >= 0"
         },
         "music_searches_source": {
           "name": "music_searches_source",
@@ -4510,33 +4521,6 @@
         }
       },
       "indexes": {
-        "music_venue_searches_quota_date_idx": {
-          "name": "music_venue_searches_quota_date_idx",
-          "columns": [
-            {
-              "expression": "provider_kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "quota_date",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "venue_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "music_venue_searches_venue_id_idx": {
           "name": "music_venue_searches_venue_id_idx",
           "columns": [

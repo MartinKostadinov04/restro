@@ -71,9 +71,9 @@ export type Narrowed =
   | 'query_too_short'
   /**
    * This network has made too many searches for the moment (#963); our own table answered. Its own
-   * reason, and not `ration_spent`, because it lifts within minutes rather than at the service's
-   * quota day: the screen says "for the next few minutes", never "tonight". A venue past its share
-   * of the day is `ration_spent`, because that one does turn with the quota day.
+   * reason, and not `ration_spent`, because it lifts on its own rather than at the service's quota
+   * day: the screen says so "for now", never "tonight", and promises no duration. A venue past its
+   * share of the day is `ration_spent`, because that one does turn with the quota day.
    */
   | 'too_many_searches'
 

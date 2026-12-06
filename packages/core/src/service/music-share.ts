@@ -8,12 +8,17 @@
 //
 // Three things shape it.
 //
-//   1. **A share, with a single-venue exception.** A venue is held to its share of the ration,
-//      except while it is the only venue that has spent anything on that quota day, when it may
-//      spend the whole ration. A flat share would leave most of a paid-for day unused while one
-//      club is live, which is the opposite of the point. As soon as a second venue spends, both are
-//      held to their share again — the first may already be past it and is then cut off at once,
-//      which is accepted: the failure is graceful (D174 narrows the search, nothing breaks).
+//   1. **A cap this function is told, not one it works out.** A venue is held to its share of the
+//      ration, except while it is the only venue that has spent anything on that quota day, when it
+//      may spend the whole ration: a flat share would leave most of a paid-for day unused while one
+//      club is live, which is the opposite of the point. Which of the two applies is the caller's
+//      to decide, because "the only venue spending the day" is a fact about the whole platform and
+//      these rows are one tenant's: a count over them inside one tenant's row-level security would
+//      see only that tenant's venues, and with every club its own organisation every venue would
+//      read itself as alone and take the whole ration — the share would protect nothing in exactly
+//      the case it exists for. The platform's own row carries the count instead
+//      (`music_searches.venues_spent`), which is exact in every tenant scope, and the caller reads
+//      it and hands the cap down. Nothing here reads across tenants.
 //   2. **Counted before the call, never given back,** exactly as the platform's own row is: the
 //      service charges a unit for an invalid request too, so a rollback would let a broken night
 //      spend the day twice over. A venue inside its share that then finds the platform's ration
@@ -22,19 +27,10 @@
 //      zone (`quotaDate`) and hands it over; nothing here knows about a venue's time zone or its
 //      service day (D45 is a night of service; this is someone else's quota).
 //
-// The share and the ration are this function's arguments rather than its own constants: they live
-// in code beside the ration they are a fraction of, with the service's published numbers and their
-// source cited, and this module is the one that writes them down.
-//
-// **What row-level security means here.** The counters are tenant data (`music_venue_searches`),
-// so this transaction sees the rows of one tenant. "The only venue that has spent anything" is
-// therefore read across that tenant's venues, not across every tenant's: on a platform of one
-// organisation — the pilot — that is the whole platform, and with two venues of one organisation
-// live each is held to its share as written. Two venues in *different* organisations each read
-// themselves as alone and each may spend the platform's remaining ration; the platform's own
-// counter still caps the day at the ration, so that case degrades to the behaviour before #963
-// rather than to anything worse. A cross-tenant count would need a pinned SECURITY DEFINER
-// function of its own, which is not this ticket's to add.
+// The answer says whether this call is what created the venue's row for the quota day, because that
+// is the moment — once per venue per day, decided by the same upsert that counts the unit — at
+// which the platform's `venues_spent` is incremented. The caller does that increment, on the row it
+// owns; nothing here writes the platform's row, and nothing there writes this one.
 
 import { type DbPool, musicVenueSearches } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
@@ -46,8 +42,13 @@ export interface VenueSearchShare {
   readonly ok: boolean
   /** How many units of the quota day this venue has spent, after this attempt. */
   readonly spent: number
-  /** What this venue was allowed on this quota day: its share, or the ration while it is alone. */
+  /** What this venue was allowed on this quota day: the cap it was given. */
   readonly ration: number
+  /**
+   * True when this call created the venue's row for the quota day, which is to say this was its
+   * first unit of the day and it is a venue the platform's `venues_spent` has not counted yet.
+   */
+  readonly created: boolean
 }
 
 /** What spending one unit of a venue's share needs. */
@@ -58,10 +59,11 @@ export interface SpendVenueSearchShareInput {
   readonly providerKind: string
   /** The service's own quota day, `YYYY-MM-DD` (the caller's `quotaDate`). */
   readonly quotaDate: string
-  /** What one venue may spend of the quota day while another venue has spent anything. */
-  readonly share: number
-  /** The platform's whole ration: what this venue may spend while it is the only one spending. */
-  readonly ration: number
+  /**
+   * The most this venue may spend of this quota day: its share, or the platform's whole ration
+   * while it is the only venue spending the day. The caller decides which (see above).
+   */
+  readonly cap: number
   readonly now: Date
   /** The id the server made for this web request (rule 2). */
   readonly jobId: string
@@ -70,30 +72,14 @@ export interface SpendVenueSearchShareInput {
 /**
  * Counts one unit of this venue's share of the quota day and answers whether the call may go ahead.
  *
- * The count is one upsert with the cap inside its own `where`, so two guests at the same venue
- * cannot both take its last unit: the row is locked by the upsert. The cap is read first, in the
- * same transaction — how many *other* venues have spent anything on this quota day, and what this
- * venue has spent already.
+ * One upsert, with the cap inside its own `where`, so two guests at the same venue cannot both take
+ * its last unit: the row is locked by the upsert and the count is never read and then written.
  */
 export async function spendVenueSearchShare(
   pool: DbPool,
   input: SpendVenueSearchShareInput,
 ): Promise<VenueSearchShare> {
   return withTenantWrite(pool, input.tenantId, async (tx): Promise<VenueSearchShare> => {
-    const day = and(
-      eq(musicVenueSearches.providerKind, input.providerKind),
-      eq(musicVenueSearches.quotaDate, input.quotaDate),
-    )
-    const [counted] = await tx
-      .select({
-        // The quota day's other venues, and this venue's own count, in one round trip.
-        others: sql<string>`count(distinct ${musicVenueSearches.venueId}) filter (where ${musicVenueSearches.venueId} <> ${input.venueId})`,
-        mine: sql<string>`coalesce(max(${musicVenueSearches.spent}) filter (where ${musicVenueSearches.venueId} = ${input.venueId}), 0)`,
-      })
-      .from(musicVenueSearches)
-      .where(day)
-    const alone = Number(counted?.others ?? 0) === 0
-    const cap = alone ? input.ration : input.share
     const [row] = await tx
       .insert(musicVenueSearches)
       .values({
@@ -118,10 +104,26 @@ export async function spendVenueSearchShare(
         set: { spent: sql`${musicVenueSearches.spent} + 1`, lastSpentAt: input.now },
         // The cap, inside the statement: a venue already at it updates nothing and returns
         // nothing, which the caller reads as "this venue's share of the day is spent".
-        setWhere: sql`${musicVenueSearches.spent} < ${cap}`,
+        setWhere: sql`${musicVenueSearches.spent} < ${input.cap}`,
       })
       .returning({ spent: musicVenueSearches.spent })
-    if (row === undefined) return { ok: false, spent: Number(counted?.mine ?? cap), ration: cap }
-    return { ok: true, spent: row.spent, ration: cap }
+    if (row === undefined) {
+      // The cap turned the update away, so nothing came back: read what stands, for the answer.
+      const [stored] = await tx
+        .select({ spent: musicVenueSearches.spent })
+        .from(musicVenueSearches)
+        .where(
+          and(
+            eq(musicVenueSearches.venueId, input.venueId),
+            eq(musicVenueSearches.providerKind, input.providerKind),
+            eq(musicVenueSearches.quotaDate, input.quotaDate),
+          ),
+        )
+      return { ok: false, spent: stored?.spent ?? input.cap, ration: input.cap, created: false }
+    }
+    // A row is only ever created with one unit and only ever incremented from there, so a venue
+    // standing at exactly one unit is a venue whose row this call made. Read from the statement's
+    // own answer rather than from a system column, so what it means is on the page.
+    return { ok: true, spent: row.spent, ration: input.cap, created: row.spent === 1 }
   })
 }

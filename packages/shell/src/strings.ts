@@ -555,9 +555,11 @@ export interface SongStrings {
     /** The search is narrowed until the night is over (the ration, or this venue's share of it). */
     readonly narrowed: string
     /**
-     * The search is narrowed only for the next few minutes (too many searches from this network,
-     * #963). It cannot reuse `narrowed`: that one says "tonight", and this limit lifts long before
-     * the night does. No count of minutes in it (D165: no clock).
+     * The search is narrowed for the time being (too many searches from this network, #963). It
+     * cannot reuse `narrowed`: that one says "tonight", and this limit lifts on its own long before
+     * the night is over. It promises no duration either — the block lasts a quarter of an hour and
+     * a busy room can trip it again as soon as it lifts, so "for now" is all that is true, and
+     * D165 wants no clock in it anyway.
      */
     readonly narrowedForNow: string
     readonly choose: (title: string, artist: string) => string
@@ -1483,8 +1485,7 @@ const EN: Strings = {
       failed: 'The search did not go through. Check the connection and try again.',
       closed: 'Requests are closed, so there is nothing to search for.',
       narrowed: 'Tonight the search only covers songs already asked for here.',
-      narrowedForNow:
-        'For the next few minutes the search only covers songs already asked for here.',
+      narrowedForNow: 'For now the search only covers songs already asked for here.',
       choose: (title, artist) => `Choose ${title} by ${artist}`,
       results: 'Songs found',
       found: (count) => (count === 1 ? '1 song found' : `${count} songs found`),
@@ -2211,8 +2212,7 @@ const BG: Strings = {
       failed: 'Търсенето не мина. Проверете връзката и опитайте пак.',
       closed: 'Заявките са спрени, затова няма какво да се търси.',
       narrowed: 'Тази вечер търсенето обхваща само песни, които вече са заявявани тук.',
-      narrowedForNow:
-        'През следващите няколко минути търсенето обхваща само песни, които вече са заявявани тук.',
+      narrowedForNow: 'Засега търсенето обхваща само песни, които вече са заявявани тук.',
       choose: (title, artist) => `Избери ${title} на ${artist}`,
       results: 'Намерени песни',
       found: (count) => (count === 1 ? 'Намерена е 1 песен' : `Намерени са ${count} песни`),

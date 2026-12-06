@@ -292,8 +292,8 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
   })
 
   // #963: two limits narrow the search, and each says what it means for him. The night's own
-  // ration holds until the night is over; one room's own brake lifts in minutes. Neither counts
-  // anything out loud (D165), and neither is a refusal: whatever we hold ourselves still shows.
+  // ration holds until the night is over; one room's own brake lifts on its own, with no time
+  // promised (D165). Neither is a refusal: whatever our own table holds still shows.
   it('says the limit that narrowed the search in that limit’s own words', () => {
     const { unmount } = draw(locale, { query: 'presl', searchStatus: 'done', narrowed: 'tonight' })
     expect(readable(document.body)).toContain(words.search.narrowed)

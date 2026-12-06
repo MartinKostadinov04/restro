@@ -214,7 +214,7 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
       {songs.narrowed === false ? null : (
         // Shown whether or not there are hits: with none it is the only thing that explains the
         // empty list. Which line depends on the limit that narrowed the search — one that turns
-        // with the night, one that lifts in minutes — and neither counts anything out loud (D165).
+        // with the night, one that lifts on its own — and neither promises a time (D165).
         // Outside the results list and not a live region, like every narrowed line before it.
         <p className="sg-hint sg-top-8">
           {songs.narrowed === 'forNow' ? words.search.narrowedForNow : words.search.narrowed}

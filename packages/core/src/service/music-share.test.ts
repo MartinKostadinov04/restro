@@ -1,8 +1,13 @@
 // A venue's share of the platform's daily music-search ration (#963) on a real Postgres, as the
-// restro_app role: a venue is held to its share while another venue has spent anything that quota
-// day; the venue alone on the day may spend the whole ration and is cut back to its share as soon
-// as a second venue spends; and the quota day is what resets the counting. Skipped without a
-// database.
+// restro_app role: the cap the caller gives is enforced inside the statement, the quota day is what
+// resets the counting, every row carries its provenance, and the answer says when it was this call
+// that created the venue's row for the day — which is how the platform's count of venues spending
+// the day rises once per venue and not once per search.
+//
+// What decides *which* cap a venue gets is not here: it is the caller's, because it is a fact about
+// the whole platform (`music_searches.venues_spent`) and these rows are one tenant's. That decision
+// is proved end to end, across two organisations, in
+// `apps/web/src/server/songs/search-share.test.ts`. Skipped without a database.
 import { musicVenueSearches, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -21,7 +26,7 @@ const NEXT_DAY = '2026-12-07'
 
 describe.skipIf(!hasDatabase)('a venue’s share of the music-search ration (#963)', () => {
   let world: ServiceWorld
-  /** A second venue of the same organisation, so both are in one tenant's view of the day. */
+  /** A second venue, for the cases that are about two venues counting separately. */
   let other: string
   let spentDays = 0
 
@@ -44,22 +49,20 @@ describe.skipIf(!hasDatabase)('a venue’s share of the music-search ration (#96
     return `2026-11-${String(spentDays).padStart(2, '0')}`
   }
 
-  function spend(venueId: string, quotaDate: string, ration = RATION) {
+  function spend(venueId: string, quotaDate: string, cap = SHARE) {
     return spendVenueSearchShare(world.app, {
       tenantId: world.tenantId,
       venueId,
       providerKind: KIND,
       quotaDate,
-      share: SHARE,
-      ration,
+      cap,
       now: new Date('2026-12-06T21:00:00Z'),
       jobId: 'music-share-test',
     })
   }
 
-  it('holds a venue to its share once another venue has spent that day, and serves the other', async () => {
+  it('holds a venue to the cap it was given, and leaves the other venue its own', async () => {
     const quota = day()
-    // The second venue spends first, so neither is alone on the day any more.
     expect((await spend(other, quota)).ok).toBe(true)
     for (let unit = 1; unit <= SHARE; unit += 1) {
       const answer = await spend(world.venueId, quota)
@@ -67,28 +70,27 @@ describe.skipIf(!hasDatabase)('a venue’s share of the music-search ration (#96
     }
     const past = await spend(world.venueId, quota)
     expect(past).toMatchObject({ ok: false, spent: SHARE, ration: SHARE })
-    // The other venue still has units of its own share: one room's share is not the platform's.
+    // The other venue still has units of its own: one venue's cap is never the platform's.
     expect((await spend(other, quota)).ok).toBe(true)
   })
 
-  it('lets the only venue spending that day have the whole ration', async () => {
+  it('lets a venue given the whole ration spend it, and stops it there', async () => {
     const quota = day()
     for (let unit = 1; unit <= RATION; unit += 1) {
-      const answer = await spend(world.venueId, quota)
+      const answer = await spend(world.venueId, quota, RATION)
       expect(answer).toMatchObject({ ok: true, spent: unit, ration: RATION })
     }
-    // Past the ration it is refused by its own counter, not by the share.
-    expect(await spend(world.venueId, quota)).toMatchObject({ ok: false, ration: RATION })
+    // Past the ration it is refused by that cap, exactly as a smaller one refuses.
+    expect(await spend(world.venueId, quota, RATION)).toMatchObject({ ok: false, ration: RATION })
   })
 
-  it('cuts that venue back to its share as soon as a second venue spends', async () => {
+  it('cuts a venue off at once when the cap it is given drops below what it has spent', async () => {
     const quota = day()
-    // Alone, it goes past what a share would allow.
+    // While it was alone it was given the whole ration, and went past what a share would allow.
     for (let unit = 1; unit <= SHARE + 1; unit += 1) {
-      expect((await spend(world.venueId, quota)).ok).toBe(true)
+      expect((await spend(world.venueId, quota, RATION)).ok).toBe(true)
     }
-    expect((await spend(other, quota)).ok).toBe(true)
-    // Now two venues have spent, so the first is held to its share — which it is already past.
+    // A second venue has spent since, so the caller now gives it its share — which it is past.
     const past = await spend(world.venueId, quota)
     expect(past).toMatchObject({ ok: false, spent: SHARE + 1, ration: SHARE })
   })
@@ -103,6 +105,20 @@ describe.skipIf(!hasDatabase)('a venue’s share of the music-search ration (#96
     expect(await spend(world.venueId, NEXT_DAY)).toMatchObject({ ok: true, spent: 1 })
     expect(await rowsOf(DAY)).toEqual([{ spent: SHARE, source: 'guest' }])
     expect(await rowsOf(NEXT_DAY)).toEqual([{ spent: 1, source: 'guest' }])
+  })
+
+  it('says it created the venue’s row only on that venue’s first unit of the day', async () => {
+    const quota = day()
+    // What the caller adds to `music_searches.venues_spent`: once for this venue on this day, so
+    // the platform's number is a count of venues and never a count of searches.
+    expect(await spend(world.venueId, quota)).toMatchObject({ created: true, spent: 1 })
+    expect(await spend(world.venueId, quota)).toMatchObject({ created: false, spent: 2 })
+    expect(await spend(other, quota)).toMatchObject({ created: true, spent: 1 })
+    expect(await spend(world.venueId, day())).toMatchObject({ created: true, spent: 1 })
+    // A refusal creates nothing, so it adds nothing to the platform's count either.
+    const quotaFull = day()
+    for (let unit = 1; unit <= SHARE; unit += 1) await spend(world.venueId, quotaFull)
+    expect(await spend(world.venueId, quotaFull)).toMatchObject({ ok: false, created: false })
   })
 
   it('carries its provenance on every row (rule 2)', async () => {

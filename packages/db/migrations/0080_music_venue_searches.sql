@@ -12,6 +12,17 @@
 -- nothing; counted before the call and never given back, as the platform's row is. The venue purge
 -- erases the rows with the venue (`VENUE_SERVICE_TABLES`) and nothing else ever deletes one, so no
 -- age sweep is needed.
+--
+-- `music_searches.venues_spent`: how many distinct venues have taken at least one unit of that
+-- quota day. A venue may spend the whole ration while it is the only venue spending the day, and is
+-- held to its share as soon as a second one does -- and that question is platform-wide, while
+-- `music_venue_searches` is tenant data, which one tenant's row-level security would answer only
+-- for that tenant's own venues (with every club its own organisation, every venue would read itself
+-- as the only one spending). This row is already a system row, readable in every tenant scope, so
+-- the count is exact there and leaks nothing but a number: no venue id, no per-venue detail. The
+-- same writer as `spent` increments it, once per venue per quota day, on the call that creates that
+-- venue's row for the day. It is added here rather than in a migration of its own because it is one
+-- change with the table below: the share cannot be correct without it.
 CREATE TABLE "restro"."music_venue_searches" (
 	"tenant_id" text NOT NULL,
 	"venue_id" text NOT NULL,
@@ -31,8 +42,9 @@ CREATE TABLE "restro"."music_venue_searches" (
 	CONSTRAINT "music_venue_searches_job_id" CHECK ("restro"."music_venue_searches"."job_id" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
 );
 --> statement-breakpoint
+ALTER TABLE "restro"."music_searches" ADD COLUMN "venues_spent" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "restro"."music_venue_searches" ADD CONSTRAINT "music_venue_searches_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "restro"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "restro"."music_venue_searches" ADD CONSTRAINT "music_venue_searches_venue_fk" FOREIGN KEY ("tenant_id","venue_id") REFERENCES "restro"."venues"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "music_venue_searches_quota_date_idx" ON "restro"."music_venue_searches" USING btree ("provider_kind","quota_date","venue_id");--> statement-breakpoint
 CREATE INDEX "music_venue_searches_venue_id_idx" ON "restro"."music_venue_searches" USING btree ("venue_id");--> statement-breakpoint
+ALTER TABLE "restro"."music_searches" ADD CONSTRAINT "music_searches_venues_spent" CHECK ("restro"."music_searches"."venues_spent" >= 0);--> statement-breakpoint
 SELECT restro.enable_tenant_rls('restro.music_venue_searches');

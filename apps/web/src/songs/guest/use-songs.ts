@@ -315,8 +315,8 @@ export function useSongs(
                 artist: song.artist,
               })),
             )
-            // Which line the screen says, not how it was narrowed: the network's brake lifts in
-            // minutes, every other reason holds until the night is over (#963).
+            // Which line the screen says, not how it was narrowed: the network's brake lifts on its
+            // own, every other reason holds until the night is over (#963).
             setNarrowed(
               answer.answer.narrowed === null
                 ? false

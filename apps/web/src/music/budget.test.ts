@@ -8,6 +8,7 @@ import {
   QUOTA_TIME_ZONE,
   quotaDate,
   SERVICE_SEARCH_CEILING,
+  searchCapFor,
   VENUE_SEARCH_SHARE,
   WARN_AT_SPENT,
 } from './budget'
@@ -36,8 +37,18 @@ describe("the search's daily ration (#522)", () => {
     expect(VENUE_SEARCH_SHARE).toBe(30)
     expect(VENUE_SEARCH_SHARE * 3).toBe(DAILY_SEARCH_RATION)
     // A share, never the whole day: the point of it is that the venue which spends the day need
-    // not be the venue that loses it. The single-venue exception lives in `spendVenueSearchShare`.
+    // not be the venue that loses it.
     expect(VENUE_SEARCH_SHARE).toBeLessThan(DAILY_SEARCH_RATION)
+  })
+
+  it('gives a venue the whole ration only while it is the one spending the day (#963)', () => {
+    // Nobody has spent the day yet, and the venue about to take its first unit of it: alone.
+    expect(searchCapFor(0)).toBe(DAILY_SEARCH_RATION)
+    expect(searchCapFor(1)).toBe(DAILY_SEARCH_RATION)
+    // The moment a second venue anywhere on the platform has spent a unit, every venue is held to
+    // its share — which is why this reads the platform's own count and not one tenant's rows.
+    expect(searchCapFor(2)).toBe(VENUE_SEARCH_SHARE)
+    expect(searchCapFor(40)).toBe(VENUE_SEARCH_SHARE)
   })
 
   it('resets a venue’s share on the quota day, which is the one the ration counts in (#963)', () => {

@@ -15,7 +15,7 @@
 // share bounds what one room can take of everybody's day; the network brake is there for
 // machine-speed traffic. None of them refuses a guest: each narrows the search to the songs our own
 // table holds, with the words D174 promises, and the answer says which limit applied so the screen
-// can pick between "tonight" and "for the next few minutes".
+// can pick between the line that holds for the night and the one that holds for now.
 
 import { randomUUID } from 'node:crypto'
 import { idSchema } from '@restro/core'
@@ -93,10 +93,16 @@ export async function searchSongsAction(
           logInfo('music_venue_share_spent', { venueId: venue, share: share.ration })
           return share
         }
+        // The platform's own unit last, and told whether this was the venue's first of the day:
+        // that is where the count of venues spending the day is kept, and the venue's share row is
+        // what knows (it has just been created or incremented). The row the share writes and the
+        // row the ration writes each have their one writer; this call is the only thing that knows
+        // both and it writes neither.
         const state = await spendOneSearch(pool, {
           now,
           jobId,
           providerKind: MUSIC_PROVIDER_KIND,
+          firstForVenue: share.created,
         })
         if (state.ok && state.spent >= WARN_AT_SPENT) {
           logWarn('music_ration_running_out', { spent: state.spent, ration: state.ration })

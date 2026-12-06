@@ -551,8 +551,10 @@ export interface SongsBinding {
   /**
    * The answer is narrower than usual, and which line says so (#963). `tonight`: it holds until
    * the night is over — the platform's daily ration or this venue's share of it is spent, or the
-   * service is away. `forNow`: it lifts within minutes, because too many searches have come from
-   * this network. `false`: the search was not narrowed. Never a count of anything (D165).
+   * service is away. `forNow`: it lifts on its own well before the night is over, because too many
+   * searches have come from this network; how long is not promised, because a busy room can trip
+   * that limit again as soon as it lifts. `false`: the search was not narrowed. Never a count of
+   * anything (D165).
    */
   readonly narrowed: false | 'tonight' | 'forNow'
   readonly searchWider: () => void
