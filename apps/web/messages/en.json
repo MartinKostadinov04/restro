@@ -1533,7 +1533,27 @@
       },
       "held": "Held",
       "changedALot": "Menu changed a lot",
-      "changedALotLine": "{hidden} of {active, plural, one {# item} other {# items}} gone, {added} new. Restro took the new menu and kept the venue's own changes on the items still in it. Check it in the Studio."
+      "changedALotLine": "{hidden} of {active, plural, one {# item} other {# items}} gone, {added} new. Restro took the new menu and kept the venue's own changes on the items still in it. Check it in the Studio.",
+      "heldLine": {
+        "items": {
+          "too_many_missing": "In this read, {wouldHide} of {active, plural, one {# item} other {# items}} were missing from {source}: too many at once, so Restro hid none of them. Check the venue and its menus in {source}.",
+          "empty_read": "This read found no items at all, so Restro hid none of the {active, plural, one {# item} other {# items}} on the menu. Check the venue and its menus in {source}."
+        },
+        "tables": {
+          "too_many_missing": "In this read, {wouldHide} of {active, plural, one {# table} other {# tables}} were missing from {source}: too many at once, so Restro treated none of them as gone. Check the tables in {source}.",
+          "empty_read": "This read listed no tables at all, so Restro did not treat {active, plural, one {the table} other {any of the # tables}} as gone. Check the tables in {source}."
+        }
+      },
+      "noteCodes": {
+        "floor_paused": "Not read: the connection to {source} is paused. Restro reads the tables again once the pause lifts.",
+        "floor_skipped": "Not read: this venue is no longer linked to {source}, or was deleted in Restro.",
+        "floor_refused": "Not read: this connection to {source} can't be used here, so Restro did not contact {source}. Ask Restro's team to check it.",
+        "floor_incomplete": "{source} did not send the whole list of tables, so nothing was changed. The next read tries again.",
+        "floor_failed": "The tables could not be read or saved, so nothing was changed. The next read tries again.",
+        "floor_claimed_elsewhere": "{count, plural, one {# table belongs} other {# tables belong}} to another venue in {source}, so {count, plural, one {it was} other {they were}} left out.",
+        "floor_bars_unkeyed": "Restro could not keep {count, plural, one {# bar} other {# bars}} from {source}, so {count, plural, one {its tables have} other {their tables have}} no bar.",
+        "other": "One more note that this screen can't show in words yet."
+      }
     },
     "errors": {
       "not_allowed": "Only owners and admins can do this.",

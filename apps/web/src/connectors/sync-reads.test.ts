@@ -6,6 +6,7 @@ import {
   hasPublicName,
   heldSyncsOf,
   menuChangedALotOf,
+  noteCodesOf,
   usesOwnName,
   venueHintOf,
 } from './sync-reads'
@@ -37,6 +38,38 @@ describe('absenceHeldOf (details.absence_held of a run)', () => {
     expect(
       absenceHeldOf({ absence_held: { reason: 'empty_read', would_hide: '3', active: 2 } }),
     ).toBeNull()
+  })
+})
+
+describe('noteCodesOf (details.note_codes of a run, #942)', () => {
+  it('reads the coded notes of a run, with a count where one is given', () => {
+    expect(
+      noteCodesOf({
+        notes: [],
+        refused: [],
+        note_codes: [{ code: 'floor_paused' }, { code: 'floor_claimed_elsewhere', count: 3 }],
+      }),
+    ).toEqual([
+      { code: 'floor_paused', count: null },
+      { code: 'floor_claimed_elsewhere', count: 3 },
+    ])
+  })
+
+  it('is empty for a run without them, and leaves out an entry that does not look right', () => {
+    expect(noteCodesOf(null)).toEqual([])
+    expect(noteCodesOf({ notes: ['a text note'], refused: [] })).toEqual([])
+    expect(noteCodesOf({ note_codes: 'floor_paused' })).toEqual([])
+    expect(
+      noteCodesOf({
+        note_codes: [
+          null,
+          { code: 'Not A Code' },
+          { code: 'floor_failed', count: -1 },
+          { code: 'floor_failed', count: '2' },
+          { code: 'floor_failed' },
+        ],
+      }),
+    ).toEqual([{ code: 'floor_failed', count: null }])
   })
 })
 

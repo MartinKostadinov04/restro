@@ -8,7 +8,7 @@
 // `details` (its notes, one per line, and the refused writes as node / field / code) that the
 // Integration tab reads; the text stays for runs recorded before `details` existed.
 
-import { type DbPool, type JobRun, type JobRunDetails, jobRuns } from '@restro/db'
+import { type DbPool, type JobRun, type JobRunDetails, jobRuns, type RunNoteCode } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq } from 'drizzle-orm'
 
@@ -102,6 +102,13 @@ export interface FinishJobRunInput {
     readonly added: number
     readonly active: number
   }
+  /**
+   * What the run has to say as fixed codes (lower-case words joined by `_`) with a count where one
+   * belongs, written into `details.note_codes`; the run history words each in the reader's
+   * language (#942). A run that writes these keeps raw reasons (an error's message) out of its
+   * notes and summary: they stay in the server's log.
+   */
+  readonly noteCodes?: readonly RunNoteCode[]
   /** The venue of ours the run was for; written into `details.venue_id` (CF-09b). */
   readonly venueId?: string
   readonly finishedAt?: Date
@@ -167,6 +174,14 @@ export async function finishJobRun(
   if (input.venueId !== undefined && !isId('vn', input.venueId)) {
     throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   }
+  for (const note of input.noteCodes ?? []) {
+    if (!KIND_PATTERN.test(note.code)) {
+      throw new ProvisionError('invalid_input', 'a note code is lower-case words joined by _')
+    }
+    if (note.count !== undefined && (!Number.isSafeInteger(note.count) || note.count < 0)) {
+      throw new ProvisionError('invalid_input', `note ${note.code} needs a whole count`)
+    }
+  }
   const counters: Record<string, number> = {}
   for (const [name, value] of Object.entries(input.counters ?? {})) {
     if (!Number.isSafeInteger(value)) {
@@ -211,6 +226,14 @@ export async function finishJobRun(
             added: input.menuChangedALot.added,
             active: input.menuChangedALot.active,
           },
+        }
+      : {}),
+    ...(input.noteCodes !== undefined && input.noteCodes.length > 0
+      ? {
+          note_codes: input.noteCodes.slice(0, MAX_DETAIL_ENTRIES).map((note) => ({
+            code: note.code,
+            ...(note.count !== undefined ? { count: note.count } : {}),
+          })),
         }
       : {}),
     ...(input.venueId !== undefined ? { venue_id: input.venueId } : {}),

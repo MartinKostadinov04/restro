@@ -213,6 +213,10 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
     await read(at, complete(FLOOR))
     const empty = await read(at, complete(floorOf([], [])))
     expect(empty).toMatchObject({ kind: 'applied', vanished: [], held: { reason: 'empty_read' } })
+    // The hold carries its counts, for the run's `absence_held` (#942).
+    if (empty.kind !== 'applied') throw new Error('not applied')
+    const active = (await placesOf(bid)).length
+    expect(empty.held).toEqual({ reason: 'empty_read', wouldHide: active, active })
     expect((await placesOf(bid)).every((place) => place.state === 'active')).toBe(true)
   })
 

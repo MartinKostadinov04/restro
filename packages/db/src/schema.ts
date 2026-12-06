@@ -1045,6 +1045,18 @@ export interface JobRunDetails {
     added: number
     active: number
   }
+  /**
+   * What the run has to say, as fixed codes (and a count where one belongs) that the run history
+   * words in the reader's language, never as the worker's own text (#942; the floor read writes
+   * these and leaves `notes` empty). Absent on runs that write text notes instead.
+   */
+  note_codes?: RunNoteCode[]
+}
+
+/** One coded note of a run (`job_runs.details.note_codes`): a fixed code, and a count if it has one. */
+export interface RunNoteCode {
+  code: string
+  count?: number
 }
 
 /** One run of a job (full pull, incremental pull, photo fetch, …) with its counters. */

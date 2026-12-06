@@ -56,7 +56,7 @@ import {
   SERVICE_CAPABILITIES_CONFIG_KEY,
   storedServiceCapabilities,
 } from '../service-capabilities-config'
-import { absenceHold } from '../sync/absence-hold'
+import { type AbsenceHeld, absenceHold } from '../sync/absence-hold'
 import { lockTenantDocument } from './lock'
 import { mirrorTillTables } from './till-tables'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
@@ -99,8 +99,11 @@ export type FloorApplied =
       readonly vanished: readonly string[]
       /** Table ids listed again after being missing: their pause lifts. */
       readonly returned: readonly string[]
-      /** Set when the reading's absence conclusion was held back (an empty or far smaller floor). */
-      readonly held: { readonly reason: string; readonly wouldHide: number } | null
+      /**
+       * Set when the reading's absence conclusion was held back (an empty or far smaller floor):
+       * why, how many tables would have gone missing and how many were active before (#942).
+       */
+      readonly held: AbsenceHeld | null
       readonly barsCreated: number
       readonly barsArchived: number
       /** Tables of the reading another venue of the instance serves: skipped. */
@@ -320,9 +323,9 @@ async function writePlaces(
     wouldGoMissing: absent.length,
   })
   const vanished: string[] = []
-  let held: { reason: string; wouldHide: number } | null = null
+  let held: AbsenceHeld | null = null
   if (verdict.hold) {
-    held = { reason: verdict.reason, wouldHide: absent.length }
+    held = { reason: verdict.reason, wouldHide: absent.length, active: activeBefore.length }
   } else {
     for (const row of absent) {
       await tx

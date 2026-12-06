@@ -147,8 +147,17 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
       [venueId],
     )
   const runsOf = (venueId: string) =>
-    query<{ status: string; counters: Record<string, number>; details: { notes: string[] } }>(
-      `select status, counters, details from restro.job_runs
+    query<{
+      status: string
+      counters: Record<string, number>
+      error_summary: string | null
+      details: {
+        notes: string[]
+        note_codes?: { code: string; count?: number }[]
+        absence_held?: { reason: string; would_hide: number; active: number }
+      }
+    }>(
+      `select status, counters, error_summary, details from restro.job_runs
        where kind = 'floor_read' and details->>'venue_id' = $1 order by created_at`,
       [venueId],
     )
@@ -242,7 +251,10 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     expect(await query('select 1 from restro.pauses where target_id = $1', [t9.id])).toHaveLength(0)
     const runs = await runsOf(demo.venueId)
     expect(runs.at(-1)?.status).toBe('failed')
-    expect(runs.at(-1)?.details.notes.join(' ')).toContain('nothing was concluded')
+    // Said as a code the history words (#942), never as the worker's text or the POS's reason.
+    expect(runs.at(-1)?.details.note_codes).toEqual([{ code: 'floor_incomplete' }])
+    expect(runs.at(-1)?.details.notes).toEqual([])
+    expect(runs.at(-1)?.error_summary).toBeNull()
   })
 
   it('pauses the open sitting of a table that vanished, never ends it, and lifts the pause when it is back', async () => {
@@ -300,6 +312,44 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     )
     expect(lifted[0]?.lifted_at).not.toBeNull()
     expect(lifted[0]?.lift_reason).toBe('table_returned')
+  })
+
+  // #942: a held read says so in its run's details (the history's "Held" badge reads them), with
+  // its counts; nothing goes missing and no note carries the worker's text.
+  it('records a held absence conclusion as absence_held with its counts, and marks nothing missing', async () => {
+    resetSim()
+    const demo = await venue('Held Bar', await liveInstance())
+    await read(demo)
+    const before = await tablesOf(demo.venueId)
+    expect(before).toHaveLength(16)
+    // Ten of the sixteen tables leave the POS in one go: far more than the hold lets through.
+    const state = sim.host.engine.state
+    state.tables.splice(0, 10)
+
+    const outcome = await read(demo)
+    expect(outcome).toMatchObject({
+      kind: 'read',
+      counters: { tables_listed: 6, tables_vanished: 0, sittings_paused: 0 },
+    })
+    expect(await tablesOf(demo.venueId)).toEqual(before)
+    const missing = await query(
+      `select 1 from restro.places where integration_id = $1 and state = 'missing'`,
+      [demo.integrationId],
+    )
+    expect(missing).toHaveLength(0)
+
+    const runs = await runsOf(demo.venueId)
+    const held = runs.at(-1)
+    expect(held?.status).toBe('completed')
+    expect(held?.details.absence_held).toEqual({
+      reason: 'too_many_missing',
+      would_hide: 10,
+      active: 16,
+    })
+    expect(held?.details.notes).toEqual([])
+    expect(held?.details).not.toHaveProperty('note_codes')
+    // The read before it held nothing.
+    expect(runs.at(-2)?.details).not.toHaveProperty('absence_held')
   })
 
   it('shares one POS instance between two venues that pick their halls or their bars', async () => {
@@ -364,6 +414,9 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     })
     expect(sim.host.engine.calls().length).toBe(calls)
     expect(await tablesOf(first.venueId)).toHaveLength(0)
+    const [skippedRun] = await runsOf(first.venueId)
+    expect(skippedRun?.details.note_codes).toEqual([{ code: 'floor_paused' }])
+    expect(skippedRun?.details.notes).toEqual([])
 
     await query(`update restro.pauses set lifted_at = now(), lift_reason = 'test' where id = $1`, [
       pauseId,
@@ -392,7 +445,10 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     expect(await tablesOf(demo.venueId)).toHaveLength(0)
     const [run] = await runsOf(demo.venueId)
     expect(run?.status).toBe('failed')
-    expect(run?.details.notes.join(' ')).toContain('never used in production')
+    expect(run?.details.note_codes).toEqual([{ code: 'floor_refused' }])
+    // The refusal's own message stays in the log (#942).
+    expect(run?.details.notes).toEqual([])
+    expect(run?.error_summary).toBeNull()
   })
 
   it('refuses a host the worker does not allow', async () => {

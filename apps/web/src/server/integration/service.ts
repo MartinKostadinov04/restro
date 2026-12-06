@@ -43,7 +43,12 @@ import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { connectorServer, systemKinds } from '../../connectors/server'
 import type { ConnectorServer, Enqueue } from '../../connectors/server-types'
-import { absenceHeldOf, type HeldSyncEntry, menuChangedALotOf } from '../../connectors/sync-reads'
+import {
+  absenceHeldOf,
+  type HeldSyncEntry,
+  menuChangedALotOf,
+  noteCodesOf,
+} from '../../connectors/sync-reads'
 import { type TillVenueLink, tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
 import { clockIn } from '../tonight/night-view'
@@ -210,6 +215,7 @@ function toRunView(run: JobRun, venueNames: ReadonlyMap<string, string>): RunVie
   const details = run.details
   const absenceHeld = absenceHeldOf(details)
   const menuChangedALot = menuChangedALotOf(details)
+  const noteCodes = noteCodesOf(details)
   const venueId = details?.venue_id
   return {
     id: run.id,
@@ -237,6 +243,7 @@ function toRunView(run: JobRun, venueNames: ReadonlyMap<string, string>): RunVie
               : {}),
             ...(absenceHeld !== null ? { absenceHeld } : {}),
             ...(menuChangedALot !== null ? { menuChangedALot } : {}),
+            ...(noteCodes.length > 0 ? { noteCodes } : {}),
           },
   }
 }

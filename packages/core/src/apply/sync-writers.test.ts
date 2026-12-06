@@ -361,6 +361,39 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
       expect(done?.details).not.toHaveProperty('absence_held')
     })
 
+    it('coded notes are recorded in details as note_codes, with a count where given (#942)', async () => {
+      const run = await startJobRun(app, tenant, { kind: 'floor_read', integrationId })
+      const finished = await finishJobRun(app, tenant, run.id, {
+        status: 'completed',
+        noteCodes: [{ code: 'floor_paused' }, { code: 'floor_claimed_elsewhere', count: 3 }],
+      })
+      expect(finished?.details).toEqual({
+        notes: [],
+        refused: [],
+        note_codes: [{ code: 'floor_paused' }, { code: 'floor_claimed_elsewhere', count: 3 }],
+      })
+      expect(finished?.errorSummary).toBeNull()
+
+      const plain = await startJobRun(app, tenant, { kind: 'floor_read', integrationId })
+      const done = await finishJobRun(app, tenant, plain.id, { status: 'completed', noteCodes: [] })
+      expect(done?.details).not.toHaveProperty('note_codes')
+
+      // A code is a fixed lower-case word list, never text; a count is a whole number.
+      const bad = await startJobRun(app, tenant, { kind: 'floor_read', integrationId })
+      await expect(
+        finishJobRun(app, tenant, bad.id, {
+          status: 'failed',
+          noteCodes: [{ code: 'failed: connect ECONNREFUSED' }],
+        }),
+      ).rejects.toThrow(/note code/)
+      await expect(
+        finishJobRun(app, tenant, bad.id, {
+          status: 'failed',
+          noteCodes: [{ code: 'floor_failed', count: 1.5 }],
+        }),
+      ).rejects.toThrow(/whole count/)
+    })
+
     it('a failed run keeps its summary, without URLs or their query strings', async () => {
       const run = await startJobRun(app, tenant, { kind: 'barsy_connect', integrationId })
       const finished = await finishJobRun(app, tenant, run.id, {

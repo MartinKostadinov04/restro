@@ -20,6 +20,7 @@
 // - The web app never calls a POS; this job is the only reader.
 
 import {
+  type AbsenceHeld,
   CAUTIOUS_CALLS_PER_SECOND,
   JOB_NAMES,
   prepareJob,
@@ -35,6 +36,7 @@ import {
   integrations,
   jobRuns,
   pauses,
+  type RunNoteCode,
   venues,
   withSystem,
   withTenant,
@@ -65,6 +67,28 @@ export const FLOOR_READ_INTERVAL_MS = 5 * MINUTE
 
 /** The `job_runs.kind` of a floor read. */
 export const FLOOR_RUN_KIND = 'floor_read'
+
+/**
+ * What a floor run says, as fixed codes in `details.note_codes` that the run history words in the
+ * reader's language (#942). The run never stores the worker's own text or an error's message:
+ * those stay in the log. A held absence conclusion is said by `details.absence_held` instead.
+ */
+export const FLOOR_NOTE = {
+  /** Not read: the instance's connection is paused. */
+  paused: 'floor_paused',
+  /** Not read: the till venue serves no venue of ours any more. */
+  skipped: 'floor_skipped',
+  /** Refused before the POS was asked (a test POS in production, a host that is not allowed). */
+  refused: 'floor_refused',
+  /** The POS did not give a whole floor: nothing was concluded (rule 6). */
+  incomplete: 'floor_incomplete',
+  /** The floor could not be read or written. */
+  failed: 'floor_failed',
+  /** `count` tables of the reading belong to another venue of the instance. */
+  claimedElsewhere: 'floor_claimed_elsewhere',
+  /** `count` bars have a key too long to keep: their tables have no bar. */
+  barsUnkeyed: 'floor_bars_unkeyed',
+} as const
 
 /** The connector kinds whose floor this worker reads. */
 const FLOOR_KINDS = ['sim'] as const
@@ -210,7 +234,7 @@ export type FloorOutcome =
   | {
       readonly kind: 'read'
       readonly counters: Readonly<Record<string, number>>
-      readonly notes: readonly string[]
+      readonly notes: readonly RunNoteCode[]
     }
 
 /** An instance's active connection pause, if any (the instance owns it, not a venue). */
@@ -265,18 +289,20 @@ export async function readFloorOf(
   if (link === undefined) return { kind: 'skipped', reason: 'the venue serves no till venue' }
 
   const run = await startJobRun(pool, tenantId, { kind: FLOOR_RUN_KIND, integrationId, venueId })
+  // The run stores codes, never text (#942): the history words them, the log keeps the reason.
   const finish = async (
     status: 'completed' | 'failed',
     outcome: FloorOutcome,
     counters: Record<string, number> = {},
-    notes: readonly string[] = [],
+    noteCodes: readonly RunNoteCode[] = [],
+    absenceHeld?: AbsenceHeld,
   ) => {
     await finishJobRun(pool, tenantId, run.id, {
       status,
       counters,
-      notes,
+      noteCodes,
       venueId,
-      ...(status === 'failed' ? { summary: notes.join('; ') } : {}),
+      ...(absenceHeld !== undefined ? { absenceHeld } : {}),
     })
     return outcome
   }
@@ -290,7 +316,7 @@ export async function readFloorOf(
     if (error instanceof ServiceConnectorRefused) {
       log.warn({ integrationId, code: error.code }, 'the floor read was refused')
       return finish('failed', { kind: 'refused', code: error.code, reason: error.message }, {}, [
-        `refused: ${error.message}`,
+        { code: FLOOR_NOTE.refused },
       ])
     }
     throw error
@@ -300,7 +326,7 @@ export async function readFloorOf(
   // breaker (D120), not by reads.
   if (await connectionPaused(pool, tenantId, integrationId)) {
     return finish('completed', { kind: 'skipped', reason: 'the connection is paused' }, {}, [
-      'skipped: the connection is paused',
+      { code: FLOOR_NOTE.paused },
     ])
   }
 
@@ -321,7 +347,7 @@ export async function readFloorOf(
     const reason = error instanceof Error ? error.message : 'the floor could not be read'
     log.warn({ integrationId, venueId, err: error }, 'the floor could not be read')
     await call(false, failureOfError(error, Date.now() - started))
-    return finish('failed', { kind: 'failed', reason }, {}, [`failed: ${reason}`])
+    return finish('failed', { kind: 'failed', reason }, {}, [{ code: FLOOR_NOTE.failed }])
   }
   // A definite busy says nothing of the connection: no failed call.
   if (reading.complete || reading.busy !== true) {
@@ -331,9 +357,13 @@ export async function readFloorOf(
     )
   }
   if (!reading.complete) {
-    // Rule 6: nothing is concluded. `applyFloor` would refuse it too; the run says why.
+    // Rule 6: nothing is concluded. `applyFloor` would refuse it too; the run says so.
+    log.warn(
+      { integrationId, venueId, reason: reading.reason },
+      'the floor reading was not complete',
+    )
     return finish('failed', { kind: 'incomplete', reason: reading.reason }, {}, [
-      `the floor reading was not complete (${reading.reason}); nothing was concluded`,
+      { code: FLOOR_NOTE.incomplete },
     ])
   }
 
@@ -355,16 +385,21 @@ export async function readFloorOf(
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'the floor could not be written'
     log.error({ integrationId, venueId, err: error }, 'the floor could not be written')
-    return finish('failed', { kind: 'failed', reason }, {}, [`failed: ${reason}`])
+    return finish('failed', { kind: 'failed', reason }, {}, [{ code: FLOOR_NOTE.failed }])
   }
   if (applied.kind === 'incomplete') {
+    log.warn(
+      { integrationId, venueId, reason: applied.reason },
+      'the floor reading was not complete',
+    )
     return finish('failed', { kind: 'incomplete', reason: applied.reason }, {}, [
-      `the floor reading was not complete (${applied.reason}); nothing was concluded`,
+      { code: FLOOR_NOTE.incomplete },
     ])
   }
   if (applied.kind === 'not_linked') {
+    log.info({ integrationId, venueId, reason: applied.reason }, 'the floor read was skipped')
     return finish('completed', { kind: 'skipped', reason: applied.reason }, {}, [
-      `skipped: ${applied.reason}`,
+      { code: FLOOR_NOTE.skipped },
     ])
   }
 
@@ -400,17 +435,21 @@ export async function readFloorOf(
     }
   }
 
-  const notes = [
-    ...(applied.held === null
-      ? []
-      : [
-          `held: ${applied.held.reason}; ${applied.held.wouldHide} tables would have gone missing, none did`,
-        ]),
+  // A held absence conclusion is said by `absence_held` (the history's "Held" badge and its line).
+  const notes: RunNoteCode[] = [
     ...(applied.skippedClaimed > 0
-      ? [`${applied.skippedClaimed} tables belong to another venue of the instance`]
+      ? [{ code: FLOOR_NOTE.claimedElsewhere, count: applied.skippedClaimed }]
       : []),
-    ...(applied.barsSkipped > 0 ? [`${applied.barsSkipped} bars have a key that is too long`] : []),
+    ...(applied.barsSkipped > 0
+      ? [{ code: FLOOR_NOTE.barsUnkeyed, count: applied.barsSkipped }]
+      : []),
   ]
+  if (applied.held !== null) {
+    log.warn(
+      { integrationId, venueId, reason: applied.held.reason, wouldHide: applied.held.wouldHide },
+      'the floor read held its absence conclusion',
+    )
+  }
   const counters = {
     tables_listed: applied.listed,
     tables_created: applied.tablesCreated,
@@ -424,7 +463,13 @@ export async function readFloorOf(
     bars_archived: applied.barsArchived,
     skipped_claimed: applied.skippedClaimed,
   }
-  return finish('completed', { kind: 'read', counters, notes }, counters, notes)
+  return finish(
+    'completed',
+    { kind: 'read', counters, notes },
+    counters,
+    notes,
+    applied.held ?? undefined,
+  )
 }
 
 /** The instance budgets of this process: the floor and table reads share them. */
