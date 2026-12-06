@@ -623,6 +623,10 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(changed('payment_table')).toEqual(['pay_table'])
     // The Table manager's tag (D194) has its own word, not "a setting".
     expect(changed('table_tag')).toEqual(['table_tag'])
+    // The Table manager's other commands each have their own word too (D195).
+    expect(changed('table_linked')).toEqual(['table_link'])
+    expect(changed('tables_removed')).toEqual(['tables_removed'])
+    expect(changed('tables_archived')).toEqual(['tables_archived'])
     expect(changed('pay_first')).toEqual(['pay_rule'])
     expect(changed('refund_route')).toEqual(['refunds'])
     expect(changed('telegram_linked')).toEqual(['telegram'])

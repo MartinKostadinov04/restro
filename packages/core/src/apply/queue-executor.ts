@@ -1,6 +1,6 @@
 // A write transaction as a job queue's `db` (the outbox pattern, #592): a queue entry saved with the
 // write or not at all. The service write path hands it to a command's `queueJobs`
-// (core/service/engine.ts); core/apply's Tables & QR writes hand it to their caller's owed jobs
+// (core/service/engine.ts); core/apply's Table manager writes hand it to their caller's owed jobs
 // (`tables.ts`, the booking file after an Area or a Table change, #580 review). It runs a job
 // queue's insert only (pg-boss's `send` with `{ db }`), never a row of ours.
 import type { WriteTx } from '@restro/db/write'

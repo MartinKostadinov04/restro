@@ -1,5 +1,5 @@
 // Areas, tables and their QR codes (D95, D94; brief S3-07): the writers behind the venue's
-// "Tables & QR" tab, and the readers it and the worker's token job use.
+// "Table manager" tab, and the readers it and the worker's token job use.
 //
 // A venue's tables are its own rows (`areas`, `tables`), whatever filled them: a connector's
 // mirror (`till-tables.ts`, through the integration layer) or the owner's hands. The platform
@@ -848,7 +848,7 @@ export async function moveTable(
 /**
  * What a change owes beyond its own rows, queued in its own transaction (the outbox pattern, #592):
  * the caller's job inserts, on `queue`, once the change is accepted, so they are saved with it or
- * not at all. The Tables & QR tab queues the venue's booking file with an Area or a Table change
+ * not at all. The Table manager tab queues the venue's booking file with an Area or a Table change
  * that can change what the booking page offers (#580 review). A throw rolls the change back.
  */
 export type TablesOwedJobs = (queue: QueueExecutor, venueId: VenueId) => Promise<void>

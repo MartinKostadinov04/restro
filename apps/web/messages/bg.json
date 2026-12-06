@@ -2941,7 +2941,10 @@
     "lg_sq_settings_set_size": "Броят на заявките при диджея е променен",
     "lg_sq_settings_prices": "Променени цени за музикалните заявки",
     "lg_sq_other": "Музикалната заявка е променена",
-    "lg_w_table_tag": "отбелязване на маса"
+    "lg_w_table_tag": "отбелязване на маса",
+    "lg_w_table_link": "връзка на маса",
+    "lg_w_tables_removed": "премахнати маси",
+    "lg_w_tables_archived": "автоматично архивирани маси"
   },
   "reservations": {
     "title": "Резервации",

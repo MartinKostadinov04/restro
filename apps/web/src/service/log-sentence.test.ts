@@ -82,6 +82,9 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
 const SETTING_WORDS = [
   'pay_table',
   'table_tag',
+  'table_link',
+  'tables_removed',
+  'tables_archived',
   'hours',
   'limits',
   'location',
@@ -374,6 +377,15 @@ describe("the Log's sentences", () => {
     )
     expect(logSentence(line('settings.changed', { setting: ['table_tag'] }), en)).toBe(
       'Settings changed: a table’s tag',
+    )
+    expect(logSentence(line('settings.changed', { setting: ['table_link'] }), en)).toBe(
+      'Settings changed: a table’s link',
+    )
+    expect(logSentence(line('settings.changed', { setting: ['tables_removed'] }), en)).toBe(
+      'Settings changed: tables removed',
+    )
+    expect(logSentence(line('settings.changed', { setting: ['tables_archived'] }), en)).toBe(
+      'Settings changed: tables archived automatically',
     )
     expect(logSentence(line('guard.tripped', { guard: 'cap' }), en)).toBe(
       'A guard stopped an order over the limit',

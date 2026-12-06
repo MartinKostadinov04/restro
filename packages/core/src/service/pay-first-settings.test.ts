@@ -280,7 +280,7 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
     expect(await stored()).toEqual(before)
   })
 
-  it("tells Tables & QR which tables can be paid first: only where paying is on and the table's POS opens a bill (#217)", async () => {
+  it("tells the Table manager which tables can be paid first: only where paying is on and the table's POS opens a bill (#217)", async () => {
     const board = async () =>
       readPayFirstTablesBoard(world.app, world.tenantId, world.venueId, await stored())
     // No POS and no account yet: nothing can be paid first anywhere.

@@ -1,6 +1,6 @@
 // patchPayFirstSettingsIn(): the one writer of a venue's pay-first settings, `venues.settings.payFirst`
 // (D113, D122 §5; tickets #113, #216). Rule 1 keeps every write of the venue's data in core/apply;
-// the service command `pay_first.set` (the owner's Paying card, the Tables & QR rows and Undo) calls
+// the service command `pay_first.set` (the owner's Paying card, the Table manager's rows and Undo) calls
 // this and nothing else does.
 //
 // It changes one thing at a time and merges it into what is saved, under the venue's row lock, so

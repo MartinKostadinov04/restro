@@ -1,4 +1,4 @@
-// What Tables & QR shows about payment tables (#215): the queues that still lack one, named (bars
+// What the Table manager shows about payment tables (#215): the queues that still lack one, named (bars
 // by name, the tables with no bar last), and each table's bar, on a real Postgres as the
 // restro_app role. Skipped without a database.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
