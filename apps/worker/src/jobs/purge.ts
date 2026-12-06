@@ -22,7 +22,9 @@
 //                 (#522: `purgeCatalogue`, outside any organisation too). Before the service
 //                 rows, the name of a staff member archived 18 months ago comes off the bookings
 //                 they took (D186: `clearArchivedMakers`, through `applyService` as the app role,
-//                 never a delete), so the member can then go with the rest.
+//                 never a delete), so the member can then go with the rest. Last, the tablet
+//                 accounts a refused pairing left behind, once a day old (#935:
+//                 `purgeOrphanDeviceAccounts`).
 //
 // A venue's payments are money records kept 18 months (D122 §9): a deleted venue is purged only
 // once every payment of it is due (#112, with D83), so its purge waits (`payments_kept`) while one
@@ -414,7 +416,7 @@ const VENUE_TABLES_ELSEWHERE: Readonly<Record<string, string>> = {
   menu_routes: 'purgeVenue, by venue',
   tables: 'purgeVenue, after the service step (a spot and a place name a table)',
   shared_devices:
-    "eraseVenueDevices, after the service step: the routine purge_device_accounts erases the venue's devices and their own accounts (#863)",
+    "eraseVenueDevices, after the service step: the routine purge_device_accounts erases the venue's devices, their own accounts and those accounts' push subscriptions (#863, #935)",
   bars: 'purgeVenue, after the tables that name their bar',
   areas: 'purgeVenue, after its tables',
   venue_slug_history: 'purgeVenue, by venue',
@@ -530,19 +532,20 @@ async function deleteVenueService(tx: PurgeTx, venueId: string, counts: Counts):
  * A purged venue's shared devices, and the sign-in accounts of its paired tablets with them (#863;
  * D153, #311; D83). A tablet paired with a one-time code has a Better Auth user of its own, named
  * by its device row (`shared_devices.account_user_id`). The purge role holds no privilege on any
- * `auth_*` table, so the devices go through `restro.purge_device_accounts` (migration 0075), the
- * one routine that role may call: in one statement it erases the venue's device rows and keeps the
- * accounts they named, then erases those accounts that are still plainly a tablet's (device email,
- * a member of no other organisation, named by no device, staff row, operator or push subscription
- * anywhere), their sessions and member rows by cascade. The routine finds the accounts itself
- * because nothing could afterwards: once the device rows are gone no row names them, and while a
- * row names one its ON DELETE RESTRICT key keeps the account. It raises unless it runs in this
- * tenant's scope on a venue in the bin, which `purgeVenue` has checked by now.
+ * `auth_*` table, so the devices go through `restro.purge_device_accounts` (migration 0075, as
+ * 0077 narrowed it), a routine that role may call: in one statement it erases the venue's device
+ * rows and keeps the accounts they named, then erases those accounts that are still plainly a
+ * tablet's (device email, a member of no other organisation, named by no device, staff row,
+ * operator or invitation anywhere), their sessions and member rows by cascade. The routine finds
+ * the accounts itself because nothing could afterwards: once the device rows are gone no row names
+ * them, and while a row names one its ON DELETE RESTRICT key keeps the account. It raises unless it
+ * runs in this tenant's scope on a venue in the bin, which `purgeVenue` has checked by now.
  *
- * Two steps of this file's own come first. The device rows are counted, since the routine answers
- * only how many accounts it erased. A tablet's Web Push subscriptions are its account's (a paired
- * tablet subscribes as itself, `subscribePushAction`), and their key into `auth_user` is ON DELETE
- * RESTRICT: they go here, read through the device rows, so the routine can erase the account.
+ * A tablet's Web Push subscriptions are its account's (a paired tablet subscribes as itself,
+ * `subscribePushAction`), and their key into `auth_user` is ON DELETE RESTRICT. The routine erases
+ * those of exactly the accounts it erases, since only it can read which those are (#873's note,
+ * #935); an account it keeps keeps its subscriptions. The routine answers only how many accounts
+ * it erased, so the device rows and the subscriptions are counted here, before and after.
  */
 async function eraseVenueDevices(
   tx: PurgeTx,
@@ -550,24 +553,58 @@ async function eraseVenueDevices(
   venueId: string,
   counts: Counts,
 ): Promise<void> {
-  const devices = await tx.execute<{ n: number }>(
-    sql`select count(*)::int as n from restro.shared_devices where venue_id = ${venueId}`,
+  const devices = await tx.execute<{ n: number; accounts: string[] }>(
+    sql`select count(*)::int as n,
+               coalesce(array_agg(distinct account_user_id)
+                          filter (where account_user_id is not null), '{}') as accounts
+          from restro.shared_devices where venue_id = ${venueId}`,
   )
-  count(
-    counts,
-    'push_subscriptions',
-    await deleteRows(
-      tx,
-      'push_subscriptions',
-      sql`user_id in (select account_user_id from restro.shared_devices
-                      where venue_id = ${venueId} and account_user_id is not null)`,
-    ),
-  )
+  const accounts = devices.rows[0]?.accounts ?? []
+  const subscriptions = async () =>
+    (
+      await tx.execute<{ n: number }>(
+        sql`select count(*)::int as n from restro.push_subscriptions
+             where user_id = any(${sql.param([...accounts])}::text[])`,
+      )
+    ).rows[0]?.n ?? 0
+  const subscribedBefore = await subscriptions()
   const erased = await tx.execute<{ accounts: number }>(
     sql`select restro.purge_device_accounts(${tenantId}, ${venueId}) as accounts`,
   )
   counts.shared_devices = (counts.shared_devices ?? 0) + (devices.rows[0]?.n ?? 0)
+  counts.push_subscriptions =
+    (counts.push_subscriptions ?? 0) + subscribedBefore - (await subscriptions())
   counts.device_accounts = (counts.device_accounts ?? 0) + (erased.rows[0]?.accounts ?? 0)
+}
+
+/**
+ * The tablet accounts a refused pairing left behind, in one organisation (#935, option A; follow-up
+ * to #873 and #863; D153, D83). Pairing makes the tablet's Better Auth user a few milliseconds
+ * before `device.pair` writes its device row, outside that transaction; when `device.pair` refuses
+ * in between, the user is left with no device row, so no venue purge can find it. The routine
+ * `restro.purge_orphan_device_accounts` (migration 0077, the purge role's other routine) erases the
+ * organisation's accounts that are plainly such leftovers: the device email, a member of this
+ * organisation alone, more than a day old (clear of a pairing in flight), named by no device row,
+ * staff member, operator, push subscription or invitation. The daily tick calls it for every
+ * organisation. The purge log counts the accounts, never names them, under the kind `service`
+ * with the organisation as its subject, as `purgeService` logs the organisation's other
+ * service-side rows: the tablets serve the Tonight screen, and `purge_log_kind` allows no other.
+ */
+export async function purgeOrphanDeviceAccounts(
+  deps: { readonly purgePool: DbPool },
+  input: { readonly tenantId: string },
+): Promise<{ readonly accounts: number }> {
+  const { tenantId } = input
+  return withTenantPurge(deps.purgePool, tenantId, async (tx) => {
+    const erased = await tx.execute<{ accounts: number }>(
+      sql`select restro.purge_orphan_device_accounts(${tenantId}) as accounts`,
+    )
+    const accounts = erased.rows[0]?.accounts ?? 0
+    if (accounts > 0) {
+      await logPurge(tx, tenantId, 'service', tenantId, { device_accounts: accounts })
+    }
+    return { accounts }
+  })
 }
 
 async function logPurge(
@@ -1790,6 +1827,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
                 events: 0,
                 service: 0,
                 makers: 0,
+                device_accounts: 0,
               }
               const scoped = { purgePool, pool: context.pool, store: deps.publishStore }
               for (const venue of due.binnedVenues) {
@@ -1833,6 +1871,10 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
               )
               const service = await purgeService(scoped, { tenantId, now })
               counters.service = Object.values(service.counts).reduce((sum, rows) => sum + rows, 0)
+              // #935: the tablet accounts a refused pairing left behind, a day on.
+              counters.device_accounts = (
+                await purgeOrphanDeviceAccounts(scoped, { tenantId })
+              ).accounts
               return { counters, notes: ['the daily purge ran'] }
             },
           )

@@ -34,23 +34,25 @@ import { TILL_PURGED_KEY_ANSWERS } from '@restro/core/connectors/purge-keys'
  */
 export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   ...TILL_PURGED_KEY_ANSWERS,
-  // `auth_user`, erased only by `restro.purge_device_accounts` (migration 0075, #863): a purged
-  // venue's tablet accounts. Every key into it that is not CASCADE is one of the routine's checks.
+  // `auth_user`, erased only by two routines: `restro.purge_device_accounts` (migration 0075,
+  // #863), a purged venue's tablet accounts, and `restro.purge_orphan_device_accounts` (migration
+  // 0077, #935), the tablet accounts a refused pairing left behind. Every key into it that is not
+  // CASCADE is one of both routines' checks.
   'auth_account.auth_account_user_id_auth_user_id_fk':
     "cascade: the account's sign-in rows go with it",
   'auth_invitation.auth_invitation_inviter_id_auth_user_id_fk':
-    'guarded: `purge_device_accounts` keeps an account that invited anyone (`not exists`)',
+    'guarded: both routines keep an account that invited anyone (`not exists`)',
   'auth_member.auth_member_user_id_auth_user_id_fk':
-    "cascade: the account's member rows go with it (the routine keeps one that is a member of another organisation)",
+    "cascade: the account's member rows go with it (both routines keep one that is a member of another organisation)",
   'auth_session.auth_session_user_id_auth_user_id_fk': "cascade: the account's sessions go with it",
   'operators.operators_user_id_auth_user_id_fk':
-    'guarded: `purge_device_accounts` keeps an account that is an operator (`not exists`)',
+    'guarded: both routines keep an account that is an operator (`not exists`)',
   'push_subscriptions.push_subscriptions_user_id_auth_user_id_fk':
-    "children first: `eraseVenueDevices` erases the push subscriptions of the venue's tablet accounts before the routine runs; guarded too (`not exists`)",
+    'children first: `purge_device_accounts` erases the push subscriptions of exactly the accounts it then erases (#935); guarded too (`not exists`), and `purge_orphan_device_accounts` keeps an account with any',
   'shared_devices.shared_devices_account_user_id_auth_user_id_fk':
-    "children first: the routine erases the venue's devices in the statement before; guarded too, an account another device still names is kept (`not exists`)",
+    "children first: `purge_device_accounts` erases the venue's devices in the statement before; guarded too, an account another device still names is kept by both routines (`not exists`)",
   'staff_members.staff_members_user_id_auth_user_id_fk':
-    'guarded: `purge_device_accounts` keeps an account a staff member names (`not exists`)',
+    'guarded: both routines keep an account a staff member names (`not exists`)',
   // `areas`, erased by the venue's purge (after its service rows, routes and tables) and `purgeTables` (an area deleted 30 days ago, whose tables were archived with it).
   'menu_routes.menu_routes_area_fk':
     'children first: `purgeVenue` erases the routes of the venue before its areas, `purgeTables` the routes of the areas it erases',
@@ -307,7 +309,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
 /**
  * The tables the purge erases through a routine rather than by a DELETE of its own (#863). The
  * purge role holds no privilege on them, so a query of its grants cannot find them, and every key
- * into them must still be answered above: `purge_device_accounts` erases `auth_user` rows.
+ * into them must still be answered above: `purge_device_accounts` and
+ * `purge_orphan_device_accounts` (#935) erase `auth_user` rows.
  */
 export const ROUTINE_ERASED_TABLES: readonly string[] = ['auth_user']
 

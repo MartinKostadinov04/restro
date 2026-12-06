@@ -1,11 +1,14 @@
 // Integration tests on a real Postgres for `restro.purge_device_accounts` (migration 0075; #863,
 // following D153 / #311; D83): called by restro_purge inside `withTenantPurge`, as the venue purge
 // calls it, it erases a binned venue's device rows and the tablet accounts they named (with their
-// sessions, sign-in accounts and member rows), and keeps every account that is not plainly a
-// tablet's of this organisation. It raises, erasing nothing, for a live venue, another tenant's
+// sessions, sign-in accounts, member rows and, since migration 0077, their push subscriptions in
+// this tenant: #873's note, #935), and keeps every account that is not plainly a tablet's of this
+// organisation, push subscriptions included. It raises, erasing nothing, for a live venue, another tenant's
 // venue, an unknown venue or a call outside the tenant's scope. Only restro_purge may call it. And
 // it works with an owner that is held to row-level security, which is what the hosted database's
 // owner would be without BYPASSRLS: the tenant's scope is what lets it see the rows.
+import { randomUUID } from 'node:crypto'
+
 import { sql } from 'drizzle-orm'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -110,6 +113,17 @@ describe.skipIf(!hasDatabase)('restro.purge_device_accounts (migration 0075)', (
     accounts: await count('auth_account', 'user_id', id),
   })
   const GONE = { user: 0, sessions: 0, members: 0, accounts: 0 }
+  /** A Web Push subscription the account made as itself; answers its endpoint hash. */
+  async function subscribe(tenantId: string, userId: string): Promise<string> {
+    const hash = randomUUID().replaceAll('-', '').repeat(2)
+    await owner.query(
+      `insert into restro.push_subscriptions
+         (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
+       values ($1, $2, $3, 'https://push.example/x', $4, $5, $6, $7, $8)`,
+      [tenantId, userId, hash, 'p'.repeat(60), 'a'.repeat(22), ...SEED],
+    )
+    return hash
+  }
   const bin = (venueId: string) =>
     owner.query('update restro.venues set archived_at = now() where id = $1', [venueId])
 
@@ -165,13 +179,14 @@ describe.skipIf(!hasDatabase)('restro.purge_device_accounts (migration 0075)', (
       'owner',
     )
     await device(tenantA, binned, ownerAccount)
-    // A device email that is also a staff member: kept.
+    // A device email that is also a staff member: kept, and so is its push subscription (#935).
     const staffed = await user(DEVICE_EMAIL(testId('x')), [tenantA])
     await owner.query(
       `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
        values ($1, $2, 'Staffed', $3, $4, $5, $6)`,
       [testId('sm'), tenantA, staffed, ...SEED],
     )
+    const staffedPush = await subscribe(tenantA, staffed)
     await device(tenantA, binned, staffed)
     // A device email that is an operator: kept.
     const operator = await user(DEVICE_EMAIL(testId('x')), [tenantA])
@@ -182,14 +197,9 @@ describe.skipIf(!hasDatabase)('restro.purge_device_accounts (migration 0075)', (
     // A device email that is a member of another organisation too: kept.
     const twoOrgs = await user(DEVICE_EMAIL(testId('x')), [tenantA, tenantB])
     await device(tenantA, binned, twoOrgs)
-    // A device whose push subscription is still there: kept (the purge erases those first).
+    // A tablet with a push subscription it made as itself: erased, the subscription first (#935).
     const subscribed = await user(DEVICE_EMAIL(testId('x')), [tenantA])
-    await owner.query(
-      `insert into restro.push_subscriptions
-         (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
-       values ($1, $2, $3, 'https://push.example/x', $4, $5, $6, $7, $8)`,
-      [tenantA, subscribed, 'c'.repeat(64), 'p'.repeat(60), 'a'.repeat(22), ...SEED],
-    )
+    const subscribedPush = await subscribe(tenantA, subscribed)
     await device(tenantA, binned, subscribed)
     // Another binned venue's tablet in the same organisation: not this venue's, untouched.
     const otherTablet = await user(DEVICE_EMAIL(testId('x')), [tenantA])
@@ -198,13 +208,17 @@ describe.skipIf(!hasDatabase)('restro.purge_device_accounts (migration 0075)', (
     const liveTablet = await user(DEVICE_EMAIL(testId('x')), [tenantA])
     const liveDevice = await device(tenantA, live, liveTablet)
 
-    expect(await callAs(tenantA, [tenantA, binned])).toBe(1)
+    expect(await callAs(tenantA, [tenantA, binned])).toBe(2)
 
     expect(await count('shared_devices', 'venue_id', binned)).toBe(0)
     expect(await authRows(tablet)).toEqual(GONE)
-    for (const kept of [ownerAccount, staffed, operator, twoOrgs, subscribed]) {
+    expect(await authRows(subscribed)).toEqual(GONE)
+    expect(await count('push_subscriptions', 'endpoint_hash', subscribedPush)).toBe(0)
+    for (const kept of [ownerAccount, staffed, operator, twoOrgs]) {
       expect((await authRows(kept)).user, kept).toBe(1)
     }
+    // A kept account keeps its push subscriptions (#873's note).
+    expect(await count('push_subscriptions', 'endpoint_hash', staffedPush)).toBe(1)
     expect(await authRows(twoOrgs)).toEqual({ user: 1, sessions: 1, members: 2, accounts: 1 })
     expect(await authRows(otherTablet)).toEqual({ user: 1, sessions: 1, members: 1, accounts: 1 })
     expect(await count('shared_devices', 'id', otherDevice)).toBe(1)
@@ -297,10 +311,11 @@ describe.skipIf(!hasDatabase)('restro.purge_device_accounts (migration 0075)', (
       await client.query(`grant usage on schema restro to ${role}`)
       await client.query(
         `grant select on restro.venues, restro.auth_member, restro.staff_members, restro.operators,
-                         restro.push_subscriptions, restro.auth_invitation to ${role}`,
+                         restro.auth_invitation to ${role}`,
       )
       await client.query(
-        `grant select, delete on restro.shared_devices, restro.auth_user to ${role}`,
+        `grant select, delete on restro.shared_devices, restro.push_subscriptions, restro.auth_user
+           to ${role}`,
       )
       await client.query(`alter function restro.purge_device_accounts(text, text) owner to ${role}`)
       const held = await client.query<{ bypass: boolean }>(

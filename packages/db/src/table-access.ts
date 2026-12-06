@@ -264,9 +264,10 @@ export const TABLE_ACCESS = {
   // deleting them; nothing writes there yet). Users, accounts, organisations, members and
   // invitations are never deleted by the app: removing a person or an organisation is an
   // operator task (apps/web switches off Better Auth's endpoints that would delete them). The
-  // purge role holds no privilege on any of them; its one reach into them is the pinned routine
-  // `purge_device_accounts` (ROUTINE_ACCESS below, #863), which erases a purged venue's tablet
-  // accounts and nobody else's.
+  // purge role holds no privilege on any of them; its only reach into them is two pinned
+  // routines (ROUTINE_ACCESS below): `purge_device_accounts` (#863), which erases a purged venue's
+  // tablet accounts, and `purge_orphan_device_accounts` (#935), which erases the tablet accounts a
+  // refused pairing left behind, and nobody else's.
   auth_user: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
   auth_session: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
   auth_account: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
@@ -294,15 +295,17 @@ export const APP_DELETE_TABLES = [
 
 /**
  * The only routines in `restro` a role may EXECUTE, by signature, with their grantees; `pnpm
- * db:roles` revokes EXECUTE on every other routine. Today two, both pinned SECURITY DEFINER
- * functions (tests/rls-guard.test.ts): D121's guest lookup (migration 0029), for the app role,
- * and the venue purge's erasing of its tablets' own accounts (migration 0075, #863), for the
- * purge role alone, which otherwise touches no `auth_*` table. Adding one is a guardrail change.
+ * db:roles` revokes EXECUTE on every other routine. Today three, all pinned SECURITY DEFINER
+ * functions (tests/rls-guard.test.ts): D121's guest lookup (migration 0029), for the app role;
+ * and, for the purge role alone, which otherwise touches no `auth_*` table, the venue purge's
+ * erasing of its tablets' own accounts (migration 0075, #863) and the daily erasing of the tablet
+ * accounts a refused pairing left behind (migration 0077, #935). Adding one is a guardrail change.
  * The key is `name(argument types)` as Postgres prints them (`oidvectortypes`).
  */
 export const ROUTINE_ACCESS = {
   'guest_table_by_code_hash(text)': [APP_ROLE],
   'purge_device_accounts(text, text)': [PURGE_ROLE],
+  'purge_orphan_device_accounts(text)': [PURGE_ROLE],
 } as const satisfies Record<string, readonly string[]>
 
 /** Schema privileges of the app role. It may never CREATE in `restro`. */
