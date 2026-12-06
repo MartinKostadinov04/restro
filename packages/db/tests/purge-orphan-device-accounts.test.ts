@@ -1,4 +1,4 @@
-// Integration tests on a real Postgres for `restro.purge_orphan_device_accounts` (migration 0078;
+// Integration tests on a real Postgres for `restro.purge_orphan_device_accounts` (migration 0077;
 // #935, follow-up to #873 and #863; D153, D83): called by restro_purge inside `withTenantPurge`,
 // as the purge's daily tick calls it, it erases the organisation's tablet accounts that a refused
 // pairing left behind (no device row names them) once they are more than a day old, with their
@@ -31,7 +31,7 @@ const OLD = "now() - interval '1 day 1 hour'"
 /** Made an hour ago: a pairing that may still be in flight. */
 const RECENT = "now() - interval '1 hour'"
 
-describe.skipIf(!hasDatabase)('restro.purge_orphan_device_accounts (migration 0078)', () => {
+describe.skipIf(!hasDatabase)('restro.purge_orphan_device_accounts (migration 0077)', () => {
   const tenantA = testId('tn')
   const tenantB = testId('tn')
   const venueA = testId('vn')

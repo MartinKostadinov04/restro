@@ -16,7 +16,7 @@
 //     address name may be used again inside its organisation.
 //   - A tablet's own sign-in account that a refused pairing left behind (no device row names it)
 //     goes a day after it was made (#935: the routine `purge_orphan_device_accounts`, migration
-//     0078, which holds the rule; the worker's daily tick calls it).
+//     0077, which holds the rule; the worker's daily tick calls it).
 
 /** Days a deleted venue stays restorable in the bin before the purge. */
 export const VENUE_BIN_DAYS = 30

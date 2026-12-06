@@ -299,7 +299,7 @@ export const APP_DELETE_TABLES = [
  * functions (tests/rls-guard.test.ts): D121's guest lookup (migration 0029), for the app role;
  * and, for the purge role alone, which otherwise touches no `auth_*` table, the venue purge's
  * erasing of its tablets' own accounts (migration 0075, #863) and the daily erasing of the tablet
- * accounts a refused pairing left behind (migration 0078, #935). Adding one is a guardrail change.
+ * accounts a refused pairing left behind (migration 0077, #935). Adding one is a guardrail change.
  * The key is `name(argument types)` as Postgres prints them (`oidvectortypes`).
  */
 export const ROUTINE_ACCESS = {

@@ -533,7 +533,7 @@ async function deleteVenueService(tx: PurgeTx, venueId: string, counts: Counts):
  * D153, #311; D83). A tablet paired with a one-time code has a Better Auth user of its own, named
  * by its device row (`shared_devices.account_user_id`). The purge role holds no privilege on any
  * `auth_*` table, so the devices go through `restro.purge_device_accounts` (migration 0075, as
- * 0078 narrowed it), a routine that role may call: in one statement it erases the venue's device
+ * 0077 narrowed it), a routine that role may call: in one statement it erases the venue's device
  * rows and keeps the accounts they named, then erases those accounts that are still plainly a
  * tablet's (device email, a member of no other organisation, named by no device, staff row,
  * operator or invitation anywhere), their sessions and member rows by cascade. The routine finds
@@ -582,7 +582,7 @@ async function eraseVenueDevices(
  * to #873 and #863; D153, D83). Pairing makes the tablet's Better Auth user a few milliseconds
  * before `device.pair` writes its device row, outside that transaction; when `device.pair` refuses
  * in between, the user is left with no device row, so no venue purge can find it. The routine
- * `restro.purge_orphan_device_accounts` (migration 0078, the purge role's other routine) erases the
+ * `restro.purge_orphan_device_accounts` (migration 0077, the purge role's other routine) erases the
  * organisation's accounts that are plainly such leftovers: the device email, a member of this
  * organisation alone, more than a day old (clear of a pairing in flight), named by no device row,
  * staff member, operator, push subscription or invitation. The daily tick calls it for every

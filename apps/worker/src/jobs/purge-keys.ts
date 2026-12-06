@@ -36,7 +36,7 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   ...TILL_PURGED_KEY_ANSWERS,
   // `auth_user`, erased only by two routines: `restro.purge_device_accounts` (migration 0075,
   // #863), a purged venue's tablet accounts, and `restro.purge_orphan_device_accounts` (migration
-  // 0078, #935), the tablet accounts a refused pairing left behind. Every key into it that is not
+  // 0077, #935), the tablet accounts a refused pairing left behind. Every key into it that is not
   // CASCADE is one of both routines' checks.
   'auth_account.auth_account_user_id_auth_user_id_fk':
     "cascade: the account's sign-in rows go with it",

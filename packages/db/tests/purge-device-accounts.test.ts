@@ -1,7 +1,7 @@
 // Integration tests on a real Postgres for `restro.purge_device_accounts` (migration 0075; #863,
 // following D153 / #311; D83): called by restro_purge inside `withTenantPurge`, as the venue purge
 // calls it, it erases a binned venue's device rows and the tablet accounts they named (with their
-// sessions, sign-in accounts, member rows and, since migration 0078, their push subscriptions in
+// sessions, sign-in accounts, member rows and, since migration 0077, their push subscriptions in
 // this tenant: #873's note, #935), and keeps every account that is not plainly a tablet's of this
 // organisation, push subscriptions included. It raises, erasing nothing, for a live venue, another tenant's
 // venue, an unknown venue or a call outside the tenant's scope. Only restro_purge may call it. And

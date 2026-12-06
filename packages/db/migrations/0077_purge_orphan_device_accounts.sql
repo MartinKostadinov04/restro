@@ -1,7 +1,6 @@
 -- The daily purge erases the tablet accounts a refused pairing left behind (#935, option A;
 -- follow-up to #873 and #863; D153, D83, D67). Hand-written (a drizzle-kit "custom" migration):
--- one new function, and 0075's function narrowed. Numbered 0078 by the branching manager: 0077
--- belongs to another branch, so the gap is expected until it lands.
+-- one new function, and 0075's function narrowed.
 --
 -- 1. `restro.purge_orphan_device_accounts(tenant_id)`.
 --
