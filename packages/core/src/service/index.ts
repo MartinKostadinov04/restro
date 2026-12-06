@@ -232,6 +232,7 @@ export {
   SERVICE_STATEMENT_TIMEOUT,
   type ServiceOptions,
 } from './engine'
+export { GONE_ARCHIVE_REASONS, MAX_GONE_TABLES, TABLE_LINKED_REASON } from './gone-tables'
 export { holdsOperatorGrant } from './grants'
 export {
   type HoldRow,
@@ -280,9 +281,8 @@ export {
   type QueuePayment,
   reportGuestEvents,
 } from './guest'
-export { tableCountsAsGuest, tableIsGone, tableIsNotGone } from './guest-tables'
-export { GONE_ARCHIVE_REASONS, MAX_GONE_TABLES, TABLE_LINKED_REASON } from './gone-tables'
 export { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
+export { tableCountsAsGuest, tableIsGone, tableIsNotGone } from './guest-tables'
 export { identifyStaffByPin, type PinIdentity } from './identify'
 export {
   firstIdleCheckAt,

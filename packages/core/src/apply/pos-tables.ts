@@ -51,7 +51,11 @@ export async function archiveTablesIn(
         isNull(venueTables.archivedAt),
       ),
     )
-    .returning({ id: venueTables.id, qrToken: venueTables.qrToken, qrCodeHash: venueTables.qrCodeHash })
+    .returning({
+      id: venueTables.id,
+      qrToken: venueTables.qrToken,
+      qrCodeHash: venueTables.qrCodeHash,
+    })
   const sorted = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return { archived: sorted.map((row) => row.id), retired: sorted.flatMap(codeFileNames) }
 }
@@ -172,7 +176,11 @@ export async function archivedCodeFiles(
   if (input.tableIds.length === 0) return []
   const rows = await withTenant(pool, tenantId, (tx) =>
     tx
-      .select({ id: venueTables.id, qrToken: venueTables.qrToken, qrCodeHash: venueTables.qrCodeHash })
+      .select({
+        id: venueTables.id,
+        qrToken: venueTables.qrToken,
+        qrCodeHash: venueTables.qrCodeHash,
+      })
       .from(venueTables)
       .where(
         and(

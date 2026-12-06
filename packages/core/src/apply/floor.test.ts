@@ -420,6 +420,210 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
     expect(readSyncState(await configOf(), at.bid)).toEqual({ cursor })
   })
 
+  describe('tables gone from the floor (D195, #960)', () => {
+    const DAY = 24 * 60 * 60 * 1000
+    const T0 = new Date('2026-11-01T20:00:00.000Z')
+    const at = (ms: number) => new Date(T0.getTime() + ms)
+
+    /** A floor of `count` tables, `g1`…, in one hall, at one bar. */
+    const bigFloor = (keys: readonly string[]) =>
+      floorOf(
+        keys.map((key) => ({ pos: key, name: key.toUpperCase(), area: 'Hall', bar: 'b-main' })),
+        [['b-main', 'Main bar']],
+      )
+    const keysOf = (count: number, from = 1) =>
+      Array.from({ length: count }, (_, index) => `g${from + index}`)
+
+    /** Tags these tables Guest with a code (as the Table manager would) and some others Payment. */
+    async function tag(guest: readonly string[], payment: readonly string[]) {
+      await owner.query(
+        `update restro.tables set tag = 'guest', qr_token = replace(id, 'tb_', 'code_'), qr_code_hash = encode(sha256(convert_to(id, 'UTF8')), 'hex') where id = any($1)`,
+        [guest],
+      )
+      await owner.query(`update restro.tables set tag = 'payment' where id = any($1)`, [payment])
+    }
+
+    const byPlace = async (bid: number) =>
+      new Map((await placesOf(bid)).map((place) => [place.placeId, place]))
+    const codesOf = async (venueId: string) =>
+      (await tablesOf(venueId))
+        .map((table) => [table.id, table.tag, table.qrCodeHash, table.archivedAt] as const)
+        .sort()
+
+    it('makes 79 of 92 tables gone at once, keeping their tags and codes, archiving none', async () => {
+      const where = await venue('Big Club')
+      const all = keysOf(92)
+      const first = await read(where, complete(bigFloor(all)), T0)
+      if (first.kind !== 'applied') throw new Error('not applied')
+      expect(first.newTables).toBe(92)
+      const tableOf = await byPlace(where.bid)
+      const ids = all.map((key) => tableOf.get(key)?.tableId as string)
+      await tag(ids.slice(0, 60), ids.slice(60, 70))
+      const before = await codesOf(where.venueId)
+
+      const kept = all.slice(79)
+      const gone = await read(where, complete(bigFloor(kept)), at(DAY))
+      if (gone.kind !== 'applied') throw new Error('not applied')
+      // A complete reading is adopted, however many tables it no longer lists (the 30% hold is gone).
+      expect(gone.held).toBeNull()
+      expect([...gone.vanished].sort()).toEqual(ids.slice(0, 79).sort())
+      expect(gone.dueForArchive).toEqual([])
+      expect(gone.newTables).toBe(0)
+      const places = await byPlace(where.bid)
+      for (const key of all.slice(0, 79)) {
+        expect(places.get(key)).toMatchObject({
+          state: 'missing',
+          missingSince: at(DAY),
+          missingReads: 1,
+        })
+      }
+      for (const key of kept) {
+        expect(places.get(key)).toMatchObject({
+          state: 'active',
+          missingReads: 0,
+          missingSince: null,
+        })
+      }
+      // Tags and codes are kept, nothing is archived, and the gone Guest tables count nowhere.
+      expect(await codesOf(where.venueId)).toEqual(before)
+      // (`tableCountsAsGuest`, service/guest-tables.ts: tagged Guest and its place not missing.)
+      const { rows: guests } = await owner.query(
+        `select t.id from restro.tables t
+          where t.venue_id = $1 and t.tag = 'guest'
+            and not exists (select 1 from restro.places p where p.table_id = t.id and p.state = 'missing')`,
+        [where.venueId],
+      )
+      expect(guests).toEqual([])
+
+      // The next complete reading counts a second miss, from the same start.
+      const again = await read(where, complete(bigFloor(kept)), at(2 * DAY))
+      if (again.kind !== 'applied') throw new Error('not applied')
+      expect(again.vanished).toEqual([])
+      expect(again.dueForArchive).toEqual([])
+      const counted = await byPlace(where.bid)
+      for (const key of all.slice(0, 79)) {
+        expect(counted.get(key)).toMatchObject({ missingSince: at(DAY), missingReads: 2 })
+      }
+
+      // A reading that lists 10 of them again brings those back, with their tags and codes.
+      const back = all.slice(0, 10)
+      const returned = await read(where, complete(bigFloor([...back, ...kept])), at(3 * DAY))
+      if (returned.kind !== 'applied') throw new Error('not applied')
+      expect([...returned.returned].sort()).toEqual(ids.slice(0, 10).sort())
+      expect(returned.newTables).toBe(0)
+      const after = await byPlace(where.bid)
+      for (const key of back) {
+        expect(after.get(key)).toMatchObject({
+          state: 'active',
+          missingSince: null,
+          missingReads: 0,
+        })
+      }
+      for (const key of all.slice(10, 79)) {
+        expect(after.get(key)).toMatchObject({ state: 'missing', missingReads: 3 })
+      }
+      expect(await codesOf(where.venueId)).toEqual(before)
+    })
+
+    it('is due for the archive only after 7 days and 3 complete readings', async () => {
+      const where = await venue('Slow Club')
+      await read(where, complete(FLOOR), T0)
+      const t4 = (await byPlace(where.bid)).get('t4')?.tableId
+      const without = floorOf(
+        FLOOR.tables
+          .filter((table) => table.ref.pos !== 't4')
+          .map((table) => ({
+            pos: table.ref.pos,
+            name: table.name,
+            area: table.area,
+            bar: table.bar?.pos ?? null,
+          })),
+        BARS,
+      )
+      const due = async (when: Date) => {
+        const result = await read(where, complete(without), when)
+        if (result.kind !== 'applied') throw new Error('not applied')
+        return result.dueForArchive
+      }
+      expect(await due(T0)).toEqual([]) // 1 reading
+      // A reading with a failed page concludes nothing and counts nothing (rule 6).
+      expect(await read(where, { complete: false, reason: 'page 2 failed' }, at(8 * DAY))).toEqual({
+        kind: 'incomplete',
+        reason: 'page 2 failed',
+      })
+      expect((await byPlace(where.bid)).get('t4')?.missingReads).toBe(1)
+      expect(await due(at(8 * DAY))).toEqual([]) // 7 days, 2 readings
+      // A reading that lists no tables concludes nothing and counts nothing either.
+      const empty = await read(where, complete(floorOf([], [])), at(9 * DAY))
+      expect(empty).toMatchObject({
+        kind: 'applied',
+        held: { reason: 'empty_read' },
+        dueForArchive: [],
+      })
+      expect((await byPlace(where.bid)).get('t4')).toMatchObject({
+        state: 'missing',
+        missingReads: 2,
+      })
+      expect(await due(at(9 * DAY))).toEqual([t4]) // 7 days, 3 readings
+      // The reading only names it: the archive is the service command's.
+      expect(
+        (await tablesOf(where.venueId)).find((table) => table.id === t4)?.archivedAt,
+      ).toBeNull()
+    })
+
+    it('is not due after 3 readings within 7 days, and is at the 7th day', async () => {
+      const where = await venue('Fast Club')
+      await read(where, complete(FLOOR), T0)
+      const t4 = (await byPlace(where.bid)).get('t4')?.tableId
+      const without = floorOf(
+        FLOOR.tables
+          .filter((table) => table.ref.pos !== 't4')
+          .map((table) => ({
+            pos: table.ref.pos,
+            name: table.name,
+            area: table.area,
+            bar: table.bar?.pos ?? null,
+          })),
+        BARS,
+      )
+      const due = async (when: Date) => {
+        const result = await read(where, complete(without), when)
+        if (result.kind !== 'applied') throw new Error('not applied')
+        return result.dueForArchive
+      }
+      expect(await due(T0)).toEqual([])
+      expect(await due(at(60_000))).toEqual([])
+      expect(await due(at(120_000))).toEqual([]) // 3 readings, minutes apart
+      expect(await due(at(7 * DAY - 1))).toEqual([])
+      expect(await due(at(7 * DAY))).toEqual([t4])
+    })
+
+    it('brings an archived table back Not assigned, New and without a code', async () => {
+      const where = await venue('Back Club')
+      await read(where, complete(FLOOR), T0)
+      const t4 = (await byPlace(where.bid)).get('t4')?.tableId as string
+      await tag([t4], [])
+      await owner.query(
+        `update restro.tables set archived_at = now(), is_new = false where id = $1`,
+        [t4],
+      )
+      await owner.query(
+        `update restro.places set state = 'missing', missing_reads = 3 where table_id = $1`,
+        [t4],
+      )
+      const back = await read(where, complete(FLOOR), at(DAY))
+      if (back.kind !== 'applied') throw new Error('not applied')
+      expect(back.newTables).toBe(1)
+      expect((await tablesOf(where.venueId)).find((table) => table.id === t4)).toMatchObject({
+        archivedAt: null,
+        tag: 'not_assigned',
+        isNew: true,
+        qrCodeHash: null,
+        qrToken: null,
+      })
+    })
+  })
+
   it('answers not_linked for a till venue that serves no venue', async () => {
     const integrationId = await instance()
     const bid = nextBid++
@@ -445,8 +649,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   })
 })
 
-import type { AnyColumn } from 'drizzle-orm'
-import { eq as drizzleEq } from 'drizzle-orm'
+import { type AnyColumn, eq as drizzleEq } from 'drizzle-orm'
 
 function eqVenue(column: AnyColumn, value: string | number) {
   return drizzleEq(column, value)

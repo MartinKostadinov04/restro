@@ -56,7 +56,11 @@ async function raise(
     ...stx.provenance,
     updatedAt: sql`now()`,
   })
-  await stx.log({ kind: 'alert.raised', reason: kind, details: { alertId: id, count: command.count } })
+  await stx.log({
+    kind: 'alert.raised',
+    reason: kind,
+    details: { alertId: id, count: command.count },
+  })
   return accepted(null, { details: { raised: 1 } })
 }
 

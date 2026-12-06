@@ -741,7 +741,10 @@ export function alertMessage(
         body: words.menuChangedALotBody,
       }
     case 'floor_tables_new':
-      return { title: words.floorTablesNew(venueName, source, countIn(alert.details.count)), body: '' }
+      return {
+        title: words.floorTablesNew(venueName, source, countIn(alert.details.count)),
+        body: '',
+      }
     case 'floor_tables_gone':
       return {
         title: words.floorTablesGone(venueName, source, countIn(alert.details.count)),

@@ -36,12 +36,7 @@ import {
   type VenueSyncJob,
   VenueSyncJobSchema,
 } from '@restro/core'
-import {
-  applyFloor,
-  archivedCodeFiles,
-  finishJobRun,
-  startJobRun,
-} from '@restro/core/apply'
+import { applyFloor, archivedCodeFiles, finishJobRun, startJobRun } from '@restro/core/apply'
 import {
   applyService,
   BUDGET_WAIT_MS,
@@ -466,11 +461,7 @@ export async function readFloorOf(
   for (let at = 0; at < applied.dueForArchive.length; at += MAX_GONE_TABLES) {
     const tableIds = applied.dueForArchive.slice(at, at + MAX_GONE_TABLES)
     try {
-      const { result } = await applyService(
-        pool,
-        { type: 'floor.archive_gone', tableIds },
-        context,
-      )
+      const { result } = await applyService(pool, { type: 'floor.archive_gone', tableIds }, context)
       if (result.status === 'refused') {
         stepsRefused += 1
         log.warn({ code: result.code, step: 'floor.archive_gone' }, 'a floor step was refused')

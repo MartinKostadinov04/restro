@@ -131,9 +131,7 @@ async function archiveGone(
   const locked = await stx.tx
     .select({ id: venueTables.id })
     .from(venueTables)
-    .where(
-      and(inArray(venueTables.id, goneIds), isNull(venueTables.archivedAt), tableIsGone),
-    )
+    .where(and(inArray(venueTables.id, goneIds), isNull(venueTables.archivedAt), tableIsGone))
     .orderBy(asc(venueTables.id))
     .for('update')
   const lockedIds = new Set(locked.map((row) => row.id))
