@@ -1,4 +1,4 @@
-// One joining guest's hold on a song request, at the provider (#523; D163, D125, D126, D127): the
+// One guest's hold on a song request, at the provider (#523; D163, D125, D126, D127): the
 // worker's half of `core/service/songs/money.ts`. A song's payment has no table, no sitting and no
 // POS step, so it never enters the bill's route (`./payments.ts`): the payment jobs hand it here,
 // exactly as they hand a booking's prepayment to `./prepayments.ts`.
@@ -16,9 +16,9 @@
 //                   unanswered, or a capture was refused with the hold still standing: found
 //                   (`findByPaymentId`), let go, and released on a reading that shows it gone
 //
-// **Every joining guest is captured on their own** (decision log row 1.10a): one payment row, one job,
+// **Every guest is captured on their own** (decision log row 1.10a): one payment row, one job,
 // one `payment_steps` trail, one Log entry. Nothing here promises one atomic capture across the
-// joining guests of a request; two of them can end differently and both endings are written down.
+// guests of a request; two of them can end differently and both endings are written down.
 //
 // **A release is a release and never a refund** (row 1.18). This module never calls `refundLine`
 // and never writes a refund row: it releases, and the Log says `released`.
@@ -109,7 +109,7 @@ export type SongHoldRunOutcome =
   | { readonly kind: 'at'; readonly state: string }
   | { readonly kind: 'missing' }
 
-/** The payment, the request it belongs to and the joining guest's own row. */
+/** The payment, the request it belongs to and the guest's own row. */
 async function read(kit: SongHoldKit) {
   return withTenant(kit.pool, kit.target.tenantId, async (tx) => {
     const [row] = await tx
@@ -185,7 +185,7 @@ function releaseReason(found: Read): SongMoneyReason {
   return songReleaseReason(payment, request, support, 'night_ended')
 }
 
-/** Records that this joining guest's money was taken, as the provider answered or reads it. */
+/** Records that this guest's money was taken, as the provider answered or reads it. */
 async function recordTaken(kit: SongHoldKit, paymentId: string, capturedMinor: number) {
   // The one road to a capture may refuse the write: money moved that no play-mark justifies, or an
   // amount above what the guest agreed to. It is never written down as if it were right (#521), and

@@ -44,7 +44,7 @@ describe("the Log screen's kinds", () => {
       'reservation.prepayment',
       'prepayment.receipt',
       'reservation.money',
-      // One joining guest's money on a song request, taken or let go (#521). The asking and the DJ's
+      // One guest's money on a song request, taken or let go (#521). The asking and the DJ's
       // own taps are under "Orders", as a booking's own moves are.
       'song_request.money',
     ])

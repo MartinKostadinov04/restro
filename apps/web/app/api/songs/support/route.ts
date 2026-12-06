@@ -1,4 +1,4 @@
-// POST /api/songs/support: a guest stands behind a request somebody else asked for, at the same one
+// POST /api/songs/support: a guest asks for it too on a request somebody else asked for, at the same one
 // price (#528). The logic is in src/server/songs/guest-api.ts.
 import { getPool } from '@/server/db'
 import { handleSongSupport } from '@/server/songs/guest-api'

@@ -13,9 +13,9 @@
 //
 // **Tonight's queue, and one button (#528).** The room's own list comes from the host (the
 // published file of #525) and carries no amount of anybody's: a request's place and how many
-// distinct guests stand behind it, which is what the queue is ordered by (D166, row 1.5). Each
-// waiting request offers one joining ask at the venue's same one price; a request with the DJ offers
-// none, because it no longer moves, and one he already stands behind says so instead (row 1.3:
+// distinct guests have asked for it, which is what the queue is ordered by (D166, row 1.5). Each
+// waiting request offers one ask for it too at the venue's same one price; a request with the DJ offers
+// none, because it no longer moves, and one they already asked for says so instead (row 1.3:
 // popularity, never an auction).
 //
 // **His own report (#530, row 1.18).** Every one of his requests that has reached the queue carries
@@ -769,8 +769,8 @@ function ReportBlock({
 
 /**
  * Tonight's queue, as the whole room reads it (#528; rows 1.3, 1.5, 1.10, D166). One button per
- * waiting request: joining it costs the venue's same one price and moves it up, because the
- * queue is ordered by how many distinct guests stand behind a song.
+ * waiting request: asking for it too costs the venue's same one price and moves it up, because the
+ * queue is ordered by how many distinct guests have asked for a song.
  *
  * **No amount belongs to a request here** (row 1.3): no entry carries one, there is no total and
  * nothing says what anybody paid. The one figure on the panel is the venue's own price, said once
@@ -779,8 +779,8 @@ function ReportBlock({
  * **A request with the DJ is not offered a button.** It no longer moves (that set has no order
  * inside it, D164), so a button there would take money for a place that cannot change.
  *
- * **A guest counts once** (D166): a request he already stands behind says so instead of offering
- * them a second joining ask, and the command refuses one anyway (`already_supporting`).
+ * **A guest counts once** (D166): a request they already asked for says so instead of offering
+ * them a second ask for it too, and the command refuses one anyway (`already_supporting`).
  */
 function Queue({
   songs,
@@ -793,7 +793,7 @@ function Queue({
   readonly state: State
   readonly words: Words
   readonly locale: SongsHostProps['view']['locale']
-  /** The venue is taking requests and can take a payment: without that nothing may be joined. */
+  /** The venue is taking requests and can take a payment: without that nothing may be asked for too. */
   readonly canSupport: boolean
 }) {
   const id = useId()
@@ -1159,7 +1159,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
               </ul>
             </section>
           ) : null}
-          {/* The room's own list, and the one button that joins a song already asked for
+          {/* The room's own list, and the one button that asks for it too on a song already asked for
               (#528). Not drawn while he is deciding on a song: that screen is his alone. */}
           {state.door !== 'off' && songs.picked === null ? (
             <Queue songs={songs} state={state} words={words} locale={locale} canSupport={canAsk} />

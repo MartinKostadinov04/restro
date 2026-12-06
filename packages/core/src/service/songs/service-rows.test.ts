@@ -2,7 +2,7 @@
 // `restro_app` role (ticket #521; D162 to D171). They cover what the ticket asks to be proved
 // against the database rather than in memory:
 //
-// 1. **Two guests joining one song make two payment rows on one request** - never one row with a
+// 1. **Two guests asking for one song make two payment rows on one request** - never one row with a
 //    bigger number (D162 point 5, D166).
 // 2. **The capture road end to end**: a hold cannot be taken while the request is unmarked, nor
 //    inside the DJ's undo window, and is taken once that window has passed. The property test
@@ -45,7 +45,7 @@ const sessionOf = (name: string) => createHash('sha256').update(`session-${name}
 const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
-/** One song per ask in this file: a song already asked for tonight is joined, not asked twice. */
+/** One song per ask in this file: a song already asked for tonight is asked for too, not asked twice. */
 const TITLES = [
   'Park',
   'Two Rows',
@@ -209,7 +209,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     }
   })
 
-  it('makes two payment rows on one request when two guests join the same song', async () => {
+  it('makes two payment rows on one request when two guests ask for the same song', async () => {
     const requestId = await ask('ann', 'Two Rows')
     await accepted(
       {
@@ -227,7 +227,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
          from restro.song_requests where id = $1`,
       [requestId],
     )
-    // The request's own price is what *one* joining guest pays; a second joining guest pays it again.
+    // The request's own price is what *one* guest pays; a second guest pays it again.
     expect(request).toMatchObject({ supporters: 2, amount: 500, is_free: false })
 
     const supports = await rows(
@@ -434,7 +434,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
   })
 
   it('tells a withdrawn, a refused, a released and a swept request apart in the Log', async () => {
-    // Withdrawn: the only joining guest takes their joining ask back while it is still waiting (D165).
+    // Withdrawn: the only guest takes their ask back while it is still waiting (D165).
     const withdrawn = await ask('dan', 'Gone')
     await accepted(
       { type: 'song_request.withdraw', sessionHash: sessionOf('dan'), songRequestId: withdrawn },

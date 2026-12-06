@@ -5,12 +5,12 @@
 // 1. **The paid order reads the standing money** (D193, #946; D166 counted guests until then; the
 //    free block is ordered by the number of guests who asked, D193): the sum
 //    of the payments that stand behind a song, never every payment row ever opened on it. One song
-//    is touched by three guests, one of whom pays twice and one of whom takes their joining ask back: it
+//    is touched by three guests, one of whom pays twice and one of whom takes their ask back: it
 //    ends with more payment rows and more money opened than a song behind two fewer, and still
 //    stands below the song whose standing money is more.
-// 2. **A joining ask that loses its race takes no money.** Two taps of the same guest's button are run
+// 2. **An ask for it too that loses its race takes no money.** Two taps of the same guest's button are run
 //    at the same time, and the request's night row is every song command's first lock, so the
-//    second one reads the first one's joining ask and refuses: one hold, never two. A joining ask of a
+//    second one reads the first one's `song_supports` row and refuses: one hold, never two. An ask for it too on a
 //    request that has already left is refused the same way, with no payment row behind it.
 // 3. **A request already with the DJ does not move** while the queue below it reorders (D164: the
 //    awaiting-play set has no order inside it, and nothing may pull a request back out of it).
@@ -19,15 +19,15 @@
 // cases of #751 (migration `0071`, which gave `song_supports` its own `action_id`):
 //
 // 4. **A free retry is answered, not refused.** The same tap twice on a free request is accepted
-//    both times. It used to be refused `already_supporting` on the second, because the joining ask was
-//    reached through its payment's copy of the id and a free joining ask has no payment (D162).
-// 5. **A replay never revives a joining ask the guest took back.** The row is one per guest per
+//    both times. It used to be refused `already_supporting` on the second, because the `song_supports` row was
+//    reached through its payment's copy of the id and a free `song_supports` row has no payment (D162).
+// 5. **A replay never revives a `song_supports` row the guest took back.** The row is one per guest per
 //    request, so a stale replay of the tap that wrote it must answer from the row as it stands and
 //    stop there, rather than fall through and insert over a withdrawal.
 // 6. **The paying guest's retry is where it was.** The fix moved the key, not his behaviour.
 //
 // The set is sized to one and one request parks in it, so every request these tests make stays
-// `waiting`, the one state a guest may join or withdraw from. Skipped without a database
+// `waiting`, the one state a guest may add their ask to or withdraw from. Skipped without a database
 // (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -144,7 +144,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
 
   /**
    * One named tap of the "Ask for it too" button (#751). The action id is the caller's, so the same tap can
-   * be sent twice as a phone back from a lost answer sends it. A free request's joining ask carries no
+   * be sent twice as a phone back from a lost answer sends it. A free request's `song_supports` row carries no
    * payment handle, which is exactly the case the old lookup could not find.
    */
   const supportTap = async (who: string, songRequestId: string, actionId: string, paid: boolean) =>
@@ -188,7 +188,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
 
   /**
    * The provider's answer that this guest's hold stands (#747), set by hand as the worker's check
-   * would. A joining ask whose card was never entered stays `priced`: the abandoned tap.
+   * would. A `song_supports` row whose card was never entered stays `priced`: the abandoned tap.
    */
   async function stands(who: string, songRequestId: string, state = 'held') {
     const done = await world.owner.query(
@@ -270,7 +270,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
         type: 'song_settings.set',
         requestsOn: true,
         // #751's nights are free ones, which a venue may turn on (D162). Every other test in this
-        // file asks and joins with a price, which this setting does not touch.
+        // file asks, and asks for it too, with a price, which this setting does not touch.
         freeRequestsOn: true,
         tiedGreetingsOn: true,
         freeStandingGreetingsOn: true,
@@ -307,7 +307,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
   })
 
   it('orders by the standing amount, not by every payment row ever opened (D193)', async () => {
-    // Three guests touch this one. Bob pays twice (they take their joining ask back and stand behind it
+    // Three guests touch this one. Bob pays twice (they take their ask back and ask for it
     // again, each time his own hold), and Cid takes his back and stays away.
     const richer = await ask('ann', 'Guests')
     expect((await support('bob', richer)).status).toBe('accepted')
@@ -316,7 +316,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect((await support('cid', richer)).status).toBe('accepted')
     await withdraw('cid', richer)
 
-    // Two guests stand behind it: Ann, who asked, and Bob. Four holds were opened along the way.
+    // Two guests have asked for it: Ann, who asked, and Bob. Four holds were opened along the way.
     expect(await supportersOf(richer)).toBe(2)
     const rich = await moneyOf(richer)
     expect(rich).toEqual({ rows: 4, total: 2000 })
@@ -349,12 +349,12 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(queue.indexOf(popular)).toBeGreaterThanOrEqual(0)
   })
 
-  it('takes no money from a joining ask that loses its race: two taps at once open one hold', async () => {
+  it('takes no money from an ask for it too that loses its race: two taps at once open one hold', async () => {
     const requestId = await ask('gus', 'Race')
     const before = await moneyOf(requestId)
 
     // Both taps are in flight together. The night's row is the first lock of every song command, so
-    // the one that gets there second reads the first one's joining ask and refuses it.
+    // the one that gets there second reads the first one's `song_supports` row and refuses it.
     const both = await Promise.all([support('hal', requestId), support('hal', requestId)])
     const codes = both.map((result) =>
       result.status === 'accepted' ? 'accepted' : (result as { code: string }).code,
@@ -376,7 +376,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(mine[0]?.withdrawn_at).toBeNull()
   })
 
-  it('takes no money for a joining ask of a request that has already left', async () => {
+  it('takes no money for an ask for it too on a request that has already left', async () => {
     const gone = await ask('ivy', 'Settled')
     await withdraw('ivy', gone)
     const [row] = await rows('select status, settled_at from restro.song_requests where id = $1', [
@@ -402,7 +402,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     const upper = await ask('lee', 'Upper')
     await stands('kim', lower)
     await stands('lee', upper)
-    // Asked later and behind, until two more guests stand behind it.
+    // Asked later and behind, until two more guests have asked for it.
     let read = await readQueue()
     expect(read.queue.map((row) => row.id).indexOf(lower)).toBeLessThan(
       read.queue.map((row) => row.id).indexOf(upper),
@@ -425,14 +425,14 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(park).toMatchObject({ status: 'with_dj' })
   })
 
-  // ---- #747 Part A: a joining ask moves the order only once it is real ---------------------------
+  // ---- #747 Part A: an ask for it too moves the order only once it is real ---------------------------
 
   it('counts a tap that never became a hold as a guest, and does not move the song up (#747)', async () => {
     const first = await ask('v1', await freshSong())
     await stands('v1', first)
     const second = await ask('v2', await freshSong())
     await stands('v2', second)
-    // Both have one real joining guest and the first asked earlier. Two guests tap "Ask for it too" on the
+    // Both have one real guest and the first asked earlier. Two guests tap "Ask for it too" on the
     // second and never enter a card: it shows three guests behind it, and is no nearer the front.
     expect((await support('v3', second)).status).toBe('accepted')
     expect((await support('v4', second)).status).toBe('accepted')
@@ -477,7 +477,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(crowd)).toBeLessThan(await indexIn(solo))
   })
 
-  it('leaves a withdrawn joining ask out of the standing amount (#747, D193)', async () => {
+  it('leaves a withdrawn `song_supports` row out of the standing amount (#747, D193)', async () => {
     const first = await ask('y1', await freshSong())
     await stands('y1', first)
     expect((await support('y2', first)).status).toBe('accepted')
@@ -495,14 +495,14 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
-  it('leaves a withdrawn joining ask out of the free block count (#747, D193)', async () => {
+  it('leaves a withdrawn `song_supports` row out of the free block count (#747, D193)', async () => {
     const first = await askFree('y6', await freshSong())
     expect((await supportTap('y7', first, randomUUID(), false)).status).toBe('accepted')
     const second = await askFree('y8', await freshSong())
     for (const who of ['y9', 'y10']) {
       expect((await supportTap(who, second, randomUUID(), false)).status).toBe('accepted')
     }
-    // Counting the joining ask taken back, the later request would have three and lead.
+    // Counting the `song_supports` row taken back, the later request would have three and lead.
     await withdraw('y10', second)
     expect(await indexIn(first)).toBeGreaterThanOrEqual(0)
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
@@ -520,7 +520,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
-  it('shows a joining guest their own payment, so a lost answer leaves them at the card form (#747)', async () => {
+  it('shows a guest their own payment, so a lost answer leaves them at the card form (#747)', async () => {
     const requestId = await ask('l1', await freshSong())
     await stands('l1', requestId)
     expect((await support('l2', requestId)).status).toBe('accepted')
@@ -532,14 +532,14 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
       })
       return read?.mine.find((row) => row.id === requestId)
     }
-    // The asker's hold stands. The joining guest's never answered: their own row says so, not the asker's.
+    // The asker's hold stands. The guest's never answered: their own row says so, not the asker's.
     expect(await mine('l1')).toMatchObject({ moneyState: 'held', isFree: false })
     expect(await mine('l2')).toMatchObject({ moneyState: 'priced', isFree: false })
   })
 
   it('puts the song with more standing money first, and the earlier ask on a tie (property, D193, #946)', async () => {
     // One guest behind a song: how much their payment is for, and what became of it. Only a `standing`
-    // one counts; a `withdrawn` guest took their joining ask back and an `abandoned` one never entered a
+    // one counts; a `withdrawn` guest took their ask back and an `abandoned` one never entered a
     // card. Both get money too, so a sum that read every payment row of the song would be caught.
     const guestOf = fc.record({
       kind: fc.constantFrom('standing', 'standing', 'withdrawn', 'abandoned'),
@@ -624,8 +624,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await supportersOf(free)).toBe(2)
 
     // His phone lost that answer, so the same tap arrives again. Before `0071` this was refused
-    // `already_supporting`, because the only way to a prior joining ask was through its payment and a
-    // free one has none. Now it is the joining ask they already made.
+    // `already_supporting`, because the only way to a prior `song_supports` row was through its payment and a
+    // free one has none. Now it is the `song_supports` row they already made.
     const again = await supportTap('pim', free, tap, false)
     expect(again, JSON.stringify(again)).toMatchObject({ status: 'accepted' })
     expect((again as { details: Record<string, unknown> }).details).toMatchObject({
@@ -639,11 +639,11 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(mine).toHaveLength(1)
     expect(mine[0]).toMatchObject({ action_id: tap, payment_id: null, withdrawn_at: null })
     expect(await supportersOf(free)).toBe(2)
-    // A free joining ask holds nothing: neither tap opened a payment row (D162).
+    // A free `song_supports` row holds nothing: neither tap opened a payment row (D162).
     expect(await moneyOf(free)).toEqual({ rows: 0, total: 0 })
   })
 
-  it('never puts back a joining ask the guest took away, when its tap is replayed (#751)', async () => {
+  it('never puts back a `song_supports` row the guest took away, when its tap is replayed (#751)', async () => {
     const free = await askFree('rex', 'Taken')
     const tap = randomUUID()
     expect((await supportTap('sam', free, tap, false)).status).toBe('accepted')
@@ -651,9 +651,9 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     await withdraw('sam', free)
     expect(await supportersOf(free)).toBe(1)
 
-    // The stale tap arrives after they have taken their joining ask back. The row is one per guest per
+    // The stale tap arrives after they have taken their ask back. The row is one per guest per
     // request, so falling through here would insert straight over the withdrawal and hand him a
-    // joining ask they gave up. It is answered from the row as it stands and goes no further.
+    // `song_supports` row they gave up. It is answered from the row as it stands and goes no further.
     const stale = await supportTap('sam', free, tap, false)
     expect(stale, JSON.stringify(stale)).toMatchObject({ status: 'accepted' })
     expect((stale as { details: Record<string, unknown> }).details).toMatchObject({
@@ -666,7 +666,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(mine[0]?.withdrawn_at).not.toBeNull()
     expect(await supportersOf(free)).toBe(1)
 
-    // He decides to stand behind it again, which reuses that one row, and the newest tap's id goes
+    // They decide to ask for it again, which reuses that one row, and the newest tap's id goes
     // onto it: a lost answer to *this* tap is the one a repeat is safe for.
     const second = randomUUID()
     expect((await supportTap('sam', free, second, false)).status).toBe('accepted')
@@ -690,7 +690,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await supportersOf(free)).toBe(2)
   })
 
-  it('leaves the paying guest where they were: two taps of one joining ask, one hold (#751)', async () => {
+  it('leaves the paying guest where they were: two taps of one ask for it too, one hold (#751)', async () => {
     const paid = await ask('tom', 'Paid')
     const before = await moneyOf(paid)
     const tap = randomUUID()

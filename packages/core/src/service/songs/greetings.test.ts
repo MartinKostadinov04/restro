@@ -8,7 +8,7 @@
 //    Log, the guest told which;
 // 2. a free-standing greeting never enters the song queue or the awaiting-play set;
 // 3. no greeting text reaches any screen in the room before the DJ's.
-// And the money the guest is shown equals the money held (#735), and a joining ask of a greeting is
+// And the money the guest is shown equals the money held (#735), and an ask for it too on a greeting is
 // refused by name and holds nobody's money (#748).
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -324,7 +324,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     }
   })
 
-  it('refuses a joining ask of a free-standing greeting and opens no payment row for it (#748)', async () => {
+  it('refuses an ask for it too on a free-standing greeting and opens no payment row for it (#748)', async () => {
     const id = await askGreeting('gus', 'Words from Gus')
     const supporterAction = randomUUID()
     const result = await run(
@@ -341,7 +341,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
 
     // The point of the ticket: nothing of the second guest's money is held for a place that does
     // not exist. The asker's own hold is the only payment row this greeting ever had, and nothing
-    // carries the refused joining ask's action id.
+    // carries the refused `song_supports` row's action id.
     const held = await rows(
       'select id, action_id from restro.payments where song_request_id = $1',
       [id],

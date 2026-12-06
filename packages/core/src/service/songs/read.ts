@@ -51,7 +51,7 @@ export interface SongQueueRequest {
   readonly kind: 'song' | 'greeting'
   readonly title: string | null
   readonly artist: string | null
-  /** How many distinct guests stand behind it (D166). */
+  /** How many distinct guests have asked for it (D166). */
   readonly supporters: number
   readonly isFree: boolean
   /** The name the guest chose to show, only while the venue shows names (D162); else null. */

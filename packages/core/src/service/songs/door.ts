@@ -189,13 +189,13 @@ export async function sweepSongNight(
   }
   const open = await lockOpenNightRequests(stx, command.serviceDate)
   await settleRequests(stx, open, 'swept', 'night_ended')
-  // The card hash and the phone's action ids go with the night (#747, #755), on every joining ask and
+  // The card hash and the phone's action ids go with the night (#747, #755), on every `song_supports` row and
   // request of it: a played request's too, or the one thing that can say "this card was here
   // before" would survive on exactly the requests that succeeded. The address a guest left for the
   // provider's own payment confirmation goes out with the card hash and for the same reason (#883,
   // D189 point 8b): once the night is over nothing of Restro's needs it, and the hold's own ending
   // has normally cleared it already (`settleSongPayment`) — this reaches whatever ended some other
-  // way. The guard matches a row with any of the three columns set: a free joining ask has no payment
+  // way. The guard matches a row with any of the three columns set: a free `song_supports` row has no payment
   // and so neither a card hash nor an address, but it still carries the action id. Updates, never
   // deletes. The night's lock, taken above, is the only lock this needs: these rows are written
   // under it by every command that touches them.

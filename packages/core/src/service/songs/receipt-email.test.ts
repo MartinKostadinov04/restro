@@ -224,7 +224,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
     expect((await addressOf('none', without.requestId)).receipt_email).toBeNull()
   })
 
-  it('takes the address on a joining ask of somebody else’s request too', async () => {
+  it('takes the address when asking for it too on somebody else’s request', async () => {
     const asked = await ask('asker')
     await accepted(
       {
@@ -240,7 +240,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
     expect((await addressOf('supporter', asked.requestId)).receipt_email).toBe(
       'supporter@example.com',
     )
-    // The asker's own row is untouched by the joining guest's address.
+    // The asker's own row is untouched by the guest's address.
     expect((await addressOf('asker', asked.requestId)).receipt_email).toBeNull()
   })
 
@@ -326,7 +326,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
   })
 
   // The night's sweep closes the door, so this runs last.
-  it('clears an address on a joining ask of the night whose hold ended some other way', async () => {
+  it('clears an address on a `song_supports` row of the night whose hold ended some other way', async () => {
     const swept = await ask('swept', { receiptEmail: ADDRESS })
     await held(swept.paymentId)
     // Ended without either of the two settling commands: the row the sweep is the backstop for.

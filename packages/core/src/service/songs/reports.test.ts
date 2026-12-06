@@ -7,7 +7,7 @@
 // tap twice is one report; a report moves nothing the published queue carries.
 //
 // Round two adds what his phone reads back (`readGuestSongs`): the report on the row of the guest
-// who asked, and **nothing at all** on the row of a guest who only joined that request, whose
+// who asked, and **nothing at all** on the row of a guest who only asked for it too, whose
 // list holds it too (#528) — the report and the venue's reply are the asker's. A stray `details`
 // field reads cautiously rather than blanking his screen.
 //
@@ -64,7 +64,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
   const rows = async (text: string, params: readonly unknown[] = []) =>
     (await world.owner.query(text, [...params])).rows as Record<string, unknown>[]
 
-  /** A new song for this test: a song already asked for tonight is joined, not asked twice. */
+  /** A new song for this test: a song already asked for tonight is asked for too, not asked twice. */
   async function newSong(): Promise<string> {
     const id = newId('sg')
     await world.owner.query(
@@ -433,9 +433,9 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
     expect(ruleOf('song_report', 'venue')).toMatchObject({ closesByAnswer: true })
   })
 
-  it('reads back on the asker’s own row only, and never on a joining guest’s (#530 round two)', async () => {
+  it('reads back on the asker’s own row only, and never on a guest’s (#530 round two)', async () => {
     const id = await ask('asker')
-    // Another guest stands behind the same request (#528), so it is in his own list too.
+    // Another guest asked for the same request too (#528), so it is in their own list too.
     await accepted(
       {
         type: 'song_request.support',
@@ -460,7 +460,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
       return row
     }
 
-    // Before any report: their own row offers one, and the row of the guest who only joined it
+    // Before any report: their own row offers one, and the row of the guest who only asked for it too
     // offers none, because only the guest who asked may report a request.
     expect(await rowOf('asker')).toMatchObject({ report: null, canReport: true })
     expect(await rowOf('backer')).toMatchObject({ report: null, canReport: false })
@@ -471,7 +471,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
       report: { state: 'open', reason: 'song', reply: null },
       canReport: false,
     })
-    // The joining guest's row says nothing of it: not the state, not the reason.
+    // The guest's row says nothing of it: not the state, not the reason.
     expect(await rowOf('backer')).toMatchObject({ report: null, canReport: false })
 
     // Being looked at.
@@ -482,7 +482,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
       report: { state: 'reviewing', reason: 'song', reply: null },
     })
 
-    // Closed with a written reply: their row carries it, and the joining guest's never does.
+    // Closed with a written reply: their row carries it, and the guest's never does.
     const reply = 'The DJ’s list shows it played at 01:10.'
     await accepted({ type: 'songs.reply_report', alertId, state: 'closed', reply }, person(ownerId))
     expect(await rowOf('asker')).toMatchObject({

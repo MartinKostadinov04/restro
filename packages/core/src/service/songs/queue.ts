@@ -6,7 +6,7 @@
 // comes across from the prototype with them (`MARK_UNDO_MS`).
 //
 // **Played is the only road to a capture.** A play-mark sets the status and nothing else; what
-// happens to each joining guest's money is decided by `songPaymentStep`, which answers `capture` for a
+// happens to each guest's money is decided by `songPaymentStep`, which answers `capture` for a
 // played request and for nothing else, and not even for that while the undo window runs. That is
 // why the undo is safe against a worker running at the same time: there is nothing to undo at the
 // provider, because nothing has been asked of it yet.

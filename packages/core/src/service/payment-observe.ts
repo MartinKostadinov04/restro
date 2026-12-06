@@ -26,7 +26,7 @@
 // when it opened and closed, the answer-by date, the retention, the Log entry and the venue group's
 // alert, raised once when it opens. The alert and the entry name its reservation, never a table.
 //
-// A song request's payment (#796, D163) has no table either: a joining guest's card captured when the
+// A song request's payment (#796, D163) has no table either: a guest's card captured when the
 // DJ marked the song played. Its refunds and its dispute are kept the same way as a prepayment's,
 // with the same alerts, which name the song request; there is no reservation to give anything back
 // to. Before #796 its reading was refused `payment_missing` and the notice was dropped.

@@ -314,7 +314,7 @@ export interface SongMoneyStrings {
   readonly playedNotTaken: string
   /** The DJ marked it not played, or refused it: nothing was taken. */
   readonly notPlayed: string
-  /** The guest took their own joining ask back while it was still waiting (D166). */
+  /** The guest took their own ask back while it was still waiting (D166). */
   readonly withdrawn: string
   /** The release time ran out with no play (D163, row 1.22). */
   readonly notInTime: string
@@ -323,7 +323,7 @@ export interface SongMoneyStrings {
   /** The card was never completed, or the hold never stood: nothing was taken. */
   readonly notCompleted: string
   /**
-   * Their own tap was refused because this card already stands behind this song (#747): their hold was let
+   * Their own tap was refused because this song was already asked for with this card (#747): their hold was let
    * go and nothing was taken. Menu design's wording (D105): it says *this card*, never *you*, because
    * a card shared by two people reads as one, and it names the way out.
    */
@@ -710,7 +710,7 @@ export interface SongStrings {
     readonly joinedFree: string
   }
   /**
-   * Tonight's queue as the whole room reads it, and the one button that joins a request
+   * Tonight's queue as the whole room reads it, and the one button that asks for a request too
    * somebody else asked for (#528, spec #520 feature set 8; rows 1.3, 1.5, 1.10).
    *
    * **No amount belongs to a request here** (row 1.3): the only figure is the venue's one price,
@@ -723,13 +723,13 @@ export interface SongStrings {
     /** The line on a request that is with the DJ. */
     readonly withDj: string
     readonly place: (place: number) => string
-    /** How many distinct guests stand behind it: a count of people, never money (D166). */
+    /** How many distinct guests have asked for it: a count of people, never money (D166). */
     readonly wanted: (count: number) => string
     readonly support: string
     readonly supporting: string
-    /** The button's full name for a screen reader: which song it joins. */
+    /** The button's full name for a screen reader: which song it asks for. */
     readonly supportSong: (title: string, artist: string) => string
-    /** They already stand behind it, with their own ask or their own joining ask: it counts them once (D166). */
+    /** They already asked for it, with their own ask or their own ask for it too: it counts them once (D166). */
     readonly mine: string
     readonly hint: (price: string) => string
     /** How many wait beyond the ones listed: a count, never a time. */
