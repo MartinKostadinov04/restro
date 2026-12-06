@@ -11532,6 +11532,13 @@
           "notNull": true,
           "default": true
         },
+        "free_requests_per_guest": {
+          "name": "free_requests_per_guest",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "source": {
           "name": "source",
           "type": "text",
@@ -11612,6 +11619,10 @@
         "song_settings_release_minutes": {
           "name": "song_settings_release_minutes",
           "value": "\"restro\".\"song_settings\".\"release_minutes\" between 5 and 720"
+        },
+        "song_settings_free_requests_per_guest": {
+          "name": "song_settings_free_requests_per_guest",
+          "value": "\"restro\".\"song_settings\".\"free_requests_per_guest\" between 1 and 20"
         },
         "song_settings_source": {
           "name": "song_settings_source",
