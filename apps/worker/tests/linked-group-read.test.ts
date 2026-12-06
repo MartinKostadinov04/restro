@@ -148,6 +148,11 @@ describe.skipIf(!hasDatabase)("a linked group's bill when a member table did not
       { sim: policy, budgets: simBudgets(simClock) },
     )
     expect(floor.kind).toBe('read')
+    // A POS table starts Not assigned (D194 §2); these tests seat guests at its tables: Guest.
+    await query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [demo.venueId],
+    )
     for (const number of ['1', '2'] as const) {
       const [table] = await query<{ id: `tb_${string}` }>(
         'select id from restro.tables where venue_id = $1 and number = $2',

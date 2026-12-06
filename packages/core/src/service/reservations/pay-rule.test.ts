@@ -379,7 +379,7 @@ describe.skipIf(!hasDatabase)('the pay rule a party carries (as the restro_app r
       [world.tenantId, world.venueId],
     )
     // The last of the four is the venue's payment table: nobody sits at D4, the block holds it.
-    await world.owner.query('update restro.tables set is_payment_table = true where id = $1', [
+    await world.owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
       world.tables[3],
     ])
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })

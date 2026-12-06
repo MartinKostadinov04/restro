@@ -289,7 +289,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
        values ($1, $2, 'sim-pay', 'acct_payfirst1', 'connected', '{"cardPayments":true,"ticks":{"cardTypeInTill":{"at":"2026-10-27T00:00:00Z","by":"system"},"receiptEmailsOff":{"at":"2026-10-27T00:00:00Z","by":"system"}}}'::jsonb, now(), 'restro', 'system', 'test-seed')`,
       [world.tenantId, world.venueId],
     )
-    await world.owner.query('update restro.tables set is_payment_table = true where id = $1', [
+    await world.owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
       paymentTableId,
     ])
     const code = `code${randomUUID().replaceAll('-', '')}`

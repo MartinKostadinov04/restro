@@ -17,7 +17,7 @@
 // A guest command's `tableId` is never the phone's word: the guest API resolves the table code
 // and puts the table it found into the command (D121).
 
-import { logEntries } from '@restro/db'
+import { logEntries, TABLE_TAGS } from '@restro/db'
 import { inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -130,6 +130,7 @@ import {
   newGuests,
   openAllTables,
   openTable,
+  setTableTag,
   undoOpenAll,
 } from './sittings'
 import { soldOutMark } from './sold-out-mark'
@@ -425,6 +426,20 @@ export const SERVICE_COMMANDS = {
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: markPaymentTable,
+  }),
+  // #959: the Table manager's tag (D194 §2): the owner tags a POS venue's table Not assigned,
+  // Guest (its first code) or Payment, with the payment mark's right and fresh sign-in.
+  'table.set_tag': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('table.set_tag'),
+      tableId,
+      tag: z.enum(TABLE_TAGS),
+    }),
+    origins: ['staff'],
+    permission: 'settings.payment_tables',
+    freshSignIn: true,
+    idempotency: 'by_nature',
+    handle: setTableTag,
   }),
   // #79: staff lift a table's Unconfirmed or guard pause; pause all bars or one; a manager lifts.
   'table.resume': staffOnTable('table.resume', 'tables.resume', resumeTable),

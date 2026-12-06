@@ -296,7 +296,7 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
       [world.tenantId, world.venueId, ACCOUNT],
     )
     // Paying is on only with a payment table marked in the queue (D125 2.3).
-    await world.owner.query('update restro.tables set is_payment_table = true where id = $1', [
+    await world.owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
       world.tables[3],
     ])
     // The table's POS records a tip on the close (D127): a tip can be given.
@@ -680,14 +680,14 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
         await restoreLegal()
         // Every check but the payment tables: the till's table is no longer marked.
         await setChecks(ready)
-        await world.owner.query('update restro.tables set is_payment_table = false where id = $1', [
+        await world.owner.query(`update restro.tables set tag = 'guest' where id = $1`, [
           world.tables[3],
         ])
         expect(await refusal(await start(phone(), ['L1']))).toBe('paying_not_offered')
       } finally {
         await restoreLegal()
         await setChecks(ready)
-        await world.owner.query('update restro.tables set is_payment_table = true where id = $1', [
+        await world.owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
           world.tables[3],
         ])
       }

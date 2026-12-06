@@ -1196,6 +1196,15 @@ export const bars = restro.table(
 )
 
 /**
+ * A table's tag (D194 §2): `not_assigned` (a POS table nobody has sorted yet), `guest` (a real table
+ * in the room) or `payment` (a POS table only Restro uses to take payments, D122 §8).
+ */
+export const TABLE_TAGS = ['not_assigned', 'guest', 'payment'] as const
+
+/** One table tag. */
+export type TableTag = (typeof TABLE_TAGS)[number]
+
+/**
  * A table (or a seat, a bar spot) of an area. `number` is what staff know it by (the till's
  * number, or the owner's); `name` is our name over it, shown to guests when set (D95). The QR
  * token on its sticker is unique across all tenants, and a purged token is tombstoned, never
@@ -1237,10 +1246,23 @@ export const venueTables = restro.table(
      */
     barId: text('bar_id'),
     /**
-     * A payment table of its bar (D122 §8): never opened for phones, never given a code. Read
-     * from the POS or marked by a manager, through `apply()`.
+     * The table's tag (D194 §2; `TABLE_TAGS`): `not_assigned` is where every POS table starts (no
+     * code, not reachable by guests, not a payment table), `guest` a real table (the only tag that
+     * may carry a code), `payment` a payment table of its bar (D122 §8: never a code, never opened
+     * for phones). A hand-made venue's tables are all `guest` (D194 §12), hence the default. Only
+     * the owner changes it, through core/apply's `setTableTagIn`; the POS's own flags set none.
      */
-    isPaymentTable: boolean('is_payment_table').notNull().default(false),
+    tag: text('tag', { enum: TABLE_TAGS }).notNull().default('guest'),
+    /**
+     * The New badge (D194 §3): set on a POS table read for the first time, cleared by the first
+     * row action on it. Not a tag.
+     */
+    isNew: boolean('is_new').notNull().default(false),
+    /**
+     * Derived from the tag (`tag = 'payment'`), stored by Postgres and never written: the readers of
+     * the payment-table pool (D122 §8) and the guest lookup keep their one boolean.
+     */
+    isPaymentTable: boolean('is_payment_table').notNull().generatedAlwaysAs(sql`tag = 'payment'`),
     /**
      * Rises each time the table's code is re-issued, so a location pass of an older code dies at
      * once (D122 §9). Service-side: only `applyService` writes it, never `apply()`.
@@ -1286,6 +1308,10 @@ export const venueTables = restro.table(
     check('tables_code_generation_positive', sql`${t.codeGeneration} >= 1`),
     // A payment table never carries a code a guest could scan (D122 §8).
     check('tables_payment_table_no_code', sql`not ${t.isPaymentTable} or ${t.qrCodeHash} is null`),
+    check('tables_tag', sql`${t.tag} in ('not_assigned', 'guest', 'payment')`),
+    // Only a Guest table carries a code (D194 §2). Named to sort after `tables_payment_table_no_code`:
+    // Postgres tests checks by name, so a payment table with a code still names that one.
+    check('tables_tag_code_guest_only', sql`${t.qrCodeHash} is null or ${t.tag} = 'guest'`),
     check('tables_sort_key_format', sql`${t.sortKey} ~ '^[A-Za-z][0-9A-Za-z]*$'`),
     check(
       'tables_qr_token_format',
@@ -1375,7 +1401,19 @@ export const places = restro.table(
     salonId: text('salon_id'),
     salonWeight: integer('salon_weight'),
     isPublic: boolean('is_public').notNull(),
+    /**
+     * Whether the POS marks this table its own payment or virtual table, as the last floor read
+     * said; null where the POS has no such mark. A hint the Table manager may show, never a tag
+     * (D194 §4).
+     */
+    paymentFlag: boolean('payment_flag'),
     state: text('state').notNull().default('active'),
+    /**
+     * Since when complete floor reads have not listed this table, and how many in a row (D195);
+     * null and 0 while it is listed. Written by the floor read (#960).
+     */
+    missingSince: timestamp('missing_since', { withTimezone: true }),
+    missingReads: integer('missing_reads').notNull().default(0),
     /**
      * The platform table this place is mirrored into (`tables`, migration 0020); null while the
      * place's till venue serves no venue of ours. The table holds the QR token and the name the

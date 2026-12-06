@@ -23,8 +23,8 @@ import {
   withTenant,
 } from '@restro/db'
 import { and, asc, count, eq, gte, inArray, isNull, ne } from 'drizzle-orm'
-
 import { checkSpotPlace, type SpotPlace, type SpotSymbol, spotSymbolOf } from '../../spot-shapes'
+import { tableCountsAsGuest } from '../guest-tables'
 import { HOLDING_STATUSES } from './status'
 
 /** One of the venue's plans. */
@@ -159,7 +159,8 @@ export async function readPlanEditor(
           eq(venueTables.venueId, venueId),
           isNull(venueTables.archivedAt),
           isNull(areas.archivedAt),
-          eq(venueTables.isPaymentTable, false),
+          // Only Guest tables that are not gone are offered (D194 §8, D195).
+          tableCountsAsGuest,
         ),
       )
 

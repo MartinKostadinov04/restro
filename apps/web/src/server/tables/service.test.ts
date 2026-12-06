@@ -356,9 +356,19 @@ describe.skipIf(!hasDatabase)('the Tables & QR tab service (as the restro_app ro
           JSON.stringify({ close_with_payment_type: true, move_lines_to_table: true }),
         ],
       )
+      // The till's tables start Not assigned (D194 §2): none needs a payment table yet.
+      const person = { canMarkPaymentTables: true, email: 'o@club.test' }
+      expect((await view({ person })).paying).toEqual({
+        canMark: true,
+        email: 'o@club.test',
+        missing: [],
+      })
+      const guestTable = plain.halls[1]?.tables[0]?.id
+      await owner.query(`update restro.tables set tag = 'guest' where id = $1`, [guestTable])
       try {
-        // No bar is known, so the tables with no bar are the one queue without a payment table.
-        const offered = await view({ person: { canMarkPaymentTables: true, email: 'o@club.test' } })
+        // No bar is known, so the tables with no bar are the one queue without a payment table:
+        // it has a shown Guest table now.
+        const offered = await view({ person })
         expect(offered.paying).toEqual({
           canMark: true,
           email: 'o@club.test',
@@ -370,6 +380,9 @@ describe.skipIf(!hasDatabase)('the Tables & QR tab service (as the restro_app ro
         await owner.query('update restro.integrations set config = $2 where id = $1', [
           integrationId,
           before.rows[0]?.config,
+        ])
+        await owner.query(`update restro.tables set tag = 'not_assigned' where id = $1`, [
+          guestTable,
         ])
       }
     })
@@ -492,7 +505,7 @@ describe.skipIf(!hasDatabase)('the Tables & QR tab service (as the restro_app ro
         })
 
         // A payment table has no row, and a venue made by hand has none at all.
-        await owner.query('update restro.tables set is_payment_table = true where id = $1', [
+        await owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
           tableIds['10'],
         ])
         expect((await view()).halls[1]?.tables[1]?.payFirst).toBeNull()
@@ -507,9 +520,7 @@ describe.skipIf(!hasDatabase)('the Tables & QR tab service (as the restro_app ro
         expect(off.payFirst).toBeNull()
         expect(off.halls.every((hall) => hall.payFirst === null)).toBe(true)
       } finally {
-        await owner.query('update restro.tables set is_payment_table = false where id = $1', [
-          tableIds['10'],
-        ])
+        await owner.query(`update restro.tables set tag = 'guest' where id = $1`, [tableIds['10']])
         if (barId !== null) {
           await owner.query('update restro.tables set bar_id = null where id = $1', [tableIds['2']])
           await owner.query('delete from restro.bars where id = $1', [barId])

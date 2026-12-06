@@ -111,10 +111,10 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
   const connection = () =>
     withTenant(world.app, world.tenantId, (tx) => loadPayingConnection(tx, world.venueId))
   const markPaymentTable = (on: boolean) =>
-    world.owner.query('update restro.tables set is_payment_table = $2 where id = $1', [
-      world.tables[3],
-      on,
-    ])
+    world.owner.query(
+      `update restro.tables set tag = case when $2::boolean then 'payment' else 'guest' end where id = $1`,
+      [world.tables[3], on],
+    )
   /** The venue's legal details filled in, or taken out (#198). */
   const setLegal = (filled: boolean) =>
     filled

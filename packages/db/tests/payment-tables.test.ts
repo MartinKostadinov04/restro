@@ -146,7 +146,7 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
           number: '90',
           sortKey: 'b',
           barId: f.barId,
-          isPaymentTable: true,
+          tag: 'payment',
         },
       ])
       await tx.insert(sittings).values({

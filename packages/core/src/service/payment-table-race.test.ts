@@ -185,7 +185,7 @@ describe.skipIf(!hasDatabase)('payment.claim_table itself, at once (restro_app r
       [world.tenantId],
     )
     await world.owner.query(
-      `update restro.tables set is_payment_table = (id = any($2::text[]))
+      `update restro.tables set tag = case when id = any($2::text[]) then 'payment' else 'guest' end
         where tenant_id = $1 and id <> $3`,
       [world.tenantId, marked, guestTable()],
     )

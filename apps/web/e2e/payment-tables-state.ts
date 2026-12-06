@@ -61,7 +61,7 @@ try {
   // Clean: every table shown, none a payment table, no code.
   await owner.query(
     `update restro.tables
-        set is_payment_table = false, hidden = false, bar_id = null,
+        set tag = 'guest', hidden = false, bar_id = null,
             qr_code_hash = null, qr_code_sealed = null
       where venue_id = $1`,
     [venue.id],

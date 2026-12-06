@@ -1,10 +1,11 @@
 // The floor reading's writer (ticket #71; spec #64 Implementation Decisions 3 and 7; D122 §7, §8;
 // D124 §1): the integration layer's mirror that turns what a connector's `readFloor` reported into
-// the venue's `bars` and `tables` (their `bar_id` and `is_payment_table`), beside
-// `till-tables.ts`, through `apply()` and never through `applyService` (the floor is menu-side,
-// the write-target guard pins it). It is the sim's and any later POS's counterpart of the places
-// read: the connector's own rows (`places`, with the POS's ids, rule 3) are written here, and the
-// areas and tables follow through `mirrorTillTables`, so nothing else about a table's life changes.
+// the venue's `bars` and `tables` (their `bar_id`, and the Payment tag the venue's setup names),
+// beside `till-tables.ts`, through `apply()` and never through `applyService` (the floor is
+// menu-side, the write-target guard pins it). It is the sim's and any later POS's counterpart of
+// the places read: the connector's own rows (`places`, with the POS's ids, rule 3) are written
+// here, and the areas and tables follow through `mirrorTillTables`, so nothing else about a
+// table's life changes.
 //
 // Rules:
 // - A reading that is not complete concludes nothing and writes nothing (rule 6, D122 §6). The
@@ -21,9 +22,11 @@
 // - The venue serves the part of the floor its `floor_source` picks (two venues may share one POS
 //   instance). A table another venue of the instance already serves is skipped, so a payment table
 //   belongs to one venue only.
-// - `is_payment_table` follows a POS that marks its own; for one that does not, the venue's source
-//   names the tables to mark when they first appear (D122 §8: marked once; a manager's later mark
-//   stays). A table marked a payment table becomes hidden: it gets no code and no guest page.
+// - The POS's own payment or virtual mark sets no tag (D194 §4): a new table starts Not assigned
+//   like any other (`mirrorTillTables`), and the mark is kept on its place (`payment_flag`) as a
+//   hint the Table manager may show. The venue's source may name tables to tag Payment when they
+//   first appear (D122 §8: tagged once, by the venue's setup; the owner's later tag stays). A
+//   Payment table is hidden: it gets no code and no guest page.
 // - Provenance (rule 2): the tables have no provenance columns, so the run is the provenance: the
 //   caller passes the `jb_` id of its job run, which this checks and returns.
 // - What the connector declared (`capabilities`, D122 §3) is recorded with a complete reading in
@@ -299,18 +302,30 @@ async function writePlaces(
         salonId: null,
         salonWeight: null,
         isPublic: true,
+        paymentFlag: table.paymentTable,
       })
       created += 1
       continue
     }
     const same =
-      row.placeNum === number && row.salonName === hall && row.state === 'active' && row.isPublic
+      row.placeNum === number &&
+      row.salonName === hall &&
+      row.state === 'active' &&
+      row.isPublic &&
+      row.paymentFlag === table.paymentTable
     if (same) continue
     if (row.state !== 'active' && row.tableId !== null) returned.push(row.tableId)
     if (row.state === 'active') updated += 1
     await tx
       .update(tillPlaces)
-      .set({ placeNum: number, salonName: hall, isPublic: true, state: 'active', updatedAt: now })
+      .set({
+        placeNum: number,
+        salonName: hall,
+        isPublic: true,
+        paymentFlag: table.paymentTable,
+        state: 'active',
+        updatedAt: now,
+      })
       .where(eq(tillPlaces.id, row.id))
   }
 
@@ -439,7 +454,7 @@ async function writeBars(
   return { ids, created, archived, skipped }
 }
 
-/** Sets each listed table's bar and payment mark (see the header). */
+/** Sets each listed table's bar, and the Payment tag the venue's source names (see the header). */
 async function writeTableFacts(
   tx: WriteTx,
   listed: Floor['tables'],
@@ -460,16 +475,14 @@ async function writeTableFacts(
     const row = id === undefined || id === null ? undefined : byId.get(id)
     if (id === undefined || id === null || row === undefined) continue
     const barId = table.bar === null ? null : (barIds.get(table.bar.pos) ?? null)
-    // A POS that marks its own is followed; one that does not names none, and the venue's source
-    // marks a table once, when it first appears.
-    const mark =
-      table.paymentTable ??
-      (createdNow.has(table.ref.pos) ? source.paymentTables.includes(table.name) : null)
-    const changes: Partial<{ barId: string | null; isPaymentTable: boolean; hidden: boolean }> = {}
+    // The POS's own mark sets no tag (D194 §4); the venue's source tags a table Payment once,
+    // when it first appears (it has no code yet: the mirror made it this run).
+    const payment = createdNow.has(table.ref.pos) && source.paymentTables.includes(table.name)
+    const changes: Partial<{ barId: string | null; tag: 'payment'; hidden: boolean }> = {}
     if (row.barId !== barId) changes.barId = barId
-    if (mark !== null && mark !== row.isPaymentTable) {
-      changes.isPaymentTable = mark
-      if (mark) changes.hidden = true
+    if (payment && row.tag !== 'payment') {
+      changes.tag = 'payment'
+      changes.hidden = true
     }
     if (Object.keys(changes).length > 0) {
       await tx.update(venueTables).set(changes).where(eq(venueTables.id, id))

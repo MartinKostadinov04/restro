@@ -156,6 +156,11 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       { sim: policy, budgets: simBudgets(simClock) },
     )
     expect(floor.kind).toBe('read')
+    // A POS table starts Not assigned (D194 §2); these tests seat guests at its tables: Guest.
+    await query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [demo.venueId],
+    )
     const [table] = await query<{ id: `tb_${string}` }>(
       `select id from restro.tables where venue_id = $1 and number = '1'`,
       [demo.venueId],
@@ -195,6 +200,11 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
         )
       ).kind,
     ).toBe('read')
+    // A POS table starts Not assigned (D194 §2); these tests seat guests at its tables: Guest.
+    await query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [secondLogin.venueId],
+    )
 
     // Two menu items linked to the POS's articles (what a menu sync writes), and one without.
     await query(

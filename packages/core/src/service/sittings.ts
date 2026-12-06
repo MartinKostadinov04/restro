@@ -14,9 +14,10 @@
 // opened it and when, "Close" on a closed table how and when it closed, and "New guests" names
 // the sitting it ends, so a repeat after the new group sat down changes nothing.
 //
-// Payment tables are never opened for phones (D122 §7). Marking a table as one is a menu-side
-// change (core/apply's `setPaymentTableIn`, which hides it and retires its code), run here so the
-// permission check and the Log are the service path's own.
+// Only Guest tables are opened for phones (D194 §8): a Payment table never is (D122 §7), nor is a
+// Not assigned one. A table's tag is a menu-side change (core/apply's `setTableTagIn`, which
+// issues or retires its code; `setPaymentTableIn` for the older payment mark), run here so the
+// permission check, the open-sitting check and the Log are the service path's own.
 //
 // Locks: the table rows first (`FOR SHARE` to open, `FOR UPDATE` to mark a payment table), so an
 // open and a mark never cross; then the sittings and the order rows in the fixed order (rows.ts);
@@ -32,15 +33,17 @@ import {
   type ReadTx,
   sentOrders,
   sittings,
+  type TableTag,
   tableOrders,
   venueTables,
 } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
-import { setPaymentTableIn } from '../apply/tables'
+import { setPaymentTableIn, setTableTagIn } from '../apply/tables'
 import { newId } from '../ids'
 import type { ServiceTx } from './definition'
 import { TABLE_VANISHED_CAUSE } from './floor-pause'
+import { tableIsGone } from './guest-tables'
 import { lockLeases } from './leases'
 import { LIFT_REASONS, liftTablePauses } from './pauses'
 import { foundBySitting } from './payment-kind'
@@ -71,12 +74,18 @@ export type SittingEndReason = (typeof SITTING_END_REASONS)[number]
 type OpenedHow = 'one' | 'all'
 
 /** Why a table can't be opened for phones. */
-export type OpenRefusal = 'table_missing' | 'payment_table' | 'table_hidden' | 'table_vanished'
+export type OpenRefusal =
+  | 'table_missing'
+  | 'payment_table'
+  | 'table_not_assigned'
+  | 'table_hidden'
+  | 'table_vanished'
 
 /**
  * Locks these tables of the venue `FOR SHARE`, in id order, and says for each whether phones may
- * be let in: a live table that is no payment table, is shown in a shown area and has not left the
- * POS's floor (its pause, #71). A table of another venue, or none, is `table_missing`.
+ * be let in: a live Guest table (D194 §8: not Payment, not Not assigned) that is shown in a shown
+ * area and has not left the POS's floor (gone, D195, or its pause, #71). A table of another venue,
+ * or none, is `table_missing`.
  */
 async function openability(
   stx: ServiceTx,
@@ -91,7 +100,8 @@ async function openability(
             id: venueTables.id,
             areaId: venueTables.areaId,
             hidden: venueTables.hidden,
-            isPaymentTable: venueTables.isPaymentTable,
+            tag: venueTables.tag,
+            gone: sql<boolean>`${tableIsGone}`,
             archivedAt: venueTables.archivedAt,
           })
           .from(venueTables)
@@ -139,9 +149,11 @@ async function openability(
     wanted.map((id): [string, OpenRefusal | null] => {
       const row = byId.get(id)
       if (row === undefined || row.archivedAt !== null) return [id, 'table_missing']
-      if (row.isPaymentTable) return [id, 'payment_table']
+      if (row.tag === 'payment') return [id, 'payment_table']
+      if (row.tag !== 'guest') return [id, 'table_not_assigned']
       if (row.hidden || hiddenAreas.has(row.areaId)) return [id, 'table_hidden']
-      if (vanished.has(id)) return [id, 'table_vanished']
+      // Gone from the POS's floor (D195), or its pause still active: it counts nowhere.
+      if (row.gone || vanished.has(id)) return [id, 'table_vanished']
       return [id, null]
     }),
   )
@@ -522,7 +534,7 @@ export async function newGuests(
 
 /**
  * `tables.open_all`: opens every table of the venue that phones may use and is closed. Payment,
- * hidden and vanished tables are left closed and counted as skipped.
+ * Not assigned, hidden, gone and vanished tables are left closed and counted as skipped.
  */
 export async function openAllTables(stx: ServiceTx): Promise<ServiceResult> {
   const live = await stx.tx
@@ -698,6 +710,67 @@ export async function markPaymentTable(
       tableId: command.tableId,
       reason: 'payment_table',
       details: { isPaymentTable: command.isPaymentTable },
+    })
+  }
+  return accepted(null, {
+    details: { changed: change.changed, retired: change.retired.join(',') },
+  })
+}
+
+/**
+ * `table.set_tag` (D194 §2, §11): the owner tags a POS venue's table Not assigned, Guest or Payment
+ * (a `record` Log entry when the tag changed). To Guest issues the table's first code; leaving
+ * Guest retires it, and is refused `table_open` while the table is open for phones (as tagging a
+ * table Payment is). Leaving Payment is refused `payment_table_busy` while a payment holds the
+ * table. The same tag again only clears the New badge. The answer names the files of a retired
+ * code, for the caller's token job.
+ */
+export async function setTableTag(
+  stx: ServiceTx,
+  command: { readonly tableId: string; readonly tag: TableTag },
+): Promise<ServiceResult> {
+  if (stx.sealPublicKey === null) {
+    throw new Error('table.set_tag needs the worker’s public seal key')
+  }
+  // Taking a table out of Payment waits at its lease first, as the unmark does, before it holds
+  // the table row a claim's foreign key wants (`lock-order.ts`). Only a table that is Payment now
+  // goes there, so tagging many tables Guest leaves no lease row behind.
+  const tagOf = async (lock: boolean) => {
+    const query = stx.tx
+      .select({ tag: venueTables.tag })
+      .from(venueTables)
+      .where(eq(venueTables.id, command.tableId))
+    const [found] = lock ? await query.for('update') : await query
+    return found?.tag ?? null
+  }
+  const leavesPayment = command.tag !== 'payment' && (await tagOf(false)) === 'payment'
+  if (leavesPayment) {
+    if (await paymentHoldsTable(stx, command.tableId)) return refused(null, 'payment_table_busy')
+    stx.rows.claim('table', [command.tableId])
+  }
+  const tag = await tagOf(true)
+  // Tagged Payment since the look above: its lease was not taken, and now comes too late.
+  if (!leavesPayment && tag === 'payment' && command.tag !== 'payment') {
+    return refused(null, 'busy')
+  }
+  // Only a Guest table is open for phones: no other tag while it is (D194 §11).
+  if (
+    tag !== null &&
+    command.tag !== 'guest' &&
+    (await stx.rows.openSitting(command.tableId, 'share')) !== null
+  ) {
+    return refused(null, 'table_open')
+  }
+  const change = await setTableTagIn(stx.tx, command.tableId, command.tag, stx.sealPublicKey)
+  if (!change.ok) {
+    return refused(null, change.error === 'unknown_table' ? 'table_missing' : change.error)
+  }
+  if (change.changed) {
+    await stx.log({
+      kind: 'settings.changed',
+      tableId: command.tableId,
+      reason: 'table_tag',
+      details: { from: change.from, tag: command.tag },
     })
   }
   return accepted(null, {

@@ -44,7 +44,7 @@ try {
   ])
   await owner.query(
     `update restro.tables
-        set is_payment_table = false, hidden = false
+        set tag = 'guest', hidden = false
       where venue_id = $1 and is_payment_table`,
     [venue.id],
   )
@@ -63,7 +63,7 @@ try {
     ).rows
     if (!table) throw new Error('the venue has no table to use for payments')
     await owner.query(
-      `update restro.tables set is_payment_table = true, hidden = true, qr_code_hash = null where id = $1`,
+      `update restro.tables set tag = 'payment', hidden = true, qr_code_hash = null where id = $1`,
       [table.id],
     )
     // Paying is on only with the venue's legal details filled in (#198).

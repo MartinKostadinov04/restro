@@ -189,6 +189,11 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
       },
     )
     expect(floor.kind).toBe('read')
+    // A POS table starts Not assigned (D194 §2); these tests seat guests at its tables: Guest.
+    await query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [demo.venueId],
+    )
   }
 
   /** A fresh till with the venue's part-payment article, `switches` on, its floor read again. */

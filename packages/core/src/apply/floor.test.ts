@@ -1,8 +1,9 @@
 // Integration tests of the floor reading's writer (#71) as the restro_app role on a real Postgres:
 // a complete reading becomes the venue's bars and tables, an incomplete one writes nothing (rule 6,
 // by property), a vanished table is marked and never deleted, a listed-again one comes back, an
-// empty floor is held, the payment tables follow the POS's mark or the venue's source once, and
-// two venues share one instance by picking different halls or bars. Skipped without a database.
+// empty floor is held, new tables start Not assigned (D194), the venue's source tags payment tables
+// once while the POS's own mark only sets a hint, and two venues share one instance by picking
+// different halls or bars. Skipped without a database.
 import { areas, bars, createPool, type DbPool, places, venueTables, withTenant } from '@restro/db'
 import fc from 'fast-check'
 import type pg from 'pg'
@@ -260,9 +261,9 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
     ).toBe(true)
   })
 
-  it("marks payment tables from the venue's source when they first appear, hidden, and follows the POS's own mark", async () => {
+  it("tags the venue's source's payment tables Payment once, hidden; the POS's own mark sets no tag", async () => {
     const at = await venue('Payment Bar')
-    const { venueId } = at
+    const { venueId, bid } = at
     await setFloorSource(app, tenant, {
       venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PU1'] },
@@ -271,30 +272,36 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
     const tables = await tablesOf(venueId)
     const marked = tables.filter((table) => table.isPaymentTable)
     expect(marked.map((table) => table.number).sort()).toEqual(['PM1', 'PU1'])
-    expect(marked.every((table) => table.hidden)).toBe(true)
+    expect(marked.every((table) => table.tag === 'payment' && table.hidden)).toBe(true)
+    // Every other new POS table starts Not assigned, with the New badge (D194 §2, §3).
+    const others = tables.filter((table) => !table.isPaymentTable)
+    expect(others).toHaveLength(4)
+    expect(others.every((table) => table.tag === 'not_assigned' && table.isNew)).toBe(true)
     // A manager's later change stays: the source names tables only for the first time.
-    await withTenant(app, tenant, async () => undefined)
-    await owner.query('update restro.tables set is_payment_table = false where id = $1', [
+    await owner.query(`update restro.tables set tag = 'not_assigned' where id = $1`, [
       marked[0]?.id,
     ])
     await read(at, complete(FLOOR))
     expect((await tablesOf(venueId)).filter((table) => table.isPaymentTable)).toHaveLength(1)
-    // A POS that marks its own is followed.
+    // The POS's own payment mark is kept on its place as a hint, never a tag (D194 §4).
     const marking = floorOf(
       FLOOR.tables.map((table) => ({
         pos: table.ref.pos,
         name: table.name,
         area: table.area,
         bar: table.bar?.pos ?? null,
-        payment: table.name === 'PM1',
+        payment: table.name === 'PM1' || table.name === '1',
       })),
       BARS,
     )
+    const before = await tablesOf(venueId)
     await read(at, complete(marking))
     const after = await tablesOf(venueId)
-    expect(after.filter((table) => table.isPaymentTable).map((table) => table.number)).toEqual([
-      'PM1',
-    ])
+    expect(after.map((table) => [table.id, table.tag]).sort()).toEqual(
+      before.map((table) => [table.id, table.tag]).sort(),
+    )
+    const flagged = (await placesOf(bid)).filter((place) => place.paymentFlag === true)
+    expect(flagged.map((place) => place.placeId).sort()).toEqual(['p1', 't1'])
   })
 
   it('lets two venues share one instance, each picking its halls or its bars', async () => {

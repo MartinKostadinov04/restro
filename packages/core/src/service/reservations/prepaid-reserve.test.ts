@@ -246,7 +246,7 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
        values ($1, $2, 'sim-pay', $3, 'connected', '{"cardPayments":true,"ticks":{"cardTypeInTill":{"at":"2026-10-27T00:00:00Z","by":"system"},"receiptEmailsOff":{"at":"2026-10-27T00:00:00Z","by":"system"}}}'::jsonb, now(), 'restro', 'system', 'test-seed')`,
       [world.tenantId, world.venueId, ACCOUNT],
     )
-    await world.owner.query('update restro.tables set is_payment_table = true where id = $1', [
+    await world.owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
       world.tables[3],
     ])
     await world.declareCapabilities({ recordTipOnClose: true })
