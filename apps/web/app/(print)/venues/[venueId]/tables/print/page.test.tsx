@@ -72,7 +72,7 @@ vi.mock('@/server/venues', () => ({
 }))
 
 const LINE = "The codes can't be shown right now."
-const EMPTY = 'No table has a code yet. Create the codes in the Table manager first.'
+const EMPTY = 'No table has a code yet. Tables get their codes in the Table manager.'
 
 async function renderPage(shown: TablesView) {
   vi.mocked(loadTablesView).mockResolvedValue(shown)

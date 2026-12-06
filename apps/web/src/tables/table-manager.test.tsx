@@ -204,7 +204,7 @@ describe('each row state', () => {
     expect(within(line).getByTestId('tag-guest').getAttribute('aria-pressed')).toBe('false')
     expect(within(line).getByTestId('tag-payment').getAttribute('aria-pressed')).toBe('false')
     expect(within(line).queryByTestId('new-badge')).toBeNull()
-    expect(within(line).getByRole('group', { name: 'Tag of Table 10' })).toBeTruthy()
+    expect(within(line).getByRole('group', { name: 'Tag for Table 10' })).toBeTruthy()
   })
 
   it('New: a badge on a table read for the first time, and only there', () => {
@@ -378,6 +378,17 @@ describe('Tick all', () => {
     expect(within(barOf(ROOF.id)).queryByTestId('ticked-bar')).toBeNull()
   })
 
+  it('names the ticked bar for a screen reader: the count, then the lead-in to the buttons', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={managerView()} />)
+    await user.click(within(barOf(ROOF.id)).getByTestId('tick-all'))
+    expect(
+      within(barOf(ROOF.id)).getByRole('group', {
+        name: '3 tables ticked Tag the ticked tables as',
+      }),
+    ).toBeTruthy()
+  })
+
   it('ticks one table, and clears the ticks again', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={managerView()} />)
@@ -493,7 +504,7 @@ describe('Change', () => {
     )
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
-        'Table 5 now stands for 5б. Its table code is the same.',
+        'Table 5 now stands for Table 5б. Its table code is the same.',
         expect.anything(),
       ),
     )
@@ -565,6 +576,18 @@ describe('the tables gone from the POS', () => {
       expect(removeGoneTablesAction).toHaveBeenCalledWith({ venueId: VENUE_ID, tableIds: GONE }),
     )
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('3 tables removed.'))
+  })
+
+  it('says only that the tables left out stay, when none was removed', async () => {
+    vi.mocked(removeGoneTablesAction).mockResolvedValue({ ...OK, archived: 0, left: 3 })
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={managerView({}, GONE)} />)
+    await user.click(screen.getByTestId('remove-gone'))
+    await user.click(
+      within(screen.getByTestId('confirm-remove-gone')).getByRole('button', { name: 'Remove now' }),
+    )
+    await waitFor(() => expect(toast.message).toHaveBeenCalled())
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('says the tables left out stay until they are free', async () => {

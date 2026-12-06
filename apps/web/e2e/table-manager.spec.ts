@@ -124,7 +124,7 @@ test('changes a Guest table’s POS table, and its code stays the same', async (
     .getByTestId('change-option')
     .filter({ has: page.getByText('2', { exact: true }) })
     .click()
-  await toast('Маса 1 вече е свързана с 2. Кодът ѝ е същият.')
+  await toast('Маса 1 вече отговаря на маса 2. Кодът ѝ е същият.')
   await expect(dialog).toBeHidden()
 
   // The card now stands for POS table 2, with the very same code; table 2 has left the list.

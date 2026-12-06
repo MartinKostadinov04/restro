@@ -12,7 +12,7 @@
 // The area's own settings (its name, menu, Pay first, Hide) stay below, one section per area.
 import { ChevronDownIcon, TrashIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { type MouseEvent, useRef, useState } from 'react'
+import { type MouseEvent, useId, useRef, useState } from 'react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -204,6 +204,7 @@ function BarSection({
   const unassigned = bar.entries.filter((entry) => entry.row.tag === 'not_assigned')
   const payments = bar.entries.filter((entry) => entry.row.tag === 'payment')
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
+  const tickedId = useId()
   const barName = bar.name ?? t('manager.noBar')
   const tickedRows = unassigned.filter((entry) => ticked.has(entry.row.id)).map((e) => e.row)
   const allTicked = unassigned.length > 0 && tickedRows.length === unassigned.length
@@ -298,14 +299,17 @@ function BarSection({
             ) : null}
           </div>
           {tickedRows.length > 0 ? (
-            <div
-              className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2 text-sm"
+            <fieldset
+              aria-labelledby={`${tickedId}-count ${tickedId}-lead`}
+              className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2 text-sm m-0 min-w-0"
               data-testid="ticked-bar"
             >
-              <span className="font-medium">
+              <span id={`${tickedId}-count`} className="font-medium">
                 {t('manager.tickedCount', { count: tickedRows.length })}
               </span>
-              <span className="text-muted-foreground">{t('manager.tagTicked')}</span>
+              <span id={`${tickedId}-lead`} className="text-muted-foreground">
+                {t('manager.tagTicked')}
+              </span>
               {(['guest', 'payment'] as const).map((tag) => (
                 <Button
                   key={tag}
@@ -328,7 +332,7 @@ function BarSection({
               >
                 {t('manager.untick')}
               </Button>
-            </div>
+            </fieldset>
           ) : null}
           <CollapsibleContent>
             <ul className="divide-y rounded-lg border" data-testid="not-assigned-list">
@@ -436,7 +440,7 @@ function GuestCard({
             >
               <TagControl
                 tag={row.tag}
-                table={shown}
+                name={name.plain(row)}
                 canTag={canTag}
                 disabled={run.pending}
                 onChoose={(tag) => setLeaving(tag)}
@@ -448,7 +452,10 @@ function GuestCard({
                   variant="outline"
                   size="sm"
                   disabled={run.pending}
-                  aria-label={t('manager.changeLabel', { source, table: shown })}
+                  aria-label={t('manager.changeLabel', {
+                    source,
+                    name: name.plain(row),
+                  })}
                   onClick={() => setChanging(true)}
                   data-testid="change-table"
                 >
@@ -461,8 +468,10 @@ function GuestCard({
               onOpenChange={(open) => {
                 if (!open) setLeaving(null)
               }}
-              title={t('manager.leaveGuest.title', { table: shown })}
-              description={t('manager.leaveGuest.description', { table: shown })}
+              title={t('manager.leaveGuest.title', { name: name.plain(row) })}
+              description={t('manager.leaveGuest.description', {
+                name: name.plain(row),
+              })}
               confirmLabel={t('manager.leaveGuest.confirm')}
               pending={run.pending}
               testId="confirm-leave-guest"
@@ -602,7 +611,7 @@ function CompactRow({
         <Checkbox
           checked={venueTick.on}
           onCheckedChange={(on) => venueTick.set(on === true)}
-          aria-label={t('manager.tickRow', { table: shown })}
+          aria-label={t('manager.tickRow', { name: name.plain(row) })}
           data-testid="tick-row"
         />
       )}
@@ -622,7 +631,7 @@ function CompactRow({
       </div>
       <TagControl
         tag={row.tag}
-        table={shown}
+        name={name.plain(row)}
         canTag={canTag}
         disabled={run.pending}
         onChoose={(tag) => run.setTag(row, tag)}

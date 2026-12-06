@@ -812,7 +812,7 @@ test('taking a table out of Guest asks first, and the sticker then says the code
 
   await row.getByTestId('tag-not_assigned').click()
   const dialog = page.getByTestId('confirm-leave-guest')
-  await expect(dialog).toContainText('Отпечатаният код на Маса 6 ще спре да работи.')
+  await expect(dialog).toContainText('Отпечатаният код на маса 6 ще спре да работи.')
   // Cancel changes nothing.
   await dialog.getByRole('button', { name: 'Отказ' }).click()
   await expect(dialog).toBeHidden()

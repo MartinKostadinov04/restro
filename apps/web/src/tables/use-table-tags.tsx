@@ -102,7 +102,10 @@ export function useTableTags({
       after: () => void,
     ) =>
       run(() => linkTableAction({ venueId, tableId: row.id, toTableId: to.id }), {
-        done: t('manager.changeDone', { table: name.label(row), to: name.plain(to) }),
+        done: t('manager.changeDone', {
+          name: name.plain(row),
+          toName: name.plain(to),
+        }),
         words: words(row),
         onOk: after,
       }),
@@ -112,7 +115,9 @@ export function useTableTags({
         words: words(null),
         onOk: (answer) => {
           after()
-          toast.success(t('manager.goneDone', { count: answer.ok ? (answer.archived ?? 0) : 0 }))
+          // Nothing archived (all left out): only the left-out sentence, never "0 tables removed".
+          const archived = answer.ok ? (answer.archived ?? 0) : 0
+          if (archived > 0) toast.success(t('manager.goneDone', { count: archived }))
           if (answer.ok && (answer.left ?? 0) > 0) {
             toast.message(t('gone.left', { left: answer.left ?? 0 }))
           }

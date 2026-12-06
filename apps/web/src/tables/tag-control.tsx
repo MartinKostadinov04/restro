@@ -14,15 +14,15 @@ const TAGS: readonly TableTagView[] = ['not_assigned', 'guest', 'payment']
 
 export function TagControl({
   tag,
-  table,
+  name,
   disabled,
   canTag,
   onChoose,
   onSame,
 }: {
   tag: TableTagView
-  /** What the table is called, for the control's name. */
-  table: string
+  /** The bare number or name, for a language that puts "маса" before it. */
+  name: string
   disabled: boolean
   canTag: boolean
   onChoose: (tag: TableTagView) => void
@@ -39,7 +39,7 @@ export function TagControl({
   }
   return (
     <fieldset
-      aria-label={t('manager.tagLabel', { table })}
+      aria-label={t('manager.tagLabel', { name })}
       className="inline-flex shrink-0 rounded-md border bg-muted/40 p-0.5"
       data-tag-control
       data-testid="tag-control"

@@ -109,7 +109,7 @@ test('PT3: the hint names the bars without a payment table; PT1: tagging Payment
   // Table 3 is a Guest table: leaving Guest names the consequence, and "keep" changes nothing.
   await card(page, 3).getByTestId('tag-payment').click()
   const dialog = page.getByTestId('confirm-leave-guest')
-  await expect(dialog).toContainText('Отпечатаният код на Маса 3 ще спре да работи.')
+  await expect(dialog).toContainText('Отпечатаният код на маса 3 ще спре да работи.')
   await snapshot(page, 'payment-table-leave-guest.png')
   await dialog.getByRole('button', { name: 'Отказ' }).click()
   await expect(dialog).toHaveCount(0)
