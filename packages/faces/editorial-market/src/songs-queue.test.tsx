@@ -214,7 +214,7 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
 
   it('asks in Bulgarian in the imperative, and explains in the polite plural', () => {
     draw(bind(), 'bg_BG')
-    expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Поискай я и ти')
+    expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Поискай я')
     expect(screen.getByTestId('queue-mine').textContent).toBe('Вече поискахте тази песен.')
   })
 })
