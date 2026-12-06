@@ -145,11 +145,17 @@ describe.skipIf(!hasDatabase).each([
 
   async function readFloor(receiptSender = file) {
     simClock.advance(1100)
-    return readFloorOf(
+    const floor = await readFloorOf(
       { pool, log, now: () => clock },
       { tenantId, ...demo },
       { sim: policy, budgets: simBudgets(simClock), receiptSender },
     )
+    // A POS table starts Not assigned (D194 §2); these tests seat guests at its tables: Guest.
+    await query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [demo.venueId],
+    )
+    return floor
   }
 
   beforeAll(async () => {
@@ -191,10 +197,9 @@ describe.skipIf(!hasDatabase).each([
     )
     if (table === undefined) throw new Error('no table 1')
     tableId = table.id
-    await query(
-      `update restro.tables set is_payment_table = true where venue_id = $1 and number = 'PU1'`,
-      [demo.venueId],
-    )
+    await query(`update restro.tables set tag = 'payment' where venue_id = $1 and number = 'PU1'`, [
+      demo.venueId,
+    ])
     await query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [demo.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false })],

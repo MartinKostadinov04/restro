@@ -113,7 +113,7 @@ describe.skipIf(!hasDatabase)('an open phone and a change of paying state (RR-2)
         insert into restro.integrations (id, tenant_id, kind, host)
         values (${integrationId}, ${world.tenantId}, 'sim', '127.0.0.1:9')`),
     )
-    await world.owner.query('update restro.tables set is_payment_table = true where id = $1', [
+    await world.owner.query(`update restro.tables set tag = 'payment' where id = $1`, [
       world.tables[3],
     ])
     await world.declareCapabilities({ recordTipOnClose: true, firstItemsOpenBill: true })

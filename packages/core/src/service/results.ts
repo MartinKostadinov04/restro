@@ -36,11 +36,13 @@ export const REFUSAL_CODES = [
   'table_not_open',
   /** A payment table takes payments only: it is never opened for phones (D122 §7, §8). */
   'payment_table',
+  /** The table is Not assigned: only a Guest table is opened for phones (D194 §8). */
+  'table_not_assigned',
   /** The table or its area is hidden: it has no guest page, so it is not opened for phones (D95). */
   'table_hidden',
   /** The table left the POS's floor and its pause is active: it opens again once it is back (#71). */
   'table_vanished',
-  /** The table is open for phones: close it before it becomes a payment table. */
+  /** The table is open for phones: close it before it becomes a payment table or leaves Guest. */
   'table_open',
   /** A payment holds this payment table: it cannot stop being one until the payment is done. */
   'payment_table_busy',

@@ -858,8 +858,8 @@ async function seedPrepaymentNight(world: ReservationsWorld, staffId: string): P
   for (const [index, queue] of queues.entries()) {
     await owner.query(
       `insert into restro.tables
-         (id, tenant_id, venue_id, area_id, number, sort_key, hidden, bar_id, is_payment_table)
-       values ($1, $2, $3, $4, $5, $6, true, $7, true)`,
+         (id, tenant_id, venue_id, area_id, number, sort_key, hidden, bar_id, tag)
+       values ($1, $2, $3, $4, $5, $6, true, $7, 'payment')`,
       [
         newId('tb'),
         tenantId,

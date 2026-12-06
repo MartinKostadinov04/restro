@@ -493,6 +493,8 @@ const REFUSALS: Record<TableWriteRefusal['error'], TablesErrorCode> = {
   has_code: 'failed',
   no_code: 'failed',
   payment_table: 'payment_table',
+  // Only the tag command writes it; this screen never sends one (#961 shows the tags).
+  hand_made_venue: 'failed',
 }
 
 /** The service write path's refusals of a re-issue, as the screen says them. */

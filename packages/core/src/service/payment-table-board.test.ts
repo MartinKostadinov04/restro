@@ -38,10 +38,10 @@ describe.skipIf(!hasDatabase)('the payment tables board (as the restro_app role)
 
   const board = () => readPaymentTableBoard(world.app, world.tenantId, world.venueId)
   const mark = (index: number, on: boolean) =>
-    world.owner.query('update restro.tables set is_payment_table = $2, hidden = $2 where id = $1', [
-      world.tables[index],
-      on,
-    ])
+    world.owner.query(
+      `update restro.tables set tag = case when $2::boolean then 'payment' else 'guest' end, hidden = $2 where id = $1`,
+      [world.tables[index], on],
+    )
 
   it('names every queue with guest tables and no payment table: bars by name, the no-bar queue last', async () => {
     const { queuesMissing } = await board()

@@ -52,6 +52,7 @@ import {
 } from '../payment-connection'
 import { PAYMENT_ACCOUNT_LOST_KIND } from './alert-rules'
 import type { ServiceTx } from './definition'
+import { tableIsNotGone } from './guest-tables'
 import { accepted, refused, type ServiceResult } from './results'
 import { readVenueCapabilities } from './table-capabilities'
 
@@ -92,7 +93,11 @@ export interface PaymentTableQueues extends PaymentTableFacts {
   readonly queuesMissing: readonly QueueWithoutPaymentTable[]
 }
 
-/** The venue's own tables' side of "payment tables are marked" (D125 2.3). */
+/**
+ * The venue's own tables' side of "payment tables are marked" (D125 2.3, as D194 §8 amends it):
+ * each bar (or the no-bar queue) that has a shown Guest table needs a Payment table. Not assigned
+ * tables count for nothing, and a gone table (D195) of any tag counts nowhere.
+ */
 export async function paymentTableFacts(
   tx: Pick<ServiceTx['tx'], 'select'>,
   venueId: string,
@@ -100,16 +105,16 @@ export async function paymentTableFacts(
   const tables = await tx
     .select({
       barId: venueTables.barId,
-      isPaymentTable: venueTables.isPaymentTable,
+      tag: venueTables.tag,
       hidden: venueTables.hidden,
     })
     .from(venueTables)
-    .where(and(eq(venueTables.venueId, venueId), isNull(venueTables.archivedAt)))
+    .where(and(eq(venueTables.venueId, venueId), isNull(venueTables.archivedAt), tableIsNotGone))
   // A payment table serves its bar's queue; tables with no bar share the venue's own queue.
   const queueOf = (barId: string | null) => barId ?? NO_BAR_QUEUE
-  const served = new Set(tables.filter((t) => t.isPaymentTable).map((t) => queueOf(t.barId)))
+  const served = new Set(tables.filter((t) => t.tag === 'payment').map((t) => queueOf(t.barId)))
   const needing = new Set(
-    tables.filter((t) => !t.isPaymentTable && !t.hidden).map((t) => queueOf(t.barId)),
+    tables.filter((t) => t.tag === 'guest' && !t.hidden).map((t) => queueOf(t.barId)),
   )
   const missing = [...needing].filter((queue) => !served.has(queue))
   const barIds = missing.filter((queue) => queue !== NO_BAR_QUEUE)
@@ -122,7 +127,7 @@ export async function paymentTableFacts(
           .where(and(eq(bars.venueId, venueId), inArray(bars.id, barIds)))
   const nameOf = new Map(named.map((bar) => [bar.id, bar.name] as const))
   return {
-    paymentTables: tables.filter((t) => t.isPaymentTable).length,
+    paymentTables: tables.filter((t) => t.tag === 'payment').length,
     queuesWithoutOne: missing.length,
     queuesMissing: missing
       .map((queue) => ({

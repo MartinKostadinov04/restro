@@ -152,6 +152,11 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
       { sim: policy, budgets: simBudgets(simClock) },
     )
     expect(floor.kind).toBe('read')
+    // A POS table starts Not assigned (D194 §2); these tests seat guests at its tables: Guest.
+    await query(
+      `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
+      [demo.venueId],
+    )
     const [table] = await query<{ id: `tb_${string}` }>(
       `select id from restro.tables where venue_id = $1 and number = '1'`,
       [demo.venueId],
@@ -160,7 +165,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
     tableId = table.id
     // Paying is on only with a payment table in every bar (D125 2.3): one for each of the two.
     await query(
-      `update restro.tables set is_payment_table = true where venue_id = $1 and number in ('PM1', 'PU1')`,
+      `update restro.tables set tag = 'payment' where venue_id = $1 and number in ('PM1', 'PU1')`,
       [demo.venueId],
     )
     // Paying is never located; the bill a phone reads here is not hidden behind the check either.

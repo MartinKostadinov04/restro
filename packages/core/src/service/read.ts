@@ -79,6 +79,7 @@ import {
 import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
 import { groupPaysAcross } from './group-pay'
+import { tableIsNotGone } from './guest-tables'
 import type { LeaseScope } from './leases'
 import { lineRefundStanding } from './line-refund-state'
 import { activePausesOfTable, pausesOfVenue } from './pause-scope'
@@ -854,7 +855,7 @@ export async function readTableState(
             eq(venueTables.id, input.tableId),
             eq(venueTables.qrCodeHash, input.tableCodeHash),
             isNull(venueTables.archivedAt),
-            eq(venueTables.isPaymentTable, false),
+            eq(venueTables.tag, 'guest'),
             eq(venueTables.hidden, false),
             eq(areas.hidden, false),
             isNull(areas.archivedAt),
@@ -1467,7 +1468,18 @@ export async function readTonight(
       .from(venueTables)
       .innerJoin(areas, eq(areas.id, venueTables.areaId))
       .leftJoin(sittings, and(eq(sittings.tableId, venueTables.id), isNull(sittings.endedAt)))
-      .where(and(eq(venueTables.venueId, venue.id), isNull(venueTables.archivedAt)))
+      .where(
+        and(
+          eq(venueTables.venueId, venue.id),
+          isNull(venueTables.archivedAt),
+          // Guest tables and the payment tables' own group, neither gone (D194 §8, D195); a table
+          // still open for phones stays whatever it is, so its sitting can be ended.
+          or(
+            isNotNull(sittings.id),
+            and(inArray(venueTables.tag, ['guest', 'payment']), tableIsNotGone),
+          ),
+        ),
+      )
       .orderBy(venueTables.sortKey, venueTables.id)
 
     // Which pay rule holds at each open table, so the sitting's own line can say it and why

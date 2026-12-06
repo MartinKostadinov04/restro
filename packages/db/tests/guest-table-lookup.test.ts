@@ -180,9 +180,9 @@ describe.skipIf(!hasDatabase)('guest lookup by table-code hash (migration 0029)'
     const insert = (token: string | null, hash: string | null, payment = false) =>
       owner.query(
         `insert into restro.tables (id, tenant_id, venue_id, area_id, number, sort_key, qr_token,
-                                    qr_code_hash, is_payment_table)
+                                    qr_code_hash, tag)
          values ($1, $2, $3, $4, '9', 'z', $5, $6, $7)`,
-        [testId('tb'), tenantId, venueId, areaId, token, hash, payment],
+        [testId('tb'), tenantId, venueId, areaId, token, hash, payment ? 'payment' : 'guest'],
       )
     const code = newCode()
     expect(await databaseError(insert(code, null))).toMatch(/tables_qr_code_complete/)

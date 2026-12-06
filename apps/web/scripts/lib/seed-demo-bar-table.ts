@@ -177,10 +177,11 @@ export async function seedDemoBarTable(
 
     // A fresh code the test knows, a fresh sitting with an empty order, nothing in flight and no
     // pause (an Unconfirmed Send of an earlier run pauses the table). As the database owner: these
-    // stand in for the staff's "Open table", "Resume ordering" and the code's reissue.
+    // stand in for the staff's "Open table", "Resume ordering" and the code's reissue (a POS table
+    // starts Not assigned, D194 §2: tagged Guest here, as the owner would).
     const code = newTableToken()
     await owner.query(
-      'update restro.tables set qr_token = $1, qr_code_hash = $2, qr_code_sealed = null where id = $3',
+      "update restro.tables set tag = 'guest', qr_token = $1, qr_code_hash = $2, qr_code_sealed = null where id = $3",
       [code, await hashTableCode(code), table.id],
     )
     await owner.query(

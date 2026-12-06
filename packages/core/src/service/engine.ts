@@ -241,7 +241,7 @@ export async function executeCommand(
                     eq(venueTables.id, command.tableId),
                     eq(venueTables.qrCodeHash, context.tableCodeHash),
                     isNull(venueTables.archivedAt),
-                    eq(venueTables.isPaymentTable, false),
+                    eq(venueTables.tag, 'guest'),
                     eq(venueTables.hidden, false),
                     eq(areas.hidden, false),
                     isNull(areas.archivedAt),

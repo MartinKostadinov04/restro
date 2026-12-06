@@ -30,7 +30,9 @@ import {
   areas,
   authOrganization,
   type DbPool,
+  TABLE_TAGS,
   type VenueTableRow as Table,
+  type TableTag,
   tombstones,
   venues,
   venueTables,
@@ -98,6 +100,13 @@ export interface VenueTable {
   /** A payment table of its bar (D122 §8): hidden, with no code, never opened for phones. */
   readonly isPaymentTable: boolean
   /**
+   * Its tag (D194 §2): `not_assigned`, `guest` (the only tag with a code) or `payment` (the same
+   * as `isPaymentTable`). A hand-made venue's tables are all `guest`.
+   */
+  readonly tag: TableTag
+  /** The New badge (D194 §3): read from the POS for the first time, no row action on it yet. */
+  readonly isNew: boolean
+  /**
    * The SHA-256 of the table's code (hex), or null when the table has no code. The code itself is
    * stored only sealed; the worker's reveal endpoint opens it for the admin (D122 §9).
    */
@@ -136,6 +145,8 @@ export type TableWriteError =
   | 'from_till'
   /** A payment table gets no code and no guest page (D122 §7): it stays hidden. */
   | 'payment_table'
+  /** A hand-made venue's tables have no tags: they are all guest tables (D194 §12). */
+  | 'hand_made_venue'
 
 /** A refused write. `field` and `problem` say which setting and why, for a bad address. */
 export interface TableWriteRefusal {
@@ -200,6 +211,8 @@ function toTable(row: Table): VenueTable {
     sortKey: row.sortKey,
     hidden: row.hidden,
     isPaymentTable: row.isPaymentTable,
+    tag: row.tag,
+    isNew: row.isNew,
     codeHash: row.qrCodeHash,
   }
 }
@@ -438,8 +451,19 @@ async function servesTill(tx: WriteTx, venueId: string): Promise<boolean> {
   return link !== undefined
 }
 
-async function updatedTable(tx: WriteTx, tableId: string, set: Partial<Table>): Promise<Table> {
-  const [row] = await tx.update(venueTables).set(set).where(eq(venueTables.id, tableId)).returning()
+/** The columns a table writer sets: every one but the derived `is_payment_table`. */
+type TableSet = Partial<Omit<Table, 'isPaymentTable'>>
+
+/**
+ * Writes a row action's change. Every row action clears the New badge too (D194 §3: the badge goes
+ * on the first click of any button on the table's row).
+ */
+async function updatedTable(tx: WriteTx, tableId: string, set: TableSet): Promise<Table> {
+  const [row] = await tx
+    .update(venueTables)
+    .set({ ...set, isNew: false })
+    .where(eq(venueTables.id, tableId))
+    .returning()
   if (row === undefined) throw new Error(UNKNOWN_TABLE)
   return row
 }
@@ -516,7 +540,8 @@ async function orderedTables(
 /**
  * Gives a table without a code its first one, stored sealed with the worker's key. Refused for a
  * hidden table or one in a hidden area (`hidden`, D95) and for a table that has a code
- * (`has_code`: a new code is a re-issue, through `table_code.reissue`).
+ * (`has_code`: a new code is a re-issue, through `table_code.reissue`). Only a Guest table carries
+ * a code (D194 §2), so the owner giving a Not assigned table one tags it Guest.
  */
 export async function issueTableToken(
   pool: DbPool,
@@ -535,7 +560,7 @@ export async function issueTableToken(
       return refusal('has_code', 'the table has a code: a new one is a re-issue')
     }
     const code = await freshCode(tx, publicKey, found.table)
-    const updated = await updatedTable(tx, found.table.id, code)
+    const updated = await updatedTable(tx, found.table.id, { ...code, tag: 'guest' })
     return {
       ok: true,
       venueId: found.table.venueId as VenueId,
@@ -596,43 +621,102 @@ export async function retireTableToken(
   })
 }
 
-/** What `setPaymentTableIn` answers: the change, and whether the mark was another before. */
-export interface PaymentTableChange extends TableChange {
+/** What `setTableTagIn` and `setPaymentTableIn` answer: the change, and whether the tag changed. */
+export interface TableTagChange extends TableChange {
   readonly changed: boolean
+  /** The tag the table had before. */
+  readonly from: TableTag
+}
+
+/** True when `value` is one of the table tags. */
+export function isTableTag(value: unknown): value is TableTag {
+  return typeof value === 'string' && (TABLE_TAGS as readonly string[]).includes(value)
 }
 
 /**
- * Marks a table as a payment table of its bar (D122 §7, §8) or takes the mark away, inside the
- * caller's transaction. A payment table is never opened for phones and never has a code, so the
- * mark hides the table and retires its code (its files are returned as `retired`). Taking the
- * mark away leaves the table hidden and without a code: the manager shows it and gives it one.
- * Only the service write path calls it (`table.mark_payment`, which checks the permission and
- * that the table is not open for phones, and writes the Log entry). The floor reading keeps a
- * manager's mark: it follows only a POS that reports its own (floor.ts).
+ * Writes a tag onto a locked table (D194 §2, §11):
+ * - to Guest: the table keeps its code, or gets its first one (`publicKey`); with no key, none;
+ * - from Guest to anything else: its code is retired (its files are returned as `retired`);
+ * - to Payment: also hidden, as a payment table always is (D122 §7);
+ * - the same tag again changes nothing but the New badge.
+ * Every write clears the New badge (`updatedTable`). The caller checks the rest (rights, sittings).
+ */
+async function writeTag(
+  tx: WriteTx,
+  table: Table,
+  tag: TableTag,
+  publicKey: SealPublicKey | null,
+): Promise<TableTagChange> {
+  const venueId = table.venueId as VenueId
+  const from = table.tag
+  if (from === tag) {
+    const row = table.isNew ? await updatedTable(tx, table.id, {}) : table
+    return { ok: true, venueId, table: toTable(row), retired: [], changed: false, from }
+  }
+  const set: TableSet =
+    tag === 'guest'
+      ? {
+          tag,
+          ...(table.qrCodeHash === null && publicKey !== null
+            ? await freshCode(tx, publicKey, table)
+            : {}),
+        }
+      : tag === 'payment'
+        ? { tag, hidden: true, ...NO_CODE }
+        : { tag, ...NO_CODE }
+  const updated = await updatedTable(tx, table.id, set)
+  return {
+    ok: true,
+    venueId,
+    table: toTable(updated),
+    retired: tag === 'guest' ? [] : codeFileNames(table),
+    changed: true,
+    from,
+  }
+}
+
+/**
+ * Sets a POS venue's table tag (D194 §2), inside the caller's transaction: to Guest issues its
+ * first code (sealed with `publicKey`), leaving Guest retires the code. Refused on a hand-made
+ * venue (`hand_made_venue`: its tables have no tags, D194 §12). Only the service write path calls
+ * it (`table.set_tag`, which checks the right, refuses to take a table open for phones out of
+ * Guest and a payment table a payment holds, and writes the Log entry).
+ */
+export async function setTableTagIn(
+  tx: WriteTx,
+  tableId: string,
+  tag: TableTag,
+  publicKey: SealPublicKey,
+): Promise<TableTagChange | TableWriteRefusal> {
+  if (!isTableTag(tag)) return refusal('invalid_input', 'not a table tag')
+  const found = await lockTable(tx, tableId)
+  if ('ok' in found) return found
+  if (!(await servesTill(tx, found.table.venueId))) {
+    return refusal('hand_made_venue', 'a hand-made venue’s tables have no tags')
+  }
+  return writeTag(tx, found.table, tag, publicKey)
+}
+
+/**
+ * The payment-table mark of before D194, kept for the Tables tab's toggle (#961 replaces it with
+ * the tags), inside the caller's transaction: marking tags the table Payment (hidden, its code
+ * retired); taking the mark away tags it Not assigned on a POS venue and Guest on a hand-made one,
+ * hidden and without a code either way: the manager shows it and gives it one. Only the service
+ * write path calls it (`table.mark_payment`, which checks the permission and that the table is not
+ * open for phones, and writes the Log entry).
  */
 export async function setPaymentTableIn(
   tx: WriteTx,
   tableId: string,
   isPaymentTable: boolean,
-): Promise<PaymentTableChange | TableWriteRefusal> {
+): Promise<TableTagChange | TableWriteRefusal> {
   const found = await lockTable(tx, tableId)
   if ('ok' in found) return found
-  const venueId = found.table.venueId as VenueId
   if (found.table.isPaymentTable === isPaymentTable) {
-    return { ok: true, venueId, table: toTable(found.table), retired: [], changed: false }
+    return writeTag(tx, found.table, found.table.tag, null)
   }
-  const updated = await updatedTable(
-    tx,
-    found.table.id,
-    isPaymentTable ? { isPaymentTable, hidden: true, ...NO_CODE } : { isPaymentTable },
-  )
-  return {
-    ok: true,
-    venueId,
-    table: toTable(updated),
-    retired: isPaymentTable ? codeFileNames(found.table) : [],
-    changed: true,
-  }
+  const unmarked: TableTag = (await servesTill(tx, found.table.venueId)) ? 'not_assigned' : 'guest'
+  return writeTag(tx, found.table, isPaymentTable ? 'payment' : unmarked, null)
 }
 
 /**
@@ -1007,8 +1091,8 @@ export async function deleteArea(
 
 /**
  * Gives a code to every shown table of the venue that has none (hidden tables and tables of
- * hidden areas get none, D95; nor do payment tables, D122 §7). Tables that have a code are left
- * alone.
+ * hidden areas get none, D95; nor do payment tables, D122 §7), and so tags it Guest (D194 §2).
+ * Tables that have a code are left alone.
  */
 export async function issueAllTableTokens(
   pool: DbPool,
@@ -1057,10 +1141,12 @@ export async function issueAllTableTokens(
             )
             .orderBy(asc(venueTables.id))
             .for('update')
+    // A code makes a table Guest (D194 §2): the owner's "every table a code" tags Not assigned
+    // tables Guest. Not a row action, so it leaves the New badge to the row.
     for (const row of rows) {
       await tx
         .update(venueTables)
-        .set(await freshCode(tx, publicKey, row))
+        .set({ ...(await freshCode(tx, publicKey, row)), tag: 'guest' })
         .where(eq(venueTables.id, row.id))
     }
     return {

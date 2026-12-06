@@ -205,12 +205,16 @@ async function main(): Promise<void> {
     { sim: config.sim, budgets: new InstanceBudgets() },
   )
   if (floor.kind !== 'read') throw new Error(`the floor was not read: ${floor.kind}`)
-  // Paying is on only with a payment table in every bar (D125 2.3): PM1 and PM2 are the first
-  // bar's, PU1 is the second's.
+  // A POS table starts Not assigned (D194 §2): the guests' tables are Guest, as the owner tags them.
   await query(
-    `update restro.tables set is_payment_table = true where venue_id = $1 and number = 'PU1'`,
+    `update restro.tables set tag = 'guest' where venue_id = $1 and tag = 'not_assigned'`,
     [venueId],
   )
+  // Paying is on only with a payment table in every bar (D125 2.3): PM1 and PM2 are the first
+  // bar's, PU1 is the second's.
+  await query(`update restro.tables set tag = 'payment' where venue_id = $1 and number = 'PU1'`, [
+    venueId,
+  ])
   const [table] = await query<{ id: `tb_${string}` }>(
     `select id from restro.tables where venue_id = $1 and number = '1'`,
     [venueId],

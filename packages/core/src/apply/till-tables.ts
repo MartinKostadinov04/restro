@@ -7,8 +7,9 @@
 //
 // Rules:
 // - an area and a table are made once; after that the till may change a table's number and
-//   move it to another area, and the manager everything else (name, order, hidden). A
-//   non-public or placeholder ("--") place starts hidden (D95); the manager may show it;
+//   move it to another area, and the manager everything else (name, order, hidden, tag). A
+//   non-public or placeholder ("--") place starts hidden (D95); the manager may show it. A new
+//   table starts Not assigned with the New badge (D194 §2, §3): only the owner tags it;
 // - a place the till deleted (concluded after a complete read, rule 6) archives its table and
 //   retires its code (the hash stays on the archived row, for the purge's tombstone, D83); one
 //   listed again brings the table back, without a code;
@@ -211,6 +212,10 @@ export async function mirrorTillTables(
           // Non-public and placeholder places start hidden (D95); so does one with no number at
           // all, until the manager names it.
           hidden: !place.isPublic || number === null || number === PLACEHOLDER_NUMBER,
+          // Every POS table starts Not assigned, with the New badge (D194 §2, §3): no code, not a
+          // payment table, until the owner tags it.
+          tag: 'not_assigned',
+          isNew: true,
         })
         .returning({ id: venueTables.id })
       if (row === undefined) throw new Error('the table row was not created')
