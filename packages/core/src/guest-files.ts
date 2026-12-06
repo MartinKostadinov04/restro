@@ -339,7 +339,9 @@ export const SongQueueEntrySchema = z.strictObject({
   id: idSchema('sq'),
   title: z.string().min(1).max(300),
   artist: z.string().min(1).max(300),
-  /** How many distinct guests have asked for it: what the queue is ordered by (D166), never money. */
+  /**
+   * How many distinct guests have asked for it: what the queue is ordered by (D166), never money.
+   */
   supporters: z.int().min(1).max(10_000),
   /** Where it stands among the waiting; null with the DJ now and on a free request (D165). */
   place: z.int().min(1).max(SONG_QUEUE_FILE_WAITING_MAX).nullable(),

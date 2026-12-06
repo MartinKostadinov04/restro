@@ -5,9 +5,10 @@
 //
 // It is proved three ways, because no one of them would hold alone:
 //
-// 1. **A property test** over every state a request and a `song_supports` row can be in: `songPaymentStep`, the
-//    one function that says what a hold is owed, answers `capture` only for a request marked played
-//    whose undo window has passed, and only while the `song_supports` row stands.
+// 1. **A property test** over every state a request and a `song_supports` row can be in:
+//    `songPaymentStep`, the one function that says what a hold is owed, answers `capture` only for
+//    a request marked played whose undo window has passed, and only while the `song_supports` row
+//    stands.
 // 2. **A static read of the feature's own source**: `'captured'` is written in exactly one file, by
 //    exactly one function, and that function refuses unless `songPaymentStep` says `capture`. A
 //    later ticket that writes a capture anywhere else fails this test rather than a review.

@@ -11,12 +11,12 @@
 // the venue arrives with the page the guest already has, and the guest is the sha-256 of his own
 // session cookie (D165) and nothing else.
 //
-// **What a phone reads is its own.** The guest's list is the requests this session asked for, first or too, on
-// tonight's service day, each with its place, whether it is with the DJ now, and how his own money
-// stands (never an amount that is anybody else's, D162). Nothing about another guest: not a name,
-// not a count of what they paid, not a hash. A report and the venue's reply to it (#530, row 1.18)
-// are the asker's own, so they are read back only on the requests this session asked for itself,
-// and never on one it only asked for too.
+// **What a phone reads is its own.** The guest's list is the requests this session asked for, first
+// or second, on tonight's service day, each with its place, whether it is with the DJ now, and how
+// their own money stands (never an amount that is anybody else's, D162). Nothing about another
+// guest: not a name, not a count of what they paid, not a hash. A report and the venue's reply to
+// it (#530, row 1.18) are the asker's own, so they are read back only on the requests this session
+// asked for itself, and never on a request somebody else opened.
 //
 // **A place is a fact, a time never is** (D165). The place is where the request stands in the same
 // order the DJ's queue is read in (`queueOrder`); a request in the DJ's awaiting set has none ("with
@@ -88,7 +88,7 @@ export interface AskForSongInput extends Scope {
   readonly receiptEmail?: string | null
 }
 
-/** What a guest's phone sends to ask for it too on a request somebody else asked for. */
+/** What a guest's phone sends to ask for a song somebody else already requested. */
 export interface SupportSongInput extends Scope {
   readonly actionId: string
   readonly sessionHash: string
@@ -129,7 +129,8 @@ function madeAPayment(result: ServiceResult): boolean {
   return (
     result.status === 'accepted' &&
     result.details.repeated !== true &&
-    // A free request and a free `song_supports` row open no payment at all, so neither owns a handle.
+    // A free request and a free `song_supports` row open no payment at all, so neither owns a
+    // handle.
     result.details.free === false
   )
 }
@@ -137,7 +138,8 @@ function madeAPayment(result: ServiceResult): boolean {
 /**
  * Asks for a song. A paid request (the default: free ones are the venue's own setting and not this
  * door's) gets a payment handle; the command only writes a payment row from the handle's hash, and
- * the worker makes the hold. A song somebody asked for already is asked for too instead (D166).
+ * the worker makes the hold. A second ask for a song already requested goes to that request instead
+ * (D166).
  */
 export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<GuestSongResult> {
   const handle = randomBytes(16).toString('base64url')
@@ -160,10 +162,11 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
 }
 
 /**
- * Asks for it too on a request somebody else asked for, at the same price (row 1.5). Their own `song_supports` row and
- * his own payment row, inside the command's one transaction: it counts and the money is owed, or
- * neither happens. A free request takes no payment, and a repeat of the same tap takes none either
- * (`madeAPayment`), so a lost answer can never cost him twice (#528, D58).
+ * Adds an ask to a request somebody else asked for, at the same price (row 1.5). Their own
+ * `song_supports` row and their own payment row, inside the command's one transaction: it counts
+ * and the money is owed, or neither happens. A free request takes no payment, and a repeat of the
+ * same tap takes none either (`madeAPayment`), so a lost answer can never cost them twice (#528,
+ * D58).
  */
 export async function supportSong(pool: DbPool, input: SupportSongInput): Promise<GuestSongResult> {
   const handle = randomBytes(16).toString('base64url')
@@ -291,15 +294,19 @@ export interface GuestSongRequest {
   /** What this guest's own hold is for, in minor units; 0 on a free request (rule 8). */
   readonly amountMinor: number
   readonly currency: string
-  /** True while they may take it back: still waiting, and their own `song_supports` row not yet withdrawn. */
+  /**
+   * True while they may take it back: still waiting, and their own `song_supports` row not yet
+   * withdrawn.
+   */
   readonly canWithdraw: boolean
   /** Their own `song_supports` row was taken back. */
   readonly withdrawn: boolean
   /**
    * His own report on this request, and the venue's reply once it is closed (#530, row 1.18); null
-   * where there is none. **Only on a request they asked for themselves**: a request they only asked for too is
-   * in his list too (`song_supports`, #528), and the report on it is the asker's, so another guest's
-   * report and the venue's reply to it never reach this screen. Nothing here states a time.
+   * where there is none. **Only on a request they asked for themselves**: a request they only added
+   * an ask to is in their list too (`song_supports`, #528), and the report on it is the asker's, so
+   * another guest's report and the venue's reply to it never reach this screen. Nothing here states
+   * a time.
    */
   readonly report: {
     readonly state: SongReportState
@@ -335,9 +342,9 @@ export interface GuestSongsRead {
 }
 
 /**
- * What one of their requests is shown as holding, in minor units (rule 8). The `song_supports` row's amount
- * already holds the greeting's share (`song_supports_greeting_minor`), so it is the whole of the
- * hold and nothing is added to it (#735); a free request holds nothing.
+ * What one of their requests is shown as holding, in minor units (rule 8). The `song_supports`
+ * row's amount already holds the greeting's share (`song_supports_greeting_minor`), so it is the
+ * whole of the hold and nothing is added to it (#735); a free request holds nothing.
  */
 export function shownMinorOf(row: {
   readonly isFree: boolean
@@ -429,8 +436,9 @@ export async function readGuestSongs(
               isFree: songRequests.isFree,
               status: songRequests.status,
               requestReason: songRequests.reason,
-              // Their own ask, or somebody else's request they asked for too (#528). Compared in the
-              // database: the session hash itself is never selected, so it cannot reach the page.
+              // Their own ask, or somebody else's request they added an ask to (#528). Compared in
+              // the database: the session hash itself is never selected, so it cannot reach the
+              // page.
               ownAsk: sql<boolean>`${songRequests.guestSessionHash} = ${input.sessionHash}`,
               settledAt: songRequests.settledAt,
               greetingState: songRequests.greetingState,
@@ -486,8 +494,8 @@ export async function readGuestSongs(
 
     // His own reports, from the alert each one is (#530, row 1.18), in this same transaction. Read
     // only for the requests he asked for himself: a report belongs to the guest who asked, so one
-    // on a request they only asked for too is none of theirs, and the venue's reply to it is never read
-    // here. The command looks an alert up by the same three columns.
+    // on a request they only added an ask to is none of theirs, and the venue's reply to it is
+    // never read here. The command looks an alert up by the same three columns.
     const ownAsks = mine.filter((row) => row.ownAsk).map((row) => row.id)
     const reports =
       ownAsks.length === 0

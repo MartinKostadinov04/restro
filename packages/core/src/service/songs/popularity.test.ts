@@ -8,27 +8,29 @@
 //    is touched by three guests, one of whom pays twice and one of whom takes their ask back: it
 //    ends with more payment rows and more money opened than a song behind two fewer, and still
 //    stands below the song whose standing money is more.
-// 2. **An ask for it too that loses its race takes no money.** Two taps of the same guest's button are run
-//    at the same time, and the request's night row is every song command's first lock, so the
-//    second one reads the first one's `song_supports` row and refuses: one hold, never two. An ask for it too on a
-//    request that has already left is refused the same way, with no payment row behind it.
+// 2. **A second ask that loses its race takes no money.** Two taps of the same guest's button are
+//    run at the same time, and the request's night row is every song command's first lock, so the
+//    second one reads the first one's `song_supports` row and refuses: one hold, never two. A
+//    second ask on a request that has already left is refused the same way, with no payment row
+//    behind it.
 // 3. **A request already with the DJ does not move** while the queue below it reorders (D164: the
 //    awaiting-play set has no order inside it, and nothing may pull a request back out of it).
 //
-// And, since the `song_supports` row's idempotency is read off the database and nowhere else, the three
-// cases of #751 (migration `0071`, which gave `song_supports` its own `action_id`):
+// And, since the `song_supports` row's idempotency is read off the database and nowhere else, the
+// three cases of #751 (migration `0071`, which gave `song_supports` its own `action_id`):
 //
 // 4. **A free retry is answered, not refused.** The same tap twice on a free request is accepted
-//    both times. It used to be refused `already_supporting` on the second, because the `song_supports` row was
-//    reached through its payment's copy of the id and a free `song_supports` row has no payment (D162).
-// 5. **A replay never revives a `song_supports` row the guest took back.** The row is one per guest per
-//    request, so a stale replay of the tap that wrote it must answer from the row as it stands and
-//    stop there, rather than fall through and insert over a withdrawal.
+//    both times. It used to be refused `already_supporting` on the second, because the
+//    `song_supports` row was reached through its payment's copy of the id and a free
+//    `song_supports` row has no payment (D162).
+// 5. **A replay never revives a `song_supports` row the guest took back.** The row is one per guest
+//    per request, so a stale replay of the tap that wrote it must answer from the row as it stands
+//    and stop there, rather than fall through and insert over a withdrawal.
 // 6. **The paying guest's retry is where it was.** The fix moved the key, not his behaviour.
 //
 // The set is sized to one and one request parks in it, so every request these tests make stays
-// `waiting`, the one state a guest may add their ask to or withdraw from. Skipped without a database
-// (`DATABASE_URL_OWNER`), as every integration test of this folder is.
+// `waiting`, the one state a guest may add their ask to or withdraw from. Skipped without a
+// database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
 
 import fc from 'fast-check'
@@ -143,9 +145,10 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
   }
 
   /**
-   * One named tap of the "Ask for it too" button (#751). The action id is the caller's, so the same tap can
-   * be sent twice as a phone back from a lost answer sends it. A free request's `song_supports` row carries no
-   * payment handle, which is exactly the case the old lookup could not find.
+   * One named tap of the "Ask for it too" button (#751). The action id is the caller's, so the same
+   * tap can be sent twice as a phone back from a lost answer sends it. A free request's
+   * `song_supports` row carries no payment handle, which is exactly the case the old lookup could
+   * not find.
    */
   const supportTap = async (who: string, songRequestId: string, actionId: string, paid: boolean) =>
     await run(
@@ -270,7 +273,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
         type: 'song_settings.set',
         requestsOn: true,
         // #751's nights are free ones, which a venue may turn on (D162). Every other test in this
-        // file asks, and asks for it too, with a price, which this setting does not touch.
+        // file asks, first or second, with a price, which this setting does not touch.
         freeRequestsOn: true,
         tiedGreetingsOn: true,
         freeStandingGreetingsOn: true,
@@ -308,7 +311,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
 
   it('orders by the standing amount, not by every payment row ever opened (D193)', async () => {
     // Three guests touch this one. Bob pays twice (they take their ask back and ask for it
-    // again, each time his own hold), and Cid takes his back and stays away.
+    // again, each time their own hold), and Cid takes theirs back and stays away.
     const richer = await ask('ann', 'Guests')
     expect((await support('bob', richer)).status).toBe('accepted')
     await withdraw('bob', richer)
@@ -349,7 +352,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(queue.indexOf(popular)).toBeGreaterThanOrEqual(0)
   })
 
-  it('takes no money from an ask for it too that loses its race: two taps at once open one hold', async () => {
+  it('takes no money from a second ask that loses its race: two taps at once open one hold', async () => {
     const requestId = await ask('gus', 'Race')
     const before = await moneyOf(requestId)
 
@@ -376,7 +379,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(mine[0]?.withdrawn_at).toBeNull()
   })
 
-  it('takes no money for an ask for it too on a request that has already left', async () => {
+  it('takes no money for a second ask on a request that has already left', async () => {
     const gone = await ask('ivy', 'Settled')
     await withdraw('ivy', gone)
     const [row] = await rows('select status, settled_at from restro.song_requests where id = $1', [
@@ -425,7 +428,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(park).toMatchObject({ status: 'with_dj' })
   })
 
-  // ---- #747 Part A: an ask for it too moves the order only once it is real ---------------------------
+  // ---- #747 Part A: a second ask moves the order only once it is real ---------------------------
 
   it('counts a tap that never became a hold as a guest, and does not move the song up (#747)', async () => {
     const first = await ask('v1', await freshSong())
@@ -624,8 +627,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await supportersOf(free)).toBe(2)
 
     // His phone lost that answer, so the same tap arrives again. Before `0071` this was refused
-    // `already_supporting`, because the only way to a prior `song_supports` row was through its payment and a
-    // free one has none. Now it is the `song_supports` row they already made.
+    // `already_supporting`, because the only way to a prior `song_supports` row was through its
+    // payment and a free one has none. Now it is the `song_supports` row they already made.
     const again = await supportTap('pim', free, tap, false)
     expect(again, JSON.stringify(again)).toMatchObject({ status: 'accepted' })
     expect((again as { details: Record<string, unknown> }).details).toMatchObject({
@@ -653,7 +656,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
 
     // The stale tap arrives after they have taken their ask back. The row is one per guest per
     // request, so falling through here would insert straight over the withdrawal and hand him a
-    // `song_supports` row they gave up. It is answered from the row as it stands and goes no further.
+    // `song_supports` row they gave up. It is answered from the row as it stands and goes no
+    // further.
     const stale = await supportTap('sam', free, tap, false)
     expect(stale, JSON.stringify(stale)).toMatchObject({ status: 'accepted' })
     expect((stale as { details: Record<string, unknown> }).details).toMatchObject({
@@ -690,7 +694,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await supportersOf(free)).toBe(2)
   })
 
-  it('leaves the paying guest where they were: two taps of one ask for it too, one hold (#751)', async () => {
+  it('leaves the paying guest where they were: two taps of one second ask, one hold (#751)', async () => {
     const paid = await ask('tom', 'Paid')
     const before = await moneyOf(paid)
     const tap = randomUUID()

@@ -81,13 +81,14 @@ export const SONG_REFUSALS = [
   /** The same song was played too recently (D168: the venue's same-song cooldown). */
   'song_on_cooldown',
   /**
-   * Nothing of this request is a queue place to ask for: only a song can be asked for too (D166). A
-   * greeting is never in the queue file and its `place` is always null, so a `song_supports` row of one would
-   * hold a guest's money for a place that does not exist (#748). No tap reaches this: the guest's
-   * screen offers the button on songs alone, so the code has no words of its own there.
+   * Nothing of this request is a queue place to add an ask to: only a song can take a second ask
+   * (D166). A greeting is never in the queue file and its `place` is always null, so a
+   * `song_supports` row of one would hold a guest's money for a place that does not exist (#748).
+   * No tap reaches this: the guest's screen offers the button on songs alone, so the code has no
+   * words of its own there.
    */
   'not_supportable',
-  /** This guest has already asked for it too on this request; a second tap changes nothing. */
+  /** This guest has already added an ask to this request; a second tap changes nothing. */
   'already_supporting',
   /** This guest has asked for no such request too, so there is nothing of theirs to take back. */
   'not_supporting',
@@ -115,8 +116,8 @@ export const SONG_REFUSALS = [
   /** The hold has already reached a final state; a repeat changes nothing. */
   'hold_settled',
   /**
-   * The money of this `song_supports` row is not the worker's to take yet: the request is not marked played, or
-   * the sixty seconds to undo the mark are still running (D163, D164).
+   * The money of this `song_supports` row is not the worker's to take yet: the request is not
+   * marked played, or the sixty seconds to undo the mark are still running (D163, D164).
    */
   'capture_not_due',
   /** The venue's payment account cannot take a payment now (D125): no request is taken. */
@@ -208,8 +209,8 @@ export const SONG_HOLD_REASONS = [
    */
   'capture_refused',
   /**
-   * Another `song_supports` row's hold, or the asker's own, already stands on this card behind the same
-   * request (#747): this one does not count, and its hold is let go. Nothing was taken.
+   * Another `song_supports` row's hold, or the asker's own, already stands on this card behind the
+   * same request (#747): this one does not count, and its hold is let go. Nothing was taken.
    */
   'same_card',
 ] as const
@@ -569,12 +570,12 @@ export async function songPaymentAccountOf(
 // The queue and the awaiting-play set
 
 /**
- * What a request's payment total is read from (D193): the `song_supports` rows not taken back whose payment
- * stands (`held`, and `captured` once the song is played), and every such `song_supports` row of a free
- * request, which has no payment to wait for (D162). The one place this filter is written, shared by
- * the money and the count so the two cannot drift apart. Used inside a correlated sub-select,
- * derived on every read and stored nowhere; `song_supports_pkey` starts with the tenant and the
- * request, so it is a primary-key range scan.
+ * What a request's payment total is read from (D193): the `song_supports` rows not taken back whose
+ * payment stands (`held`, and `captured` once the song is played), and every such `song_supports`
+ * row of a free request, which has no payment to wait for (D162). The one place this filter is
+ * written, shared by the money and the count so the two cannot drift apart. Used inside a
+ * correlated sub-select, derived on every read and stored nowhere; `song_supports_pkey` starts with
+ * the tenant and the request, so it is a primary-key range scan.
  *
  * `cancelling` is left out on purpose, although a `cancelling` payment may still be captured
  * (`CAPTURABLE_STATES`): the guest's own screen already shows it as ended (`songStage`), so it
@@ -628,9 +629,10 @@ function realSupporters() {
  *    the two blocks never interleave;
  * 2. the most money standing on the request (D193, #946). It is `0` on every free request, so it
  *    is flat across the free block and orders the paid block only;
- * 3. the most real guests (D193, the count of D166). It is `0` on every paid request, so it is flat across the
- *    paid block and orders the free block only: a paid tie is never broken by the count, only by
- *    the earlier ask (two guests at 10 lv hold what one guest at 20 lv holds after a price change);
+ * 3. the most real guests (D193, the count of D166). It is `0` on every paid request, so it is flat
+ *    across the paid block and orders the free block only: a paid tie is never broken by the count,
+ *    only by the earlier ask (two guests at 10 lv hold what one guest at 20 lv holds after a price
+ *    change);
  * 4. the earliest ask, which breaks every remaining tie in both blocks.
  *
  * So among paid requests the order is the total standing amount, and among free requests the
@@ -693,8 +695,8 @@ export async function leaveAwaitingSet(stx: ServiceTx, requestId: string): Promi
 /**
  * Fills the awaiting-play set from the queue until it is as big as the venue allows (decision log
  * row 1.7: the working set fills itself, with no accept step for the DJ to tap). Called at the end
- * of every command that can change either side of it — a new request, a `song_supports` row, a withdrawal, a
- * mark, a greeting answered, a release, the sweep, a change to the set's size.
+ * of every command that can change either side of it — a new request, a `song_supports` row, a
+ * withdrawal, a mark, a greeting answered, a release, the sweep, a change to the set's size.
  *
  * A greeting nobody has approved yet never enters the set: nothing a guest typed is shown in the
  * room before the DJ has seen it (D167's condition, decision log rows 1.13 and 1.23). A tied

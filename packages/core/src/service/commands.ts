@@ -861,7 +861,7 @@ export const SERVICE_COMMANDS = {
   // guest records and their erasure, the booking book, tonight's statuses and spots, the waiting
   // list, the blocks, and the night's record with the sweep that marks who was never seated.
   ...RESERVATION_COMMANDS,
-  // #521: the song-request side — a guest's ask, their ask for it too on somebody else's and their
+  // #521: the song-request side — a guest's ask, their second ask on somebody else's and their
   // withdrawal, the DJ's play-marks and their sixty-second undo, his answers to a greeting and the
   // size of his set, the door to new requests, the venue's settings and prices, and the worker's
   // automatic stop, ninety-minute release, night sweep and the two it writes down about the money.

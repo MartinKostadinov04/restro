@@ -7,9 +7,9 @@
 // tap twice is one report; a report moves nothing the published queue carries.
 //
 // Round two adds what his phone reads back (`readGuestSongs`): the report on the row of the guest
-// who asked, and **nothing at all** on the row of a guest who only asked for it too, whose
-// list holds it too (#528) — the report and the venue's reply are the asker's. A stray `details`
-// field reads cautiously rather than blanking his screen.
+// who asked, and **nothing at all** on the row of a guest who only added an ask to that request,
+// whose list holds it too (#528) — the report and the venue's reply are the asker's. A stray
+// `details` field reads cautiously rather than blanking their screen.
 //
 // Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
@@ -64,7 +64,10 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
   const rows = async (text: string, params: readonly unknown[] = []) =>
     (await world.owner.query(text, [...params])).rows as Record<string, unknown>[]
 
-  /** A new song for this test: a song already asked for tonight is asked for too, not asked twice. */
+  /**
+   * A new song for this test: a song already asked for tonight gets a second ask, not a second
+   * request.
+   */
   async function newSong(): Promise<string> {
     const id = newId('sg')
     await world.owner.query(
@@ -460,7 +463,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
       return row
     }
 
-    // Before any report: their own row offers one, and the row of the guest who only asked for it too
+    // Before any report: their own row offers one, and the row of the guest who only added an ask
     // offers none, because only the guest who asked may report a request.
     expect(await rowOf('asker')).toMatchObject({ report: null, canReport: true })
     expect(await rowOf('backer')).toMatchObject({ report: null, canReport: false })

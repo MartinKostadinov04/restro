@@ -224,7 +224,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
     expect((await addressOf('none', without.requestId)).receipt_email).toBeNull()
   })
 
-  it('takes the address when asking for it too on somebody else’s request', async () => {
+  it('takes the address on a second ask on somebody else’s request', async () => {
     const asked = await ask('asker')
     await accepted(
       {

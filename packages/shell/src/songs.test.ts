@@ -132,8 +132,9 @@ describe('the stage of a request', () => {
   })
 
   it('is the card step for a guest whose own hold does not stand, whoever asked (#747)', () => {
-    // The row a guest's phone gets is built from their own `song_supports` row's payment, so the gate reads
-    // that guest's state and never the asker's: a lost answer leaves him on the card form.
+    // The row a guest's phone gets is built from their own `song_supports` row's payment, so the
+    // gate reads that guest's state and never the asker's: a lost answer leaves them on the card
+    // form.
     const mine = { status: 'waiting', canWithdraw: true, withdrawn: false }
     for (const moneyState of ['priced', 'awaiting_guest']) {
       expect(songStage(request({ ...mine, moneyState, place: null })).kind, moneyState).toBe('card')
@@ -471,9 +472,9 @@ describe('what the host binds', () => {
   })
 })
 
-// Popularity (#528): the wire of asking for it too, and tonight's queue as the screen draws it.
+// Popularity (#528): the wire of a second ask, and tonight's queue as the screen draws it.
 
-describe('what a guest’s phone sends to ask for it too on a request (#528)', () => {
+describe('what a guest’s phone sends to add an ask to a request (#528)', () => {
   const support = {
     organization: ORG,
     venue: VENUE,
@@ -555,7 +556,7 @@ describe('tonight’s queue as the screen draws it (#528)', () => {
     expect(view.waitingTotal).toBe(7)
   })
 
-  it('counts an ask for it too they took back as none of theirs: they may ask for it again', () => {
+  it('counts a second ask they took back as none of theirs: they may ask for it again', () => {
     const view = songQueueViewOf(file, [{ id: REQUEST, withdrawn: true }])
     expect(view.waiting[0]?.mine).toBe(false)
   })

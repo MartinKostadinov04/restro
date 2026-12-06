@@ -199,9 +199,10 @@ async function recordTaken(kit: SongHoldKit, paymentId: string, capturedMinor: n
  * `priced`: the hold, asked for once (D127 3.15).
  *
  * This is the one call that carries the address a guest may have left for the provider's own
- * confirmation of the payment (#883, D189 point 2): it is read off their `song_supports` row, which is where
- * his tap put it, and passed as plain data on the request. The provider package is told an address
- * and nothing about songs. It is never logged (D189 point 8), and the hold's own ending clears it.
+ * confirmation of the payment (#883, D189 point 2): it is read off their `song_supports` row, which
+ * is where their tap put it, and passed as plain data on the request. The provider package is told
+ * an address and nothing about songs. It is never logged (D189 point 8), and the hold's own ending
+ * clears it.
  */
 async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void> {
   const letGo = (reason: SongMoneyReason) =>

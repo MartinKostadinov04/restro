@@ -288,9 +288,10 @@ export async function recoverPayments(
                   where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
                     and l.kind = 'reservation.prepayment' and l.to_state = 'due'),
                 ${payments.captureBefore})) * 1000)::text end`,
-            // A song request's hold with a step to take (#523): its guest took their `song_supports` row
-            // back, or the request is settled - a play-mark past the DJ's undo window included.
-            // `songPaymentStep` decides again under the locks; this only says "look at it".
+            // A song request's hold with a step to take (#523): its guest took their
+            // `song_supports` row back, or the request is settled - a play-mark past the DJ's undo
+            // window included. `songPaymentStep` decides again under the locks; this only says
+            // "look at it".
             songStepDue: sql<boolean>`${payments.kind} = 'song_request' and exists (select 1
             from restro.song_requests r
             left join restro.song_supports s

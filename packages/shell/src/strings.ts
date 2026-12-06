@@ -323,9 +323,9 @@ export interface SongMoneyStrings {
   /** The card was never completed, or the hold never stood: nothing was taken. */
   readonly notCompleted: string
   /**
-   * Their own tap was refused because this song was already asked for with this card (#747): their hold was let
-   * go and nothing was taken. Menu design's wording (D105): it says *this card*, never *you*, because
-   * a card shared by two people reads as one, and it names the way out.
+   * Their own tap was refused because this song was already asked for with this card (#747): their
+   * hold was let go and nothing was taken. Menu design's wording (D105): it says *this card*, never
+   * *you*, because a card shared by two people reads as one, and it names the way out.
    */
   readonly sameCard: string
 }
@@ -729,7 +729,10 @@ export interface SongStrings {
     readonly supporting: string
     /** The button's full name for a screen reader: which song it asks for. */
     readonly supportSong: (title: string, artist: string) => string
-    /** They already asked for it, with their own ask or their own ask for it too: it counts them once (D166). */
+    /**
+     * They already asked for it, with their own ask or their own second ask: it counts them once
+     * (D166).
+     */
     readonly mine: string
     readonly hint: (price: string) => string
     /** How many wait beyond the ones listed: a count, never a time. */

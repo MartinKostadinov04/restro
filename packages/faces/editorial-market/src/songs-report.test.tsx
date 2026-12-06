@@ -306,7 +306,7 @@ describe('the button', () => {
     }
   })
 
-  it('is not offered on a request they only asked for too (the report is the asker’s)', () => {
+  it('is not offered on a request they only added an ask to (the report is the asker’s)', () => {
     // What the read gives a guest: no report of their own, and no offer to make one.
     draw('en_US', request({ canReport: false, report: null }))
     expect(screen.queryByTestId('song-report')).toBeNull()

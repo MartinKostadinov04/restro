@@ -31,9 +31,9 @@ export const SONG_MONEY_OUTCOMES = [
 ] as const satisfies readonly SongMoneyOutcome[]
 
 /**
- * What the guest's own ask for it too looks like from the outside: the request's status, the state of their
- * payment and the reason one of them carries. All three are the strings the guest API hands the
- * page; a free request (no payment) has `moneyState: null` and is never about money at all.
+ * What the guest's own second ask looks like from the outside: the request's status, the state of
+ * their payment and the reason one of them carries. All three are the strings the guest API hands
+ * the page; a free request (no payment) has `moneyState: null` and is never about money at all.
  */
 export interface SongMoneyView {
   /** The request's status (`waiting`, `with_dj`, `played`, `released`, `swept`, …). */

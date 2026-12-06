@@ -258,7 +258,8 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
  * The reasons the **worker** may ask for, for the command's schema. `same_card` is not one of them
  * (#747): it is decided inside `songHoldChecked`, against the card behind the hold, and a command
  * that could ask for it from outside would put that label - and the guest's "this song was already
- * asked for with this card" - on a hold nothing was ever compared for. `satisfies` keeps the two honest.
+ * asked for with this card" - on a hold nothing was ever compared for. `satisfies` keeps the two
+ * honest.
  *
  * `songs.release_hold` keeps the full `SONG_MONEY_REASONS` on purpose, and that is not a gap: the
  * worker's release relays the label this transaction already decided (`releaseReason` ->
@@ -433,7 +434,7 @@ export async function songHoldChecked(
     // key is judged by the session guard alone); a hash is compared and kept, never the key.
     const cardHash = read.cardKey === null ? null : cardHashOf(stx.venueId, read.cardKey)
     if (cardHash !== null && (await cardAlreadyStands(stx, request.id, payment.id, cardHash))) {
-      // The shown `supporters` does not change: the refused ask for it too is not withdrawn, and the
+      // The shown `supporters` does not change: the refused second ask is not withdrawn, and the
       // order's count reads the payment's state, so there is nothing to recompute or write.
       return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'same_card' })
     }
@@ -658,9 +659,10 @@ function cardHashOf(venueId: string, cardKey: string): string {
 }
 
 /**
- * True when another `song_supports` row of this request, not taken back, already has a hold that stands
- * (`SONG_STANDING_PAYMENT_STATES`) on the card with this hash. The asker's own `song_supports` row is one of
- * the rows compared. A hold that was let go no longer stands, so its card is free to try again.
+ * True when another `song_supports` row of this request, not taken back, already has a hold that
+ * stands (`SONG_STANDING_PAYMENT_STATES`) on the card with this hash. The asker's own
+ * `song_supports` row is one of the rows compared. A hold that was let go no longer stands, so its
+ * card is free to try again.
  */
 async function cardAlreadyStands(
   stx: ServiceTx,

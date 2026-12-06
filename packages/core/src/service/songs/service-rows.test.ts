@@ -45,7 +45,10 @@ const sessionOf = (name: string) => createHash('sha256').update(`session-${name}
 const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
-/** One song per ask in this file: a song already asked for tonight is asked for too, not asked twice. */
+/**
+ * One song per ask in this file: a song already asked for tonight gets a second ask, not a second
+ * request.
+ */
 const TITLES = [
   'Park',
   'Two Rows',

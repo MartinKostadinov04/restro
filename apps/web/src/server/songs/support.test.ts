@@ -4,7 +4,7 @@
 // #525 built `q/<venue id>.json` and the rule that goes with it: every write that moves the queue
 // queues `publish-song-queue` in its own transaction (the outbox of #592). The file carries each
 // request's `supporters` count and is written in queue order (D193; the keys are
-// `queueOrder()`'s own docstring), so an ask for it too changes it, and one that did not queue the job
+// `queueOrder()`'s own docstring), so a second ask changes it, and one that did not queue the job
 // would leave five hundred phones reading a stale list.
 // `supportSong` had no web caller until this ticket, so there was nothing for #525 to wire.
 //
@@ -124,7 +124,7 @@ describe('POST /api/songs/support (#528)', () => {
     expect(await response.json()).toEqual({ ok: true, songRequestId, payment: null })
   })
 
-  it('words a second ask for it too from the same guest for their screen, and queues nothing', async () => {
+  it('words a second ask from the same guest for their screen, and queues nothing', async () => {
     supportSong.mockResolvedValue({ status: 'refused', actionId: null, code: 'already_supporting' })
     const response = await handleSongSupport(post(body()), { pool })
     expect(response.status).toBe(409)

@@ -1,6 +1,7 @@
-// The same-card rule on a real Postgres (#747 part B; D166, D163, D162). A `song_supports` row whose card is
-// already behind the same request tonight - the asker's own, or another `song_supports` row's - does not count:
-// its hold is let go with its own reason, `same_card`, and nothing is taken.
+// The same-card rule on a real Postgres (#747 part B; D166, D163, D162). A `song_supports` row
+// whose card is already behind the same request tonight - the asker's own, or another
+// `song_supports` row's - does not count: its hold is let go with its own reason, `same_card`, and
+// nothing is taken.
 //
 // The cards here are `cardKey`s a test writes by hand into the provider's reading, the way
 // `sim-pay` gives one (`guest.pay(ref, card)`). They are never taken from the recorded Stripe
@@ -8,8 +9,8 @@
 // recorded payments would compare equal and a test written on them would prove nothing.
 //
 // The four limits Martin approved with the rule are each in one place below, as tests of what the
-// guard does *not* do: a null key never matches (a free `song_supports` row, a key without Payment Methods
-// Read), and a different card is never caught.
+// guard does *not* do: a null key never matches (a free `song_supports` row, a key without Payment
+// Methods Read), and a different card is never caught.
 //
 // Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
@@ -245,7 +246,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
     }
   })
 
-  it('does not count a second ask for it too on the same card, lets its hold go with its own reason, and refunds nothing', async () => {
+  it('does not count a second ask on the same card, lets its hold go with its own reason, and refunds nothing', async () => {
     const request = await ask('own1')
     await support('sup1', request)
     expect(await checked('own1', request, 'card-A')).toMatchObject({ state: 'held' })
@@ -409,7 +410,8 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
         where id = $1`,
       [played, `user:${djId}`],
     )
-    // A free request: its `song_supports` row has no payment, so no card hash, but it carries the action id.
+    // A free request: its `song_supports` row has no payment, so no card hash, but it carries the
+    // action id.
     const free = await accepted(
       {
         type: 'song_request.ask',
@@ -450,7 +452,8 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
       [world.venueId],
     )
     expect(after[0]?.n).toBe(0)
-    // The action ids go too, on requests and `song_supports` rows alike, the free one's `song_supports` row included.
+    // The action ids go too, on requests and `song_supports` rows alike, the free one's
+    // `song_supports` row included.
     const swept = await actionIds()
     expect(swept).toHaveLength(standing.length)
     expect(swept.filter((row) => row.action_id !== null)).toHaveLength(0)
