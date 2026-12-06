@@ -208,5 +208,48 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
       ])
       expect(await readiness()).toMatchObject({ paymentTables: 0, queuesWithoutOne: 1 })
     })
+
+    // A Payment table is never open for phones, so leaving Payment looks for no open sitting: the
+    // sitting would come after the lease and the table in the lock order (#966's LockOrderError).
+    it('takes a table out of Payment for Not assigned, with its Log entry', async () => {
+      const tableId = table(3)
+      await accepted({ type: 'table.set_tag', tableId, tag: 'payment' })
+      expect(await accepted({ type: 'table.set_tag', tableId, tag: 'not_assigned' })).toMatchObject(
+        { changed: true },
+      )
+      expect(await rowOf(tableId)).toMatchObject({ tag: 'not_assigned', code: null })
+      const { rows: entries } = await world.owner.query(
+        `select details from restro.log_entries
+          where table_id = $1 and kind = 'settings.changed' and reason = 'table_tag'
+          order by seq desc limit 1`,
+        [tableId],
+      )
+      expect(entries).toEqual([{ details: { from: 'payment', tag: 'not_assigned' } }])
+    })
+
+    it('takes a table out of Payment for Guest, issuing its code', async () => {
+      const tableId = table(3)
+      await accepted({ type: 'table.set_tag', tableId, tag: 'payment' })
+      expect(await accepted({ type: 'table.set_tag', tableId, tag: 'guest' })).toMatchObject({
+        changed: true,
+      })
+      const row = await rowOf(tableId)
+      expect(row).toMatchObject({ tag: 'guest', is_payment_table: false })
+      expect(row?.code).toMatch(/^[0-9a-f]{64}$/)
+    })
+
+    it('still refuses to take a Guest table out of Guest while it is open for phones', async () => {
+      const tableId = table(2)
+      const code = (await rowOf(tableId))?.code
+      await accepted({ type: 'table.open', tableId })
+      for (const tag of ['not_assigned', 'payment'] as const) {
+        expect(await run({ type: 'table.set_tag', tableId, tag })).toMatchObject({
+          status: 'refused',
+          code: 'table_open',
+        })
+      }
+      expect(await rowOf(tableId)).toMatchObject({ tag: 'guest', code })
+      await accepted({ type: 'table.close', tableId })
+    })
   })
 })
