@@ -37,6 +37,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   PAYMENT_NAMING_TABLES,
   purgeCatalogue,
+  purgeOrphanDeviceAccounts,
   purgeProviderNotices,
   purgeService,
   purgeTables,
@@ -1101,6 +1102,15 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     const tablet = await pairedTablet(gone)
     const push = await pushSubscription(tablet.userId, null)
     const neighbour = await pairedTablet(stays)
+    // A device row at the venue naming a staff member's own account, with a push subscription:
+    // the routine keeps the account, and so its subscription stays too (#873's note, #935).
+    const staffed = await pairedTablet(gone)
+    await query(
+      `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
+       values ($1, $2, 'Staffed tablet', $3, $4, $5, $6)`,
+      [newId('sm'), tenantId, staffed.userId, ...SEED],
+    )
+    const staffedPush = await pushSubscription(staffed.userId, null)
     // A browser a staff account marked shared itself: a device row with no account of its own.
     await query(
       `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
@@ -1118,7 +1128,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       expect(result.status).toBe('purged')
       if (result.status !== 'purged') return
       expect(result.counts).toMatchObject({
-        shared_devices: 2,
+        shared_devices: 3,
         device_accounts: 1,
         push_subscriptions: 1,
       })
@@ -1136,6 +1146,9 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       accounts: 0,
     })
     expect(await exists('push_subscriptions', push, 'endpoint_hash')).toBe(false)
+    // The staff member's account and its subscription stay.
+    expect((await authRows(staffed.userId))?.users).toBe(1)
+    expect(await exists('push_subscriptions', staffedPush, 'endpoint_hash')).toBe(true)
     // The other venue's tablet, of the same organisation, is untouched.
     expect(await exists('shared_devices', neighbour.deviceId)).toBe(true)
     expect(await authRows(neighbour.userId)).toEqual({
@@ -1149,7 +1162,56 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       `select counts from restro.purge_log where kind = 'venue' and subject_id = $1`,
       [gone],
     )
-    expect(log?.counts).toMatchObject({ shared_devices: 2, device_accounts: 1 })
+    expect(log?.counts).toMatchObject({ shared_devices: 3, device_accounts: 1 })
+  })
+
+  it('erases the tablet accounts a refused pairing left behind once a day old, as the tick does (#935)', async () => {
+    // A refused pairing's leftover: the tablet's own user, a member of the organisation with a
+    // session, but no device row. One made two days ago, one an hour ago (a pairing in flight).
+    async function leftover(age: string) {
+      const userId = newId('us')
+      await query(
+        `insert into restro.auth_user (id, name, email, created_at)
+         values ($1, 'Restro device', $2, now() - $3::interval)`,
+        [userId, `device-${userId.slice(3, 27).toLowerCase()}@devices.restro.invalid`, age],
+      )
+      await query(
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${randomUUID()}`, tenantId, userId],
+      )
+      await query(
+        `insert into restro.auth_session (id, expires_at, token, user_id)
+         values ($1, now() + interval '1 year', $2, $3)`,
+        [`se-${randomUUID()}`, `tk-${randomUUID()}`, userId],
+      )
+      return userId
+    }
+    const old = await leftover('2 days')
+    const recent = await leftover('1 hour')
+    const users = async (userId: string) =>
+      (
+        await query<{ users: number; sessions: number }>(
+          `select (select count(*)::int from restro.auth_user where id = $1) as users,
+                  (select count(*)::int from restro.auth_session where user_id = $1) as sessions`,
+          [userId],
+        )
+      )[0]
+
+    expect(await purgeOrphanDeviceAccounts({ purgePool }, { tenantId })).toEqual({ accounts: 1 })
+    expect(await users(old)).toEqual({ users: 0, sessions: 0 })
+    expect(await users(recent)).toEqual({ users: 1, sessions: 1 })
+    // The purge log counts the accounts, never names them.
+    const logged = () =>
+      query<{ subject_id: string; counts: Record<string, number> }>(
+        `select subject_id, counts from restro.purge_log
+          where tenant_id = $1 and kind = 'service' and counts ? 'device_accounts'`,
+        [tenantId],
+      )
+    expect(await logged()).toEqual([{ subject_id: tenantId, counts: { device_accounts: 1 } }])
+    // Nothing more is due: no second log row.
+    expect(await purgeOrphanDeviceAccounts({ purgePool }, { tenantId })).toEqual({ accounts: 0 })
+    expect(await logged()).toHaveLength(1)
   })
 
   it('erases a night of song requests on its date, the supporter before his payment (#521)', async () => {
