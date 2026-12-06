@@ -15,10 +15,14 @@ import {
 import type { TableRowView, TableTagView } from '@/server/tables/view'
 import { useSettingsRun } from '@/service/use-settings-run'
 
-/** What a table is called in a sentence: the name guests see, else its number. */
+/** A table's number or name as the POS gives it, and how a sentence calls it ("Table 5"). */
 export function useTableName() {
   const t = useTranslations('tables')
-  return (row: Pick<TableRowView, 'shownAs'>) => row.shownAs ?? t('row.noNumber')
+  const plain = (row: Pick<TableRowView, 'shownAs'>) => row.shownAs ?? t('row.noNumber')
+  return {
+    plain,
+    label: (row: Pick<TableRowView, 'shownAs'>) => t('manager.tableName', { name: plain(row) }),
+  }
 }
 
 export function useTableTags({
@@ -34,10 +38,12 @@ export function useTableTags({
   const t = useTranslations('tables')
   const tp = useTranslations('ownerSettings')
   const { pending, run, dialog } = useSettingsRun(email)
+  const name = useTableName()
   const tagName = (tag: TableTagView) => t(`manager.tag.${tag}`)
 
   /** The sentences of the refusals this screen words itself, for the table the person acted on. */
-  const words = (table: string) => (error: string) => {
+  const words = (row: Pick<TableRowView, 'shownAs'> | null) => (error: string) => {
+    const table = row === null ? '' : name.label(row)
     switch (error) {
       case 'table_open':
         return t('manager.errors.table_open', { table })
@@ -48,7 +54,7 @@ export function useTableTags({
       case 'not_guest':
         return t('manager.errors.not_guest', { source })
       case 'payment_table_busy':
-        return tp('pt_err_busy', { table })
+        return tp('pt_err_busy', { table: row === null ? '' : name.plain(row) })
       default:
         return undefined
     }
@@ -59,11 +65,11 @@ export function useTableTags({
     /** Render once: asks for the password again. */
     dialog,
     tagName,
-    /** Tags one table. `table` is how it is named in the toast. */
-    setTag: (row: Pick<TableRowView, 'id'>, table: string, tag: TableTagView) =>
+    /** Tags one table. */
+    setTag: (row: Pick<TableRowView, 'id' | 'shownAs'>, tag: TableTagView) =>
       run(() => setTableTagAction({ venueId, tableId: row.id, tag }), {
-        done: t('manager.taggedOne', { table, tag: tagName(tag) }),
-        words: words(table),
+        done: t('manager.taggedOne', { table: name.label(row), tag: tagName(tag) }),
+        words: words(row),
       }),
     /**
      * Clears the New badge: the same tag again changes nothing else. Silent: a click on a row's
@@ -86,26 +92,24 @@ export function useTableTags({
         },
         {
           done: t('manager.taggedMany', { count: rows.length, tag: tagName(tag) }),
-          words: words(''),
+          words: words(null),
           onOk: () => after?.(),
         },
       ),
     link: (
-      row: Pick<TableRowView, 'id'>,
-      table: string,
-      to: string,
-      toId: string,
+      row: Pick<TableRowView, 'id' | 'shownAs'>,
+      to: Pick<TableRowView, 'id' | 'shownAs'>,
       after: () => void,
     ) =>
-      run(() => linkTableAction({ venueId, tableId: row.id, toTableId: toId }), {
-        done: t('manager.changeDone', { table, to }),
-        words: words(table),
+      run(() => linkTableAction({ venueId, tableId: row.id, toTableId: to.id }), {
+        done: t('manager.changeDone', { table: name.label(row), to: name.plain(to) }),
+        words: words(row),
         onOk: after,
       }),
     /** Remove now: the gone tables the screen counted, and no others. */
     removeGone: (tableIds: readonly string[], after: () => void) =>
       run(() => removeGoneTablesAction({ venueId, tableIds }), {
-        words: words(''),
+        words: words(null),
         onOk: (answer) => {
           after()
           toast.success(t('manager.goneDone', { count: answer.ok ? (answer.archived ?? 0) : 0 }))

@@ -136,6 +136,8 @@ export function AreaSection({
       data-testid="hall"
       data-area-id={hall.id}
       data-hidden={!hall.isPublic}
+      // The numbers of its tables, `|1|2|`, for a test to find the section of a table by number.
+      data-numbers={`|${hall.tables.map((table) => table.number ?? '').join('|')}|`}
       aria-label={hall.name}
     >
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">

@@ -204,7 +204,7 @@ describe('each row state', () => {
     expect(within(line).getByTestId('tag-guest').getAttribute('aria-pressed')).toBe('false')
     expect(within(line).getByTestId('tag-payment').getAttribute('aria-pressed')).toBe('false')
     expect(within(line).queryByTestId('new-badge')).toBeNull()
-    expect(within(line).getByRole('group', { name: 'Tag of 10' })).toBeTruthy()
+    expect(within(line).getByRole('group', { name: 'Tag of Table 10' })).toBeTruthy()
   })
 
   it('New: a badge on a table read for the first time, and only there', () => {
@@ -270,7 +270,7 @@ describe('tagging', () => {
       }),
     )
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith('5б is tagged Guest.', expect.anything()),
+      expect(toast.success).toHaveBeenCalledWith('Table 5б is tagged Guest.', expect.anything()),
     )
   })
 
@@ -293,7 +293,7 @@ describe('tagging', () => {
     renderWithIntl(<TablesPanel view={managerView()} />)
     await user.click(within(cardOf(G5)).getByTestId('tag-not_assigned'))
     const dialog = screen.getByTestId('confirm-leave-guest')
-    expect(within(dialog).getByText('The printed code on 5 will stop working.')).toBeTruthy()
+    expect(within(dialog).getByText('The printed code on Table 5 will stop working.')).toBeTruthy()
     expect(setTableTagAction).not.toHaveBeenCalled()
     // Cancel leaves it as it was.
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -325,7 +325,7 @@ describe('tagging', () => {
     )
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        '5 is open for phones. Close it first.',
+        'Table 5 is open for phones. Close it first.',
         expect.anything(),
       ),
     )
@@ -476,7 +476,7 @@ describe('Change', () => {
     // The Guest table 7 and the Payment table P1 are not offered.
     expect(within(dialog).queryByText('7')).toBeNull()
     expect(within(dialog).queryByText('P1')).toBeNull()
-    expect(within(dialog).getByText('Change the barsy table of 5')).toBeTruthy()
+    expect(within(dialog).getByText('Table 5: choose another barsy table')).toBeTruthy()
   })
 
   it('links the Guest table to the chosen one, and says its code stays', async () => {
@@ -493,7 +493,7 @@ describe('Change', () => {
     )
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
-        '5 now stands for 5б. Its table code is the same.',
+        'Table 5 now stands for 5б. Its table code is the same.',
         expect.anything(),
       ),
     )
@@ -501,10 +501,10 @@ describe('Change', () => {
   })
 
   it.each([
-    ['table_tagged', '5 is tagged already. Choose a Not assigned table.'],
+    ['table_tagged', 'Table 5 is tagged already. Choose a Not assigned table.'],
     ['table_vanished', 'That table is gone from barsy. Choose another one.'],
     ['not_guest', 'Only a Guest table can change its barsy table.'],
-    ['table_open', '5 is open for phones. Close it first.'],
+    ['table_open', 'Table 5 is open for phones. Close it first.'],
   ])('says the refusal %s in words', async (error, words) => {
     vi.mocked(linkTableAction).mockResolvedValue({ ok: false, error })
     const user = userEvent.setup({ delay: null })

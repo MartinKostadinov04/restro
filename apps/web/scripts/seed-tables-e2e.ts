@@ -6,6 +6,10 @@
 //            hidden as the till says and in the till's order; the token files of any codes an earlier run made are removed; and
 //            the job queue the tab sends to exists (pg-boss tables and the queue, as the worker would
 //            create them). Idempotent.
+//            Every table of the demo POS venue goes back to Not assigned with the New badge, listed
+//            and not archived (D194: a table starts there; the Table manager's spec tags them).
+//   gone     two of those tables (5 and 6) are gone from the POS's floor (D195): their places are
+//            `missing`, as a complete floor read leaves them. `seed` puts them back.
 //   worker   waits for the REAL worker, which runs beside the e2e servers (since S3-05), to take
 //            every waiting `publish-table-tokens` job, then prints one JSON line per job it
 //            finished since the last call (what the tab asked for, and what the publish folder
@@ -198,6 +202,25 @@ async function member(): Promise<void> {
   console.log(JSON.stringify({ member: MEMBER.email }))
 }
 
+/** Tables 5 and 6 are gone from the POS's floor (D195), as a complete floor read leaves them. */
+async function gone(): Promise<void> {
+  assertDevEnvironment(process.env)
+  const ownerUrl = process.env.DATABASE_URL_OWNER
+  if (!ownerUrl) throw new Error('seed-tables-e2e needs DATABASE_URL_OWNER (see .env.example).')
+  const { venueId } = await demo()
+  const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
+  try {
+    const marked = await owner.query(
+      `update restro.places set state = 'missing', missing_since = now(), missing_reads = 1
+        where table_id in (select id from restro.tables where venue_id = $1 and number in ('5', '6'))`,
+      [venueId],
+    )
+    console.log(JSON.stringify({ gone: marked.rowCount }))
+  } finally {
+    await owner.end()
+  }
+}
+
 async function areasRestore(): Promise<void> {
   assertDevEnvironment(process.env)
   const ownerUrl = process.env.DATABASE_URL_OWNER
@@ -258,6 +281,19 @@ async function seed(): Promise<void> {
                                 name = null
        where venue_id = $1`,
       [venueId],
+    )
+    // Every table of the POS venue starts over (D194): Not assigned, New, not archived, its place
+    // listed. A test that tagged, linked, removed or lost one would otherwise leave it so.
+    await owner.query(
+      `update restro.places set state = 'active', missing_since = null, missing_reads = 0
+        where tenant_id = $1 and bid = $2`,
+      [tenantId, bid],
+    )
+    await owner.query(
+      `update restro.tables t set tag = 'not_assigned', is_new = true, archived_at = null
+         from restro.places p
+        where p.table_id = t.id and p.tenant_id = $1 and p.bid = $2 and t.venue_id = $3`,
+      [tenantId, bid, venueId],
     )
     await owner.query(`update restro.venues set settings = settings - 'qr' where id = $1`, [
       venueId,
@@ -552,13 +588,14 @@ const commands = {
   'second-menu': secondMenu,
   'second-menu-remove': secondMenuRemove,
   'areas-restore': areasRestore,
+  gone,
   member,
 } as const
 const command = process.argv[2] as keyof typeof commands | undefined
 
 if (command === undefined || !(command in commands)) {
   console.error(
-    'usage: seed-tables-e2e.ts seed|worker|serve|second-menu|second-menu-remove|areas-restore|member',
+    'usage: seed-tables-e2e.ts seed|worker|serve|second-menu|second-menu-remove|areas-restore|gone|member',
   )
   process.exit(2)
 }

@@ -408,7 +408,7 @@ function GuestCard({
   const name = useTableName()
   const source = useTillLabel()
   const canTag = view.tags?.canTag === true
-  const shown = name(row)
+  const shown = name.label(row)
   const [leaving, setLeaving] = useState<TableTagView | null>(null)
   const [changing, setChanging] = useState(false)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
@@ -467,7 +467,7 @@ function GuestCard({
               pending={run.pending}
               testId="confirm-leave-guest"
               onConfirm={() => {
-                if (leaving !== null) run.setTag(row, shown, leaving)
+                if (leaving !== null) run.setTag(row, leaving)
                 setLeaving(null)
               }}
             />
@@ -475,7 +475,6 @@ function GuestCard({
               open={changing}
               onOpenChange={setChanging}
               row={row}
-              shown={shown}
               allEntries={allEntries}
               run={run}
             />
@@ -510,14 +509,12 @@ function ChangeDialog({
   open,
   onOpenChange,
   row,
-  shown,
   allEntries,
   run,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   row: TableRowView
-  shown: string
   allEntries: readonly Entry[]
   run: Run
 }) {
@@ -537,12 +534,10 @@ function ChangeDialog({
                 variant="outline"
                 className="h-auto w-full justify-between py-2"
                 disabled={run.pending}
-                onClick={() =>
-                  run.link(row, shown, name(option), option.id, () => onOpenChange(false))
-                }
+                onClick={() => run.link(row, option, () => onOpenChange(false))}
                 data-testid="change-option"
               >
-                <span>{name(option)}</span>
+                <span>{name.plain(option)}</span>
                 <span className="text-xs font-normal text-muted-foreground">{hall.name}</span>
               </Button>
             </li>
@@ -554,7 +549,7 @@ function ChangeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-testid="change-dialog">
         <DialogHeader>
-          <DialogTitle>{t('manager.changeTitle', { source, table: shown })}</DialogTitle>
+          <DialogTitle>{t('manager.changeTitle', { source, table: name.label(row) })}</DialogTitle>
           <DialogDescription>{t('manager.changeHelp', { source })}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[60vh] space-y-4 overflow-y-auto">
@@ -592,7 +587,7 @@ function CompactRow({
 }) {
   const t = useTranslations('tables')
   const name = useTableName()
-  const shown = name(row)
+  const shown = name.label(row)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
   return (
     <li
@@ -613,7 +608,7 @@ function CompactRow({
       )}
       <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium break-words" data-testid="pos-row-name">
-          {shown}
+          {name.plain(row)}
         </span>
         {row.isNew ? (
           <Badge variant="info" data-testid="new-badge">
@@ -630,7 +625,7 @@ function CompactRow({
         table={shown}
         canTag={canTag}
         disabled={run.pending}
-        onChoose={(tag) => run.setTag(row, shown, tag)}
+        onChoose={(tag) => run.setTag(row, tag)}
         onSame={clearNow}
       />
     </li>
