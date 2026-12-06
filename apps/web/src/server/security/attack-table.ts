@@ -34,6 +34,7 @@ import * as songSettings from '@/server/settings/songs-actions'
 import * as staff from '@/server/settings/staff-actions'
 import * as songs from '@/server/songs/actions'
 import * as tables from '@/server/tables/actions'
+import * as tableTags from '@/server/tables/tag-actions'
 import * as tonight from '@/server/tonight/actions'
 import * as night from '@/server/tonight/night-actions'
 import * as paymentsRead from '@/server/tonight/payment-actions'
@@ -1101,6 +1102,28 @@ export const ATTACKS: readonly Attack[] = [
         tableId: x.table,
         isPaymentTable: true,
       })
+    },
+  },
+  // The Table manager's tag, link and Remove now (#961).
+  {
+    action: 'setTableTagAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tableTags.setTableTagAction({ venueId: x.id, tableId: x.table, tag: 'guest' })
+    },
+  },
+  {
+    action: 'linkTableAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tableTags.linkTableAction({ venueId: x.id, tableId: x.table, toTableId: x.table2 })
+    },
+  },
+  {
+    action: 'removeGoneTablesAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tableTags.removeGoneTablesAction({ venueId: x.id, tableIds: [x.table] })
     },
   },
   {
@@ -2623,6 +2646,32 @@ export const MIXED: readonly Attack[] = [
         venueId: a.venues[0].id,
         tableId: v.venues[0].table,
         isPaymentTable: true,
+      }),
+  },
+  {
+    action: 'setTableTagAction',
+    call: (v, a) =>
+      tableTags.setTableTagAction({
+        venueId: a.venues[0].id,
+        tableId: v.venues[0].table,
+        tag: 'guest',
+      }),
+  },
+  {
+    action: 'linkTableAction',
+    call: (v, a) =>
+      tableTags.linkTableAction({
+        venueId: a.venues[0].id,
+        tableId: v.venues[0].table,
+        toTableId: v.venues[0].table2,
+      }),
+  },
+  {
+    action: 'removeGoneTablesAction',
+    call: (v, a) =>
+      tableTags.removeGoneTablesAction({
+        venueId: a.venues[0].id,
+        tableIds: [v.venues[0].table, v.venues[0].table2],
       }),
   },
   {

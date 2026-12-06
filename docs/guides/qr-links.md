@@ -3,7 +3,7 @@
 
 Това ръководство е за управителя на заведението. Обяснява какъв адрес носи QR кодът на всяка маса, как да отпечатате кодовете и как ще работи собствен линк от вашия сайт, когато заведението може да зададе свой домейн.
 
-Всичко е в раздел „Маси и QR“, карта „Адрес в кодовете“.
+Всичко е в раздел „Управление на масите“, карта „Адрес в кодовете“.
 
 ## Два начина
 
@@ -15,9 +15,9 @@
 
 ## Вариант 1: нашият адрес
 
-1. Отворете раздел „Маси и QR“.
+1. Отворете раздел „Управление на масите“.
 2. В картата „Адрес в кодовете“, под „Кодовете водят до“, е адресът, който носи всеки код.
-3. Натиснете „Създай липсващите 8 кода“ (числото е колко маси още нямат код).
+3. Дайте код на масите. Когато масите идват от POS, отбележете ги като „За гости“ (с „Избери всички“ наведнъж): всяка получава код. Когато заведението е без POS, натиснете „Създай липсващите 8 кода“ (числото е колко маси още нямат код).
 4. Натиснете „Отвори тестовия линк“: в нов раздел на браузъра трябва да се отвори менюто с името на една маса най-отгоре.
 5. Натиснете „Лист за печат“, после „Печат / Запиши като PDF“.
 
@@ -63,7 +63,7 @@ location /t/ {
 Повечето конструктори имат раздел „Redirects“, „URL redirects“ или „URL mappings“ в настройките на сайта. Важно е дали позволява правило за всички адреси, започващи с `/t/` („wildcard“).
 
 - Ако позволява, въведете `/t/*` като източник и `https://<нашия-адрес>/t/*` като цел, временно (302).
-- Ако позволява само по един адрес, ще трябва по едно правило за всяка маса: от `/t/<код-на-масата>` към `https://<нашия-адрес>/t/<код-на-масата>`. Кода на всяка маса виждате, като натиснете малкия QR код на масата в раздел „Маси и QR“. Тогава е по-практично да останете на Вариант 1 или да помолите човека, който се грижи за сайта ви, да го направи.
+- Ако позволява само по един адрес, ще трябва по едно правило за всяка маса: от `/t/<код-на-масата>` към `https://<нашия-адрес>/t/<код-на-масата>`. Кода на всяка маса виждате, като натиснете малкия QR код на масата в раздел „Управление на масите“. Тогава е по-практично да останете на Вариант 1 или да помолите човека, който се грижи за сайта ви, да го направи.
 
 ### Когато собственият домейн стане наличен
 
@@ -98,7 +98,7 @@ location /t/ {
 
 This guide is for the venue manager. It explains which address the QR code on each table carries, how to print the codes, and how a link on your own website will work once a venue can set a domain of its own.
 
-Everything is in the Tables & QR tab, in the "Address in the codes" card.
+Everything is in the Table manager tab, in the "Address in the codes" card.
 
 ## Two ways
 
@@ -110,9 +110,9 @@ Stickers that are already printed keep the address they were printed with.
 
 ## Option 1: our address
 
-1. Open the Tables & QR tab.
+1. Open the Table manager tab.
 2. In the "Address in the codes" card, under "Codes lead to", is the address every code carries.
-3. Click "Create the 8 missing codes" (the number is how many tables have no code yet).
+3. Give the tables their codes. When the tables come from a POS, tag them Guest ("Tick all" does many at once): each gets a code. When the venue has no POS, click "Create the 8 missing codes" (the number is how many tables have no code yet).
 4. Click "Open test link": in a new browser tab the menu should open, with a table's name at the top.
 5. Click "Print sheet", then "Print / Save as PDF".
 
@@ -158,7 +158,7 @@ location /t/ {
 Most builders have "Redirects", "URL redirects" or "URL mappings" in the site settings. What matters is whether it allows one rule for every address that starts with `/t/` (a "wildcard").
 
 - If it does, enter `/t/*` as the source and `https://<our-address>/t/*` as the target, temporary (302).
-- If it allows only one address per rule, you need one rule for each table: from `/t/<table-code>` to `https://<our-address>/t/<table-code>`. You see each table's code by clicking the small QR code of the table in the Tables & QR tab. In that case staying with Option 1 is more practical, or ask whoever looks after your site to do it.
+- If it allows only one address per rule, you need one rule for each table: from `/t/<table-code>` to `https://<our-address>/t/<table-code>`. You see each table's code by clicking the small QR code of the table in the Table manager tab. In that case staying with Option 1 is more practical, or ask whoever looks after your site to do it.
 
 ### When a domain of your own arrives
 
