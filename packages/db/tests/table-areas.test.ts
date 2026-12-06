@@ -147,6 +147,9 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   // The music search's daily count (#522): nobody's venue and nobody's money — one row per
   // provider per the service's quota day. Core, like the catalogue it rations calls for.
   music_searches: 'core',
+  // One venue's share of that same day (#963): a venue's row, with a foreign key into `venues`,
+  // so core like the rest of the search's counting and like every other venue row.
+  music_venue_searches: 'core',
   // jobs: the worker's own bookkeeping
   worker_heartbeats: 'jobs',
 }

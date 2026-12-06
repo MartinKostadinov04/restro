@@ -291,6 +291,49 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
     expect(screen.getByTestId('song-source-mark')).toBeTruthy()
   })
 
+  // #963: two limits narrow the search, and each says what it means for him. The night's own
+  // ration holds until the night is over; one room's own brake lifts on its own, with no time
+  // promised (D165). Neither is a refusal: whatever our own table holds still shows.
+  it('says the limit that narrowed the search in that limit’s own words', () => {
+    const { unmount } = draw(locale, { query: 'presl', searchStatus: 'done', narrowed: 'tonight' })
+    expect(readable(document.body)).toContain(words.search.narrowed)
+    expect(readable(document.body)).not.toContain(words.search.narrowedForNow)
+    unmount()
+    draw(locale, { query: 'presl', searchStatus: 'done', narrowed: 'forNow' })
+    expect(readable(document.body)).toContain(words.search.narrowedForNow)
+    expect(readable(document.body)).not.toContain(words.search.narrowed)
+  })
+
+  it('promises no time and counts nothing in either narrowed line', () => {
+    for (const line of [words.search.narrowed, words.search.narrowedForNow]) {
+      expect(line).not.toMatch(TIME_PROMISE)
+      expect(line).not.toMatch(DURATION)
+      expect(line).not.toMatch(/\d/)
+    }
+    expect(words.search.narrowedForNow).not.toBe(words.search.narrowed)
+  })
+
+  // A narrowed search that finds nothing still says so, and says it in the announced paragraph:
+  // the narrowed line beside it carries no role, so this is the only thing a guest who cannot see
+  // the empty list is told. What it drops is the advice to try another spelling, which was never
+  // the reason here.
+  it('still says nothing was found when a narrowed search finds nothing, in the announced line', () => {
+    draw(locale, { query: 'presl', searchStatus: 'done', hits: [], narrowed: 'forNow' })
+    const announced = screen.getByRole('status')
+    expect(announced.textContent).toBe(words.search.noHits)
+    expect(announced.textContent).not.toBe(words.search.none)
+    expect(words.search.noHits).not.toMatch(/spelling|изписване/i)
+    // And the narrowed line is still there, outside the announced paragraph, with the reason.
+    expect(readable(document.body)).toContain(words.search.narrowedForNow)
+  })
+
+  it('keeps the spelling advice for an empty search that was not narrowed', () => {
+    draw(locale, { query: 'presl', searchStatus: 'done', hits: [] })
+    expect(screen.getByRole('status').textContent).toBe(words.search.none)
+    expect(readable(document.body)).not.toContain(words.search.narrowed)
+    expect(readable(document.body)).not.toContain(words.search.narrowedForNow)
+  })
+
   // D182 point 6, Martin 12-04: the mark shows once for each block of provider-sourced titles
   // and never on a row. Counted, so a mark added to a row fails here.
   const marks = (root: ParentNode) => root.querySelectorAll('[data-testid="song-mark-block"]')

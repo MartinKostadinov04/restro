@@ -273,6 +273,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: erased by a step of the venue purge before the venue row',
   'snapshots.snapshots_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
+  'music_venue_searches.music_venue_searches_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
   'song_awaiting.song_awaiting_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'song_cooldowns.song_cooldowns_venue_fk':

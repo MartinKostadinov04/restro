@@ -69,6 +69,13 @@ export type Narrowed =
   | 'not_configured'
   /** The query is too short or too long to send anywhere. */
   | 'query_too_short'
+  /**
+   * This network has made too many searches for the moment (#963); our own table answered. Its own
+   * reason, and not `ration_spent`, because it lifts on its own rather than at the service's quota
+   * day: the screen says so "for now", never "tonight", and promises no duration. A venue past its
+   * share of the day is `ration_spent`, because that one does turn with the quota day.
+   */
+  | 'too_many_searches'
 
 /** One song a guest may choose, by the service's own id of the recording. */
 export interface SongHit extends FoundSong {
@@ -85,12 +92,21 @@ export interface SongSearchAnswer {
   readonly ration: { readonly spent: number; readonly ration: number }
 }
 
+/**
+ * What a spend answers: where the ration stands, and which limit stopped it when one did. A spend
+ * that refuses without saying why is the platform's day being spent, which is what it was before
+ * #963 added a second limit with a reason of its own.
+ */
+export interface SpendState extends RationState {
+  readonly why?: Narrowed
+}
+
 /** What a search needs from the world; the real ones are wired in `songSearch` below. */
 export interface SearchDeps {
   /** The songs our own table already holds for this query. */
   readonly ourOwn: (query: string, limit: number) => Promise<readonly FoundSong[]>
   /** Counts one unit of the ration and says whether the call may go ahead. */
-  readonly spend: () => Promise<RationState>
+  readonly spend: () => Promise<SpendState>
   /** The service's own search, or null when no key is set for this environment. */
   readonly service: ((query: string) => Promise<SearchResult>) | null
   /** Structured logging; never the key, never a guest's query at info level. */
@@ -195,8 +211,9 @@ export async function searchSongs(
     const state = await deps.spend()
     const spent = { spent: state.spent, ration: state.ration }
     if (!state.ok) {
-      deps.log('warn', spent, 'music: the day is spent')
-      return { songs: merge(ours, []), narrowed: 'ration_spent', ration: spent }
+      const why = state.why ?? 'ration_spent'
+      deps.log('warn', { ...spent, why }, 'music: the day is spent')
+      return { songs: merge(ours, []), narrowed: why, ration: spent }
     }
     try {
       const answer = await service(query)

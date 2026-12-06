@@ -8,6 +8,8 @@ import {
   QUOTA_TIME_ZONE,
   quotaDate,
   SERVICE_SEARCH_CEILING,
+  searchCapFor,
+  VENUE_SEARCH_SHARE,
   WARN_AT_SPENT,
 } from './budget'
 
@@ -29,6 +31,32 @@ describe("the search's daily ration (#522)", () => {
     // In summer the offset is seven hours, and the boundary moves with it.
     expect(quotaDate(new Date('2026-07-01T06:59:00Z'))).toBe('2026-06-30')
     expect(quotaDate(new Date('2026-07-01T07:00:00Z'))).toBe('2026-07-01')
+  })
+
+  it('gives one venue a third of the day, so no room can take everybody’s (#963)', () => {
+    expect(VENUE_SEARCH_SHARE).toBe(30)
+    expect(VENUE_SEARCH_SHARE * 3).toBe(DAILY_SEARCH_RATION)
+    // A share, never the whole day: the point of it is that the venue which spends the day need
+    // not be the venue that loses it.
+    expect(VENUE_SEARCH_SHARE).toBeLessThan(DAILY_SEARCH_RATION)
+  })
+
+  it('gives a venue the whole ration only while it is the one spending the day (#963)', () => {
+    // Nobody has spent the day yet, and the venue about to take its first unit of it: alone.
+    expect(searchCapFor(0)).toBe(DAILY_SEARCH_RATION)
+    expect(searchCapFor(1)).toBe(DAILY_SEARCH_RATION)
+    // The moment a second venue anywhere on the platform has spent a unit, every venue is held to
+    // its share — which is why this reads the platform's own count and not one tenant's rows.
+    expect(searchCapFor(2)).toBe(VENUE_SEARCH_SHARE)
+    expect(searchCapFor(40)).toBe(VENUE_SEARCH_SHARE)
+  })
+
+  it('resets a venue’s share on the quota day, which is the one the ration counts in (#963)', () => {
+    // Both counters are keyed by this same date, so a venue's share turns with the platform's day
+    // and never with the club's night: 05:00 in Sofia is still last night at the club, and the
+    // share only starts again once Pacific Time says the quota day has.
+    expect(quotaDate(new Date('2026-11-30T02:00:00Z'))).toBe('2026-11-29')
+    expect(quotaDate(new Date('2026-11-30T08:00:00Z'))).toBe('2026-11-30')
   })
 
   it('never takes the venue’s own service day for the service’s (D45 is a night, this is a quota)', () => {

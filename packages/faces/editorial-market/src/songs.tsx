@@ -163,7 +163,14 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
           : typed < SONG_MIN_LETTERS
             ? words.search.hint
             : songs.searchStatus === 'done' && songs.hits.length === 0
-              ? words.search.none
+              ? // This paragraph is the only one the page announces, so a narrowed search that
+                // finds nothing still says that nothing was found — a guest who hears nothing at
+                // all is told less than a guest who can see the empty list. It loses the spelling
+                // advice instead: a narrowed search finding nothing is not a spelling mistake, and
+                // the narrowed line below gives the real reason.
+                songs.narrowed === false
+                ? words.search.none
+                : words.search.noHits
               : songs.searchStatus === 'done'
                 ? words.search.found(songs.hits.length)
                 : ''
@@ -207,9 +214,15 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
           ))}
         </ul>
       ) : null}
-      {songs.narrowed && songs.hits.length > 0 ? (
-        <p className="sg-hint sg-top-8">{words.search.narrowed}</p>
-      ) : null}
+      {songs.narrowed === false ? null : (
+        // Shown whether or not there are hits: with none it is the only thing that explains the
+        // empty list. Which line depends on the limit that narrowed the search — one that turns
+        // with the night, one that lifts on its own — and neither promises a time (D165).
+        // Outside the results list and not a live region, like every narrowed line before it.
+        <p className="sg-hint sg-top-8">
+          {songs.narrowed === 'forNow' ? words.search.narrowedForNow : words.search.narrowed}
+        </p>
+      )}
       {songs.searchStatus === 'done' && typed >= SONG_MIN_LETTERS ? (
         <button type="button" className="sg-quiet" onClick={songs.searchWider}>
           {words.search.wider}

@@ -112,7 +112,7 @@ export function useSongs(
   const [query, setQuery] = useState('')
   const [searchStatus, setSearchStatus] = useState<SongSearchStatus>('idle')
   const [hits, setHits] = useState<readonly SongChoice[]>([])
-  const [narrowed, setNarrowed] = useState(false)
+  const [narrowed, setNarrowed] = useState<Songs['narrowed']>(false)
   const [wider, setWider] = useState(0)
   const [picked, setPicked] = useState<SongChoice | null>(null)
   const [name, setName] = useState('')
@@ -315,7 +315,15 @@ export function useSongs(
                 artist: song.artist,
               })),
             )
-            setNarrowed(answer.answer.narrowed !== null)
+            // Which line the screen says, not how it was narrowed: the network's brake lifts on its
+            // own, every other reason holds until the night is over (#963).
+            setNarrowed(
+              answer.answer.narrowed === null
+                ? false
+                : answer.answer.narrowed === 'too_many_searches'
+                  ? 'forNow'
+                  : 'tonight',
+            )
             setSearchStatus('done')
           },
           () => {

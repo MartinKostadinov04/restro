@@ -337,6 +337,11 @@ export {
   logKindsOf,
   SHOWN_LOG_KINDS,
 } from './log-view'
+export {
+  type SpendVenueSearchShareInput,
+  spendVenueSearchShare,
+  type VenueSearchShare,
+} from './music-share'
 export { endsEarly, type NightEndPreview, readNightEndPreview } from './night-end'
 export {
   CSV_BOM,

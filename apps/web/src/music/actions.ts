@@ -8,19 +8,36 @@
 // (`song_settings.requests_on`, D171) and only while the DJ's door is open (`song_nights`, D168).
 // The venue is the one the guest's page is of (its address's own ids, as the booking page's are);
 // a request carries no table (D170), and nothing here stores one.
+//
+// Beyond the gates, three limits stand between one phone and the platform's day (#963), in the
+// order they are reached — this network's brake (`limits.ts`), this venue's share of the quota day
+// (`search-share.ts`), and the platform's ration (`budget.ts`). They do different jobs: only the
+// share bounds what one room can take of everybody's day; the network brake is there for
+// machine-speed traffic. None of them refuses a guest: each narrows the search to the songs our own
+// table holds, with the words D174 promises, and the answer says which limit applied so the screen
+// can pick between the line that holds for the night and the one that holds for now.
 
 import { randomUUID } from 'node:crypto'
 import { idSchema } from '@restro/core'
 import { songNights, songSettings, venues, withTenant } from '@restro/db'
 import { MUSIC_PROVIDER_KIND, searchMusic } from '@restro/youtube'
 import { and, eq, isNull } from 'drizzle-orm'
+import { headers } from 'next/headers'
 import { z } from 'zod'
 import { getPool } from '../server/db'
 import { logInfo, logWarn } from '../server/log'
+import { spendSearchShare } from '../server/songs/search-share'
 
 import { searchesSpent, spendOneSearch, WARN_AT_SPENT } from './budget'
 import { musicKey } from './env'
-import { catalogueMatches, LONGEST_QUERY, type SongSearchAnswer, searchSongs } from './search'
+import { searchAllowed } from './limits'
+import {
+  catalogueMatches,
+  LONGEST_QUERY,
+  type SongSearchAnswer,
+  type SpendState,
+  searchSongs,
+} from './search'
 
 const InputSchema = z.strictObject({
   /** The venue the page is of: the ids its own address resolved to (D170: no table). */
@@ -52,14 +69,40 @@ export async function searchSongsAction(
   const key = musicKey()
   const jobId = `music-search-${randomUUID()}`
   const now = new Date()
+  // Counted before anything else and on the attempt, not the success (#963): the brake has to
+  // count a search that goes on to fail, or machine-speed traffic that always fails costs nothing.
+  const networkAllowed = searchAllowed(await headers(), venue)
   const answer = await searchSongs(
     {
       ourOwn: (query, limit) => catalogueMatches(pool, { query, limit }),
-      spend: async () => {
+      // Three limits in order, cheapest and most local first, so the one above never pays for the
+      // one below: this network's brake, then this venue's share of the day, then the platform's
+      // ration. A venue past its share therefore costs the platform nothing.
+      spend: async (): Promise<SpendState> => {
+        if (!networkAllowed) {
+          return { ok: false, spent: 0, ration: 0, why: 'too_many_searches' }
+        }
+        const share = await spendSearchShare(pool, {
+          tenantId: organization,
+          venueId: venue,
+          providerKind: MUSIC_PROVIDER_KIND,
+          now,
+          jobId,
+        })
+        if (!share.ok) {
+          logInfo('music_venue_share_spent', { venueId: venue, share: share.ration })
+          return share
+        }
+        // The platform's own unit last, and told whether this was the venue's first of the day:
+        // that is where the count of venues spending the day is kept, and the venue's share row is
+        // what knows (it has just been created or incremented). The row the share writes and the
+        // row the ration writes each have their one writer; this call is the only thing that knows
+        // both and it writes neither.
         const state = await spendOneSearch(pool, {
           now,
           jobId,
           providerKind: MUSIC_PROVIDER_KIND,
+          firstForVenue: share.created,
         })
         if (state.ok && state.spent >= WARN_AT_SPENT) {
           logWarn('music_ration_running_out', { spent: state.spent, ration: state.ration })

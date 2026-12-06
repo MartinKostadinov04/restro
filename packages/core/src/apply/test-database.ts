@@ -91,6 +91,9 @@ const TABLES_CHILDREN_FIRST = [
   'song_nights',
   'song_settings',
   'song_prices',
+  // What a venue's guests spent of the music-search ration (migration 0080, #963): it names the
+  // venue alone, so it only has to go before the venues below.
+  'music_venue_searches',
   // The reservation tables (migration 0046): they refer to the staff members, the plans and the
   // venues the lists below empty.
   'guest_private_notes',

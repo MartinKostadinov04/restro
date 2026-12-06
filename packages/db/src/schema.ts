@@ -4677,6 +4677,9 @@ export const songs = restro.table(
  * the worker: it is the search layer's own operational state, neither menu data nor a service row
  * of a venue's night. It carries `source`, `actor` and `job` all the same (rule 2), and no layer.
  * Old rows are the purge job's to drop (Martin, 11-30); nothing else ever deletes one.
+ *
+ * `venues_spent` beside the units is the one platform-wide fact a venue's own share needs
+ * (migration 0080, #963): see its comment on the column.
  */
 export const musicSearches = restro.table(
   'music_searches',
@@ -4687,6 +4690,19 @@ export const musicSearches = restro.table(
     quotaDate: date('quota_date', { mode: 'string' }).notNull(),
     /** How many calls of the rationed bucket have been counted against that day. */
     spent: integer('spent').notNull().default(0),
+    /**
+     * How many distinct venues have taken at least one unit of that quota day (#963).
+     *
+     * A count and nothing more: no venue id, no per-venue detail, nothing a reader could tie to a
+     * club. It lives on this row rather than being counted over `music_venue_searches`, because
+     * that table is tenant data and a count over it inside one tenant's row-level security sees
+     * only that tenant's venues — which, with every club its own organisation, would read every
+     * venue as the only one spending and let each take the whole ration. This row is a `'system'`
+     * row, readable in every tenant scope, so the one platform-wide number the share needs is
+     * exact. Incremented by the same writer as `spent`, once per venue per quota day: on the call
+     * that creates that venue's own row for the day.
+     */
+    venuesSpent: integer('venues_spent').notNull().default(0),
     firstSpentAt: timestamp('first_spent_at', { withTimezone: true }).notNull().defaultNow(),
     lastSpentAt: timestamp('last_spent_at', { withTimezone: true }).notNull().defaultNow(),
     ...serviceProvenance(),
@@ -4695,7 +4711,66 @@ export const musicSearches = restro.table(
     primaryKey({ name: 'music_searches_pkey', columns: [t.providerKind, t.quotaDate] }),
     check('music_searches_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
     check('music_searches_spent', sql`${t.spent} >= 0`),
+    check('music_searches_venues_spent', sql`${t.venuesSpent} >= 0`),
     ...provenanceChecks('music_searches', t),
+  ],
+)
+
+/**
+ * What one venue's guests have spent of the platform's daily search ration, one row per venue per
+ * the service's own quota day (#963; D182). `music_searches` beside it counts the platform's day;
+ * this counts a venue's share of it, so one room cannot take everybody's.
+ *
+ * **Why this one is tenant data and `music_searches` is not.** The ration and the key are the
+ * platform's, which is why that row has neither tenant nor venue. A count of what *this venue's*
+ * guests did is the venue's, so the row is tenant-scoped like every other venue row: NOT NULL
+ * `tenant_id`, FORCE ROW LEVEL SECURITY through `enable_tenant_rls` (migration 0080), and the rows
+ * go with the venue in the purge (`VENUE_SERVICE_TABLES`). There is no age sweep: nothing keeps a
+ * day's counters once the venue is gone, and the quota day is their whole key.
+ *
+ * `quota_date` is the *service's* day and not ours, exactly as `music_searches`: worked out in
+ * `America/Los_Angeles` by the one caller, never in the venue's time zone and never the service
+ * day (D45 is a night of service; this is someone else's quota).
+ *
+ * The share itself is deliberately *not* a column: it is our own number, it belongs in code beside
+ * the ration it is a fraction of, and it moves with it. The row holds only what a venue has spent
+ * — counted before the call and never given back, for the same reason `music_searches` is (the
+ * service charges a unit for an invalid request too). Written in one upsert before the platform's
+ * own unit is taken; nothing else writes it and nothing but the purge ever deletes one.
+ *
+ * How many venues are spending the day at all is **not** read from here: that question is
+ * platform-wide, these rows are one tenant's, and `music_searches.venues_spent` answers it exactly
+ * in every tenant scope. Nothing here is ever read across tenants.
+ */
+export const musicVenueSearches = restro.table(
+  'music_venue_searches',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    /** The music service, as its package names itself. */
+    providerKind: text('provider_kind').notNull(),
+    /** The service's own quota day (see above), as a date with no time zone of its own. */
+    quotaDate: date('quota_date', { mode: 'string' }).notNull(),
+    /** How many calls of the rationed bucket this venue's guests have been counted for. */
+    spent: integer('spent').notNull().default(0),
+    firstSpentAt: timestamp('first_spent_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSpentAt: timestamp('last_spent_at', { withTimezone: true }).notNull().defaultNow(),
+    ...serviceProvenance(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'music_venue_searches_pkey',
+      columns: [t.tenantId, t.providerKind, t.quotaDate, t.venueId],
+    }),
+    venueFk('music_venue_searches', t),
+    // One index only: every read of these rows is by the whole primary key (the venue's own row for
+    // the quota day), and this one is for the purge's `venue_id` sweep, which the key cannot serve.
+    index('music_venue_searches_venue_id_idx').on(t.venueId),
+    check('music_venue_searches_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
+    check('music_venue_searches_spent', sql`${t.spent} >= 0`),
+    ...provenanceChecks('music_venue_searches', t),
   ],
 )
 
