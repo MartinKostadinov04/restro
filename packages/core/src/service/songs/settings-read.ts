@@ -30,6 +30,8 @@ export interface SongSettingsView {
   readonly tiedGreetingsOn: boolean
   readonly freeStandingGreetingsOn: boolean
   readonly showGuestNames: boolean
+  /** How many free requests one guest may have waiting at once (D193). */
+  readonly freeRequestsPerGuest: number
   /** The current prices, or null while the venue has set none. */
   readonly prices: SongPricesView | null
 }
@@ -45,6 +47,7 @@ export const SONG_SETTINGS_DEFAULTS = {
   tiedGreetingsOn: false,
   freeStandingGreetingsOn: false,
   showGuestNames: true,
+  freeRequestsPerGuest: 1,
 } as const
 
 /** The venue's song settings and current prices. */
@@ -70,6 +73,8 @@ export async function readSongSettings(
       freeStandingGreetingsOn:
         row?.freeStandingGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeStandingGreetingsOn,
       showGuestNames: row?.showGuestNames ?? SONG_SETTINGS_DEFAULTS.showGuestNames,
+      freeRequestsPerGuest:
+        row?.freeRequestsPerGuest ?? SONG_SETTINGS_DEFAULTS.freeRequestsPerGuest,
       prices:
         price === undefined
           ? null

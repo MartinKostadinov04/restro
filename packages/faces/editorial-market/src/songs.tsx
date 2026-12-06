@@ -489,8 +489,10 @@ function greetingLine(
  *
  * A free request (#767, D105) has no payment, so its headline drops the money clause and keeps the
  * request's own words. Free-or-paid is the same kind of choice as song-or-greeting, so it is made
- * here, in this one helper. A free request reaches only `withdrawn`, `notPlayed` and `nightEnded`;
- * `notInTime` and `notCompleted` are unreachable for it and have no free form.
+ * here, in this one helper. A free request reaches `withdrawn`, `notPlayed`, `nightEnded` and,
+ * since D193 (#949), `notInTime`: it carries the venue's release time like a paid one, and nothing
+ * is released because nothing was held. Only `notCompleted` stays unreachable for it, having no
+ * payment, and so has no free form.
  */
 function endedMoneyWord(
   outcome: SongMoneyOutcome,
@@ -500,7 +502,7 @@ function endedMoneyWord(
   isFree: boolean,
 ): string {
   if (outcome === 'withdrawn' && isFree) return words.endedFree.withdrawn
-  if ((outcome === 'notPlayed' || outcome === 'nightEnded') && isFree) {
+  if ((outcome === 'notPlayed' || outcome === 'nightEnded' || outcome === 'notInTime') && isFree) {
     return onItsOwn ? words.greetingEndedFree[outcome] : words.endedFree[outcome]
   }
   if (onItsOwn && (outcome === 'notInTime' || outcome === 'notPlayed')) {

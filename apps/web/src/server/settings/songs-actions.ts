@@ -25,6 +25,7 @@ const Settings = z.strictObject({
   tiedGreetingsOn: z.boolean().optional(),
   freeStandingGreetingsOn: z.boolean().optional(),
   showGuestNames: z.boolean().optional(),
+  freeRequestsPerGuest: z.number().int().min(1).max(20).optional(),
 })
 
 /** The three prices at once, in minor units (rule 8); a greeting's is null where none is taken. */

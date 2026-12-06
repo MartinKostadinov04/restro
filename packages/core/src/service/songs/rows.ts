@@ -66,6 +66,8 @@ export const SONG_REFUSALS = [
   'no_price',
   /** The venue does not allow free requests (D171: off wherever a price is set). */
   'free_not_allowed',
+  /** This guest already has as many free requests waiting as the venue allows (D193). */
+  'free_limit_reached',
   /** The venue takes no greeting of this kind (D169: each is switchable on its own). */
   'greetings_off',
   /** The venue has set no price for a greeting of this kind, so none can be taken (D169). */

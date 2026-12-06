@@ -37,12 +37,13 @@ type SwitchKey =
   | 'showGuestNames'
 
 /** The numbers saved through `song_settings.set`, with the command's own bounds. */
-type NumberKey = 'autoStopMinutes' | 'sameSongMinutes' | 'releaseMinutes'
+type NumberKey = 'autoStopMinutes' | 'sameSongMinutes' | 'releaseMinutes' | 'freeRequestsPerGuest'
 const BOUNDS: Record<NumberKey | 'awaitingSetSize', { min: number; max: number }> = {
   awaitingSetSize: { min: 1, max: 20 },
   autoStopMinutes: { min: 0, max: 240 },
   sameSongMinutes: { min: 0, max: 1440 },
   releaseMinutes: { min: 5, max: 720 },
+  freeRequestsPerGuest: { min: 1, max: 20 },
 }
 
 /** The words each setting goes by in a toast and in an error. */
@@ -55,6 +56,7 @@ const NAMES: Record<SwitchKey | NumberKey | 'awaitingSetSize', string> = {
   autoStopMinutes: 'sg_stop',
   sameSongMinutes: 'sg_same',
   releaseMinutes: 'sg_release',
+  freeRequestsPerGuest: 'sg_free_cap',
   awaitingSetSize: 'sg_set',
 }
 
@@ -305,7 +307,10 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   function setNumber(key: NumberKey, value: number) {
     const previous = settings[key]
     run(() => saveSongSettingsAction({ venueId, [key]: value }), {
-      done: t('sg_done', { name: t(NAMES[key]), value: t('st_min', { n: value }) }),
+      done: t('sg_done', {
+        name: t(NAMES[key]),
+        value: key === 'freeRequestsPerGuest' ? value : t('st_min', { n: value }),
+      }),
       words,
       undo: () => saveSongSettingsAction({ venueId, [key]: previous }),
     })
@@ -389,6 +394,16 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           can={can}
           pending={pending}
           onChange={(next, revert) => setSwitch('freeRequestsOn', next, revert)}
+        />
+        <NumberRow
+          id="sg-free-cap"
+          label={t('sg_free_cap')}
+          description={t('sg_free_cap_d')}
+          saved={settings.freeRequestsPerGuest}
+          bounds={BOUNDS.freeRequestsPerGuest}
+          can={can}
+          pending={pending}
+          onSave={(value) => setNumber('freeRequestsPerGuest', value)}
         />
         <NumberRow
           id="sg-set"

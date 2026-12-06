@@ -4751,6 +4751,12 @@ export const songSettings = restro.table(
     freeStandingGreetingsOn: boolean('free_standing_greetings_on').notNull().default(false),
     /** Whether a guest's name may show at all; each guest still chooses his own (D162; D171: on). */
     showGuestNames: boolean('show_guest_names').notNull().default(true),
+    /**
+     * How many free requests one guest may have waiting at once (D193: 1). Only requests still
+     * waiting count, not those already with the DJ; paid requests are never capped. A guest is the
+     * song-session cookie, per venue.
+     */
+    freeRequestsPerGuest: integer('free_requests_per_guest').notNull().default(1),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -4762,6 +4768,7 @@ export const songSettings = restro.table(
     check('song_settings_auto_stop_minutes', sql`${t.autoStopMinutes} between 0 and 240`),
     check('song_settings_same_song_minutes', sql`${t.sameSongMinutes} between 0 and 1440`),
     check('song_settings_release_minutes', sql`${t.releaseMinutes} between 5 and 720`),
+    check('song_settings_free_requests_per_guest', sql`${t.freeRequestsPerGuest} between 1 and 20`),
     ...provenanceChecks('song_settings', t),
   ],
 )
@@ -4953,7 +4960,8 @@ export const songRequests = restro.table(
     index('song_requests_night_idx').on(t.venueId, t.serviceDate, t.askedAt),
     // The requests this guest asked for himself (his supports are his own rows).
     index('song_requests_session_idx').on(t.tenantId, t.guestSessionHash, t.askedAt.desc()),
-    // The release sweep: the held requests whose time is running out (D163).
+    // The release sweep: the requests whose time is running out (D163). Since D193 a free request
+    // carries a release time too, and it held nothing to release.
     index('song_requests_release_by_idx').on(t.releaseBy).where(sql`${t.releaseBy} is not null`),
     check('song_requests_id_format', sql`${t.id} ~ '^sq_[0-9A-Za-z]+$'`),
     check(

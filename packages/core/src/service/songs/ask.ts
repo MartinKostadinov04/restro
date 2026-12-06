@@ -20,7 +20,7 @@
 // `priced` and owes the worker the hold (`stx.owePaymentStep`).
 
 import { payments, songRequests, songSupports } from '@restro/db'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
 import type { ServiceTx } from '../definition'
@@ -144,6 +144,9 @@ export async function askSongRequest(
   const price = await currentSongPrice(stx)
   const free = command.free === true
   if (free && !settings.freeRequestsOn) return refuse('free_not_allowed')
+  if (free && (await freeWaitingOf(stx, command.sessionHash)) >= settings.freeRequestsPerGuest) {
+    return refuse('free_limit_reached')
+  }
   if (!free) {
     if (price === null) return refuse('no_price')
     if (hasGreeting && greetingMinorOf(price, kind) === null) return refuse('no_greeting_price')
@@ -178,8 +181,9 @@ export async function askSongRequest(
     currency,
     priceId: free ? null : (price?.id ?? null),
     supporters: 1,
-    // The ninety-minute release counts from the ask, whatever happens after it (D163).
-    releaseBy: free ? null : releaseDeadline(settings),
+    // The release time counts from the ask, whatever happens after it (D163), and a free request
+    // carries it too (D193): nothing is held, so the request only leaves the queue.
+    releaseBy: releaseDeadline(settings),
     ...stx.provenance,
   })
 
@@ -358,6 +362,13 @@ async function addSupport(
   }
   const existing = await supportOf(stx, request.id, guest.sessionHash)
   if (existing !== null && existing.withdrawnAt === null) return refuse('already_supporting')
+  // A free join is a free request this guest has waiting too (D193); a paid one is never capped.
+  if (
+    request.isFree &&
+    (await freeWaitingOf(stx, guest.sessionHash)) >= settings.freeRequestsPerGuest
+  ) {
+    return refuse('free_limit_reached')
+  }
 
   const name = settings.showGuestNames ? guest.guestName : null
   if (!request.isFree && (guest.handleHash === undefined || guest.handleHash === null)) {
@@ -571,6 +582,38 @@ function greetingMinorOf(price: SongPrice, kind: 'song' | 'greeting'): number | 
 /** When the venue's release time runs out on this request, by the database's clock (D163). */
 function releaseDeadline(settings: SongSettings) {
   return sql`now() + make_interval(mins => ${settings.releaseMinutes})`
+}
+
+/**
+ * How many free requests this guest (the song-session cookie's hash, per venue) has still waiting
+ * tonight (D193). The asker stands behind their own request with a support row like every joiner
+ * (D166), so one count of the guest's standing supports covers asking and asking for it too. A
+ * request already with the DJ no longer counts, a support taken back frees its slot, and a paid
+ * request never counts.
+ */
+async function freeWaitingOf(stx: ServiceTx, sessionHash: string): Promise<number> {
+  const [row] = await stx.tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(songSupports)
+    .innerJoin(
+      songRequests,
+      and(
+        eq(songRequests.tenantId, songSupports.tenantId),
+        eq(songRequests.id, songSupports.songRequestId),
+      ),
+    )
+    .where(
+      and(
+        eq(songSupports.venueId, stx.venueId),
+        eq(songSupports.guestSessionHash, sessionHash),
+        isNull(songSupports.withdrawnAt),
+        eq(songRequests.serviceDate, stx.serviceDate),
+        eq(songRequests.isFree, true),
+        eq(songRequests.status, 'waiting'),
+        isNull(songRequests.settledAt),
+      ),
+    )
+  return row?.n ?? 0
 }
 
 /**

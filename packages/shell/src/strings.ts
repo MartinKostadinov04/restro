@@ -640,23 +640,28 @@ export interface SongStrings {
      * The headline of a FREE request that ended (#767, D105): the request's own words with the money
      * clause taken off, because a free request has no payment and its ended row is never about money.
      *
-     * **Three keys only.** A free request reaches `withdrawn`, `notPlayed` and `nightEnded`;
-     * `notInTime` is unreachable (no `releaseBy`, so the ninety-minute release never takes it) and
-     * `notCompleted` is unreachable (no payment). Neither may be given a free form: it would be dead
-     * copy. The sub-line stays gated on `isFree` in the face; this is the headline above it.
+     * **Four keys.** A free request reaches `withdrawn`, `notPlayed`, `nightEnded` and, since
+     * D193 (#949), `notInTime`: a free request now carries the venue's release time like a paid
+     * one, so the release takes it and nothing is released because nothing was held. Only
+     * `notInTime` became reachable. `notCompleted` stays unreachable, because a free request still
+     * has no payment, and it must still not be given a free form: it would be dead copy. The
+     * sub-line stays gated on `isFree` in the face; this is the headline above it.
      */
     readonly endedFree: {
       readonly withdrawn: string
       readonly notPlayed: string
       readonly nightEnded: string
+      readonly notInTime: string
     }
     /**
      * The same headline for a greeting on its own, which is read out, not played. **No `withdrawn`
-     * key**: "You took it back" fits both kinds and is read from `endedFree`.
+     * key**: "You took it back" fits both kinds and is read from `endedFree`. It has `notInTime`
+     * for the same reason `endedFree` does (D193, #949); `notCompleted` stays unreachable here too.
      */
     readonly greetingEndedFree: {
       readonly notPlayed: string
       readonly nightEnded: string
+      readonly notInTime: string
     }
     /**
      * The release sub-line of a greeting on its own that the release rule let go (#765, D105): it
@@ -1531,10 +1536,12 @@ const EN: Strings = {
         withdrawn: 'You took it back',
         notPlayed: 'Not played',
         nightEnded: 'Not played · the night ended',
+        notInTime: 'Not played in time',
       },
       greetingEndedFree: {
         notPlayed: 'Not read out',
         nightEnded: 'Not read out · the night ended',
+        notInTime: 'Not read out in time',
       },
       greetingReleasedNotInTime: (minutes) =>
         `It was not read out within ${minutes} minutes, so we released the money. It was only held, never taken.`,
@@ -1610,6 +1617,8 @@ const EN: Strings = {
       not_taking: 'Song requests are closed right now.',
       song_on_cooldown: 'This song played a moment ago. Choose another one.',
       already_supporting: 'You already asked for this song. Choose another one.',
+      free_limit_reached:
+        'You already have as many free requests waiting as this venue allows. Wait until one reaches the DJ.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
@@ -2254,10 +2263,12 @@ const BG: Strings = {
         withdrawn: 'Оттеглихте заявката',
         notPlayed: 'Не е пусната',
         nightEnded: 'Не е пусната · вечерта свърши',
+        notInTime: 'Не е пусната навреме',
       },
       greetingEndedFree: {
         notPlayed: 'Не е прочетен',
         nightEnded: 'Не е прочетен · вечерта свърши',
+        notInTime: 'Не е прочетен навреме',
       },
       greetingReleasedNotInTime: (minutes) =>
         `Не беше прочетен в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
@@ -2331,6 +2342,8 @@ const BG: Strings = {
       not_taking: 'В момента заявките са спрени.',
       song_on_cooldown: 'Тази песен току-що беше пусната. Изберете друга.',
       already_supporting: 'Вече поискахте тази песен. Изберете друга.',
+      free_limit_reached:
+        'Вече имате толкова безплатни заявки в изчакване, колкото позволява заведението. Изчакайте някоя от тях да стигне до диджея.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',

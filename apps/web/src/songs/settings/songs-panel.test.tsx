@@ -37,6 +37,7 @@ const DEFAULTS = {
   tiedGreetingsOn: false,
   freeStandingGreetingsOn: false,
   showGuestNames: true,
+  freeRequestsPerGuest: 1,
 }
 
 function view(canChange = true, prices: SongsSettingsView['settings']['prices'] = null) {
@@ -67,6 +68,7 @@ describe('Settings › Song requests (#529)', () => {
     expect((screen.getByTestId('sg-same') as HTMLInputElement).value).toBe('30')
     expect((screen.getByTestId('sg-stop') as HTMLInputElement).value).toBe('30')
     expect((screen.getByTestId('sg-release') as HTMLInputElement).value).toBe('90')
+    expect((screen.getByTestId('sg-free-cap') as HTMLInputElement).value).toBe('1')
     expect(screen.getByTestId('sg-on').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByTestId('sg-free').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByTestId('sg-names').getAttribute('aria-checked')).toBe('true')
@@ -91,6 +93,27 @@ describe('Settings › Song requests (#529)', () => {
       }),
     )
     expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('saves the free-request limit, and keeps 0 and 21 out', async () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    const field = screen.getByTestId('sg-free-cap')
+    await userEvent.clear(field)
+    await userEvent.type(field, '0')
+    await userEvent.tab()
+    await userEvent.clear(field)
+    await userEvent.type(field, '21')
+    await userEvent.tab()
+    expect(saveSongSettingsAction).not.toHaveBeenCalled()
+    await userEvent.clear(field)
+    await userEvent.type(field, '2')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeRequestsPerGuest: 2,
+      }),
+    )
   })
 
   it('sends a typed price in minor units, never a float', async () => {
