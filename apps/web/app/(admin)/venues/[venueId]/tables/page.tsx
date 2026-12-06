@@ -1,4 +1,4 @@
-// /venues/<id>/tables: Tables & QR, the venue's tables and their codes.
+// /venues/<id>/tables: Table manager, the venue's tables and their codes.
 import { Suspense } from 'react'
 
 import { VenueScreenFrame, venueScreenMetadata } from '@/components/admin/venue-screen-frame'

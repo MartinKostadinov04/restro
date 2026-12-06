@@ -1,4 +1,4 @@
-// The Tables & QR tab's server side (briefs S3-07 and S5): what the tab shows, and the actions
+// The Table manager's server side (briefs S3-07 and S5; D194): what the tab shows, and the actions
 // behind its buttons. The writes are core/apply's (`tables.ts`, `menu-routes.ts`); this file decides
 // who may ask (owners and admins, like the Integration tab), checks that what is named belongs to
 // the venue, shapes the answers, and queues the worker's `publish-table-tokens` job whenever a
@@ -79,6 +79,7 @@ import { logError } from '../log'
 import { type RevealActor, type RevealCodes, revealNothing } from '../reveal'
 import { tillLabelOfKind } from '../till-label'
 import { codeAddress, codeBaseUrl } from './address'
+import { type ManagerFacts, readManagerFacts } from './manager-read'
 import { qrSvg } from './qr-image'
 import type {
   HallView,
@@ -230,6 +231,8 @@ async function toRow(
     menu,
     routeMenuId,
     isPaymentTable: table.isPaymentTable,
+    tag: table.tag,
+    isNew: table.isNew,
     bar,
     payFirst,
   }
@@ -299,7 +302,7 @@ export async function loadTablesView(
   render: (text: string) => Promise<string> = qrSvg,
   reveal: RevealCodes = revealNothing,
 ): Promise<TablesView> {
-  const [areas, tables, summaries, routes, resolved, till, offer, payFirstBoard] =
+  const [areas, allTables, summaries, routes, resolved, till, offer, payFirstBoard] =
     await Promise.all([
       listVenueAreas(scope.pool, scope.tenantId, scope.venue.id),
       listVenueTables(scope.pool, scope.tenantId, scope.venue.id),
@@ -312,6 +315,11 @@ export async function loadTablesView(
         ? null
         : readPayFirstTablesBoard(scope.pool, scope.tenantId, scope.venue.id, scope.venue.settings),
     ])
+  // A POS venue's list is grouped by bar and never lists a table gone from the POS (D195): both
+  // are read whatever paying offers. A venue made by hand has neither.
+  const facts: ManagerFacts | null =
+    till === null ? null : await readManagerFacts(scope.pool, scope.tenantId, scope.venue.id)
+  const tables = allTables.filter((table) => facts?.gone.has(table.id) !== true)
   // Payment tables are read only where a connector can take payments, never at a venue by hand.
   const board = offer.offered
     ? await readPaymentTableBoard(scope.pool, scope.tenantId, scope.venue.id)
@@ -339,7 +347,7 @@ export async function loadTablesView(
       : new Map<string, string>()
   const rows = await Promise.all(
     tables.map((table) => {
-      const bar = board?.barOfTable.get(table.id) ?? null
+      const bar = facts?.barOfTable.get(table.id) ?? board?.barOfTable.get(table.id) ?? null
       const payFirst =
         payFirstBoard?.possible === true &&
         !table.isPaymentTable &&
@@ -409,12 +417,20 @@ export async function loadTablesView(
     baseUrl,
     menus: choices,
     paying: payingOf(board, scope.person),
+    tags:
+      facts === null
+        ? null
+        : {
+            canTag: scope.person?.canMarkPaymentTables === true,
+            email: scope.person?.email ?? '',
+            goneIds: allTables.filter((table) => facts.gone.has(table.id)).map((table) => table.id),
+          },
     payFirst: payFirstBoard?.possible
       ? { canSet: scope.person?.canMarkPaymentTables === true, email: scope.person?.email ?? '' }
       : null,
     halls,
     total: rows.length,
-    guestTotal: rows.filter((row) => !row.isPaymentTable).length,
+    guestTotal: rows.filter((row) => row.tag === 'guest').length,
     coded: withCode.length,
     sample:
       firstShown === undefined || firstCode === undefined
@@ -536,7 +552,7 @@ function refused(refusal: TableWriteRefusal): TablesActionResult {
  * ones. A failure is logged and reported as `queued: false` (the change is saved; the public file
  * is late): the next change to any code of the venue writes every file again.
  */
-async function queueTokenFiles(
+export async function queueTokenFiles(
   scope: TablesScope,
   services: TablesServices,
   venueId: string,

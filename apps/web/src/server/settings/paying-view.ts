@@ -13,7 +13,12 @@ import {
   readModules,
   readPayingSettings,
 } from '@restro/core'
-import { readPayFirstOverview, readPayingConnection, readPayingOffer } from '@restro/core/service'
+import {
+  readPayFirstOverview,
+  readPayingConnection,
+  readPayingOffer,
+  readPaymentTableBoard,
+} from '@restro/core/service'
 import type { Venue } from '@restro/db'
 
 import { providerOf } from '../../connectors/providers'
@@ -47,6 +52,12 @@ export interface PayingView {
   /** The four checks in D125's order; paying is on only when all pass. */
   readonly checks: readonly PayingCheckView[]
   readonly missing: readonly PayingMissing[]
+  /**
+   * The bars with Guest tables and no Payment table (D194 §7), by name; null for the tables with no
+   * bar. Empty once each has one, and where the POS takes no payments. The same hint the Table
+   * manager shows.
+   */
+  readonly barsWithoutPaymentTable: readonly (string | null)[]
   /** True only when the account is connected and every check passes. */
   readonly payingOn: boolean
   /** Why paying is paused on a lost account: "Reconnect" is offered. */
@@ -128,12 +139,19 @@ export async function loadPayingView(input: {
     tillLabelOfVenue(getPool(), input.tenantId, input.venue.id),
     readPayFirstOverview(getPool(), input.tenantId, input.venue.id, input.venue.settings),
   ])
+  const barsWithoutPaymentTable =
+    offer.offered && readiness.missing.includes('paymentTables')
+      ? (await readPaymentTableBoard(getPool(), input.tenantId, input.venue.id)).queuesMissing.map(
+          (queue) => queue.barName,
+        )
+      : []
   return {
     venueId: input.venue.id,
     state: connection.state,
     accountName: connection.accountName,
     checks: readiness.checks.map(({ check, passed, source }) => ({ check, passed, source })),
     missing: readiness.missing,
+    barsWithoutPaymentTable,
     payingOn: readiness.on,
     lostReason: connection.state === 'lost_access' ? connection.checks.lostReason : null,
     canConnect: input.canConnect,

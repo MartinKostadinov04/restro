@@ -5,7 +5,7 @@
 //
 // The bar holds the service screens of the modules that are on, in D141's landing order
 // (Reservations, then Tonight, then the DJ's song requests, #526), then the Studio:
-// four at most before More. More lists only what the bar lacks (Tables & QR, Design and every
+// four at most before More. More lists only what the bar lacks (Table manager, Design and every
 // Settings; the plan's K7, K17). The Studio's slot is not fixed: it follows however many service
 // screens the venue has on (K19). Fewer than two destinations is no bar at all (K10), because one
 // is nothing to choose between.

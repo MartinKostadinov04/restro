@@ -90,6 +90,10 @@ const NAMELESS = 'tb_0000000000000000000009'
 const HIDDEN = 'tb_0000000000000000000004'
 const SOLE = 'tb_0000000000000000000001'
 
+/** The venue made by hand: no tags, areas as sections with their tables as cards (D194 §12). */
+const byHand = (overrides: Partial<TablesView> = {}) =>
+  view({ ...overrides, fromTill: false, sourceLabel: '' })
+
 /** Opens a "more" menu by its trigger. */
 async function open(user: ReturnType<typeof userEvent.setup>, scope: HTMLElement, testId: string) {
   await user.click(within(scope).getByTestId(testId))
@@ -110,14 +114,14 @@ beforeEach(() => {
   vi.mocked(revealCodesAction).mockResolvedValue({ ok: true, codes: [] })
 })
 
-describe('the Tables & QR tab', () => {
+describe('the Table manager at a venue made by hand', () => {
   it('counts the tables guests sit at, not the payment tables (walk P1)', () => {
     renderWithIntl(<TablesPanel view={view({ guestTotal: 3 })} />)
     expect(screen.getByTestId('tables-summary').textContent).toBe('3 tables, 1 with a code')
   })
 
   it('lists the tables by area, in the areas’ order, with the counts', () => {
-    renderWithIntl(<TablesPanel view={view()} />)
+    renderWithIntl(<TablesPanel view={byHand()} />)
     expect(hallNames()).toEqual(['Main hall', 'Terrace', 'Tables'])
     expect(screen.getByTestId('tables-summary').textContent).toBe('5 tables, 1 with a code')
     expect(
@@ -129,7 +133,7 @@ describe('the Tables & QR tab', () => {
   })
 
   it('opens with an index of the areas, each a link to its section with its table count (S14)', () => {
-    renderWithIntl(<TablesPanel view={view()} />)
+    renderWithIntl(<TablesPanel view={byHand()} />)
     const index = screen.getByRole('navigation', { name: 'Areas' })
     const jumps = within(index).getAllByTestId('area-jump')
     // Read out as a name and a count, not "Main hall2".
@@ -147,8 +151,8 @@ describe('the Tables & QR tab', () => {
   })
 
   it('counts in the index what the summary counts: no payment table', () => {
-    const base = view()
-    const withPayment = view({
+    const base = byHand()
+    const withPayment = byHand({
       halls: base.halls.map((hall) => ({
         ...hall,
         tables: hall.tables.map((row) =>
@@ -163,8 +167,8 @@ describe('the Tables & QR tab', () => {
   })
 
   it('leaves out of the index an area with no table guests sit at; its section stays', () => {
-    const base = view()
-    const tillOnly = view({
+    const base = byHand()
+    const tillOnly = byHand({
       halls: base.halls.map((hall) => ({
         ...hall,
         tables: hall.tables.map((row) =>
@@ -200,7 +204,7 @@ describe('the Tables & QR tab', () => {
   })
 
   it('keeps the header to one sentence, and names the venue’s menu only when there is none (S14)', () => {
-    const { unmount } = renderWithIntl(<TablesPanel view={view()} />)
+    const { unmount } = renderWithIntl(<TablesPanel view={byHand()} />)
     expect(
       screen.getByText('Each table can have a QR code: a guest scans it and sees the menu.'),
     ).toBeTruthy()
@@ -209,7 +213,7 @@ describe('the Tables & QR tab', () => {
     unmount()
     renderWithIntl(
       <TablesPanel
-        view={view({ menus: [{ id: 'nd_0000000000000000000002', name: 'Draft', live: false }] })}
+        view={byHand({ menus: [{ id: 'nd_0000000000000000000002', name: 'Draft', live: false }] })}
       />,
     )
     expect(screen.getByTestId('venue-menu').textContent).toContain('no menu yet')
@@ -440,7 +444,7 @@ describe('the Tables & QR tab', () => {
       skippedNoLabel: 1,
     })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={view()} />)
+    renderWithIntl(<TablesPanel view={byHand()} />)
     await user.click(screen.getByTestId('create-all'))
     await waitFor(() => expect(createAllCodesAction).toHaveBeenCalledWith({ venueId: VENUE_ID }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('4 codes created.'))
@@ -457,7 +461,7 @@ describe('the Tables & QR tab', () => {
       skippedNoLabel: 0,
     })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={view()} />)
+    renderWithIntl(<TablesPanel view={byHand()} />)
     await user.click(screen.getByTestId('create-all'))
     await waitFor(() =>
       expect(toast.message).toHaveBeenCalledWith('Every table already has a code.'),
@@ -469,7 +473,7 @@ describe('the Tables & QR tab', () => {
 
   it('creates one code from the card’s menu', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={view()} />)
+    renderWithIntl(<TablesPanel view={byHand()} />)
     await open(user, cardOf(PLAIN), 'table-menu')
     await user.click(await screen.findByTestId('create-code'))
     await waitFor(() => expect(issueCodeAction).toHaveBeenCalledWith({ tableId: PLAIN }))
@@ -502,7 +506,7 @@ describe('the Tables & QR tab', () => {
 
   it('asks before turning a code off', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={view()} />)
+    renderWithIntl(<TablesPanel view={byHand()} />)
     await open(user, cardOf(CODED), 'table-menu')
     await user.click(await screen.findByTestId('turn-off-code'))
     await user.click(
@@ -573,13 +577,13 @@ describe('the Tables & QR tab', () => {
   })
 
   it('makes creating the missing codes the one main action, then the print sheet (R1)', () => {
-    const { unmount } = renderWithIntl(<TablesPanel view={view()} />)
+    const { unmount } = renderWithIntl(<TablesPanel view={byHand()} />)
     expect(screen.getByTestId('create-all').textContent).toBe('Create the 3 missing codes')
     expect(screen.getByTestId('print-sheet-link').getAttribute('data-primary')).toBe('false')
     unmount()
 
-    const base = view()
-    const allCoded = view({
+    const base = byHand()
+    const allCoded = byHand({
       halls: base.halls.map((hall) => ({
         ...hall,
         tables: hall.tables.map((row) => (row.isPublic ? { ...row, hasCode: true } : row)),
@@ -592,8 +596,8 @@ describe('the Tables & QR tab', () => {
   })
 
   it('names a single missing code in the singular', () => {
-    const base = view()
-    const one = view({
+    const base = byHand()
+    const one = byHand({
       halls: base.halls.map((hall) => ({
         ...hall,
         tables: hall.tables.map((row) =>
@@ -617,7 +621,7 @@ describe('the Tables & QR tab', () => {
   })
 })
 
-describe('an area on a venue with a till', () => {
+describe('an area at a POS venue', () => {
   it('can be renamed, hidden and moved, never created, deleted or given tables', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
@@ -699,16 +703,24 @@ describe('an area on a venue with a till', () => {
   })
 })
 
-describe('a table on a venue with a till', () => {
-  it('can be hidden, shown and moved within its area; not deleted, renumbered or moved elsewhere', async () => {
+describe('a Guest table at a POS venue', () => {
+  it('can be hidden and shown, and has no code buttons, no move and no delete: its tag does the rest (D194)', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
     await open(user, cardOf(CODED), 'table-menu')
     expect(await screen.findByTestId('toggle-hidden')).toBeTruthy()
-    expect(screen.getByTestId('move-up')).toBeTruthy()
-    expect(screen.getByTestId('move-down')).toBeTruthy()
-    expect(screen.queryByTestId('delete-table')).toBeNull()
-    expect(screen.queryByTestId('move-to-area')).toBeNull()
+    expect(screen.getByTestId('new-code')).toBeTruthy()
+    for (const gone of [
+      'create-code',
+      'turn-off-code',
+      'mark-payment-table',
+      'move-up',
+      'move-down',
+      'move-to-area',
+      'delete-table',
+    ]) {
+      expect(screen.queryByTestId(gone)).toBeNull()
+    }
   })
 
   it('hides a shown table and shows a hidden one', async () => {
@@ -735,39 +747,13 @@ describe('a table on a venue with a till', () => {
     expect(toast.success).toHaveBeenLastCalledWith('Table shown.')
   })
 
-  it('moves up and down by its place in the area, the first and last having one way only', async () => {
+  it('a table without a code has no Create code: the Guest tag gives it one', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
-    // The code table is first in the terrace, 10 is last.
-    await open(user, cardOf(CODED), 'table-menu')
-    expect((await screen.findByTestId('move-up')).getAttribute('data-disabled')).not.toBeNull()
-    await user.click(screen.getByTestId('move-down'))
-    await waitFor(() =>
-      expect(moveTableAction).toHaveBeenCalledWith({
-        venueId: VENUE_ID,
-        tableId: CODED,
-        areaId: undefined,
-        position: 1,
-      }),
-    )
     await open(user, cardOf(PLAIN), 'table-menu')
-    expect((await screen.findByTestId('move-down')).getAttribute('data-disabled')).not.toBeNull()
-    await user.click(screen.getByTestId('move-up'))
-    await waitFor(() =>
-      expect(moveTableAction).toHaveBeenLastCalledWith({
-        venueId: VENUE_ID,
-        tableId: PLAIN,
-        areaId: undefined,
-        position: 0,
-      }),
-    )
-  })
-
-  it('a hidden table’s card cannot create a code', async () => {
-    const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={view()} />)
-    await open(user, cardOf(HIDDEN), 'table-menu')
-    expect((await screen.findByTestId('create-code')).getAttribute('data-disabled')).not.toBeNull()
+    expect(await screen.findByTestId('toggle-hidden')).toBeTruthy()
+    expect(screen.queryByTestId('create-code')).toBeNull()
+    expect(screen.queryByTestId('new-code')).toBeNull()
   })
 })
 
@@ -951,28 +937,36 @@ describe('a member who may not manage codes', () => {
   })
 
   it('keeps the area index, which changes nothing', () => {
-    renderWithIntl(<TablesPanel view={view({ canManage: false })} />)
+    renderWithIntl(<TablesPanel view={byHand({ canManage: false })} />)
     expect(screen.getAllByTestId('area-jump')).toHaveLength(3)
   })
 })
 
 describe('in Bulgarian', () => {
-  it('reads in Bulgarian, naming the till', () => {
+  it('reads in Bulgarian, naming the POS', () => {
     renderWithIntl(<TablesPanel view={view()} />, { locale: 'bg' })
-    expect(screen.getByText('Маси и QR кодове')).toBeTruthy()
+    expect(screen.getByText('Управление на масите')).toBeTruthy()
     expect(screen.getByTestId('tables-summary').textContent).toBe('5 маси, 1 с код')
-    expect(screen.getByTestId('create-all').textContent).toBe('Създай липсващите 3 кода')
+    // The tag gives a table its code: no "create the missing codes" at a POS venue.
+    expect(screen.queryByTestId('create-all')).toBeNull()
     const box = within(cardOf(CODED)).getByTestId('table-name') as HTMLInputElement
     expect(box.placeholder).toBe('Като в barsy (2)')
     expect(within(cardOf(CODED)).getByTestId('route-select').textContent).toBe(
       'Менюто на заведението',
     )
-    expect(screen.getByRole('navigation', { name: 'Зони' })).toBeTruthy()
+    expect(screen.getAllByTestId('tag-control')).toHaveLength(5)
+    expect(screen.getAllByTestId('tag-guest')[0]?.textContent).toBe('За гости')
     expect(hallNames().at(-1)).toBe('Tables')
   })
 
+  it('reads the hand-made venue in Bulgarian, with its area index', () => {
+    renderWithIntl(<TablesPanel view={byHand()} />, { locale: 'bg' })
+    expect(screen.getByTestId('create-all').textContent).toBe('Създай липсващите 3 кода')
+    expect(screen.getByRole('navigation', { name: 'Зони' })).toBeTruthy()
+  })
+
   it('tells a member in Bulgarian that the codes are for owners and admins', () => {
-    renderWithIntl(<TablesPanel view={view({ canManage: false })} />, { locale: 'bg' })
+    renderWithIntl(<TablesPanel view={byHand({ canManage: false })} />, { locale: 'bg' })
     expect(screen.getByTestId('tables-codes-hidden').textContent).toBe(
       'Само собственици и администратори виждат кодовете.',
     )

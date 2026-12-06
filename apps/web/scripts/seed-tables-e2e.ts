@@ -1,4 +1,4 @@
-// Fixtures for the Tables & QR tab's end-to-end test (brief S3-07). Run by the test itself:
+// Fixtures for the Table manager's end-to-end test (brief S3-07). Run by the test itself:
 //
 //   seed     the demo venue gets a barsy venue (if it has none) with eight tables in four halls
 //            (`Главна зала`, `Тераса`, `VIP зона` and one with no hall), no codes, no names and the

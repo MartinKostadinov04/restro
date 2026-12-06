@@ -110,7 +110,7 @@ test('the sidebar lists the venues by name, then All venues, New venue and Setti
   await expect(venueList(page).locator('[aria-current="page"]')).toHaveCount(1)
 
   // Off a venue's page the sidebar lists none of a venue's screens.
-  for (const section of ['Studio', 'Tables & QR', 'Design']) {
+  for (const section of ['Studio', 'Table manager', 'Design']) {
     await expect(page.locator('[data-sidebar="sidebar"]').getByText(section)).toHaveCount(0)
   }
   // One organisation: its name, nothing to switch; and no venue switcher in the footer.

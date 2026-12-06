@@ -7,7 +7,7 @@ import { runScript } from './global-setup'
 import { leaveRoomForSignIn, noteSignIn, signInAs } from './sign-in'
 import { ADMIN_EMAIL, ADMIN_PASSWORD, VENUE_NAME } from './support'
 
-// Marking payment tables on Tables & QR (#215; screen plan for #201, part A) on a production build,
+// Marking payment tables on the Table manager (#215; screen plan for #201, part A) on a production build,
 // in Bulgarian (the longest words), at the Paying Club venue on the simulated POS (it can take
 // payments: scripts/seed-paying-e2e.ts), whose tables e2e/payment-tables-state.ts gives two bars.
 //

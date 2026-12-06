@@ -959,7 +959,7 @@
     "switchSection": "Switch section",
     "tabs": {
       "studio": "Studio",
-      "tables": "Tables & QR",
+      "tables": "Table manager",
       "tonight": "Tonight",
       "reservations": "Reservations",
       "settings": "Settings"
@@ -1253,7 +1253,7 @@
   },
   "venueMenus": {
     "title": "Menus",
-    "description": "The venue’s menus. The live one is at the venue’s address; an area or a table can show another one (Tables & QR).",
+    "description": "The venue’s menus. The live one is at the venue’s address; an area or a table can show another one (Table manager).",
     "descriptionTill": "The menus come from {source}: you can rename them, change their order and choose the live one.",
     "live": "Live",
     "venueNameNote": "(the venue’s name)",
@@ -1507,7 +1507,10 @@
         "tables_created": "Tables added",
         "tables_updated": "Tables updated",
         "tables_vanished": "Tables gone from {source}",
-        "tables_returned": "Tables back in {source}"
+        "tables_returned": "Tables back in {source}",
+        "tables_new": "New tables in {source}",
+        "tables_archived": "Gone tables removed",
+        "archive_left": "Gone tables kept while in use"
       },
       "deletionSkipped": "Deletion check skipped",
       "details": {
@@ -1681,7 +1684,7 @@
     }
   },
   "tables": {
-    "title": "Tables & QR codes",
+    "title": "Table manager",
     "intro": "Each table can have a QR code: a guest scans it and sees the menu.",
     "summary": "{total, plural, one {# table} other {# tables}}, {coded} with a code",
     "readOnly": "They also change the areas, tables and menus.",
@@ -1853,8 +1856,8 @@
       "documentTitle": "QR codes · {venue}",
       "intro": "Six codes on each A4 page, area by area. Hidden areas and tables are left out. Click Print / Save as PDF, choose A4 and switch headers and footers off.",
       "button": "Print / Save as PDF",
-      "back": "Back to Tables & QR",
-      "empty": "No table has a code yet. Create the codes in the Tables & QR tab first.",
+      "back": "Back to the Table manager",
+      "empty": "No table has a code yet. Create the codes in the Table manager first.",
       "pages": "{cards, plural, one {# code} other {# codes}} on {pages, plural, one {# page} other {# pages}}"
     },
     "card": {
@@ -1863,7 +1866,7 @@
     },
     "guide": {
       "title": "How do I use my own link?",
-      "back": "Back to Tables & QR",
+      "back": "Back to the Table manager",
       "missing": "The guide is not available on this server. It is the file docs/guides/qr-links.md of the project."
     },
     "newTables": "{count, plural, one {# new table in {source}. Tag it in the Table manager.} other {# new tables in {source}. Tag them in the Table manager.}}",
@@ -1873,6 +1876,52 @@
       "removeNowLabel": "Remove now: {count, plural, one {the table gone from {source}} other {the # tables gone from {source}}}",
       "confirm": "Any printed codes on these tables will stop working.",
       "left": "{left, plural, one {# table is open for phones or a payment is still using it, so it is removed once that ends.} other {# tables are open for phones or a payment is still using them, so they are removed once that ends.}}"
+    },
+    "manager": {
+      "introTill": "Tag each table {source} lists. Guests order from Guest tables, and each has a table code. Payment tables are for Restro to take payments.",
+      "tag": {
+        "not_assigned": "Not assigned",
+        "guest": "Guest",
+        "payment": "Payment"
+      },
+      "tagLabel": "Tag of {table}",
+      "new": "New",
+      "groupGuest": "Guest tables ({count})",
+      "groupNotAssigned": "Not assigned tables ({count})",
+      "groupPayment": "Payment tables ({count})",
+      "noBar": "No bar",
+      "noGuestHere": "No Guest table here yet. Tag one below.",
+      "tickAll": "Tick all",
+      "tickAllLabel": "Tick all the Not assigned tables of {bar}",
+      "tickRow": "Tick {table}",
+      "tickedCount": "{count, plural, one {# table ticked} other {# tables ticked}}",
+      "tagTicked": "Tag the ticked tables",
+      "untick": "Clear ticks",
+      "taggedOne": "{table} is tagged {tag}.",
+      "taggedMany": "{count, plural, one {# table is tagged {tag}.} other {# tables are tagged {tag}.}}",
+      "change": "Change",
+      "changeLabel": "Change the {source} table of {table}",
+      "changeTitle": "Change the {source} table of {table}",
+      "changeHelp": "Choose the table in {source} this one stands for. Its table code stays the same.",
+      "changeSameBar": "Not assigned tables of {bar}",
+      "changeOtherBars": "Other Not assigned tables",
+      "changeNone": "No Not assigned table to choose from.",
+      "changeDone": "{table} now stands for {to}. Its table code is the same.",
+      "leaveGuest": {
+        "title": "Take {table} out of Guest?",
+        "description": "The printed code on {table} will stop working.",
+        "confirm": "Take it out of Guest"
+      },
+      "areasTitle": "Areas",
+      "areasHelp": "Rename, hide and order the areas, and choose the menu each one shows.",
+      "goneDone": "{count, plural, one {# table removed.} other {# tables removed.}}",
+      "goneTitle": "Remove the tables gone from {source}?",
+      "errors": {
+        "table_open": "{table} is open for phones. Close it first.",
+        "table_tagged": "{table} is tagged already. Choose a Not assigned table.",
+        "table_vanished": "That table is gone from {source}. Choose another one.",
+        "not_guest": "Only a Guest table can change its {source} table."
+      }
     }
   },
   "tablePage": {
@@ -2178,7 +2227,7 @@
     "e_open_t": "Nothing is waiting",
     "e_open_d": "Table calls and money alerts show up here.",
     "e_none_t": "There are no tables yet",
-    "e_none_d": "Add them in Tables & QR. Their calls and money alerts show up here.",
+    "e_none_d": "Add them in the Table manager. Their calls and money alerts show up here.",
     "e_night_t": "Tables aren't open yet",
     "e_night_d": "Open them for phones to start ordering.",
     "offline": "No connection. This is how things stood at {time}. It refreshes by itself.",
@@ -2232,7 +2281,7 @@
     "oa_toast": "{k, plural, one {# table} other {# tables}} opened for phones",
     "oa_skipped": "{k, plural, one {# payment table does} other {# payment tables do}} not open for phones",
     "pay_tables": "Payment tables",
-    "noGuestTables": "No tables for guests yet. Add them in Tables & QR.",
+    "noGuestTables": "No tables for guests yet. Add them in the Table manager.",
     "ca_toast": "All tables closed for phones",
     "ne_open": "End the night",
     "ne_early": "End the night early",
@@ -2322,7 +2371,7 @@
     "oos_t": "Out of stock in {source}",
     "oos_d": "{items}. Hidden from the guest menu.",
     "oos_more": "+{k} more",
-    "noTables": "This venue has no tables yet. Add them in Tables & QR.",
+    "noTables": "This venue has no tables yet. Add them in the Table manager.",
     "noAccess": "You don't have access to Tonight at this venue.",
     "sound_on": "Mute the alert sound",
     "sound_off": "Unmute the alert sound",
@@ -2890,7 +2939,8 @@
     "lg_sq_settings": "Song request settings changed",
     "lg_sq_settings_set_size": "The awaiting-play set was resized",
     "lg_sq_settings_prices": "Song request prices changed",
-    "lg_sq_other": "Song request changed"
+    "lg_sq_other": "Song request changed",
+    "lg_w_table_tag": "a table’s tag"
   },
   "reservations": {
     "title": "Reservations",
@@ -3438,8 +3488,6 @@
     "pt_bar": "Bar: {bar}",
     "pt_no_bar": "Bar: not known in {source}",
     "pt_no_bar_group": "the tables with no bar",
-    "pt_banner": "Mark a payment table for each bar so guests can pay by card. Still missing for: {bars}.",
-    "pt_banner_list": "{first} and {count} more",
     "pt_err_open": "Table {table} is open for phones. Close it in Tonight, then try again.",
     "pt_err_busy": "A payment is going through table {table} right now. Try again in a few minutes.",
     "md_title": "Modules",
@@ -3750,7 +3798,7 @@
     "pa_m_card": "{provider} still needs details from you.",
     "pa_m_till": "I chose the card payment type in {source}",
     "pa_m_tables": "Mark a payment table for each bar",
-    "pa_m_tables_go": "Go to Tables & QR",
+    "pa_m_tables_go": "Go to the Table manager",
     "pa_m_emails": "I turned off {provider}'s emails to guests about successful payments",
     "pa_m_emails_d": "Song requests are the exception: a guest who leaves an email when paying for one still gets an email from {provider} confirming the payment.",
     "pa_m_public": "I completed the venue's public details in {provider}",
@@ -3795,7 +3843,7 @@
     "pf_default_bill_d": "Guests pay for them on the table's bill.",
     "pf_default_first_d": "Guests pay for them by card when they send them. This covers the whole menu except items set to “On the bill”.",
     "pf_applies": "Pay first at every table",
-    "pf_applies_off_d": "Everything is ordered on the bill, except in the areas and at the tables where you turned it on in Tables & QR.",
+    "pf_applies_off_d": "Everything is ordered on the bill, except in the areas and at the tables where you turned it on in the Table manager.",
     "pf_overrides": "{count, plural, one {# area or table has} other {# areas and tables have}} their own choice.",
     "pf_toast_default": "Items without their own choice: {mode}",
     "pf_toast_on": "Pay first applies at every table",
@@ -4098,7 +4146,8 @@
       "invalid_command": "Something in the change isn't right. Reload the page and try again."
     },
     "sf_pin_a_pay_rule": "The pay rule a party carries",
-    "sf_pin_a_payment_link": "Send a payment link, or mark “Paid in cash”"
+    "sf_pin_a_payment_link": "Send a payment link, or mark “Paid in cash”",
+    "pt_ready": "{bar}: no payment table yet. Tag one of its tables Payment."
   },
   "songs": {
     "title": "Song requests",

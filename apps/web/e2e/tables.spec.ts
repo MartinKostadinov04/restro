@@ -22,7 +22,7 @@ import { ADMIN_EMAIL, expectHydrated, GUEST_SLUG } from './support'
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
 const MEMBER_EMAIL = 'tables-member@demo-club.test'
 
-// The Tables & QR tab on a production build (briefs S3-07 and S5; D94, D95), in Bulgarian, against
+// The Table manager on a production build (briefs S3-07 and S5; D94, D95), in Bulgarian, against
 // the demo venue with eight barsy tables (scripts/seed-tables-e2e.ts):
 //
 //   1. the areas as sections (an index of them at the top), their tables as cards; "Create the N
@@ -68,7 +68,7 @@ const TOKEN = /^[0-9A-Za-z]{22}$/
 
 let context: BrowserContext
 let page: Page
-/** Tables & QR, `/venues/<id>/tables`, with the origin. */
+/** Table manager, `/venues/<id>/tables`, with the origin. */
 let tabUrl: string
 /** The venue's own address, `/venues/<id>`, with the origin; each screen has a path under it. */
 let venueUrl: string

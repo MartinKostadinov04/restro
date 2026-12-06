@@ -37,7 +37,7 @@ describe('what the bar shows', () => {
   it('an owner with both modules on: Reservations, Tonight, Studio, then More', () => {
     expect(shown(OWNER)).toEqual({
       bar: ['reservations', 'tonight', 'studio'],
-      // What the bar lacks: Tables & QR, Design and every Settings (K7, K17).
+      // What the bar lacks: Table manager, Design and every Settings (K7, K17).
       more: ['tables', 'design', 'settings-ordering', 'settings-reservations', 'settings-venue'],
     })
   })

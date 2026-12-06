@@ -1,6 +1,6 @@
 'use client'
 
-// The address card of the Tables & QR tab (briefs S3-07, S5; D94): where the codes lead, read-only.
+// The address card of the Table manager (briefs S3-07, S5; D94): where the codes lead, read-only.
 // The codes carry this installation's address (`<address>/t/<code>`): a venue no longer types a base
 // address or an own-link pattern, and a domain of your own (Organisation › Domains) comes later.
 // What stays is the test link, which the manager's own browser opens in a new tab, and the warning

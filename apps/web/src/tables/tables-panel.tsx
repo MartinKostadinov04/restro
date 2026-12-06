@@ -1,15 +1,16 @@
 'use client'
 
-// The Tables & QR tab (briefs S3-07, S5; D94, D95): the venue's areas as sections, each with its
-// tables as a grid of cards, the menu each area and table shows, and the card that says where the
-// codes lead. An index of the areas at the top jumps to each (screen review 11-18, S14). Owners and
+// The Table manager (briefs S3-07, S5; D94, D95, D194): at a venue made by hand, the venue's areas
+// as sections, each with its tables as a grid of cards, the menu each area and table shows, and
+// the card that says where the codes lead; at a venue a POS serves, the tables the POS lists,
+// grouped by bar, each with a tag (table-manager.tsx). An index of the areas at the top jumps to each (screen review 11-18, S14). Owners and
 // admins see, create, change, turn off and print codes and edit areas, tables and menus; everyone
 // else reads the tables and menus, without codes (S25). On a venue with a till the areas and tables are the
 // till's (renamed, reordered and hidden here); on a venue made by hand the owner makes them. The
 // data comes from the server component (tables-tab.tsx); every change is a server action that
 // refreshes it. The codes themselves come from the worker once the page is up (use-revealed-codes).
-// Where a connector takes payments, a banner at the top names the bars that still have no payment
-// table; it stays while that holds (#215).
+// Where a connector takes payments, a banner at the top says, per bar, that it has no payment
+// table yet; it stays while that holds (#215).
 import { venuePath } from '@restro/core'
 import { LandmarkIcon, PrinterIcon, QrCodeIcon, TableIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -35,6 +36,7 @@ import { useSignInAgain } from '@/service/use-settings-run'
 import { AddAreaForm } from './add-area-form'
 import { AreaSection, areaAnchor } from './area-section'
 import { QrAddressCard } from './qr-address-card'
+import { TableManager } from './table-manager'
 import { useFailureText } from './use-failure-text'
 import { useRevealedCodes } from './use-revealed-codes'
 
@@ -46,25 +48,15 @@ export function TablesPanel({ view }: { view: TablesView }) {
   )
 }
 
-/** How many bars the banner names before "and {count} more". */
-const BANNER_BARS = 3
-
-/** The bars that still have no payment table, until none is left (not dismissible). */
-function PaymentTablesBanner({
+/** The bars that still have no payment table, one line each, until none is left (not dismissible). */
+export function PaymentTablesBanner({
   missing,
 }: {
   missing: readonly { readonly name: string | null }[]
 }) {
   const t = useTranslations('ownerSettings')
+  const tt = useTranslations('tables')
   if (missing.length === 0) return null
-  const names = missing.map((queue) => queue.name ?? t('pt_no_bar_group'))
-  const bars =
-    names.length <= BANNER_BARS
-      ? names.join(', ')
-      : t('pt_banner_list', {
-          first: names.slice(0, BANNER_BARS).join(', '),
-          count: names.length - BANNER_BARS,
-        })
   return (
     <Alert
       role="status"
@@ -72,8 +64,12 @@ function PaymentTablesBanner({
       data-testid="payment-tables-banner"
     >
       <LandmarkIcon aria-hidden />
-      <AlertDescription className="break-words text-foreground">
-        {t('pt_banner', { bars })}
+      <AlertDescription className="grid gap-1 break-words text-foreground">
+        {missing.map((queue) => (
+          <p key={queue.name ?? ''} data-testid="payment-tables-missing">
+            {t('pt_ready', { bar: queue.name ?? tt('manager.noBar') })}
+          </p>
+        ))}
       </AlertDescription>
     </Alert>
   )
@@ -195,7 +191,9 @@ function Panel({ view: given }: { view: TablesView }) {
   // Codes are drawn only for owners and admins (#70): everyone else gets no code, no print sheet
   // and no address card, and one line that says so (S25).
   const seesCodes = view.canManage
-  const missing = missingCodes(view)
+  // At a POS venue the tag gives a table its code, so "Create the missing codes" is not offered.
+  const tagged = view.tags !== null
+  const missing = tagged ? 0 : missingCodes(view)
   // One primary action: the missing codes while there are any, else the print sheet (R1).
   const printPrimary = seesCodes && missing === 0
 
@@ -209,7 +207,9 @@ function Panel({ view: given }: { view: TablesView }) {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-2xl">
           <h2 className="text-lg font-medium">{t('title')}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{t('intro')}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {tagged ? t('manager.introTill', { source: view.sourceLabel }) : t('intro')}
+          </p>
           {live === undefined ? (
             <p className="mt-2 text-sm text-muted-foreground" data-testid="venue-menu">
               {t('venueMenuNone')}
@@ -255,9 +255,11 @@ function Panel({ view: given }: { view: TablesView }) {
         <QrAddressCard view={view} codesUnavailable={codesUnavailable} onRetry={retry} />
       ) : null}
 
-      <AreaIndex halls={view.halls} />
+      {tagged ? null : <AreaIndex halls={view.halls} />}
 
-      {view.halls.length === 0 ? (
+      {tagged ? (
+        <TableManager view={view} />
+      ) : view.halls.length === 0 ? (
         <div className="space-y-1" data-testid="areas-empty">
           <p className="font-medium">{t('emptyHand.title')}</p>
           <p className="text-sm text-muted-foreground">{t('emptyHand.description')}</p>

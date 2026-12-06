@@ -3,7 +3,7 @@
 // The "Pay first" card on Settings › Paying (#216; plan: #201 comment, part B; D113, D122 §5): the
 // venue's item default as two radio cards, and "Pay first at every table" as a switch. Every control
 // saves at once with Undo (`pay_first.set`, one change at a time, so it never overwrites another
-// save). The areas and tables that differ are counted here and set in Tables & QR. A role without
+// save). The areas and tables that differ are counted here and set in the Table manager. A role without
 // `settings.connect_payments` sees the same, read-only. The page shows the card only where pay first
 // can take effect, so there is nothing to hide in here.
 import { PAYMENT_MODES, type PaymentMode, venuePath } from '@restro/core'

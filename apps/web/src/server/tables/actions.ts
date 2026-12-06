@@ -1,6 +1,6 @@
 'use server'
 
-// The Tables & QR tab's server actions (briefs S3-07 and S5): thin wrappers. Each checks who is
+// The Table manager's server actions (briefs S3-07 and S5): thin wrappers. Each checks who is
 // asking (`requireTenant`: the tenant is the person's organisation, never the request's), that
 // the venue is theirs and whether their role may change codes, areas, tables and menus (owners
 // and admins), checks the input with Zod and calls service.ts. After a change the venue page and

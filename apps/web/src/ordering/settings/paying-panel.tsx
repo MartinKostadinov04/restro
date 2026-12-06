@@ -78,6 +78,7 @@ export function PayingPanel({
   connection: 'return' | 'refresh' | undefined
 }) {
   const t = useTranslations('ownerSettings')
+  const tables = useTranslations('tables')
   const money = useMoney()
   const router = useRouter()
   const runner = useSettingsRun(view.email)
@@ -348,6 +349,17 @@ export function PayingPanel({
                         : item === 'tables'
                           ? t('pa_m_tables')
                           : t('pa_m_details')}
+                    {item === 'tables'
+                      ? view.barsWithoutPaymentTable.map((bar) => (
+                          <span
+                            key={bar ?? ''}
+                            className="mt-1 block text-muted-foreground"
+                            data-testid="paying-missing-bar"
+                          >
+                            {t('pt_ready', { bar: bar ?? tables('manager.noBar') })}
+                          </span>
+                        ))
+                      : null}
                   </p>
                 )}
                 {can && item === 'card' && providerAsks ? (

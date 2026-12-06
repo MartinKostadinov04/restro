@@ -12,7 +12,7 @@
 //   of the organisation and Restro's team at every venue, anyone else through a role at this venue
 //   holding at least one right. Without one, every screen is the same 404 as no venue.
 // - A staff-only sign-in (D157: at this venue, Staff's rights or fewer) opens its service screens,
-//   Tonight and Reservations, and nothing else: the Studio, Design, Tables & QR and every Settings
+//   Tonight and Reservations, and nothing else: the Studio, Design, Table manager and every Settings
 //   send it to its first screen.
 // - Song requests is for a role holding `songs.queue`, on a device too (D171, #526). A DJ-only
 //   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
