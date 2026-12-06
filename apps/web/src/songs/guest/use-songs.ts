@@ -7,7 +7,7 @@
 //
 // **Tonight's queue is a published file** (#525, rule 4): the room's list comes from
 // `q/<venue id>.json` on the CDN and never from the database, read again on the cadence of the
-// file's own cache rule. Supporting one of its requests (#528) is a call of its own
+// file's own cache rule. Adding an ask to one of its requests (#528) is a call of its own
 // (`POST /api/songs/support`) with its own action id per request, so a lost answer costs nothing
 // twice; his own card step follows it exactly as it follows an ask.
 //
@@ -139,7 +139,7 @@ export function useSongs(
   const [nudge, setNudge] = useState(0)
   // One action id per tap that is still unanswered: the same tap again is the same request.
   const actionId = useRef<string | null>(null)
-  /** The same, per request he is supporting: one unanswered support each (#528). */
+  /** The same, per request they are adding an ask to: one unanswered second ask each (#528). */
   const supportActions = useRef(new Map<string, string>())
   /** The same, per request he reports: the same tap again is the same report (#530). */
   const reportActions = useRef(new Map<string, string>())
@@ -176,7 +176,7 @@ export function useSongs(
     return () => clearInterval(timer)
   }, [venue, refreshQueue])
 
-  // Which of the room's requests this phone already stands behind is his own reading's to say, so
+  // Which of the room's requests this phone already asked for is their own reading's to say, so
   // the queue's view is built from both and never from a local success (D72, D166).
   const queue = useMemo<SongQueueView | null>(
     () => (queueFile === null ? null : songQueueViewOf(queueFile, state?.mine ?? [])),
@@ -497,9 +497,9 @@ export function useSongs(
   )
 
   /**
-   * Stands behind a request somebody else asked for, at the same one price (#528, row 1.5). One
+   * Adds their ask to a request somebody else asked for, at the same one price (#528, row 1.5). One
    * action id per request, kept until the server answers: a lost answer tapped again is the same
-   * support and takes money once (D58). His card step follows it as an ask's does.
+   * second ask and takes money once (D58). Their card step follows it as an ask's does.
    */
   const support = useCallback(
     (songRequestId: string) => {
@@ -541,7 +541,7 @@ export function useSongs(
             refreshQueue()
           } else setRefusal(answer.refusal)
         } catch {
-          // The answer was lost: the same tap again is the same support (the action id stays).
+          // The answer was lost: the same tap again is the same second ask (the action id stays).
           setRefusal('unavailable')
         }
         setSupporting(null)

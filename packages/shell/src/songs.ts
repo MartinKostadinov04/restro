@@ -197,13 +197,14 @@ export type SongWithdrawRequest = z.output<typeof SongWithdrawRequestSchema>
 
 /**
  * `POST /api/songs/support` (#528, spec #520 feature set 8): a request somebody else already asked
- * for, supported at the same one price (row 1.5). It names the request and nothing about money:
- * there is no amount to send, because there is only ever the venue's one price. No table (D170).
+ * for, asked for again at the same one price (row 1.5). It names the request and nothing about
+ * money: there is no amount to send, because there is only ever the venue's one price. No table
+ * (D170).
  */
 export const SongSupportRequestSchema = z.strictObject({
   organization: idSchema('tn'),
   venue: idSchema('vn'),
-  /** One per tap: the same tap again is the same support, and takes money once (D58). */
+  /** One per tap: the same tap again is the same second ask, and takes money once (D58). */
   actionId: z.uuid(),
   songRequestId: idSchema('sq'),
   guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
@@ -319,8 +320,8 @@ export const SongGuestRequestSchema = z.strictObject({
   withdrawn: z.boolean(),
   /**
    * His own report on this request, and the venue's reply once it is closed (#530, row 1.18). It is
-   * read back only on a request he asked for himself: on one he merely supports it is always null,
-   * because the report is the asker's (the read's own rule, `readGuestSongs`).
+   * read back only on a request they asked for themselves: on one they only added an ask to it is
+   * always null, because the report is the asker's (the read's own rule, `readGuestSongs`).
    */
   report: SongGuestReportSchema.nullable(),
   /** He may report this request: his own ask, with no report on it yet. */
@@ -371,24 +372,27 @@ export type SongPaymentReply = z.output<typeof SongPaymentReplySchema>
 
 // ─── Tonight's queue, as the room reads it (#528, feature set 8) ───────────────────────────────
 // The room's list is the published file `q/<venue id>.json` (#525, rule 4), which the host reads
-// and this turns into what the screen draws. It is the one surface a guest can support somebody
-// else's request from, and the file already carries the only two facts that takes: the request's
-// own id and how many distinct guests stand behind it (D166). No amount is in the file at all.
+// and this turns into what the screen draws. It is the one surface a guest can add an ask to
+// somebody else's request from, and the file already carries the only two facts that takes: the
+// request's own id and how many distinct guests have asked for it (D166). No amount is in the file
+// at all.
 
 /** One request of tonight's queue, as the screen draws it. */
 export interface SongQueueItem {
   readonly id: string
   readonly title: string
   readonly artist: string
-  /** How many distinct guests stand behind it: what the queue is ordered by (D166), never money. */
+  /**
+   * How many distinct guests have asked for it: what the queue is ordered by (D166), never money.
+   */
   readonly supporters: number
   /** Where it stands; null with the DJ now and on a free request (D165). Never a time. */
   readonly place: number | null
   /** The name that guest chose to show, or null (D162, D171). */
   readonly name: string | null
   /**
-   * This phone already stands behind it — his own ask, or his own support. A guest never counts
-   * twice (D166 counts distinct guests), so the screen offers him no second support of it.
+   * This phone has already asked for it — their own ask, or their own second ask. A guest never
+   * counts twice (D166 counts distinct guests), so the screen offers them no second ask of it.
    */
   readonly mine: boolean
 }
@@ -402,8 +406,8 @@ export interface SongQueueView {
 }
 
 /**
- * The published queue file as the screen draws it, marking the entries this phone already stands
- * behind from his own requests (`SongsState.mine`). Pure: it reads no file and no database.
+ * The published queue file as the screen draws it, marking the entries this phone already asked
+ * for, from their own requests (`SongsState.mine`). Pure: it reads no file and no database.
  */
 export function songQueueViewOf(
   file: SongQueueFile,
@@ -605,9 +609,9 @@ export interface SongsBinding {
    * not read it — a venue that has never taken a request has no file, which is not an error.
    */
   readonly queue: SongQueueView | null
-  /** Supports a request somebody else asked for, at the same one price (row 1.5, D166). */
+  /** Adds an ask to a request somebody else asked for, at the same one price (row 1.5, D166). */
   readonly support: (songRequestId: string) => void
-  /** The id of the request being supported, or null. */
+  /** The id of the request being added to, or null. */
   readonly supporting: string | null
   /**
    * Reports a problem with one of his own requests: one reason from the fixed list, one tap, no free

@@ -345,7 +345,7 @@ async function deleteRows(tx: PurgeTx, table: string, where: SQL): Promise<reado
  * step: a spot names a table.
  */
 const VENUE_SERVICE_TABLES = [
-  // Song requests (#521, migration 0068): a supporter's row names his payment, so it goes before
+  // Song requests (#521, migration 0068): a guest's row names their payment, so it goes before
   // the paying tables; the request itself is named by a payment, so it waits until after them.
   'song_supports',
   'song_awaiting',
@@ -450,7 +450,7 @@ export function venueTablesNotAccountedFor(tables: readonly string[]): readonly 
 /**
  * Every table that holds a foreign key into `payments`, and must therefore be clear of a payment
  * before it can go at its own 18 months (#112, #521). Four of them are the payment's own rows,
- * erased by `deleteDuePayments` below. `song_supports` is not: it is one supporter of a song
+ * erased by `deleteDuePayments` below. `song_supports` is not: it is one guest of a song
  * request, and it names the payment that was his hold, so it goes with the money rather than with
  * the request (`purgeService`). A table added tomorrow with a key into `payments` and no step that
  * clears it would abort the whole retention transaction and erase nothing at all, for every
@@ -1386,7 +1386,7 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *     with an open dispute is kept; one waiting for a manager's answer is not.
  *
  * The song requests (#521) go by the same two classes: the night's working set after 31 days (the
- * awaiting-play set, the cooldowns), one supporter's row and his request after 18 months, with the
+ * awaiting-play set, the cooldowns), one guest's row and their request after 18 months, with the
  * record Log entries that name it. His row goes before the payments, because it names the payment
  * that was his hold; the request goes after them, because a payment names its request. The venue's
  * song settings stay: they are the venue's, not the night's, and go with the venue.
@@ -1413,7 +1413,7 @@ export async function purgeService(
       const ofVenue = sql`venue_id = ${venue.id}`
       // Song requests, the part that goes before the payments (#521). The awaiting-play set and
       // the cooldown that kept a song from being asked twice are the night's working rows and say
-      // nothing once the night is over, so they go with the other night rows. One supporter's row
+      // nothing once the night is over, so they go with the other night rows. One guest's row
       // waits for the record cutoff, as the Log entries about his request do, and must go before
       // the payments below: it names the payment that was his hold.
       count(
@@ -1426,7 +1426,7 @@ export async function purgeService(
         'song_cooldowns',
         await deleteRows(tx, 'song_cooldowns', sql`${ofVenue} and service_date < ${night}`),
       )
-      // A supporter's row goes when his request is past the cutoff, and also when his payment is
+      // A guest's row goes when their request is past the cutoff, and also when their payment is
       // itself due: the money's own 18 months are counted from the moment it settled, which can
       // fall before the service day 18 months back, and a hold whose payment may go while its row
       // still names it would stop the money's retention dead. The bare column names in

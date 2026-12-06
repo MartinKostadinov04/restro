@@ -1,8 +1,8 @@
 // The three shapes a payment row has (#582, #523; D136 12.1, D163). A table's payment (`on_bill`,
 // `pay_first`) pays a table's bill: it has its table and its sitting, and nothing else. A
-// prepayment pays a reservation from the booking page: it has its reservation. One guest's support
-// of a song request has its request. Neither of the last two has a table, a sitting or a POS step.
-// The database holds all three ways (`payments_table_or_reservation`), and every reader goes
+// prepayment pays a reservation from the booking page: it has its reservation. One guest's second
+// ask of a song request has its request. Neither of the last two has a table, a sitting or a POS
+// step. The database holds all three ways (`payments_table_or_reservation`), and every reader goes
 // through these guards rather than through a null: a reader of tables asks `tablePaymentOf` (null
 // for a prepayment and for a song's payment, which it then leaves out on purpose), a reader of
 // reservations asks `prepaymentOf`, a reader of song requests asks `songPaymentOf`.
@@ -34,7 +34,7 @@ export type Prepayment<T extends Shape & Pick<Row, 'reservationId'> = Row> = T &
 }
 
 /**
- * One guest's support of a song request (#521, #523; D163): its request is set, and it has no
+ * A second guest's ask on a song request (#521, #523; D163): its request is set, and it has no
  * table, no sitting and no reservation. Like a prepayment it never enters the bill's route.
  */
 export type SongPayment<T extends Shape & Pick<Row, 'songRequestId'> = Row> = T & {
@@ -49,7 +49,7 @@ export function isPrepayment(row: Pick<Row, 'kind'>): boolean {
   return row.kind === 'prepayment'
 }
 
-/** True for one guest's support of a song request (#523). */
+/** True for a second guest's ask on a song request (#523). */
 export function isSongPayment(row: Pick<Row, 'kind'>): boolean {
   return row.kind === 'song_request'
 }

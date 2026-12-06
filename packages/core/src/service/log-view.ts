@@ -85,7 +85,7 @@ export const LOG_KIND_GROUP = {
   // table sees, and the guest screens' ticket words the holds where staff need them.
   'payment.hold': null,
   // Song requests (#521; D162 to D171). Every one of them is shown: a venue that takes money for a
-  // song has to be able to read what was asked, what each supporter paid and how it ended.
+  // song has to be able to read what was asked, what each guest paid and how it ended.
   //
   // Only the money line itself goes under *money*, as a reservation's does (its prepayment and its
   // money are there, while the booking being made is not). The rest is under *orders*, which is

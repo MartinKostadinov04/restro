@@ -1,10 +1,10 @@
 // `POST /api/songs/support` (#528): the one thing this endpoint owes that nothing else can prove —
-// **the room's queue file is queued in the support's own transaction.**
+// **the room's queue file is queued in the `song_supports` row's own transaction.**
 //
 // #525 built `q/<venue id>.json` and the rule that goes with it: every write that moves the queue
 // queues `publish-song-queue` in its own transaction (the outbox of #592). The file carries each
 // request's `supporters` count and is written in queue order (D193; the keys are
-// `queueOrder()`'s own docstring), so a support changes it, and a support that did not queue the job
+// `queueOrder()`'s own docstring), so a second ask changes it, and one that did not queue the job
 // would leave five hundred phones reading a stale list.
 // `supportSong` had no web caller until this ticket, so there was nothing for #525 to wire.
 //
@@ -74,7 +74,7 @@ describe('POST /api/songs/support (#528)', () => {
     enqueued.length = 0
   })
 
-  it("queues the venue's queue file and the hold in the support's own transaction", async () => {
+  it("queues the venue's queue file and the hold in the `song_supports` row's own transaction", async () => {
     supportSong.mockResolvedValue({
       status: 'accepted',
       actionId: 'a',
@@ -124,7 +124,7 @@ describe('POST /api/songs/support (#528)', () => {
     expect(await response.json()).toEqual({ ok: true, songRequestId, payment: null })
   })
 
-  it('words a second support from the same guest for his screen, and queues nothing', async () => {
+  it('words a second ask from the same guest for their screen, and queues nothing', async () => {
     supportSong.mockResolvedValue({ status: 'refused', actionId: null, code: 'already_supporting' })
     const response = await handleSongSupport(post(body()), { pool })
     expect(response.status).toBe(409)

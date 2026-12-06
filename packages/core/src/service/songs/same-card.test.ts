@@ -1,6 +1,7 @@
-// The same-card rule on a real Postgres (#747 part B; D166, D163, D162). A support whose card is
-// already behind the same request tonight - the asker's own, or another support's - does not count:
-// its hold is let go with its own reason, `same_card`, and nothing is taken.
+// The same-card rule on a real Postgres (#747 part B; D166, D163, D162). A `song_supports` row
+// whose card is already behind the same request tonight - the asker's own, or another
+// `song_supports` row's - does not count: its hold is let go with its own reason, `same_card`, and
+// nothing is taken.
 //
 // The cards here are `cardKey`s a test writes by hand into the provider's reading, the way
 // `sim-pay` gives one (`guest.pay(ref, card)`). They are never taken from the recorded Stripe
@@ -8,8 +9,8 @@
 // recorded payments would compare equal and a test written on them would prove nothing.
 //
 // The four limits Martin approved with the rule are each in one place below, as tests of what the
-// guard does *not* do: a null key never matches (a free support, a key without Payment Methods
-// Read), and a different card is never caught.
+// guard does *not* do: a null key never matches (a free `song_supports` row, a key without Payment
+// Methods Read), and a different card is never caught.
 //
 // Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 import { createHash, randomUUID } from 'node:crypto'
@@ -245,7 +246,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
     }
   })
 
-  it('does not count a second support on the same card, lets its hold go with its own reason, and refunds nothing', async () => {
+  it('does not count a second ask on the same card, lets its hold go with its own reason, and refunds nothing', async () => {
     const request = await ask('own1')
     await support('sup1', request)
     expect(await checked('own1', request, 'card-A')).toMatchObject({ state: 'held' })
@@ -285,7 +286,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
 
   // The guardrail that keeps `songs.hold_unknown`'s enum narrow: `same_card` is decided inside
   // `songs.hold_checked`, against the card behind the hold. Asked for from outside, it would tell a
-  // guest "this card already supports this song" about a hold nothing was compared for.
+  // guest "this song was already asked for with this card" about a hold nothing was compared for.
   it('refuses `same_card` asked for through songs.hold_unknown', async () => {
     const request = await ask('own11')
     const payment = await atTheForm('own11', request)
@@ -301,7 +302,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
   it("counts the asker's own card as one of the cards behind the request", async () => {
     const request = await ask('own2')
     await support('sup2', request)
-    // The supporter's hold stands first on card B; the asker then pays with the same card.
+    // The guest's hold stands first on card B; the asker then pays with the same card.
     await checked('sup2', request, 'card-B')
     expect(await checked('own2', request, 'card-B')).toMatchObject({
       state: 'cancelling',
@@ -316,7 +317,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
     await support('sup3b', request)
     expect(await checked('own3', request, null)).toMatchObject({ state: 'held' })
     expect(await checked('sup3', request, null)).toMatchObject({ state: 'held' })
-    // A different card is a different supporter, as far as this guard can see (approved limit 4).
+    // A different card is a different guest, as far as this guard can see (approved limit 4).
     expect(await checked('sup3b', request, 'card-C')).toMatchObject({ state: 'held' })
     const states = await rows(
       `select p.state from restro.payments p where p.song_request_id = $1`,
@@ -396,7 +397,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
   })
 
   // The night's sweep closes the door, so this runs last.
-  it('clears the hash and the action ids on every support of the night, a played request included', async () => {
+  it('clears the hash and the action ids on every `song_supports` row of the night, a played request included', async () => {
     const open = await ask('own9')
     await checked('own9', open, 'card-G')
     const played = await ask('own10')
@@ -409,7 +410,8 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
         where id = $1`,
       [played, `user:${djId}`],
     )
-    // A free request: its support has no payment, so no card hash, but it carries the action id.
+    // A free request: its `song_supports` row has no payment, so no card hash, but it carries the
+    // action id.
     const free = await accepted(
       {
         type: 'song_request.ask',
@@ -450,7 +452,8 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
       [world.venueId],
     )
     expect(after[0]?.n).toBe(0)
-    // The action ids go too, on requests and supports alike, the free one's support included.
+    // The action ids go too, on requests and `song_supports` rows alike, the free one's
+    // `song_supports` row included.
     const swept = await actionIds()
     expect(swept).toHaveLength(standing.length)
     expect(swept.filter((row) => row.action_id !== null)).toHaveLength(0)

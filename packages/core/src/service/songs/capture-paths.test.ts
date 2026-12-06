@@ -5,9 +5,10 @@
 //
 // It is proved three ways, because no one of them would hold alone:
 //
-// 1. **A property test** over every state a request and a support can be in: `songPaymentStep`, the
-//    one function that says what a hold is owed, answers `capture` only for a request marked played
-//    whose undo window has passed, and only while the support stands.
+// 1. **A property test** over every state a request and a `song_supports` row can be in:
+//    `songPaymentStep`, the one function that says what a hold is owed, answers `capture` only for
+//    a request marked played whose undo window has passed, and only while the `song_supports` row
+//    stands.
 // 2. **A static read of the feature's own source**: `'captured'` is written in exactly one file, by
 //    exactly one function, and that function refuses unless `songPaymentStep` says `capture`. A
 //    later ticket that writes a capture anywhere else fails this test rather than a review.
@@ -47,7 +48,7 @@ const requests: fc.Arbitrary<Request> = fc
     greetingState,
   }))
 
-/** One supporter's hold: its amount, the part of it that is a greeting, and whether it stands. */
+/** One guest's hold: its amount, the part of it that is a greeting, and whether it stands. */
 const supports: fc.Arbitrary<Support> = fc
   .record({
     amountMinor: fc.integer({ min: 0, max: 1_000_000 }),
@@ -76,7 +77,7 @@ const SONG_FILES = [
 ] as const
 
 describe("a song request's capture path", () => {
-  it('answers `capture` only for a standing support on a request marked played, past the undo', () => {
+  it('answers `capture` only for a standing `song_supports` row on a request marked played, past the undo', () => {
     fc.assert(
       fc.property(requests, supports, (request, support) => {
         if (songPaymentStep(request, support, NOW) !== 'capture') return true
@@ -104,7 +105,7 @@ describe("a song request's capture path", () => {
     )
   })
 
-  it('never captures a withdrawn support, whatever the request did afterwards', () => {
+  it('never captures a withdrawn `song_supports` row, whatever the request did afterwards', () => {
     fc.assert(
       fc.property(requests, supports, (request, support) => {
         if (support.withdrawnAt === null) return true

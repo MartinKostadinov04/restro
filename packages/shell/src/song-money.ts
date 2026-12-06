@@ -31,9 +31,9 @@ export const SONG_MONEY_OUTCOMES = [
 ] as const satisfies readonly SongMoneyOutcome[]
 
 /**
- * What the guest's own support looks like from the outside: the request's status, the state of his
- * payment and the reason one of them carries. All three are the strings the guest API hands the
- * page; a free request (no payment) has `moneyState: null` and is never about money at all.
+ * What the guest's own second ask looks like from the outside: the request's status, the state of
+ * their payment and the reason one of them carries. All three are the strings the guest API hands
+ * the page; a free request (no payment) has `moneyState: null` and is never about money at all.
  */
 export interface SongMoneyView {
   /** The request's status (`waiting`, `with_dj`, `played`, `released`, `swept`, …). */
@@ -65,9 +65,9 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
   if (view.moneyState === 'captured') return 'taken'
   if (view.moneyState === 'released' || view.status === 'released' || view.status === 'swept') {
     const reason = view.reason ?? ''
-    // His own act is read first, and it is not a defensive branch: a supporter may take his support
+    // Their own act is read first, and it is not a defensive branch: a guest may take their ask
     // off a request that other guests keep alive (`core/service/songs/ask.ts` drops the request only
-    // once every supporter has gone), and that request then plays. For him the true line is his
+    // once every guest has gone), and that request then plays. For them the true line is their
     // withdrawal, not a venue that failed to take his money.
     if (reason === 'guest_withdrew') return 'withdrawn'
     // His own refused tap, read beside his own act and before the played check: the same card was

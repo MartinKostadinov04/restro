@@ -323,7 +323,7 @@ export const SONG_QUEUE_FILE_WITH_DJ_MAX = 20
 
 /**
  * One song request as the room reads it (#525; rules 3 and 4, D165, D166): what song it is, where
- * it stands, how many guests stand behind it, and the name its guest chose to show.
+ * it stands, how many guests have asked for it, and the name its guest chose to show.
  *
  * **Public fields only.** There is no amount, no currency, no payment state, no session hash, no
  * greeting text (nothing a guest typed reaches the room before the DJ has seen it, D167), no POS id
@@ -339,7 +339,9 @@ export const SongQueueEntrySchema = z.strictObject({
   id: idSchema('sq'),
   title: z.string().min(1).max(300),
   artist: z.string().min(1).max(300),
-  /** How many distinct guests stand behind it: what the queue is ordered by (D166), never money. */
+  /**
+   * How many distinct guests have asked for it: what the queue is ordered by (D166), never money.
+   */
   supporters: z.int().min(1).max(10_000),
   /** Where it stands among the waiting; null with the DJ now and on a free request (D165). */
   place: z.int().min(1).max(SONG_QUEUE_FILE_WAITING_MAX).nullable(),

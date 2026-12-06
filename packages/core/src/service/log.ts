@@ -114,7 +114,7 @@ export const LOG_KINDS = {
   // number). The entry names the guest's own id, which points at an emptied record.
   'guest.erased': 'record',
   // Song requests (#521; D162 to D171). Every entry about one request is a `record`, because each
-  // of them is about money: what was asked, what each supporter paid, and how it ended. None of
+  // of them is about money: what was asked, what each guest paid, and how it ended. None of
   // them ever carries the guest's session, his name or a greeting's words — the request's id and a
   // code, nothing else (D111, rule 3).
   'song_request.asked': 'record',
@@ -125,7 +125,7 @@ export const LOG_KINDS = {
   'song_request.status': 'record',
   // A greeting approved or refused (D169), as `toState`; never the words.
   'song_request.greeting': 'record',
-  // One supporter's money: held, captured at the play-mark, or released (D163). A release is never
+  // One guest's money: held, captured at the play-mark, or released (D163). A release is never
   // written here as a refund, and the refund kinds above are never written by a song command: a
   // released hold was never captured, so there is nothing to refund (decision log row 1.18).
   'song_request.money': 'record',

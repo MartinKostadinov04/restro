@@ -106,7 +106,7 @@ export const COMMAND_MODULES = {
   // or the venue could be neither archived nor disconnected from its provider (#661).
   'reservation.prepayment_close_unresolved': null,
 
-  // Song requests (#521; D162 to D171): the guest's ask, his support and his withdrawal, the
+  // Song requests (#521; D162 to D171): the guest's ask, their second ask and their withdrawal, the
   // DJ's taps on the queue and on the greetings, the door, the size of the awaiting-play set, and
   // the venue's song settings and prices. The worker's own ticks of a night stay with the module,
   // as ordering's sweep does: they finish the night the venue asked for, and naming them keeps the

@@ -63,8 +63,8 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   // What each item sold on a closed night (#359), written by the day's close.
   nightItems: 'night_items',
   // Song requests (#521): the venue's prices and settings, the night's door, the requests, each
-  // guest's support of one, the awaiting-play set and the same-song cooldown. Service data with no
-  // layer (D122 §9), written by `applyService` and by nothing else.
+  // guest's `song_supports` row of one, the awaiting-play set and the same-song cooldown. Service
+  // data with no layer (D122 §9), written by `applyService` and by nothing else.
   songPrices: 'song_prices',
   songSettings: 'song_settings',
   songNights: 'song_nights',

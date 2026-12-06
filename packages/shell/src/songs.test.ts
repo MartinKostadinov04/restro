@@ -131,9 +131,10 @@ describe('the stage of a request', () => {
     expect(songStage(request({ moneyState: 'awaiting_guest' })).kind).toBe('card')
   })
 
-  it('is the card step for a supporter whose own hold does not stand, whoever asked (#747)', () => {
-    // The row a supporter's phone gets is built from his own support's payment, so the gate reads
-    // that guest's state and never the asker's: a lost answer leaves him on the card form.
+  it('is the card step for a guest whose own hold does not stand, whoever asked (#747)', () => {
+    // The row a guest's phone gets is built from their own `song_supports` row's payment, so the
+    // gate reads that guest's state and never the asker's: a lost answer leaves them on the card
+    // form.
     const mine = { status: 'waiting', canWithdraw: true, withdrawn: false }
     for (const moneyState of ['priced', 'awaiting_guest']) {
       expect(songStage(request({ ...mine, moneyState, place: null })).kind, moneyState).toBe('card')
@@ -471,9 +472,9 @@ describe('what the host binds', () => {
   })
 })
 
-// Popularity (#528): the support's own wire, and tonight's queue as the screen draws it.
+// Popularity (#528): the wire of a second ask, and tonight's queue as the screen draws it.
 
-describe('what a guest’s phone sends to support a request (#528)', () => {
+describe('what a guest’s phone sends to add an ask to a request (#528)', () => {
   const support = {
     organization: ORG,
     venue: VENUE,
@@ -548,14 +549,14 @@ describe('tonight’s queue as the screen draws it (#528)', () => {
     waiting_total: 7,
   } as Parameters<typeof songQueueViewOf>[0]
 
-  it('marks the requests this phone already stands behind, and no others (D166)', () => {
+  it('marks the requests this phone already asked for, and no others (D166)', () => {
     const view = songQueueViewOf(file, [{ id: REQUEST, withdrawn: false }])
     expect(view.waiting[0]?.mine).toBe(true)
     expect(view.withDj[0]?.mine).toBe(false)
     expect(view.waitingTotal).toBe(7)
   })
 
-  it('counts a support he took back as none of his: he may stand behind it again', () => {
+  it('counts a second ask they took back as none of theirs: they may ask for it again', () => {
     const view = songQueueViewOf(file, [{ id: REQUEST, withdrawn: true }])
     expect(view.waiting[0]?.mine).toBe(false)
   })

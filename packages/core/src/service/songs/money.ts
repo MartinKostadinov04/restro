@@ -1,8 +1,8 @@
-// What the worker records about one supporter's held money (ticket #521; D163, rule 8).
+// What the worker records about one guest's held money (ticket #521; D163, rule 8).
 //
 // **This file is where #521's acceptance criterion lives.** "A hold can only be captured by a
 // play-mark": `captureSongHold` refuses unless `songPaymentStep` answers `capture` for this
-// supporter, and that function answers `capture` for a request marked played and for nothing else —
+// guest, and that function answers `capture` for a request marked played and for nothing else —
 // not for a refusal, not for a withdrawal, not for the ninety-minute release, not for the night's
 // sweep, and not even for a played request while the sixty seconds to undo the mark are still
 // running. There is no second road to a capture, and a property test walks every command path to
@@ -94,7 +94,7 @@ const CAPTURABLE_STATES: readonly string[] = ['held', 'cancelling']
 const RELEASABLE_STATES: readonly string[] = ['priced', 'awaiting_guest', 'held', 'cancelling']
 
 /**
- * Records that this supporter's money was taken. Refused unless the request it belongs to was
+ * Records that this guest's money was taken. Refused unless the request it belongs to was
  * marked played and the undo window has closed (`songPaymentStep`), and refused `payment_mismatch`
  * when the amount is not the one the play-mark makes due — a capture above what the guest agreed to
  * is never written down as if it were right.
@@ -146,7 +146,7 @@ export async function captureSongHold(
 }
 
 /**
- * Records that this supporter's hold was let go. Always safe to write down, whichever way the hold
+ * Records that this guest's hold was let go. Always safe to write down, whichever way the hold
  * ended at the provider: what matters is that the Log says `released` and never `refunded`, because
  * no money of this guest was ever taken (row 1.18).
  */
@@ -257,8 +257,9 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
 /**
  * The reasons the **worker** may ask for, for the command's schema. `same_card` is not one of them
  * (#747): it is decided inside `songHoldChecked`, against the card behind the hold, and a command
- * that could ask for it from outside would put that label - and the guest's "this card already
- * supports this song" - on a hold nothing was ever compared for. `satisfies` keeps the two honest.
+ * that could ask for it from outside would put that label - and the guest's "this song was already
+ * asked for with this card" - on a hold nothing was ever compared for. `satisfies` keeps the two
+ * honest.
  *
  * `songs.release_hold` keeps the full `SONG_MONEY_REASONS` on purpose, and that is not a gap: the
  * worker's release relays the label this transaction already decided (`releaseReason` ->
@@ -327,7 +328,7 @@ export function songReleaseReason(
 /**
  * `songs.hold_created`: the provider's hold is made and the guest's card form may open. A payment
  * already carrying another provider payment is a mismatch rather than an overwrite: two holds on
- * one supporter's money is exactly what must never be written down as one.
+ * one guest's money is exactly what must never be written down as one.
  */
 export async function songHoldCreated(
   stx: ServiceTx,
@@ -433,7 +434,7 @@ export async function songHoldChecked(
     // key is judged by the session guard alone); a hash is compared and kept, never the key.
     const cardHash = read.cardKey === null ? null : cardHashOf(stx.venueId, read.cardKey)
     if (cardHash !== null && (await cardAlreadyStands(stx, request.id, payment.id, cardHash))) {
-      // The shown `supporters` does not change: the refused support is not withdrawn, and the
+      // The shown `supporters` does not change: the refused second ask is not withdrawn, and the
       // order's count reads the payment's state, so there is nothing to recompute or write.
       return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'same_card' })
     }
@@ -603,7 +604,7 @@ export async function songHoldEmailRefused(
 }
 
 /**
- * Tells Restro's team, once, that the provider moved a song supporter's money where no play-mark
+ * Tells Restro's team, once, that the provider moved a song guest's money where no play-mark
  * allows it — taken with nothing marked played (`capture_not_due`), or more than the play-mark
  * makes due (`captured_above_due`). The payment is left exactly where it was, so the recovery reads
  * it again on every pass: without this suppression that would be the same signal over and over, and
@@ -658,9 +659,10 @@ function cardHashOf(venueId: string, cardKey: string): string {
 }
 
 /**
- * True when another support of this request, not taken back, already has a hold that stands
- * (`SONG_STANDING_PAYMENT_STATES`) on the card with this hash. The asker's own support is one of
- * the rows compared. A hold that was let go no longer stands, so its card is free to try again.
+ * True when another `song_supports` row of this request, not taken back, already has a hold that
+ * stands (`SONG_STANDING_PAYMENT_STATES`) on the card with this hash. The asker's own
+ * `song_supports` row is one of the rows compared. A hold that was let go no longer stands, so its
+ * card is free to try again.
  */
 async function cardAlreadyStands(
   stx: ServiceTx,
@@ -692,7 +694,7 @@ async function cardAlreadyStands(
 /**
  * Locks the payment, then its request's night, then its request, in the fixed order
  * (`lock-order.ts`: a payment ranks before the rows it is for, as a prepayment's does), and reads
- * the supporter's own row with them.
+ * the guest's own row with them.
  */
 async function lockSongPayment(
   stx: ServiceTx,

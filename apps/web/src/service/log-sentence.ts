@@ -177,7 +177,7 @@ export const SONG_GREETING_SENTENCES: Readonly<Record<string, string>> = {
   refused: 'lg_sq_greet_refused',
 }
 
-/** One supporter's money on a request: taken after it played, or let go. */
+/** One guest's money on a request: taken after it played, or let go. */
 export const SONG_MONEY_SENTENCES: Readonly<Record<string, string>> = {
   captured: 'lg_sq_money_captured',
   released: 'lg_sq_money_released',
@@ -486,7 +486,7 @@ export const SENTENCES = {
     c.say(
       (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
-  // One supporter's money: taken once the request played, or let go.
+  // One guest's money: taken once the request played, or let go.
   'song_request.money': (l, c) =>
     c.say(
       (l.songStatus === null ? undefined : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',

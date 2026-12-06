@@ -1,4 +1,4 @@
-// One supporter's hold on a song request, through the payment jobs' real code on Postgres as the
+// One guest's hold on a song request, through the payment jobs' real code on Postgres as the
 // `restro_app` role, against the simulated payment provider (`@restro/sim-pay`): ticket #523, which
 // rests on D163's promise that **the guest's money is frozen when he asks and taken only when the
 // DJ plays the song**. Nothing real is reached; the provider is the simulator and its clock is ours.
@@ -700,7 +700,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
 
     // D189 point 8, absolute: neither the address nor the provider's words about it are anywhere
     // in what was written down - the alert, the whole Log of the venue, the provider's own steps,
-    // the payment, or the supporter's row the hold's ending clears (point 8b).
+    // the payment, or the guest's row the hold's ending clears (point 8b).
     const written = JSON.stringify([
       raised,
       await query('select * from restro.alerts where venue_id = $1', [venueId]),
