@@ -383,8 +383,8 @@ A song a guest asks the DJ to play, paid or free. It lives in a venue's request 
 _Avoid_: bid, track, song (alone), dedication
 
 **Asking for the same song**:
-What a guest does when the song they want is already in the request queue: they ask for it too, at the venue's one price (D162). Nobody tops an amount up and nobody can pay their way past anybody; what more guests asking does is move the song up the queue (see Interest priority).
-_Avoid_: support, supporter, backer, bidder, boost, bid, bid up, top up, upvote, contributor
+What a guest does when the song they want is already in the request queue: they ask for it too, at the venue's one price (D162). Nobody tops an amount up and nobody can pay their way past anybody; what more guests asking does is move the song up the queue (see Interest priority). There is no noun for the person, on purpose: call them a second guest, or a guest who asked for it too, and keep the verb a verb — they ask for it too, they take their ask back. Where the act itself needs a name it is a second ask, or a second guest's ask; where a stored row needs one, name the row (`song_supports`) and not the person.
+_Avoid_: support, supporter, backer, bidder, boost, bid, bid up, top up, upvote, contributor, joiner, joining ask, joining guest, stands behind (right of the card or the money that stands behind a request or a reservation, never of a guest behind a song)
 
 **Interest priority**:
 Why one song reaches the DJ before another: more people want it. Among the paid requests that is the money paid for the song, and among the free requests, where nothing has been paid, it is the number of guests who asked. It is not bidding, and nobody outbids anybody — every guest pays the venue's one price and can pay nothing else, so the only way a song comes to hold more is more people wanting it. Requests that are level keep their order by time.
