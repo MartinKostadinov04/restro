@@ -313,14 +313,25 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
     expect(words.search.narrowedForNow).not.toBe(words.search.narrowed)
   })
 
-  it('lets the narrowed line explain an empty list, and says "nothing found" only when it is not', () => {
-    const { unmount } = draw(locale, { query: 'presl', searchStatus: 'done', hits: [] })
-    expect(readable(document.body)).toContain(words.search.none)
-    unmount()
+  // A narrowed search that finds nothing still says so, and says it in the announced paragraph:
+  // the narrowed line beside it carries no role, so this is the only thing a guest who cannot see
+  // the empty list is told. What it drops is the advice to try another spelling, which was never
+  // the reason here.
+  it('still says nothing was found when a narrowed search finds nothing, in the announced line', () => {
     draw(locale, { query: 'presl', searchStatus: 'done', hits: [], narrowed: 'forNow' })
-    const read = readable(document.body)
-    expect(read).toContain(words.search.narrowedForNow)
-    expect(read).not.toContain(words.search.none)
+    const announced = screen.getByRole('status')
+    expect(announced.textContent).toBe(words.search.noHits)
+    expect(announced.textContent).not.toBe(words.search.none)
+    expect(words.search.noHits).not.toMatch(/spelling|изписване/i)
+    // And the narrowed line is still there, outside the announced paragraph, with the reason.
+    expect(readable(document.body)).toContain(words.search.narrowedForNow)
+  })
+
+  it('keeps the spelling advice for an empty search that was not narrowed', () => {
+    draw(locale, { query: 'presl', searchStatus: 'done', hits: [] })
+    expect(screen.getByRole('status').textContent).toBe(words.search.none)
+    expect(readable(document.body)).not.toContain(words.search.narrowed)
+    expect(readable(document.body)).not.toContain(words.search.narrowedForNow)
   })
 
   // D182 point 6, Martin 12-04: the mark shows once for each block of provider-sourced titles

@@ -549,6 +549,14 @@ export interface SongStrings {
     readonly hint: string
     readonly searching: string
     readonly none: string
+    /**
+     * `none` without the advice to try another spelling, for a search that found nothing because it
+     * was narrowed (#963): the spelling was not the problem, and the narrowed line says what was.
+     * It exists as a string of its own because this one still has to be said: it goes in the
+     * screen's one announced region, while the narrowed line beside it is not a live region, so a
+     * guest who cannot see the empty list would otherwise be told nothing at all.
+     */
+    readonly noHits: string
     readonly wider: string
     readonly failed: string
     readonly closed: string
@@ -1481,6 +1489,7 @@ const EN: Strings = {
       hint: 'Type at least 3 letters.',
       searching: 'Searching…',
       none: 'No songs found. Try another spelling.',
+      noHits: 'No songs found.',
       wider: 'Search wider',
       failed: 'The search did not go through. Check the connection and try again.',
       closed: 'Requests are closed, so there is nothing to search for.',
@@ -2208,6 +2217,7 @@ const BG: Strings = {
       hint: 'Въведете поне 3 букви.',
       searching: 'Търсене…',
       none: 'Няма намерени песни. Опитайте с друго изписване.',
+      noHits: 'Няма намерени песни.',
       wider: 'Търси по-широко',
       failed: 'Търсенето не мина. Проверете връзката и опитайте пак.',
       closed: 'Заявките са спрени, затова няма какво да се търси.',

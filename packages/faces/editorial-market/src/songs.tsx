@@ -163,11 +163,14 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
           : typed < SONG_MIN_LETTERS
             ? words.search.hint
             : songs.searchStatus === 'done' && songs.hits.length === 0
-              ? // A narrowed search that finds nothing is not a spelling mistake: the narrowed line
-                // below says why, and "try another spelling" would be untrue.
+              ? // This paragraph is the only one the page announces, so a narrowed search that
+                // finds nothing still says that nothing was found — a guest who hears nothing at
+                // all is told less than a guest who can see the empty list. It loses the spelling
+                // advice instead: a narrowed search finding nothing is not a spelling mistake, and
+                // the narrowed line below gives the real reason.
                 songs.narrowed === false
                 ? words.search.none
-                : ''
+                : words.search.noHits
               : songs.searchStatus === 'done'
                 ? words.search.found(songs.hits.length)
                 : ''
