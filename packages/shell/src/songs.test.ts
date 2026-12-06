@@ -599,7 +599,7 @@ describe('the queue’s words (#528)', () => {
 
   it('asks in the imperative and explains in the polite plural (the 12-01 ruling)', () => {
     const bg = songStringsFor('bg_BG').queue
-    expect(bg.support).toBe('Поискай я и ти')
+    expect(bg.support).toBe('Поискай я')
     expect(bg.mine).toBe('Вече поискахте тази песен.')
   })
 

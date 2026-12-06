@@ -2299,9 +2299,9 @@ const BG: Strings = {
       withDj: 'При диджея е в момента.',
       place: (place) => `На място ${place} в опашката.`,
       wanted: (count) => (count === 1 ? '1 гост я иска.' : `${count} гости я искат.`),
-      support: 'Поискай я и ти',
+      support: 'Поискай я',
       supporting: 'Изпращане…',
-      supportSong: (title, artist) => `Поискай я и ти: ${title} на ${artist}`,
+      supportSong: (title, artist) => `Поискай я: ${title} на ${artist}`,
       mine: 'Вече поискахте тази песен.',
       hint: (price) =>
         `Да поискате песен от опашката струва ${price}, колкото и нова заявка. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
