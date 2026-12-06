@@ -567,28 +567,24 @@ export async function songPaymentAccountOf(
 // The queue and the awaiting-play set
 
 /**
- * How many of a request's supporters are real (#747, D166): the supports not taken back whose
- * payment stands (`held`, and `captured` once the song is played), and every such support of a
- * free request, which has no payment to wait for (D162). A correlated count, derived on every
- * read and stored nowhere; `song_supports_pkey` starts with the tenant and the request, so it is a
- * primary-key range scan.
- *
- * It is the one place this rule is written. `supporters` itself, the number every screen shows, is
- * not changed: it still counts every guest who stands behind the request, a tap that never became a
- * hold included (the asker's own row too, written before any hold stands). Only the order moves.
+ * What a request's payment total is read from (D193): the supports not taken back whose payment
+ * stands (`held`, and `captured` once the song is played), and every such support of a free
+ * request, which has no payment to wait for (D162). The one place this filter is written, shared by
+ * the money and the count so the two cannot drift apart. Used inside a correlated sub-select,
+ * derived on every read and stored nowhere; `song_supports_pkey` starts with the tenant and the
+ * request, so it is a primary-key range scan.
  *
  * `cancelling` is left out on purpose, although a `cancelling` payment may still be captured
  * (`CAPTURABLE_STATES`): the guest's own screen already shows it as ended (`songStage`), so it
  * must not hold a place. `is_free` is tested and not `payment_id is null`: the check constraint
  * `song_supports_payment` makes them the same, and `is_free` is the column that says it.
  */
-function realSupporters() {
+function standingSupportRows() {
   const standing = sql.join(
     SONG_STANDING_PAYMENT_STATES.map((state) => sql`${state}`),
     sql`, `,
   )
-  return sql<number>`(
-    select count(*)::int
+  return sql`
       from ${songSupports}
       left join ${payments}
         on ${payments.tenantId} = ${songSupports.tenantId}
@@ -596,19 +592,58 @@ function realSupporters() {
      where ${songSupports.tenantId} = ${songRequests.tenantId}
        and ${songSupports.songRequestId} = ${songRequests.id}
        and ${songSupports.withdrawnAt} is null
-       and (${songSupports.isFree} or ${payments.state} in (${standing}))
+       and (${songSupports.isFree} or ${payments.state} in (${standing}))`
+}
+
+/**
+ * The money standing behind a request, in minor units (D193, #946): the sum of the standing
+ * payments' `amount_minor` (rule 8, never a float), and 0 for a request with none, which is every
+ * free one. `supporters`, the number every screen shows, is not changed: it still counts every
+ * guest who stands behind the request. Only the order reads this. It is a sum of the standing rows
+ * and never of every payment ever opened, so a hold the guest let go or took back adds nothing.
+ */
+function standingAmount() {
+  return sql<number>`(
+    select coalesce(sum(${payments.amountMinor}), 0)::bigint
+    ${standingSupportRows()}
   )`
 }
 
 /**
- * The order the queue is read in (decision log row 1.10a point 2): every paid request before every
- * free one (D162: a free request is queued behind the paid), then the most real supporters
- * (D166, #747: distinct guests whose support stands, never money), then the earliest ask. Computed
- * on every read, so popularity moving a request up is a fact about the rows and never a number
- * somebody has to keep in step.
+ * How many of a request's supporters are real (#747, D166): the standing supports of
+ * `standingSupportRows`, counted. It orders the **free** block only, and `supporters`, the number
+ * every screen shows, is not changed: it still counts every guest who stands behind the request, a
+ * tap that never became a hold included.
+ */
+function realSupporters() {
+  return sql<number>`(select count(*)::int ${standingSupportRows()})`
+}
+
+/**
+ * The order the queue is read in (D193, decision log row 1.10a point 2), as four keys:
+ *
+ * 1. paid before free (D162: a free request is queued behind the paid); this key comes first so
+ *    the two blocks never interleave;
+ * 2. the most money standing on the request (D193, #946). It is `0` on every free request, so it
+ *    is flat across the free block and orders the paid block only;
+ * 3. the most real supporters (D193, the count of D166). It is `0` on every paid request, so it is flat across the
+ *    paid block and orders the free block only: a paid tie is never broken by the count, only by
+ *    the earlier ask (two guests at 10 lv hold what one guest at 20 lv holds after a price change);
+ * 4. the earliest ask, which breaks every remaining tie in both blocks.
+ *
+ * So among paid requests the order is the total standing amount, and among free requests the
+ * number of standing supporters (D193: nothing is paid on a free song, so the guests who asked for
+ * it are the only sign of interest), with `is_free` first and the earlier ask breaking a tie in
+ * both. Computed on every read, so the order is a fact about the rows and never a number
+ * somebody has to keep in step; each key is a correlated primary-key range scan.
  */
 export function queueOrder() {
-  return [asc(songRequests.isFree), desc(realSupporters()), asc(songRequests.askedAt)]
+  return [
+    asc(songRequests.isFree),
+    desc(sql`case when ${songRequests.isFree} then 0 else ${standingAmount()} end`),
+    desc(sql`case when ${songRequests.isFree} then ${realSupporters()} else 0 end`),
+    asc(songRequests.askedAt),
+  ]
 }
 
 /**

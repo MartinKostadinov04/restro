@@ -1,11 +1,13 @@
 // Popularity, not bidding, on a real Postgres (ticket #528, SR-8; decision log rows 1.3, 1.5,
-// 1.10; D162 point 5, D164, D166). The three things the ticket asks to be proved against the
+// 1.10; D162 point 5, D164, D166, D193). The three things the ticket asks to be proved against the
 // database rather than in memory:
 //
-// 1. **The order counts distinct guests** - not payment rows and not money. One song is touched by
-//    three guests, one of whom pays twice and one of whom takes his support back: it ends with more
-//    payment rows and more money than a song behind two fewer, and still stands below the song
-//    three different guests stand behind.
+// 1. **The paid order reads the standing money** (D193, #946; D166 counted guests until then; the
+//    free block is ordered by the number of guests who asked, D193): the sum
+//    of the payments that stand behind a song, never every payment row ever opened on it. One song
+//    is touched by three guests, one of whom pays twice and one of whom takes their support back: it
+//    ends with more payment rows and more money opened than a song behind two fewer, and still
+//    stands below the song whose standing money is more.
 // 2. **A support that loses its race takes no money.** Two taps of the same guest's button are run
 //    at the same time, and the request's night row is every song command's first lock, so the
 //    second one reads the first one's support and refuses: one hold, never two. A support of a
@@ -304,7 +306,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     }
   })
 
-  it('counts distinct guests, not payment rows and not money', async () => {
+  it('orders by the standing amount, not by every payment row ever opened (D193)', async () => {
     // Three guests touch this one. Bob pays twice (he takes his support back and stands behind it
     // again, each time his own hold), and Cid takes his back and stays away.
     const richer = await ask('ann', 'Guests')
@@ -328,7 +330,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(supports).toHaveLength(3)
     expect(supports.filter((row) => row.withdrawn_at === null)).toHaveLength(2)
 
-    // Three different guests behind this one, asked later, with less money and fewer rows behind it.
+    // Three different guests behind this one, asked later, with less money opened and fewer rows
+    // behind it, and more money standing: 1500 against the 1000 that stands behind the first.
     const popular = await ask('dee', 'Three')
     expect((await support('eli', popular)).status).toBe('accepted')
     expect((await support('fay', popular)).status).toBe('accepted')
@@ -339,7 +342,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(poor.total).toBeLessThan(rich.total)
     expect(poor.rows).toBeLessThan(rich.rows)
 
-    // And it is the one in front: guests, not money, and not how many times money was taken.
+    // And it is the one in front: the standing amount leads, and the 1000 of holds that were let
+    // go along the way never counted.
     const queue = (await readQueue()).queue.map((row) => row.id)
     expect(queue.indexOf(popular)).toBeLessThan(queue.indexOf(richer))
     expect(queue.indexOf(popular)).toBeGreaterThanOrEqual(0)
@@ -458,28 +462,49 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(paid)).toBeLessThan(await indexIn(unpaid))
   })
 
-  it('counts every free support at once, on a request with no payment rows at all (#747)', async () => {
+  it('moves a free song up by the number of guests who asked for it, and a paid one by money (D193)', async () => {
+    // Nothing is paid on a free song, so the guests who asked for it are what orders the free block
+    // (D193); only the paid block is ordered by the amount.
     const solo = await askFree('x1', await freshSong())
     const crowd = await askFree('x2', await freshSong())
-    expect((await supportTap('x3', crowd, randomUUID(), false)).status).toBe('accepted')
+    for (const who of ['x3', 'x4']) {
+      expect((await supportTap(who, crowd, randomUUID(), false)).status).toBe('accepted')
+    }
     expect(await moneyOf(crowd)).toEqual({ rows: 0, total: 0 })
-    expect(await supportersOf(crowd)).toBe(2)
-    // The crowd asked later and still leads: nobody counted as zero.
-    expect(await indexIn(crowd)).toBeLessThan(await indexIn(solo))
+    expect(await supportersOf(crowd)).toBe(3)
+    // The crowd asked later and still leads: three guests against one.
     expect(await indexIn(solo)).toBeGreaterThanOrEqual(0)
+    expect(await indexIn(crowd)).toBeLessThan(await indexIn(solo))
   })
 
-  it('leaves a withdrawn support out of the real count (#747)', async () => {
-    const first = await askFree('y1', await freshSong())
-    expect((await supportTap('y2', first, randomUUID(), false)).status).toBe('accepted')
-    const second = await askFree('y3', await freshSong())
+  it('leaves a withdrawn support out of the standing amount (#747, D193)', async () => {
+    const first = await ask('y1', await freshSong())
+    await stands('y1', first)
+    expect((await support('y2', first)).status).toBe('accepted')
+    await stands('y2', first)
+    const second = await ask('y3', await freshSong())
+    await stands('y3', second)
     for (const who of ['y4', 'y5']) {
-      expect((await supportTap(who, second, randomUUID(), false)).status).toBe('accepted')
+      expect((await support(who, second)).status).toBe('accepted')
+      await stands(who, second)
     }
-    // Counting the row he took back, the later request would have three and lead.
+    // Counting the money taken back, the later request would hold 2000 against 1000 and lead.
     await withdraw('y5', second)
     expect(await supportersOf(first)).toBe(2)
     expect(await supportersOf(second)).toBe(2)
+    expect(await indexIn(first)).toBeLessThan(await indexIn(second))
+  })
+
+  it('leaves a withdrawn support out of the free block count (#747, D193)', async () => {
+    const first = await askFree('y6', await freshSong())
+    expect((await supportTap('y7', first, randomUUID(), false)).status).toBe('accepted')
+    const second = await askFree('y8', await freshSong())
+    for (const who of ['y9', 'y10']) {
+      expect((await supportTap(who, second, randomUUID(), false)).status).toBe('accepted')
+    }
+    // Counting the support taken back, the later request would have three and lead.
+    await withdraw('y10', second)
+    expect(await indexIn(first)).toBeGreaterThanOrEqual(0)
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
@@ -512,51 +537,78 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await mine('l2')).toMatchObject({ moneyState: 'priced', isFree: false })
   })
 
-  it('never lets more money outrank more real supporters (property, D166, #747)', async () => {
+  it('puts the song with more standing money first, and the earlier ask on a tie (property, D193, #946)', async () => {
+    // One guest behind a song: how much their payment is for, and what became of it. Only a `standing`
+    // one counts; a `withdrawn` guest took their support back and an `abandoned` one never entered a
+    // card. Both get money too, so a sum that read every payment row of the song would be caught.
+    const guestOf = fc.record({
+      kind: fc.constantFrom('standing', 'standing', 'withdrawn', 'abandoned'),
+      amount: fc.constantFrom(500, 1000, 1500),
+      decoy: fc.integer({ min: 0, max: 100_000 }),
+    })
+    // The guest count is free to vary and is not what decides: three guests of 500 tie one of 1500.
+    const songOf = fc.record({
+      asker: fc.constantFrom(500, 1000, 1500),
+      guests: fc.array(guestOf, { minLength: 0, maxLength: 4 }),
+    })
+    const amountOf = async (guestHash: string, requestId: string, minor: number) => {
+      await world.owner.query(
+        `update restro.payments set amount_minor = $3
+           where id = (select payment_id from restro.song_supports
+                        where song_request_id = $1 and guest_session_hash = $2)`,
+        [requestId, guestHash, minor],
+      )
+    }
+    type SongSpec = { asker: number; guests: { kind: string; amount: number; decoy: number }[] }
+    const build = async (tag: string, spec: SongSpec) => {
+      const asker = `${tag}-a`
+      const id = await ask(asker, await freshSong())
+      await stands(asker, id)
+      await amountOf(sessionOf(asker), id, spec.asker)
+      for (const [i, one] of spec.guests.entries()) {
+        const who = `${tag}-${i}`
+        expect((await support(who, id)).status).toBe('accepted')
+        if (one.kind === 'abandoned') {
+          // Its card was never entered: the payment stays `priced`.
+          await amountOf(sessionOf(who), id, one.amount + one.decoy)
+          continue
+        }
+        await stands(who, id)
+        if (one.kind === 'standing') {
+          await amountOf(sessionOf(who), id, one.amount)
+        } else {
+          await amountOf(sessionOf(who), id, one.amount + one.decoy)
+          await withdraw(who, id)
+        }
+      }
+      return id
+    }
+    /** What stands behind a request, summed from the rows as they are now. */
+    const standingOf = async (id: string) => {
+      const [row] = await rows(
+        `select coalesce(sum(p.amount_minor), 0)::int as total
+           from restro.song_supports s join restro.payments p on p.id = s.payment_id
+          where s.song_request_id = $1 and s.withdrawn_at is null
+            and p.state in ('held', 'captured')`,
+        [id],
+      )
+      return row?.total as number
+    }
     await fc.assert(
-      fc.asyncProperty(
-        fc.integer({ min: 0, max: 3 }),
-        fc.integer({ min: 1, max: 3 }),
-        fc.integer({ min: 0, max: 2 }),
-        fc.integer({ min: 0, max: 100_000 }),
-        async (fewer, more, abandoned, extraMinor) => {
-          const tag = randomUUID().slice(0, 8)
-          // `richer` has fewer real guests but more money, more rows and more taps; it asked first.
-          const richer = await ask(`pr-${tag}`, await freshSong())
-          await stands(`pr-${tag}`, richer)
-          for (let i = 0; i < fewer; i++) {
-            await accepted(
-              {
-                type: 'song_request.support',
-                actionId: randomUUID(),
-                sessionHash: sessionOf(`pr-${tag}-${i}`),
-                songRequestId: richer,
-                handleHash: handleOf(`pr-${tag}-${i}`),
-              },
-              guest(),
-            )
-            await stands(`pr-${tag}-${i}`, richer)
-          }
-          for (let i = 0; i < abandoned; i++) {
-            expect((await support(`pa-${tag}-${i}`, richer)).status).toBe('accepted')
-          }
-          await world.owner.query(
-            'update restro.payments set amount_minor = amount_minor + $2 where song_request_id = $1',
-            [richer, extraMinor],
-          )
-          const popular = await ask(`pp-${tag}`, await freshSong())
-          await stands(`pp-${tag}`, popular)
-          for (let i = 0; i < fewer + more; i++) {
-            expect((await support(`pq-${tag}-${i}`, popular)).status).toBe('accepted')
-            await stands(`pq-${tag}-${i}`, popular)
-          }
-          // popular: fewer + more real guests; richer: fewer + 1 real guests; more >= 1 so it leads.
-          expect(await indexIn(popular)).toBeLessThan(await indexIn(richer))
-        },
-      ),
-      { numRuns: 8 },
+      fc.asyncProperty(songOf, songOf, async (first, second) => {
+        const tag = randomUUID().slice(0, 8)
+        // `earlier` is asked first and so wins every tie.
+        const earlier = await build(`po-${tag}`, first)
+        const later = await build(`pl-${tag}`, second)
+        const [a, b] = [await standingOf(earlier), await standingOf(later)]
+        const expected = b > a ? [later, earlier] : [earlier, later]
+        const queue = (await readQueue()).queue.map((row) => row.id)
+        const ids = queue.filter((id) => id === earlier || id === later)
+        expect(ids, `standing ${a} against ${b}`).toEqual(expected)
+      }),
+      { numRuns: 12 },
     )
-  }, 120_000)
+  }, 240_000)
 
   it('answers the same tap twice on a free request instead of refusing it (#751)', async () => {
     const free = await askFree('ona', 'Free')

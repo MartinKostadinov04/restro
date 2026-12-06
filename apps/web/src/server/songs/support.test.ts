@@ -3,8 +3,9 @@
 //
 // #525 built `q/<venue id>.json` and the rule that goes with it: every write that moves the queue
 // queues `publish-song-queue` in its own transaction (the outbox of #592). The file carries each
-// request's `supporters` count, which is what the queue is ordered by (D166), so a support changes
-// it and a support that did not queue the job would leave five hundred phones reading a stale list.
+// request's `supporters` count and is written in queue order (D193; the keys are
+// `queueOrder()`'s own docstring), so a support changes it, and a support that did not queue the job
+// would leave five hundred phones reading a stale list.
 // `supportSong` had no web caller until this ticket, so there was nothing for #525 to wire.
 //
 // The command itself is proved on a real Postgres (`packages/core/src/service/songs/popularity.test.ts`);
