@@ -369,19 +369,19 @@ _Avoid_: location token, geo session, verified device
 ## Song requests and payments
 
 **Song request**:
-A song a guest asks the DJ to play, paid or free. It lives in a venue's request queue for one service day and belongs to the guests who support it, not to a table: a request has no table and no bill.
+A song a guest asks the DJ to play, paid or free. It lives in a venue's request queue for one service day and belongs to the guests who asked for it, not to a table: a request has no table and no bill.
 _Avoid_: bid, track, song (alone), dedication
 
-**Supporter**:
-A guest whose money, or whose free ask, is on a song request. A request has one or more supporters, counted as distinct guests, and each one has a payment of his own.
-_Avoid_: backer, bidder, contributor
+**Asking for the same song**:
+What a guest does when the song he wants is already in the request queue: he asks for it too, at the venue's one price (D162). Nobody tops an amount up and no amount buys a place; what more guests asking does is move the song up the queue (see Interest priority).
+_Avoid_: support, supporter, backer, bidder, boost, bid, bid up, top up, upvote, contributor
 
-**Support**:
-Adding yourself to a request somebody else already asked for. Each supporter pays the request's own price again; nobody tops an amount up, and no amount ever buys a place.
-_Avoid_: boost, bid up, top up, upvote
+**Interest priority**:
+Why one song reaches the DJ before another: more guests have asked for it. It is not bidding, and nobody outbids anybody — every guest pays the same one price, so the only thing that moves a song up is how many people want it. Asks made at the same count keep their order by time.
+_Avoid_: bidding, auction, ranking by money, boosting
 
 **Paid request**:
-A song request with money held on it, one hold per supporter.
+A song request with money held on it, one hold per guest who asked for it.
 
 **Free request**:
 A song request with no money, where the venue allows asking without paying. Queued behind every paid request.
@@ -397,7 +397,7 @@ A greeting attached to a song request. Refusing it keeps the song: only the gree
 A greeting with no song under it, asked and priced on its own. Refusing it ends the request, because there is nothing else in it.
 
 **Request queue**:
-A venue's song requests for the current service day, in the order they will reach the DJ: paid before free, more supporters before fewer, and the earlier ask before the later one.
+A venue's song requests for the current service day, in the order they will reach the DJ: paid before free, more guests asking for it before fewer, and the earlier ask before the later one.
 _Avoid_: playlist, bids, list
 
 **Awaiting-play set**:
@@ -420,7 +420,7 @@ A song request the DJ marked as not played, with a reason. Its holds are release
 _Avoid_: skipped, rejected, declined, denied
 
 **Withdrawn**:
-A song request whose supporters all took their support back while it was still waiting. Their holds are released.
+A song request whose guests all took their asks back while it was still waiting. Their holds are released.
 
 **Refused**:
 A greeting the DJ would not have read out. A tied greeting refused leaves the song standing; a free-standing greeting refused ends the request.
@@ -434,7 +434,7 @@ A song request still waiting when the night ended. Its holds are released.
 _Avoid_: cleared, purged, expired
 
 **Hold**:
-Money reserved on one supporter's card for a request, not yet taken.
+Money reserved on one guest's card for a request, not yet taken.
 _Avoid_: authorisation, pre-auth, freeze
 
 **Held**:
