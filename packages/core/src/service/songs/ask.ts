@@ -1,11 +1,11 @@
-// What a guest's phone does: ask for a song or a greeting, support one somebody else already asked
-// for, and take his own support back (ticket #521; D162, D163, D165, D166, D169, D170).
+// What a guest's phone does: ask for a song or a greeting, join one somebody else already asked
+// for, and take their own joining ask back (ticket #521; D162, D163, D165, D166, D169, D170).
 //
 // Three things in here are the shape of the whole feature, and each is a decision, not a choice of
 // mine:
 //
-// - **A second ask for the same song is a support, not a second request** (D166). One song has one
-//   live request a night (`song_requests_live_song_unique`), and each supporter is his own row with
+// - **A second ask for the same song is a joining ask, not a second request** (D166). One song has one
+//   live request a night (`song_requests_live_song_unique`), and each joining guest is their own row with
 //   his own payment (decision log row 1.10a: "payments as their own rows, plural, from the first
 //   commit"). So `ask` falls through to `support` when the night already holds that song, and the
 //   price is never multiplied into one bigger number.
@@ -55,7 +55,7 @@ export interface AskSongRequest {
   readonly free?: boolean
   /**
    * The address the payment provider sends its own confirmation of the payment to, where this guest
-   * left one (D189 points 1 and 2); null for none, which is the ordinary case. Kept on his support
+   * left one (D189 points 1 and 2); null for none, which is the ordinary case. Kept on their joining ask
    * row only until the hold ends (D189 point 8b).
    */
   readonly receiptEmail?: string | null
@@ -67,7 +67,7 @@ export interface AskSongRequest {
   readonly handleHash?: string | null
 }
 
-/** What a guest's phone sends to support a request somebody else asked for. */
+/** What a guest's phone sends to join a request somebody else asked for. */
 export interface SupportSongRequest {
   readonly actionId: string
   readonly sessionHash: string
@@ -83,7 +83,7 @@ export interface SupportSongRequest {
   readonly handleHash?: string | null
 }
 
-/** What a guest's phone sends to take his own support back. */
+/** What a guest's phone sends to take their own joining ask back. */
 export interface WithdrawSongRequest {
   readonly sessionHash: string
   readonly songRequestId: string
@@ -92,7 +92,7 @@ export interface WithdrawSongRequest {
 /**
  * Asks for a song, or for a greeting (D169's two kinds: tied to a song, or free-standing). A repeat
  * of the same tap answers with the request it already made, which is what makes a lost answer on a
- * phone harmless: the action id sits on whichever row the tap wrote — the request, or the support
+ * phone harmless: the action id sits on whichever row the tap wrote — the request, or the joining ask
  * when the song was already asked for and the ask fell through to one (`requestOfAction`, #751).
  */
 export async function askSongRequest(
@@ -120,7 +120,7 @@ export async function askSongRequest(
     if (!allowed) return refuse('greetings_off')
   }
 
-  // The song already asked for tonight: this guest supports it instead (D166). His greeting cannot
+  // The song already asked for tonight: this guest joins it instead (D166). Their greeting cannot
   // ride on somebody else's song, because a tied greeting is read with the song it is tied to and
   // one mark covers both (D169) — he sends a free-standing one if he wants words of his own.
   if (command.songId !== undefined) {
@@ -176,7 +176,7 @@ export async function askSongRequest(
     status: 'waiting',
     actionId: command.actionId,
     isFree: free,
-    // What *one* supporter pays: the request's own price, which a second supporter pays again.
+    // What *one* joining guest pays: the request's own price, which a second joining guest pays again.
     amountMinor: kind === 'greeting' ? greetingMinor : requestMinor,
     currency,
     priceId: free ? null : (price?.id ?? null),
@@ -202,8 +202,8 @@ export async function askSongRequest(
         })
   if (!free && paymentId === null) return refuse('paying_unavailable')
 
-  // The asker stands behind his own request too, so he has a support row like every other
-  // supporter. It carries the same action id as the request above it: a repeat of this tap is
+  // The asker stands behind their own request too, so they have a `song_supports` row like every other
+  // joining guest. It carries the same action id as the request above it: a repeat of this tap is
   // answered from the request, which `requestOfAction` looks for first.
   await stx.tx.insert(songSupports).values({
     tenantId: stx.tenantId,
@@ -243,7 +243,7 @@ export async function askSongRequest(
   })
 }
 
-/** Supports a request somebody else asked for: this guest's own row and his own payment (D166). */
+/** Joins a request somebody else asked for: this guest's own row and their own payment (D166). */
 export async function supportSongRequest(
   stx: ServiceTx,
   command: SupportSongRequest,
@@ -252,7 +252,7 @@ export async function supportSongRequest(
   if (settings === null || !settings.requestsOn) return refuse('requests_off')
   const locked = await lockRequestOnItsNight(stx, command.songRequestId)
   if ('refusal' in locked) return refuse(locked.refusal)
-  // Only a song is supported (D166): a greeting has no queue place to stand behind, so a crafted
+  // Only a song can be joined (D166): a greeting has no queue place to stand behind, so a crafted
   // command carrying one is refused here, before any money is held (#748). It is checked ahead of
   // the door because the kind is what this request is and the door is only what the night is doing.
   if (locked.request.kind !== 'song') return refuse('not_supportable')
@@ -267,8 +267,8 @@ export async function supportSongRequest(
 }
 
 /**
- * Takes this guest's own support back (D163, row 1.15: while the request is still waiting, never
- * once it has reached the DJ). The others' supports stand; a request nobody supports any more is
+ * Takes this guest's own joining ask back (D163, row 1.15: while the request is still waiting, never
+ * once it has reached the DJ). The others' joining asks stand; a request nobody stands behind any more is
  * withdrawn as a whole and leaves the queue.
  */
 export async function withdrawSongRequest(
@@ -319,7 +319,7 @@ export async function withdrawSongRequest(
     songRequestId: request.id,
     ...(support.paymentId === null ? {} : { paymentId: support.paymentId }),
     fromState: request.status,
-    // One supporter leaving is not the request leaving: the entry says which happened.
+    // One joining guest leaving is not the request leaving: the entry says which happened.
     toState: gone ? 'withdrawn' : 'support_withdrawn',
     reason: 'guest_withdrew',
     details: { supporters: left },
@@ -333,7 +333,7 @@ export async function withdrawSongRequest(
 
 // ---------------------------------------------------------------------------------------------
 
-/** Adds one guest's support to a request that is still open, with his own payment row (D166). */
+/** Adds one guest's joining ask to a request that is still open, with their own payment row (D166). */
 async function addSupport(
   stx: ServiceTx,
   night: SongNight,
@@ -350,10 +350,10 @@ async function addSupport(
   if (request.settledAt !== null) return refuse('request_settled')
   const repeat = await requestOfAction(stx, guest.actionId)
   if (repeat !== null) {
-    // The same tap again: his support and his payment were written the first time, so this answer
+    // The same tap again: their joining ask and their payment were written the first time, so this answer
     // wrote nothing and owns no new handle (#528; see `madeAPayment` in `guest.ts`). It stops here
-    // even when he has since taken that support back: walking on would insert over the withdrawn
-    // row and hand him a support he deliberately gave up (#751). `supported` is read off the row as
+    // even when they have since taken that joining ask back: walking on would insert over the withdrawn
+    // row and hand them a joining ask they deliberately gave up (#751). `supported` is read off the row as
     // it stands, so no screen is told something the data contradicts — and the page reads his own
     // state back from the server either way (D72: no local success).
     return accepted(guest.actionId, {
@@ -386,7 +386,7 @@ async function addSupport(
         })
   if (!request.isFree && paymentId === null) return refuse('paying_unavailable')
 
-  // The same guest supporting again after taking his support back keeps his one row (D166 counts
+  // The same guest joining again after taking their joining ask back keeps their one row (D166 counts
   // distinct guests, so a row per guest is the fact the count is read from). The newest tap's
   // action id goes on it, so that tap is the one a lost answer can safely repeat; the schema's
   // comment on the column says what that costs an older tap on the same row.
@@ -402,9 +402,9 @@ async function addSupport(
       paymentId,
       isFree: request.isFree,
       amountMinor: request.isFree ? 0 : request.amountMinor,
-      // A supporter never adds words: a tied greeting is the asker's and rides on his own row.
+      // A joining guest never adds words: a tied greeting is the asker's and rides on their own row.
       greetingMinor: 0,
-      // A free support has no provider payment, so it keeps no address (D189 point 8a).
+      // A free joining ask has no provider payment, so it keeps no address (D189 point 8a).
       receiptEmail: request.isFree ? null : guest.receiptEmail,
       ...stx.provenance,
     })
@@ -418,7 +418,7 @@ async function addSupport(
         amountMinor: request.isFree ? 0 : request.amountMinor,
         greetingMinor: 0,
         // This tap's address, or none: a guest standing behind the request again after taking his
-        // support back is this tap's choice, never the one he gave the tap before it.
+        // joining ask back is this tap's choice, never the one they gave the tap before it.
         receiptEmail: request.isFree ? null : guest.receiptEmail,
         supportedAt: sql`now()`,
         withdrawnAt: null,
@@ -446,13 +446,13 @@ async function addSupport(
   await fillAwaitingSet(stx, night, settings)
   return accepted(guest.actionId, {
     // `free` says whether a payment was opened at all, which is what decides whether the door above
-    // hands this guest a payment handle (#528): a free request's support opens none.
+    // hands this guest a payment handle (#528): a free request's joining ask opens none.
     details: { songRequestId: request.id, supporters, supported: true, free: request.isFree },
   })
 }
 
 /**
- * Writes one supporter's payment row, held until the song plays (D163), and leaves the provider
+ * Writes one joining guest's payment row, held until the song plays (D163), and leaves the provider
  * call to the worker. Null when the venue cannot take a payment now (D125): no request is taken on
  * a venue whose paying is paused, rather than one taken with nothing behind it.
  */
@@ -481,7 +481,7 @@ async function openSongPayment(
     kind: 'song_request',
     state: 'priced',
     // The page's own secret for its card form, hashed (D127 2.2). One handle per payment row, so
-    // two supporters of one song hold two handles and neither can reach the other's money.
+    // two joining guests of one song hold two handles and neither can reach the other's money.
     handleHash: support.handleHash,
     actionId: support.actionId,
     amountMinor: support.amountMinor,
@@ -497,24 +497,24 @@ interface PriorTap {
   readonly id: string
   /** The request's status now, not what it was when the tap was new. */
   readonly status: string
-  /** Whether that support stands now; null when the tap made the request itself. */
+  /** Whether that joining ask stands now; null when the tap made the request itself. */
   readonly supporting: boolean | null
 }
 
 /**
- * What this tap already wrote, if it wrote anything: the request it made, or the support it added
+ * What this tap already wrote, if it wrote anything: the request it made, or the joining ask it added
  * to somebody else's. A repeat of the same tap is answered with it rather than refused, which is
  * what makes a lost answer on a phone harmless.
  *
  * **The action id is on the row whose repeat it guarantees**, on both paths:
- * `song_requests.action_id` for an ask, `song_supports.action_id` for a support (migration
- * `0071`). A support used to be reached through its payment's copy of the id, which held for a paid
- * tap and not for a free one, because a free support has no payment at all (#751, D162) — so the
+ * `song_requests.action_id` for an ask, `song_supports.action_id` for a joining ask (migration
+ * `0071`). A joining ask used to be reached through its payment's copy of the id, which held for a paid
+ * tap and not for a free one, because a free joining ask has no payment at all (#751, D162) — so the
  * guarantee was quietly conditional on the request not being free. The join below is kept only for
- * the supports written before `0071`, whose own column is null.
+ * the joining asks written before `0071`, whose own column is null.
  *
- * **A withdrawn support is still a match, and `supporting` says so.** The caller answers from what
- * it finds here and never walks on into `addSupport`'s insert, which would put a support back that
+ * **A withdrawn joining ask is still a match, and `supporting` says so.** The caller answers from what
+ * it finds here and never walks on into `addSupport`'s insert, which would put a joining ask back that
  * the guest deliberately took away. The column's own comment in the schema holds the one case this
  * cannot cover: the row is one per guest per request, so a replay of a tap older than the row's
  * current id finds nothing.
@@ -543,7 +543,7 @@ async function requestOfAction(stx: ServiceTx, actionId: string): Promise<PriorT
   if (support !== undefined) {
     return { id: support.id, status: support.status, supporting: support.withdrawnAt === null }
   }
-  // The supports written before `0071`: no id of their own, so a paid one is still found through
+  // The joining asks written before `0071`: no id of their own, so a paid one is still found through
   // its payment's. A free one from then is found by nothing, which is the behaviour of #751 and
   // ends with those rows.
   const [older] = await stx.tx
@@ -569,7 +569,7 @@ async function requestOfAction(stx: ServiceTx, actionId: string): Promise<PriorT
   return { id: older.id, status: older.status, supporting: older.withdrawnAt === null }
 }
 
-/** What one supporter pays for the request itself: a song's price, or nothing for a greeting. */
+/** What one joining guest pays for the request itself: a song's price, or nothing for a greeting. */
 function requestPriceOf(price: SongPrice, kind: 'song' | 'greeting'): number {
   return kind === 'song' ? price.requestMinor : 0
 }
@@ -586,9 +586,9 @@ function releaseDeadline(settings: SongSettings) {
 
 /**
  * How many free requests this guest (the song-session cookie's hash, per venue) has still waiting
- * tonight (D193). The asker stands behind their own request with a support row like every joiner
- * (D166), so one count of the guest's standing supports covers asking and asking for it too. A
- * request already with the DJ no longer counts, a support taken back frees its slot, and a paid
+ * tonight (D193). The asker stands behind their own request with a `song_supports` row like every joiner
+ * (D166), so one count of the guest's standing joining asks covers asking and asking for it too. A
+ * request already with the DJ no longer counts, a joining ask taken back frees its slot, and a paid
  * request never counts.
  */
 async function freeWaitingOf(stx: ServiceTx, sessionHash: string): Promise<number> {

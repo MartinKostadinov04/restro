@@ -10,7 +10,7 @@
 //   closed  the same with the door closed.
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
-//           can assert that none of them is a table), then the supports' payments.
+//           can assert that none of them is a table), then the joining asks' payments.
 //
 // Refuses a database that is not on this machine.
 import { newId, serviceDate } from '@restro/core'
@@ -85,7 +85,7 @@ try {
 
 /** Every run starts the night again, so no story inherits another's. */
 async function clear(venueId: string) {
-  // A support names its payment, and a payment's own rows name it: they go first.
+  // A joining ask names its payment, and a payment's own rows name it: they go first.
   await owner.query(`delete from restro.song_supports where venue_id = $1`, [venueId])
   for (const child of ['payment_refunds', 'payment_lines', 'payment_holds', 'payment_steps']) {
     await owner.query(

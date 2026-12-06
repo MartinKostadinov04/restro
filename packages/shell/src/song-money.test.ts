@@ -131,10 +131,10 @@ describe('which line is true for a song request', () => {
     )
   })
 
-  it('reads a supporter’s own withdrawal as his, even once the song played (#752)', () => {
+  it('reads a joining guest’s own withdrawal as theirs, even once the song played (#752)', () => {
     // Live today, not defensive: `core/service/songs/ask.ts` allows a withdrawal while the request
-    // is `waiting` and drops the request only once every supporter has gone, so a guest may take
-    // his support off a song other guests keep alive - and that song then plays. The true line is
+    // is `waiting` and drops the request only once every joining guest has gone, so a guest may take
+    // their joining ask off a song other guests keep alive - and that song then plays. The true line is
     // his own act, not a venue that failed to take his money.
     expect(
       songMoneyOutcome({ status: 'played', moneyState: 'released', reason: 'guest_withdrew' }),

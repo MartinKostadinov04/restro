@@ -9,7 +9,7 @@
 //
 // What this file proves, in the order it matters:
 //
-//   1. an address given reaches the support row, and one not given leaves the column null;
+//   1. an address given reaches the `song_supports` row, and one not given leaves the column null;
 //   2. an address that is not one is refused by the command, not stored unchecked;
 //   3. a free request keeps none (it opens no payment, so there is nothing to confirm);
 //   4. **the hold's end clears it**, whichever way the hold ends — the capture and the release
@@ -224,7 +224,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
     expect((await addressOf('none', without.requestId)).receipt_email).toBeNull()
   })
 
-  it('takes the address on a support of somebody else’s request too', async () => {
+  it('takes the address on a joining ask of somebody else’s request too', async () => {
     const asked = await ask('asker')
     await accepted(
       {
@@ -240,7 +240,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
     expect((await addressOf('supporter', asked.requestId)).receipt_email).toBe(
       'supporter@example.com',
     )
-    // The asker's own row is untouched by the supporter's address.
+    // The asker's own row is untouched by the joining guest's address.
     expect((await addressOf('asker', asked.requestId)).receipt_email).toBeNull()
   })
 
@@ -316,7 +316,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
     ])
     expect(everything).not.toContain(ADDRESS)
     expect(everything).not.toContain('guest.unique.address')
-    // It is on the support row and nowhere else in the database.
+    // It is on the `song_supports` row and nowhere else in the database.
     const elsewhere = await rows(
       `select table_name, column_name from information_schema.columns
         where table_schema = 'restro' and column_name = 'receipt_email'
@@ -326,7 +326,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
   })
 
   // The night's sweep closes the door, so this runs last.
-  it('clears an address on a support of the night whose hold ended some other way', async () => {
+  it('clears an address on a joining ask of the night whose hold ended some other way', async () => {
     const swept = await ask('swept', { receiptEmail: ADDRESS })
     await held(swept.paymentId)
     // Ended without either of the two settling commands: the row the sweep is the backstop for.

@@ -42,7 +42,7 @@ import { refused, type ServiceResult } from '../results'
 export type Song = typeof songs.$inferSelect
 /** One song request of a night. */
 export type SongRequest = typeof songRequests.$inferSelect
-/** One guest's support of a request, with its own payment (D166). */
+/** One guest's joining ask of a request, with its own payment (D166). */
 export type SongSupport = typeof songSupports.$inferSelect
 /** One row of a venue's song prices (D162 point 4). */
 export type SongPrice = typeof songPrices.$inferSelect
@@ -81,15 +81,15 @@ export const SONG_REFUSALS = [
   /** The same song was played too recently (D168: the venue's same-song cooldown). */
   'song_on_cooldown',
   /**
-   * Nothing of this request is a queue place to stand behind: only a song is supported (D166). A
-   * greeting is never in the queue file and its `place` is always null, so a support of one would
+   * Nothing of this request is a queue place to stand behind: only a song can be joined (D166). A
+   * greeting is never in the queue file and its `place` is always null, so a joining ask of one would
    * hold a guest's money for a place that does not exist (#748). No tap reaches this: the guest's
    * screen offers the button on songs alone, so the code has no words of its own there.
    */
   'not_supportable',
-  /** This guest already supports this request; a second tap changes nothing. */
+  /** This guest has already joined this request; a second tap changes nothing. */
   'already_supporting',
-  /** This guest supports no such request, so there is nothing of his to take back. */
+  /** This guest has joined no such request, so there is nothing of theirs to take back. */
   'not_supporting',
   /** The request has reached the DJ, so the guest can no longer take it back (D163, row 1.15). */
   'already_with_dj',
@@ -115,7 +115,7 @@ export const SONG_REFUSALS = [
   /** The hold has already reached a final state; a repeat changes nothing. */
   'hold_settled',
   /**
-   * The money of this support is not the worker's to take yet: the request is not marked played, or
+   * The money of this joining ask is not the worker's to take yet: the request is not marked played, or
    * the sixty seconds to undo the mark are still running (D163, D164).
    */
   'capture_not_due',
@@ -208,7 +208,7 @@ export const SONG_HOLD_REASONS = [
    */
   'capture_refused',
   /**
-   * Another support's hold, or the asker's own, already stands on this card behind the same
+   * Another joining ask's hold, or the asker's own, already stands on this card behind the same
    * request (#747): this one does not count, and its hold is let go. Nothing was taken.
    */
   'same_card',
@@ -450,9 +450,9 @@ async function lockRequestsWhere(
 }
 
 // ---------------------------------------------------------------------------------------------
-// The supports and their money
+// The joining asks and their money
 
-/** The supports of one request that have not been taken back, oldest first. */
+/** The joining asks of one request that have not been taken back, oldest first. */
 export async function supportsOf(stx: ServiceTx, requestId: string): Promise<SongSupport[]> {
   return await stx.tx
     .select()
@@ -461,7 +461,7 @@ export async function supportsOf(stx: ServiceTx, requestId: string): Promise<Son
     .orderBy(asc(songSupports.supportedAt))
 }
 
-/** This guest's own support of a request, taken back or not. */
+/** This guest's own joining ask of a request, taken back or not. */
 export async function supportOf(
   stx: ServiceTx,
   requestId: string,
@@ -480,15 +480,15 @@ export async function supportOf(
 }
 
 /**
- * What the worker is to do with one supporter's held money (D163), from the request and that
- * supporter's own row alone. **This is the whole of the "a hold can only be captured by a
+ * What the worker is to do with one joining guest's held money (D163), from the request and that
+ * joining guest's own row alone. **This is the whole of the "a hold can only be captured by a
  * play-mark" rule** (#521's acceptance): `capture` is returned for a request marked played and for
  * nothing else, and not even for that while the sixty seconds to undo the mark are still running.
  * Every other outcome — not played, withdrawn, a free-standing greeting refused, the ninety-minute
  * release, the night's sweep — is `release`, which is a release and never a refund (decision log
  * row 1.18): nothing was taken, so there is nothing to give back.
  *
- * A supporter who took his own support back is let go whatever the request does afterwards, so one
+ * A joining guest who took their own joining ask back is let go whatever the request does afterwards, so one
  * guest leaving never costs the others their place (D166).
  */
 export function songPaymentStep(
@@ -507,7 +507,7 @@ export function songPaymentStep(
 }
 
 /**
- * How much of one supporter's hold is taken when the song plays. The whole of it, except where the
+ * How much of one joining guest's hold is taken when the song plays. The whole of it, except where the
  * DJ refused a greeting tied to the song (D169: "Refusing a greeting keeps the song. Only the
  * greeting's money is released"): then the greeting's own share stays behind and the song's price
  * alone is taken. A free-standing greeting refused has no song under it, so nothing is left to take
@@ -569,8 +569,8 @@ export async function songPaymentAccountOf(
 // The queue and the awaiting-play set
 
 /**
- * What a request's payment total is read from (D193): the supports not taken back whose payment
- * stands (`held`, and `captured` once the song is played), and every such support of a free
+ * What a request's payment total is read from (D193): the joining asks not taken back whose payment
+ * stands (`held`, and `captured` once the song is played), and every such joining ask of a free
  * request, which has no payment to wait for (D162). The one place this filter is written, shared by
  * the money and the count so the two cannot drift apart. Used inside a correlated sub-select,
  * derived on every read and stored nowhere; `song_supports_pkey` starts with the tenant and the
@@ -612,7 +612,7 @@ function standingAmount() {
 }
 
 /**
- * How many of a request's supporters are real (#747, D166): the standing supports of
+ * How many of a request's joining guests are real (#747, D166): the standing joining asks of
  * `standingSupportRows`, counted. It orders the **free** block only, and `supporters`, the number
  * every screen shows, is not changed: it still counts every guest who stands behind the request, a
  * tap that never became a hold included.
@@ -628,13 +628,13 @@ function realSupporters() {
  *    the two blocks never interleave;
  * 2. the most money standing on the request (D193, #946). It is `0` on every free request, so it
  *    is flat across the free block and orders the paid block only;
- * 3. the most real supporters (D193, the count of D166). It is `0` on every paid request, so it is flat across the
+ * 3. the most real joining guests (D193, the count of D166). It is `0` on every paid request, so it is flat across the
  *    paid block and orders the free block only: a paid tie is never broken by the count, only by
  *    the earlier ask (two guests at 10 lv hold what one guest at 20 lv holds after a price change);
  * 4. the earliest ask, which breaks every remaining tie in both blocks.
  *
  * So among paid requests the order is the total standing amount, and among free requests the
- * number of standing supporters (D193: nothing is paid on a free song, so the guests who asked for
+ * number of standing joining guests (D193: nothing is paid on a free song, so the guests who asked for
  * it are the only sign of interest), with `is_free` first and the earlier ask breaking a tie in
  * both. Computed on every read, so the order is a fact about the rows and never a number
  * somebody has to keep in step; each key is a correlated primary-key range scan.
@@ -693,7 +693,7 @@ export async function leaveAwaitingSet(stx: ServiceTx, requestId: string): Promi
 /**
  * Fills the awaiting-play set from the queue until it is as big as the venue allows (decision log
  * row 1.7: the working set fills itself, with no accept step for the DJ to tap). Called at the end
- * of every command that can change either side of it — a new request, a support, a withdrawal, a
+ * of every command that can change either side of it — a new request, a joining ask, a withdrawal, a
  * mark, a greeting answered, a release, the sweep, a change to the set's size.
  *
  * A greeting nobody has approved yet never enters the set: nothing a guest typed is shown in the

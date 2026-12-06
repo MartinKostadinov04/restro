@@ -1,4 +1,4 @@
-// What a guest is shown as held (#735; rule 8): the support row's amount, once, never that amount
+// What a guest is shown as held (#735; rule 8): the `song_supports` row's amount, once, never that amount
 // plus the greeting's share, which it already holds. Pure; the same figure against the database is
 // proved in `greetings.test.ts`.
 import fc from 'fast-check'

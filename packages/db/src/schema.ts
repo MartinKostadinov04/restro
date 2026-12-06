@@ -2840,7 +2840,7 @@ export const PAYMENT_STATES = [
 
 /**
  * The states in which a song's payment stands (#747, D166): the provider's authorisation holds, and
- * the song's money was taken once it played. A song support counts toward the queue order only
+ * the song's money was taken once it played. A song's joining ask counts toward the queue order only
  * then; `cancelling` is left out although it may still be captured, because the guest's own screen
  * already shows it as ended.
  */
@@ -2948,7 +2948,7 @@ const PAYMENT_STEP_LINE_INVALID = sql.raw(
 /**
  * The kinds of payment (D136 12.1, #582; D163, #521): lines of a table's bill paid by card
  * (`on_bill`), a pay-first order paid before it reaches the POS (`pay_first`), a reservation's
- * prepayment (`prepayment`), and one guest's support of a song request (`song_request`). The last
+ * prepayment (`prepayment`), and one guest's joining ask of a song request (`song_request`). The last
  * two have no table, no sitting and no POS step, and each carries the row it is for.
  */
 export const PAYMENT_KINDS = ['on_bill', 'pay_first', 'prepayment', 'song_request'] as const
@@ -2985,8 +2985,8 @@ export const payments = restro.table(
      */
     reservationId: text('reservation_id'),
     /**
-     * The song request this payment supports (D163, #521); null for every other kind. One request
-     * has one payment per supporter, each the full one price (D166), so several payments point at
+     * The song request this payment belongs to (D163, #521); null for every other kind. One request
+     * has one payment per joining guest, each the full one price (D166), so several payments point at
      * one request and the row that says which guest's it is lives in `song_supports`.
      */
     songRequestId: text('song_request_id'),
@@ -3172,7 +3172,7 @@ export const payments = restro.table(
     check('payments_id_format', sql`${t.id} ~ '^py_[0-9A-Za-z]+$'`),
     check('payments_kind', sql`${t.kind} in ${sqlWords(PAYMENT_KINDS)}`),
     // A table's payment has its table and sitting and neither a reservation nor a song request; a
-    // prepayment has its reservation alone; a song request's support has its request alone (#582,
+    // prepayment has its reservation alone; a song request's joining ask has its request alone (#582,
     // D136 12.1; #521, D163).
     check(
       'payments_table_or_reservation',
@@ -4864,17 +4864,17 @@ export const SONG_GREETING_STATES = ['waiting', 'approved', 'refused'] as const
 /**
  * One song request (`sq_`, D162 to D170): what was asked for, what it costs, where it stands and
  * what the DJ did with it. One live request per song per night at a venue; a second guest asking
- * for the same song supports this one (D166) and gets his own `song_supports` row and his own
+ * for the same song joins this one (D166) and gets their own `song_supports` row and their own
  * `payments` row against it (row 1.10a point 5) — never a bigger number on one row.
  *
  * It carries **no table and no sitting** (D170): the guest's session knows the table, and the
  * request deliberately never does. The guest is his session's sha-256 and nothing else (D165): no
  * profile, no phone, no device, and nothing of him on this row but the name he typed.
- * `guest_session_hash` and `guest_name` are the guest who asked; each later supporter's own are on
- * his support row — and so is the one address a paying guest may leave for the provider's own
+ * `guest_session_hash` and `guest_name` are the guest who asked; each later joining guest's own are on
+ * their `song_supports` row — and so is the one address a paying guest may leave for the provider's own
  * payment confirmation, which lives no longer than his hold (`song_supports.receipt_email`, D189).
  *
- * `amount_minor` is what one supporter pays and is stored on every request always, free ones
+ * `amount_minor` is what one joining guest pays and is stored on every request always, free ones
  * included, with the `song_prices` row that priced it (row 1.10a points 1 and 4): a price change
  * mid-night never re-prices this row. Order is `(priority, asked_at)` computed on read, never a
  * stored position (point 2); `supporters` is the count D166 orders by, kept here because the
@@ -4914,7 +4914,7 @@ export const songRequests = restro.table(
     actionId: text('action_id'),
     /** Whether it was asked without paying (D162): queued behind every paid request. */
     isFree: boolean('is_free').notNull().default(false),
-    /** What one supporter pays, in minor units; 0 on a free request (rule 8). */
+    /** What one joining guest pays, in minor units; 0 on a free request (rule 8). */
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
     /** ISO 4217, upper case: the price row's. */
     currency: text('currency').notNull(),
@@ -4951,14 +4951,14 @@ export const songRequests = restro.table(
       columns: [t.tenantId, t.priceId],
       foreignColumns: [songPrices.tenantId, songPrices.id],
     }),
-    // One live request per song per night: a later ask for the same song supports it (D166). Once
+    // One live request per song per night: a later ask for the same song joins it (D166). Once
     // it is settled and the cooldown has passed, the song may be asked for again.
     uniqueIndex('song_requests_live_song_unique')
       .on(t.tenantId, t.venueId, t.serviceDate, t.songId)
       .where(sql`${t.songId} is not null and ${t.settledAt} is null`),
     // The night's queue, read in order and filtered by status.
     index('song_requests_night_idx').on(t.venueId, t.serviceDate, t.askedAt),
-    // The requests this guest asked for himself (his supports are his own rows).
+    // The requests this guest asked for themselves (their joining asks are their own rows).
     index('song_requests_session_idx').on(t.tenantId, t.guestSessionHash, t.askedAt.desc()),
     // The release sweep: the requests whose time is running out (D163). Since D193 a free request
     // carries a release time too, and it held nothing to release.
@@ -5037,16 +5037,16 @@ export const songRequests = restro.table(
 )
 
 /**
- * One guest's support of one request (D166; decision log row 1.5 and row 1.10a point 5): the row
+ * One guest's joining ask of one request (D166; decision log row 1.5 and row 1.10a point 5): the row
  * that says this session asked for this song and what it paid. The guest who asked first has one
- * too, so a request's supporters are exactly its support rows and `supporters` is their count.
+ * too, so a request's joining guests are exactly its `song_supports` rows and `supporters` is their count.
  *
- * Each row carries **its own payment** (`payments`, kind `song_request`), because every supporter
+ * Each row carries **its own payment** (`payments`, kind `song_request`), because every joining guest
  * pays the full one price and a refusal releases every one of them separately. A free request's
- * rows have no payment. Each supporter chooses for himself whether his name shows (D162), so the
+ * rows have no payment. Each joining guest chooses for themselves whether their name shows (D162), so the
  * name is here and not only on the request.
  *
- * This is the one row a supporter's own phone reads: his session's sha-256 is the whole of his
+ * This is the one row a joining guest's own phone reads: their session's sha-256 is the whole of their
  * identity, and nothing joins one session to another, to a table or to a person. The one address a
  * guest may leave, for the provider's own payment confirmation, is here too and lives no longer
  * than his hold (`receipt_email`, D189).
@@ -5066,21 +5066,21 @@ export const songSupports = restro.table(
     /**
      * The phone's action id for the tap that wrote this row, which is what makes a lost answer
      * harmless: the same tap again is answered with this row instead of being refused. It is the
-     * row's own key and not the payment's, because **a free support has no payment** to carry one
-     * (`payment_id` below) — reaching the support through its payment made the guarantee hold for a
+     * row's own key and not the payment's, because **a free joining ask has no payment** to carry one
+     * (`payment_id` below) — reaching the joining ask through its payment made the guarantee hold for a
      * paid tap and not for a free one (#751). Null on a row written before migration `0071`.
      *
      * **A known limit, because this is one row per guest per request and not one row per tap.** A
-     * guest who takes his support back and stands behind the request again reuses this row, and the
+     * guest who takes their joining ask back and stands behind the request again reuses this row, and the
      * newest tap's id overwrites the one before it: so a stale replay of a tap older than the
      * current one finds nothing and is refused `already_supporting`. The alternative, keeping the
      * first tap's id, would leave the newest tap with no idempotency at all, and a row per tap is
      * not worth a table for a corner two taps and a withdrawal deep. What must never happen is a
-     * replay reviving a support the guest deliberately withdrew, which is why the lookup in
+     * replay reviving a joining ask the guest deliberately withdrew, which is why the lookup in
      * `core/service/songs/ask.ts` matches withdrawn rows too and answers from them rather than
      * walking on into the insert.
      *
-     * Cleared by the night's sweep (`song_night.sweep`), on every support of the night, free ones
+     * Cleared by the night's sweep (`song_night.sweep`), on every joining ask of the night, free ones
      * included; the same sweep clears `card_hash` and `receipt_email`.
      */
     actionId: text('action_id'),
@@ -5101,7 +5101,7 @@ export const songSupports = restro.table(
      * and by the night's sweep, which clears it with the card hash for anything that ended without
      * one. So a guest's address never outlives his hold.
      *
-     * It is here, on the guest's own support row, and **not on `payments`**: `song_supports` exists
+     * It is here, on the guest's own `song_supports` row, and **not on `payments`**: `song_supports` exists
      * only for song requests, and the create-hold call takes the address from this row alone, so no
      * bill payment, group payment or booking prepayment can put one in front of the payment
      * provider, and D125 3.7 stays whole for them by construction. Do not read that as "only a song
@@ -5115,7 +5115,7 @@ export const songSupports = restro.table(
     receiptEmail: text('receipt_email'),
     /** This guest's payment; null only on a free request, which has none (D162). */
     paymentId: text('payment_id'),
-    /** Whether this support was free: the switch that says whether it has a payment. */
+    /** Whether this joining ask was free: the switch that says whether it has a payment. */
     isFree: boolean('is_free').notNull().default(false),
     /**
      * What this guest pays, in minor units; 0 when free (rule 8). The request's one price, plus the
@@ -5124,21 +5124,21 @@ export const songSupports = restro.table(
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
     /**
      * The part of `amount_minor` that pays for a tied greeting (D169: a greeting has its own price,
-     * separate from the request's). 0 on every other support. "Refusing a greeting keeps the song.
+     * separate from the request's). 0 on every other joining ask. "Refusing a greeting keeps the song.
      * Only the greeting's money is released" — so a refused greeting is not a release of this whole
      * hold: the capture takes `amount_minor - greeting_minor` and the rest of the hold goes back.
      * Keeping the two parts apart on the row is what makes that a fact rather than a recomputation.
      */
     greetingMinor: bigint('greeting_minor', { mode: 'number' }).notNull().default(0),
     supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
-    /** When this guest took his own support back (D166), leaving the others' standing. */
+    /** When this guest took their own joining ask back (D166), leaving the others' standing. */
     withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
     /**
-     * The sha-256 of the card key behind this support's hold (#747), so a second support on the same
+     * The sha-256 of the card key behind this joining ask's hold (#747), so a second joining ask on the same
      * card behind one request can be told from a second guest. A hash, never the key; backend only
      * (never in a log line, the queue file, a snapshot or the guest API); compared only within one
      * venue's request; null where the key was null (no charge yet, or the provider did not say),
-     * for a free support, and once the night's sweep has cleared it. No unique index: one card may
+     * for a free joining ask, and once the night's sweep has cleared it. No unique index: one card may
      * legitimately stand behind two different requests.
      */
     cardHash: text('card_hash'),
@@ -5149,7 +5149,7 @@ export const songSupports = restro.table(
       name: 'song_supports_pkey',
       columns: [t.tenantId, t.songRequestId, t.guestSessionHash],
     }),
-    // One tap writes one support, as it writes one request and one payment (`song_requests`,
+    // One tap writes one joining ask, as it writes one request and one payment (`song_requests`,
     // `payments`, `payment_holds`, `sent_orders` all declare the same pair). Nulls pass a unique
     // constraint, so the rows written before `0071` need no backfill.
     unique('song_supports_tenant_id_action_id_unique').on(t.tenantId, t.actionId),
@@ -5164,11 +5164,11 @@ export const songSupports = restro.table(
       columns: [t.tenantId, t.paymentId],
       foreignColumns: [payments.tenantId, payments.id],
     }),
-    // One payment supports one request once.
+    // One payment belongs to one joining ask, once.
     uniqueIndex('song_supports_payment_unique')
       .on(t.tenantId, t.paymentId)
       .where(sql`${t.paymentId} is not null`),
-    // This guest's own requests and supports: the only read his phone ever makes (D165).
+    // This guest's own requests and joining asks: the only read their phone ever makes (D165).
     index('song_supports_session_idx').on(t.tenantId, t.guestSessionHash, t.supportedAt.desc()),
     check('song_supports_request_id_format', sql`${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$'`),
     check(
@@ -5191,7 +5191,7 @@ export const songSupports = restro.table(
       'song_supports_guest_name',
       sql`${t.guestName} is null or length(btrim(${t.guestName})) between 1 and 40`,
     ),
-    // A free support has no payment and costs nothing; a paid one has its own payment row.
+    // A free joining ask has no payment and costs nothing; a paid one has its own payment row.
     check(
       'song_supports_payment',
       sql`case when ${t.isFree} then ${t.paymentId} is null and ${t.amountMinor} = 0 else ${t.paymentId} is not null and ${t.amountMinor} > 0 end`,

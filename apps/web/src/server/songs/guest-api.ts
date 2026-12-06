@@ -121,12 +121,12 @@ async function bodyOf(request: Request): Promise<unknown | null> {
 
 /**
  * What a command owes the worker, queued in the command's own transaction: its payment steps, and
- * the room's song queue file, which this ask, support or withdrawal has just moved (#525).
+ * the room's song queue file, which this ask, joining ask or withdrawal has just moved (#525).
  *
- * **A support moves the queue** (#528): the file carries each request's `supporters` count, which
- * is what the queue is ordered by (D166), so a support that did not queue this job would leave the
+ * **A joining ask moves the queue** (#528): the file carries each request's `supporters` count, which
+ * is what the queue is ordered by (D166), so a joining ask that did not queue this job would leave the
  * whole room reading a stale list. The job is the file's only writer (rule 1, D122 §9) and it rides
- * in the accepted write's own transaction (the outbox of #592): the support counts and the file is
+ * in the accepted write's own transaction (the outbox of #592): the joining ask counts and the file is
  * owed, or neither happened.
  */
 function queueSteps(
@@ -238,10 +238,10 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
  * sent or answered: there is one price and no bidding.
  *
  * **Atomic, or no money at all.** The command alone decides: it takes the night's row and the
- * request's row, refuses a request that is finished or a second support from the same guest, writes
- * his support row and his payment row, and owes the worker the hold and the queue file in the same
+ * request's row, refuses a request that is finished or a second joining ask from the same guest, writes
+ * their `song_supports` row and their payment row, and owes the worker the hold and the queue file in the same
  * transaction. Nothing here writes, publishes or calls a provider (rule 1, rule 7, D127). The
- * action id is the idempotency key: the same tap again answers with the support it already made.
+ * action id is the idempotency key: the same tap again answers with the joining ask it already made.
  */
 export async function handleSongSupport(request: Request, deps: SongsApiDeps): Promise<Response> {
   const parsed = SongSupportRequestSchema.safeParse(await bodyOf(request))

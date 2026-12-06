@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Tonight's queue, the one screen where a guest sees somebody else's request (#528). What is held
-// here is what the ticket's acceptance asks of the screen: a support button on a waiting request
+// here is what the ticket's acceptance asks of the screen: a joining ask button on a waiting request
 // that is not already his, none on one that is with the DJ (that set does not move, D164) and none
 // on one he already stands behind (a guest counts once, D166) — and **no amount anywhere on it**
 // (row 1.3: one price, no bidding, so the queue never shows what anybody paid).
@@ -98,14 +98,14 @@ function draw(songs: SongsBinding, locale: 'en_US' | 'bg_BG' = 'en_US'): void {
 }
 
 describe('tonight’s queue on the guest’s screen (#528)', () => {
-  it('offers one support per waiting request that is not already his, and none elsewhere', () => {
+  it('offers one joining ask per waiting request that is not already theirs, and none elsewhere', () => {
     draw(bind())
     expect(screen.getAllByTestId('queue-item')).toHaveLength(3)
     const buttons = screen.getAllByTestId('queue-support')
     expect(buttons).toHaveLength(1)
     // The one button is on the waiting request he does not stand behind yet.
     expect(buttons[0]?.getAttribute('aria-label')).toBe('Ask for it too: Song A by Artist A')
-    // His own is marked instead of offered a second support.
+    // Their own is marked instead of offered a second joining ask.
     expect(screen.getAllByTestId('queue-mine')).toHaveLength(1)
   })
 
@@ -151,7 +151,7 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     expect(screen.getAllByText('Tonight’s queue')).toHaveLength(1)
   })
 
-  it('holds every support while one is in flight, and says which one is going', () => {
+  it('holds every joining ask while one is in flight, and says which one is going', () => {
     draw(bind({ supporting: WAITING }))
     const button = screen.getAllByTestId('queue-support')[0]
     expect(button?.hasAttribute('disabled')).toBe(true)

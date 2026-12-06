@@ -323,7 +323,7 @@ function prepaymentKit(
 }
 
 /**
- * One supporter's song-request hold (#523): the same helpers as the prepayment's, bound to the
+ * One joining guest's song-request hold (#523): the same helpers as the prepayment's, bound to the
  * job's payment. It needs no guest email, no POS and no platform gate — a request the venue's
  * module switch has closed is never asked for, and a hold already made is ended whatever the switch
  * says afterwards (`command-modules.ts`).
@@ -3512,7 +3512,7 @@ export async function preparePayment(
   const stored = await storedPayment(env, target)
   // A booking's prepayment has no table and no POS step: its own route (#582).
   if (stored?.kind === 'prepayment') return preparePrepayment(prepaymentKit(env, target, deps))
-  // One supporter's song-request hold, likewise (#523): held at the ask, taken on the play-mark.
+  // One joining guest's song-request hold, likewise (#523): held at the ask, taken on the play-mark.
   if (stored?.kind === 'song_request') return prepareSongHold(songHoldKit(env, target, deps))
   let last: string | null = null
   const started = env.now().getTime()

@@ -131,8 +131,8 @@ describe('the stage of a request', () => {
     expect(songStage(request({ moneyState: 'awaiting_guest' })).kind).toBe('card')
   })
 
-  it('is the card step for a supporter whose own hold does not stand, whoever asked (#747)', () => {
-    // The row a supporter's phone gets is built from his own support's payment, so the gate reads
+  it('is the card step for a joining guest whose own hold does not stand, whoever asked (#747)', () => {
+    // The row a joining guest's phone gets is built from their own joining ask's payment, so the gate reads
     // that guest's state and never the asker's: a lost answer leaves him on the card form.
     const mine = { status: 'waiting', canWithdraw: true, withdrawn: false }
     for (const moneyState of ['priced', 'awaiting_guest']) {
@@ -471,9 +471,9 @@ describe('what the host binds', () => {
   })
 })
 
-// Popularity (#528): the support's own wire, and tonight's queue as the screen draws it.
+// Popularity (#528): the joining ask's own wire, and tonight's queue as the screen draws it.
 
-describe('what a guest’s phone sends to support a request (#528)', () => {
+describe('what a guest’s phone sends to join a request (#528)', () => {
   const support = {
     organization: ORG,
     venue: VENUE,
@@ -555,7 +555,7 @@ describe('tonight’s queue as the screen draws it (#528)', () => {
     expect(view.waitingTotal).toBe(7)
   })
 
-  it('counts a support he took back as none of his: he may stand behind it again', () => {
+  it('counts a joining ask they took back as none of theirs: they may stand behind it again', () => {
     const view = songQueueViewOf(file, [{ id: REQUEST, withdrawn: true }])
     expect(view.waiting[0]?.mine).toBe(false)
   })

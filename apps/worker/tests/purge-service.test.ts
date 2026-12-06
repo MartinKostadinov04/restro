@@ -335,7 +335,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
 
   /**
    * One night of song requests (#521): the night row, the price it was asked at, a request the DJ
-   * marked played, the supporter whose hold paid for it with his payment, the night's
+   * marked played, the joining guest whose hold paid for it with their payment, the night's
    * awaiting-play row and the cooldown of the song he asked for. `until` is the payment's
    * `retain_until`.
    */
@@ -1214,9 +1214,9 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await logged()).toHaveLength(1)
   })
 
-  it('erases a night of song requests on its date, the supporter before his payment (#521)', async () => {
+  it('erases a night of song requests on its date, the joining guest before their payment (#521)', async () => {
     const { venueId: v } = await venueWithTable('Song Bar')
-    // Past the record cutoff: everything of that night goes, and the supporter's row must go
+    // Past the record cutoff: everything of that night goes, and the joining guest's row must go
     // before his payment or the payment's own 18 months could not be served at all.
     const gone = await songNight(v, RECORD_DUE, UNTIL_DUE)
     // Older than 31 days but not yet 18 months: the night's working rows go, the request and the
@@ -1286,10 +1286,10 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     }
   })
 
-  it("lets a supporter's row go with his payment, before his request is 18 months old (#521)", async () => {
+  it("lets a joining guest's row go with their payment, before their request is 18 months old (#521)", async () => {
     const { venueId: v } = await venueWithTable('Boundary Bar')
     // The night is not yet past the record cutoff, so the request itself stays; the payment
-    // settled a moment over 18 months ago, so the money is due. Erasing it with the supporter's
+    // settled a moment over 18 months ago, so the money is due. Erasing it with the joining guest's
     // row still naming it would abort the whole run.
     const edge = await songNight(v, RECORD_KEPT, UNTIL_DUE)
     const result = await purgeService({ purgePool }, { tenantId, now: NOW })

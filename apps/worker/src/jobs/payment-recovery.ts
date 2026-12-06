@@ -29,7 +29,7 @@
 //   finds a warning already raised and writes nothing. A captured one whose receipt still has
 //   neither a number nor a to-do `PREPAYMENT_RECEIPT_REACH_MS` after the capture (#585) is
 //   prepared again: that run issues it, or hands it to the till (`not_reached`).
-// - takes one supporter's song-request hold on (#523, `./song-holds.ts`): it has no table either,
+// - takes one joining guest's song-request hold on (#523, `./song-holds.ts`): it has no table either,
 //   so none of the table's rules is its, and it is never reported stuck. A held one is prepared
 //   once its request is settled or its play-mark's undo window has passed (`songStepDue`: the
 //   command's own step was lost), and **read back before the provider's authorisation deadline**
@@ -113,7 +113,7 @@ export interface RecoveryRow {
    */
   readonly overdueMs?: number | null
   /**
-   * A song request's hold has a step to take (#523): the supporter took his support back, or the
+   * A song request's hold has a step to take (#523): the joining guest took their joining ask back, or the
    * request is settled one way or another — the play-mark past its undo window included. Left out
    * for every other kind.
    */
@@ -127,7 +127,7 @@ export interface RecoveryRow {
 }
 
 /**
- * What a pass does about one supporter's song-request hold (#523). Pure. It has no table, so none
+ * What a pass does about one joining guest's song-request hold (#523). Pure. It has no table, so none
  * of the table's rules is its, and it is never reported stuck: that alert is the table payment's.
  */
 function songHoldActions(row: RecoveryRow): readonly RecoveryAction[] {
@@ -288,7 +288,7 @@ export async function recoverPayments(
                   where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
                     and l.kind = 'reservation.prepayment' and l.to_state = 'due'),
                 ${payments.captureBefore})) * 1000)::text end`,
-            // A song request's hold with a step to take (#523): its supporter took his support
+            // A song request's hold with a step to take (#523): its joining guest took their joining ask
             // back, or the request is settled - a play-mark past the DJ's undo window included.
             // `songPaymentStep` decides again under the locks; this only says "look at it".
             songStepDue: sql<boolean>`${payments.kind} = 'song_request' and exists (select 1

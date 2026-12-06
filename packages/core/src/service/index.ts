@@ -884,7 +884,7 @@ export {
   SHARED_DEVICE_IDLE_SECONDS,
 } from './shared-device'
 export { SITTING_END_REASONS, type SittingEndReason } from './sittings'
-// Song requests (#521, #523; D162 to D171): what the worker needs to drive one supporter's hold.
+// Song requests (#521, #523; D162 to D171): what the worker needs to drive one joining guest's hold.
 // A guest's phone and the song requests (#524; D165, D170): the door the web app's guest routes use.
 export {
   type AskForSongInput,

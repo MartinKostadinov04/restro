@@ -400,7 +400,7 @@ export type PublishBookingJob = z.output<typeof PublishBookingJobSchema>
 
 /**
  * A venue's song queue is written at most once every this many seconds (#525): in a full room the
- * queue moves with every ask, every support and every mark, and the phones read the file at the
+ * queue moves with every ask, every joining ask and every mark, and the phones read the file at the
  * cache's own 15 seconds anyway, so the writes within one window are merged into one (the waiting
  * job of the key is replaced, `ONE_RUN_PER_GROUP_JOBS`). Short enough that a guest who has just
  * asked sees himself in the room's list on his next look, long enough that a hundred asks in a
