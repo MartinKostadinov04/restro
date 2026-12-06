@@ -309,7 +309,7 @@ export const SENTENCES = {
   'settings.changed': (l, c) =>
     c.say('lg_settings', {
       what: (l.setting.length === 0 ? ['setting'] : l.setting)
-        .map((word) => c.say(`lg_w_${word}`))
+        .map((word) => c.say(`lg_w_${word}`, { source: c.source }))
         .join(', '),
     }),
   // A role change names the role and how many abilities it holds now (#366): a default role the

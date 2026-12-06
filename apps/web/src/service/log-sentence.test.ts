@@ -379,13 +379,24 @@ describe("the Log's sentences", () => {
       'Settings changed: a table’s tag',
     )
     expect(logSentence(line('settings.changed', { setting: ['table_link'] }), en)).toBe(
-      'Settings changed: a table’s link',
+      'Settings changed: the Mistral table a table stands for',
     )
     expect(logSentence(line('settings.changed', { setting: ['tables_removed'] }), en)).toBe(
-      'Settings changed: tables removed',
+      'Settings changed: gone tables removed',
     )
     expect(logSentence(line('settings.changed', { setting: ['tables_archived'] }), en)).toBe(
-      'Settings changed: tables archived automatically',
+      'Settings changed: gone tables removed automatically',
+    )
+    // The link's word names the POS the table belongs to; the other two carry no name.
+    const bgCtx = context('bg', new Set())
+    expect(logSentence(line('settings.changed', { setting: ['table_link'] }), bgCtx)).toBe(
+      'Променени настройки: масата в Mistral, на която отговаря маса',
+    )
+    expect(logSentence(line('settings.changed', { setting: ['tables_removed'] }), bgCtx)).toBe(
+      'Променени настройки: премахнати изчезнали маси',
+    )
+    expect(logSentence(line('settings.changed', { setting: ['tables_archived'] }), bgCtx)).toBe(
+      'Променени настройки: автоматично премахнати изчезнали маси',
     )
     expect(logSentence(line('guard.tripped', { guard: 'cap' }), en)).toBe(
       'A guard stopped an order over the limit',
