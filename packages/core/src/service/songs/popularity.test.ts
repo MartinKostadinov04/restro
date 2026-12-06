@@ -495,7 +495,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(first)).toBeLessThan(await indexIn(second))
   })
 
-  it('leaves a withdrawn support out of the free block's count (#747, D193)', async () => {
+  it('leaves a withdrawn support out of the free block count (#747, D193)', async () => {
     const first = await askFree('y6', await freshSong())
     expect((await supportTap('y7', first, randomUUID(), false)).status).toBe('accepted')
     const second = await askFree('y8', await freshSong())
