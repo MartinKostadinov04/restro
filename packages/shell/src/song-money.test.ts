@@ -162,10 +162,10 @@ describe('which line is true for a song request', () => {
 
   it("says Menu design's two sentences, character for character (D105)", () => {
     expect(EN.services.songMoney.sameCard).toBe(
-      'This card already supports this song, so nothing was taken. To support it too, pay with another card.',
+      'This song was already asked for with this card, so nothing was taken. To ask for it too, pay with another card.',
     )
     expect(BG.services.songMoney.sameCard).toBe(
-      'С тази карта вече е подкрепена тази песен, затова нищо не е взето. За да я подкрепите и вие, платете с друга карта.',
+      'С тази карта тази песен вече е поискана, затова нищо не е взето. За да я поискате и вие, платете с друга карта.',
     )
   })
 

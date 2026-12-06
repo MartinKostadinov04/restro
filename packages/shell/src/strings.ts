@@ -1204,7 +1204,7 @@ const EN: Strings = {
       nightEnded: 'The night ended · nothing was taken',
       notCompleted: 'The payment wasn’t completed · nothing was taken',
       sameCard:
-        'This card already supports this song, so nothing was taken. To support it too, pay with another card.',
+        'This song was already asked for with this card, so nothing was taken. To ask for it too, pay with another card.',
     },
     paying: {
       billTitle: 'Your table’s bill',
@@ -1578,12 +1578,12 @@ const EN: Strings = {
       withDj: 'With the DJ now.',
       place: (place) => `Number ${place} in the queue.`,
       wanted: (count) => (count === 1 ? '1 guest wants it.' : `${count} guests want it.`),
-      support: 'Support',
+      support: 'Ask for it too',
       supporting: 'Sending…',
-      supportSong: (title, artist) => `Support ${title} by ${artist}`,
-      mine: 'You already support this request.',
+      supportSong: (title, artist) => `Ask for it too: ${title} by ${artist}`,
+      mine: 'You already asked for this song.',
       hint: (price) =>
-        `Support a song for ${price}, the same price as a request. The more guests want a song, the higher it goes in the queue.`,
+        `Asking for a song in the queue costs ${price}, the same as a new request. The more guests ask for a song, the higher it goes in the queue.`,
       more: (count) => `And ${count} more waiting.`,
     },
     report: {
@@ -1609,7 +1609,7 @@ const EN: Strings = {
     refusal: {
       not_taking: 'Song requests are closed right now.',
       song_on_cooldown: 'This song played a moment ago. Choose another one.',
-      already_supporting: 'You already support this request. Choose another song.',
+      already_supporting: 'You already asked for this song. Choose another one.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
@@ -1916,7 +1916,7 @@ const BG: Strings = {
       nightEnded: 'Вечерта свърши · нищо не е взето',
       notCompleted: 'Плащането не беше завършено · нищо не е взето',
       sameCard:
-        'С тази карта вече е подкрепена тази песен, затова нищо не е взето. За да я подкрепите и вие, платете с друга карта.',
+        'С тази карта тази песен вече е поискана, затова нищо не е взето. За да я поискате и вие, платете с друга карта.',
     },
     paying: {
       billTitle: 'Сметката на масата',
@@ -2299,12 +2299,12 @@ const BG: Strings = {
       withDj: 'При диджея е в момента.',
       place: (place) => `На място ${place} в опашката.`,
       wanted: (count) => (count === 1 ? '1 гост я иска.' : `${count} гости я искат.`),
-      support: 'Подкрепи',
+      support: 'Поискай я и ти',
       supporting: 'Изпращане…',
-      supportSong: (title, artist) => `Подкрепи ${title} на ${artist}`,
-      mine: 'Вече подкрепяте тази заявка.',
+      supportSong: (title, artist) => `Поискай я и ти: ${title} на ${artist}`,
+      mine: 'Вече поискахте тази песен.',
       hint: (price) =>
-        `Подкрепата струва ${price}, колкото и заявката. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
+        `Да поискате песен от опашката струва ${price}, колкото и нова заявка. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
       more: (count) => `И още ${count} в опашката.`,
     },
     report: {
@@ -2330,7 +2330,7 @@ const BG: Strings = {
     refusal: {
       not_taking: 'В момента заявките са спрени.',
       song_on_cooldown: 'Тази песен току-що беше пусната. Изберете друга.',
-      already_supporting: 'Вече подкрепяте тази заявка. Изберете друга песен.',
+      already_supporting: 'Вече поискахте тази песен. Изберете друга.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',

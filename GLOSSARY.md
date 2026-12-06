@@ -401,11 +401,11 @@ A venue's song requests for the current service day, in the order they will reac
 _Avoid_: playlist, bids, list
 
 **Awaiting-play set**:
-The handful of requests that are with the DJ now, in the order they entered it. He plays them in whatever order he likes. Its size is a venue setting the DJ can change from his own screen; a request leaves the set only when he marks it.
+The handful of requests that are with the DJ now, in the order they entered it. They play them in whatever order they like. Its size is a venue setting the DJ can change from their own screen; a request leaves the set only when they mark it.
 _Avoid_: lock window, buffer, freeze, up next
 
 **Requests open**:
-The venue is taking new requests tonight. The DJ opens and closes requests himself during the night; the only setting is the automatic stop.
+The venue is taking new requests tonight. The DJ opens and closes requests themselves during the night; the only setting is the automatic stop.
 _Avoid_: intake on, accepting, queue open
 
 **Requests closed**:
@@ -413,7 +413,7 @@ The venue is taking no new requests tonight. What is already in the queue is una
 _Avoid_: intake off, paused, queue closed
 
 **Played**:
-A song request the DJ marked as played. Its holds are captured, after a short window in which he can undo the mark.
+A song request the DJ marked as played. Its holds are captured, after a short window in which they can undo the mark.
 
 **Not played**:
 A song request the DJ marked as not played, with a reason. Its holds are released at once, and no money is ever taken.
