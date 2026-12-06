@@ -8,7 +8,12 @@ import { isLocale, type NodeId } from '@restro/core'
 import { fieldValues, jobRuns, type ReadTx, sourceRecords } from '@restro/db'
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 
-import type { AbsenceHeldView, HeldSync, MenuChangedALotView } from '@/server/integration/view'
+import type {
+  AbsenceHeldView,
+  HeldSync,
+  MenuChangedALotView,
+  NoteCodeView,
+} from '@/server/integration/view'
 
 /** The kind the worker gives the run of a full pull. */
 const FULL_PULL_KIND = 'barsy_full_pull'
@@ -53,6 +58,26 @@ export function menuChangedALotOf(details: unknown): MenuChangedALotView | null 
   const { hidden, added, active } = changed as Record<string, unknown>
   if (!isCount(hidden) || !isCount(added) || !isCount(active)) return null
   return { hidden, added, active }
+}
+
+/** A note code as the worker writes it: lower-case words joined by `_`. */
+const NOTE_CODE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
+
+/**
+ * The `note_codes` of a run's details (`[{ code, count? }]`, written by the floor read, #942), or
+ * an empty list when the run has none. An entry that does not look as expected is left out.
+ */
+export function noteCodesOf(details: unknown): NoteCodeView[] {
+  if (typeof details !== 'object' || details === null) return []
+  const notes = (details as { note_codes?: unknown }).note_codes
+  if (!Array.isArray(notes)) return []
+  return notes.flatMap((note: unknown): NoteCodeView[] => {
+    if (typeof note !== 'object' || note === null) return []
+    const { code, count } = note as Record<string, unknown>
+    if (typeof code !== 'string' || !NOTE_CODE_PATTERN.test(code)) return []
+    if (count === undefined) return [{ code, count: null }]
+    return isCount(count) ? [{ code, count }] : []
+  })
 }
 
 /** A held conclusion and the venue (ours, `vn_…`) of the run that held it; null: an older run, which names none. */

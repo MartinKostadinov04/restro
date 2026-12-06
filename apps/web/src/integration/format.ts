@@ -85,3 +85,21 @@ export const KNOWN_REFUSAL_CODES = [
 export function isKnownRefusalCode(code: string): code is (typeof KNOWN_REFUSAL_CODES)[number] {
   return (KNOWN_REFUSAL_CODES as readonly string[]).includes(code)
 }
+
+/**
+ * The note codes the history words (`details.note_codes`, #942: the floor read's). A code it does
+ * not know is said with a neutral line, never shown as it is.
+ */
+export const KNOWN_NOTE_CODES = [
+  'floor_paused',
+  'floor_skipped',
+  'floor_refused',
+  'floor_incomplete',
+  'floor_failed',
+  'floor_claimed_elsewhere',
+  'floor_bars_unkeyed',
+] as const
+
+export function isKnownNoteCode(code: string): code is (typeof KNOWN_NOTE_CODES)[number] {
+  return (KNOWN_NOTE_CODES as readonly string[]).includes(code)
+}

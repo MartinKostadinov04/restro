@@ -65,6 +65,15 @@ export interface MenuChangedALotView {
   readonly active: number
 }
 
+/**
+ * One coded note of a run (`details.note_codes`, #942): a fixed code the run history words in the
+ * reader's language, and a count where one belongs. Never the worker's own text.
+ */
+export interface NoteCodeView {
+  readonly code: string
+  readonly count: number | null
+}
+
 /** The latest complete full pull of a venue, when it was held (nothing was hidden). */
 export interface HeldSync extends AbsenceHeldView {
   /** When that pull finished (ISO). */
@@ -98,6 +107,8 @@ export interface RunView {
     readonly absenceHeld?: AbsenceHeldView
     /** Set when this complete read changed the menu a lot and was adopted as read (D191). */
     readonly menuChangedALot?: MenuChangedALotView
+    /** What the run said as codes (the floor read, #942); absent on runs that wrote text notes. */
+    readonly noteCodes?: readonly NoteCodeView[]
   } | null
 }
 

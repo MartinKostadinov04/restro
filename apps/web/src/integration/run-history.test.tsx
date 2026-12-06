@@ -438,3 +438,207 @@ describe('the run history (collapsed: one line, the list under a button)', () =>
     expect(screen.getByText('Other')).toBeTruthy()
   })
 })
+
+// #942: a floor read that held its absence conclusion says so, in tables and in words; every note
+// it writes is a code the history words in the reader's language, never the code itself.
+describe('the run history of a floor read (#942)', () => {
+  const floorRun = (
+    details: NonNullable<ReturnType<typeof run>['details']>,
+    status = 'completed',
+  ) =>
+    run({
+      kind: 'floor_read',
+      status: status as 'completed' | 'failed',
+      counters: { tables_listed: 16, tables_created: 16, tables_vanished: 0 },
+      details,
+    })
+
+  async function openDetails(user: ReturnType<typeof userEvent.setup>, locale: 'en' | 'bg') {
+    await open(user)
+    await user.click(
+      screen.getByRole('button', {
+        name: locale === 'en' ? /Show the details/ : /Покажи подробностите/,
+      }),
+    )
+    return screen.getByTestId('run-details')
+  }
+
+  it('carries the "Held" badge and a line that names tables, with the counts', async () => {
+    const user = userEvent.setup()
+    const held = floorRun({
+      notes: [],
+      refused: [],
+      absenceHeld: { reason: 'too_many_missing', wouldHide: 79, active: 92 },
+    })
+    const { unmount } = renderHistory([held], { connector: 'sim', source: 'test POS' })
+    let details = await openDetails(user, 'en')
+    expect(screen.getByTestId('run-held').textContent).toBe('Held')
+    let line = within(details).getByTestId('run-held-line')
+    expect(line.getAttribute('data-held-of')).toBe('tables')
+    expect(line.textContent).toBe(
+      'In this read, 79 of 92 tables were missing from test POS: too many at once, so Restro kept them all open. Check the tables in test POS.',
+    )
+    expect(line.textContent).not.toMatch(/item/)
+    unmount()
+
+    renderHistory([held], { connector: 'sim', source: 'test POS', locale: 'bg' })
+    details = await openDetails(user, 'bg')
+    expect(screen.getByTestId('run-held').textContent).toBe('Задържана')
+    line = within(details).getByTestId('run-held-line')
+    expect(line.textContent).toBe(
+      'При това четене 79 от 92 маси липсваха в test POS: твърде много наведнъж, затова Restro остави всички отворени. Проверете масите в test POS.',
+    )
+    expect(line.textContent).not.toMatch(/артикул/)
+  })
+
+  it('says an empty floor read in tables, in both languages', async () => {
+    const user = userEvent.setup()
+    const empty = floorRun({
+      notes: [],
+      refused: [],
+      absenceHeld: { reason: 'empty_read', wouldHide: 12, active: 12 },
+    })
+    const { unmount } = renderHistory([empty], { connector: 'sim', source: 'test POS' })
+    let details = await openDetails(user, 'en')
+    expect(within(details).getByTestId('run-held-line').textContent).toBe(
+      'This read listed no tables at all, so Restro kept all 12 tables open. Check the tables in test POS.',
+    )
+    unmount()
+    renderHistory([empty], { connector: 'sim', source: 'test POS', locale: 'bg' })
+    details = await openDetails(user, 'bg')
+    expect(within(details).getByTestId('run-held-line').textContent).toBe(
+      'Това четене не изброи нито една маса, затова Restro остави всички 12 маси отворени. Проверете масите в test POS.',
+    )
+  })
+
+  it('says a held menu read in items, never tables', async () => {
+    const user = userEvent.setup()
+    renderHistory([
+      run({
+        details: {
+          notes: [],
+          refused: [],
+          absenceHeld: { reason: 'too_many_missing', wouldHide: 61, active: 65 },
+        },
+      }),
+    ])
+    const details = await openDetails(user, 'en')
+    const line = within(details).getByTestId('run-held-line')
+    expect(line.getAttribute('data-held-of')).toBe('items')
+    expect(line.textContent).toBe(
+      'In this read, 61 of 65 items were missing from barsy: too many at once, so Restro hid none of them. Check the venue and its menus in barsy.',
+    )
+  })
+
+  // Every note kind the floor read writes, with the words it reads as in each language.
+  const NOTE_WORDS: readonly {
+    code: string
+    count?: number
+    status: 'completed' | 'failed'
+    en: string
+    bg: string
+  }[] = [
+    {
+      code: 'floor_paused',
+      status: 'completed',
+      en: 'Not read: the connection to test POS is paused. Restro checks it by itself and reads the tables again once it is back.',
+      bg: 'Не е четено: връзката с test POS е на пауза. Restro я проверява сам и чете масите отново, щом връзката се върне.',
+    },
+    {
+      code: 'floor_skipped',
+      status: 'completed',
+      en: 'Not read: this venue is no longer linked to test POS.',
+      bg: 'Не е четено: това заведение вече не е свързано с test POS.',
+    },
+    {
+      code: 'floor_refused',
+      status: 'failed',
+      en: "Not read: this connection to test POS is not allowed here, so Restro did not contact test POS. Check the connection's settings.",
+      bg: 'Не е четено: тази връзка с test POS не е разрешена тук, затова Restro не се свърза с test POS. Проверете настройките на връзката.',
+    },
+    {
+      code: 'floor_incomplete',
+      status: 'failed',
+      en: 'test POS did not send the whole list of tables, so nothing was changed. The next read tries again.',
+      bg: 'test POS не изпрати целия списък с маси, затова нищо не беше променено. Следващото четене ще опита отново.',
+    },
+    {
+      code: 'floor_failed',
+      status: 'failed',
+      en: 'The tables could not be read or saved, so nothing was changed. The next read tries again.',
+      bg: 'Масите не можаха да бъдат прочетени или записани, затова нищо не беше променено. Следващото четене ще опита отново.',
+    },
+    {
+      code: 'floor_claimed_elsewhere',
+      count: 3,
+      status: 'completed',
+      en: '3 tables belong to another venue in test POS, so they were left out.',
+      bg: '3 маси принадлежат на друго заведение в test POS, затова бяха пропуснати.',
+    },
+    {
+      code: 'floor_claimed_elsewhere',
+      count: 1,
+      status: 'completed',
+      en: '1 table belongs to another venue in test POS, so it was left out.',
+      bg: '1 маса принадлежи на друго заведение в test POS, затова беше пропусната.',
+    },
+    {
+      code: 'floor_bars_unkeyed',
+      count: 2,
+      status: 'completed',
+      en: 'Restro could not keep 2 bars from test POS, so their tables have no bar.',
+      bg: 'Restro не можа да запази 2 бара от test POS, затова масите им са без бар.',
+    },
+    {
+      code: 'some_future_code',
+      status: 'completed',
+      en: "One more note that this screen can't show in words yet.",
+      bg: 'Още една бележка, която този екран все още не може да покаже с думи.',
+    },
+  ]
+
+  for (const locale of ['en', 'bg'] as const) {
+    it.each(NOTE_WORDS)(`words the note $code (count $count) in ${locale}`, async (note) => {
+      const user = userEvent.setup()
+      renderHistory(
+        [
+          floorRun(
+            {
+              notes: [],
+              refused: [],
+              noteCodes: [{ code: note.code, count: note.count ?? null }],
+            },
+            note.status,
+          ),
+        ],
+        { connector: 'sim', source: 'test POS', locale },
+      )
+      const details = await openDetails(user, locale)
+      const rendered = within(details).getAllByTestId('run-note')
+      expect(rendered.map((item) => item.textContent)).toEqual([note[locale]])
+    })
+  }
+
+  it('never shows a code: no rendered floor note holds a snake_case word', async () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const user = userEvent.setup()
+      const { unmount } = renderHistory(
+        [
+          floorRun({
+            notes: [],
+            refused: [],
+            absenceHeld: { reason: 'too_many_missing', wouldHide: 7, active: 9 },
+            noteCodes: NOTE_WORDS.map((note) => ({ code: note.code, count: note.count ?? null })),
+          }),
+        ],
+        { connector: 'sim', source: 'test POS', locale },
+      )
+      const details = await openDetails(user, locale)
+      const rendered = within(details).getAllByTestId('run-note')
+      expect(rendered).toHaveLength(NOTE_WORDS.length)
+      for (const item of rendered) expect(item.textContent).not.toMatch(/[\p{L}\d]_[\p{L}\d]/u)
+      expect(details.textContent).not.toMatch(/[\p{L}\d]_[\p{L}\d]/u)
+      unmount()
+    }
+  })
+})

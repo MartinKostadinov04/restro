@@ -6,6 +6,8 @@
 // given clock), how long, how it ended and its counters; it opens to the notes of the run (what it
 // skipped and why, or the error) and the writes `apply()` refused (the field and the reason, never
 // an id from the system). Runs recorded before structured details existed show their text instead.
+// A run that writes its notes as codes (the floor read, #942) is worded here in the reader's
+// language; a held run says what it held back, in tables for a table read and items otherwise.
 //
 // What a run is called comes from the system's connector (`connectors.<kind>.runKinds`); only the
 // neutral kinds are named here.
@@ -28,6 +30,7 @@ import type { RunView } from '@/server/integration/view'
 
 import {
   deletionCheckSkipped,
+  isKnownNoteCode,
   isKnownRefusalCode,
   listedCounters,
   runDurationMs,
@@ -95,10 +98,20 @@ function RunRow({
   const counters = listedCounters(run.counters)
   const skipped = deletionCheckSkipped(run)
   // A held pull skipped its deletion check too; the more specific badge says it.
-  const held = run.details?.absenceHeld !== undefined
+  const absenceHeld = run.details?.absenceHeld
+  const held = absenceHeld !== undefined
+  // A table read holds tables back, a menu read items (#942).
+  const heldOf = TABLE_RUN_KINDS.includes(run.kind) ? 'tables' : 'items'
   // A read adopted as read although it changed the menu a lot (D191): counts only, never an item.
   const changedALot = run.details?.menuChangedALot
-  const notes = run.details ? run.details.notes : run.errorSummary ? [run.errorSummary] : []
+  const textNotes = run.details ? run.details.notes : run.errorSummary ? [run.errorSummary] : []
+  // Coded notes are worded here, never shown as codes (#942).
+  const codedNotes = (run.details?.noteCodes ?? []).map((note) =>
+    isKnownNoteCode(note.code)
+      ? t(`noteCodes.${note.code}`, { count: note.count ?? 0, source })
+      : t('noteCodes.other'),
+  )
+  const notes = [...codedNotes, ...textNotes]
   const refused = run.details?.refused ?? []
   const label = started ?? t('status.queued')
 
@@ -163,6 +176,15 @@ function RunRow({
 
       {open ? (
         <div className="grid gap-3 ps-8 text-sm" data-testid="run-details">
+          {absenceHeld !== undefined ? (
+            <p data-testid="run-held-line" data-held-of={heldOf}>
+              {t(`heldLine.${heldOf}.${absenceHeld.reason}`, {
+                wouldHide: absenceHeld.wouldHide,
+                active: absenceHeld.active,
+                source,
+              })}
+            </p>
+          ) : null}
           {changedALot !== undefined ? (
             <p data-testid="run-changed-a-lot-line">{t('changedALotLine', { ...changedALot })}</p>
           ) : null}
@@ -170,8 +192,12 @@ function RunRow({
             <div>
               <p className="mb-1 font-medium">{t('details.notes')}</p>
               <ul className="list-disc ps-5 text-muted-foreground">
-                {notes.map((note) => (
-                  <li key={note}>{note}</li>
+                {notes.map((note, index) => (
+                  // The same words may repeat (an unknown code twice): the position is the key.
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a list that never reorders
+                  <li key={index} data-testid="run-note">
+                    {note}
+                  </li>
                 ))}
               </ul>
             </div>
@@ -214,7 +240,10 @@ function RunRow({
               </table>
             </div>
           ) : null}
-          {notes.length === 0 && refused.length === 0 && changedALot === undefined ? (
+          {notes.length === 0 &&
+          refused.length === 0 &&
+          changedALot === undefined &&
+          absenceHeld === undefined ? (
             <p className="text-muted-foreground">{t('details.nothing')}</p>
           ) : null}
         </div>
