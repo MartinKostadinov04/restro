@@ -1617,8 +1617,8 @@ const EN: Strings = {
       not_taking: 'Song requests are closed right now.',
       song_on_cooldown: 'This song played a moment ago. Choose another one.',
       already_supporting: 'You already asked for this song. Choose another one.',
-      // Working text; Menu design owns the final wording (D193).
-      free_limit_reached: 'You already have a free request waiting. Wait for it to play.',
+      free_limit_reached:
+        'You already have as many free requests waiting as this venue allows. Wait until one reaches the DJ.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
@@ -2342,8 +2342,8 @@ const BG: Strings = {
       not_taking: 'В момента заявките са спрени.',
       song_on_cooldown: 'Тази песен току-що беше пусната. Изберете друга.',
       already_supporting: 'Вече поискахте тази песен. Изберете друга.',
-      // Работен текст; крайният текст е на Menu design (D193).
-      free_limit_reached: 'Вече имате безплатна заявка, която чака. Изчакайте я.',
+      free_limit_reached:
+        'Вече имате толкова безплатни заявки в изчакване, колкото позволява заведението. Изчакайте някоя от тях да стигне до диджея.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',

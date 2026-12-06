@@ -3524,7 +3524,7 @@
     "sg_stop": "Stop requests before the end of the night",
     "sg_stop_d": "Minutes before the planned end. 0 means never. The DJ can still open them again.",
     "sg_free_cap": "Free requests one guest may have waiting",
-    "sg_free_cap_d": "How many at a time.",
+    "sg_free_cap_d": "Only requests still waiting count. Once one reaches the DJ, its place frees up.",
     "sg_release": "Release a request not played after",
     "sg_release_d": "Minutes. Then the request ends. Any money held for it goes back.",
     "sg_names": "Show guests' names",

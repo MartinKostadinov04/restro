@@ -3,8 +3,7 @@
 // languages: a free request that ended keeps its own words and loses the money clause, for the
 // four outcomes it can reach (`notInTime` since D193, #949), in both kinds; the WHOLE row is
 // checked, not only the headline (the mistake #765 was corrected for); a paid row is untouched; and
-// the unreachable outcomes have no
-// free copy (`notCompleted`).
+// the one unreachable outcome has no free copy (`notCompleted`).
 import { type Locale, type SongsBinding, type SongsState, stringsFor } from '@restro/shell'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
