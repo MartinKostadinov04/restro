@@ -18,6 +18,8 @@
 //   definite busy is not that: it is the same as a read the budget skipped, so nothing is recorded,
 //   nothing pauses the table and the connection's breaker hears nothing.
 // - Only a table with an open sitting is read: the bill is the sitting's.
+// - Only a table the POS still lists is read: a place the floor read marked `missing` (or one
+//   `deleted`) is not asked for (#941). The floor read's own table pause tells staff about it.
 // - A `sim` instance is refused in production before its host is asked. The web app never calls
 //   a POS; this job is the only reader of a table's bills.
 
@@ -47,7 +49,7 @@ import {
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 
 import type { SimPolicy } from '../config'
@@ -115,7 +117,7 @@ export interface ReadingJobDeps {
 
 /** What one table read did. */
 export type ReadingOutcome =
-  /** Not read: no open sitting, no POS table, a paused connection, or the budget said no. */
+  /** Not read: no open sitting, no POS table it still lists, a paused connection, or the budget said no. */
   | { readonly kind: 'skipped'; readonly reason: string }
   /** Refused before the POS was asked (a `sim` instance in production, a host that is not allowed). */
   | { readonly kind: 'refused'; readonly code: string; readonly reason: string }
@@ -142,7 +144,7 @@ export async function readTableOf(
     const [place] = await tx
       .select({ integrationId: places.integrationId, placeId: places.placeId })
       .from(places)
-      .where(and(eq(places.tableId, tableId), ne(places.state, 'deleted')))
+      .where(and(eq(places.tableId, tableId), eq(places.state, 'active')))
     const [sitting] = await tx
       .select({ id: sittings.id })
       .from(sittings)
@@ -310,7 +312,7 @@ export async function readingTargets(pool: DbPool, sim: SimPolicy): Promise<Read
           and(
             isNull(sittings.endedAt),
             isNotNull(places.tableId),
-            ne(places.state, 'deleted'),
+            eq(places.state, 'active'),
             inArray(integrations.kind, [...kinds]),
             isNull(integrations.removedAt),
             isNull(venues.archivedAt),
