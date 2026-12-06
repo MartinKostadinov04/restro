@@ -1,6 +1,6 @@
 'use client'
 
-// One area of the venue in the Tables & QR tab (brief S5, D95): its name (editable by owners and
+// One area of the venue in the Table manager (brief S5, D95): its name (editable by owners and
 // admins), whether it is hidden, the menu its tables show unless they choose their own, and its
 // tables as a grid of cards. On a venue made by hand the owner also adds tables here, and hides,
 // moves and deletes the area; on a venue with a till the area is the till's hall: renamed,
@@ -57,6 +57,7 @@ export function AreaSection({
   areas,
   payment,
   payFirst,
+  withTables = true,
 }: {
   hall: HallView
   /** The area's place among the venue's areas, and how many areas there are. */
@@ -72,6 +73,11 @@ export function AreaSection({
   payment: PaymentTableAccess | null
   /** Pay first rows, where pay first can take effect; null elsewhere. */
   payFirst: PayFirstTabView | null
+  /**
+   * False where the tables are listed elsewhere (a POS venue's, by bar): the section is then the
+   * area's own settings only, its name, its menu, Pay first and Hide.
+   */
+  withTables?: boolean
 }) {
   const t = useTranslations('tables')
   const { pending, run, dialog: passwordAgain } = useRun()
@@ -130,6 +136,8 @@ export function AreaSection({
       data-testid="hall"
       data-area-id={hall.id}
       data-hidden={!hall.isPublic}
+      // The numbers of its tables, `|1|2|`, for a test to find the section of a table by number.
+      data-numbers={`|${hall.tables.map((table) => table.number ?? '').join('|')}|`}
       aria-label={hall.name}
     >
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -332,7 +340,7 @@ export function AreaSection({
         </form>
       ) : null}
 
-      {hall.tables.length === 0 ? (
+      {!withTables ? null : hall.tables.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="hall-empty">
           {t('area.noTables')}
         </p>

@@ -111,7 +111,7 @@ test('a staff-only sign-in lands on the first screen its role allows (D141)', as
   await expect(page.locator('[data-nav="tonight"]')).toHaveAttribute('aria-current', 'page')
 })
 
-test('a shared tablet has no Studio or Tables & QR: an old link lands on Tonight (RR-83, RR-84)', async () => {
+test('a shared tablet has no Studio or the Table manager: an old link lands on Tonight (RR-83, RR-84)', async () => {
   const { page } = tablet
   await page.goto('/venues')
   // A tablet on a counter is Tonight's (D122 §7): it opens there whatever its role may also
@@ -119,7 +119,7 @@ test('a shared tablet has no Studio or Tables & QR: an old link lands on Tonight
   await expect(page).toHaveURL(/\/venues\/vn_[^/?]+\/tonight$/)
   const venue = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
   // A PIN unlocks Tonight and the night's list only (D122 §9, RR-85, D141): the composer,
-  // Tables & QR and Settings are not tabs it has at all. Their paths, and an old `?tab=` link to
+  // The Table manager and Settings are not tabs it has at all. Their paths, and an old `?tab=` link to
   // each, land on Tonight.
   for (const address of [
     '/studio',

@@ -382,6 +382,7 @@ function causeWordOf(line: LogLine): CauseWord | null {
 /** The words of a changed setting (`lg_w_*`, S15): which part of the settings it was. */
 export type SettingWord =
   | 'pay_table'
+  | 'table_tag'
   | 'hours'
   | 'limits'
   | 'location'
@@ -413,6 +414,8 @@ const ORDERING_KEY_WORDS: Readonly<Record<string, SettingWord>> = {
 /** The word of each `settings.changed` reason that names one part whatever its keys. */
 const SETTING_REASON_WORDS: Readonly<Record<string, SettingWord>> = {
   payment_table: 'pay_table',
+  // The owner's tag of a POS table (D194): Not assigned, Guest or Payment.
+  table_tag: 'table_tag',
   telegram_linked: 'telegram',
   telegram_left: 'telegram',
   pay_first: 'pay_rule',

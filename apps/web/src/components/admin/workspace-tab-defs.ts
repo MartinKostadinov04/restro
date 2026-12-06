@@ -43,7 +43,7 @@ export interface WorkspaceTabDef {
 }
 
 /**
- * The venue page's tabs (D97, #85): Studio, Tables & QR, Tonight, Reservations, Settings. Structure
+ * The venue page's tabs (D97, #85): Studio, Table manager, Tonight, Reservations, Settings. Structure
  * and Design are the Studio's subtabs (D129); Reservations is its own tab (D141, #326), offered
  * only to a role that holds `reservations.tonight`. The Publishing tab is gone: the Publish button
  * is in the header on every tab, and its settings are Settings › Publish and › Versioning.
@@ -129,7 +129,7 @@ export function screenOfDeviceTab(tab: DeviceTabValue): VenueScreen {
  * Reservations where the device's own account works them (D141, #326) — a tablet on the door is
  * what the night's list is for — and the song requests after them where the venue has the module
  * on and the account holds `songs.queue` (#717), so the DJ's screen has a way back. The Studio,
- * Tables & QR and Settings need the person's own sign-in, so they are not there at all.
+ * Table manager and Settings need the person's own sign-in, so they are not there at all.
  */
 export function sharedDeviceTabsOf(
   rights: WorkspaceRights = NO_WORKSPACE_RIGHTS,

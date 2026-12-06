@@ -1,0 +1,272 @@
+// The Table manager's tag, link and Remove now against a real Postgres, as the restro_app role
+// (#961; D194, D195): tagging Guest issues a code and shows a hidden table in one step, leaving
+// Guest retires the code and queues its file's removal, Remove now archives exactly the gone
+// tables it is sent, a gone table is in no row of the view, and the link keeps the code. The queue
+// is a fake. Skipped without a database.
+import { generateKeyPairSync } from 'node:crypto'
+import { JOB_NAMES, newId } from '@restro/core'
+import {
+  createIntegration,
+  mapBarsyVenue,
+  provisionTenant,
+  provisionVenue,
+  upsertBarsyVenues,
+  upsertPlaces,
+} from '@restro/core/apply'
+import { createPool, type DbPool, type Venue } from '@restro/db'
+import type pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import type { SettingsScope } from '../settings/command'
+import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
+import type { TablesScope, TablesServices } from './service'
+import { loadTablesView } from './service'
+import { linkTable, removeGone, type TagContext, tagTable } from './tagging'
+
+const SEAL_PUBLIC_KEY = generateKeyPairSync('x25519')
+  .publicKey.export({ type: 'spki', format: 'der' })
+  .toString('base64url')
+
+describe.skipIf(!hasDatabase)(
+  'the Table manager’s tag, link and Remove now (as the restro_app role)',
+  () => {
+    const tenant = newId('tn')
+    const userId = `us-tagging-${newId('jb').slice(3)}`
+    let app: DbPool
+    let owner: pg.Pool
+    let venue: Venue
+    let spy: { mockRestore: () => void }
+    const sent: { name: string; data: Record<string, unknown> }[] = []
+    const services: TablesServices = {
+      enqueue: async (name, data) => {
+        sent.push({ name, data: data as Record<string, unknown> })
+        return 'job-1'
+      },
+      sealPublicKey: SEAL_PUBLIC_KEY,
+    }
+    /** table number → id */
+    const ids = new Map<string, string>()
+
+    const context = (): TagContext => {
+      const scope: SettingsScope = {
+        pool: app,
+        tenantId: tenant,
+        venueId: venue.id,
+        userId,
+        sessionId: 'session-tagging-test',
+        signedInAt: new Date(),
+        operator: false,
+      }
+      return { scope, canManage: true }
+    }
+    const id = (number: string) => {
+      const found = ids.get(number)
+      if (found === undefined) throw new Error(`no table ${number}`)
+      return found
+    }
+    const row = async (number: string) =>
+      (
+        await owner.query<{
+          tag: string
+          hidden: boolean
+          is_new: boolean
+          code: string | null
+          archived: boolean
+        }>(
+          `select tag, hidden, is_new, qr_code_hash as code, archived_at is not null as archived
+           from restro.tables where id = $1`,
+          [id(number)],
+        )
+      ).rows[0]
+    const gone = (...numbers: string[]) =>
+      owner.query(`update restro.places set state = 'missing' where table_id = any($1)`, [
+        numbers.map(id),
+      ])
+    const scope = (): TablesScope => ({
+      pool: app,
+      tenantId: tenant,
+      venue: { id: venue.id, name: venue.name },
+      canManage: true,
+    })
+
+    beforeAll(async () => {
+      spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      owner = openOwnerPool()
+      app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-tagging-tests' })
+      await provisionTenant(app, { tenantId: tenant, name: 'Tagging club' })
+      await owner.query(
+        'insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)',
+        [tenant, 'Tagging club', testSlug('tagging-org')],
+      )
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Tagging owner',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenant, userId, 'owner'],
+      )
+      venue = await provisionVenue(app, tenant, {
+        name: 'Tagging venue',
+        slug: testSlug('tagging'),
+      })
+      const integrationId = (
+        await createIntegration(app, tenant, { kind: 'barsy', host: 'tg.test' })
+      ).id
+      await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 7, name: 'Barsy seven' }])
+      await mapBarsyVenue(app, tenant, integrationId, 7, venue.id)
+      await upsertPlaces(
+        app,
+        tenant,
+        integrationId,
+        7,
+        ['1', '2', '3', '4', '5', '6'].map((place) => ({
+          placeId: place,
+          placeNum: place,
+          salonName: 'Main hall',
+          // Table 4 is hidden by the POS (D95).
+          isPublic: place !== '4',
+        })),
+        { pagesOk: [true] },
+      )
+      const { rows } = await owner.query<{ id: string; number: string }>(
+        'select id, number from restro.tables where venue_id = $1',
+        [venue.id],
+      )
+      for (const table of rows) ids.set(table.number, table.id)
+    })
+
+    afterAll(async () => {
+      spy?.mockRestore()
+      await app?.end()
+      if (owner) {
+        for (const table of [
+          'log_entries',
+          'job_runs',
+          'places',
+          'tables',
+          'areas',
+          'venue_slug_history',
+          'barsy_venues',
+          'integrations',
+          'venues',
+        ]) {
+          await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
+        }
+        await owner.query('delete from restro.tenants where id = $1', [tenant])
+        await owner.query('delete from restro.auth_user where id = $1', [userId])
+        await owner.query('delete from restro.auth_organization where id = $1', [tenant])
+        await owner.end()
+      }
+    })
+
+    it('starts every table Not assigned, with New, and a hidden POS table hidden', async () => {
+      expect(await row('1')).toMatchObject({ tag: 'not_assigned', is_new: true, code: null })
+      expect(await row('4')).toMatchObject({ tag: 'not_assigned', hidden: true })
+    })
+
+    it('tagging Guest gives the table its code, clears New and queues the files', async () => {
+      sent.length = 0
+      const result = await tagTable(context(), services, { tableId: id('1'), tag: 'guest' })
+      expect(result).toEqual({ ok: true, queued: true })
+      const after = await row('1')
+      expect(after).toMatchObject({ tag: 'guest', is_new: false })
+      expect(after?.code).toMatch(/^[0-9a-f]{64}$/)
+      expect(sent.map((job) => job.name)).toEqual([JOB_NAMES.publishTableTokens])
+    })
+
+    it('tagging Guest shows a hidden table in the same step, and the code leads somewhere', async () => {
+      expect((await row('4'))?.hidden).toBe(true)
+      const result = await tagTable(context(), services, { tableId: id('4'), tag: 'guest' })
+      expect(result.ok).toBe(true)
+      expect(await row('4')).toMatchObject({ tag: 'guest', hidden: false })
+    })
+
+    it('tagging a table Payment leaves its hidden flag alone and never gives it a code', async () => {
+      await tagTable(context(), services, { tableId: id('5'), tag: 'payment' })
+      expect(await row('5')).toMatchObject({ tag: 'payment', hidden: true, code: null })
+    })
+
+    it('the same tag again only clears New, and queues nothing', async () => {
+      sent.length = 0
+      expect((await row('2'))?.is_new).toBe(true)
+      const result = await tagTable(context(), services, { tableId: id('2'), tag: 'not_assigned' })
+      expect(result).toEqual({ ok: true, queued: true })
+      expect(await row('2')).toMatchObject({ tag: 'not_assigned', is_new: false })
+      expect(sent).toEqual([])
+    })
+
+    it('leaving Guest retires the code and queues its file’s removal', async () => {
+      sent.length = 0
+      const result = await tagTable(context(), services, { tableId: id('4'), tag: 'not_assigned' })
+      expect(result.ok).toBe(true)
+      expect((await row('4'))?.code).toBeNull()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]?.data.retired).toHaveLength(1)
+    })
+
+    it('refuses a person who does not hold the right, and a stale sign-in', async () => {
+      const stranger = { ...context(), scope: { ...context().scope, userId: 'us-nobody' } }
+      const refused = await tagTable(stranger, services, { tableId: id('3'), tag: 'guest' })
+      expect(refused.ok).toBe(false)
+      const old = {
+        ...context(),
+        scope: { ...context().scope, signedInAt: new Date(Date.now() - 60 * 60_000) },
+      }
+      expect(await tagTable(old, services, { tableId: id('3'), tag: 'guest' })).toEqual({
+        ok: false,
+        error: 'sign_in_again',
+      })
+      expect((await row('3'))?.tag).toBe('not_assigned')
+    })
+
+    it('links a Guest table to a Not assigned table: the code stays, the other table goes', async () => {
+      const before = await row('1')
+      const result = await linkTable(context(), { tableId: id('1'), toTableId: id('3') })
+      expect(result.ok).toBe(true)
+      expect((await row('1'))?.code).toBe(before?.code)
+      expect((await row('3'))?.archived).toBe(true)
+    })
+
+    it('refuses the link to a Guest table in words the screen knows', async () => {
+      await tagTable(context(), services, { tableId: id('2'), tag: 'guest' })
+      await tagTable(context(), services, { tableId: id('6'), tag: 'guest' })
+      expect(await linkTable(context(), { tableId: id('2'), toTableId: id('6') })).toEqual({
+        ok: false,
+        error: 'table_tagged',
+      })
+    })
+
+    it('never lists a gone table, counts it in the line, and counts only Guest tables', async () => {
+      await gone('6')
+      const read = await loadTablesView(scope(), 'http://localhost:3000')
+      const listed = read.halls.flatMap((hall) => hall.tables).map((table) => table.id)
+      expect(listed).not.toContain(id('6'))
+      expect(read.tags?.goneIds).toEqual([id('6')])
+      expect(read.guestTotal).toBe(
+        read.halls.flatMap((hall) => hall.tables).filter((table) => table.tag === 'guest').length,
+      )
+      expect(read.tags?.canTag).toBe(false)
+    })
+
+    it('Remove now archives the gone tables it is sent, and no other', async () => {
+      sent.length = 0
+      // Table 5 is Payment and listed, table 6 is Guest and gone, table 2 is Guest and listed.
+      const result = await removeGone(context(), services, [id('6')])
+      expect(result).toEqual({ ok: true, queued: true, archived: 1, left: 0 })
+      expect((await row('6'))?.archived).toBe(true)
+      expect((await row('2'))?.archived).toBe(false)
+      expect((await row('5'))?.archived).toBe(false)
+      // The archived table's code file is queued for removal.
+      expect(sent.map((job) => job.name)).toEqual([JOB_NAMES.publishTableTokens])
+      expect(sent[0]?.data.retired).toHaveLength(1)
+    })
+
+    it('does not reach a table that is listed, even if its id is sent', async () => {
+      const result = await removeGone(context(), services, [id('2'), id('5')])
+      expect(result).toEqual({ ok: true, queued: true, archived: 0, left: 0 })
+      expect((await row('2'))?.archived).toBe(false)
+    })
+  },
+)

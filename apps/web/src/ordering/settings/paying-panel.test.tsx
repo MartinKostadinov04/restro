@@ -79,6 +79,7 @@ function view(overrides: Partial<PayingView> = {}): PayingView {
     // one that takes them, so the tests that want them say so.
     songRequests: false,
     publicDetailsNeeded: false,
+    barsWithoutPaymentTable: [],
     ...overrides,
     legal,
     missing: legal === null ? [...failing, 'legalDetails'] : failing,
@@ -168,9 +169,22 @@ describe('Settings › Paying', () => {
     )
   })
 
-  it('links the payment-table item to Tables & QR', () => {
+  it('says, per bar, that it has no payment table yet, with the same words as the Table manager', () => {
+    renderWithIntl(
+      <PayingPanel
+        view={view({ barsWithoutPaymentTable: ['Roof bar', null] })}
+        connection={undefined}
+      />,
+    )
+    expect(screen.getAllByTestId('paying-missing-bar').map((line) => line.textContent)).toEqual([
+      'Roof bar: no payment table yet. Tag one of its tables Payment.',
+      'No bar: no payment table yet. Tag one of its tables Payment.',
+    ])
+  })
+
+  it('links the payment-table item to the Table manager', () => {
     renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
-    const link = screen.getByRole('link', { name: 'Go to Tables & QR' })
+    const link = screen.getByRole('link', { name: 'Go to the Table manager' })
     expect(link.getAttribute('href')).toBe(`/venues/${VENUE}/tables`)
   })
 
@@ -449,11 +463,13 @@ describe('Settings › Paying', () => {
           connection={undefined}
         />,
       )
-      expect(screen.getByTestId('paying-pf-off-d').textContent).toContain('Tables & QR')
+      expect(screen.getByTestId('paying-pf-off-d').textContent).toContain('Table manager')
       const overrides = screen.getByTestId('paying-pf-overrides')
       expect(overrides.textContent).toContain('3 areas and tables have their own choice.')
       expect(
-        within(overrides).getByRole('link', { name: 'Go to Tables & QR' }).getAttribute('href'),
+        within(overrides)
+          .getByRole('link', { name: 'Go to the Table manager' })
+          .getAttribute('href'),
       ).toBe(`/venues/${VENUE}/tables`)
     })
 

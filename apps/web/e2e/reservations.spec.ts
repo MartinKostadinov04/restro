@@ -227,7 +227,7 @@ test('the sidebar holds every screen at the narrowest desktop, in Bulgarian, and
     await expect(screen(page)).toBeVisible()
     await expect(page.getByTestId('venue-nav').locator('[data-nav]')).toHaveText([
       'Студио',
-      'Маси и QR',
+      'Управление на масите',
       'Тази вечер',
       'Настройки на поръчките',
       'Резервации',

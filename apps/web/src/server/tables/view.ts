@@ -1,5 +1,5 @@
-// What the Tables & QR tab and the print sheet are drawn from (briefs S3-07 and S5), and what its
-// actions answer. Plain data, no I/O, so the client components can import the types.
+// What the Table manager and the print sheet are drawn from (briefs S3-07 and S5; D194), and what
+// its actions answer. Plain data, no I/O, so the client components can import the types.
 //
 // Nothing here carries a till id (rule 3): a table is its `tb_` id, its number as the till or
 // the owner gave it ("12", "VIP"), its area, and its QR token (the admin may read its own tokens).
@@ -40,6 +40,9 @@ export interface MenuChoice {
   readonly live: boolean
 }
 
+/** The tag of a POS venue's table (D194 §2); a hand-made venue's tables are all `guest`. */
+export type TableTagView = 'not_assigned' | 'guest' | 'payment'
+
 /** One table of the venue as the tab shows it. */
 export interface TableRowView {
   /** `tb_…`: the id the actions take. */
@@ -73,6 +76,10 @@ export interface TableRowView {
   readonly routeMenuId: string | null
   /** A payment table of its bar (D122 §8): only Restro uses it, hidden and without a code. */
   readonly isPaymentTable: boolean
+  /** Its tag (D194 §2). A table gone from the POS is never a row (D195). */
+  readonly tag: TableTagView
+  /** The New badge (D194 §3): read from the POS for the first time, no button on its row pressed yet. */
+  readonly isNew: boolean
   /** The bar the POS gives the table (D124), or null when it names none. */
   readonly bar: { readonly id: string; readonly name: string } | null
   /** Pay first at the table; null where it can't take effect (#217) or at a payment table. */
@@ -116,6 +123,19 @@ export interface PayFirstTabView {
   readonly email: string
 }
 
+/** What the tags add to the tab at a venue a POS serves (D194, D195). */
+export interface TagsView {
+  /** The signed-in person holds `settings.payment_tables` on their own sign-in (never a PIN). */
+  readonly canTag: boolean
+  /** The signed-in person's email, for the password again. */
+  readonly email: string
+  /**
+   * The live tables the POS no longer lists (D195): counted, never listed. Remove now sends
+   * exactly these, so it never reaches a table the owner was not shown.
+   */
+  readonly goneIds: readonly string[]
+}
+
 /** The whole tab. */
 export interface TablesView {
   readonly venueId: string
@@ -137,9 +157,14 @@ export interface TablesView {
   readonly paying: PaymentTablesView | null
   /** Pay first rows: null where pay first can't take effect (#217). */
   readonly payFirst: PayFirstTabView | null
+  /**
+   * The tags, where a POS serves the venue (D194): null at a venue made by hand, which has none.
+   * Gone tables (D195) are in no row; only their ids are here, for Remove now.
+   */
+  readonly tags: TagsView | null
   readonly halls: readonly HallView[]
   readonly total: number
-  /** The tables guests can sit at: `total` without the payment tables (walk P1); the summary line says this one. */
+  /** The tables guests can sit at: the Guest ones; the summary line says this count. */
   readonly guestTotal: number
   /** Tables with a code that leads somewhere (a hidden table's paused code is not counted). */
   readonly coded: number
@@ -225,4 +250,23 @@ export type TablesActionResult =
   | {
       readonly ok: false
       readonly error: TablesErrorCode
+    }
+
+/** What the tag, link and Remove now actions answer. */
+export type TagActionResult =
+  | {
+      readonly ok: true
+      /**
+       * False when the change is saved but the job that updates the public code files could not
+       * be queued: a retired code's page is still up for a while.
+       */
+      readonly queued: boolean
+      /** Remove now: how many tables it archived, and how many it left out until they are free. */
+      readonly archived?: number
+      readonly left?: number
+    }
+  | {
+      readonly ok: false
+      /** A refusal code of the service write path, or `invalid`, `not_found`, `forbidden`, `failed`. */
+      readonly error: string
     }

@@ -6,7 +6,7 @@ import { type Browser, expect, type Page, test } from '@playwright/test'
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
 
-// Pay first on Tables & QR (#217; screen plan for #201, part B) on a production build, in Bulgarian
+// Pay first on the Table manager (#217; screen plan for #201, part B) on a production build, in Bulgarian
 // (the longest words), at the Paying Club venue on the simulated POS (scripts/seed-paying-e2e.ts),
 // whose payment account e2e/paying-account.ts sets.
 //

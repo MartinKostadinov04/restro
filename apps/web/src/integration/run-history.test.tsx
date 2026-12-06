@@ -414,6 +414,37 @@ describe('the run history (collapsed: one line, the list under a button)', () =>
     )
   })
 
+  it('words the floor counters of new tables, removed gone tables and gone tables kept (D194, D195)', async () => {
+    const user = userEvent.setup()
+    const floor = run({
+      kind: 'floor_read',
+      counters: { tables_listed: 12, tables_new: 3, tables_archived: 2, archive_left: 1 },
+    })
+    const { unmount } = renderHistory([floor], { connector: 'sim', source: 'test POS' })
+    await open(user)
+    const counters = screen.getByTestId('run-counters')
+    for (const [label, value] of [
+      ['New tables in test POS', '3'],
+      ['Gone tables removed', '2'],
+      ['Gone tables kept while in use', '1'],
+    ]) {
+      expect(within(counters).getByText(label as string).nextElementSibling?.textContent).toBe(
+        value,
+      )
+    }
+    unmount()
+    renderHistory([floor], { connector: 'sim', source: 'test POS', locale: 'bg' })
+    await open(user)
+    const bg = screen.getByTestId('run-counters')
+    for (const label of [
+      'Нови маси в test POS',
+      'Премахнати изчезнали маси',
+      'Изчезнали маси, оставени, докато се ползват',
+    ]) {
+      expect(within(bg).getByText(label)).toBeTruthy()
+    }
+  })
+
   it('sums up with the last menu run when asked to, never with a tables read', async () => {
     const user = userEvent.setup()
     renderHistory(

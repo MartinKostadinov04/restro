@@ -1,5 +1,5 @@
 // GET /api/tables/<tb_ id>/qr?format=png|svg: the file behind "Download PNG" and "Download SVG" in
-// the Tables & QR tab (brief S3-07). The tenant is the signed-in person's organisation, never the
+// the Table manager (brief S3-07). The tenant is the signed-in person's organisation, never the
 // request's; a table of another organisation, a table without a code and a made-up id all answer
 // 404 alike. Only an owner or admin gets a file: the worker reveals the code (#70). The logic is in
 // src/server/tables/download.ts.

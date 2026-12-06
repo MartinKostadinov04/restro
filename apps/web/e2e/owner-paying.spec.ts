@@ -15,7 +15,7 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, VENUE_NAME } from './support'
 //   Connect leaves for the provider's form (the stand-in page, which says it stands in for it);
 //   leaving it unfinished comes back (`connection=return`) and reads the account back saying it
 //   still needs details; "Done" on that page finishes the account and comes back connected; the missing list holds the provider's one line, the
-//   two ticks (with Undo), Tables & QR and the venue's details; the details are saved from their
+//   two ticks (with Undo), Table manager and the venue's details; the details are saved from their
 //   card (a malformed ЕИК is refused under its field); the smallest card payment is changed in
 //   place and refused below the provider's minimum; Disconnect asks first.
 //   Pay first (#216): the card is hidden while card payments are off; once they are on, the
@@ -152,7 +152,7 @@ test('connect leaves for the provider’s form, and coming back says it needs mo
   await context.close()
 })
 
-test('the missing list: a tick with Undo, Tables & QR, the details, the smallest payment', async ({
+test('the missing list: a tick with Undo, Table manager, the details, the smallest payment', async ({
   browser,
 }) => {
   const { context, page } = await open(browser, OWNER)
@@ -164,8 +164,8 @@ test('the missing list: a tick with Undo, Tables & QR, the details, the smallest
   await expect(page.getByTestId('paying-missing-cardTypeInTill')).toHaveCount(0)
   await page.getByRole('button', { name: 'Отмяна' }).click()
   await expect(page.getByTestId('paying-missing-cardTypeInTill')).toBeVisible()
-  // The payment-table item goes to Tables & QR.
-  await page.getByRole('link', { name: 'Към „Маси и QR“' }).click()
+  // The payment-table item goes to the Table manager.
+  await page.getByRole('link', { name: 'Към „Управление на масите“' }).click()
   await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/tables$`))
 
   await page.goto(paying())

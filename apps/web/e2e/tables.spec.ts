@@ -22,13 +22,14 @@ import { ADMIN_EMAIL, expectHydrated, GUEST_SLUG } from './support'
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
 const MEMBER_EMAIL = 'tables-member@demo-club.test'
 
-// The Tables & QR tab on a production build (briefs S3-07 and S5; D94, D95), in Bulgarian, against
+// The Table manager on a production build (briefs S3-07 and S5; D94, D95), in Bulgarian, against
 // the demo venue with eight barsy tables (scripts/seed-tables-e2e.ts):
 //
-//   1. the areas as sections (an index of them at the top), their tables as cards; "Create the N
-//      missing codes" is the main action until every table has one, then "Print sheet" is; the
-//      code in a card IS the address <base>/t/<token> (the SVG is compared with what the `qrcode`
-//      library makes for that text, error correction M, margin 2, black on white);
+//   1. every table the POS lists starts Not assigned, with New and no code (D194); the areas' own
+//      settings sit below the list; "Tick all" tags the tables Guest, which gives each its code;
+//      "Print sheet" is then the main action; the code in a card IS the address
+//      <base>/t/<token> (the SVG is compared with what the `qrcode` library makes for that text,
+//      error correction M, margin 2, black on white);
 //   2. nothing is public until the worker has run (the web app never writes the publish store):
 //      before it, /t/<token> says "not active"; after it, it leads to the menu with "Маса 1";
 //   3. a new name reaches the guest page; an area is renamed and moved; a table is hidden (its file
@@ -68,7 +69,7 @@ const TOKEN = /^[0-9A-Za-z]{22}$/
 
 let context: BrowserContext
 let page: Page
-/** Tables & QR, `/venues/<id>/tables`, with the origin. */
+/** Table manager, `/venues/<id>/tables`, with the origin. */
 let tabUrl: string
 /** The venue's own address, `/venues/<id>`, with the origin; each screen has a path under it. */
 let venueUrl: string
@@ -83,12 +84,26 @@ const rows = () => page.getByTestId('table-card')
 /** A card by the till's number (the card says it only when the table is called otherwise, S14). */
 const rowOf = (number: string): Locator =>
   page.locator(`[data-testid="table-card"][data-number="${number}"]`)
-/** The area section a locator is in. */
-const areaOfRow = (row: Locator): Locator => row.locator('xpath=ancestor::*[@data-testid="hall"]')
+/**
+ * The area section of the table with this number: the area's own settings (its name, menu, hide),
+ * which sit below the list of tables (D194), found by the numbers of its tables.
+ */
+const areaOf = (number: string): Locator =>
+  page.locator(`[data-testid="hall"][data-numbers*="|${number}|"]`)
 const hallNames = () =>
   page
     .getByTestId('hall-name')
     .evaluateAll((all) => all.map((element) => (element as HTMLInputElement).value))
+
+/** The compact row of a Not assigned table, by the POS's name for it; opens the group if it is closed. */
+async function posRowOf(name: string): Promise<Locator> {
+  const group = page.getByTestId('group-not-assigned')
+  const trigger = group.getByTestId('group-trigger')
+  if ((await trigger.getAttribute('data-state')) === 'closed') await trigger.click()
+  return group
+    .getByTestId('pos-row')
+    .filter({ has: page.getByTestId('pos-row-name').getByText(name, { exact: true }) })
+}
 
 /** Signs in on a fresh page. */
 async function signIn(target: Page, email: string) {
@@ -290,36 +305,22 @@ test.afterAll(async () => {
   await context.close()
 })
 
-test('lists the barsy areas as sections and their tables as cards, and creates the missing codes', async () => {
+test('lists the barsy tables Not assigned and New, and tagging them Guest gives them codes', async () => {
+  // The areas' own settings sit below the list of tables.
   await expect(page.getByTestId('hall-name')).toHaveCount(4)
   const names = await hallNames()
   // Tables the till puts in no hall land in an area called "Tables", last (D95).
   expect(names.at(-1)).toBe('Tables')
   expect([...names].sort()).toEqual(['VIP зона', 'Tables', 'Главна зала', 'Тераса'].sort())
-  await expect(rows()).toHaveCount(8)
+  // Every table starts Not assigned, with New and no code: no card yet (D194).
+  await expect(rows()).toHaveCount(0)
+  await expect(page.getByTestId('pos-row')).toHaveCount(8)
+  await expect(page.getByTestId('new-badge')).toHaveCount(8)
   await expect(page.getByTestId('code-status').filter({ hasText: 'Няма код' })).toHaveCount(8)
-  await expect(page.getByTestId('tables-summary')).toHaveText('8 маси, 0 с код')
-  // The name field says it is the name guests see; until one is given it shows the till's number,
-  // which the card then does not repeat (S14).
-  await expect(rowOf('5').getByLabel('Име, което виждат гостите')).toHaveAttribute(
-    'placeholder',
-    'Като в barsy (5)',
-  )
-  await expect(rowOf('5').getByTestId('table-number')).toHaveCount(0)
-  // The hidden table is marked. Nothing to print before there is a code (R2): no link at all.
-  await expect(rowOf('4').getByTestId('table-hidden')).toHaveText('Скрита')
+  await expect(page.getByTestId('tables-summary')).toHaveText('0 маси, 0 с код')
+  // The tag gives a table its code: there is no "create the missing codes". Nothing to print yet (R2).
+  await expect(page.getByTestId('create-all')).toHaveCount(0)
   await expect(page.getByTestId('print-sheet-link')).toHaveCount(0)
-  // Each area and table says which menu its code opens: the venue's live one, nobody chose another.
-  await expect(page.getByTestId('venue-menu')).toHaveCount(0)
-  await expect(rowOf('5').getByTestId('route-select')).toContainText('Менюто на заведението')
-  await expect(page.getByTestId('menu-overrides')).toHaveCount(0)
-
-  // An index of the areas at the top: one link per area, each to its section.
-  const jumps = page.getByTestId('area-index').getByTestId('area-jump')
-  await expect(jumps).toHaveCount(4)
-  const target = (await jumps.first().getAttribute('href')) ?? ''
-  expect(target).toMatch(/^#area-/)
-  await expect(page.locator(target)).toHaveAttribute('data-testid', 'hall')
 
   // The address card only says where the codes lead: this installation's address. Nothing to type.
   const card = page.getByTestId('qr-address-card')
@@ -330,17 +331,33 @@ test('lists the barsy areas as sections and their tables as cards, and creates t
   )
   await expect(page.getByTestId('open-test-link')).toBeDisabled()
 
-  // The hidden table (4) gets no code (D95): the main action says how many are missing (R1).
-  const createAll = page.getByTestId('create-all')
-  await expect(createAll).toHaveText('Създай липсващите 7 кода')
-  await act(() => createAll.click())
-  await toast('Създадени са 7 кода.')
+  // "Tick all", then the hidden table (4) is left out: it stays Not assigned, as the demo venue's
+  // other specs expect.
+  await page.getByTestId('tick-all').click()
+  await (await posRowOf('4')).getByTestId('tick-row').click()
+  await expect(page.getByTestId('ticked-bar')).toContainText('7 избрани маси')
+  await page.getByTestId('tag-ticked-guest').click()
+  await toast('7 маси са отбелязани като „За гости“.')
+  await expect(rows()).toHaveCount(7)
   await expect(page.getByTestId('code-status').filter({ hasText: 'Кодът е активен' })).toHaveCount(
     7,
   )
-  await expect(page.getByTestId('tables-summary')).toHaveText('8 маси, 7 с код')
-  // Every table that can have a code has one: "create" goes, and the print sheet is the main action.
-  await expect(createAll).toHaveCount(0)
+  await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
+  // The table left out is still Not assigned, hidden, with its New badge: nobody pressed its row.
+  await expect(page.getByTestId('pos-row')).toHaveCount(1)
+  // The name field says it is the name guests see; until one is given it shows the till's number,
+  // which the card then does not repeat (S14).
+  await expect(rowOf('5').getByLabel('Име, което виждат гостите')).toHaveAttribute(
+    'placeholder',
+    'Като в barsy (5)',
+  )
+  await expect(rowOf('5').getByTestId('table-number')).toHaveCount(0)
+  // Each table says which menu its code opens: the venue's live one, nobody chose another.
+  await expect(page.getByTestId('venue-menu')).toHaveCount(0)
+  await expect(rowOf('5').getByTestId('route-select')).toContainText('Менюто на заведението')
+  await expect(page.getByTestId('menu-overrides')).toHaveCount(0)
+
+  // Every table that can have a code has one, so the print sheet is the main action.
   const print = page.getByTestId('print-sheet-link')
   await expect(print).toHaveAttribute('href', `${new URL(venueUrl).pathname}/tables/print`)
   await expect(print).toHaveAttribute('data-primary', 'true')
@@ -352,8 +369,6 @@ test('the code in each card encodes <base>/t/<token>, black on white, error corr
   const seen = new Set<string>()
   for (let index = 0; index < count; index += 1) {
     const row = rows().nth(index)
-    // The hidden table has no code (D95).
-    if ((await row.getByTestId('code-status').textContent()) === 'Няма код') continue
     const address = await addressOf(row)
     const token = address.split('/').at(-1) ?? ''
     expect(address).toBe(`${origin}/t/${token}`)
@@ -448,13 +463,13 @@ test('a name given in the tab reaches the guest page, shown as it is', async () 
   })
 })
 
-test('an area is renamed and moved; a table is hidden (its file goes), shown again and moved', async () => {
+test('an area is renamed and moved; a table is hidden (its file goes) and shown again', async () => {
   // A rename, a reload, area and table moves, a hide, five worker sent orders, a print sheet in a second
   // page: well over the default 30 s on a two-core runner that also runs `next dev`, the worker and
   // the simulator.
   test.setTimeout(180_000)
   await page.goto(tabUrl)
-  const terrace = areaOfRow(rowOf('6'))
+  const terrace = areaOf('6')
   const original = await terrace.getByTestId('hall-name').inputValue()
   expect(original).toBe('Тераса')
   try {
@@ -470,12 +485,12 @@ test('an area is renamed and moved; a table is hidden (its file goes), shown aga
 
     // The area moves up one place and back; the order is the area's own.
     const before = await hallNames()
-    const roof = areaOfRow(rowOf('6'))
+    const roof = areaOf('6')
     const place = before.indexOf('Покрив')
     expect(place).toBeGreaterThan(0)
     await menuAction(roof, 'hall-menu', 'move-hall-up')
     await expect.poll(async () => (await hallNames()).indexOf('Покрив')).toBe(place - 1)
-    await menuAction(areaOfRow(rowOf('6')), 'hall-menu', 'move-hall-down')
+    await menuAction(areaOf('6'), 'hall-menu', 'move-hall-down')
     await expect.poll(hallNames).toEqual(before)
 
     // A table is hidden: its card says so, its picture goes, and the job takes its file away.
@@ -488,7 +503,7 @@ test('an area is renamed and moved; a table is hidden (its file goes), shown aga
     await expect(six.getByTestId('table-hidden')).toHaveText('Скрита')
     await expect(six.getByTestId('code-status')).toHaveText('Кодът е спрян')
     await expect(six.getByTestId('qr-thumb')).toHaveCount(0)
-    await expect(page.getByTestId('tables-summary')).toHaveText('8 маси, 6 с код')
+    await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 6 с код')
     const hiding = (await runWorker()).find((job) => job.retired.includes(hashOf(token)))
     expect(hiding?.retired).toEqual([hashOf(token)])
     expect(hiding?.result.removed).toBe(1)
@@ -505,27 +520,15 @@ test('an area is renamed and moved; a table is hidden (its file goes), shown aga
     await menuAction(six, 'table-menu', 'toggle-hidden')
     await toast('Масата е показана.')
     await expect(six.getByTestId('code-status')).toHaveText('Кодът е активен')
-    await expect(page.getByTestId('tables-summary')).toHaveText('8 маси, 7 с код')
+    await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
     await runWorker()
     expect(await tokenOf(six)).toBe(token)
     expect((await page.request.get(`/t/${token}`, { maxRedirects: 0 })).status()).toBe(302)
     expect(await fileOf(token)).toMatchObject({ table_label: '6' })
-
-    // Within its area a table moves up and down by one place.
-    const order = () =>
-      areaOfRow(rowOf('6'))
-        .getByTestId('table-card')
-        .evaluateAll((all) => all.map((card) => (card as HTMLElement).dataset.number))
-    const numbers = await order()
-    expect(numbers).toEqual(['5', '6'])
-    await menuAction(rowOf('6'), 'table-menu', 'move-up')
-    await expect.poll(order).toEqual(['6', '5'])
-    await menuAction(rowOf('6'), 'table-menu', 'move-down')
-    await expect.poll(order).toEqual(numbers)
   } finally {
     // Leave the demo venue as it was, whatever happened above.
     await page.goto(tabUrl)
-    const roof = areaOfRow(rowOf('6'))
+    const roof = areaOf('6')
     const field = roof.getByTestId('hall-name')
     if ((await field.inputValue()) !== original) {
       await field.fill(original)
@@ -545,7 +548,7 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   await page.goto(tabUrl)
   const three = rowOf('3')
   const one = rowOf('1')
-  const hall = areaOfRow(three)
+  const hall = areaOf('3')
   const tokens = { one: await tokenOf(one), three: await tokenOf(three) }
   await runWorker()
   const live = (await fileOf(tokens.three)).menu_id
@@ -800,42 +803,48 @@ test('downloads the code as PNG and SVG, and gives nothing to a stranger', async
   await stranger.context().close()
 })
 
-test('"Turn off code" asks first, and the sticker then says the code is not active', async () => {
+test('taking a table out of Guest asks first, and the sticker then says the code is not active', async () => {
   await page.goto(tabUrl)
   const row = rowOf('6')
   const token = await tokenOf(row)
   await runWorker()
   expect((await page.request.get(`/t/${token}`, { maxRedirects: 0 })).status()).toBe(302)
 
-  await row.getByTestId('table-menu').click()
-  await page.getByTestId('turn-off-code').click()
-  await expect(page.getByTestId('confirm-turn-off-code')).toContainText(
-    'Да изключа ли кода на маса 6?',
-  )
-  await act(() =>
-    page.getByTestId('confirm-turn-off-code').getByRole('button', { name: 'Изключи' }).click(),
-  )
-  await expect(row.getByTestId('code-status')).toHaveText('Няма код')
-  await expect(page.getByTestId('tables-summary')).toHaveText('8 маси, 6 с код')
+  await row.getByTestId('tag-not_assigned').click()
+  const dialog = page.getByTestId('confirm-leave-guest')
+  await expect(dialog).toContainText('Отпечатаният код на маса 6 ще спре да работи.')
+  // Cancel changes nothing.
+  await dialog.getByRole('button', { name: 'Отказ' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(rows()).toHaveCount(7)
+
+  await row.getByTestId('tag-not_assigned').click()
+  await page
+    .getByTestId('confirm-leave-guest')
+    .getByRole('button', { name: 'Махни от „За гости“' })
+    .click()
+  // The table is a compact row of the Not assigned group now, with no code.
+  await expect(rows()).toHaveCount(6)
+  await expect(page.getByTestId('tables-summary')).toHaveText('6 маси, 6 с код')
 
   const jobs = await runWorker()
   expect(jobs.find((job) => job.retired.includes(hashOf(token)))?.retired).toEqual([hashOf(token)])
   expect((await page.request.get(`/t/${token}`, { maxRedirects: 0 })).status()).toBe(404)
 
-  // And a code can be made again, a different one.
-  await row.getByTestId('table-menu').click()
-  await act(() => page.getByTestId('create-code').click())
-  await expect(row.getByTestId('code-status')).toHaveText('Кодът е активен')
+  // And the Guest tag gives it a code again, a different one.
+  await (await posRowOf('6')).getByTestId('tag-guest').click()
+  await expect(rows()).toHaveCount(7)
+  await expect(rowOf('6').getByTestId('code-status')).toHaveText('Кодът е активен')
   await runWorker()
-  await expect.poll(() => tokenOf(row)).not.toBe(token)
-  const again = await tokenOf(row)
+  await expect.poll(() => tokenOf(rowOf('6'))).not.toBe(token)
+  const again = await tokenOf(rowOf('6'))
   expect((await page.request.get(`/t/${again}`, { maxRedirects: 0 })).status()).toBe(302)
 })
 
 test('screenshots: English, dark, and a phone', async () => {
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
   await page.goto(tabUrl)
-  await expect(page.getByTestId('tables-summary')).toHaveText('8 tables, 7 with a code')
+  await expect(page.getByTestId('tables-summary')).toHaveText('7 tables, 7 with a code')
   await expect(page.getByText('Address in the codes')).toBeVisible()
   await expect(rowOf('5').getByTestId('table-name')).toHaveAttribute(
     'placeholder',
@@ -862,7 +871,7 @@ test('screenshots: English, dark, and a phone', async () => {
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'bg', url: origin }])
   await page.setViewportSize({ width: 1280, height: 1100 })
   await page.reload()
-  await expect(page.getByTestId('tables-summary')).toHaveText('8 маси, 7 с код')
+  await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
 })
 
 test('a plain member reads the tables, is told the codes are for owners and admins, and gets none', async ({
@@ -879,7 +888,7 @@ test('a plain member reads the tables, is told the codes are for owners and admi
     await member.goto(tabUrl)
     await expect(member.getByTestId('tables-tab')).toBeVisible()
     // The areas and tables are there to read; the codes are not, and the tab says why (S25).
-    await expect(member.getByTestId('table-card')).toHaveCount(8)
+    await expect(member.getByTestId('table-card')).toHaveCount(7)
     await expect(member.getByTestId('tables-codes-hidden')).toHaveText(
       'Само собственици и администратори виждат кодовете.',
     )

@@ -1,6 +1,6 @@
 'use client'
 
-// "Add area" at the end of the Tables & QR tab (brief S5, D95): a venue made by hand makes its own
+// "Add area" at the end of the Table manager (brief S5, D95): a venue made by hand makes its own
 // areas. One field and one button.
 import { PlusIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'

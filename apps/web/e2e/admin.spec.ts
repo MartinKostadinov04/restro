@@ -68,9 +68,9 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   await expect(page.getByTestId('composer')).toBeVisible()
 
   // --- screens live in the URL ---------------------------------------------------------------
-  await page.getByRole('link', { name: 'Маси и QR', exact: true }).click()
+  await page.getByRole('link', { name: 'Управление на масите', exact: true }).click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/tables$/)
-  await expect(page.getByRole('heading', { name: 'Маси и QR', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Управление на масите', level: 1 })).toBeVisible()
   // No Publishing screen (D97): the Publish button heads every screen (its own spec tests it).
   await expect(page.getByRole('link', { name: 'Публикуване', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('publish-button')).toBeVisible()

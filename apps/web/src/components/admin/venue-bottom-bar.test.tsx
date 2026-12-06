@@ -56,7 +56,7 @@ describe('the bottom bar', () => {
     draw()
     await userEvent.click(screen.getByRole('button', { name: 'More' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Tables & QR',
+      'Table manager',
       'Design',
       'Ordering settings',
       'Reservation settings',

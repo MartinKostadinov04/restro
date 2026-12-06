@@ -1,6 +1,6 @@
 'use client'
 
-// One table in the Tables & QR tab (briefs S3-07, S5): a card with its code as a picture (click to
+// One table in the Table manager (briefs S3-07, S5; D194): a card with its code as a picture (click to
 // enlarge; owners and admins only), the name guests see (editable by owners and admins; "from
 // {source}: <number>" beside it when a till gave the table and the name is another one, a number
 // field of its own when the owner made it), whether its code is active, and the menu its code
@@ -22,7 +22,7 @@ import {
   Trash2Icon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useEffect, useId, useState } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useId, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -63,6 +63,18 @@ export interface PaymentTableAccess {
   readonly email: string
 }
 
+/**
+ * A Guest table of a POS venue (D194): its tag takes the place of "Create code" and "Turn off
+ * code" (a code comes with the Guest tag and goes when the tag changes), the payment mark and the
+ * moves (the order is the POS's, naturally sorted), and the tag control sits at the card's foot.
+ */
+export interface ManagedCard {
+  /** The tag control and what goes with it (Change), drawn at the card's foot. */
+  readonly footer: ReactNode
+  /** Any button pressed on the card (also in its menus and dialogs): clears New. */
+  readonly onRowClick: (event: MouseEvent<HTMLElement>) => void
+}
+
 export function TableCard({
   row,
   venueId,
@@ -75,6 +87,7 @@ export function TableCard({
   otherAreas,
   index,
   count,
+  managed,
 }: {
   row: TableRowView
   venueId: string
@@ -93,6 +106,8 @@ export function TableCard({
   /** The table's place in its area, and how many tables the area has. */
   index: number
   count: number
+  /** Set at a POS venue's Guest table (D194): see `ManagedCard`. */
+  managed?: ManagedCard
 }) {
   const t = useTranslations('tables')
   const tp = useTranslations('ownerSettings')
@@ -174,6 +189,7 @@ export function TableCard({
       data-number={row.number ?? undefined}
       data-has-code={hasCode}
       data-hidden={!row.isPublic}
+      onClickCapture={managed?.onRowClick}
     >
       {passwordAgain}
       <div className="flex items-start gap-3">
@@ -280,7 +296,13 @@ export function TableCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              {!canManage || isPaymentTable ? null : hasCode ? (
+              {!canManage || isPaymentTable ? null : managed !== undefined ? (
+                hasCode ? (
+                  <DropdownMenuItem onSelect={() => setConfirm('new')} data-testid="new-code">
+                    {t('row.newCode')}
+                  </DropdownMenuItem>
+                ) : null
+              ) : hasCode ? (
                 <>
                   <DropdownMenuItem onSelect={() => setConfirm('new')} data-testid="new-code">
                     {t('row.newCode')}
@@ -327,7 +349,7 @@ export function TableCard({
                   </DropdownMenuItem>
                 </>
               )}
-              {canManage ? (
+              {canManage && managed === undefined ? (
                 <>
                   <DropdownMenuItem
                     disabled={index === 0}
@@ -425,6 +447,8 @@ export function TableCard({
           email={payFirst.email}
         />
       ) : null}
+
+      {managed?.footer}
 
       <QrDialog row={row} open={enlarged} onOpenChange={setEnlarged} />
       {paymentTable.dialog}

@@ -621,6 +621,8 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(changed('ordering', ['serviceHours', 'closedDayHours'])).toEqual(['hours'])
     expect(changed('ordering', ['capMinor', 'spot'])).toEqual(['limits', 'location'])
     expect(changed('payment_table')).toEqual(['pay_table'])
+    // The Table manager's tag (D194) has its own word, not "a setting".
+    expect(changed('table_tag')).toEqual(['table_tag'])
     expect(changed('pay_first')).toEqual(['pay_rule'])
     expect(changed('refund_route')).toEqual(['refunds'])
     expect(changed('telegram_linked')).toEqual(['telegram'])

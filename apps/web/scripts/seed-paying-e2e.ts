@@ -168,7 +168,7 @@ async function seed(): Promise<void> {
     )
 
     // Two staff members: the viewer, whose role may open and close tables and read the Log (more
-    // than Staff's rights, so Tables & QR and Settings open for it, read-only: D157), and
+    // than Staff's rights, so Table manager and Settings open for it, read-only: D157), and
     // the venue owner, an organisation member who holds the venue's Owner role (so, unlike an
     // organisation owner or admin, the rights come from the venue role alone).
     const staffRoles = [
@@ -182,7 +182,7 @@ async function seed(): Promise<void> {
         userId: venueOwnerId,
         name: 'Paying Venue Owner',
         role: 'Owner',
-        // What an Owner role holds that this test needs; the others are not reached from Tables & QR.
+        // What an Owner role holds that this test needs; the others are not reached from the Table manager.
         permissions: ['tables.open_close', 'settings.payment_tables'],
       },
     ]

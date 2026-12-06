@@ -1,6 +1,7 @@
-// Fixtures for the Tables & QR component tests: a venue with a till and three areas (a coded table,
+// Fixtures for the Table manager component tests: a venue with a POS and three areas (a coded table,
 // a plain one, a hidden one and one with neither number nor name), two menus, and the menu each
-// area and table shows. Not part of the app.
+// area and table shows; every table is tagged Guest unless a test says otherwise. Not part of the
+// app.
 import { SAMPLE_TILL_LABEL } from '@/fields/samples'
 import type { HallView, MenuShown, TableRowView, TablesView } from '@/server/tables/view'
 
@@ -33,6 +34,8 @@ export function row(overrides: Partial<TableRowView> & { id: string }): TableRow
     menu: VENUE_MENU,
     routeMenuId: null,
     isPaymentTable: false,
+    tag: 'guest',
+    isNew: false,
     bar: null,
     payFirst: null,
     ...overrides,
@@ -52,6 +55,7 @@ export function hall(overrides: Partial<HallView> & { id: string; name: string }
 
 /** Table 2 has a code, 10 has none, VIP is hidden, and one table has neither number nor name. */
 export function view(overrides: Partial<TablesView> = {}): TablesView {
+  const fromTill = overrides.fromTill ?? true
   const coded = row({
     id: 'tb_0000000000000000000002',
     number: '2',
@@ -64,12 +68,14 @@ export function view(overrides: Partial<TablesView> = {}): TablesView {
     venueId: VENUE_ID,
     venueName: 'Demo Club',
     canManage: true,
-    fromTill: true,
+    fromTill,
     sourceLabel: SAMPLE_TILL_LABEL,
     baseUrl: 'http://localhost:3000',
     menus: MENUS,
     paying: null,
     payFirst: null,
+    // A POS venue has tags; one made by hand has none (D194).
+    tags: fromTill ? { canTag: true, email: 'owner@example.com', goneIds: [] } : null,
     halls: [
       hall({
         id: 'ar_0000000000000000000001',

@@ -1,6 +1,6 @@
 import { Skeleton } from '@/components/ui/skeleton'
 
-/** The Tables & QR tab while it loads. */
+/** The Table manager while it loads. */
 export function TablesSkeleton() {
   return (
     <div className="space-y-6" aria-hidden data-testid="tables-skeleton">

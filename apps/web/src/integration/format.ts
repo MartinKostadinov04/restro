@@ -27,6 +27,9 @@ export const COUNTER_KEYS = [
   'tables_updated',
   'tables_vanished',
   'tables_returned',
+  'tables_new',
+  'tables_archived',
+  'archive_left',
 ] as const
 
 export type CounterKey = (typeof COUNTER_KEYS)[number]

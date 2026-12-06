@@ -1,5 +1,5 @@
 // /guides/qr-links: the written guide to the two kinds of address on a table's QR code (brief
-// S3-07), "How do I use my own link?" in the Tables & QR tab. It is the file docs/guides/qr-links.md
+// S3-07), "How do I use my own link?" in the Table manager. It is the file docs/guides/qr-links.md
 // of the project, in the admin's language (the file holds Bulgarian first, then English).
 import { isId, venuePath } from '@restro/core'
 import { ArrowLeftIcon } from 'lucide-react'

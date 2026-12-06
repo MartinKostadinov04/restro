@@ -1,4 +1,4 @@
-// The Tables & QR tab, a server component (U4): it reads the venue's tables and draws their QR codes
+// The Table manager, a server component (U4): it reads the venue's tables and draws their QR codes
 // in one go and hands the panel plain data. Nothing here writes; the writes are the server actions
 // in server/tables/actions.ts. Who may change things is decided from the person's role, here for
 // what to draw and again in every action for what to allow. It reveals no codes (#70): the panel

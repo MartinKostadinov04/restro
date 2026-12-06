@@ -1,4 +1,4 @@
-// The Tables & QR tab's service against a real Postgres, as the restro_app role (briefs S3-07 and
+// The Table manager's service against a real Postgres, as the restro_app role (briefs S3-07 and
 // S5): what the tab reads (tables by area, codes drawn from the installation's address, the menu
 // each area and table shows), what the actions do and queue (a job only when a public file must
 // go, come or change), who may do what, a till's areas and tables against a venue made by hand,
@@ -62,7 +62,7 @@ const SEAL_PUBLIC_KEY = generateKeyPairSync('x25519')
 const fakeCode = (tableId: string) => `code${tableId.slice(3)}`
 const HASH = /^[0-9a-f]{64}$/
 
-describe.skipIf(!hasDatabase)('the Tables & QR tab service (as the restro_app role)', () => {
+describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role)', () => {
   const tenant = newId('tn')
   const otherTenant = newId('tn')
   let app: DbPool

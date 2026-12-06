@@ -197,7 +197,7 @@ const SavePayFirst = z.strictObject({
 
 /**
  * Changes one pay-first setting (#216): the venue's item default or whether it applies at every
- * table (Settings › Paying), or an area's or a table's own choice (Tables & QR). Undo calls it again
+ * table (Settings › Paying), or an area's or a table's own choice (Table manager). Undo calls it again
  * with the previous value. The right it needs depends on the change; the service path checks it.
  */
 export async function savePayFirstAction(input: unknown): Promise<SettingsResult> {

@@ -11,7 +11,7 @@ import { renderWithIntl } from '@/test-utils'
 import { TablesPanel } from './tables-panel'
 import { VENUE_ID, view } from './test-view'
 
-// Pay first on Tables & QR (#217; plan: #201 comment, part B): one row under the menu picker of
+// Pay first in the Table manager (#217; plan: #201 comment, part B): one row under the menu picker of
 // each area header and table card, a Select that saves at once with Undo and returns to the saved
 // value when the save fails; text for a person without `settings.payment_tables`; no row at a
 // payment table or where pay first can't take effect.
@@ -121,10 +121,12 @@ beforeEach(() => {
   vi.mocked(toast.error).mockReset()
 })
 
-describe('pay first on Tables & QR', () => {
+describe('pay first in the Table manager', () => {
   it('has a row on the area and its tables that can take pay first, none at a payment table', () => {
     const { unmount } = renderWithIntl(<TablesPanel view={payFirstView()} />)
-    expect(within(hallOf(TERRACE)).getAllByTestId('pay-first-row')).toHaveLength(3)
+    // The area's own row sits in its settings; each table's sits on its card (D194: tables are listed by bar).
+    expect(within(hallOf(TERRACE)).getAllByTestId('pay-first-row')).toHaveLength(1)
+    expect(screen.getAllByTestId('pay-first-row')).toHaveLength(3)
     expect(within(hallOf(HALL)).queryByTestId('pay-first-row')).toBeNull()
     unmount()
     renderWithIntl(<TablesPanel view={payFirstView({ paymentTable: true })} />)
@@ -269,6 +271,7 @@ describe('pay first on Tables & QR', () => {
     expect(within(cardOf(TABLE)).getByTestId('pay-first-text').textContent).toBe(
       'Pay first: Same as the venue (On)',
     )
-    expect(within(hallOf(TERRACE)).getAllByTestId('pay-first-text')).toHaveLength(3)
+    expect(within(hallOf(TERRACE)).getAllByTestId('pay-first-text')).toHaveLength(1)
+    expect(screen.getAllByTestId('pay-first-text')).toHaveLength(3)
   })
 })
