@@ -30,7 +30,7 @@ A part of what a venue does that it can have or not: Ordering, Reservations, lat
 _Avoid_: feature base, add-on, feature (clashes with Guest feature)
 
 **Screen**:
-One destination of the admin, opened from the sidebar: the Studio, Tables & QR, Tonight, Reservations, a module's Settings (D161). A screen may have one row of views (Tonight › Log) or sections (Settings › Hours).
+One destination of the admin, opened from the sidebar: the Studio, the Table manager, Tonight, Reservations, a module's Settings (D161). A screen may have one row of views (Tonight › Log) or sections (Settings › Hours).
 _Avoid_: tab (for a destination), page (a page is a route)
 
 **Venue state**:
@@ -175,7 +175,17 @@ A part of a venue with its own tables, such as a hall or a terrace.
 _Avoid_: hall, salon, zone, room
 
 **Table**:
-A place in an area where guests sit and scan a table code.
+A place in an area where guests sit and scan a table code. On a POS venue, a table tagged Guest (D194).
+
+**Table manager**:
+The screen that lists a venue's tables and their codes; on a POS venue, every table the POS lists, each with one table tag (D194). Replaces "Tables & QR".
+_Interface_: "Table manager" / „Управление на масите“.
+_Avoid_: Tables & QR, linker
+
+**Table tag**:
+What the owner says a POS table is: **Not assigned** (where every POS table starts; no code; the staff's own part-bill tables stay here), **Guest** (a real table with a table code) or **Payment** (a payment table). **New** is a badge on a table read for the first time, gone at the first click on its row (D194).
+_Interface_: "Not assigned" / „Неразпределена“, "Guest" / „За гости“, "Payment" / „За плащане“; badge "New" / „Нова“.
+_Avoid_: physical table, settling table, state, mark
 
 **Table code**:
 The QR code on a table; it opens the menu routed to that table.
@@ -207,7 +217,7 @@ _Avoid_: area (where guests sit), station, counter
 
 **Payment table**:
 A POS table only Restro uses, of the table's bar, where lines are moved to be paid and closed, at a POS with one bill per table.
-_Avoid_: virtual table (the venue's and the connector's word), buffer table, QR table
+_Avoid_: virtual table (the venue's and the connector's word; the staff's own part-bill tables are Not assigned, D194), buffer table, settling table, QR table
 
 **Menu routing**:
 The rule that picks which menu a table code opens: the table's own menu, else its area's, else the venue's live menu.

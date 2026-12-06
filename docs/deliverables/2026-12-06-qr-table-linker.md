@@ -4,7 +4,18 @@ Asked by Martin on 12-06, relayed by the branching manager, after #942. His word
 
 > "the poses are going to have more tables that in the actual restaurant since they have multiple tables per table so they can settle part bills. we need to think about how to design a linker that we visually wire tables to physical qr codes, what would be the most oiptimal way?"
 
-This proposal is for Martin to decide on. Nothing is built, and no D-number is taken until he decides.
+## Decided: D194 (Martin 12-06)
+Martin decided after this proposal and an independent review. **D194 is binding where it differs from the proposal below**, which is kept as the research record.
+
+Where it changed:
+- **The screen.** It is the **Table manager**, not "Tables & QR".
+- **Tags.** Every POS table starts **Not assigned**. The owner tags it **Guest** (a code) or **Payment** (Restro's own, never a code). **New** is a badge that goes at the first click on that table's row.
+- **The staff's own part-bill tables** (5а, 5б…) stay **Not assigned**. They are not Restro's payment tables: staff settle in the POS, and Restro uses only the few Payment tables the owner marks.
+- **No automatic or by-name relink.** A vanished Guest table pauses alone until the owner links it again or archives it. There is a bulk "Archive the N tables gone from the POS".
+- **Existing venues.** A table that has a code becomes Guest.
+- **Readiness and pickers.** Only Guest tables count for paying readiness, Tonight and the reservations table picker.
+
+The "on the floor" / "not on the floor" wording below became these tags.
 
 ## The scene
 A club has 16 real tables, each with a printed table code. Its POS lists 92 tables:
