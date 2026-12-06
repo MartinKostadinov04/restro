@@ -401,7 +401,7 @@ A venue's song requests for the current service day, in the order they will reac
 _Avoid_: playlist, bids, list
 
 **Awaiting-play set**:
-The handful of requests that are with the DJ now, in the order they entered it. They play them in whatever order they like. Its size is a venue setting the DJ can change from their own screen; a request leaves the set only when they mark it.
+The handful of requests that are with the DJ now, in the order they entered it. The DJ plays them in whatever order they like. Its size is a venue setting the DJ can change from their own screen; a request leaves the set only when they mark it.
 _Avoid_: lock window, buffer, freeze, up next
 
 **Requests open**:
