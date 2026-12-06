@@ -2,7 +2,8 @@
 // over HTTP (`createSimServer`): a waiter's sent order shows on the table's bill under our ids; the
 // sitting ends when the waiter closes the bill; a table opened before its first item is not
 // ended; a table is read at most once in the gap and an instance within its budget; a `sim`
-// instance is refused in production; and (rule 6) no fault plan that makes a reading partial ends
+// instance is refused in production; a table whose place the POS no longer lists is neither queued
+// nor read (#941); and (rule 6) no fault plan that makes a reading partial ends
 // a sitting or changes the bill a phone sees: every plan of the simulator's read faults is tried.
 import { type IntegrationId, newId, type VenueId } from '@restro/core'
 import {
@@ -19,7 +20,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ConnectionBreakers } from '../src/jobs/breaker'
 import { readFloorOf } from '../src/jobs/floor'
-import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/readings'
+import {
+  ReadingBudgets,
+  readingTargets,
+  readTableOf,
+  TABLE_READ_MIN_GAP_MS,
+} from '../src/jobs/readings'
 import { createLogger } from '../src/logger'
 import { serviceConnectorFor } from '../src/service-connectors'
 import {
@@ -281,6 +287,26 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
       kind: 'refused',
     })
     expect(sim.host.engine.calls().length).toBe(calls)
+  })
+
+  it('neither queues nor reads a table whose place the POS no longer lists (#941)', async () => {
+    await freshSitting()
+    const target = (targets: Awaited<ReturnType<typeof readingTargets>>) =>
+      targets.some((one) => one.tableId === tableId)
+    expect(target(await readingTargets(pool, policy))).toBe(true)
+
+    for (const state of ['missing', 'deleted'] as const) {
+      await query(`update restro.places set state = $1 where table_id = $2`, [state, tableId])
+      try {
+        expect(target(await readingTargets(pool, policy)), state).toBe(false)
+        const calls = sim.host.engine.calls().length
+        expect(await read(), state).toMatchObject({ kind: 'skipped' })
+        expect(sim.host.engine.calls().length, state).toBe(calls)
+      } finally {
+        await query(`update restro.places set state = 'active' where table_id = $1`, [tableId])
+      }
+    }
+    expect(await read()).toMatchObject({ kind: 'recorded', complete: true })
   })
 
   it('no fault plan that makes a reading partial ends the sitting or changes the bill shown (rule 6)', async () => {
