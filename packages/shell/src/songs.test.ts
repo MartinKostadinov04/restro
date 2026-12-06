@@ -378,10 +378,10 @@ describe('the song screen words', () => {
       }
     }
     expect(songStringsFor('en_US').refusal.already_supporting).toBe(
-      'You already support this request. Choose another song.',
+      'You already asked for this song. Choose another one.',
     )
     expect(songStringsFor('bg_BG').refusal.already_supporting).toBe(
-      'Вече подкрепяте тази заявка. Изберете друга песен.',
+      'Вече поискахте тази песен. Изберете друга.',
     )
     // The subject "заявки" is plural.
     const plural = 'В момента плащането не е налично, затова не могат да се приемат заявки.'
@@ -599,11 +599,11 @@ describe('the queue’s words (#528)', () => {
 
   it('asks in the imperative and explains in the polite plural (the 12-01 ruling)', () => {
     const bg = songStringsFor('bg_BG').queue
-    expect(bg.support).toBe('Подкрепи')
-    expect(bg.mine).toBe('Вече подкрепяте тази заявка.')
+    expect(bg.support).toBe('Поискай я и ти')
+    expect(bg.mine).toBe('Вече поискахте тази песен.')
   })
 
-  it('says the fact he already supports it in the same words as the refusal (copy rule 3)', () => {
+  it('says the fact they already asked for it in the same words as the refusal (copy rule 3)', () => {
     for (const locale of locales) {
       const words = songStringsFor(locale)
       expect(words.refusal.already_supporting.startsWith(words.queue.mine)).toBe(true)

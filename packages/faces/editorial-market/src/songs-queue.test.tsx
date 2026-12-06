@@ -104,7 +104,7 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     const buttons = screen.getAllByTestId('queue-support')
     expect(buttons).toHaveLength(1)
     // The one button is on the waiting request he does not stand behind yet.
-    expect(buttons[0]?.getAttribute('aria-label')).toBe('Support Song A by Artist A')
+    expect(buttons[0]?.getAttribute('aria-label')).toBe('Ask for it too: Song A by Artist A')
     // His own is marked instead of offered a second support.
     expect(screen.getAllByTestId('queue-mine')).toHaveLength(1)
   })
@@ -214,7 +214,7 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
 
   it('asks in Bulgarian in the imperative, and explains in the polite plural', () => {
     draw(bind(), 'bg_BG')
-    expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Подкрепи')
-    expect(screen.getByTestId('queue-mine').textContent).toBe('Вече подкрепяте тази заявка.')
+    expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Поискай я и ти')
+    expect(screen.getByTestId('queue-mine').textContent).toBe('Вече поискахте тази песен.')
   })
 })

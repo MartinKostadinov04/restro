@@ -465,7 +465,7 @@ describe('what the screen sends and what it shows (D72)', () => {
   it('shows a refusal in words and keeps the screen filled', () => {
     draw('en_US', { picked: PICKED, refusal: 'already_supporting' })
     expect(screen.getByRole('alert').textContent).toBe(
-      'You already support this request. Choose another song.',
+      'You already asked for this song. Choose another one.',
     )
   })
 
