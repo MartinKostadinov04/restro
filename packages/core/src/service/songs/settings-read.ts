@@ -5,7 +5,7 @@
 // read says what that venue gets: D171's stated defaults, which are the columns' own.
 
 import { type DbPool, songPrices, songSettings, withTenant } from '@restro/db'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm'
 
 /** The venue's current prices, in the currency's minor units (rule 8). */
 export interface SongPricesView {
@@ -47,6 +47,10 @@ export interface SongSettingsView {
    * row at all. Either amount is null where that row had none, so a greeting price the owner took
    * away on purpose stays away: it is the row that stood at the clear that is read, never an
    * older one that still had a number on it.
+   *
+   * **This is what the screen is offered, not what the write path does.** `song_prices.set` goes on
+   * writing exactly the three amounts it is given, so a caller that sets a price without going
+   * through the owner's panel still sends nulls, by design. Nothing here restores anything.
    */
   readonly greetingPricesBefore: {
     readonly tiedGreetingMinor: number | null
@@ -82,6 +86,23 @@ export async function readSongSettings(
       .select()
       .from(songPrices)
       .where(and(eq(songPrices.venueId, venueId), isNull(songPrices.endedAt)))
+    // What the venue last charged for a greeting, asked for only where it has taken its price
+    // away. Ordered by `started_at` rather than `ended_at` because the rows form a chain with one
+    // current at a time: the latest-started ended row is the last one that stood, which is the
+    // question being asked. `song_prices_venue_started_idx` is on `(venue_id, started_at desc)`,
+    // so this is a read of one row off an index and not a scan of the venue's history.
+    const [previous] =
+      price === undefined
+        ? await tx
+            .select({
+              tiedGreetingMinor: songPrices.tiedGreetingMinor,
+              freeGreetingMinor: songPrices.freeGreetingMinor,
+            })
+            .from(songPrices)
+            .where(and(eq(songPrices.venueId, venueId), isNotNull(songPrices.endedAt)))
+            .orderBy(desc(songPrices.startedAt))
+            .limit(1)
+        : []
     return {
       requestsOn: row?.requestsOn ?? SONG_SETTINGS_DEFAULTS.requestsOn,
       freeRequestsOn: row?.freeRequestsOn ?? SONG_SETTINGS_DEFAULTS.freeRequestsOn,
@@ -107,9 +128,7 @@ export async function readSongSettings(
               freeGreetingMinor: price.freeGreetingMinor,
               currency: price.currency,
             },
-      // Nothing is remembered yet: the read that fills this is #999's own commit, and the tests
-      // that ask for it fail against this one.
-      greetingPricesBefore: null,
+      greetingPricesBefore: previous ?? null,
     }
   })
 }

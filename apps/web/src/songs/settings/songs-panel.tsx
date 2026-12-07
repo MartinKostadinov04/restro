@@ -317,6 +317,19 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
    * owner is looking.
    */
   const noPrice = prices === null
+  /**
+   * What the venue last charged for a greeting, where it has taken its price away (#999). An owner
+   * who said songs are free tonight did not say forget what a greeting costs, and clearing lost
+   * nothing: the ended price row keeps both amounts. So setting a price again sends these rather
+   * than nulls. Null while a price stands, since `prices` carries them then.
+   *
+   * **The remembering is this screen's, deliberately, and not `song_prices.set`'s.** A command that
+   * substituted remembered values for the nulls it was given would make "take no greeting" and
+   * "take what you took before" the same request, and the one write path should mean what it says.
+   * The cost of that choice, which the ticket's title hides: a caller that sets a price without
+   * going through this panel still sends nulls, and nothing brings the greeting prices back.
+   */
+  const before = settings.greetingPricesBefore
 
   /**
    * The refusals this screen words itself. `no_price` is the greeting price asked for with no
@@ -368,11 +381,24 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
     name: string,
     shown: string,
   ) {
-    const now = {
-      requestMinor: prices?.requestMinor ?? null,
-      tiedGreetingMinor: prices?.tiedGreetingMinor ?? null,
-      freeGreetingMinor: prices?.freeGreetingMinor ?? null,
-    }
+    const now: {
+      requestMinor: number | null
+      tiedGreetingMinor: number | null
+      freeGreetingMinor: number | null
+    } =
+      prices === null
+        ? {
+            // Setting the price again brings the greeting prices back as they were (#999), and a
+            // greeting price the owner cleared on purpose was already none on that row.
+            requestMinor: null,
+            tiedGreetingMinor: before?.tiedGreetingMinor ?? null,
+            freeGreetingMinor: before?.freeGreetingMinor ?? null,
+          }
+        : {
+            requestMinor: prices.requestMinor,
+            tiedGreetingMinor: prices.tiedGreetingMinor,
+            freeGreetingMinor: prices.freeGreetingMinor,
+          }
     const merged = { ...now, ...next }
     if (merged.requestMinor === null) {
       // A greeting's price waits for the request's: nothing to price a greeting beside.
