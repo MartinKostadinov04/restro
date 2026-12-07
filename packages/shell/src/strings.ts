@@ -608,6 +608,17 @@ export interface SongStrings {
     readonly sameSong: string
     /** The same-song line where the request is free (D196): joining costs nothing either. */
     readonly sameSongFree: string
+    /**
+     * The guest's choice where the venue lets them ask free although it has a price (D162, #992).
+     * The words are Menu design's, 12-07. Each hint is tied to its own radio. The two labels are
+     * buttons and take the informal singular imperative; the two hints are sentences and take the
+     * polite plural (copy-rules rule 12).
+     */
+    readonly kindLegend: string
+    readonly kindPaid: (price: string) => string
+    readonly kindPaidHint: string
+    readonly kindFree: string
+    readonly kindFreeHint: string
   }
   /** A greeting sent on its own, with no song under it (D169). */
   readonly greetingOnly: {
@@ -1536,6 +1547,11 @@ const EN: Strings = {
       sending: 'Sending…',
       sameSong: 'If someone already asked for this song, you join their request at the same price.',
       sameSongFree: 'If this song was already asked for, you join that request.',
+      kindLegend: 'How would you like to ask?',
+      kindPaid: (price) => `Pay ${price}`,
+      kindPaidHint: 'It goes ahead of every free request.',
+      kindFree: 'Free',
+      kindFreeHint: 'It waits behind every paid request.',
     },
     greetingOnly: {
       title: 'Send a greeting',
@@ -1667,6 +1683,8 @@ const EN: Strings = {
       free_limit_reached:
         'You already have as many free requests waiting as this venue allows. Wait until one reaches the DJ.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
+      free_not_allowed:
+        'This song can’t be asked for free right now. Ask for it at the price, or choose another one.',
       free_greeting_not_allowed: 'This venue doesn’t take free greetings.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
@@ -2272,6 +2290,11 @@ const BG: Strings = {
       sameSong:
         'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
       sameSongFree: 'Ако тази песен вече е заявена, се присъединявате към тази заявка.',
+      kindLegend: 'Как искате да я заявите?',
+      kindPaid: (price) => `Плати ${price}`,
+      kindPaidHint: 'Минава пред всички безплатни заявки.',
+      kindFree: 'Безплатно',
+      kindFreeHint: 'Чака след всички платени заявки.',
     },
     greetingOnly: {
       title: 'Изпрати поздрав',
@@ -2401,6 +2424,8 @@ const BG: Strings = {
       free_limit_reached:
         'Вече имате толкова безплатни заявки в изчакване, колкото позволява заведението. Изчакайте някоя от тях да стигне до диджея.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
+      free_not_allowed:
+        'Тази песен не може да се заяви безплатно в момента. Заявете я на цената или изберете друга.',
       free_greeting_not_allowed: 'Заведението не приема безплатни поздрави.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',

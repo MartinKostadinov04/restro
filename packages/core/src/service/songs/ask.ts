@@ -121,6 +121,18 @@ export async function askSongRequest(
     if (!allowed) return refuse('greetings_off')
   }
 
+  // **The second door is the venue's to open, and it is checked first** (D162, #992): before the
+  // join below, so that a free ask can never reach a live request by way of a venue that has not
+  // opened it. The price-less path never meets this refusal: `free_requests_on` is off by default
+  // (D171), so gating the whole of `free` on it would shut the venue D196 opens.
+  //
+  // **Songs only** (Martin 12-07): a greeting sent on its own keeps its own price whatever the
+  // door says, and a venue that gives those away does it with its own switch, not this one. So the
+  // flag on a greeting with no song is refused as the door being shut is.
+  if (command.free === true && (kind === 'greeting' || !settings.freeRequestsOn)) {
+    return refuse('free_not_allowed')
+  }
+
   // The song already asked for tonight: this guest asks for it too instead (D166). Their greeting
   // cannot ride on somebody else's song, because a tied greeting is read with the song it is tied
   // to and one mark covers both (D169) — they send a free-standing one if they want words of
@@ -130,6 +142,13 @@ export async function askSongRequest(
     if (song === null) return refuse('song_missing')
     const live = await lockLiveRequestForSong(stx, stx.serviceDate, command.songId)
     if (live !== null) {
+      // **No free choice on a song somebody has paid for** (Martin 12-07, #992). The screen offers
+      // none, and says nothing about why, because a line saying another guest paid would tell this
+      // one about their money (D162). A free ask that still arrives (the request went live after
+      // the guest's screen was read) is refused rather than turned into a paid join: the guest
+      // asked for nothing to be taken, so no card step may open on it. The paid join stays open to
+      // them with `free` left out.
+      if (command.free === true && !live.isFree) return refuse('free_not_allowed')
       if (hasGreeting) return refuse('already_supporting')
       return await addSupport(stx, night, settings, live, {
         actionId: command.actionId,
@@ -146,12 +165,9 @@ export async function askSongRequest(
   const price = await currentSongPrice(stx)
   // **The venue's price decides the kind of this request** (D196): a venue that has set none takes
   // every request free, and the guest is shown no choice. `command.free` keeps the meaning D162
-  // gave it — the second door a priced venue may open — and nothing in the product sends it yet.
+  // gave it — the second door a priced venue may open, which the guest's screen sends when they
+  // choose a free request (#992). The venue's permission for it is checked above, before the join.
   const free = command.free === true || price === null
-  // Only that second door needs the venue's permission. The price-less path must never meet this
-  // refusal: `free_requests_on` is off by default (D171), so gating the whole of `free` on it
-  // would shut the venue D196 opens.
-  if (command.free === true && !settings.freeRequestsOn) return refuse('free_not_allowed')
   if (free && (await freeWaitingOf(stx, command.sessionHash)) >= settings.freeRequestsPerGuest) {
     return refuse('free_limit_reached')
   }

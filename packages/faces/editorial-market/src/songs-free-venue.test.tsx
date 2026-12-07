@@ -50,6 +50,8 @@ const PRICED: SongsState = {
   // and the tests that are about giving a kind away turn on the one they mean.
   freeTiedGreetings: false,
   freeStandaloneGreetings: false,
+  freeRequests: false,
+  livePaid: [],
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',

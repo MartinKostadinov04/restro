@@ -260,6 +260,9 @@ function Decide({
   const emailWrong = emailChecked && songEmailLooksWrong(songs.email)
   const picked = songs.picked
   const price = state.price
+  // The guest's choice of a free request beside a price (D162, #992), kept as the song it was made
+  // for, so choosing another song starts again at paying and no reset is needed.
+  const [freeFor, setFreeFor] = useState<string | null>(null)
   const decided = picked !== null
   // The search gives way to the decision: the focus moves to the chosen song, so it is read and not
   // lost (as the booking page does for its answer).
@@ -274,7 +277,16 @@ function Decide({
   //
   // **A greeting does not ride along free because the song is.** The venue says whether the tied
   // kind may be given away, and says it separately from taking that kind at all (D196 on D169).
-  const free = price === null
+  //
+  // **Or the guest chose a free request** where the venue has opened that door (D162, #992): then
+  // the ask is that same free ask, whatever the venue's price is, and nothing on the step names
+  // money. **Not on a song that has a live paid request**: there the guest sees today's paid form
+  // with no choice and no line about why, because a line saying somebody paid would tell a guest
+  // about another guest's money (D162). The absence of the choice is the design.
+  const offerChoice =
+    price !== null && state.freeRequests && !state.livePaid.includes(picked.providerRef)
+  const chosenFree = offerChoice && freeFor === picked.providerRef
+  const free = price === null || chosenFree
   // A greeting rides on this song where the venue takes the tied kind at all (D169) **and** either
   // has a price for it or gives that kind away (D196). Two gates, never one: a venue that takes no
   // tied greeting still takes none when it is free, and a venue that has not given the kind away
@@ -282,7 +294,7 @@ function Decide({
   const tiedMinor = price === null ? null : price.tiedGreetingMinor
   const greetingOn = state.tiedGreetings && (free ? state.freeTiedGreetings : tiedMinor !== null)
   const greetingPriceText =
-    greetingOn && price !== null && tiedMinor !== null
+    greetingOn && !free && price !== null && tiedMinor !== null
       ? songAmountText(tiedMinor, price.currency, locale)
       : null
   const withGreeting = greetingOn && songs.greeting.trim() !== ''
@@ -297,11 +309,56 @@ function Decide({
       <button type="button" className="sg-quiet" onClick={() => songs.pick(null)}>
         {words.decide.change}
       </button>
-      <p className="sg-price">
-        {price === null
-          ? words.decide.free
-          : words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
-      </p>
+      {offerChoice && price !== null ? (
+        <fieldset className="sg-kinds">
+          <legend>{words.decide.kindLegend}</legend>
+          <div className="sg-kind">
+            <input
+              id={`${id}-kind-paid`}
+              type="radio"
+              name={`${id}-kind`}
+              checked={!chosenFree}
+              onChange={() => {
+                setFreeFor(null)
+                // The same the other way: a greeting only the free request offered goes with it.
+                if (!state.tiedGreetings || price.tiedGreetingMinor === null) songs.setGreeting('')
+              }}
+              aria-describedby={`${id}-kind-paid-hint`}
+            />
+            <label htmlFor={`${id}-kind-paid`}>
+              {words.decide.kindPaid(songAmountText(price.requestMinor, price.currency, locale))}
+            </label>
+            <p id={`${id}-kind-paid-hint`} className="sg-hint">
+              {words.decide.kindPaidHint}
+            </p>
+          </div>
+          <div className="sg-kind">
+            <input
+              id={`${id}-kind-free`}
+              type="radio"
+              name={`${id}-kind`}
+              checked={chosenFree}
+              onChange={() => {
+                setFreeFor(picked.providerRef)
+                // A greeting the free request does not offer is not sent with it: the field goes
+                // away, so the words in it must not travel on the guest's behalf unseen.
+                if (!state.tiedGreetings || !state.freeTiedGreetings) songs.setGreeting('')
+              }}
+              aria-describedby={`${id}-kind-free-hint`}
+            />
+            <label htmlFor={`${id}-kind-free`}>{words.decide.kindFree}</label>
+            <p id={`${id}-kind-free-hint`} className="sg-hint">
+              {words.decide.kindFreeHint}
+            </p>
+          </div>
+        </fieldset>
+      ) : (
+        <p className="sg-price">
+          {price === null
+            ? words.decide.free
+            : words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
+        </p>
+      )}
       {state.showNames ? (
         <div className="sg-field">
           <label className="sg-label" htmlFor={`${id}-name`}>
@@ -418,12 +475,14 @@ function Decide({
             emailField.current?.focus()
             return
           }
-          songs.ask()
+          // Only a chosen free request says so: the ordinary ask carries nothing extra (#992).
+          if (chosenFree) songs.ask({ free: true })
+          else songs.ask()
         }}
       >
         {songs.asking
           ? words.decide.sending
-          : price === null
+          : free || price === null
             ? words.decide.sendFree
             : words.decide.send(songAmountText(total, price.currency, locale))}
       </button>

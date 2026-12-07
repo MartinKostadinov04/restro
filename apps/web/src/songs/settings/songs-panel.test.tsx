@@ -380,11 +380,13 @@ describe('Settings › Song requests (#529)', () => {
     expect(screen.getByText('Free greetings on their own')).toBeTruthy()
   })
 
-  // It is the price that decides freeness (D196), so beside a price neither switch decides
-  // anything: the command never consults it, and an owner charging for a song who turned it on
-  // would be promised free greetings and given none. So each is drawn only where no price is set,
-  // the mirror of its kind's greeting price, which is drawn only where one is.
-  it('drops the tied kind’s free switch once the venue sets a price', () => {
+  // It is the price that decides freeness (D196), so beside a price a request is free only through
+  // the free door (`sg-free`, D162, #992). With that door shut neither switch decides anything: the
+  // command never consults it, and an owner charging for a song who turned it on would be promised
+  // free greetings and given none. So each is drawn only where a request can be free at all, the
+  // mirror of its kind's greeting price, which is drawn only where one is. The door is for songs
+  // only, so it brings back the tied kind's switch and leaves the other kind's where it was.
+  it('drops the tied kind’s free switch once the venue sets a price and keeps the free door shut', () => {
     const over = { tiedGreetingsOn: true }
     const free = renderWithIntl(<SongsPanel view={view(true, null, over)} />)
     expect(free.getByTestId('sg-tied-free')).toBeTruthy()
@@ -394,6 +396,40 @@ describe('Settings › Song requests (#529)', () => {
     // The kind is still taken and still priced: only the giving away has gone.
     expect(priced.getByTestId('sg-tied').getAttribute('aria-checked')).toBe('true')
     expect(priced.getByTestId('sg-tied-price')).toBeTruthy()
+  })
+
+  it('shows the tied kind’s free switch again at a priced venue once the free door is on (#992)', () => {
+    const over = { tiedGreetingsOn: true, freeRequestsOn: true }
+    renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
+    const row = screen.getByTestId('sg-tied-free')
+    expect(row.getAttribute('aria-checked')).toBe('false')
+    // Under the switch that takes the kind, and the kind's price is still there beside it.
+    expect(screen.getByTestId('sg-tied-price')).toBeTruthy()
+    expect(screen.getByTestId('sg-free').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows no free switch for the tied kind when that kind is off, door open or not (#992)', () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED, { freeRequestsOn: true })} />)
+    expect(screen.queryByTestId('sg-tied-free')).toBeNull()
+  })
+
+  it('keeps the free switch of the kind sent on its own off a priced venue, free door or not (#992)', () => {
+    const over = { freeStandingGreetingsOn: true, freeRequestsOn: true }
+    renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
+    expect(screen.queryByTestId('sg-alone-free')).toBeNull()
+    expect(screen.getByTestId('sg-alone').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('saves the tied kind’s free switch at a priced venue with the free door on (#992)', async () => {
+    const over = { tiedGreetingsOn: true, freeRequestsOn: true }
+    renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
+    await userEvent.click(screen.getByTestId('sg-tied-free'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeTiedGreetingsOn: true,
+      }),
+    )
   })
 
   it('drops the free switch of the kind sent on its own once the venue sets a price', () => {

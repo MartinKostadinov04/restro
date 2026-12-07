@@ -97,9 +97,26 @@ describe('what a guest’s phone sends', () => {
   })
 
   it('never takes a price or an amount from the phone', () => {
-    for (const extra of ['amountMinor', 'price', 'free']) {
+    for (const extra of ['amountMinor', 'price']) {
       expect(SongAskRequestSchema.safeParse({ ...asked, [extra]: 1 }).success).toBe(false)
     }
+  })
+
+  // The second door (D162, #992): the phone may say it chose a free request, and only that. The
+  // venue's permission is the command's to check, so the wire takes the flag as a yes or no and
+  // nothing else, and only on a song: a greeting sent on its own is never free by this door.
+  it('takes the guest’s choice of a free song request as a plain yes, and nothing else', () => {
+    expect(SongAskRequestSchema.safeParse({ ...asked, free: true }).success).toBe(true)
+    expect(SongAskRequestSchema.safeParse({ ...asked, free: false }).success).toBe(true)
+    expect(SongAskRequestSchema.safeParse({ ...asked, free: 1 }).success).toBe(false)
+    expect(SongAskRequestSchema.safeParse({ ...asked, free: 'true' }).success).toBe(false)
+  })
+
+  it('refuses the free choice on a greeting sent on its own', () => {
+    const { providerRef: _song, ...noSong } = asked
+    expect(
+      SongAskRequestSchema.safeParse({ ...noSong, greetingText: 'Hi Ana', free: true }).success,
+    ).toBe(false)
   })
 })
 

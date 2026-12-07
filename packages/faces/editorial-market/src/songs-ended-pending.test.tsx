@@ -26,6 +26,8 @@ const STATE: SongsState = {
   freeStandingGreetings: true,
   freeTiedGreetings: false,
   freeStandaloneGreetings: false,
+  freeRequests: false,
+  livePaid: [],
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',

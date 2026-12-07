@@ -353,7 +353,11 @@ export function useSongs(
 
   // One send for both: a song (with its optional greeting) or a greeting on its own (D169).
   const send = useCallback(
-    (what: { readonly providerRef?: string; readonly greetingText?: string }) => {
+    (what: {
+      readonly providerRef?: string
+      readonly greetingText?: string
+      readonly free?: boolean
+    }) => {
       if (organization === null || venue === null) return
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
@@ -369,8 +373,10 @@ export function useSongs(
               actionId: actionId.current,
               ...(what.providerRef === undefined ? {} : { providerRef: what.providerRef }),
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
-              ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
+              // A free request has no payment to confirm, so no address goes with it (D189 point 8a).
+              ...(email.trim() === '' || what.free === true ? {} : { receiptEmail: email.trim() }),
               ...(what.greetingText === undefined ? {} : { greetingText: what.greetingText }),
+              ...(what.free === true ? { free: true } : {}),
             }),
             cache: 'no-store',
           })
@@ -403,6 +409,11 @@ export function useSongs(
           } else {
             setRefusal(answer.refusal)
             actionId.current = null
+            // Read the state again, so the form shows what is true now. A refused free ask (the
+            // song went paid-live, or the venue shut the door, after this screen was read) says
+            // "ask for it at the price": that is only true if the choice is gone from the form,
+            // not still showing Free selected for the guest to send and be refused again.
+            refresh()
           }
         } catch {
           // The answer was lost: the same tap again is the same request (the action id stays).
@@ -414,13 +425,17 @@ export function useSongs(
     [organization, venue, name, email, refresh],
   )
 
-  const ask = useCallback(() => {
-    if (picked === null) return
-    send({
-      providerRef: picked.providerRef,
-      ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
-    })
-  }, [picked, greeting, send])
+  const ask = useCallback(
+    (options?: { readonly free?: boolean }) => {
+      if (picked === null) return
+      send({
+        providerRef: picked.providerRef,
+        ...(options?.free === true ? { free: true } : {}),
+        ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
+      })
+    },
+    [picked, greeting, send],
+  )
 
   const resendGreeting = useCallback(
     (songRequestId: string) => {
