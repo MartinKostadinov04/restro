@@ -1,5 +1,6 @@
 'use client'
 
+import type { PlanScenery } from '@restro/core'
 // The plan editor's canvas (#397): the room drawn to fit the width, each spot where its numbers put
 // it, and the three ways to lay one out:
 //   • drag a spot to move it, drag the corner of the chosen one to resize it (pointer, mouse or
@@ -37,10 +38,10 @@ import {
   useRef,
   useState,
 } from 'react'
-
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
+import { PlanSceneryLayer } from '../plan-scenery'
 import { cornerClassOf, KindSymbol, placeStyle } from '../plan-shape'
 import { PLAN_GRAB, roomStyle, usePlanView } from '../plan-zoom'
 
@@ -84,6 +85,7 @@ interface Gesture {
 
 export function PlanCanvas({
   spots,
+  scenery = [],
   room,
   selected,
   can,
@@ -91,6 +93,7 @@ export function PlanCanvas({
   onCommit,
 }: {
   spots: readonly CanvasSpot[]
+  scenery?: PlanScenery
   room: PlanBox
   selected: string | null
   /** The person may change the plan: otherwise the spots are drawn and nothing moves. */
@@ -110,7 +113,11 @@ export function PlanCanvas({
   const gesture = useRef<Gesture | null>(null)
   // "Whole plan" frames the spots themselves, as the night plan does (`planExtent`, #494): the room
   // starts at the grid's origin, and the empty grid before the first spot is not the plan.
-  const fitTo = spots.length === 0 ? null : planExtent(spots.map((spot) => spot.place))
+  const places = [
+    ...spots.map((spot) => spot.place),
+    ...scenery.map((item) => ({ ...item, shape: 'rect' as const, rotation: 0 })),
+  ]
+  const fitTo = places.length === 0 ? null : planExtent(places)
   // Settings is a long page: a plain wheel scrolls it, Ctrl-wheel zooms; a spot being dragged
   // holds the room still under it.
   const { view, zoomIn, zoomOut, fit, onKeyDown } = usePlanView(frameEl, {
@@ -278,6 +285,7 @@ export function PlanCanvas({
           data-testid="pe-room"
           data-scale={view.scale.toFixed(3)}
         >
+          <PlanSceneryLayer scenery={scenery} box={room} />
           {spots.map((spot) => {
             const place = placeOf(spot)
             const style = placeStyle(place, room)

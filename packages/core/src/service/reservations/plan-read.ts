@@ -41,6 +41,7 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm'
 
+import { type PlanScenery, readPlanScenery } from '../../plan-scenery'
 import { serviceDayBounds } from '../../service-day'
 import {
   checkSpotPlace,
@@ -172,6 +173,7 @@ export interface FloorPlanRead {
   readonly planName: string | null
   readonly kinds: readonly SpotKindRead[]
   readonly spots: readonly SpotRead[]
+  readonly scenery?: PlanScenery
   readonly extent: PlanExtent
   /** Spots the shape folder refused: drawn nowhere, counted so they are not simply missing. */
   readonly unreadable: number
@@ -496,6 +498,7 @@ export async function readFloorPlan(
       planName: chosen?.name ?? null,
       kinds: [],
       spots: [],
+      scenery: [],
       extent: planExtent([]),
       unreadable: 0,
       groups: [],
@@ -506,6 +509,11 @@ export async function readFloorPlan(
     // screen says so, and nothing of that night is read.
     if (chosen === undefined || tooOld) return { ok: true, access, plan: bare } as const
 
+    const [drawing] = await tx
+      .select({ scenery: floorPlans.scenery })
+      .from(floorPlans)
+      .where(and(eq(floorPlans.id, chosen.id), eq(floorPlans.venueId, reader.venue.id)))
+    const scenery = readPlanScenery(drawing?.scenery)
     const night = nightBounds(day, reader.venue.timezone, reader.venue.dayEndsAt)
     const kinds = await kindsOf(tx, reader.venue.id)
     const defaultSeats = new Map(kinds.map((kind) => [kind.key, kind.defaultSeats]))
@@ -541,7 +549,13 @@ export async function readFloorPlan(
       )
     // Natural order (1, 2, 10, 11, 101), in code: SQL's text order puts 101 before 11 (S5).
     found.sort(compareSpots)
-    if (found.length === 0) return { ok: true, access, plan: { ...bare, kinds } } as const
+    if (found.length === 0) {
+      return {
+        ok: true,
+        access,
+        plan: { ...bare, kinds, scenery, extent: planExtent(scenery) },
+      } as const
+    }
 
     const holds = await holdsOfNight(
       tx,
@@ -615,12 +629,10 @@ export async function readFloorPlan(
         ...bare,
         kinds,
         spots: drawn,
+        scenery,
         // The box keeps one outline's pad around the spots, so a group's outline on the room's edge
         // is not cut off (#540).
-        extent: planExtent(
-          drawn.map((spot) => spot.place),
-          pad,
-        ),
+        extent: planExtent([...drawn.map((spot) => spot.place), ...scenery], pad),
         outlinePad: pad,
         unreadable,
         // Linked groups exist in a table's open sitting, so only the night in progress has any.

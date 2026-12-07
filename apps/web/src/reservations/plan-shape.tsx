@@ -43,7 +43,7 @@ import type { CSSProperties } from 'react'
 
 import { cn } from '@/lib/utils'
 import type { RvPlanView, RvSpotState, RvSpotView } from '@/server/reservations/view'
-
+import styles from './plan-shape.module.css'
 import { spotLabelFit } from './spot-label-fit'
 
 /** The box the plan is drawn inside, as the read side measured it. */
@@ -67,21 +67,20 @@ const SYMBOL_ICON: Record<SpotSymbol, LucideIcon> = {
 }
 
 /** Each state's own symbol and surface. The word beside it is `plan-words.ts`'s. */
-// One accent and nothing more (D107, D123, and the night's list beside it, which marks a state with
-// a plain outline badge): the room is read by its words and its symbols, the surfaces only say how
-// taken a spot is — empty, held, full — and the single accent is kept for the one state that asks
-// the hostess to do something now. A block is dashed, which is a shape, not a colour (WCAG 1.4.1).
+// Restore the club's occupancy colours, with the existing words and symbols alongside them:
+// orange is reserved (yellow belongs to sofas), red is seated, green is free. Busy and late keep
+// their distinct symbols. A block is dashed too: colour is never the only signal (WCAG 1.4.1).
 const STATE_LOOK: Record<RvSpotState, { readonly icon: LucideIcon; readonly tile: string }> = {
-  free: { icon: CircleIcon, tile: 'border-border bg-card text-foreground' },
+  free: { icon: CircleIcon, tile: 'border-emerald-700 bg-emerald-700 text-white' },
   // Busy: a table with an order on it and no reservation (#446). A solid, firmer border than Free,
   // and its own symbol, so it never rests on a colour.
-  busy: { icon: ReceiptTextIcon, tile: 'border-foreground/40 bg-card text-foreground' },
-  held: { icon: ClockIcon, tile: 'border-foreground/25 bg-muted/50 text-foreground' },
-  sitting: { icon: UsersIcon, tile: 'border-foreground/50 bg-muted text-foreground' },
-  late: { icon: TriangleAlertIcon, tile: 'border-warning bg-warning/20 text-foreground' },
+  busy: { icon: ReceiptTextIcon, tile: 'border-blue-700 bg-blue-700 text-white' },
+  held: { icon: ClockIcon, tile: 'border-orange-800 bg-orange-800 text-white' },
+  sitting: { icon: UsersIcon, tile: 'border-red-700 bg-red-700 text-white' },
+  late: { icon: TriangleAlertIcon, tile: 'border-amber-800 bg-amber-800 text-white' },
   blocked: {
     icon: BanIcon,
-    tile: 'border-dashed border-foreground/40 bg-muted/40 text-muted-foreground',
+    tile: 'border-dashed border-slate-500 bg-slate-700 text-white',
   },
 }
 
@@ -185,7 +184,8 @@ export function SpotTile({
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         corner,
         stateTileClass(spot.state),
-        selected && 'ring-2 ring-ring ring-offset-1',
+        selected && 'outline-2 outline-primary',
+        selected && styles.selected,
       )}
       aria-label={label}
       aria-pressed={selected}

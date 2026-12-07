@@ -13,15 +13,21 @@
 // grid. One scale, one offset, no per-spot correction: that is what makes this a port of a
 // measured trace rather than a drawing of our own.
 //
-// What is deliberately left behind, because Restro's model has no place for it: the walls, the
-// columns, the Bulgarian room notes (КУХНЯ, WC, ОХРАНА…) and the sofa blocks. A spot is a thing a
-// party can be seated at; a column is not, and inventing a spot to stand for one would put a
-// bookable table where there is a concrete pillar.
+// Non-bookable walls, columns, room names and sofas accompany the spots as checked scenery.
+// They do not become spots, so a concrete pillar can never be booked.
 //
 // Pure: no I/O, no database, no UI. `clubBiadFloor()` answers with the kinds, the spots and their
 // areas, and the seed writes them through `applyService` (rule 1).
 
-import { PLAN_GRID, SPOT_MIN_SIZE, type SpotShape, type SpotSymbol } from '@restro/core'
+import {
+  PLAN_GRID,
+  type PlanScenery,
+  SPOT_MIN_SIZE,
+  type SpotShape,
+  type SpotSymbol,
+} from '@restro/core'
+
+import { CLUB_BIAD_SCENERY } from './club-biad-scenery'
 
 /**
  * The prototype's calibration: the planar homography fitted to the four visible paper corners of
@@ -361,16 +367,15 @@ function tableShape(
   printed: 'rect' | undefined,
   scale: number,
 ): { readonly shape: SpotShape; readonly width: number; readonly height: number } {
-  // A booth is the paper's large circle; Restro draws a сепаре as a soft-cornered rectangle, which
-  // is what the shape folder's `booth` is for, so the circle's diameter becomes its side.
+  // A booth is a kind of place; its drawn shape follows this venue's paper plan.
   if (BOOTHS.has(number)) {
     const side = 54 * scale
-    return { shape: 'booth', width: side, height: side }
+    return { shape: 'circle', width: side, height: side }
   }
   const tall = TALL[number]
   if (tall !== undefined) return { shape: 'rect', width: tall[0] * scale, height: tall[1] * scale }
-  // The long low ones read as an oval on the paper: the folder's `pill`.
-  if (WIDE.has(number)) return { shape: 'pill', width: 48 * scale, height: 24 * scale }
+  // The long low tables are rectangles on the paper.
+  if (WIDE.has(number)) return { shape: 'rect', width: 48 * scale, height: 24 * scale }
   // A square table, at a sofa run or printed as a rectangle.
   if (SOFA_TABLES.has(number) || printed === 'rect') {
     const side = 30 * scale
@@ -386,6 +391,7 @@ export function clubBiadFloor(): {
   readonly kinds: readonly ClubBiadKind[]
   readonly spots: readonly ClubBiadSpot[]
   readonly areas: readonly string[]
+  readonly scenery: PlanScenery
 } {
   const { scale, offsetX, offsetY } = fit()
   const spots: ClubBiadSpot[] = []
@@ -455,5 +461,5 @@ export function clubBiadFloor(): {
   for (const spot of spots) {
     if (spot.takesOrders && !areas.includes(spot.area)) areas.push(spot.area)
   }
-  return { kinds: CLUB_BIAD_KINDS, spots, areas }
+  return { kinds: CLUB_BIAD_KINDS, spots, areas, scenery: CLUB_BIAD_SCENERY }
 }

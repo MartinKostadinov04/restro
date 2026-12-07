@@ -25,6 +25,7 @@ import { WRAPS } from '@/lib/wrapping'
 import { floorPlanAction } from '@/server/reservations/actions'
 import type { RvFrame, RvKindView, RvPlanView, RvSpotView } from '@/server/reservations/view'
 
+import { PlanSceneryLayer, SceneryLegend } from './plan-scenery'
 import { drawnSize, KindSymbol, SpotTile } from './plan-shape'
 import { useSpotCalled, useSpotLine, useSpotStateWord } from './plan-words'
 import { planOpening, roomStyle, usePlanView } from './plan-zoom'
@@ -344,6 +345,7 @@ export function SpotPlan({
           style={roomStyle(view, plan.extent)}
           data-scale={view.scale.toFixed(3)}
         >
+          <PlanSceneryLayer scenery={plan.scenery ?? []} box={plan.extent} />
           {shown.map((spot) => {
             const kind = kindOf(spot)
             return (
@@ -378,6 +380,7 @@ export function SpotPlan({
           })}
         </div>
       </div>
+      <SceneryLegend scenery={plan.scenery ?? []} />
     </section>
   )
 }
