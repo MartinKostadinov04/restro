@@ -369,7 +369,11 @@ export const SongsStateSchema = z.strictObject({
    * DJ, not withdrawn, played, released or swept. Read only where the second door is open, and
    * empty otherwise. It is how the screen knows to offer **no choice** for such a song: the guest is
    * offered the paid join as today and told nothing about why, because a line saying somebody had
-   * paid would tell a guest about another guest's money (D162). Ids only, never an amount.
+   * paid would tell a guest about another guest's money (D162). Carrying it at all is allowed
+   * because D162's rule is about amounts and this holds only provider ids, and because paid against
+   * free is already visible in the published queue (a free request has no place, D165). It is not
+   * the queue's own data: it is read live and capped separately. The reasoning is at
+   * `GuestSongsRead.livePaid` in core.
    */
   livePaid: z.array(SongProviderRefSchema).max(200),
   showNames: z.boolean(),

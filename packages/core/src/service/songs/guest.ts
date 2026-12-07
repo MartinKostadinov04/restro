@@ -343,6 +343,20 @@ export interface GuestSongsRead {
    * The provider's ids of the songs with a **live paid request** tonight (waiting or with the DJ),
    * read only where the second door is open. The screen offers no choice for such a song and says
    * nothing about why, so a guest is never told another guest paid (D162).
+   *
+   * **Why carrying the list is not a D162 problem, though it reaches every phone** and is readable
+   * in a network tab whatever the screen draws:
+   *
+   * 1. D162's rule is about amounts, and this holds none: provider ids only, never an amount, a
+   *    currency, a payment state, a guest or a time. That is the reason, not an aside. Do not add
+   *    any of those to it.
+   * 2. The difference between a paid and a free request is already visible in the published queue:
+   *    a free request has no place (D165), a paid one has. So for a song in the queue the list adds
+   *    no kind of information a guest could not already infer.
+   * 3. It is **not the same information as the queue**. It is read live from the database while the
+   *    queue is a published file, so it can be ahead of it, and its cap is its own, not the queue's.
+   *    A song past the cap is simply offered the choice, and the command refuses a free ask for a
+   *    song that has a live paid request all the same.
    */
   readonly livePaid: readonly string[]
   readonly showNames: boolean
