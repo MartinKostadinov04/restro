@@ -540,7 +540,6 @@ export interface SongStrings {
   readonly off: { readonly title: string; readonly text: string }
   /** A template that has no song screen: the host's notice. */
   readonly unavailable: { readonly title: string; readonly text: string }
-  readonly noPrice: string
   /** The venue cannot take a card payment now, so no request can be taken. */
   readonly cannotPay: string
   readonly search: {
@@ -1495,7 +1494,6 @@ const EN: Strings = {
       title: 'Song requests aren’t available',
       text: 'This page can’t take song requests.',
     },
-    noPrice: 'This venue hasn’t set a price for requests yet, so none can be taken.',
     cannotPay: 'Paying isn’t available here right now, so requests can’t be taken.',
     search: {
       label: 'Search for a song',
@@ -2227,7 +2225,6 @@ const BG: Strings = {
       title: 'Заявките за песни не са налични',
       text: 'Тази страница не приема заявки за песни.',
     },
-    noPrice: 'Заведението още не е определило цена за заявките, затова не могат да се приемат.',
     cannotPay: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
     search: {
       label: 'Търсене на песен',

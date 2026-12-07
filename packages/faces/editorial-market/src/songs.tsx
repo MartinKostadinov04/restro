@@ -361,7 +361,7 @@ function Decide({
             value={songs.email}
             // Typing is a correction in progress: it clears the error at once and puts the field
             // back to unchecked, so a reader is not told the same thing again on every key and a
-            // new mistake waits for him to leave the field.
+            // new mistake waits for them to leave the field.
             onChange={(event) => {
               setEmailChecked(false)
               songs.setEmail(event.target.value)
@@ -880,7 +880,7 @@ function Queue({
                 <p className="sg-song">{item.title}</p>
                 <p className="sg-artist">{item.artist}</p>
                 {/* Not a live region: the whole room's list refreshes, and a reader announcing every
-                    row of it says nothing useful. His own request's lines keep theirs.
+                    row of it says nothing useful. The guest's own request lines keep theirs.
                     **Which list it came from says whether it is with the DJ**, never a missing
                     place: a free request has no place whatever it is doing (D165), so reading one as
                     "with the DJ" would put the whole of a price-less venue's queue in the DJ's set

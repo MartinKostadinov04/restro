@@ -229,8 +229,10 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
   it('offers the search although the venue can take no payment: nothing is paid here', () => {
     draw(locale)
     expect(screen.getByRole('region', { name: words.search.label })).toBeTruthy()
-    // The old notice said the venue had set no price. Under D196 that venue is open for business.
-    expect(screen.queryByText(words.noPrice)).toBeNull()
+    // The sibling notice, which is still a real one: a venue with a price it cannot take a payment
+    // for says so. The one that named a missing price is gone from the face and from `strings.ts`,
+    // so there is nothing left to assert the absence of — the free line on the step above is what
+    // says this venue is open for business.
     expect(screen.queryByText(words.cannotPay)).toBeNull()
   })
 
