@@ -171,14 +171,15 @@ describe('Settings › Song requests (#529)', () => {
   })
 
   // Where no price is set, the cap is the only limit on a guest — every request is free and the
-  // free-requests switch above is hidden — so its description says the limit covers all of them.
-  // At a priced venue the shorter one stands, since "free requests" names a real subset there.
+  // free-requests switch above is hidden — so its description says it covers every request. At a
+  // priced venue the shorter one stands, since "free requests" names a real subset there. Only the
+  // first sentence tells the two apart: the rest of both descriptions is word for word the same.
   it('says the cap covers every request where no price is set, and not where one is', () => {
     const free = renderWithIntl(<SongsPanel view={view()} />)
-    expect(free.getByText(/this limit covers all of them/i)).toBeTruthy()
+    expect(free.getByText(/this limit covers every request/i)).toBeTruthy()
     free.unmount()
     const priced = renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
-    expect(priced.queryByText(/this limit covers all of them/i)).toBeNull()
+    expect(priced.queryByText(/this limit covers every request/i)).toBeNull()
     expect(priced.getByText(/Only requests still waiting count/i)).toBeTruthy()
     expect(priced.getByTestId('sg-free-cap')).toBeTruthy()
   })
@@ -244,9 +245,9 @@ describe('Settings › Song requests (#529)', () => {
 
   it('says every request is free, and hides what only means something beside a price (D196)', () => {
     renderWithIntl(<SongsPanel view={view()} />)
-    // The price row says it where the owner is looking. Scoped to that row's own description: the
-    // cap row below says "every request is free" too, in the sentence that tells an owner the cap
-    // covers all of them (#991), so a screen-wide search finds both.
+    // The price row says it where the owner is looking. Scoped to that row's own description,
+    // because that is the row whose description should carry the sentence: a screen-wide search
+    // would pass on any row saying it, and fail to notice this one falling silent.
     expect(document.getElementById('sg-price-description')?.textContent).toMatch(
       /every request is free/i,
     )

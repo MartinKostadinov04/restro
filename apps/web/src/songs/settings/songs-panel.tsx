@@ -468,7 +468,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
         )}
         {/* The cap stays wherever requests are taken, and where no price is set it is the only
             limit on a guest: every request is free there, and the switch above is hidden. So its
-            description says the limit covers all of them, rather than leaving "free requests"
+            description says the limit covers every request, rather than leaving "free requests"
             reading as a subset of some other, uncapped kind (D196). */}
         <NumberRow
           id="sg-free-cap"
