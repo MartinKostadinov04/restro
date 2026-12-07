@@ -37,6 +37,21 @@ export interface SongSettingsView {
   readonly freeRequestsPerGuest: number
   /** The current prices, or null while the venue has set none. */
   readonly prices: SongPricesView | null
+  /**
+   * What the venue last charged for a greeting, where it has taken its price away (#999): the two
+   * amounts off the **most recent** ended price row, so setting a price again offers them back
+   * instead of asking the owner to remember what they charged. Clearing destroys nothing — a
+   * `song_prices` row is only ended — which is why they can be offered at all.
+   *
+   * Null while a price stands, since `prices` carries them then, and null at a venue with no price
+   * row at all. Either amount is null where that row had none, so a greeting price the owner took
+   * away on purpose stays away: it is the row that stood at the clear that is read, never an
+   * older one that still had a number on it.
+   */
+  readonly greetingPricesBefore: {
+    readonly tiedGreetingMinor: number | null
+    readonly freeGreetingMinor: number | null
+  } | null
 }
 
 /** D171's defaults: what a venue that has never opened the page has (the columns' own). */
@@ -92,6 +107,9 @@ export async function readSongSettings(
               freeGreetingMinor: price.freeGreetingMinor,
               currency: price.currency,
             },
+      // Nothing is remembered yet: the read that fills this is #999's own commit, and the tests
+      // that ask for it fail against this one.
+      greetingPricesBefore: null,
     }
   })
 }
