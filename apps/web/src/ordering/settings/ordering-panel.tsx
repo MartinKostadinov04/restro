@@ -261,6 +261,16 @@ export function OrderingPanel({
                 id="ord-loc"
                 checked={settings.locationCheck}
                 disabled={pending || locationLocked}
+                // Why it cannot be moved first, then what leaving it off means (#1003, #1004): a
+                // reason is no use read after the explanation of a switch nobody can reach.
+                aria-describedby={
+                  [
+                    view.privacyNotice ? null : 'ord-loc-privacy',
+                    settings.locationCheck ? null : 'ord-loc-off',
+                  ]
+                    .filter((each) => each !== null)
+                    .join(' ') || undefined
+                }
                 onCheckedChange={(on) =>
                   save({ locationCheck: on }, { locationCheck: settings.locationCheck })
                 }
@@ -270,13 +280,18 @@ export function OrderingPanel({
             )}
           </Row>
           {settings.locationCheck ? null : (
-            <p className="p-3 text-sm text-muted-foreground" data-testid="ord-loc-off">
+            <p
+              id="ord-loc-off"
+              className="p-3 text-sm text-muted-foreground"
+              data-testid="ord-loc-off"
+            >
               {t('st_loc_off')}
             </p>
           )}
           {view.privacyNotice ? null : (
             <div className="p-3">
               <PrivacyLine
+                id="ord-loc-privacy"
                 state={settings.locationCheck ? 'missing' : 'need'}
                 href={privacyLink}
                 testId="ord-loc-privacy"

@@ -15,8 +15,14 @@
 // description nobody is meant to name — one belonging to a card rather than to a control — is
 // never reported, because this asks only about ids that pair up.
 //
-// What it does not see: a description with **no** id. Those are #1005's to find and fix; the
-// moment one takes the id convention, this guardrail holds it.
+// **What it is airtight about, and what it is blind to.** Airtight: every description that carries
+// the `${htmlFor}-description` id. Whichever test renders it, the control must name it, for ever.
+// Blind: a description with **no** id — a muted paragraph beside a label, which this cannot tell
+// from any other paragraph. There were 137 of those across 44 files when this was written, tracked
+// as #1005, and taking the id is most of the fix for each one.
+//
+// So this is the ratchet, not the scanner. **An empty baseline does not mean the app is clean**; it
+// means nothing the rule can see is unnamed. #1005's worklist is the list of files, not this file.
 //
 // `renderWithIntl` runs it after every render (`test-utils.tsx`), so all 100-odd component test
 // files are the detector and no fixture exists for it to rot against. Today's unwired ids are in
@@ -116,25 +122,38 @@ export function descriptionMessage(problems: {
   return lines.length === 0 ? null : lines.join('\n')
 }
 
-/**
- * Throws with that message where there is one. Called by `renderWithIntl` after every render.
- *
- * With `RESTRO_DESCRIPTIONS_COLLECT` set to a path it writes what it finds there and throws
- * nothing, so the lowering script sees every id in one pass instead of the first one only.
- */
+/** Throws with that message where there is one. This is the rule; nothing turns it off. */
 export function checkDescriptions(root: Document | Element = document): void {
-  const collect = process.env.RESTRO_DESCRIPTIONS_COLLECT
-  if (collect !== undefined && collect !== '') {
-    const unnamed = [
-      ...new Set(
-        describedControls(root)
-          .filter((control) => !control.named)
-          .map((control) => control.key),
-      ),
-    ]
-    if (unnamed.length > 0) appendFileSync(collect, unnamed.map((key) => `${key}\n`).join(''))
-    return
-  }
   const message = descriptionMessage(descriptionProblems(root))
   if (message !== null) throw new Error(message)
+}
+
+/** Writes every unnamed id in `root` to `path`, for the lowering script. Throws nothing. */
+export function collectDescriptions(path: string, root: Document | Element = document): void {
+  const unnamed = [
+    ...new Set(
+      describedControls(root)
+        .filter((control) => !control.named)
+        .map((control) => control.key),
+    ),
+  ]
+  if (unnamed.length > 0) appendFileSync(path, unnamed.map((key) => `${key}\n`).join(''))
+}
+
+/**
+ * Where a collecting run is writing, or null for an ordinary one. Read once, at load: the mode
+ * belongs to the whole run and not to a test that happens to set the variable.
+ */
+const COLLECTING: string | null = process.env.RESTRO_DESCRIPTIONS_COLLECT || null
+
+/**
+ * What `renderWithIntl` calls after every render: the rule, or the collection where
+ * `RESTRO_DESCRIPTIONS_COLLECT` names a file, so the lowering script sees every id in one pass
+ * rather than only the first. Collecting is deliberately **not** what `checkDescriptions` does: a
+ * test that asserts the rule throws must go on asserting it in either mode, and DOM a test draws
+ * to exercise the rule is not the app's and has no business in the baseline.
+ */
+export function auditDescriptions(root: Document | Element = document): void {
+  if (COLLECTING === null) checkDescriptions(root)
+  else collectDescriptions(COLLECTING, root)
 }

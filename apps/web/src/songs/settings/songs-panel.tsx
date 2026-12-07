@@ -97,6 +97,7 @@ function SwitchRow({
             setShown(next)
             onChange(next, () => setShown(saved))
           }}
+          aria-describedby={`${id}-description`}
           data-testid={id}
         />
       ) : (
@@ -159,7 +160,11 @@ function NumberRow({
             value={text}
             disabled={pending}
             aria-invalid={problem ? true : undefined}
-            aria-describedby={problem ? `${id}-problem` : undefined}
+            // What went wrong first, then what the setting does (#1003): a refusal is no use read
+            // after the explanation of the field that refused it.
+            aria-describedby={[problem ? `${id}-problem` : null, `${id}-description`]
+              .filter((each) => each !== null)
+              .join(' ')}
             data-testid={id}
             onChange={(event) => {
               setText(event.target.value)
@@ -194,7 +199,6 @@ function AmountRow({
   savedMinor,
   optional,
   emptyLabel,
-  describeByRow,
   currency,
   can,
   pending,
@@ -207,8 +211,6 @@ function AmountRow({
   optional: boolean
   /** What an empty field says where the price may be none; "not offered" unless a row says else. */
   emptyLabel?: string
-  /** Whether the input names the row's description in `aria-describedby` (#991, #997 for all). */
-  describeByRow?: boolean
   currency: string
   can: boolean
   pending: boolean
@@ -267,12 +269,10 @@ function AmountRow({
               disabled={pending}
               aria-invalid={problem ? true : undefined}
               // The problem first where there is one, and the row's description with it: a screen
-              // reader reads what went wrong, then what the setting does (#991).
-              aria-describedby={
-                [problem ? `${id}-problem` : null, describeByRow ? `${id}-description` : null]
-                  .filter((each) => each !== null)
-                  .join(' ') || undefined
-              }
+              // reader reads what went wrong, then what the setting does (#991, #1003).
+              aria-describedby={[problem ? `${id}-problem` : null, `${id}-description`]
+                .filter((each) => each !== null)
+                .join(' ')}
               data-testid={id}
               onChange={(event) => {
                 setText(event.target.value)
@@ -468,7 +468,6 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           savedMinor={prices?.requestMinor ?? null}
           optional
           emptyLabel={t('sg_price_free')}
-          describeByRow
           currency={view.currency}
           can={can}
           pending={pending}

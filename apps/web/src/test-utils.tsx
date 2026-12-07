@@ -8,7 +8,7 @@ import en from '../messages/en.json'
 import { SAMPLE_TILL_LABEL } from './fields/samples'
 import { TillLabelProvider } from './fields/till-label'
 import type { AdminLocale } from './i18n/locales'
-import { checkDescriptions } from './test-descriptions'
+import { auditDescriptions } from './test-descriptions'
 
 export const MESSAGES = { bg, en } as const
 
@@ -34,7 +34,7 @@ export function renderWithIntl(
   const rendered = render(ui, { wrapper: Wrapper, ...options })
   // Every component test is the detector for #1003's rule: a description with a control of its own
   // must be named by that control. Off the baseline, an unnamed one fails here.
-  checkDescriptions()
+  auditDescriptions()
   return rendered
 }
 

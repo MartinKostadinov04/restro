@@ -3,11 +3,15 @@
 // description a control must name, what is exempt by construction, and what the person who hits it
 // is told. These assertions are the reason #1003's check can be trusted per control — a guardrail
 // that looks like coverage without being it is worse than none.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   baselineKey,
   checkDescriptions,
+  collectDescriptions,
   describedControls,
   descriptionMessage,
   descriptionProblems,
@@ -141,5 +145,22 @@ describe('what the person who hits it is told', () => {
       <button id="no-such-control"></button>
     `)
     expect(() => checkDescriptions()).toThrow(/no-such-control/)
+  })
+
+  // The rule throws in a collecting run too, which is why collecting is a function of its own and
+  // not a mode of this one. The first version read the environment variable here, and a collecting
+  // run then both failed this test and wrote this file's invented id into the baseline it was
+  // generating — DOM drawn to exercise the rule is not the app's.
+  it('throws in a collecting run as well, and collecting is somewhere else', () => {
+    draw(`
+      <p id="no-such-control-description">The line nobody names.</p>
+      <button id="no-such-control"></button>
+    `)
+    const file = join(mkdtempSync(join(tmpdir(), 'restro-collect-test-')), 'ids.txt')
+    writeFileSync(file, '')
+    collectDescriptions(file)
+    expect(readFileSync(file, 'utf8')).toBe('no-such-control\n')
+    expect(() => checkDescriptions()).toThrow(/no-such-control/)
+    rmSync(dirname(file), { recursive: true, force: true })
   })
 })

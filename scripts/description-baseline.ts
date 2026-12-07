@@ -10,6 +10,16 @@
 // out; there is no supported way to put one in. The guardrail itself never writes the file, and it
 // fails on a baselined id that is wired now, so the file cannot quietly fall behind the tree.
 //
+// **An empty baseline does not mean the app is clean**, and the file is JSON so it cannot say so
+// itself. The guardrail only sees descriptions that carry the `${htmlFor}-description` id; a muted
+// paragraph with no id is invisible to it, and there were 137 of those across 44 files when this
+// was written. They are #1005's, and their worklist is that ticket's list of files rather than this
+// file. What this file holds is the ids the rule can see and has been told to let pass.
+//
+// It needs what the database tests need — `DATABASE_URL` and the rest, with `pnpm db:local`
+// running — because it refuses to write unless the whole suite passed: a run with a failed file
+// saw less than the tree and would take ids out that nobody fixed.
+//
 // How it is lowered: the web component tests are the detector, so this runs them once with
 // `RESTRO_DESCRIPTIONS_COLLECT` set. In that mode the guardrail collects instead of throwing, so
 // one pass sees every unnamed id rather than stopping at the first. What comes back is the whole

@@ -125,6 +125,11 @@ export function GuestFeaturesCard({
     })
   }
 
+  // The privacy notice line under the ordering switch, and whether it is drawn at all. Its id is
+  // named twice on purpose: the line is a child here, so the switch cannot find it by itself.
+  const privacyId = `${ids}-ordering-privacy`
+  const needsPrivacy = !privacy.onFile && !features.ordering
+
   return (
     <section
       className="grid grid-cols-1 divide-y rounded-lg border bg-card"
@@ -183,6 +188,8 @@ export function GuestFeaturesCard({
         id={`${ids}-ordering`}
         label={t('gf_ordering')}
         description={connections.pos ? undefined : t('gf_needs_pos')}
+        // Both reasons, in the order they are read on the screen.
+        describedBy={needsPrivacy ? [privacyId] : []}
         checked={shown.ordering}
         // Ordering turns on only once the venue has a privacy notice link (RR-O44); ordering
         // already on stays on, and can be turned off.
@@ -191,9 +198,14 @@ export function GuestFeaturesCard({
         onChange={(on) => change({ ...shown, ordering: on })}
       >
         {/* Ordering already on without the link is said once, at the top of Settings › Ordering. */}
-        {privacy.onFile || features.ordering ? null : (
-          <PrivacyLine state="need" href={privacy.href} testId="feature-ordering-privacy" />
-        )}
+        {needsPrivacy ? (
+          <PrivacyLine
+            id={privacyId}
+            state="need"
+            href={privacy.href}
+            testId="feature-ordering-privacy"
+          />
+        ) : null}
       </SwitchRow>
       <SwitchRow
         id={`${ids}-pay`}
@@ -213,6 +225,7 @@ function SwitchRow({
   id,
   label,
   description,
+  describedBy,
   checked,
   disabled,
   testId,
@@ -227,6 +240,8 @@ function SwitchRow({
    * it had no id and nothing could point at it.
    */
   description?: string
+  /** Ids of other lines beside the switch that it should name too, in the order they are read. */
+  describedBy?: readonly string[]
   checked: boolean
   disabled: boolean
   testId: string
@@ -245,7 +260,11 @@ function SwitchRow({
           checked={checked}
           disabled={disabled}
           onCheckedChange={onChange}
-          aria-describedby={description === undefined ? undefined : `${id}-description`}
+          aria-describedby={
+            [description === undefined ? null : `${id}-description`, ...(describedBy ?? [])]
+              .filter((each) => each !== null)
+              .join(' ') || undefined
+          }
           data-testid={testId}
         />
       </div>

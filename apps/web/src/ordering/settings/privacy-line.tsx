@@ -10,10 +10,17 @@ import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 
 export function PrivacyLine({
+  id,
   state,
   href,
   testId,
 }: {
+  /**
+   * Where the switch this line is about names it in `aria-describedby` (#1004): a reader who
+   * cannot see a dimmed switch is told nothing by the switch alone, and only a control can do the
+   * naming. Left out where the line is about a screen rather than one control.
+   */
+  id?: string
   state: 'need' | 'missing' | 'ordering'
   /** The legal details' form on Settings › Ordering. */
   href: string
@@ -32,7 +39,7 @@ export function PrivacyLine({
         ? 'st_privacy_missing'
         : 'st_privacy_ordering'
   return (
-    <p className="text-sm text-muted-foreground" data-testid={testId}>
+    <p id={id} className="text-sm text-muted-foreground" data-testid={testId}>
       {t.rich(key, { link })}
     </p>
   )
