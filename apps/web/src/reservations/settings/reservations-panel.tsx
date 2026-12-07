@@ -166,7 +166,11 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
                   value={holdText}
                   placeholder={t('rs_hold_unset')}
                   aria-invalid={holdProblem ? true : undefined}
-                  aria-describedby={holdProblem ? 'rs-hold-problem' : undefined}
+                  // What went wrong first, then what the setting does: a refusal is no use read
+                  // after the explanation of the field that refused it (#997).
+                  aria-describedby={[holdProblem ? 'rs-hold-problem' : null, 'rs-hold-description']
+                    .filter((each) => each !== null)
+                    .join(' ')}
                   data-testid="rs-hold"
                   onChange={(event) => {
                     setHoldText(event.target.value)
@@ -205,6 +209,7 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
               checked={shown.editPastNights}
               disabled={pending}
               onCheckedChange={(on) => setRule('editPastNights', on)}
+              aria-describedby="rs-past-description"
               data-testid="rs-past"
             />
           ) : (
@@ -221,6 +226,7 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
               checked={shown.privateNotesOn}
               disabled={pending}
               onCheckedChange={(on) => setRule('privateNotesOn', on)}
+              aria-describedby="rs-private-description"
               data-testid="rs-private"
             />
           ) : (

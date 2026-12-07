@@ -246,6 +246,7 @@ export function OnlinePrepaymentRows({
             checked={on}
             disabled={pending}
             onCheckedChange={setSwitch}
+            aria-describedby="rs-prepay-on-description"
             data-testid="rs-prepay-on"
           />
         ) : (
@@ -300,7 +301,13 @@ export function OnlinePrepaymentRows({
                 value={amountText}
                 disabled={pending}
                 aria-invalid={problem === null ? undefined : true}
-                aria-describedby={problem === null ? undefined : 'rs-prepay-amount-problem'}
+                // What went wrong first, then the smallest amount the account takes (#997).
+                aria-describedby={[
+                  problem === null ? null : 'rs-prepay-amount-problem',
+                  'rs-prepay-amount-description',
+                ]
+                  .filter((each) => each !== null)
+                  .join(' ')}
                 data-testid="rs-prepay-amount"
                 onChange={(event) => {
                   setAmountText(event.target.value)
@@ -340,6 +347,7 @@ export function OnlinePrepaymentRows({
               checked={offBill}
               disabled={pending}
               onCheckedChange={setOffBillSwitch}
+              aria-describedby="rs-off-bill-description"
               data-testid="rs-off-bill"
             />
           ) : (
