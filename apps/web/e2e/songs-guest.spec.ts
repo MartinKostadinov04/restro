@@ -335,7 +335,7 @@ test('a free venue offers a greeting with a song, free, and the DJ gets it to ch
   await expect(decide).toContainText('The DJ reads it before anyone hears it.')
   await expect(page.getByTestId('hold-rule')).toHaveCount(0)
   await expect(page.getByLabel(/your email/i)).toHaveCount(0)
-  await expect(decide).not.toContainText(/€|EUR|d+[.,]dd/)
+  await expect(decide).not.toContainText(/€|EUR|\d+[.,]\d\d/)
   await expectNoTimeEstimate(page)
 
   await page.getByRole('button', { name: 'Send request', exact: true }).click()
@@ -348,7 +348,7 @@ test('a free venue offers a greeting with a song, free, and the DJ gets it to ch
   const line = request.getByTestId('greeting-line')
   await expect(line).toHaveAttribute('data-greeting', 'waiting')
   await expect(line).toHaveText('Your greeting is waiting for the DJ to check it.')
-  await expect(request).not.toContainText(/€|EUR|d+[.,]dd/)
+  await expect(request).not.toContainText(/€|EUR|\d+[.,]\d\d/)
 
   const written = read()
   expect(written.requests).toHaveLength(1)
@@ -371,7 +371,7 @@ test('a free venue takes a greeting on its own, free, and it shows as waiting', 
   await expect(panel).toBeVisible()
   await panel.getByLabel('Your greeting').fill('Happy birthday, Mira')
   await expect(panel).toContainText('The DJ checks it before it is read out.')
-  await expect(panel).not.toContainText(/€|EUR|d+[.,]dd/)
+  await expect(panel).not.toContainText(/€|EUR|\d+[.,]\d\d/)
   await expect(page.getByTestId('hold-rule')).toHaveCount(0)
   await expect(page.getByLabel(/your email/i)).toHaveCount(0)
 
