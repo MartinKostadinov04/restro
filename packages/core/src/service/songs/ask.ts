@@ -155,21 +155,20 @@ export async function askSongRequest(
   if (free && (await freeWaitingOf(stx, command.sessionHash)) >= settings.freeRequestsPerGuest) {
     return refuse('free_limit_reached')
   }
-  // **Interim, and the free-greetings ticket replaces it with the venue's switch.** Read this as a
-  // guard standing in for a setting that does not exist yet, not as a rule to preserve: when each
-  // greeting kind gains its own free option (D196, built on D169's two switches), what decides a
-  // free greeting is that switch, and the `else if` below goes.
+  // **What a greeting costs comes from one of two places, and never from the other.** A paid
+  // request prices its greeting from the venue's price for that kind (D169), and refuses where the
+  // venue has set none. A free request has no price to read at all, so what decides there is the
+  // venue's own no-charge switch for that kind — off by default, because giving a greeting away is
+  // the venue's to choose and saying nothing is saying no (D196, built on D169's two switches).
   //
-  // A greeting is priced from its own price (D169) and a free request has none to be priced from,
-  // so the only thing that could make one free is an option that is off by default and unbuilt
-  // (D196 → The lead's calls). No screen offers such a greeting — that is what the face's gates
-  // are for — but no screen offering it is not the same as it being impossible, so the command
-  // refuses it rather than storing a greeting nothing decided to give away.
+  // `free_greeting_not_allowed` rather than `no_greeting_price`: on this path no price is missing,
+  // and the guest has words of their own for it rather than being told to ask without a greeting —
+  // which would mean nothing to somebody sending one with no song under it.
   if (!free) {
     if (price === null) return refuse('no_price')
     if (hasGreeting && greetingMinorOf(price, kind) === null) return refuse('no_greeting_price')
-  } else if (hasGreeting) {
-    return refuse('no_greeting_price')
+  } else if (hasGreeting && !freeGreetingAllowed(settings, kind)) {
+    return refuse('free_greeting_not_allowed')
   }
 
   const requestId = newId('sq')
@@ -605,6 +604,22 @@ function requestPriceOf(price: SongPrice, kind: 'song' | 'greeting'): number {
 /** The price of a greeting of this kind, or null when the venue has set none (D169, D171). */
 function greetingMinorOf(price: SongPrice, kind: 'song' | 'greeting'): number | null {
   return kind === 'song' ? price.tiedGreetingMinor : price.freeGreetingMinor
+}
+
+/**
+ * Whether the venue gives a greeting of this kind away where the request is free (D196): each kind
+ * has its own switch, off by default. It says nothing about whether the venue takes that kind of
+ * greeting at all — `tied_greetings_on` and `free_standing_greetings_on` decide that, earlier and
+ * for both kinds of request (D169).
+ *
+ * `kind` is the **request's** kind, as everywhere in this file: a song's greeting is the tied one,
+ * and a request that is only words is the standalone one.
+ */
+function freeGreetingAllowed(
+  settings: { readonly freeTiedGreetingsOn: boolean; readonly freeStandaloneGreetingsOn: boolean },
+  kind: 'song' | 'greeting',
+): boolean {
+  return kind === 'song' ? settings.freeTiedGreetingsOn : settings.freeStandaloneGreetingsOn
 }
 
 /** When the venue's release time runs out on this request, by the database's clock (D163). */

@@ -29,6 +29,9 @@ export interface SongSettingsView {
   readonly releaseMinutes: number
   readonly tiedGreetingsOn: boolean
   readonly freeStandingGreetingsOn: boolean
+  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
+  readonly freeTiedGreetingsOn: boolean
+  readonly freeStandaloneGreetingsOn: boolean
   readonly showGuestNames: boolean
   /** How many free requests one guest may have waiting at once (D193). */
   readonly freeRequestsPerGuest: number
@@ -46,6 +49,8 @@ export const SONG_SETTINGS_DEFAULTS = {
   releaseMinutes: 90,
   tiedGreetingsOn: false,
   freeStandingGreetingsOn: false,
+  freeTiedGreetingsOn: false,
+  freeStandaloneGreetingsOn: false,
   showGuestNames: true,
   freeRequestsPerGuest: 1,
 } as const
@@ -72,6 +77,9 @@ export async function readSongSettings(
       tiedGreetingsOn: row?.tiedGreetingsOn ?? SONG_SETTINGS_DEFAULTS.tiedGreetingsOn,
       freeStandingGreetingsOn:
         row?.freeStandingGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeStandingGreetingsOn,
+      freeTiedGreetingsOn: row?.freeTiedGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeTiedGreetingsOn,
+      freeStandaloneGreetingsOn:
+        row?.freeStandaloneGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeStandaloneGreetingsOn,
       showGuestNames: row?.showGuestNames ?? SONG_SETTINGS_DEFAULTS.showGuestNames,
       freeRequestsPerGuest:
         row?.freeRequestsPerGuest ?? SONG_SETTINGS_DEFAULTS.freeRequestsPerGuest,

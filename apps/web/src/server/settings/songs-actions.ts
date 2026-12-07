@@ -24,6 +24,8 @@ const Settings = z.strictObject({
   releaseMinutes: z.number().int().min(5).max(720).optional(),
   tiedGreetingsOn: z.boolean().optional(),
   freeStandingGreetingsOn: z.boolean().optional(),
+  freeTiedGreetingsOn: z.boolean().optional(),
+  freeStandaloneGreetingsOn: z.boolean().optional(),
   showGuestNames: z.boolean().optional(),
   freeRequestsPerGuest: z.number().int().min(1).max(20).optional(),
 })

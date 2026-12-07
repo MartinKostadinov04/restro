@@ -599,6 +599,8 @@ export interface SongStrings {
     readonly emailInvalid: string
     readonly greetingLabel: string
     readonly greetingHint: (price: string) => string
+    /** The greeting's hint where the request is free (D196): it names no amount. */
+    readonly greetingHintFree: string
     readonly send: (price: string) => string
     /** The send button where the request is free (D196): no amount on it, because there is none. */
     readonly sendFree: string
@@ -612,7 +614,11 @@ export interface SongStrings {
     readonly title: string
     readonly label: string
     readonly hint: (price: string) => string
+    /** The hint where the greeting is free (D196): the DJ still reads it first. */
+    readonly hintFree: string
     readonly send: (price: string) => string
+    /** The button where the greeting is free (D196): it names no amount. */
+    readonly sendFree: string
   }
   readonly hold: { readonly rule: (minutes: number) => string }
   readonly card: {
@@ -1524,6 +1530,7 @@ const EN: Strings = {
       emailInvalid: 'Check the email address, or leave it empty.',
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
+      greetingHintFree: 'The DJ reads it before anyone hears it.',
       send: (price) => `Request for ${price}`,
       sendFree: 'Send request',
       sending: 'Sending…',
@@ -1534,7 +1541,9 @@ const EN: Strings = {
       title: 'Send a greeting',
       label: 'Your greeting',
       hint: (price) => `The DJ checks it before it is read out. It costs ${price}.`,
+      hintFree: 'The DJ checks it before it is read out.',
       send: (price) => `Send greeting for ${price}`,
+      sendFree: 'Send greeting',
     },
     hold: {
       rule: (minutes) =>
@@ -1658,6 +1667,7 @@ const EN: Strings = {
       free_limit_reached:
         'You already have as many free requests waiting as this venue allows. Wait until one reaches the DJ.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
+      free_greeting_not_allowed: 'This venue doesn’t take free greetings.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
       unknown_song: 'We couldn’t find that song. Search again.',
@@ -2255,6 +2265,7 @@ const BG: Strings = {
       emailInvalid: 'Проверете имейл адреса или оставете полето празно.',
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
+      greetingHintFree: 'Диджеят го прочита, преди някой да го чуе.',
       send: (price) => `Заяви за ${price}`,
       sendFree: 'Изпрати заявката',
       sending: 'Изпращане…',
@@ -2266,7 +2277,9 @@ const BG: Strings = {
       title: 'Изпрати поздрав',
       label: 'Вашият поздрав',
       hint: (price) => `Диджеят го проверява, преди да го прочете. Струва ${price}.`,
+      hintFree: 'Диджеят го проверява, преди да го прочете.',
       send: (price) => `Изпрати поздрава за ${price}`,
+      sendFree: 'Изпрати поздрава',
     },
     hold: {
       rule: (minutes) =>
@@ -2388,6 +2401,7 @@ const BG: Strings = {
       free_limit_reached:
         'Вече имате толкова безплатни заявки в изчакване, колкото позволява заведението. Изчакайте някоя от тях да стигне до диджея.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
+      free_greeting_not_allowed: 'Заведението не приема безплатни поздрави.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
       unknown_song: 'Не намерихме тази песен. Потърсете отново.',

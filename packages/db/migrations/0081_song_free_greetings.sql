@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."song_settings" ADD COLUMN "free_tied_greetings_on" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "restro"."song_settings" ADD COLUMN "free_standalone_greetings_on" boolean DEFAULT false NOT NULL;

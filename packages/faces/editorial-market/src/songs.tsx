@@ -5,8 +5,9 @@
 // **No price means free (D196):** a venue that has set no price takes every request free, and the
 // guest is shown no choice about it. It is the same screen — one song, one send — with no amount
 // anywhere on it: no card step, no hold wording, and no address field, because nothing is taken.
-// It also offers no greeting of either kind: a greeting is priced from its own price (D169) and the
-// free option per greeting kind is off by default and not built yet (D196 → The lead's calls).
+// A greeting there is offered only where the venue has said that kind may be given away: each kind
+// has its own no-charge switch, off by default (D196, on D169's two kinds), and where it is on the
+// greeting names no amount either.
 //
 // **No local success (D72):** a request is drawn only from the host's own read of his requests;
 // the ask only starts the card step, and the card form is the host's slot (the face loads no
@@ -271,16 +272,20 @@ function Decide({
   // hold rule has nothing to say, and the address field would collect one the command throws away
   // (D189 point 8a).
   //
-  // **No greeting rides along for free.** A greeting is priced from its own price (D169) and a
-  // venue with none has nothing to price it beside: each greeting kind gets its own free option,
-  // off by default, and that option does not exist yet (D196 → The lead's calls). So the field is
-  // offered only where the venue has set a tied-greeting price, which a free venue never has.
+  // **A greeting does not ride along free because the song is.** The venue says whether the tied
+  // kind may be given away, and says it separately from taking that kind at all (D196 on D169).
   const free = price === null
+  // A greeting rides on this song where the venue takes the tied kind at all (D169) **and** either
+  // has a price for it or gives that kind away (D196). Two gates, never one: a venue that takes no
+  // tied greeting still takes none when it is free, and a venue that has not given the kind away
+  // offers none on a free request. Where it is free the hint names no amount, because there is none.
+  const tiedMinor = price === null ? null : price.tiedGreetingMinor
+  const greetingOn = state.tiedGreetings && (free ? state.freeTiedGreetings : tiedMinor !== null)
   const greetingPriceText =
-    state.tiedGreetings && price !== null && price.tiedGreetingMinor !== null
-      ? songAmountText(price.tiedGreetingMinor, price.currency, locale)
+    greetingOn && price !== null && tiedMinor !== null
+      ? songAmountText(tiedMinor, price.currency, locale)
       : null
-  const withGreeting = greetingPriceText !== null && songs.greeting.trim() !== ''
+  const withGreeting = greetingOn && songs.greeting.trim() !== ''
   // Money is integer minor units (rule 8): the total is a sum of two of them, never a float.
   const total = free ? 0 : songTotalMinor(price, withGreeting)
   return (
@@ -316,7 +321,7 @@ function Decide({
           </p>
         </div>
       ) : null}
-      {greetingPriceText === null ? null : (
+      {!greetingOn ? null : (
         <div className="sg-field">
           <label className="sg-label" htmlFor={`${id}-greeting`}>
             {words.decide.greetingLabel}
@@ -331,7 +336,9 @@ function Decide({
             aria-describedby={`${id}-greeting-hint`}
           />
           <p id={`${id}-greeting-hint`} className="sg-hint">
-            {words.decide.greetingHint(greetingPriceText)}
+            {greetingPriceText === null
+              ? words.decide.greetingHintFree
+              : words.decide.greetingHint(greetingPriceText)}
           </p>
         </div>
       )}
@@ -430,9 +437,10 @@ function Decide({
  * it, and it shows as his only once the host reads it back (D72). The DJ checks the words before
  * anything is read out, which the hint says in place, where he decides.
  *
- * **A venue that has set no price offers no greeting at all** (D196 → The lead's calls): a greeting
- * is priced from its own price, and the free option per greeting kind is off by default and not
- * built yet, so this panel stays away rather than guessing that free songs mean free greetings.
+ * **Where the venue has set no price** this panel shows only if the venue has said a greeting on its
+ * own may be given away (D196): then it names no amount and nothing is held. It never stands on a
+ * free song alone — that a venue gives songs away says nothing about what it gives greetings away
+ * for, which is the whole point of the switch being its own.
  */
 function GreetingOnly({
   songs,
@@ -447,11 +455,17 @@ function GreetingOnly({
 }) {
   const id = useId()
   const price = state.price
-  // A greeting on its own is priced from its own price (D169), so a venue that has set none offers
-  // none: the free option per greeting kind is off by default and unbuilt (D196 → The lead's
-  // calls). This early return is why a price-less venue draws no greeting panel at all.
-  if (price === null || price.freeGreetingMinor === null) return null
-  const priceText = songAmountText(price.freeGreetingMinor, price.currency, locale)
+  // A greeting on its own is had at its own price (D169), or given away where the venue has said
+  // that kind may be (D196). With no price and no such word from the venue there is nothing to
+  // offer, so the panel stays away rather than guessing that a free song means a free greeting.
+  // The kind's own switch is upstream, where the panel is drawn at all.
+  if (price === null ? !state.freeStandaloneGreetings : price.freeGreetingMinor === null) {
+    return null
+  }
+  const priceText =
+    price === null || price.freeGreetingMinor === null
+      ? null
+      : songAmountText(price.freeGreetingMinor, price.currency, locale)
   const empty = songs.standaloneGreeting.trim() === ''
   return (
     <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
@@ -471,10 +485,11 @@ function GreetingOnly({
           aria-describedby={`${id}-greeting-hint`}
         />
         <p id={`${id}-greeting-hint`} className="sg-hint">
-          {words.greetingOnly.hint(priceText)}
+          {priceText === null ? words.greetingOnly.hintFree : words.greetingOnly.hint(priceText)}
         </p>
       </div>
-      <HoldRule words={words} minutes={state.releaseMinutes} />
+      {/* A greeting given away holds nothing, so the hold rule has nothing to say (D196). */}
+      {priceText === null ? null : <HoldRule words={words} minutes={state.releaseMinutes} />}
       <button
         type="button"
         className="sg-btn"
@@ -482,7 +497,11 @@ function GreetingOnly({
         aria-busy={songs.asking}
         onClick={songs.askGreeting}
       >
-        {songs.asking ? words.decide.sending : words.greetingOnly.send(priceText)}
+        {songs.asking
+          ? words.decide.sending
+          : priceText === null
+            ? words.greetingOnly.sendFree
+            : words.greetingOnly.send(priceText)}
       </button>
     </Panel>
   )
@@ -1137,10 +1156,12 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   // set, nothing changes — a venue that cannot take a payment takes no paid request.
   const canAsk = state !== null && open && (state.price === null || state.canPay)
   // A greeting on its own is sent from its own panel, which shows only where the venue takes them
-  // at a price; the refused line's button follows the same condition (D169). A price-less venue
-  // takes none until the free option per greeting kind is built (D196 → The lead's calls).
+  // at a price, or gives that kind away where it has set none (D196); the refused line's button
+  // follows the same condition (D169).
   const greetingsOn =
-    canAsk && state.freeStandingGreetings && state.price?.freeGreetingMinor != null
+    canAsk &&
+    state.freeStandingGreetings &&
+    (state.price === null ? state.freeStandaloneGreetings : state.price.freeGreetingMinor != null)
   const page = useRef<HTMLElement>(null)
   const picked = songs.picked
   const wasPicked = useRef(picked !== null)

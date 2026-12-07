@@ -41,6 +41,9 @@ export interface SetSongSettingsRequest {
   readonly releaseMinutes?: number
   readonly tiedGreetingsOn?: boolean
   readonly freeStandingGreetingsOn?: boolean
+  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
+  readonly freeTiedGreetingsOn?: boolean
+  readonly freeStandaloneGreetingsOn?: boolean
   readonly showGuestNames?: boolean
   readonly freeRequestsPerGuest?: number
 }
@@ -80,6 +83,8 @@ export async function setSongSettings(
   take('releaseMinutes')
   take('tiedGreetingsOn')
   take('freeStandingGreetingsOn')
+  take('freeTiedGreetingsOn')
+  take('freeStandaloneGreetingsOn')
   take('showGuestNames')
   take('freeRequestsPerGuest')
   // Requests turn on with no price set: a venue that has set none takes every request free (D196),

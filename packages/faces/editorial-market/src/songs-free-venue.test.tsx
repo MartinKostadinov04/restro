@@ -8,9 +8,10 @@
 //   - the confirm panel is drawn, and it is the same step — one song, one send;
 //   - **no amount anywhere on it**, and no card step, no hold wording and no address field: nothing
 //     is taken, nothing is held, and the command keeps no address on a free row (D189 point 8a);
-//   - **no greeting of either kind is offered**, tied or on its own, although the venue's switches
-//     are on: a greeting is priced from its own price (D169) and the free option per greeting kind
-//     is off by default and not built yet (D196 → The lead's calls);
+//   - **a greeting of either kind is offered only where the venue has given that kind away**: its
+//     own switch, off by default (D196 on D169), read apart from the switch that takes the kind at
+//     all. Where it is on the field names no amount and nothing is held; where it is off there is
+//     no field, and the song is still one tap away;
 //   - the room's list keeps the one thing still true of a free block: more guests move a song up
 //     (D193), and no line in it says what a second ask costs;
 //   - the report sheet on a free request offers no "money was taken" reason, because none can have
@@ -45,6 +46,10 @@ const PRICED: SongsState = {
   price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
   tiedGreetings: true,
   freeStandingGreetings: true,
+  // The venue takes both kinds of greeting and has given neither away: off is the default (D196),
+  // and the tests that are about giving a kind away turn on the one they mean.
+  freeTiedGreetings: false,
+  freeStandaloneGreetings: false,
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',
@@ -182,11 +187,10 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(panel.textContent).not.toContain(words.decide.sameSong)
   })
 
-  // A greeting does not ride along free because the song is free: it is priced from its own price
-  // (D169), the free option per greeting kind is off by default and unbuilt, and until it exists a
-  // price-less venue offers no greeting at all (D196 → The lead's calls). The venue's own switches
-  // are **on** in both tests below, so what holds the field shut is the missing price alone.
-  it('offers no greeting with the song, although the venue takes them: none has a price', () => {
+  // A greeting does not ride along free because the song is free: the venue says so for each
+  // greeting kind, with its own switch, off by default (D196 on D169). `FREE` has both off, which
+  // is a venue that takes greetings and has not given either kind away, so neither is offered.
+  it('offers no greeting with the song where the venue has given that kind away to nobody', () => {
     draw(locale, { picked: PICKED })
     const panel = screen.getByRole('region', { name: words.decide.title })
     expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
@@ -199,6 +203,56 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     draw(locale)
     expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
+  })
+
+  // And the other way: the venue has given that kind away, so the field is there and names no
+  // amount. The two switches are read apart, so each test turns on only the one it is about.
+  it('offers a greeting with the song once the venue gives that kind away, at no amount', () => {
+    draw(locale, { picked: PICKED, state: { ...FREE, freeTiedGreetings: true } })
+    const panel = screen.getByRole('region', { name: words.decide.title })
+    expect(screen.getByLabelText(words.decide.greetingLabel)).toBeTruthy()
+    expect(panel.textContent).toContain(words.decide.greetingHintFree)
+    expect(panel.textContent ?? '').not.toMatch(MONEY)
+    // Still one step and one send, and the button says nothing about money either.
+    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
+    expect(screen.queryByTestId('hold-rule')).toBeNull()
+  })
+
+  it('offers a greeting on its own once that kind is given away: its own words, no hold', () => {
+    draw(locale, { state: { ...FREE, freeStandaloneGreetings: true } })
+    const panel = screen.getByRole('region', { name: words.greetingOnly.title })
+    expect(screen.getByLabelText(words.greetingOnly.label)).toBeTruthy()
+    expect(panel.textContent).toContain(words.greetingOnly.hintFree)
+    expect(panel.textContent ?? '').not.toMatch(MONEY)
+    expect(screen.queryByTestId('hold-rule')).toBeNull()
+    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.greetingOnly.sendFree)
+  })
+
+  // Each switch minds its own kind, which is the pair the owner's panel draws separately and the
+  // command refuses separately. Giving one kind away must not open the other.
+  it('gives the tied kind away without offering one on its own', () => {
+    draw(locale, { state: { ...FREE, freeTiedGreetings: true } })
+    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
+  })
+
+  it('gives the kind sent on its own away without putting a field on the song step', () => {
+    draw(locale, { picked: PICKED, state: { ...FREE, freeStandaloneGreetings: true } })
+    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
+  })
+
+  // The venue's two older switches still hold the door shut on their own: a venue that takes no
+  // greeting of a kind takes none however freely it would have given it (D169 before D196).
+  it('offers no greeting it does not take, even where it would have been free', () => {
+    draw(locale, {
+      picked: PICKED,
+      state: { ...FREE, tiedGreetings: false, freeTiedGreetings: true },
+    })
+    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
+    cleanup()
+    draw(locale, {
+      state: { ...FREE, freeStandingGreetings: false, freeStandaloneGreetings: true },
+    })
+    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
   })
 
   it('sends with no address typed and nothing to check, since there is no field', () => {

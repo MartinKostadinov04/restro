@@ -13,11 +13,13 @@
 // 3. `free_not_allowed` stays gated on the guest-chosen free ask of D162's second door, so an
 //    ordinary ask in this venue is never refused by the `free_requests_on` switch being off;
 // 4. a free row keeps no address, because it opens no payment to send one from (D189 point 8a);
-// 5. **a greeting is refused**, tied or on its own: it is priced from its own price (D169), a free
-//    request has none, and the free option per greeting kind is off by default and unbuilt (D196 →
-//    The lead's calls). The face offers none either, and this holds the command for the ask no
-//    screen sends;
-// 6. D193's per-guest cap is what limits a guest here.
+// 5. **a greeting follows its own kind's no-charge switch** (#990, D196 on D169): refused while
+//    that switch is off, taken at nothing while it is on, and each kind minding only itself;
+// 6. D193's per-guest cap is what limits a guest here, and it counts a free greeting sent on its
+//    own as it counts a song — true only because `freeWaitingOf` has no `kind` filter, so it is
+//    pinned here;
+// 7. **the guest's phone is told about each kind apart from the other**: the seam from the two
+//    columns through the guest read, which no command test and no face test can see.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -28,13 +30,25 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
+import { readGuestSongs } from './guest'
 import { readSongSettings } from './settings-read'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
-const TITLES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf'] as const
+const TITLES = [
+  'Alpha',
+  'Bravo',
+  'Charlie',
+  'Delta',
+  'Echo',
+  'Foxtrot',
+  'Golf',
+  'Hotel',
+  'India',
+  'Kilo',
+] as const
 
 describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -66,6 +80,9 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   }
   const rows = async (text: string, params: readonly unknown[] = []) =>
     (await world.owner.query(text, [...params])).rows as Record<string, unknown>[]
+  /** The owner changing one or two switches, so a test states the settings it depends on. */
+  const settings = async (over: Record<string, unknown>) =>
+    await accepted({ type: 'song_settings.set', ...over }, person(ownerId))
 
   /**
    * What a guest's phone actually sends: no `free` flag at all, because nothing in the product
@@ -114,6 +131,16 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
         [id],
       )
     )[0]
+  /** What a guest's phone is handed: the read itself, not the columns and not a hand-built state. */
+  const guestRead = async (who: string) => {
+    const read = await readGuestSongs(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      sessionHash: sessionOf(who),
+    })
+    if (read === null) throw new Error('no venue')
+    return read
+  }
   const paymentCount = async (id: string) =>
     (
       await rows('select count(*)::int as n from restro.payments where song_request_id = $1', [id])
@@ -217,23 +244,121 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
     expect((await supportRow(id))?.receipt_email).toBeNull()
   })
 
-  // A greeting is priced from its own price (D169) and a free request has none, so until each
-  // greeting kind has its own free option — off by default and unbuilt (D196 → The lead's calls) —
-  // the command refuses a greeting here instead of giving one away at nothing. No screen offers
-  // one; these two hold the command itself, because no screen offering it is not the same thing as
-  // it being impossible. **The free-greetings ticket replaces the guard with the venue's switch,
-  // and these two tests with its own.**
-  it('refuses a greeting riding on a free request: nothing decided to give one away', async () => {
+  // **What decides a free greeting is the venue's own switch, one per kind** (#990, D196 built on
+  // D169's two switches), and both are off by default: a venue that says nothing gives nothing
+  // away. #982 could not ask the question — it had no setting to read — so it refused every
+  // greeting here with `no_greeting_price`, which named the wrong thing once a price stopped being
+  // what was missing. These four replace that interim guard: each kind refused while its switch is
+  // off, taken while it is on, and each switch minding only its own kind.
+  //
+  // Every test sets the switches it depends on, so none of them rides on the order they run in.
+  it('refuses a greeting riding on a free request while the venue gives none away', async () => {
+    await settings({ freeTiedGreetingsOn: false })
     expect(
       await refusedWith('gil', { ...song('Charlie'), greetingText: 'Happy birthday, Mira' }),
-    ).toBe('no_greeting_price')
+    ).toBe('free_greeting_not_allowed')
     // The same ask without the words is the price-less venue's ordinary ask, and it is taken.
     await askAccepted('gil', song('Charlie'))
   })
 
-  it('refuses a greeting sent on its own, for want of a price of its own', async () => {
-    expect(await refusedWith('hana', { greetingText: 'Hello from table four' })).toBe(
-      'no_greeting_price',
+  it('takes that greeting once the venue switches the tied kind on, and charges nothing', async () => {
+    await settings({ freeTiedGreetingsOn: true })
+    const details = await askAccepted('hugo', {
+      ...song('Hotel'),
+      greetingText: 'Happy birthday, Mira',
+    })
+    const id = details.songRequestId as string
+    expect(await requestRow(id)).toMatchObject({
+      kind: 'song',
+      is_free: true,
+      amount_minor: 0,
+      greeting_state: 'waiting',
+    })
+    // No second path for the amount: `greetingMinorOf` has no price to read, and a free request
+    // already derives nothing from one, so the greeting rides at zero like the song it is tied to.
+    expect(await supportRow(id)).toMatchObject({ amount_minor: 0, greeting_minor: 0 })
+    expect(await paymentCount(id)).toBe(0)
+  })
+
+  // **Both directions, because the kinds are two settings and not one.** The face gates each kind,
+  // so neither of these asks can be sent from a screen; they are held here for the same reason
+  // #982's guard needed its pair — no screen offering an ask is not the same as it being
+  // impossible, and a venue that gives one kind away has said nothing about the other.
+  it('refuses a greeting on its own while that kind is off, though the tied kind is on', async () => {
+    await settings({ freeTiedGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    expect(await refusedWith('iris', { greetingText: 'Hello from table four' })).toBe(
+      'free_greeting_not_allowed',
+    )
+  })
+
+  it('refuses a tied greeting while that kind is off, though the one on its own is on', async () => {
+    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    expect(
+      await refusedWith('ivan', { ...song('India'), greetingText: 'Happy birthday, Mira' }),
+    ).toBe('free_greeting_not_allowed')
+    // The song itself was never in question: the same ask without the words is taken.
+    await askAccepted('ivan', song('India'))
+  })
+
+  it('takes a greeting on its own once that kind is switched on, free and waiting', async () => {
+    await settings({ freeStandaloneGreetingsOn: true })
+    const details = await askAccepted('jade', { greetingText: 'Hello from table four' })
+    const id = details.songRequestId as string
+    expect(await requestRow(id)).toMatchObject({
+      kind: 'greeting',
+      is_free: true,
+      amount_minor: 0,
+      // A free-standing greeting is not in the queue: it runs on its own list, and waits for the
+      // DJ to read the words before anyone hears them (D169).
+      status: 'waiting',
+      greeting_state: 'waiting',
+    })
+    expect(await supportRow(id)).toMatchObject({ amount_minor: 0, greeting_minor: 0 })
+    expect(await paymentCount(id)).toBe(0)
+  })
+
+  // **The seam from the two columns to the guest's phone.** Every test above sets the columns and
+  // reads the command's answer; the face tests build the state by hand. So a read that handed the
+  // same column to both flags would pass all of them, and the two reads are adjacent lines of
+  // near-identical shape. The cases below are asymmetric on purpose: a symmetric one passes on a
+  // column read twice.
+  it('hands the guest each kind’s no-charge switch apart from the other', async () => {
+    await settings({ freeTiedGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    expect(await guestRead('nina')).toMatchObject({
+      freeTiedGreetings: true,
+      freeStandaloneGreetings: false,
+    })
+    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    expect(await guestRead('nina')).toMatchObject({
+      freeTiedGreetings: false,
+      freeStandaloneGreetings: true,
+    })
+    // And off is off, so neither reads the other way round.
+    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: false })
+    expect(await guestRead('nina')).toMatchObject({
+      freeTiedGreetings: false,
+      freeStandaloneGreetings: false,
+    })
+  })
+
+  // **The counting rule #982 had to give up, restored as this ticket reopens the door it needed.**
+  // `freeWaitingOf` counts a guest's waiting free requests of *every kind*: it filters on freeness
+  // and status and **not** on `kind`, so a free greeting sent on its own counts against
+  // `free_requests_per_guest` exactly as a song does (D193). That is true only by the absence of a
+  // filter, which is why it is pinned rather than trusted — a later `kind` filter would quietly let
+  // one guest send the DJ any number of greetings.
+  it('counts a free greeting sent on its own against the per-guest cap (D193)', async () => {
+    await settings({ freeStandaloneGreetingsOn: true })
+    const greeting = await askAccepted('kurt', { greetingText: 'Hello from table four' })
+    expect(await requestRow(greeting.songRequestId as string)).toMatchObject({
+      kind: 'greeting',
+      is_free: true,
+      status: 'waiting',
+    })
+    // That one greeting is this guest's whole allowance: neither a song nor another greeting.
+    expect(await refusedWith('kurt', song('Kilo'))).toBe('free_limit_reached')
+    expect(await refusedWith('kurt', { greetingText: 'And another one' })).toBe(
+      'free_limit_reached',
     )
   })
 
@@ -245,12 +370,8 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
     expect(details).toMatchObject({ free: true })
   })
 
-  // `freeWaitingOf` counts a guest's waiting free requests of **every kind**: it filters on
-  // freeness and status and not on `kind`, so a free-standing greeting would count against this
-  // cap as a song does. That half cannot be reached from here any more — the guard above refuses a
-  // free greeting outright, so no free greeting exists anywhere to count — which leaves the
-  // counting rule with no test. **The free-greetings ticket must pin it as it opens that door**, or
-  // a later `kind` filter would quietly let a guest send the DJ any number of greetings.
+  // The cap itself, on a song: the greeting half of the same counting rule is pinned above, now
+  // that a free greeting can exist to count.
   it('caps one guest’s waiting free requests', async () => {
     const view = await readSongSettings(world.app, world.tenantId, world.venueId)
     expect(view.freeRequestsPerGuest).toBe(1)

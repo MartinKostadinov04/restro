@@ -34,6 +34,8 @@ type SwitchKey =
   | 'freeRequestsOn'
   | 'tiedGreetingsOn'
   | 'freeStandingGreetingsOn'
+  | 'freeTiedGreetingsOn'
+  | 'freeStandaloneGreetingsOn'
   | 'showGuestNames'
 
 /** The numbers saved through `song_settings.set`, with the command's own bounds. */
@@ -52,6 +54,8 @@ const NAMES: Record<SwitchKey | NumberKey | 'awaitingSetSize', string> = {
   freeRequestsOn: 'sg_free',
   tiedGreetingsOn: 'sg_tied_on',
   freeStandingGreetingsOn: 'sg_alone_on',
+  freeTiedGreetingsOn: 'sg_tied_free',
+  freeStandaloneGreetingsOn: 'sg_alone_free',
   showGuestNames: 'sg_names',
   autoStopMinutes: 'sg_stop',
   sameSongMinutes: 'sg_same',
@@ -479,6 +483,22 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('tiedGreetingsOn', next, revert)}
         />
+        {/* Whether that kind may be given away (D196), directly under the switch that takes it and
+            drawn only while it is on: off, the row says nothing a venue could act on, and the
+            dependency needs no words of its own. Only where the venue has set no price, too: it is
+            the price that decides freeness, so beside a price this switch decides nothing — the
+            mirror of the greeting price below, which is the row that means something there. */}
+        {noPrice && settings.tiedGreetingsOn ? (
+          <SwitchRow
+            id="sg-tied-free"
+            label={t('sg_tied_free')}
+            description={t('sg_tied_free_d')}
+            saved={settings.freeTiedGreetingsOn}
+            can={can}
+            pending={pending}
+            onChange={(next, revert) => setSwitch('freeTiedGreetingsOn', next, revert)}
+          />
+        ) : null}
         {/* A greeting rides along free where the venue has set no price (D196), so there is no
             greeting price to set: a set one would charge for the greeting on a free request. */}
         {noPrice ? null : (
@@ -505,6 +525,18 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('freeStandingGreetingsOn', next, revert)}
         />
+        {/* The same, for the kind sent on its own: its kind on, and no price set. */}
+        {noPrice && settings.freeStandingGreetingsOn ? (
+          <SwitchRow
+            id="sg-alone-free"
+            label={t('sg_alone_free')}
+            description={t('sg_alone_free_d')}
+            saved={settings.freeStandaloneGreetingsOn}
+            can={can}
+            pending={pending}
+            onChange={(next, revert) => setSwitch('freeStandaloneGreetingsOn', next, revert)}
+          />
+        ) : null}
         {/* As the tied greeting's price: nothing to price a greeting beside (D196). */}
         {noPrice ? null : (
           <AmountRow

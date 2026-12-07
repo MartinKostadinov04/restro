@@ -24,6 +24,9 @@ export function stubSongs(): SongsBinding {
       price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
       tiedGreetings: true,
       freeStandingGreetings: false,
+      // This venue has a price, so what it gives away for nothing never comes up (D196).
+      freeTiedGreetings: false,
+      freeStandaloneGreetings: false,
       showNames: true,
       releaseMinutes: 90,
       timeZone: 'Europe/Sofia',
