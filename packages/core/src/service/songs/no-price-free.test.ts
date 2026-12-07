@@ -12,7 +12,7 @@
 //    point: nothing here can take money;
 // 3. `free_not_allowed` stays gated on the guest-chosen free ask of D162's second door, so an
 //    ordinary ask in this venue is never refused by the `free_requests_on` switch being off;
-// 4. a greeting rides along free (D196), and a free row keeps no address (D189 point 8a);
+// 4. a free row keeps no address, because it opens no payment to send one from (D189 point 8a);
 // 5. D193's per-guest cap is what limits a guest here, and it counts a free-standing greeting too —
 //    true only because `freeWaitingOf` filters on freeness and status and not on the kind, so it is
 //    pinned here against a later change that adds a `kind` filter and quietly lets a guest send the
@@ -96,7 +96,10 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   const requestRow = async (id: string) =>
     (
       await rows(
-        `select kind, is_free, amount_minor, currency, price_id, status, greeting_state
+        // The money columns are bigints, which the driver hands back as strings: cast them, as
+        // every other test of these rows does, so a zero reads as a number here.
+        `select kind, is_free, amount_minor::int as amount_minor, currency, price_id,
+                status, greeting_state
          from restro.song_requests where id = $1`,
         [id],
       )
@@ -104,7 +107,8 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   const supportRow = async (id: string) =>
     (
       await rows(
-        `select is_free, amount_minor, greeting_minor, payment_id, receipt_email
+        `select is_free, amount_minor::int as amount_minor, greeting_minor::int as greeting_minor,
+                payment_id, receipt_email
          from restro.song_supports where song_request_id = $1`,
         [id],
       )
@@ -212,21 +216,6 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
     expect((await supportRow(id))?.receipt_email).toBeNull()
   })
 
-  it('carries a greeting along free: the words wait for the DJ and cost nothing', async () => {
-    const details = await askAccepted('cleo', {
-      ...song('Charlie'),
-      greetingText: 'Happy birthday, Mira',
-    })
-    const id = details.songRequestId as string
-    expect(await requestRow(id)).toMatchObject({
-      is_free: true,
-      amount_minor: 0,
-      greeting_state: 'waiting',
-    })
-    expect(await supportRow(id)).toMatchObject({ amount_minor: 0, greeting_minor: 0 })
-    expect(await paymentCount(id)).toBe(0)
-  })
-
   it('still refuses the guest-chosen free ask while the venue’s switch is off (D162)', async () => {
     // The second door, which nothing in the product offers yet: asked for by name, it is refused by
     // name. The same ask without the flag is the price-less venue's ordinary ask, and it is taken.
@@ -245,8 +234,10 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
 
     // A greeting with no song is a free waiting request of this guest too: `freeWaitingOf` filters
     // on freeness and status with no `kind` filter, and the asker's own `song_supports` row is
-    // written for a greeting-only request as well. Without this, a guest in a free venue could send
-    // the DJ as many greetings as they liked.
+    // written for a greeting-only request as well. No screen offers such a greeting here — a
+    // price-less venue offers no greeting at all until the free option per kind is built (D196 →
+    // The lead's calls) — so this pins the counting rule itself, against a later change that adds
+    // a `kind` filter and quietly lets a guest send the DJ any number of greetings.
     const greeting = await askAccepted('finn', { greetingText: 'Hello from table four' })
     expect(await requestRow(greeting.songRequestId as string)).toMatchObject({
       kind: 'greeting',

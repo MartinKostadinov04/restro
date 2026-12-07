@@ -8,7 +8,9 @@
 //   - the confirm panel is drawn, and it is the same step — one song, one send;
 //   - **no amount anywhere on it**, and no card step, no hold wording and no address field: nothing
 //     is taken, nothing is held, and the command keeps no address on a free row (D189 point 8a);
-//   - a greeting rides along free (D196), tied or on its own, and names no price either;
+//   - **no greeting of either kind is offered**, tied or on its own, although the venue's switches
+//     are on: a greeting is priced from its own price (D169) and the free option per greeting kind
+//     is off by default and not built yet (D196 → The lead's calls);
 //   - the room's list keeps the one thing still true of a free block: more guests move a song up
 //     (D193), and no line in it says what a second ask costs;
 //   - the report sheet on a free request offers no "money was taken" reason, because none can have
@@ -180,11 +182,23 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(panel.textContent).not.toContain(words.decide.sameSong)
   })
 
-  it('offers a greeting with the song, free, and says so without a price', () => {
+  // A greeting does not ride along free because the song is free: it is priced from its own price
+  // (D169), the free option per greeting kind is off by default and unbuilt, and until it exists a
+  // price-less venue offers no greeting at all (D196 → The lead's calls). The venue's own switches
+  // are **on** in both tests below, so what holds the field shut is the missing price alone.
+  it('offers no greeting with the song, although the venue takes them: none has a price', () => {
     draw(locale, { picked: PICKED })
     const panel = screen.getByRole('region', { name: words.decide.title })
-    expect(screen.getByLabelText(words.decide.greetingLabel)).toBeTruthy()
-    expect(panel.textContent).toContain(words.decide.greetingHintFree)
+    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
+    expect(panel.textContent).not.toContain(words.decide.greetingLabel)
+    // The step itself is untouched: one song, one send, and a button that names no amount.
+    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
+  })
+
+  it('offers no greeting on its own either, for the same reason', () => {
+    draw(locale)
+    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
+    expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
   })
 
   it('sends with no address typed and nothing to check, since there is no field', () => {
@@ -196,13 +210,20 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(ask).toHaveBeenCalledOnce()
   })
 
-  it('offers a greeting on its own, free: its own words, no price, no hold', () => {
-    draw(locale)
-    const panel = screen.getByRole('region', { name: words.greetingOnly.title })
-    expect(panel.textContent).toContain(words.greetingOnly.hintFree)
-    expect(panel.textContent ?? '').not.toMatch(MONEY)
-    expect(screen.queryByTestId('hold-rule')).toBeNull()
-    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.greetingOnly.sendFree)
+  // Belt and braces on the other half: a venue that has switched a greeting kind off takes none
+  // whatever the price does. Both halves hold here, so neither test alone would catch the other
+  // being dropped.
+  it('offers no greeting on its own where the venue has switched those off', () => {
+    draw(locale, { state: { ...FREE, freeStandingGreetings: false } })
+    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
+    expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
+  })
+
+  it('offers no greeting with the song where the venue has switched those off', () => {
+    draw(locale, { picked: PICKED, state: { ...FREE, tiedGreetings: false } })
+    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
+    // The step itself is still there: a song, and a send button that names no amount.
+    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
   })
 
   it('offers the search although the venue can take no payment: nothing is paid here', () => {
@@ -270,7 +291,13 @@ describe('a venue that has a price keeps the paid step (D162)', () => {
     draw('en_US', { queue: QUEUE, state: PRICED })
     const panel = screen.getByRole('region', { name: words.queue.title })
     expect(panel.textContent ?? '').toMatch(MONEY)
-    expect(panel.textContent).not.toContain(words.queue.hintFree)
-    expect(screen.getByTestId('hold-rule')).toBeTruthy()
+    // The free hint is word for word the second sentence of the priced one, so a priced room says
+    // both and the absence of the free words proves nothing. What only a priced room says is the
+    // whole line, money clause first — so that is what is held here.
+    expect(words.queue.hint('€5.00').endsWith(words.queue.hintFree)).toBe(true)
+    expect(panel.textContent).toContain(words.queue.hint('€5.00'))
+    // This state draws the greeting panel too, which carries a hold rule of its own: the one held
+    // here is the list's.
+    expect(panel.querySelector('[data-testid="hold-rule"]')).toBeTruthy()
   })
 })

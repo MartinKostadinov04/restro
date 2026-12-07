@@ -600,8 +600,6 @@ export interface SongStrings {
     readonly emailInvalid: string
     readonly greetingLabel: string
     readonly greetingHint: (price: string) => string
-    /** The greeting's hint where the request is free: a greeting rides along free (D196). */
-    readonly greetingHintFree: string
     readonly send: (price: string) => string
     /** The send button where the request is free (D196): no amount on it, because there is none. */
     readonly sendFree: string
@@ -615,11 +613,7 @@ export interface SongStrings {
     readonly title: string
     readonly label: string
     readonly hint: (price: string) => string
-    /** The hint where the venue has set no price, so the greeting is free (D196). */
-    readonly hintFree: string
     readonly send: (price: string) => string
-    /** The button where the venue has set no price (D196): it names no amount. */
-    readonly sendFree: string
   }
   readonly hold: { readonly rule: (minutes: number) => string }
   readonly card: {
@@ -1532,7 +1526,6 @@ const EN: Strings = {
       emailInvalid: 'Check the email address, or leave it empty.',
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
-      greetingHintFree: 'The DJ reads it before anyone hears it.',
       send: (price) => `Request for ${price}`,
       sendFree: 'Send request',
       sending: 'Sending…',
@@ -1543,9 +1536,7 @@ const EN: Strings = {
       title: 'Send a greeting',
       label: 'Your greeting',
       hint: (price) => `The DJ checks it before it is read out. It costs ${price}.`,
-      hintFree: 'The DJ checks it before it is read out.',
       send: (price) => `Send greeting for ${price}`,
-      sendFree: 'Send greeting',
     },
     hold: {
       rule: (minutes) =>
@@ -2267,7 +2258,6 @@ const BG: Strings = {
       emailInvalid: 'Проверете имейл адреса или оставете полето празно.',
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
-      greetingHintFree: 'Диджеят го прочита, преди някой да го чуе.',
       send: (price) => `Заяви за ${price}`,
       sendFree: 'Изпрати заявката',
       sending: 'Изпращане…',
@@ -2279,9 +2269,7 @@ const BG: Strings = {
       title: 'Изпрати поздрав',
       label: 'Вашият поздрав',
       hint: (price) => `Диджеят го проверява, преди да го прочете. Струва ${price}.`,
-      hintFree: 'Диджеят го проверява, преди да го прочете.',
       send: (price) => `Изпрати поздрава за ${price}`,
-      sendFree: 'Изпрати поздрава',
     },
     hold: {
       rule: (minutes) =>
