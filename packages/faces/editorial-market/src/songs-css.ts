@@ -142,6 +142,45 @@ export const SONGS_CSS = `${TOKENS}
   min-width: 0;
   margin-top: 14px;
 }
+.sg-kinds {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+.sg-kinds legend {
+  padding: 0;
+  font-weight: var(--rm-subheading-weight);
+  overflow-wrap: anywhere;
+}
+.sg-kind {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  column-gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+.sg-kind input {
+  grid-row: 1 / span 2;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--rm-accent-text);
+}
+.sg-kind input:focus-visible {
+  outline: 3px solid var(--rm-accent-text);
+  outline-offset: 2px;
+}
+.sg-kind label {
+  min-height: 24px;
+  font-weight: var(--rm-subheading-weight);
+  overflow-wrap: anywhere;
+}
+.sg-panel .sg-kind p {
+  margin: 2px 0 0;
+}
 .sg-label {
   font-weight: var(--rm-subheading-weight);
   overflow-wrap: anywhere;

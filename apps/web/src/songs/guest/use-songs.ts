@@ -353,7 +353,11 @@ export function useSongs(
 
   // One send for both: a song (with its optional greeting) or a greeting on its own (D169).
   const send = useCallback(
-    (what: { readonly providerRef?: string; readonly greetingText?: string }) => {
+    (what: {
+      readonly providerRef?: string
+      readonly greetingText?: string
+      readonly free?: boolean
+    }) => {
       if (organization === null || venue === null) return
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
@@ -369,8 +373,10 @@ export function useSongs(
               actionId: actionId.current,
               ...(what.providerRef === undefined ? {} : { providerRef: what.providerRef }),
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
-              ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
+              // A free request has no payment to confirm, so no address goes with it (D189 point 8a).
+              ...(email.trim() === '' || what.free === true ? {} : { receiptEmail: email.trim() }),
               ...(what.greetingText === undefined ? {} : { greetingText: what.greetingText }),
+              ...(what.free === true ? { free: true } : {}),
             }),
             cache: 'no-store',
           })
@@ -414,13 +420,17 @@ export function useSongs(
     [organization, venue, name, email, refresh],
   )
 
-  const ask = useCallback(() => {
-    if (picked === null) return
-    send({
-      providerRef: picked.providerRef,
-      ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
-    })
-  }, [picked, greeting, send])
+  const ask = useCallback(
+    (options?: { readonly free?: boolean }) => {
+      if (picked === null) return
+      send({
+        providerRef: picked.providerRef,
+        ...(options?.free === true ? { free: true } : {}),
+        ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
+      })
+    },
+    [picked, greeting, send],
+  )
 
   const resendGreeting = useCallback(
     (songRequestId: string) => {

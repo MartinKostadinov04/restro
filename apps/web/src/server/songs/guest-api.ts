@@ -222,6 +222,8 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       // own `invalid_request`, so it is never dropped quietly and never stored unchecked.
       ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       ...(form.greetingText === undefined ? {} : { greetingText: form.greetingText }),
+      // The second door (D162, #992): the command checks the venue has opened it.
+      ...(form.free === true ? { free: true } : {}),
       queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })

@@ -573,10 +573,15 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
         />
         {/* Whether that kind may be given away (D196), directly under the switch that takes it and
             drawn only while it is on: off, the row says nothing a venue could act on, and the
-            dependency needs no words of its own. Only where the venue has set no price, too: it is
-            the price that decides freeness, so beside a price this switch decides nothing — the
-            mirror of the greeting price below, which is the row that means something there. */}
-        {noPrice && settings.tiedGreetingsOn ? (
+            dependency needs no words of its own. And only where a request can be free at all: with
+            no price set every request is, and beside a price only when the venue has opened the
+            free door (`sg-free`, D162), where a guest may choose a free request. There this switch
+            decides exactly one thing, whether a greeting rides along free on that free request
+            (the command reads it on the free path, `free_greeting_not_allowed`). Beside a price
+            with the door shut it decides nothing, because no request is free — the mirror of the
+            greeting price below, which is the row that means something there. The standalone kind
+            (`sg-alone-free`) keeps its price-less gate: the free door is for songs only (#992). */}
+        {(noPrice || settings.freeRequestsOn) && settings.tiedGreetingsOn ? (
           <SwitchRow
             id="sg-tied-free"
             label={t('sg_tied_free')}

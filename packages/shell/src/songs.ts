@@ -181,8 +181,15 @@ export const SongAskRequestSchema = z
      * refused with the step's own refusal and never stored (`invalid_request`).
      */
     receiptEmail: SongReceiptEmailSchema.optional(),
+    /**
+     * The guest chose a free request at a venue that has set a price (D162's second door, #992).
+     * Left out for the ordinary ask; the command refuses it where the venue has not opened the
+     * door, and a song only: a greeting on its own is never free by this door.
+     */
+    free: z.boolean().optional(),
   })
   .refine((ask) => ask.providerRef !== undefined || ask.greetingText !== undefined)
+  .refine((ask) => ask.free !== true || ask.providerRef !== undefined)
 
 export type SongAskRequest = z.output<typeof SongAskRequestSchema>
 
@@ -351,6 +358,20 @@ export const SongsStateSchema = z.strictObject({
    */
   freeTiedGreetings: z.boolean(),
   freeStandaloneGreetings: z.boolean(),
+  /**
+   * The venue has opened the second door (D162, #992): a guest may choose a free request although a
+   * price is set. Off by default; where there is no price every request is free and this decides
+   * nothing.
+   */
+  freeRequests: z.boolean(),
+  /**
+   * The provider's ids of the songs that have a **live paid request** tonight — waiting or with the
+   * DJ, not withdrawn, played, released or swept. Read only where the second door is open, and
+   * empty otherwise. It is how the screen knows to offer **no choice** for such a song: the guest is
+   * offered the paid join as today and told nothing about why, because a line saying somebody had
+   * paid would tell a guest about another guest's money (D162). Ids only, never an amount.
+   */
+  livePaid: z.array(SongProviderRefSchema).max(200),
   showNames: z.boolean(),
   releaseMinutes: z.int().min(1),
   /** The venue's own time zone (IANA), for the clock times the screen writes. */
@@ -606,7 +627,7 @@ export interface SongsBinding {
   /** The id of the request being sent again, or null. */
   readonly resendingTied: string | null
   /** Sends the request; the screen shows it only once the host reads it back as his. */
-  readonly ask: () => void
+  readonly ask: (options?: { readonly free?: boolean }) => void
   readonly asking: boolean
   /** Why the last ask or withdrawal was refused, or null. */
   readonly refusal: GuestSongRefusal | null

@@ -59,6 +59,9 @@ import { queueOrder, songPaymentAccountOf } from './rows'
 /** The most requests of his own one phone reads back for a night. */
 export const GUEST_SONG_REQUESTS_SHOWN = 20
 
+/** The most songs with a live paid request one phone reads back (the wire's own limit). */
+export const GUEST_LIVE_PAID_SHOWN = 200
+
 /** A payment handle's shape: 16 random bytes, base64url (as the table's and a booking's). */
 const PAYMENT_HANDLE = /^[A-Za-z0-9_-]{22}$/
 
@@ -334,6 +337,14 @@ export interface GuestSongsRead {
   /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
   readonly freeTiedGreetings: boolean
   readonly freeStandaloneGreetings: boolean
+  /** The venue has opened the second door: a guest may choose a free request beside a price (D162). */
+  readonly freeRequests: boolean
+  /**
+   * The provider's ids of the songs with a **live paid request** tonight (waiting or with the DJ),
+   * read only where the second door is open. The screen offers no choice for such a song and says
+   * nothing about why, so a guest is never told another guest paid (D162).
+   */
+  readonly livePaid: readonly string[]
   readonly showNames: boolean
   /** How long a request may wait unplayed before the hold is released (row 1.22). */
   readonly releaseMinutes: number
@@ -423,6 +434,31 @@ export async function readGuestSongs(
       .from(songPrices)
       .where(and(eq(songPrices.venueId, input.venueId), isNull(songPrices.endedAt)))
     const account = await songPaymentAccountOf(tx, input.venueId)
+
+    // Where the second door is open, which songs already have a live paid request: the ones the
+    // guest is offered no choice for (#992). Live is the command's own reading (`settled_at` is
+    // null exactly while a request is waiting or with the DJ), so a withdrawn, played, released or
+    // swept request is not in it. Read only for a venue that has opened the door and has a price.
+    const freeDoorOpen = settings?.freeRequestsOn === true && price !== undefined
+    const livePaid = freeDoorOpen
+      ? (
+          await tx
+            .select({ providerRef: songs.providerRef })
+            .from(songRequests)
+            .innerJoin(songs, eq(songs.id, songRequests.songId))
+            .where(
+              and(
+                eq(songRequests.venueId, input.venueId),
+                eq(songRequests.serviceDate, night),
+                eq(songRequests.kind, 'song'),
+                eq(songRequests.isFree, false),
+                isNull(songRequests.settledAt),
+              ),
+            )
+            .orderBy(asc(songRequests.askedAt), asc(songRequests.id))
+            .limit(GUEST_LIVE_PAID_SHOWN)
+        ).map((row) => row.providerRef)
+      : []
 
     const doorState: GuestSongsDoor =
       !moduleOn || settings?.requestsOn !== true ? 'off' : door?.open === true ? 'open' : 'closed'
@@ -579,6 +615,8 @@ export async function readGuestSongs(
       freeStandingGreetings: settings?.freeStandingGreetingsOn === true,
       freeTiedGreetings: settings?.freeTiedGreetingsOn === true,
       freeStandaloneGreetings: settings?.freeStandaloneGreetingsOn === true,
+      freeRequests: freeDoorOpen,
+      livePaid,
       showNames: settings?.showGuestNames !== false,
       releaseMinutes: settings?.releaseMinutes ?? 90,
       timeZone: venue.timezone,

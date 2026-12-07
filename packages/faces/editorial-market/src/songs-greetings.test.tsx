@@ -31,6 +31,8 @@ const STATE: SongsState = {
   freeStandingGreetings: true,
   freeTiedGreetings: false,
   freeStandaloneGreetings: false,
+  freeRequests: false,
+  livePaid: [],
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',
@@ -379,6 +381,8 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
         freeStandingGreetings: false,
         freeTiedGreetings: false,
         freeStandaloneGreetings: false,
+        freeRequests: false,
+        livePaid: [],
         mine: [alone({ greeting: 'refused', ...ended })],
       },
     )

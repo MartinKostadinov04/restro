@@ -27,6 +27,8 @@ export function stubSongs(): SongsBinding {
       // This venue has a price, so what it gives away for nothing never comes up (D196).
       freeTiedGreetings: false,
       freeStandaloneGreetings: false,
+      freeRequests: false,
+      livePaid: [],
       showNames: true,
       releaseMinutes: 90,
       timeZone: 'Europe/Sofia',

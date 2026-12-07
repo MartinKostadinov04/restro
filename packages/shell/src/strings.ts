@@ -608,6 +608,17 @@ export interface SongStrings {
     readonly sameSong: string
     /** The same-song line where the request is free (D196): joining costs nothing either. */
     readonly sameSongFree: string
+    /**
+     * The guest's choice where the venue lets them ask free although it has a price (D162, #992).
+     * The words are Menu design's, 12-07. Each hint is tied to its own radio. The two labels are
+     * buttons and take the informal singular imperative; the two hints are sentences and take the
+     * polite plural (copy-rules rule 12).
+     */
+    readonly kindLegend: string
+    readonly kindPaid: (price: string) => string
+    readonly kindPaidHint: string
+    readonly kindFree: string
+    readonly kindFreeHint: string
   }
   /** A greeting sent on its own, with no song under it (D169). */
   readonly greetingOnly: {
@@ -1536,6 +1547,11 @@ const EN: Strings = {
       sending: 'Sending…',
       sameSong: 'If someone already asked for this song, you join their request at the same price.',
       sameSongFree: 'If this song was already asked for, you join that request.',
+      kindLegend: 'How would you like to ask?',
+      kindPaid: (price) => `Pay ${price}`,
+      kindPaidHint: 'It goes ahead of every free request.',
+      kindFree: 'Free',
+      kindFreeHint: 'It waits behind every paid request.',
     },
     greetingOnly: {
       title: 'Send a greeting',
@@ -2272,6 +2288,11 @@ const BG: Strings = {
       sameSong:
         'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
       sameSongFree: 'Ако тази песен вече е заявена, се присъединявате към тази заявка.',
+      kindLegend: 'Как искате да я заявите?',
+      kindPaid: (price) => `Плати ${price}`,
+      kindPaidHint: 'Минава пред всички безплатни заявки.',
+      kindFree: 'Безплатно',
+      kindFreeHint: 'Чака след всички платени заявки.',
     },
     greetingOnly: {
       title: 'Изпрати поздрав',
