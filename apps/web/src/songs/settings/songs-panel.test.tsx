@@ -200,7 +200,7 @@ describe('Settings › Song requests (#529)', () => {
   // only while it is on (#990, D196): off, there is nothing it could do, so the row says nothing
   // and no description has to explain the dependency.
   it('offers no free-greeting switch while the venue takes no greeting of that kind', () => {
-    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    renderWithIntl(<SongsPanel view={view()} />)
     expect(screen.getByTestId('sg-tied')).toBeTruthy()
     expect(screen.getByTestId('sg-alone')).toBeTruthy()
     expect(screen.queryByTestId('sg-tied-free')).toBeNull()
@@ -217,6 +217,33 @@ describe('Settings › Song requests (#529)', () => {
     expect(screen.getByTestId('sg-alone-free').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText('Free greetings with a song')).toBeTruthy()
     expect(screen.getByText('Free greetings on their own')).toBeTruthy()
+  })
+
+  // It is the price that decides freeness (D196), so beside a price neither switch decides
+  // anything: the command never consults it, and an owner charging for a song who turned it on
+  // would be promised free greetings and given none. So each is drawn only where no price is set,
+  // the mirror of its kind's greeting price, which is drawn only where one is.
+  it('drops the tied kind’s free switch once the venue sets a price', () => {
+    const over = { tiedGreetingsOn: true }
+    const free = renderWithIntl(<SongsPanel view={view(true, null, over)} />)
+    expect(free.getByTestId('sg-tied-free')).toBeTruthy()
+    free.unmount()
+    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
+    expect(priced.queryByTestId('sg-tied-free')).toBeNull()
+    // The kind is still taken and still priced: only the giving away has gone.
+    expect(priced.getByTestId('sg-tied').getAttribute('aria-checked')).toBe('true')
+    expect(priced.getByTestId('sg-tied-price')).toBeTruthy()
+  })
+
+  it('drops the free switch of the kind sent on its own once the venue sets a price', () => {
+    const over = { freeStandingGreetingsOn: true }
+    const free = renderWithIntl(<SongsPanel view={view(true, null, over)} />)
+    expect(free.getByTestId('sg-alone-free')).toBeTruthy()
+    free.unmount()
+    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
+    expect(priced.queryByTestId('sg-alone-free')).toBeNull()
+    expect(priced.getByTestId('sg-alone').getAttribute('aria-checked')).toBe('true')
+    expect(priced.getByTestId('sg-alone-price')).toBeTruthy()
   })
 
   it('saves the tied kind’s free switch on its own key', async () => {
