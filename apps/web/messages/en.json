@@ -3568,7 +3568,7 @@
       "websites_full": "That's the most websites a venue can add. Remove one first.",
       "spot_missing": "That spot is gone. The list reloads.",
       "module_off": "This part of Restro is off for the venue. Its owner switches it on in Settings › General › Modules.",
-      "no_price": "Set the price of a request first, then switch requests on."
+      "no_price": "Set the price of a request first, then the greeting price."
     },
     "sg_title": "Song requests",
     "sg_on": "Take song requests",
