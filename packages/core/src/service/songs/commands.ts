@@ -55,7 +55,7 @@ import {
 import { answerSongGreeting, markSongNotPlayed, markSongPlayed, undoSongMark } from './queue'
 import { replySongReport, reportSongRequest } from './reports'
 import { SONG_DJ_REASONS, SONG_MONEY_REASONS } from './rows'
-import { setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
+import { clearSongPrices, setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
 
 const songRequestId = idSchema('sq')
 const songId = idSchema('sg')
@@ -365,6 +365,18 @@ export const SONG_COMMANDS = {
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: setSongPrices,
+  }),
+  // Taking the price away ends the current row and writes no successor, so every request from now
+  // on is free (D196) and the ones already waiting keep what they were asked at. Its own command
+  // because a cleared price cannot be a row: `song_prices` requires `request_minor > 0`, and that
+  // guardrail is not weakened to make room for one (D67).
+  'song_prices.clear': defineCommand({
+    schema: z.strictObject({ type: z.literal('song_prices.clear') }),
+    origins: ['staff'],
+    permission: 'settings.songs',
+    freshSignIn: true,
+    idempotency: 'by_nature',
+    handle: (stx) => clearSongPrices(stx),
   }),
 
   // --- The worker (D163, D168, and decision log row 1.13) ------------------------------------

@@ -375,7 +375,10 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
          order by seq desc limit 1`,
       [world.venueId],
     )
-    // The entry names the price row that ended, so the night's Log says which price went away.
+    // Its own state, which is what picks the sentence: the Log reads as the price being taken away
+    // and not as prices changing (`SONG_SETTINGS_SENTENCES`, `lg_sq_settings_price_removed`).
+    expect(log[0]?.to_state).toBe('price_removed')
+    // And the entry names the price row that ended, so the night's Log says which price went away.
     expect(String(log[0]?.details)).toContain(String(priced?.id))
   })
 })

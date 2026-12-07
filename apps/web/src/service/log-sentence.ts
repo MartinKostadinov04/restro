@@ -209,6 +209,8 @@ export const SONG_SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
   settings: 'lg_sq_settings',
   awaiting_set_size: 'lg_sq_settings_set_size',
   prices: 'lg_sq_settings_prices',
+  // The price taken away, which is not a price change: every request from then on is free (D196).
+  price_removed: 'lg_sq_settings_price_removed',
 }
 
 export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {

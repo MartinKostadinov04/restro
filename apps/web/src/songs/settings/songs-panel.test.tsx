@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  clearSongPricesAction,
   saveSongPricesAction,
   saveSongSetSizeAction,
   saveSongSettingsAction,
@@ -16,6 +17,7 @@ import { SongsPanel } from './songs-panel'
 
 vi.mock('@/server/settings/songs-actions', () => ({
   saveSongSettingsAction: vi.fn(),
+  clearSongPricesAction: vi.fn(),
   saveSongPricesAction: vi.fn(),
   saveSongSetSizeAction: vi.fn(),
 }))
@@ -69,7 +71,12 @@ function view(
 const OK = { ok: true, details: {} } as const
 
 beforeEach(() => {
-  for (const action of [saveSongSettingsAction, saveSongPricesAction, saveSongSetSizeAction]) {
+  for (const action of [
+    saveSongSettingsAction,
+    saveSongPricesAction,
+    clearSongPricesAction,
+    saveSongSetSizeAction,
+  ]) {
     vi.mocked(action).mockReset()
     vi.mocked(action).mockResolvedValue(OK)
   }
@@ -139,6 +146,55 @@ describe('Settings › Song requests (#529)', () => {
     )
   })
 
+  // **Emptying the field takes the price away** (#991, D196), where #982 left a field that refused
+  // to be emptied. It is the clear command and not a price of nothing: `song_prices` forbids a row
+  // of zero, so a cleared venue is one with no current row at all.
+  it('takes the price away when the field is emptied, and never saves a price of nothing', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    const field = screen.getByTestId('sg-price')
+    await userEvent.clear(field)
+    await userEvent.tab()
+    await waitFor(() => expect(clearSongPricesAction).toHaveBeenCalledWith({ venueId: VENUE }))
+    expect(saveSongPricesAction).not.toHaveBeenCalled()
+    // And it is not a validation problem any more: the field accepts being empty.
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByText('Enter an amount, like 5.00.')).toBeNull()
+  })
+
+  it('leaves the price alone where the field was empty all along', async () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    const field = screen.getByTestId('sg-price')
+    await userEvent.click(field)
+    await userEvent.tab()
+    expect(clearSongPricesAction).not.toHaveBeenCalled()
+    expect(saveSongPricesAction).not.toHaveBeenCalled()
+  })
+
+  // The placeholder of its own this row needed. "Not offered", which every other optional price
+  // shows, would say the opposite of D196 on this one: a venue with no price does take requests.
+  it('says an empty price field means free, not that requests are not offered', () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    expect(screen.getByTestId('sg-price').getAttribute('placeholder')).toBe('Free')
+    expect(screen.getByTestId('sg-tied')).toBeTruthy()
+  })
+
+  // The description is tied to the field, so a screen reader reads what the setting does and not
+  // only its label — the placeholder may never be announced at all. The problem comes first where
+  // there is one, since that is what the owner has to act on.
+  it('tells a screen reader what the price row does, and what went wrong first', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    const field = screen.getByTestId('sg-price')
+    expect(field.getAttribute('aria-describedby')).toBe('sg-price-description')
+    const described = document.getElementById('sg-price-description')
+    expect(described?.textContent).toContain('keep the price they were asked at')
+
+    await userEvent.type(field, 'abc')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(field.getAttribute('aria-describedby')).toBe('sg-price-problem sg-price-description'),
+    )
+  })
+
   // D196: requests turn on with no price set, because that venue takes every request free. The
   // command's own guard is gone (`settings.ts`), and the panel never had one of its own — what is
   // pinned here is that nothing on this screen holds the switch back, and that the greeting-price
@@ -197,8 +253,8 @@ describe('Settings › Song requests (#529)', () => {
   })
 
   // Each greeting kind's no-charge switch sits under the switch that takes that kind, and is drawn
-  // only while it is on (#990, D196): off, there is nothing it could do, so the row says nothing
-  // and no description has to explain the dependency.
+  // only where that kind is on and the venue has set no price (#990, D196): without the kind there
+  // is nothing it could do, and beside a price it decides nothing, since the price decides.
   it('offers no free-greeting switch while the venue takes no greeting of that kind', () => {
     renderWithIntl(<SongsPanel view={view()} />)
     expect(screen.getByTestId('sg-tied')).toBeTruthy()
