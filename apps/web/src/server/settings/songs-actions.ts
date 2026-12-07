@@ -38,6 +38,9 @@ const Prices = z.strictObject({
   freeGreetingMinor: z.number().int().min(1).max(1_000_000).nullable(),
 })
 
+/** Taking the price away names only the venue: there is nothing to say but which one (D196). */
+const Venue = z.strictObject({ venueId })
+
 const SetSize = z.strictObject({ venueId, awaitingSetSize: z.number().int().min(1).max(20) })
 
 async function runAt(venue: string, command: Record<string, unknown>): Promise<SettingsResult> {
@@ -64,6 +67,16 @@ export async function saveSongPricesAction(input: unknown): Promise<SettingsResu
   if (!parsed.success) return INVALID
   const { venueId: venue, ...prices } = parsed.data
   return runAt(venue, { type: 'song_prices.set', ...prices })
+}
+
+/**
+ * Takes the venue's prices away, so every request it takes from now on is free (D196). A request
+ * already waiting keeps the price it was asked at.
+ */
+export async function clearSongPricesAction(input: unknown): Promise<SettingsResult> {
+  const parsed = Venue.safeParse(input)
+  if (!parsed.success) return INVALID
+  return runAt(parsed.data.venueId, { type: 'song_prices.clear' })
 }
 
 /** Sets how many requests sit with the DJ at once (the DJ's own screen sets it too). */

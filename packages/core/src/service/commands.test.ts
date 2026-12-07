@@ -152,7 +152,9 @@ describe('the service commands', () => {
     // 3. The settings and the prices need the person's own sign-in: settings-class, so the engine
     //    refuses a PIN on a shared device (`own_sign_in_required`), and a stale sign-in is asked
     //    for the password again.
-    for (const type of ['song_settings.set', 'song_prices.set'] as const) {
+    // Taking the price away is a settings change like setting one (#991), so it carries the same
+    // key and the same fresh sign-in: nothing about the venue's money is a quick tap.
+    for (const type of ['song_settings.set', 'song_prices.set', 'song_prices.clear'] as const) {
       const definition = SERVICE_COMMANDS[type]
       expect(definition.permission, type).toBe('settings.songs')
       expect(isSettingsPermission(definition.permission as Permission), type).toBe(true)

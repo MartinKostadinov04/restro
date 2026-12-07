@@ -15,6 +15,7 @@ import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import {
+  clearSongPricesAction,
   saveSongPricesAction,
   saveSongSetSizeAction,
   saveSongSettingsAction,
@@ -182,13 +183,18 @@ function NumberRow({
   )
 }
 
-/** One price, typed as an amount; an empty text is "not offered" where the price may be none. */
+/**
+ * One price, typed as an amount. Where the price may be none, an empty field is that none: it says
+ * "not offered" unless the row gives it a word of its own, as the request price does (#991).
+ */
 function AmountRow({
   id,
   label,
   description,
   savedMinor,
   optional,
+  emptyLabel,
+  describeByRow,
   currency,
   can,
   pending,
@@ -199,6 +205,10 @@ function AmountRow({
   description: string
   savedMinor: number | null
   optional: boolean
+  /** What an empty field says where the price may be none; "not offered" unless a row says else. */
+  emptyLabel?: string
+  /** Whether the input names the row's description in `aria-describedby` (#991, #997 for all). */
+  describeByRow?: boolean
   currency: string
   can: boolean
   pending: boolean
@@ -253,10 +263,16 @@ function AmountRow({
               inputMode="decimal"
               className="w-28 max-w-full"
               value={text}
-              placeholder={optional ? t('sg_not_offered') : undefined}
+              placeholder={optional ? (emptyLabel ?? t('sg_not_offered')) : undefined}
               disabled={pending}
               aria-invalid={problem ? true : undefined}
-              aria-describedby={problem ? `${id}-problem` : undefined}
+              // The problem first where there is one, and the row's description with it: a screen
+              // reader reads what went wrong, then what the setting does (#991).
+              aria-describedby={
+                [problem ? `${id}-problem` : null, describeByRow ? `${id}-description` : null]
+                  .filter((each) => each !== null)
+                  .join(' ') || undefined
+              }
               data-testid={id}
               onChange={(event) => {
                 setText(event.target.value)
@@ -296,7 +312,9 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
    * The venue has set no price, so every request it takes is free (D196). The rows that only mean
    * something beside a price are not shown: the free-requests switch, which is moot where there is
    * nothing to be free of, and the two greeting prices, since a greeting rides along free and a
-   * price on one would charge for it. The price row says so where the owner is looking.
+   * price on one would charge for it. The two no-charge switches are the mirror, shown only here,
+   * because beside a price it is the price that decides (#990). The price row says so where the
+   * owner is looking.
    */
   const noPrice = prices === null
 
@@ -371,6 +389,31 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
     })
   }
 
+  /**
+   * Taking the price away (D196): every request from then on is free, and the ones already waiting
+   * keep the price they were asked at. Undo puts back what stood, since the clear ends the price
+   * row rather than losing what was in it.
+   */
+  function clearPrice() {
+    const now = {
+      requestMinor: prices?.requestMinor ?? null,
+      tiedGreetingMinor: prices?.tiedGreetingMinor ?? null,
+      freeGreetingMinor: prices?.freeGreetingMinor ?? null,
+    }
+    const was = now.requestMinor
+    run(() => clearSongPricesAction({ venueId }), {
+      done: t('sg_done', { name: t('sg_price'), value: t('sg_price_free') }),
+      words,
+      // Nothing to put back where nothing stood: the clear of an already cleared venue is a no-op.
+      ...(was === null
+        ? {}
+        : {
+            undo: (): Promise<Answer> =>
+              saveSongPricesAction({ venueId, ...now, requestMinor: was }),
+          }),
+    })
+  }
+
   const amount = (minor: number | null) =>
     minor === null ? t('sg_not_offered') : money(minor, view.currency)
 
@@ -388,17 +431,25 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('requestsOn', next, revert)}
         />
+        {/* Emptying the field takes the price away rather than refusing: a venue may stop charging
+            at any time, and then every request is free (D196). Its own word for the empty field —
+            "not offered" would say the opposite of what a cleared venue does, which is take every
+            request, free. */}
         <AmountRow
           id="sg-price"
           label={t('sg_price')}
           description={noPrice ? t('sg_price_unset_d') : t('sg_price_d')}
           savedMinor={prices?.requestMinor ?? null}
-          optional={false}
+          optional
+          emptyLabel={t('sg_price_free')}
+          describeByRow
           currency={view.currency}
           can={can}
           pending={pending}
           onSave={(minor) =>
-            minor !== null && setPrices({ requestMinor: minor }, t('sg_price'), amount(minor))
+            minor === null
+              ? clearPrice()
+              : setPrices({ requestMinor: minor }, t('sg_price'), amount(minor))
           }
         />
         {/* Not where no price is set: every request is free then (D196), and the switch shown off
@@ -415,10 +466,14 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             onChange={(next, revert) => setSwitch('freeRequestsOn', next, revert)}
           />
         )}
+        {/* The cap stays wherever requests are taken, and where no price is set it is the only
+            limit on a guest: every request is free there, and the switch above is hidden. So its
+            description says the limit covers every request, rather than leaving "free requests"
+            reading as a subset of some other, uncapped kind (D196). */}
         <NumberRow
           id="sg-free-cap"
           label={t('sg_free_cap')}
-          description={t('sg_free_cap_d')}
+          description={noPrice ? t('sg_free_cap_unset_d') : t('sg_free_cap_d')}
           saved={settings.freeRequestsPerGuest}
           bounds={BOUNDS.freeRequestsPerGuest}
           can={can}
@@ -474,10 +529,18 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('showGuestNames', next, revert)}
         />
+        {/* On at a price-less venue, this switch alone takes no greeting: the ask refuses one
+            unless that kind's no-charge switch is on too, and both are off by default (#990). So
+            where the plain description would promise what the venue does not do, the row says what
+            else is needed. Gated on the kind being on as well, because that is the condition of
+            the row it sends the owner to: tied to its referent, "below" cannot name a row the
+            screen is not drawing. */}
         <SwitchRow
           id="sg-tied"
           label={t('sg_tied_on')}
-          description={t('sg_tied_on_d')}
+          description={
+            noPrice && settings.tiedGreetingsOn ? t('sg_tied_on_unset_d') : t('sg_tied_on_d')
+          }
           saved={settings.tiedGreetingsOn}
           can={can}
           pending={pending}
@@ -516,10 +579,15 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             }
           />
         )}
+        {/* The same for the kind sent on its own, on the same condition and for the same reason. */}
         <SwitchRow
           id="sg-alone"
           label={t('sg_alone_on')}
-          description={t('sg_alone_on_d')}
+          description={
+            noPrice && settings.freeStandingGreetingsOn
+              ? t('sg_alone_on_unset_d')
+              : t('sg_alone_on_d')
+          }
           saved={settings.freeStandingGreetingsOn}
           can={can}
           pending={pending}

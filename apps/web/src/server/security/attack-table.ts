@@ -696,7 +696,8 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => reservations.savePrepaymentOffBillAction({ venueId: v.venues[0].id, on: true }),
   },
   // The venue's song settings and prices (#529): B may not turn A's requests on, show A's guests'
-  // names, set A's prices or change the size of A's DJ set.
+  // names, set A's prices, take A's price away (#991, which would make every request A takes free)
+  // or change the size of A's DJ set.
   {
     action: 'saveSongSettingsAction',
     call: (v) =>
@@ -711,6 +712,10 @@ export const ATTACKS: readonly Attack[] = [
         tiedGreetingMinor: null,
         freeGreetingMinor: null,
       }),
+  },
+  {
+    action: 'clearSongPricesAction',
+    call: (v) => songSettings.clearSongPricesAction({ venueId: v.venues[0].id }),
   },
   {
     action: 'saveSongSetSizeAction',

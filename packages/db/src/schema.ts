@@ -4778,7 +4778,9 @@ export const musicVenueSearches = restro.table(
  * A venue's prices for song requests (`pl_`), as a list with one row rather than a column on the
  * settings (D162 point 4; decision log row 1.10a point 3): a price change mid-night must not
  * re-price the requests already waiting, so each price is its own row, each request names the row
- * that priced it, and an old row is never rewritten. The current row is the one with no `ended_at`.
+ * that priced it, and an old row is never rewritten. The current row is the one with no `ended_at`,
+ * and a venue that has taken its price away has none at all: every request it takes is then free
+ * (D196), which is why clearing ends the current row and writes no successor.
  *
  * Three prices, because D169 gives greetings their own: a plain request, a greeting tied to one, and
  * a free-standing greeting. A greeting price is null while that kind is off.
@@ -4800,7 +4802,10 @@ export const songPrices = restro.table(
     /** ISO 4217, upper case: the venue's. */
     currency: text('currency').notNull(),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
-    /** When a later row replaced it; null on the venue's current prices. */
+    /**
+     * When it stopped standing: a later row replaced it, or the venue took its price away and
+     * wrote no successor (D196). Null on the venue's current prices.
+     */
     endedAt: timestamp('ended_at', { withTimezone: true }),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -4808,15 +4813,18 @@ export const songPrices = restro.table(
   (t) => [
     unique('song_prices_tenant_id_id_unique').on(t.tenantId, t.id),
     venueFk('song_prices', t),
-    // One current row per venue: what a new request reads.
+    // One current row per venue, or none where the venue has taken its price away: the index
+    // forbids two and not none, which is what makes a free venue a valid state (D196).
     uniqueIndex('song_prices_current_unique')
       .on(t.tenantId, t.venueId)
       .where(sql`${t.endedAt} is null`),
     index('song_prices_venue_started_idx').on(t.venueId, t.startedAt.desc()),
     check('song_prices_id_format', sql`${t.id} ~ '^pl_[0-9A-Za-z]+$'`),
     check('song_prices_currency', sql`${t.currency} ~ '^[A-Z]{3}$'`),
-    // Money is whole minor units and above zero (rule 8); a free request is the setting's own
-    // switch (D162), never a price of nothing.
+    // Money is whole minor units and above zero (rule 8); a free request is the absence of a
+    // current row (D196), never a price of nothing — which is why a price of nothing stays
+    // impossible: a venue that charges for nothing and a venue that charges nothing are told apart
+    // by whether a row stands here at all.
     check('song_prices_request_minor', sql`${t.requestMinor} > 0`),
     check(
       'song_prices_greeting_minor',

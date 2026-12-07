@@ -404,6 +404,23 @@ describe("the Log's sentences", () => {
     expect(logSentence(line('staff.changed', { subject: null }), en)).toBe('Staff changed: someone')
   })
 
+  // A price taken away is not a price changed (#991, D196): it gets its own line, as every other
+  // removal and switch-off in the Log does, and it says what follows from it — the requests from
+  // then on are free, while the ones already waiting keep the price they were asked at.
+  it('words the song price taken away apart from a price changed, in both languages', () => {
+    const en = context('en', new Set())
+    expect(logSentence(line('song_settings.changed', { songStatus: 'price_removed' }), en)).toBe(
+      'Song request price removed, so new requests are free',
+    )
+    expect(logSentence(line('song_settings.changed', { songStatus: 'prices' }), en)).toBe(
+      'Song request prices changed',
+    )
+    const bgCtx = context('bg', new Set())
+    expect(logSentence(line('song_settings.changed', { songStatus: 'price_removed' }), bgCtx)).toBe(
+      'Премахната цена на музикалните заявки, затова новите заявки са безплатни',
+    )
+  })
+
   it("words a payment step with part 2's state word, or without one until #115 sends them", () => {
     const base = { paymentState: 'captured', amountMinor: 3800 }
     const none = context('en', new Set())

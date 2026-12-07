@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  clearSongPricesAction,
   saveSongPricesAction,
   saveSongSetSizeAction,
   saveSongSettingsAction,
@@ -12,10 +13,13 @@ import {
 import type { SongsSettingsView } from '@/server/settings/songs-view'
 import { renderWithIntl } from '@/test-utils'
 
+import en from '../../../messages/en.json'
+
 import { SongsPanel } from './songs-panel'
 
 vi.mock('@/server/settings/songs-actions', () => ({
   saveSongSettingsAction: vi.fn(),
+  clearSongPricesAction: vi.fn(),
   saveSongPricesAction: vi.fn(),
   saveSongSetSizeAction: vi.fn(),
 }))
@@ -69,7 +73,12 @@ function view(
 const OK = { ok: true, details: {} } as const
 
 beforeEach(() => {
-  for (const action of [saveSongSettingsAction, saveSongPricesAction, saveSongSetSizeAction]) {
+  for (const action of [
+    saveSongSettingsAction,
+    saveSongPricesAction,
+    clearSongPricesAction,
+    saveSongSetSizeAction,
+  ]) {
     vi.mocked(action).mockReset()
     vi.mocked(action).mockResolvedValue(OK)
   }
@@ -139,6 +148,113 @@ describe('Settings › Song requests (#529)', () => {
     )
   })
 
+  // **Emptying the field takes the price away** (#991, D196), where #982 left a field that refused
+  // to be emptied. It is the clear command and not a price of nothing: `song_prices` forbids a row
+  // of zero, so a cleared venue is one with no current row at all.
+  it('takes the price away when the field is emptied, and never saves a price of nothing', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    const field = screen.getByTestId('sg-price')
+    await userEvent.clear(field)
+    await userEvent.tab()
+    await waitFor(() => expect(clearSongPricesAction).toHaveBeenCalledWith({ venueId: VENUE }))
+    expect(saveSongPricesAction).not.toHaveBeenCalled()
+    // And it is not a validation problem any more: the field accepts being empty.
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByText('Enter an amount, like 5.00.')).toBeNull()
+  })
+
+  it('leaves the price alone where the field was empty all along', async () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    const field = screen.getByTestId('sg-price')
+    await userEvent.click(field)
+    await userEvent.tab()
+    expect(clearSongPricesAction).not.toHaveBeenCalled()
+    expect(saveSongPricesAction).not.toHaveBeenCalled()
+  })
+
+  // **A switch that is on but takes nothing.** At a price-less venue, turning a greeting kind on
+  // takes no greeting by itself: the ask refuses one unless that kind's no-charge switch is on too,
+  // and both are off by default (#990, `ask.ts:170`). So each kind's description says what else is
+  // needed — and only while that kind is on, because that is the condition of the row it points at.
+  it('says what else a greeting needs where no price is set, for each kind', () => {
+    const labels = en.ownerSettings
+    const free = renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
+      />,
+    )
+    // The description quotes the row it sends the owner to, by the name that row actually carries:
+    // built from the live label, so renaming the switch fails this test instead of rotting here.
+    const tied = document.getElementById('sg-tied-description')?.textContent ?? ''
+    const alone = document.getElementById('sg-alone-description')?.textContent ?? ''
+    expect(tied).toContain(labels.sg_tied_free)
+    expect(alone).toContain(labels.sg_alone_free)
+    // And each row it names is on the screen, so "below" points at something.
+    expect(free.getByTestId('sg-tied-free')).toBeTruthy()
+    expect(free.getByTestId('sg-alone-free')).toBeTruthy()
+    free.unmount()
+  })
+
+  // The case a `noPrice`-only gate would get wrong: with the kind off, the row the new words name
+  // is not drawn, so the plain description stands and nothing points at a row that is not there.
+  it('keeps the plain greeting descriptions where that kind is off, price or no price', () => {
+    const labels = en.ownerSettings
+    const free = renderWithIntl(<SongsPanel view={view()} />)
+    expect(document.getElementById('sg-tied-description')?.textContent).toBe(labels.sg_tied_on_d)
+    expect(document.getElementById('sg-alone-description')?.textContent).toBe(labels.sg_alone_on_d)
+    expect(free.queryByTestId('sg-tied-free')).toBeNull()
+    expect(free.queryByTestId('sg-alone-free')).toBeNull()
+    free.unmount()
+    // And at a priced venue the plain ones stand whatever the kinds say: the greeting price row
+    // there already tells an owner to leave it empty to take none.
+    const priced = renderWithIntl(
+      <SongsPanel
+        view={view(true, PRICED, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
+      />,
+    )
+    expect(document.getElementById('sg-tied-description')?.textContent).toBe(labels.sg_tied_on_d)
+    expect(document.getElementById('sg-alone-description')?.textContent).toBe(labels.sg_alone_on_d)
+  })
+
+  // Where no price is set, the cap is the only limit on a guest — every request is free and the
+  // free-requests switch above is hidden — so its description says it covers every request. At a
+  // priced venue the shorter one stands, since "free requests" names a real subset there. Only the
+  // first sentence tells the two apart: the rest of both descriptions is word for word the same.
+  it('says the cap covers every request where no price is set, and not where one is', () => {
+    const free = renderWithIntl(<SongsPanel view={view()} />)
+    expect(free.getByText(/this limit covers every request/i)).toBeTruthy()
+    free.unmount()
+    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    expect(priced.queryByText(/this limit covers every request/i)).toBeNull()
+    expect(priced.getByText(/Only requests still waiting count/i)).toBeTruthy()
+    expect(priced.getByTestId('sg-free-cap')).toBeTruthy()
+  })
+
+  // The placeholder of its own this row needed. "Not offered", which every other optional price
+  // shows, would say the opposite of D196 on this one: a venue with no price does take requests.
+  it('says an empty price field means free, not that requests are not offered', () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    expect(screen.getByTestId('sg-price').getAttribute('placeholder')).toBe('Free')
+    expect(screen.getByTestId('sg-tied')).toBeTruthy()
+  })
+
+  // The description is tied to the field, so a screen reader reads what the setting does and not
+  // only its label — the placeholder may never be announced at all. The problem comes first where
+  // there is one, since that is what the owner has to act on.
+  it('tells a screen reader what the price row does, and what went wrong first', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    const field = screen.getByTestId('sg-price')
+    expect(field.getAttribute('aria-describedby')).toBe('sg-price-description')
+    const described = document.getElementById('sg-price-description')
+    expect(described?.textContent).toContain('keep the price they were asked at')
+
+    await userEvent.type(field, 'abc')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(field.getAttribute('aria-describedby')).toBe('sg-price-problem sg-price-description'),
+    )
+  })
+
   // D196: requests turn on with no price set, because that venue takes every request free. The
   // command's own guard is gone (`settings.ts`), and the panel never had one of its own — what is
   // pinned here is that nothing on this screen holds the switch back, and that the greeting-price
@@ -175,8 +291,12 @@ describe('Settings › Song requests (#529)', () => {
 
   it('says every request is free, and hides what only means something beside a price (D196)', () => {
     renderWithIntl(<SongsPanel view={view()} />)
-    // The price row says it where the owner is looking.
-    expect(screen.getByText(/every request is free/i)).toBeTruthy()
+    // The price row says it where the owner is looking. Scoped to that row's own description,
+    // because that is the row whose description should carry the sentence: a screen-wide search
+    // would pass on any row saying it, and fail to notice this one falling silent.
+    expect(document.getElementById('sg-price-description')?.textContent).toMatch(
+      /every request is free/i,
+    )
     // Moot without a price: the free-requests switch and the two greeting prices.
     expect(screen.queryByTestId('sg-free')).toBeNull()
     expect(screen.queryByTestId('sg-tied-price')).toBeNull()
@@ -197,8 +317,8 @@ describe('Settings › Song requests (#529)', () => {
   })
 
   // Each greeting kind's no-charge switch sits under the switch that takes that kind, and is drawn
-  // only while it is on (#990, D196): off, there is nothing it could do, so the row says nothing
-  // and no description has to explain the dependency.
+  // only where that kind is on and the venue has set no price (#990, D196): without the kind there
+  // is nothing it could do, and beside a price it decides nothing, since the price decides.
   it('offers no free-greeting switch while the venue takes no greeting of that kind', () => {
     renderWithIntl(<SongsPanel view={view()} />)
     expect(screen.getByTestId('sg-tied')).toBeTruthy()

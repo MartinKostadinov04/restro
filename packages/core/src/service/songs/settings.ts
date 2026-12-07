@@ -187,3 +187,38 @@ export async function setSongPrices(
   })
   return accepted(null, { details: { priceId } })
 }
+
+/**
+ * Takes the venue's price away, so every request it takes from now on is free (D196, #991).
+ *
+ * The current row is ended and **no successor is written**: that single absence is the whole
+ * difference from `setSongPrices`. A cleared price cannot be a row of its own — `song_prices`
+ * requires `request_minor > 0`, and a guardrail is never weakened to suit a command (D67) — so a
+ * venue with no price is a venue with nothing current, which the partial unique index allows
+ * because it forbids two current rows and not none.
+ *
+ * What was already asked keeps the price it was asked at (D162 point 4): the ended row stays, and
+ * each request froze its own `is_free`, `amount_minor`, `currency` and `price_id` when it was
+ * taken.
+ */
+export async function clearSongPrices(stx: ServiceTx): Promise<ServiceResult> {
+  const current = await lockCurrentSongPrice(stx)
+  // Nothing to take away, so nothing to write: the same answer a second tap of the button gets,
+  // as `setSongPrices` answers the price it already stands at.
+  if (current === null) {
+    return accepted(null, { details: { unchanged: true } })
+  }
+  await stx.tx
+    .update(songPrices)
+    .set({ endedAt: sql`now()`, ...stx.provenance })
+    .where(and(eq(songPrices.id, current.id), isNull(songPrices.endedAt)))
+  // Its own state, so the Log says the price was taken away rather than that prices changed, the
+  // way every other removal and switch-off in the Log reads. The detail names the row that ended;
+  // nothing says "cleared", because the sentence itself does.
+  await stx.log({
+    kind: 'song_settings.changed',
+    toState: 'price_removed',
+    details: { priceId: current.id },
+  })
+  return accepted(null, { details: { priceId: current.id } })
+}

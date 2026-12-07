@@ -5,6 +5,12 @@ import { Label } from '@/components/ui/label'
 /**
  * One setting: its label (and a line under it that names the consequence) and its control. The label
  * wraps at any width, so the longest Bulgarian text still fits a row at 390 px.
+ *
+ * The description carries the id `${htmlFor}-description` whenever there is one, so a control can
+ * name it in its own `aria-describedby` and a screen reader reads the consequence with the field.
+ * `htmlFor` is already unique, since the label is associated by it. It is only the control that can
+ * do the naming — `aria-describedby` belongs on the control, not on the text — so the row offers
+ * the id and each control decides whether to use it (#997 takes it up across every settings row).
  */
 export function SettingRow({
   label,
@@ -24,7 +30,9 @@ export function SettingRow({
           {label}
         </Label>
         {description === undefined ? null : (
-          <p className="break-words text-sm text-muted-foreground">{description}</p>
+          <p id={`${htmlFor}-description`} className="break-words text-sm text-muted-foreground">
+            {description}
+          </p>
         )}
       </div>
       {children}
