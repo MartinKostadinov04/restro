@@ -579,6 +579,11 @@ export interface SongStrings {
     readonly title: string
     readonly change: string
     readonly price: (price: string) => string
+    /**
+     * In place of `price` where the venue has set none, so every request is free (D196): the line
+     * states the fact instead of an amount, and nothing on the step names money.
+     */
+    readonly free: string
     readonly nameLabel: string
     readonly nameHint: string
     /**
@@ -595,16 +600,26 @@ export interface SongStrings {
     readonly emailInvalid: string
     readonly greetingLabel: string
     readonly greetingHint: (price: string) => string
+    /** The greeting's hint where the request is free: a greeting rides along free (D196). */
+    readonly greetingHintFree: string
     readonly send: (price: string) => string
+    /** The send button where the request is free (D196): no amount on it, because there is none. */
+    readonly sendFree: string
     readonly sending: string
     readonly sameSong: string
+    /** The same-song line where the request is free (D196): joining costs nothing either. */
+    readonly sameSongFree: string
   }
   /** A greeting sent on its own, with no song under it (D169). */
   readonly greetingOnly: {
     readonly title: string
     readonly label: string
     readonly hint: (price: string) => string
+    /** The hint where the venue has set no price, so the greeting is free (D196). */
+    readonly hintFree: string
     readonly send: (price: string) => string
+    /** The button where the venue has set no price (D196): it names no amount. */
+    readonly sendFree: string
   }
   readonly hold: { readonly rule: (minutes: number) => string }
   readonly card: {
@@ -752,6 +767,11 @@ export interface SongStrings {
      */
     readonly mine: string
     readonly hint: (price: string) => string
+    /**
+     * In place of `hint` where the venue has set no price, so every request is free (D196): what is
+     * left is the one thing that is still true, the order the free block is in (D193).
+     */
+    readonly hintFree: string
     /** How many wait beyond the ones listed: a count, never a time. */
     readonly more: (count: number) => string
   }
@@ -1503,6 +1523,7 @@ const EN: Strings = {
       title: 'Your request',
       change: 'Choose another song',
       price: (price) => `Request: ${price}`,
+      free: 'Requests are free here.',
       nameLabel: 'Your name (optional)',
       nameHint: 'The DJ sees it. Leave it empty to stay anonymous.',
       emailLabel: 'Your email (optional)',
@@ -1511,15 +1532,20 @@ const EN: Strings = {
       emailInvalid: 'Check the email address, or leave it empty.',
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
+      greetingHintFree: 'The DJ reads it before anyone hears it.',
       send: (price) => `Request for ${price}`,
+      sendFree: 'Send request',
       sending: 'Sending…',
       sameSong: 'If someone already asked for this song, you join their request at the same price.',
+      sameSongFree: 'If this song was already asked for, you join that request.',
     },
     greetingOnly: {
       title: 'Send a greeting',
       label: 'Your greeting',
       hint: (price) => `The DJ checks it before it is read out. It costs ${price}.`,
+      hintFree: 'The DJ checks it before it is read out.',
       send: (price) => `Send greeting for ${price}`,
+      sendFree: 'Send greeting',
     },
     hold: {
       rule: (minutes) =>
@@ -1613,6 +1639,7 @@ const EN: Strings = {
       mine: 'You already asked for this song.',
       hint: (price) =>
         `Asking for a song in the queue costs ${price}, the same as a new request. The more guests ask for a song, the higher it goes in the queue.`,
+      hintFree: 'The more guests ask for a song, the higher it goes in the queue.',
       more: (count) => `And ${count} more waiting.`,
     },
     report: {
@@ -2231,6 +2258,7 @@ const BG: Strings = {
       title: 'Вашата заявка',
       change: 'Избери друга песен',
       price: (price) => `Заявка: ${price}`,
+      free: 'Заявките тук са безплатни.',
       nameLabel: 'Вашето име (по желание)',
       nameHint: 'Диджеят го вижда. Оставете полето празно, за да останете анонимни.',
       emailLabel: 'Вашият имейл (по желание)',
@@ -2239,16 +2267,21 @@ const BG: Strings = {
       emailInvalid: 'Проверете имейл адреса или оставете полето празно.',
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
+      greetingHintFree: 'Диджеят го прочита, преди някой да го чуе.',
       send: (price) => `Заяви за ${price}`,
+      sendFree: 'Изпрати заявката',
       sending: 'Изпращане…',
       sameSong:
         'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
+      sameSongFree: 'Ако тази песен вече е заявена, се присъединявате към тази заявка.',
     },
     greetingOnly: {
       title: 'Изпрати поздрав',
       label: 'Вашият поздрав',
       hint: (price) => `Диджеят го проверява, преди да го прочете. Струва ${price}.`,
+      hintFree: 'Диджеят го проверява, преди да го прочете.',
       send: (price) => `Изпрати поздрава за ${price}`,
+      sendFree: 'Изпрати поздрава',
     },
     hold: {
       rule: (minutes) =>
@@ -2340,6 +2373,7 @@ const BG: Strings = {
       mine: 'Вече поискахте тази песен.',
       hint: (price) =>
         `Да поискате песен от опашката струва ${price}, колкото и нова заявка. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
+      hintFree: 'Колкото повече гости искат една песен, толкова по-напред е тя в опашката.',
       more: (count) => `И още ${count} в опашката.`,
     },
     report: {
