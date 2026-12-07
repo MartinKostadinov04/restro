@@ -1,4 +1,4 @@
-# OPTIONAL. The default local database is `pnpm db:local` (no Docker; see README.md).
+# OPTIONAL. The default local database is `pnpm db:local` (no Docker; see docs/guides/local-development.md).
 # Use this file only if you prefer a Postgres container. It is not used by CI, which runs a
 # `postgres:17` service container in .github/workflows/ci.yml.
 #

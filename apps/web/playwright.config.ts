@@ -6,7 +6,7 @@ import { defineConfig, devices } from '@playwright/test'
 import { e2eSealEnvironment } from '../worker/src/e2e-seal-keys'
 import { E2E_GUEST_LINK_KEY, TONIGHT_PIN_PEPPER } from './e2e/support'
 
-// The repo keeps one `.env.local` at its root (README): use it for the database address when
+// The repo keeps one `.env.local` at its root (docs/guides/local-development.md): use it for the database address when
 // there is one. Values already in the environment win; CI sets DATABASE_URL itself.
 const rootEnvFile = fileURLToPath(new URL('../../.env.local', import.meta.url))
 if (existsSync(rootEnvFile)) process.loadEnvFile(rootEnvFile)

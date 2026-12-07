@@ -9,7 +9,7 @@ import { frameHeaders } from './src/frame-headers'
 import { CARD_FORM_POLICY_KEY, guestContentSecurityPolicy, guestHeaders } from './src/guest/headers'
 
 // Next.js reads .env files from this folder only, but the repo keeps one `.env.local` at its root
-// (README, "Running it locally"). Load it too. Values already in the environment win, and so
+// (docs/guides/local-development.md, "Running it locally"). Load it too. Values already in the environment win, and so
 // does a `.env.local` in this folder; nothing is committed (`.env*` is git-ignored).
 const rootEnvFile = fileURLToPath(new URL('../../.env.local', import.meta.url))
 if (existsSync(rootEnvFile)) process.loadEnvFile(rootEnvFile)
@@ -40,7 +40,7 @@ const nextConfig: NextConfig = {
   // reads the card form's from here, as it cannot read the connectors' folders where it runs.
   headers: async () => [...guestHeaders(), ...frameHeaders(cardFormPolicy), ...fontHeaders()],
   env: { [CARD_FORM_POLICY_KEY]: cardFormPolicy },
-  // Workspace packages export TypeScript source (see README, "Workspace packages"),
+  // Workspace packages export TypeScript source (see docs/guides/local-development.md, "Workspace packages"),
   // so Next has to compile them. @restro/barsy is deliberately absent: the web app
   // never imports it (CLAUDE.md, import boundaries).
   transpilePackages: [

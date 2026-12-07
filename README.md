@@ -1,116 +1,187 @@
 # Restro
 
-QR-to-phone menu and ordering for Bulgarian nightclubs running the barsy POS. A guest scans a table QR code, reads the menu in Bulgarian or English and (later) orders and pays from the phone; the order reaches barsy as if a waiter had typed it.
+Restro is the digital layer for hospitality venues: nightclubs first (starting in Bulgaria), then restaurants, hotels and more **(not finalized)**. Guests use their own phone, with no app to install and no account. Staff work from a browser, and each venue switches on the parts it needs.
 
-Status: Stage 1 — setting up the ground. Decisions: `docs/decisions.md`. Open questions and tasks: the board, https://github.com/users/MartinKostadinov04/projects/1 (D188).
+**Where it stands:** built and being tried on a staging server. No venue runs it in production yet. **(not finalized)** marks what is still being built, runs only against a simulator or a test account, or waits on a decision or an outside answer.
 
-## Where things are
-| Path | What |
+```mermaid
+flowchart TB
+  guest([Guest's phone])
+  staff([Staff and owner])
+  subgraph areas[Three areas]
+    menu[QR menu, ordering and billing]
+    songs[DJ song requests]
+    book[Reservation management]
+  end
+  base[Shared base: venue setup, tables and QR codes, design, staff access, payments, alerts]
+  guest --> areas
+  staff --> areas
+  areas --> base
+```
+
+Every venue has the menu. Ordering, reservations and song requests are modules, switched on per venue.
+
+## 1. QR menu, ordering and billing
+
+A guest scans the table's code, reads the menu in Bulgarian or English, orders, calls a waiter and pays from the phone.
+
+| Component | What it does |
 |---|---|
-| `docs/tracker.md` | History, frozen 2026-12-03: the October research facts, proposals and the T/Q numbers issues still cite (D188) |
-| `docs/architecture/` | The one architecture source: `data-architecture.md` (data model, core rules, POS mapping, outbound, paying, modules) and `stack.md` (runtime, costs, repository and import rules, jobs, environments, monitoring) |
-| `docs/platform-reference.md` | What we port from the Synex Platform UI and what we fix |
-| `docs/agent-briefs/` | Briefs written before 10-16; tickets are GitHub issues now (`docs/agents/issue-tracker.md`) |
-| `docs/research/` | Market research (background) |
-| `CLAUDE.md` | Rules every coding agent follows |
+| Menu sources | The menu is read from the venue's POS, or typed in by hand |
+| Studio | Arranges the menu (sections, names, photos, translations) and styles it |
+| Guest page | The menu a guest opens, drawn in the venue's design |
+| Publishing | Turns the menu into the copy that phones read |
+| Table manager | The venue's tables and the QR code of each |
+| Ordering | The table's shared order, sent onto the table's bill |
+| Paying | The table's bill, paid by card from the phone |
+| Tonight | The staff's live screen: tables, orders, waiter calls, sold out and alerts |
 
-## Running it locally
-Everything runs through `pnpm` (pinned by `packageManager`; pnpm also runs scripts on the Node version in `.npmrc`, so the system Node does not matter).
-
-```
-pnpm install
-pnpm db:local                       # Postgres 17 on localhost:54329, stays in the foreground; Ctrl+C stops it cleanly
-pnpm db:migrate && pnpm db:roles    # in a second terminal: create the tables, then the app role (see below)
-pnpm dev                            # web on http://localhost:3000 and the worker
-```
-
-Copy `.env.example` to `.env.local` when a task needs settings. The default `DATABASE_URL` already points at `pnpm db:local`. The database lives in `.local/pg` (ignored by git); `pnpm db:local:reset` deletes it, `pnpm db:local:stop` stops it from another terminal. `docker-compose.yml` is an optional alternative for people who prefer a container.
-
-`pnpm db:migrate` creates the tables and `pnpm db:roles` creates the login role `restro_app` that the web app and the worker connect as. It gives that role exactly the privileges listed in `packages/db/src/table-access.ts` and, as session defaults, a 30 s `statement_timeout` and a 60 s `idle_in_transaction_session_timeout`. Run both once on a fresh database and again after every new migration (both are safe to repeat). Neither script reads `.env` files: export `DATABASE_URL_OWNER` and `DATABASE_APP_PASSWORD` (the values in `.env.example`) in your shell first. Until both scripts have run, the app and the worker have no role to connect as.
-
-### The venue admin (`apps/web`)
-Needs the database, its tables, the app role and a demo owner. With `pnpm db:local` running and `.env.local` copied from `.env.example`:
-
-```
-pnpm db:migrate && pnpm db:roles    # DATABASE_URL_OWNER, DATABASE_APP_PASSWORD and DATABASE_PURGE_PASSWORD from .env.local; set them in your shell first (the db scripts do not read .env files)
-pnpm db:seed:dev                    # demo owner + organisation "Demo Club" + venue "Demo Club Sofia" (slug demo-club, with its own random public code: the guest address is printed) + its demo menu
-pnpm dev                            # http://localhost:3000 → sign in with DEV_ADMIN_EMAIL / DEV_ADMIN_PASSWORD
+```mermaid
+flowchart LR
+  pos[(Venue's POS)] -- menu --> restro[Restro]
+  hand[Typed by hand] --> restro
+  restro -- publish --> copy[Published menu files]
+  copy --> phone([Guest's phone])
+  phone -- order --> restro
+  restro -- order onto the bill --> pos
+  phone -- card --> pay[Payment provider]
 ```
 
-- `pnpm db:seed:dev` is safe to repeat. It refuses to run unless `NODE_ENV` is `development` and the database is on this machine.
-- The demo menu (Composer tab) is made through `apply()` like a barsy pull, with made-up ids: four sections (Коктейли, Бира, Безалкохолни, Храна), 20 items in them (one hidden by barsy, one with a description written here) and two in Unsorted (one made here). Running the seed again never undoes what you moved in the composer.
-- The admin starts in Bulgarian; the user menu (bottom of the sidebar) switches the language (a cookie) and the light/dark theme.
-- `pnpm db:seed:demo` is the other seed: one command for a whole demo club to walk, where `db:seed:dev` leaves a bare venue. It makes the organisation "Club Biad" and the venue "Club Biad Sofia" on the simulated POS, with a real club's floor plan (118 places), Tables and their QR codes, a Bulgarian club menu, a saved design, the settings and guest features that ordering and paying need, six staff to switch between, and a night already in progress (open tables, bills, waiter calls, bookings in every state, a waiting list, a blocked booth), with the snapshot published. It prints every address and sign-in at the end, because the venue's public code is drawn at random. Safe to repeat, and it refuses to run outside a development environment on this machine, like `db:seed:dev`.
-- Before walking the demo club: `.env.local` needs `BARSY_ENV=development` (it is in `.env.example`, so a copy has it). Without it the simulated POS is hidden from Settings → Integrations: the systems picker offers only barsy and the `sim` connection gets no tab. The simulated POS takes no credentials, so Sync there needs none.
-- Running `pnpm db:seed:demo` again keeps what the owner set in the app: it writes the ordering settings (service hours 22:00–06:00, the venue's spot, the location check) only while the venue still has the defaults, so a change made in Settings → Ordering survives. Menu, floor and the other settings are as before.
-- Ending the night in Tonight cannot be undone: "Отвори за телефони" stays off for a closed night and the service day only rolls at 07:00. End the night last, or run `pnpm db:seed:demo` again to reopen the tables.
-- Settings ask for the password again 15 minutes after sign-in. The password dialog opens over whatever dialog you were in, so a change can look as if it did not save: if a save seems to do nothing, look for the password dialog on top and enter the password, then save again.
-- The demo club's paying needs the worker, the simulated POS (`pnpm sim:serve --scenario club-biad`) and, in `.env.local`, `WORKER_PAYMENTS_SIM=on` with `WORKER_PAYMENTS_SIM_ACCOUNT` and `WORKER_PAYMENTS_SIM_CARD` (`.env.example` explains both). Recreating the database drops pg-boss's schema with it, so restart the worker and the web server afterwards.
-- `http://localhost:3000/dev/fields` (development only, no sign-in) shows every field type as an editable row; saving there only changes the page, never the database.
-- `http://localhost:3000/dev/item-sheet` (development only, sign in first) opens the item sheet (Details, Translations, Media, History) for the items of the first venue, without the composer. Unlike `/dev/fields`, saves there are real: they go through `apply()`. Photos go to `.local/assets` (`ASSET_STORE=local`); staging and production use the private R2 bucket (`ASSET_STORE=r2`, see `.env.example`).
-- The Playwright test of the item sheet runs on a `next dev` server beside the production build (the harness does not exist in a build); `E2E_PORT` moves both servers off 3100/3101. It seeds its item with `apps/web/scripts/seed-item-sheet.ts`.
-- `apps/web` reads the repo-level `.env.local` too (`apps/web/next.config.ts`), so one file serves the scripts and the app. Sign-up is off: new people arrive by invitation, later.
+### How it works
+- **One model for every source.** A POS menu and a hand-typed one are turned into the same Restro menu. On a POS venue the POS stays the master of items and prices; the owner adds presentation on top: hide, rename, reorder, add photos.
+- **Phones read a published copy.** Publishing writes fixed files to a content network. Changes from the POS publish automatically by default, and hand edits go out on **Publish**. Sold-out items travel in a small file of their own.
+- **Ordering works like a waiter.** Everyone at a table shares one order. Restro prices it on the server and a background worker adds it to the table's bill in the POS. The phone shows "sent" only once that is confirmed. If the POS does not answer, Restro reads the bill back to find out, and never sends it twice blindly.
+- **Only guests at the table order.** Staff open the table for phones, and the venue can require a location check.
+- **Ordering needs a POS.** A venue with a hand-typed menu has no ordering or paying from the table; it can still use reservations and song requests.
+- **Paying.** The guest pays all or part of the bill, with an optional tip, or several guests split the amount. The card is first held, the payment is recorded on the bill in the POS, and only then is the money taken. The venue is the merchant; Restro never holds money.
 
-Before a pull request: `pnpm lint && pnpm typecheck && pnpm deps:check && pnpm test && pnpm build`. The database tests run when `DATABASE_URL_OWNER` is set (CI sets it and then fails instead of skipping). `pnpm test:e2e` builds the web app and runs the Playwright tests against it (`pnpm --filter @restro/web exec playwright install chromium` once); it needs the migrated local database and seeds the demo owner itself.
+### Design
+A venue starts from a ready-made **Style** (Basic, Editorial, Soft, Classic or Club) and adjusts colours, logo, fonts and layout in the Studio, with a live preview. The design changes how the menu looks, never what it says: items, prices and allergens cannot be hidden by it.
 
-## The worker
-`apps/worker` is the always-on process every background job runs in: pg-boss 12 on our own Postgres, started as the app role `restro_app`. On start it checks the database role (it refuses a superuser or the table owner), lets pg-boss install its tables in schema `pgboss` (the migration owner creates the schema; the app role may only use and create in it), registers the jobs, and serves `GET /health`. Besides the heartbeat job `worker-heartbeat` (every minute it upserts this process's row in `restro.worker_heartbeats`), it runs the barsy sync jobs: the connection check (`barsy-connect`), the full and incremental menu pulls (`barsy-full-pull`, `barsy-incremental`) and the photo fetch (`asset-fetch`). The sync jobs register only when the worker holds both sealing keys.
+### Connectors
+A **connector** is the one piece that speaks a particular outside system's language, so the rest of Restro stays the same whichever system a venue uses.
 
-Run it against the local database (once: `pnpm db:local` in one terminal, then `pnpm db:migrate && pnpm db:roles` with the owner variables from `.env.example` exported; outside its `dev` script the worker never reads `.env` files itself):
-
-```
-export DATABASE_URL=postgres://restro_app:local-only-not-a-secret@localhost:54329/restro   # PowerShell: $env:DATABASE_URL='...'
-pnpm --filter @restro/worker dev        # watch mode; `start` runs the built bundle
-curl http://localhost:8081/health
-```
-
-The worker's `dev` script loads the root `.env.local` and then `.env.worker.local` (worker-only, holds `SEAL_PRIVATE_KEY`).
-
-| Variable | Meaning | Default |
+| Connector | Used for | State |
 |---|---|---|
-| `DATABASE_URL` | `restro_app` connection string. The role carries a 30 s `statement_timeout` and a 60 s `idle_in_transaction_session_timeout` (set by `pnpm db:roles`, so they also hold behind Supabase's session pooler); the worker keeps five connections at most | required |
-| `DATABASE_URL_PURGE` | `restro_purge` connection string (D83): the only role with DELETE on venue data, used by the purge job alone; `pnpm db:roles` creates it with `DATABASE_PURGE_PASSWORD`. Without it the worker registers no purge job | unset |
-| `WORKER_ID` | Name of this process in `worker_heartbeats` | the host name |
-| `WORKER_HEALTH_PORT` | Port of `GET /health` | `8081` |
-| `LOG_LEVEL` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` | `info` |
-| `NODE_ENV` | `production` writes JSON logs (one object per line); anything else, readable lines | unset |
-| `BARSY_ENV` | `development`, `test`, `staging` or `production`. The host rules below depend on it | `development` |
-| `BARSY_ALLOWED_HOST_SUFFIXES` | Comma-separated. An integration's barsy host must end with one of them (each starts with a dot) | `.barsyonline.com` |
-| `BARSY_PRODUCTION_HOSTS` | Comma-separated hosts of live venues. Every environment but `production` refuses them | none |
-| `SEAL_PUBLIC_KEY` | Base64url DER (SPKI) X25519 public key, for the web app and the worker. Set it with `SEAL_PRIVATE_KEY`; `pnpm keys:seal` makes a pair | unset |
-| `SEAL_PRIVATE_KEY` | Base64url DER (PKCS8) X25519 private key. Worker only: the web app never declares it | unset |
-| `ASSET_STORE` | `local` or `r2`: where barsy photos go. The worker only writes there | `local` in development; an error in production when unset |
-| `LOCAL_ASSET_DIR` | Folder of the `local` store. Used only with `ASSET_STORE=local` | `.local/assets` in the repository |
-| `R2_ACCOUNT_ID` | Cloudflare account ID. Required with `ASSET_STORE=r2` | none |
-| `R2_ACCESS_KEY_ID` | Access key of the R2 API token. Required with `ASSET_STORE=r2` | none |
-| `R2_SECRET_ACCESS_KEY` | Secret of that R2 API token. Required with `ASSET_STORE=r2` | none |
-| `R2_BUCKET` | Name of the private R2 bucket. Required with `ASSET_STORE=r2` | none |
-| `R2_ENDPOINT` | S3 endpoint of the bucket. Set it for EU jurisdiction (`https://<id>.eu.r2.cloudflarestorage.com`); used only with `ASSET_STORE=r2` | `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com` |
-| `PUBLISH_STORE` | `local` or `r2`: where published menus and photo variants go (the worker writes; the web app serves `local` at `/cdn/…`) | `local` in development; an error in production when unset |
-| `LOCAL_PUBLISH_DIR` | Folder of the `local` publish store. Used only with `PUBLISH_STORE=local` | `.local/cdn` in the repository |
-| `R2_PUBLIC_BUCKET` | Name of the public R2 bucket behind the CDN. Required with `PUBLISH_STORE=r2` (with the `R2_*` account settings above) | none |
-| `R2_BACKUP_BUCKET` | Name of the private R2 bucket of the database dumps; never the asset or the public one. Required with `BACKUP_STORE=r2` (with `R2_ACCOUNT_ID`) | none |
-| `R2_BACKUP_ACCESS_KEY_ID` | Access key of an R2 API token scoped to the backup bucket only. Not the asset store's `R2_ACCESS_KEY_ID`, with no fallback to it. Required with `BACKUP_STORE=r2` | none |
-| `R2_BACKUP_SECRET_ACCESS_KEY` | Secret of that R2 API token. Required with `BACKUP_STORE=r2` | none |
-| `R2_BACKUP_ENDPOINT` | S3 endpoint of the backup bucket; carries the `eu.` jurisdiction because that is where the bucket is created. Used only with `BACKUP_STORE=r2` | `https://<R2_ACCOUNT_ID>.eu.r2.cloudflarestorage.com` |
+| barsy (POS) | Reading the menu | Built |
+| barsy (POS) | Orders and payments onto its bills | **(not finalized)** |
+| Other POS systems | Menu, orders and payments | **(not finalized)** |
+| Simulated POS | Trying ordering and paying without a real POS | Built, for testing |
+| Stripe (payments) | Card payments, Apple Pay and Google Pay | Test mode only; live **(not finalized)** |
 
-`GET /health` answers `200 {"status":"ok","lastBeatAt":"…","pgboss":"started"}` while pg-boss is started and the last heartbeat is under three minutes old, and `503` with a `reason` otherwise (starting, stopping, no heartbeat yet, stale heartbeat). The answer comes from memory; a probe never touches the database. Run one worker replica for now: each heartbeat job is taken by one replica, so with two the other would look stale.
+Official fiscal receipts and the legal texts guests see are **(not finalized)**.
 
-**Adding a job.** Create `apps/worker/src/jobs/<name>.ts` exporting `defineJob({ name, schedule?, handler, options })`, then add it to the list in `apps/worker/src/jobs/index.ts`. Everything else is done for it: the queue `<name>` and its dead-letter queue `<name>.dead` (where a job lands after its last retry), the option updates on every start, the schedule, and a safe error log. The convention is written out at the top of `apps/worker/src/jobs/types.ts`. Database access goes through the scoped helpers of `@restro/db`; handlers log errors as `log.error({ err }, '…')`, which drops query parameters and keeps Postgres's message and code.
+## 2. DJ song requests
 
-**Stopping.** SIGTERM and SIGINT stop the worker cleanly: `/health` turns 503, pg-boss stops fetching and gives running jobs 20 seconds, both connection pools close, the process exits 0. A second signal, or a stop that takes longer than 30 seconds, exits 1. The platform's shutdown grace period must be longer than 20 seconds.
+A guest asks the DJ for a song from the venue's menu, and the whole room can follow the queue.
 
-**Tests.** Unit tests run anywhere. `apps/worker/tests/worker.integration.test.ts` boots the real worker in the test process against a throw-away database it creates (and drops) through `DATABASE_URL_OWNER`, running `db:migrate` and `db:roles` on it first; it needs the same variables as the `packages/db` tests and is required in CI.
+| Component | What it does |
+|---|---|
+| Song search | The guest finds the song |
+| Request queue | The night's requests, in the order they reach the DJ |
+| Greetings | A message with or without a song, approved by the DJ first |
+| DJ screen | Opens and closes requests, marks songs played or not played |
+| Song payments | The card hold behind each paid request |
 
-## Scaffold conventions
-- **Workspace packages export TypeScript source** (`"exports": { ".": "./src/index.ts" }`), so there is no build step for packages and changes show up at once. Next.js compiles them (`transpilePackages` in `apps/web/next.config.ts`), the worker bundles them (`noExternal` in `apps/worker/tsup.config.ts`), Vitest runs them as they are. The npm packages the bundled code imports (`pg`, `drizzle-orm`, `zod`) are declared in the worker's own `package.json` too, at the same exact versions: that keeps them out of the bundle (tsup leaves a declared dependency external), and an undeclared CommonJS package such as `pg` would be bundled into the ES module and need a `require` shim. A new package needs a `package.json` like its neighbours, a `tsconfig.json` extending `tsconfig.base.json`, and a `workspace:*` dependency from whoever uses it.
-- **Code style** is set by `biome.json`: 2-space indent, single quotes, semicolons only where needed, trailing commas, 100 columns. Run `pnpm format` to fix; `pnpm lint` only checks.
-- **Tests:** Vitest files end in `.test.ts(x)` and sit next to the code (or in `tests/`); Playwright specs end in `.spec.ts` and live in `apps/web/e2e/`. One Vitest project per package or app is found automatically from `vitest.config.ts`.
-- **Import rules** live in `.dependency-cruiser.cjs`; `scripts/depcruise-rules.test.ts` proves each one fires. Changing a rule means changing that test.
-- **A face package** (`packages/faces/<id>`, a "template" in the gallery, D69) is laid out like `packages/faces/editorial-market`:
-  - `src/manifest.ts` builds the manifest and runs `validateManifest` when the module loads, so an invalid face cannot even be imported. `src/index.ts` exports the face component, its stylesheet (`EDITORIAL_CSS`, one string) and the manifest.
-  - **Subpath exports** in `package.json`: `.` (components and CSS), `./manifest` (the manifest and nothing else, so server code can read it without loading components) and, for a face that draws services, `./preview` (a demo host for the admin's preview; only the admin imports it).
-  - **Allowed imports** (dependency-cruiser `faces-only-react-and-shell`): the face's own files, `react`, `react-dom` and `@restro/shell`. No `@restro/core`, no icon, UI or animation library, no other face, no Node built-in that does I/O; only test files may import `@restro/shell/testing`. Only a face's `preview/` folder may import `@restro/shell/money`. A face is a function of its view model: it fetches nothing and reads no clock. Dependencies in its `package.json` are `@restro/shell`, `react` and `react-dom`; its tests add Testing Library and `jsdom`.
-  - **Tests** sit beside the code: a `contract.test.tsx` that calls `faceContractSuite` from `@restro/shell/testing` (manifest, every fixture, theme-only CSS, no `html`/`body`/`:root` rules, the feature slots) and runs the face with the host props set; a `manifest.test.ts`; a CSS test for its own rules; tests for the pure helpers (`model.ts`) and the screens. The web app's `src/faces/registry.test.ts` runs the same suite for every registered template, so none can be listed without passing. The designer guide (`docs/guides/shell-handoff/visualization-shell.md`) is the full contract, with the checklist for a new template.
-- **Web app layout:** routes in `apps/web/app`, everything else in `apps/web/src` (`@/` alias): `components/ui` (shadcn, with our fixes), `fields` (the UI field-type registry), `faces` (the template registry: `manifests.ts` for server code, `registry.ts` with the loaders for client code), `design` (the Design tab), `guest` (the guest phone page), `server` (auth, tenant-scoped reads), `i18n`. Interface text lives in `apps/web/messages/{bg,en}.json`; a test fails if the two differ. Add shadcn components with `npx shadcn@4.21.0 add <name>` from `apps/web` (`pnpm dlx` fails on this PC), then repoint any `from "cn"` import to `@/lib/utils` and run `pnpm format`.
-- **Versions** are pinned exactly (`save-exact` in `.npmrc`). Update them deliberately, not with `^`.
+```mermaid
+flowchart LR
+  ask[Guest asks] --> hold[Card held] --> queue[Request queue] --> dj{DJ}
+  dj -- played --> take[Money taken]
+  dj -- not played, or time ran out --> release[Hold released]
+```
+
+### How it works
+- **One price, set by the venue.** Nobody sees amounts and nobody can outbid. Others who want the same song ask for it too, and it moves up.
+- **Order.** Paid requests come before free ones. Paid songs are ordered by the money held for them, free songs by how many guests asked, and ties by who asked first.
+- **The DJ's few.** The next few requests (three by default) are with the DJ, who plays them in any order.
+- **Money only for a played song.** A song that is not played costs nothing: the hold is released, so there is nothing to refund.
+- **Free requests** are **(not finalized)**.
+
+### Design
+The way in is the venue's own menu, so there is no separate app or code to scan.
+
+### Connectors
+| Connector | Used for | State |
+|---|---|---|
+| YouTube | Song search | Built |
+| Stripe | Card holds | Test mode only; live **(not finalized)** |
+
+No POS is involved: a song request has no table and no bill.
+
+## 3. Reservation management
+
+Guests book online; staff run the night on the floor plan.
+
+| Component | What it does |
+|---|---|
+| Floor plan editor | The venue draws its floors and spots (table, booth, stool, standing place) |
+| Booking page | A public page where guests request or book a spot |
+| Night view | Arrivals, walk-ins, waiting list, blocked spots, linked tables |
+| Guest list | The venue's own record of its guests |
+| Prepayments | Money taken in advance to hold a booking **(not finalized)** |
+| Emails | A message to the guest on every change |
+
+```mermaid
+flowchart LR
+  guest([Guest]) --> page[Booking page] --> res[Reservation]
+  staff([Hostess]) --> night[Night view] --> res
+  res --> plan[Floor plan]
+  res --> mail[Email to the guest]
+```
+
+### How it works
+- **A reservation holds a spot** for one night from a given hour. A request made online waits for staff to confirm or decline it.
+- **The floor plan belongs to reservations** and never touches the POS. A spot can be linked to the table codes that belong to it.
+- **The venue owns its guest data**, and a guest's details can be erased on request.
+- **Prepayment** goes to the venue's own payment account. It is not switched on for a live venue until the accounting and legal points are answered **(not finalized)**.
+
+### Design
+The venue draws its own floor plan, and the booking page wears the venue's Style.
+
+### Connectors
+| Connector | Used for | State |
+|---|---|---|
+| Resend (email) | Guest messages | Built |
+| Stripe | Prepayments | Test mode only; live **(not finalized)** |
+
+## Shared by all three
+
+| Component | What it does |
+|---|---|
+| Venue setup | Organisations, venues, and which modules are on |
+| Staff access | Accounts and roles for managers; a PIN on a shared device for staff |
+| Payments | The venue connects its own account at the payment provider |
+| Alerts | Phone notifications and a Telegram group when something needs a person |
+| Own web address for a venue | **(not finalized)** |
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Language and runtime | TypeScript, Node.js 24 |
+| Web app (guest and venue screens) | Next.js 16, React 19 |
+| Interface | Tailwind CSS, shadcn/ui, next-intl (Bulgarian and English) |
+| Background worker | A separate Node.js process with a pg-boss job queue |
+| Database | PostgreSQL 17 on Supabase, Drizzle ORM |
+| Sign-in | Better Auth |
+| Files and published menus | Cloudflare R2 and CDN (staging serves them from its own server) |
+| Images | sharp |
+| Payments | Stripe |
+| Email | Resend |
+| Validation and tests | Zod, Vitest, fast-check, Playwright |
+| Hosting | Staging on Coolify; production **(not finalized)** |
+| Error monitoring | Sentry **(not finalized)** |
+
+Two processes share one database: the **web app** serves guests and staff, and the **worker** is the only part that talks to a POS or a payment provider.
+
+## How we build
+
+AI agents write the code; the product owner decides what it does. Each new request is first sorted (question, decision, feature, change, bug) by a procedure called **Restro flow**, and work that changes code starts from an approved plan. Every binding choice is a numbered file in the [decision index](docs/decisions.md), with a decision log behind it that keeps the reasons.
+
+## Read more
+- [Glossary](GLOSSARY.md): what each term means
+- [Data architecture](docs/architecture/data-architecture.md) and [stack](docs/architecture/stack.md)
+- [Running it locally](docs/guides/local-development.md)
+
+## Rights
+Proprietary. All rights reserved.
