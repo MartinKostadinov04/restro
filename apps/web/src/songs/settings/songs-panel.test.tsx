@@ -13,6 +13,8 @@ import {
 import type { SongsSettingsView } from '@/server/settings/songs-view'
 import { renderWithIntl } from '@/test-utils'
 
+import en from '../../../messages/en.json'
+
 import { SongsPanel } from './songs-panel'
 
 vi.mock('@/server/settings/songs-actions', () => ({
@@ -168,6 +170,50 @@ describe('Settings › Song requests (#529)', () => {
     await userEvent.tab()
     expect(clearSongPricesAction).not.toHaveBeenCalled()
     expect(saveSongPricesAction).not.toHaveBeenCalled()
+  })
+
+  // **A switch that is on but takes nothing.** At a price-less venue, turning a greeting kind on
+  // takes no greeting by itself: the ask refuses one unless that kind's no-charge switch is on too,
+  // and both are off by default (#990, `ask.ts:170`). So each kind's description says what else is
+  // needed — and only while that kind is on, because that is the condition of the row it points at.
+  it('says what else a greeting needs where no price is set, for each kind', () => {
+    const labels = en.ownerSettings
+    const free = renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
+      />,
+    )
+    // The description quotes the row it sends the owner to, by the name that row actually carries:
+    // built from the live label, so renaming the switch fails this test instead of rotting here.
+    const tied = document.getElementById('sg-tied-description')?.textContent ?? ''
+    const alone = document.getElementById('sg-alone-description')?.textContent ?? ''
+    expect(tied).toContain(labels.sg_tied_free)
+    expect(alone).toContain(labels.sg_alone_free)
+    // And each row it names is on the screen, so "below" points at something.
+    expect(free.getByTestId('sg-tied-free')).toBeTruthy()
+    expect(free.getByTestId('sg-alone-free')).toBeTruthy()
+    free.unmount()
+  })
+
+  // The case a `noPrice`-only gate would get wrong: with the kind off, the row the new words name
+  // is not drawn, so the plain description stands and nothing points at a row that is not there.
+  it('keeps the plain greeting descriptions where that kind is off, price or no price', () => {
+    const labels = en.ownerSettings
+    const free = renderWithIntl(<SongsPanel view={view()} />)
+    expect(document.getElementById('sg-tied-description')?.textContent).toBe(labels.sg_tied_on_d)
+    expect(document.getElementById('sg-alone-description')?.textContent).toBe(labels.sg_alone_on_d)
+    expect(free.queryByTestId('sg-tied-free')).toBeNull()
+    expect(free.queryByTestId('sg-alone-free')).toBeNull()
+    free.unmount()
+    // And at a priced venue the plain ones stand whatever the kinds say: the greeting price row
+    // there already tells an owner to leave it empty to take none.
+    const priced = renderWithIntl(
+      <SongsPanel
+        view={view(true, PRICED, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
+      />,
+    )
+    expect(document.getElementById('sg-tied-description')?.textContent).toBe(labels.sg_tied_on_d)
+    expect(document.getElementById('sg-alone-description')?.textContent).toBe(labels.sg_alone_on_d)
   })
 
   // Where no price is set, the cap is the only limit on a guest — every request is free and the

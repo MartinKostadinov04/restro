@@ -529,10 +529,18 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('showGuestNames', next, revert)}
         />
+        {/* On at a price-less venue, this switch alone takes no greeting: the ask refuses one
+            unless that kind's no-charge switch is on too, and both are off by default (#990). So
+            where the plain description would promise what the venue does not do, the row says what
+            else is needed. Gated on the kind being on as well, because that is the condition of
+            the row it sends the owner to: tied to its referent, "below" cannot name a row the
+            screen is not drawing. */}
         <SwitchRow
           id="sg-tied"
           label={t('sg_tied_on')}
-          description={t('sg_tied_on_d')}
+          description={
+            noPrice && settings.tiedGreetingsOn ? t('sg_tied_on_unset_d') : t('sg_tied_on_d')
+          }
           saved={settings.tiedGreetingsOn}
           can={can}
           pending={pending}
@@ -571,10 +579,15 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             }
           />
         )}
+        {/* The same for the kind sent on its own, on the same condition and for the same reason. */}
         <SwitchRow
           id="sg-alone"
           label={t('sg_alone_on')}
-          description={t('sg_alone_on_d')}
+          description={
+            noPrice && settings.freeStandingGreetingsOn
+              ? t('sg_alone_on_unset_d')
+              : t('sg_alone_on_d')
+          }
           saved={settings.freeStandingGreetingsOn}
           can={can}
           pending={pending}
