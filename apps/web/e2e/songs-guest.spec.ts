@@ -314,6 +314,104 @@ test('a guest in a venue with no price searches, picks, sends free, and sees the
   expect(written.payments).toHaveLength(0)
 })
 
+// #994 (D196): the free greeting, on the real page, in a venue with no price. The venue's three
+// switches are what the guest's screen follows: a greeting on its own is a kind it takes at all, and
+// each kind is given away or not. `free-greetings` turns all three on; `free` leaves the tied kind on
+// and its free door shut.
+test('a free venue offers a greeting with a song, free, and the DJ gets it to check', async ({
+  page,
+}) => {
+  runScript('./scripts/e2e/songs-guest.ts', 'free-greetings')
+  await page.goto(`${path}?lang=en`)
+  await page.getByRole('searchbox').fill('Mid')
+  const results = page.getByRole('list', { name: /songs found|намерени песни/i })
+  await results.getByRole('button', { name: /Midnight Drive/ }).click()
+
+  // The confirm step offers the greeting, and none of it has money on it: no amount, no hold
+  // wording, no address field.
+  const decide = page.getByRole('region', { name: 'Your request' })
+  await expect(decide).toBeVisible()
+  await decide.getByLabel('Greeting (optional)').fill('Happy birthday, Mira')
+  await expect(decide).toContainText('The DJ reads it before anyone hears it.')
+  await expect(page.getByTestId('hold-rule')).toHaveCount(0)
+  await expect(page.getByLabel(/your email/i)).toHaveCount(0)
+  await expect(decide).not.toContainText(/€|EUR|d+[.,]dd/)
+  await expectNoTimeEstimate(page)
+
+  await page.getByRole('button', { name: 'Send request', exact: true }).click()
+  const request = page.getByTestId('song-request')
+  await expect(request).toBeVisible({ timeout: 60_000 })
+  await expect(request).not.toHaveAttribute('data-stage', 'card')
+  await expect(page.locator('[data-slot="pay.form.submit"]')).toHaveCount(0)
+  await expect(request).toContainText('Midnight Drive')
+  // The greeting waits for the DJ's check, in the host's own words (D72).
+  const line = request.getByTestId('greeting-line')
+  await expect(line).toHaveAttribute('data-greeting', 'waiting')
+  await expect(line).toHaveText('Your greeting is waiting for the DJ to check it.')
+  await expect(request).not.toContainText(/€|EUR|d+[.,]dd/)
+
+  const written = read()
+  expect(written.requests).toHaveLength(1)
+  expect(written.requests[0]).toMatchObject({
+    title: 'Midnight Drive',
+    is_free: true,
+    amount_minor: 0,
+    greeting_text: 'Happy birthday, Mira',
+    greeting_state: 'waiting',
+  })
+  expect(written.payments).toHaveLength(0)
+})
+
+test('a free venue takes a greeting on its own, free, and it shows as waiting', async ({
+  page,
+}) => {
+  runScript('./scripts/e2e/songs-guest.ts', 'free-greetings')
+  await page.goto(`${path}?lang=en`)
+  const panel = page.getByRole('region', { name: 'Send a greeting' })
+  await expect(panel).toBeVisible()
+  await panel.getByLabel('Your greeting').fill('Happy birthday, Mira')
+  await expect(panel).toContainText('The DJ checks it before it is read out.')
+  await expect(panel).not.toContainText(/€|EUR|d+[.,]dd/)
+  await expect(page.getByTestId('hold-rule')).toHaveCount(0)
+  await expect(page.getByLabel(/your email/i)).toHaveCount(0)
+
+  await panel.getByRole('button', { name: 'Send greeting', exact: true }).click()
+  const request = page.getByTestId('song-request')
+  await expect(request).toBeVisible({ timeout: 60_000 })
+  await expect(request).not.toHaveAttribute('data-stage', 'card')
+  await expect(page.locator('[data-slot="pay.form.submit"]')).toHaveCount(0)
+  const line = request.getByTestId('greeting-line')
+  await expect(line).toHaveAttribute('data-greeting', 'waiting')
+  await expect(line).toHaveText('Your greeting is waiting for the DJ to check it.')
+
+  const written = read()
+  expect(written.requests).toHaveLength(1)
+  expect(written.requests[0]).toMatchObject({
+    is_free: true,
+    amount_minor: 0,
+    greeting_text: 'Happy birthday, Mira',
+    greeting_state: 'waiting',
+  })
+  expect(written.payments).toHaveLength(0)
+})
+
+// The switch off, the tied kind only. The `free` venue takes tied greetings at all but has not given
+// them away, so the face must offer none with a free song; the command refuses one the screen never
+// sends (no-price-free.test.ts). The standalone kind is left out on purpose: at this seed it is not
+// offered for a different reason (the kind itself is off), so "no greeting offered" there would say
+// nothing about the free switch.
+test('a free venue that has not given greetings away offers none with a song', async ({ page }) => {
+  runScript('./scripts/e2e/songs-guest.ts', 'free')
+  await page.goto(`${path}?lang=en`)
+  await page.getByRole('searchbox').fill('Mid')
+  const results = page.getByRole('list', { name: /songs found|намерени песни/i })
+  await results.getByRole('button', { name: /Midnight Drive/ }).click()
+  const decide = page.getByRole('region', { name: 'Your request' })
+  await expect(decide).toContainText('Requests are free here.')
+  await expect(decide.getByLabel('Greeting (optional)')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Send a greeting' })).toHaveCount(0)
+})
+
 test('a closed door shows no search, and says so', async ({ page }) => {
   runScript('./scripts/e2e/songs-guest.ts', 'closed')
   await page.goto(`${path}?lang=en`)

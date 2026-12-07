@@ -11,6 +11,10 @@
 //   free    the venue of D196: the door open and **no price at all**, so every request it takes is
 //           free. No payment account either, because nothing here can take money: a free venue
 //           needs neither, and the guest's screen must ask for neither.
+//   free-greetings  the free venue with the three switches that give greetings away turned on:
+//           the standing-kind switch (a greeting on its own is a kind this venue takes at all), and
+//           the free tied and free standalone switches. The schema default for each is off, and the
+//           `free` state leaves them so: its tied kind is on with its free door shut (#994).
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
@@ -29,8 +33,14 @@ const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}`
 const SIM_ACCOUNT = 'simpay_songs_e2e'
 
 const [state] = process.argv.slice(2)
-if (state !== 'night' && state !== 'closed' && state !== 'free' && state !== 'read') {
-  console.error('songs-guest <night|closed|free|read>')
+if (
+  state !== 'night' &&
+  state !== 'closed' &&
+  state !== 'free' &&
+  state !== 'free-greetings' &&
+  state !== 'read'
+) {
+  console.error('songs-guest <night|closed|free|free-greetings|read>')
   process.exit(1)
 }
 
@@ -80,7 +90,14 @@ try {
     )
   } else {
     await clear(venue.id)
-    await write(venue.tenant_id, venue.id, night, state !== 'closed', state === 'free')
+    await write(
+      venue.tenant_id,
+      venue.id,
+      night,
+      state !== 'closed',
+      state === 'free' || state === 'free-greetings',
+      state === 'free-greetings',
+    )
   }
 } finally {
   await owner.end()
@@ -126,13 +143,16 @@ async function write(
   open: boolean,
   /** D196's venue: no price row and no payment account, so every request it takes is free. */
   noPrice = false,
+  /** #994: the venue gives greetings away too, both kinds (the switches default to off). */
+  freeGreetings = false,
 ) {
   await owner.query(
     `insert into restro.song_settings
        (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
-        release_minutes, source, actor, job_id)
-     values ($1, $2, true, false, true, true, 90, $3, $4, $5)`,
-    [tenantId, venueId, ...SEED],
+        release_minutes, free_standing_greetings_on, free_tied_greetings_on,
+        free_standalone_greetings_on, source, actor, job_id)
+     values ($1, $2, true, false, true, true, 90, $6, $6, $6, $3, $4, $5)`,
+    [tenantId, venueId, ...SEED, freeGreetings],
   )
   if (!noPrice) {
     await owner.query(
