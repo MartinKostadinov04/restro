@@ -294,7 +294,7 @@ const EN: Strings = {
     `The bill may have closed after all. Check again in ${source} whether its receipt printed, then answer in Restro.`,
   paymentCheckFailed: (table) => `${table}: a card payment was stopped before closing`,
   paymentCheckFailedBody:
-    "The bill or the card's hold changed before it closed. The card was not charged.",
+    'The bill or the card’s hold changed before it closed. The card was not charged.',
   paymentStranded: (table) => `${table}: items are stuck on a payment table`,
   paymentStrandedBody: (source) => `Move them back to the table in ${source}.`,
   paymentCaptureFailed: (venue, table) =>
