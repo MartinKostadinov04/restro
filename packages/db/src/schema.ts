@@ -4783,7 +4783,10 @@ export const musicVenueSearches = restro.table(
  * (D196), which is why clearing ends the current row and writes no successor.
  *
  * Three prices, because D169 gives greetings their own: a plain request, a greeting tied to one, and
- * a free-standing greeting. A greeting price is null while that kind is off.
+ * a free-standing greeting. A greeting price is independent of that kind's switch: nothing nulls it
+ * when the kind goes off, and nothing needs to, because `ask` refuses a greeting at the switch
+ * before it ever reads a price. So a price left behind a closed switch is inert, and #999 relies on
+ * exactly that when it hands a remembered price back.
  */
 export const songPrices = restro.table(
   'song_prices',
@@ -4795,9 +4798,9 @@ export const songPrices = restro.table(
     venueId: text('venue_id').notNull(),
     /** What one song request costs, in the currency's minor units (rule 8). */
     requestMinor: bigint('request_minor', { mode: 'number' }).notNull(),
-    /** A greeting read with the song (D169); null while tied greetings are off. */
+    /** A greeting read with the song (D169); null where the venue takes no price for one. */
     tiedGreetingMinor: bigint('tied_greeting_minor', { mode: 'number' }),
-    /** A greeting on its own, with no song (D169); null while they are off. */
+    /** A greeting on its own, with no song (D169); null where the venue takes no price for one. */
     freeGreetingMinor: bigint('free_greeting_minor', { mode: 'number' }),
     /** ISO 4217, upper case: the venue's. */
     currency: text('currency').notNull(),

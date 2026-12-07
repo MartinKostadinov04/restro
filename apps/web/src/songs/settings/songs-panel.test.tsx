@@ -45,6 +45,7 @@ const DEFAULTS = {
   freeStandaloneGreetingsOn: false,
   showGuestNames: true,
   freeRequestsPerGuest: 1,
+  greetingPricesBefore: null,
 }
 
 /** A venue that has set a price: the paid venue of D162. */
@@ -142,6 +143,46 @@ describe('Settings › Song requests (#529)', () => {
       expect(saveSongPricesAction).toHaveBeenCalledWith({
         venueId: VENUE,
         requestMinor: 550,
+        tiedGreetingMinor: null,
+        freeGreetingMinor: null,
+      }),
+    )
+  })
+
+  // **Setting a price again brings the greeting prices back** (#999). The owner said songs are
+  // free tonight; they did not say forget what a greeting costs. The values were never lost — the
+  // ended `song_prices` row keeps them — so the screen offers them back rather than sending nulls
+  // and making an owner retype what they charged.
+  it('sends back the greeting prices the venue last charged, where it has taken its price away', async () => {
+    renderWithIntl(
+      <SongsPanel
+        view={view(true, null, {
+          greetingPricesBefore: { tiedGreetingMinor: 300, freeGreetingMinor: 400 },
+        })}
+      />,
+    )
+    await userEvent.type(screen.getByTestId('sg-price'), '5.00')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(saveSongPricesAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        requestMinor: 500,
+        tiedGreetingMinor: 300,
+        freeGreetingMinor: 400,
+      }),
+    )
+  })
+
+  // And where there is nothing to remember, nulls: a venue that has never set a price takes no
+  // greeting until its owner prices one.
+  it('sends nulls where the venue has never charged for a greeting', async () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    await userEvent.type(screen.getByTestId('sg-price'), '5.00')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(saveSongPricesAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        requestMinor: 500,
         tiedGreetingMinor: null,
         freeGreetingMinor: null,
       }),

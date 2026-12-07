@@ -23,7 +23,12 @@
 //    ticket could not happen in one night. `queueOrder()` puts the paid block first, orders it by
 //    the money standing on each request and orders the free block by the guests who asked (D193);
 // 6. **clearing with requests on is allowed**: #982 removed the guard that refused a venue with no
-//    price taking requests, and nothing has put it back.
+//    price taking requests, and nothing has put it back;
+// 7. **the greeting prices come back when a price is set again** (#999). Clearing destroys nothing:
+//    the ended row still holds both greeting amounts, so the view hands the screen what the venue
+//    last charged instead of asking an owner to remember it. What it hands over is the **most
+//    recent** ended row's values and never an older one, which is what keeps a greeting price the
+//    owner cleared on purpose from coming back to life.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -376,6 +381,82 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
     expect(at(dimo)).toBeLessThan(at(elena))
     expect(at(elena)).toBeLessThan(at(gabi))
     expect(at(gabi)).toBeLessThan(at(filip))
+  })
+
+  // **What the screen is told to offer when a price is set again (#999).** The loss was never in
+  // the clear — `song_prices` is a history and the ended row keeps both greeting amounts — but in
+  // the screen, which built its command from the current row and so sent nulls where there was
+  // none. The view carries the last ended row's two greeting amounts, and the panel sends those.
+  it('remembers what the venue last charged for a greeting, where it has taken its price away', async () => {
+    await setPrice(500, 300, 400)
+    await clearAccepted()
+    const view = await readSongSettings(world.app, world.tenantId, world.venueId)
+    expect(view.prices).toBeNull()
+    expect(view.greetingPricesBefore).toEqual({ tiedGreetingMinor: 300, freeGreetingMinor: 400 })
+  })
+
+  it('offers nothing to remember while a price stands: the current row carries them', async () => {
+    await setPrice(500, 300, 400)
+    const view = await readSongSettings(world.app, world.tenantId, world.venueId)
+    expect(view.prices).toMatchObject({ tiedGreetingMinor: 300, freeGreetingMinor: 400 })
+    expect(view.greetingPricesBefore).toBeNull()
+  })
+
+  // A venue of this tenant with no price row at all, which is what a venue that has never set a
+  // price looks like to this read: there is nothing to remember, so the screen sends nulls and the
+  // venue takes no greeting until its owner prices one.
+  it('offers nothing to remember at a venue that never set a price', async () => {
+    const view = await readSongSettings(world.app, world.tenantId, newId('vn'))
+    expect(view.prices).toBeNull()
+    expect(view.greetingPricesBefore).toBeNull()
+  })
+
+  // **The trap.** A greeting price the owner took away on purpose was null on the row that stood
+  // when they cleared the request price, so it stays null. Only the most recent ended row is read:
+  // looking further back for a number would resurrect a price the owner had deliberately removed.
+  it('leaves a greeting price the owner cleared on purpose cleared', async () => {
+    await setPrice(500, 300, 400)
+    // The owner stops taking a greeting with a song, and goes on charging for one on its own.
+    await setPrice(500, null, 400)
+    await clearAccepted()
+    const view = await readSongSettings(world.app, world.tenantId, world.venueId)
+    expect(view.greetingPricesBefore).toEqual({
+      tiedGreetingMinor: null,
+      freeGreetingMinor: 400,
+    })
+  })
+
+  // The two halves meeting: what the view offers, sent back as the panel sends it, is what the new
+  // current row carries — so the greeting rows appear already filled and nothing is retyped.
+  it('writes the remembered greeting prices onto the new current row', async () => {
+    await setPrice(500, 300, 400)
+    await clearAccepted()
+    const remembered = (await readSongSettings(world.app, world.tenantId, world.venueId))
+      .greetingPricesBefore
+    await accepted(
+      {
+        type: 'song_prices.set',
+        requestMinor: 600,
+        tiedGreetingMinor: remembered?.tiedGreetingMinor ?? null,
+        freeGreetingMinor: remembered?.freeGreetingMinor ?? null,
+      },
+      person(ownerId),
+    )
+    const rows = await currentPriceRows()
+    expect(rows).toHaveLength(1)
+    const [current] = await world.owner
+      .query(
+        `select request_minor::int as request_minor, tied_greeting_minor::int as tied_greeting_minor,
+                free_greeting_minor::int as free_greeting_minor
+           from restro.song_prices where id = $1`,
+        [rows[0]?.id],
+      )
+      .then((answer) => answer.rows as Record<string, unknown>[])
+    expect(current).toMatchObject({
+      request_minor: 600,
+      tied_greeting_minor: 300,
+      free_greeting_minor: 400,
+    })
   })
 
   it('reads in the Log as the price the owner took away', async () => {
