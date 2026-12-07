@@ -17,7 +17,9 @@
 //    that switch is off, taken at nothing while it is on, and each kind minding only itself;
 // 6. D193's per-guest cap is what limits a guest here, and it counts a free greeting sent on its
 //    own as it counts a song — true only because `freeWaitingOf` has no `kind` filter, so it is
-//    pinned here.
+//    pinned here;
+// 7. **the guest's phone is told about each kind apart from the other**: the seam from the two
+//    columns through the guest read, which no command test and no face test can see.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -28,6 +30,7 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
+import { readGuestSongs } from './guest'
 import { readSongSettings } from './settings-read'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -128,6 +131,16 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
         [id],
       )
     )[0]
+  /** What a guest's phone is handed: the read itself, not the columns and not a hand-built state. */
+  const guestRead = async (who: string) => {
+    const read = await readGuestSongs(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      sessionHash: sessionOf(who),
+    })
+    if (read === null) throw new Error('no venue')
+    return read
+  }
   const paymentCount = async (id: string) =>
     (
       await rows('select count(*)::int as n from restro.payments where song_request_id = $1', [id])
@@ -304,6 +317,30 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
     expect(await paymentCount(id)).toBe(0)
   })
 
+  // **The seam from the two columns to the guest's phone.** Every test above sets the columns and
+  // reads the command's answer; the face tests build the state by hand. So a read that handed the
+  // same column to both flags would pass all of them, and the two reads are adjacent lines of
+  // near-identical shape. The cases below are asymmetric on purpose: a symmetric one passes on a
+  // column read twice.
+  it('hands the guest each kind’s no-charge switch apart from the other', async () => {
+    await settings({ freeTiedGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    expect(await guestRead('nina')).toMatchObject({
+      freeTiedGreetings: true,
+      freeStandaloneGreetings: false,
+    })
+    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    expect(await guestRead('nina')).toMatchObject({
+      freeTiedGreetings: false,
+      freeStandaloneGreetings: true,
+    })
+    // And off is off, so neither reads the other way round.
+    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: false })
+    expect(await guestRead('nina')).toMatchObject({
+      freeTiedGreetings: false,
+      freeStandaloneGreetings: false,
+    })
+  })
+
   // **The counting rule #982 had to give up, restored as this ticket reopens the door it needed.**
   // `freeWaitingOf` counts a guest's waiting free requests of *every kind*: it filters on freeness
   // and status and **not** on `kind`, so a free greeting sent on its own counts against
@@ -333,12 +370,8 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
     expect(details).toMatchObject({ free: true })
   })
 
-  // `freeWaitingOf` counts a guest's waiting free requests of **every kind**: it filters on
-  // freeness and status and not on `kind`, so a free-standing greeting would count against this
-  // cap as a song does. That half cannot be reached from here any more — the guard above refuses a
-  // free greeting outright, so no free greeting exists anywhere to count — which leaves the
-  // counting rule with no test. **The free-greetings ticket must pin it as it opens that door**, or
-  // a later `kind` filter would quietly let a guest send the DJ any number of greetings.
+  // The cap itself, on a song: the greeting half of the same counting rule is pinned above, now
+  // that a free greeting can exist to count.
   it('caps one guest’s waiting free requests', async () => {
     const view = await readSongSettings(world.app, world.tenantId, world.venueId)
     expect(view.freeRequestsPerGuest).toBe(1)
