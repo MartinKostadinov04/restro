@@ -19,6 +19,8 @@ import { runScript } from './global-setup'
 //   - the request carries no table: the song tables have no column for one, and the payment the
 //     request opened names no table and no sitting (D170, row 1.8);
 //   - a refresh keeps his request (D121's session, D165), with no account;
+//   - a venue that has set no price takes the same walk free (D196, #982): no amount on the step,
+//     no card, no hold and no payment row;
 //   - a closed door shows no search.
 //
 // The walk starts where a guest does: the venue's menu, whose "Ask for a song" entry is the face's own
@@ -52,6 +54,7 @@ interface Read {
     readonly greeting_state: string | null
     readonly guest_name: string | null
     readonly amount_minor: number
+    readonly is_free: boolean
   }[]
   readonly payments: readonly {
     readonly state: string
@@ -261,6 +264,54 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
   await expect(again).not.toContainText(/refund|връщ|върна/i)
   await expect(again).toContainText(/nothing was taken|нищо не е взето/i)
   await expectNoTimeEstimate(page)
+})
+
+// D196 (#982): the venue that has set no price takes every request free, and until #982 a guest
+// there searched, picked a song and the screen ended — the confirm step rendered as nothing. This
+// is that walk, end to end, on the real page: the one place the dormant door is proved open.
+test('a guest in a venue with no price searches, picks, sends free, and sees their own request', async ({
+  page,
+}) => {
+  runScript('./scripts/e2e/songs-guest.ts', 'free')
+  await page.goto(`${path}?lang=en`)
+  const search = page.getByRole('searchbox')
+  await expect(search).toBeVisible()
+  // The old notice is gone: this venue is open for business, not waiting for a price.
+  await expect(page.getByText(/hasn’t set a price|не е задало цена/i)).toHaveCount(0)
+
+  await search.fill('Mid')
+  const results = page.getByRole('list', { name: /songs found|намерени песни/i })
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  await results.getByRole('button', { name: /Midnight Drive/ }).click()
+
+  // The confirm step, with no money on it: the free line, no hold wording, no address field.
+  const decide = page.getByRole('region', { name: 'Your request' })
+  await expect(decide).toBeVisible()
+  await expect(decide).toContainText('Requests are free here.')
+  await expect(page.getByTestId('hold-rule')).toHaveCount(0)
+  await expect(page.getByLabel(/your email/i)).toHaveCount(0)
+  await expect(decide).not.toContainText(/€|EUR|\d+[.,]\d\d/)
+  await expectNoTimeEstimate(page)
+
+  // One tap sends it, and what comes back is the host's own read of their request (D72), never a
+  // card step: nothing was priced, so nothing is held.
+  await page.getByRole('button', { name: 'Send request', exact: true }).click()
+  const request = page.getByTestId('song-request')
+  await expect(request).toBeVisible({ timeout: 60_000 })
+  await expect(request).not.toHaveAttribute('data-stage', 'card')
+  await expect(page.locator('[data-slot="pay.form.submit"]')).toHaveCount(0)
+  await expect(request).toContainText('Midnight Drive')
+  await expect(request).not.toContainText(/€|EUR|\d+[.,]\d\d/)
+
+  // What was written: one free request at no amount, and no payment row at all.
+  const written = read()
+  expect(written.requests).toHaveLength(1)
+  expect(written.requests[0]).toMatchObject({
+    title: 'Midnight Drive',
+    is_free: true,
+    amount_minor: 0,
+  })
+  expect(written.payments).toHaveLength(0)
 })
 
 test('a closed door shows no search, and says so', async ({ page }) => {

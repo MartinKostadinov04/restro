@@ -30,7 +30,6 @@ import {
   lockCurrentSongPrice,
   lockSongNight,
   lockSongSettingsOrCreate,
-  refuse,
 } from './rows'
 
 /** D171's settings, except the price and the set's size: each one left out keeps what it was. */
@@ -83,11 +82,8 @@ export async function setSongSettings(
   take('freeStandingGreetingsOn')
   take('showGuestNames')
   take('freeRequestsPerGuest')
-  // Turning requests on with no price set would publish a queue nobody can join (D162).
-  if (command.requestsOn === true) {
-    const price = await lockCurrentSongPrice(stx)
-    if (price === null) return refuse('no_price')
-  }
+  // Requests turn on with no price set: a venue that has set none takes every request free (D196),
+  // so the queue it publishes is one every guest can join. Nothing here reads the price.
   if (Object.keys(set).length === 0) return accepted(null, { details: { changed: 0 } })
 
   await stx.tx

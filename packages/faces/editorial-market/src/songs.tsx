@@ -2,6 +2,12 @@
 // a song, decides, pays by card and waits. It draws the host's song binding in the venue's Style
 // (the menu's theme and design, the same root as the menu) and nothing else.
 //
+// **No price means free (D196):** a venue that has set no price takes every request free, and the
+// guest is shown no choice about it. It is the same screen — one song, one send — with no amount
+// anywhere on it: no card step, no hold wording, and no address field, because nothing is taken.
+// It also offers no greeting of either kind: a greeting is priced from its own price (D169) and the
+// free option per greeting kind is off by default and not built yet (D196 → The lead's calls).
+//
 // **No local success (D72):** a request is drawn only from the host's own read of his requests;
 // the ask only starts the card step, and the card form is the host's slot (the face loads no
 // provider library, D127). **One price, shown before he commits (D162):** the decision names the
@@ -253,17 +259,30 @@ function Decide({
   const emailWrong = emailChecked && songEmailLooksWrong(songs.email)
   const picked = songs.picked
   const price = state.price
-  const decided = picked !== null && price !== null
+  const decided = picked !== null
   // The search gives way to the decision: the focus moves to the chosen song, so it is read and not
   // lost (as the booking page does for its answer).
   useEffect(() => {
     if (decided) heading.current?.focus()
   }, [decided])
-  if (picked === null || price === null) return null
-  const greetingOn = state.tiedGreetings && price.tiedGreetingMinor !== null
-  const withGreeting = greetingOn && songs.greeting.trim() !== ''
+  if (picked === null) return null
+  // **The venue has set no price, so this request is free** (D196). The step is the same step — one
+  // song, one send — with no amount anywhere on it: no card step follows it, nothing is held, so the
+  // hold rule has nothing to say, and the address field would collect one the command throws away
+  // (D189 point 8a).
+  //
+  // **No greeting rides along for free.** A greeting is priced from its own price (D169) and a
+  // venue with none has nothing to price it beside: each greeting kind gets its own free option,
+  // off by default, and that option does not exist yet (D196 → The lead's calls). So the field is
+  // offered only where the venue has set a tied-greeting price, which a free venue never has.
+  const free = price === null
+  const greetingPriceText =
+    state.tiedGreetings && price !== null && price.tiedGreetingMinor !== null
+      ? songAmountText(price.tiedGreetingMinor, price.currency, locale)
+      : null
+  const withGreeting = greetingPriceText !== null && songs.greeting.trim() !== ''
   // Money is integer minor units (rule 8): the total is a sum of two of them, never a float.
-  const total = songTotalMinor(price, withGreeting)
+  const total = free ? 0 : songTotalMinor(price, withGreeting)
   return (
     <Panel label={words.decide.title}>
       <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
@@ -274,7 +293,9 @@ function Decide({
         {words.decide.change}
       </button>
       <p className="sg-price">
-        {words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
+        {price === null
+          ? words.decide.free
+          : words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
       </p>
       {state.showNames ? (
         <div className="sg-field">
@@ -295,7 +316,7 @@ function Decide({
           </p>
         </div>
       ) : null}
-      {greetingOn ? (
+      {greetingPriceText === null ? null : (
         <div className="sg-field">
           <label className="sg-label" htmlFor={`${id}-greeting`}>
             {words.decide.greetingLabel}
@@ -310,12 +331,10 @@ function Decide({
             aria-describedby={`${id}-greeting-hint`}
           />
           <p id={`${id}-greeting-hint`} className="sg-hint">
-            {words.decide.greetingHint(
-              songAmountText(price.tiedGreetingMinor ?? 0, price.currency, locale),
-            )}
+            {words.decide.greetingHint(greetingPriceText)}
           </p>
         </div>
-      ) : null}
+      )}
       {/* The optional address the **payment provider** sends its own confirmation of the payment to
           (D189 points 1 and 6a). Optional and never required: an empty field asks, holds, queues and
           captures exactly as before, and nothing here is withheld or disabled for want of it. It
@@ -323,44 +342,53 @@ function Decide({
           hold rule — between it and the send button, because it is about the payment where the name
           and the greeting are about what the DJ sees; with greetings off it falls straight after the
           name. It shows whatever the venue does about names, because the DJ never
-          sees this one. */}
-      <div className="sg-field">
-        <label className="sg-label" htmlFor={`${id}-email`}>
-          {words.decide.emailLabel}
-        </label>
-        <input
-          id={`${id}-email`}
-          ref={emailField}
-          className="sg-input"
-          type="email"
-          inputMode="email"
-          autoComplete="email"
-          maxLength={SONG_LIMITS.email}
-          value={songs.email}
-          // Typing is a correction in progress: it clears the error at once and puts the field back
-          // to unchecked, so a reader is not told the same thing again on every key and a new
-          // mistake waits for him to leave the field.
-          onChange={(event) => {
-            setEmailChecked(false)
-            songs.setEmail(event.target.value)
-          }}
-          onBlur={() => setEmailChecked(true)}
-          aria-invalid={emailWrong ? true : undefined}
-          // The error joins the hint's description only while it shows, so a reader hears the hint
-          // alone until there is something wrong to say.
-          aria-describedby={emailWrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`}
-        />
-        <p id={`${id}-email-hint`} className="sg-hint">
-          {words.decide.emailHint}
-        </p>
-        {emailWrong ? (
-          <p id={`${id}-email-error`} role="alert" className="sg-refusal">
-            {words.decide.emailInvalid}
+          sees this one. **Not where the request is free** (D196): there is no payment to confirm,
+          and the command keeps no address on a free row at all (D189 point 8a), so the field would
+          ask for one only to throw it away. */}
+      {free ? null : (
+        <div className="sg-field">
+          <label className="sg-label" htmlFor={`${id}-email`}>
+            {words.decide.emailLabel}
+          </label>
+          <input
+            id={`${id}-email`}
+            ref={emailField}
+            className="sg-input"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            maxLength={SONG_LIMITS.email}
+            value={songs.email}
+            // Typing is a correction in progress: it clears the error at once and puts the field
+            // back to unchecked, so a reader is not told the same thing again on every key and a
+            // new mistake waits for them to leave the field.
+            onChange={(event) => {
+              setEmailChecked(false)
+              songs.setEmail(event.target.value)
+            }}
+            onBlur={() => setEmailChecked(true)}
+            aria-invalid={emailWrong ? true : undefined}
+            // The error joins the hint's description only while it shows, so a reader hears the hint
+            // alone until there is something wrong to say.
+            aria-describedby={
+              emailWrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`
+            }
+          />
+          <p id={`${id}-email-hint`} className="sg-hint">
+            {words.decide.emailHint}
           </p>
-        ) : null}
-      </div>
-      <p className="sg-hint sg-top-14">{words.decide.sameSong}</p>
-      <HoldRule words={words} minutes={state.releaseMinutes} />
+          {emailWrong ? (
+            <p id={`${id}-email-error`} role="alert" className="sg-refusal">
+              {words.decide.emailInvalid}
+            </p>
+          ) : null}
+        </div>
+      )}
+      <p className="sg-hint sg-top-14">
+        {free ? words.decide.sameSongFree : words.decide.sameSong}
+      </p>
+      {/* Nothing is held on a free request, so the hold rule has nothing to say (D196). */}
+      {free ? null : <HoldRule words={words} minutes={state.releaseMinutes} />}
       {songs.refusal !== null ? (
         <p role="alert" className="sg-refusal">
           {words.refusal[songs.refusal]}
@@ -376,8 +404,9 @@ function Decide({
           // holds the send and says so, and emptying the field is the way on, since it is optional.
           // The focus goes to the field, because on a narrow phone his thumb is on the button and
           // the error is above the fold: the browser scrolls it into view, and a reader hears the
-          // label, the hint and the error from the field's own description.
-          if (songEmailLooksWrong(songs.email)) {
+          // label, the hint and the error from the field's own description. A free request has no
+          // field to look at and no payment to confirm, so the send never waits on one (D196).
+          if (!free && songEmailLooksWrong(songs.email)) {
             setEmailChecked(true)
             emailField.current?.focus()
             return
@@ -387,7 +416,9 @@ function Decide({
       >
         {songs.asking
           ? words.decide.sending
-          : words.decide.send(songAmountText(total, price.currency, locale))}
+          : price === null
+            ? words.decide.sendFree
+            : words.decide.send(songAmountText(total, price.currency, locale))}
       </button>
       <SongMark words={words} />
     </Panel>
@@ -398,6 +429,10 @@ function Decide({
  * A greeting on its own (D169): words and a price, no song. It is the host's own binding that sends
  * it, and it shows as his only once the host reads it back (D72). The DJ checks the words before
  * anything is read out, which the hint says in place, where he decides.
+ *
+ * **A venue that has set no price offers no greeting at all** (D196 → The lead's calls): a greeting
+ * is priced from its own price, and the free option per greeting kind is off by default and not
+ * built yet, so this panel stays away rather than guessing that free songs mean free greetings.
  */
 function GreetingOnly({
   songs,
@@ -412,6 +447,9 @@ function GreetingOnly({
 }) {
   const id = useId()
   const price = state.price
+  // A greeting on its own is priced from its own price (D169), so a venue that has set none offers
+  // none: the free option per greeting kind is off by default and unbuilt (D196 → The lead's
+  // calls). This early return is why a price-less venue draws no greeting panel at all.
   if (price === null || price.freeGreetingMinor === null) return null
   const priceText = songAmountText(price.freeGreetingMinor, price.currency, locale)
   const empty = songs.standaloneGreeting.trim() === ''
@@ -822,24 +860,37 @@ function Queue({
     <Panel label={words.queue.title} labelledBy={`${id}-title`}>
       <h2 id={`${id}-title`}>{words.queue.title}</h2>
       {listed === 0 ? <p className="sg-note sg-top-8">{words.queue.empty}</p> : null}
-      {canSupport && price !== null && queue.waiting.length > 0 ? (
+      {canSupport && queue.waiting.length > 0 ? (
         <p className="sg-hint sg-top-8">
-          {words.queue.hint(songAmountText(price.requestMinor, price.currency, locale))}
+          {/* With no price set every request is free (D196), so what is left of the line is the one
+              thing still true of it: more guests asking moves a song up the free block (D193). */}
+          {price === null
+            ? words.queue.hintFree
+            : words.queue.hint(songAmountText(price.requestMinor, price.currency, locale))}
         </p>
       ) : null}
       {listed === 0 ? null : (
         <ul className="sg-queue">
-          {[...queue.withDj, ...queue.waiting].map((item) => {
-            const withDj = item.place === null
+          {[
+            ...queue.withDj.map((item) => ({ item, withDj: true })),
+            ...queue.waiting.map((item) => ({ item, withDj: false })),
+          ].map(({ item, withDj }) => {
             return (
               <li key={item.id} data-testid="queue-item" className="sg-queue-item">
                 <p className="sg-song">{item.title}</p>
                 <p className="sg-artist">{item.artist}</p>
                 {/* Not a live region: the whole room's list refreshes, and a reader announcing every
-                    row of it says nothing useful. His own request's lines keep theirs. */}
-                <p className="sg-place">
-                  {withDj ? words.queue.withDj : words.queue.place(item.place ?? 1)}
-                </p>
+                    row of it says nothing useful. The guest's own request lines keep theirs.
+                    **Which list it came from says whether it is with the DJ**, never a missing
+                    place: a free request has no place whatever it is doing (D165), so reading one as
+                    "with the DJ" would put the whole of a price-less venue's queue in the DJ's set
+                    and take every second ask off it (D196). A waiting request with no place says
+                    nothing of where it stands, because there is nothing true to say. */}
+                {withDj ? (
+                  <p className="sg-place">{words.queue.withDj}</p>
+                ) : item.place === null ? null : (
+                  <p className="sg-place">{words.queue.place(item.place)}</p>
+                )}
                 <p className="sg-hint">{words.queue.wanted(item.supporters)}</p>
                 {item.mine ? (
                   <p data-testid="queue-mine" className="sg-hint">
@@ -865,7 +916,9 @@ function Queue({
         </ul>
       )}
       {beyond > 0 ? <p className="sg-hint sg-top-8">{words.queue.more(beyond)}</p> : null}
-      {canSupport && queue.waiting.length > 0 ? (
+      {/* A second ask on a free request holds nothing, so the hold rule has nothing to say
+          (D196): with no price set, no button under this list takes any money. */}
+      {canSupport && price !== null && queue.waiting.length > 0 ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
       ) : null}
       {/* The room's list is a block of provider-sourced titles, so it owes the mark once at its
@@ -1079,9 +1132,13 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   // Computed once, so the note's presence and its text cannot drift apart (#784).
   const note = state === null ? null : joinedNote(songs.joined, state.mine, words)
   const open = state?.door === 'open'
-  const canAsk = state !== null && open && state.price !== null && state.canPay
+  // **A venue that has set no price takes every request free** (D196), so the step needs no card
+  // and no payment account: `canPay` is asked only where there is an amount to take. With a price
+  // set, nothing changes — a venue that cannot take a payment takes no paid request.
+  const canAsk = state !== null && open && (state.price === null || state.canPay)
   // A greeting on its own is sent from its own panel, which shows only where the venue takes them
-  // at a price; the refused line's button follows the same condition (D169).
+  // at a price; the refused line's button follows the same condition (D169). A price-less venue
+  // takes none until the free option per greeting kind is built (D196 → The lead's calls).
   const greetingsOn =
     canAsk && state.freeStandingGreetings && state.price?.freeGreetingMinor != null
   const page = useRef<HTMLElement>(null)
@@ -1128,11 +1185,8 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
               <p>{words.closed.text}</p>
             </Panel>
           ) : null}
-          {open && state.price === null ? (
-            <p role="status" className="sg-note">
-              {words.noPrice}
-            </p>
-          ) : null}
+          {/* No notice where the venue has set no price: that venue takes every request free
+              (D196), and the screen behind this line is the one a guest can use. */}
           {open && state.price !== null && !state.canPay ? (
             <p role="status" className="sg-note">
               {words.cannotPay}

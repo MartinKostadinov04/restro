@@ -40,6 +40,14 @@ const DEFAULTS = {
   freeRequestsPerGuest: 1,
 }
 
+/** A venue that has set a price: the paid venue of D162. */
+const PRICED = {
+  requestMinor: 500,
+  tiedGreetingMinor: null,
+  freeGreetingMinor: null,
+  currency: 'EUR',
+} satisfies NonNullable<SongsSettingsView['settings']['prices']>
+
 function view(canChange = true, prices: SongsSettingsView['settings']['prices'] = null) {
   return {
     venueId: VENUE,
@@ -63,7 +71,8 @@ beforeEach(() => {
 
 describe('Settings › Song requests (#529)', () => {
   it('shows D171’s defaults for a venue that has never saved any', () => {
-    renderWithIntl(<SongsPanel view={view()} />)
+    // With a price set, so the free-requests switch is on the screen (D196 hides it without one).
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
     expect((screen.getByTestId('sg-set') as HTMLInputElement).value).toBe('3')
     expect((screen.getByTestId('sg-same') as HTMLInputElement).value).toBe('30')
     expect((screen.getByTestId('sg-stop') as HTMLInputElement).value).toBe('30')
@@ -75,16 +84,7 @@ describe('Settings › Song requests (#529)', () => {
   })
 
   it('saves a switch at once, naming the setting in the toast', async () => {
-    renderWithIntl(
-      <SongsPanel
-        view={view(true, {
-          requestMinor: 500,
-          tiedGreetingMinor: null,
-          freeGreetingMinor: null,
-          currency: 'EUR',
-        })}
-      />,
-    )
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
     await userEvent.click(screen.getByTestId('sg-names'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
@@ -131,14 +131,61 @@ describe('Settings › Song requests (#529)', () => {
     )
   })
 
-  it('says to set the price first when the switch is refused for it', async () => {
-    vi.mocked(saveSongSettingsAction).mockResolvedValue({ ok: false, error: 'no_price' })
+  // D196: requests turn on with no price set, because that venue takes every request free. The
+  // command's own guard is gone (`settings.ts`), and the panel never had one of its own — what is
+  // pinned here is that nothing on this screen holds the switch back, and that the greeting-price
+  // guard, the one `no_price` left, still refuses and still says which price to set first.
+  it('turns requests on with no price set, saving it like any other switch (D196)', async () => {
     renderWithIntl(<SongsPanel view={view()} />)
     await userEvent.click(screen.getByTestId('sg-on'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({ venueId: VENUE, requestsOn: true }),
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(screen.getByTestId('sg-on').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('words a no_price refusal as the greeting price to set second, not as a switch to turn on', async () => {
+    // The one producer left is `setPrices`'s guard on a greeting price with no request price, which
+    // the hidden greeting rows make a backstop rather than a step an owner walks into. Wherever it
+    // does show, it must not tell them to switch requests on: that is what D196 made possible
+    // without a price.
+    vi.mocked(saveSongSettingsAction).mockResolvedValue({ ok: false, error: 'no_price' })
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    await userEvent.click(screen.getByTestId('sg-names'))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
-    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toMatch(/price/i)
-    // The switch goes back to what is saved.
-    expect(screen.getByTestId('sg-on').getAttribute('aria-checked')).toBe('false')
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      'Set the price of a request first, then the greeting price.',
+    )
+  })
+
+  it('asks for no greeting price while there is no request price to set one beside', () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    expect(screen.queryByTestId('sg-tied-price')).toBeNull()
+    expect(screen.queryByTestId('sg-alone-price')).toBeNull()
+  })
+
+  it('says every request is free, and hides what only means something beside a price (D196)', () => {
+    renderWithIntl(<SongsPanel view={view()} />)
+    // The price row says it where the owner is looking.
+    expect(screen.getByText(/every request is free/i)).toBeTruthy()
+    // Moot without a price: the free-requests switch and the two greeting prices.
+    expect(screen.queryByTestId('sg-free')).toBeNull()
+    expect(screen.queryByTestId('sg-tied-price')).toBeNull()
+    expect(screen.queryByTestId('sg-alone-price')).toBeNull()
+    // Kept: in a free venue the cap is what limits every request (D193).
+    expect(screen.getByTestId('sg-free-cap')).toBeTruthy()
+    // And the switches those prices belong to stay: a greeting is still offered, free.
+    expect(screen.getByTestId('sg-tied')).toBeTruthy()
+    expect(screen.getByTestId('sg-alone')).toBeTruthy()
+  })
+
+  it('shows the free-requests switch and both greeting prices once a price is set', () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    expect(screen.getByTestId('sg-free')).toBeTruthy()
+    expect(screen.getByTestId('sg-tied-price')).toBeTruthy()
+    expect(screen.getByTestId('sg-alone-price')).toBeTruthy()
+    expect(screen.queryByText(/every request is free/i)).toBeNull()
   })
 
   it('keeps a number out of range and says so, saving nothing', async () => {

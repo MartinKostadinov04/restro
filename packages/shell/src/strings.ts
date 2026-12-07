@@ -540,7 +540,6 @@ export interface SongStrings {
   readonly off: { readonly title: string; readonly text: string }
   /** A template that has no song screen: the host's notice. */
   readonly unavailable: { readonly title: string; readonly text: string }
-  readonly noPrice: string
   /** The venue cannot take a card payment now, so no request can be taken. */
   readonly cannotPay: string
   readonly search: {
@@ -579,6 +578,11 @@ export interface SongStrings {
     readonly title: string
     readonly change: string
     readonly price: (price: string) => string
+    /**
+     * In place of `price` where the venue has set none, so every request is free (D196): the line
+     * states the fact instead of an amount, and nothing on the step names money.
+     */
+    readonly free: string
     readonly nameLabel: string
     readonly nameHint: string
     /**
@@ -596,8 +600,12 @@ export interface SongStrings {
     readonly greetingLabel: string
     readonly greetingHint: (price: string) => string
     readonly send: (price: string) => string
+    /** The send button where the request is free (D196): no amount on it, because there is none. */
+    readonly sendFree: string
     readonly sending: string
     readonly sameSong: string
+    /** The same-song line where the request is free (D196): joining costs nothing either. */
+    readonly sameSongFree: string
   }
   /** A greeting sent on its own, with no song under it (D169). */
   readonly greetingOnly: {
@@ -752,6 +760,11 @@ export interface SongStrings {
      */
     readonly mine: string
     readonly hint: (price: string) => string
+    /**
+     * In place of `hint` where the venue has set no price, so every request is free (D196): what is
+     * left is the one thing that is still true, the order the free block is in (D193).
+     */
+    readonly hintFree: string
     /** How many wait beyond the ones listed: a count, never a time. */
     readonly more: (count: number) => string
   }
@@ -1481,7 +1494,6 @@ const EN: Strings = {
       title: 'Song requests aren’t available',
       text: 'This page can’t take song requests.',
     },
-    noPrice: 'This venue hasn’t set a price for requests yet, so none can be taken.',
     cannotPay: 'Paying isn’t available here right now, so requests can’t be taken.',
     search: {
       label: 'Search for a song',
@@ -1503,6 +1515,7 @@ const EN: Strings = {
       title: 'Your request',
       change: 'Choose another song',
       price: (price) => `Request: ${price}`,
+      free: 'Requests are free here.',
       nameLabel: 'Your name (optional)',
       nameHint: 'The DJ sees it. Leave it empty to stay anonymous.',
       emailLabel: 'Your email (optional)',
@@ -1512,8 +1525,10 @@ const EN: Strings = {
       greetingLabel: 'Greeting (optional)',
       greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
       send: (price) => `Request for ${price}`,
+      sendFree: 'Send request',
       sending: 'Sending…',
       sameSong: 'If someone already asked for this song, you join their request at the same price.',
+      sameSongFree: 'If this song was already asked for, you join that request.',
     },
     greetingOnly: {
       title: 'Send a greeting',
@@ -1613,6 +1628,7 @@ const EN: Strings = {
       mine: 'You already asked for this song.',
       hint: (price) =>
         `Asking for a song in the queue costs ${price}, the same as a new request. The more guests ask for a song, the higher it goes in the queue.`,
+      hintFree: 'The more guests ask for a song, the higher it goes in the queue.',
       more: (count) => `And ${count} more waiting.`,
     },
     report: {
@@ -2209,7 +2225,6 @@ const BG: Strings = {
       title: 'Заявките за песни не са налични',
       text: 'Тази страница не приема заявки за песни.',
     },
-    noPrice: 'Заведението още не е определило цена за заявките, затова не могат да се приемат.',
     cannotPay: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
     search: {
       label: 'Търсене на песен',
@@ -2231,6 +2246,7 @@ const BG: Strings = {
       title: 'Вашата заявка',
       change: 'Избери друга песен',
       price: (price) => `Заявка: ${price}`,
+      free: 'Заявките тук са безплатни.',
       nameLabel: 'Вашето име (по желание)',
       nameHint: 'Диджеят го вижда. Оставете полето празно, за да останете анонимни.',
       emailLabel: 'Вашият имейл (по желание)',
@@ -2240,9 +2256,11 @@ const BG: Strings = {
       greetingLabel: 'Поздрав (по желание)',
       greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
       send: (price) => `Заяви за ${price}`,
+      sendFree: 'Изпрати заявката',
       sending: 'Изпращане…',
       sameSong:
         'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
+      sameSongFree: 'Ако тази песен вече е заявена, се присъединявате към тази заявка.',
     },
     greetingOnly: {
       title: 'Изпрати поздрав',
@@ -2340,6 +2358,7 @@ const BG: Strings = {
       mine: 'Вече поискахте тази песен.',
       hint: (price) =>
         `Да поискате песен от опашката струва ${price}, колкото и нова заявка. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
+      hintFree: 'Колкото повече гости искат една песен, толкова по-напред е тя в опашката.',
       more: (count) => `И още ${count} в опашката.`,
     },
     report: {

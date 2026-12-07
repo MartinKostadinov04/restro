@@ -288,8 +288,19 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   const { settings, venueId } = view
   const can = view.canChange
   const prices = settings.prices
+  /**
+   * The venue has set no price, so every request it takes is free (D196). The rows that only mean
+   * something beside a price are not shown: the free-requests switch, which is moot where there is
+   * nothing to be free of, and the two greeting prices, since a greeting rides along free and a
+   * price on one would charge for it. The price row says so where the owner is looking.
+   */
+  const noPrice = prices === null
 
-  /** The refusals this screen words itself. */
+  /**
+   * The refusals this screen words itself. `no_price` is the greeting price asked for with no
+   * request price (`setPrices` below): since D196 nothing else produces it, and the sentence says
+   * which price to set first.
+   */
   const words = (error: string): string | undefined =>
     error === 'no_price' ? t('sg_no_price') : undefined
 
@@ -376,7 +387,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
         <AmountRow
           id="sg-price"
           label={t('sg_price')}
-          description={t('sg_price_d')}
+          description={noPrice ? t('sg_price_unset_d') : t('sg_price_d')}
           savedMinor={prices?.requestMinor ?? null}
           optional={false}
           currency={view.currency}
@@ -386,15 +397,20 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             minor !== null && setPrices({ requestMinor: minor }, t('sg_price'), amount(minor))
           }
         />
-        <SwitchRow
-          id="sg-free"
-          label={t('sg_free')}
-          description={t('sg_free_d')}
-          saved={settings.freeRequestsOn}
-          can={can}
-          pending={pending}
-          onChange={(next, revert) => setSwitch('freeRequestsOn', next, revert)}
-        />
+        {/* Not where no price is set: every request is free then (D196), and the switch shown off
+            beside "every request is free" would contradict itself. D162's second door — a priced
+            venue also taking free requests — is what it is for, so it stays wherever a price is. */}
+        {noPrice ? null : (
+          <SwitchRow
+            id="sg-free"
+            label={t('sg_free')}
+            description={t('sg_free_d')}
+            saved={settings.freeRequestsOn}
+            can={can}
+            pending={pending}
+            onChange={(next, revert) => setSwitch('freeRequestsOn', next, revert)}
+          />
+        )}
         <NumberRow
           id="sg-free-cap"
           label={t('sg_free_cap')}
@@ -463,19 +479,23 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('tiedGreetingsOn', next, revert)}
         />
-        <AmountRow
-          id="sg-tied-price"
-          label={t('sg_tied_price')}
-          description={t('sg_greeting_price_d')}
-          savedMinor={prices?.tiedGreetingMinor ?? null}
-          optional
-          currency={view.currency}
-          can={can}
-          pending={pending}
-          onSave={(minor) =>
-            setPrices({ tiedGreetingMinor: minor }, t('sg_tied_price'), amount(minor))
-          }
-        />
+        {/* A greeting rides along free where the venue has set no price (D196), so there is no
+            greeting price to set: a set one would charge for the greeting on a free request. */}
+        {noPrice ? null : (
+          <AmountRow
+            id="sg-tied-price"
+            label={t('sg_tied_price')}
+            description={t('sg_greeting_price_d')}
+            savedMinor={prices?.tiedGreetingMinor ?? null}
+            optional
+            currency={view.currency}
+            can={can}
+            pending={pending}
+            onSave={(minor) =>
+              setPrices({ tiedGreetingMinor: minor }, t('sg_tied_price'), amount(minor))
+            }
+          />
+        )}
         <SwitchRow
           id="sg-alone"
           label={t('sg_alone_on')}
@@ -485,19 +505,22 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('freeStandingGreetingsOn', next, revert)}
         />
-        <AmountRow
-          id="sg-alone-price"
-          label={t('sg_alone_price')}
-          description={t('sg_greeting_price_d')}
-          savedMinor={prices?.freeGreetingMinor ?? null}
-          optional
-          currency={view.currency}
-          can={can}
-          pending={pending}
-          onSave={(minor) =>
-            setPrices({ freeGreetingMinor: minor }, t('sg_alone_price'), amount(minor))
-          }
-        />
+        {/* As the tied greeting's price: nothing to price a greeting beside (D196). */}
+        {noPrice ? null : (
+          <AmountRow
+            id="sg-alone-price"
+            label={t('sg_alone_price')}
+            description={t('sg_greeting_price_d')}
+            savedMinor={prices?.freeGreetingMinor ?? null}
+            optional
+            currency={view.currency}
+            can={can}
+            pending={pending}
+            onSave={(minor) =>
+              setPrices({ freeGreetingMinor: minor }, t('sg_alone_price'), amount(minor))
+            }
+          />
+        )}
       </div>
       {runner.dialog}
     </div>

@@ -8,6 +8,9 @@
 //           e2e worker's engine knows it: `WORKER_PAYMENTS_SIM_ACCOUNT`), and three songs already
 //           in our own table, so the search needs no key and calls no service.
 //   closed  the same with the door closed.
+//   free    the venue of D196: the door open and **no price at all**, so every request it takes is
+//           free. No payment account either, because nothing here can take money: a free venue
+//           needs neither, and the guest's screen must ask for neither.
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
@@ -26,8 +29,8 @@ const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}`
 const SIM_ACCOUNT = 'simpay_songs_e2e'
 
 const [state] = process.argv.slice(2)
-if (state !== 'night' && state !== 'closed' && state !== 'read') {
-  console.error('songs-guest <night|closed|read>')
+if (state !== 'night' && state !== 'closed' && state !== 'free' && state !== 'read') {
+  console.error('songs-guest <night|closed|free|read>')
   process.exit(1)
 }
 
@@ -77,7 +80,7 @@ try {
     )
   } else {
     await clear(venue.id)
-    await write(venue.tenant_id, venue.id, night, state === 'night')
+    await write(venue.tenant_id, venue.id, night, state !== 'closed', state === 'free')
   }
 } finally {
   await owner.end()
@@ -116,7 +119,14 @@ async function clear(venueId: string) {
   )
 }
 
-async function write(tenantId: string, venueId: string, night: string, open: boolean) {
+async function write(
+  tenantId: string,
+  venueId: string,
+  night: string,
+  open: boolean,
+  /** D196's venue: no price row and no payment account, so every request it takes is free. */
+  noPrice = false,
+) {
   await owner.query(
     `insert into restro.song_settings
        (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
@@ -124,26 +134,30 @@ async function write(tenantId: string, venueId: string, night: string, open: boo
      values ($1, $2, true, false, true, true, 90, $3, $4, $5)`,
     [tenantId, venueId, ...SEED],
   )
-  await owner.query(
-    `insert into restro.song_prices
-       (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor, currency,
-        source, actor, job_id)
-     values ($1, $2, $3, 500, 300, null, 'EUR', $4, $5, $6)`,
-    [newId('pl'), tenantId, venueId, ...SEED],
-  )
+  if (!noPrice) {
+    await owner.query(
+      `insert into restro.song_prices
+         (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor, currency,
+          source, actor, job_id)
+       values ($1, $2, $3, 500, 300, null, 'EUR', $4, $5, $6)`,
+      [newId('pl'), tenantId, venueId, ...SEED],
+    )
+  }
   await owner.query(
     `insert into restro.song_nights
        (tenant_id, venue_id, service_date, requests_open, opened_at, closed_at, source, actor, job_id)
      values ($1, $2, $3, $4, now(), case when $4 then null else now() end, $5, $6, $7)`,
     [tenantId, venueId, night, open, ...SEED],
   )
-  await owner.query(
-    `insert into restro.payment_accounts
-       (tenant_id, venue_id, provider_kind, account_ref, state, account_name, checks, connected_at, source, actor, job_id)
-     values ($1, $2, 'sim-pay', $3, 'connected', 'Songs Guest Club Ltd',
-             jsonb_build_object('cardPayments', true, 'missing', '[]'::jsonb), now(), $4, $5, $6)`,
-    [tenantId, venueId, SIM_ACCOUNT, ...SEED],
-  )
+  if (!noPrice) {
+    await owner.query(
+      `insert into restro.payment_accounts
+         (tenant_id, venue_id, provider_kind, account_ref, state, account_name, checks, connected_at, source, actor, job_id)
+       values ($1, $2, 'sim-pay', $3, 'connected', 'Songs Guest Club Ltd',
+               jsonb_build_object('cardPayments', true, 'missing', '[]'::jsonb), now(), $4, $5, $6)`,
+      [tenantId, venueId, SIM_ACCOUNT, ...SEED],
+    )
+  }
   const songs = [
     ['Midnight Drive', 'The Nightjars'],
     ['Midnight Rain', 'Ana Petrova'],
