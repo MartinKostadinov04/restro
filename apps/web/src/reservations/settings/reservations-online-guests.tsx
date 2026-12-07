@@ -170,7 +170,11 @@ export function OnlineGuestsRows({
               checked={auto && may === 'spot'}
               disabled={pending || !autoOpen}
               onCheckedChange={setAutoConfirm}
-              aria-describedby={autoOpen ? undefined : 'rs-auto-why'}
+              // Why it cannot be used first, then what it would do: the reason is what the
+              // person needs, and it is no use read after the explanation (#997).
+              aria-describedby={[autoOpen ? null : 'rs-auto-why', 'rs-auto-description']
+                .filter((each) => each !== null)
+                .join(' ')}
               data-testid="rs-auto"
             />
           ) : (

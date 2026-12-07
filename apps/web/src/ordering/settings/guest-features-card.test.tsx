@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveGuestFeaturesAction } from '@/server/composer/guest-features-actions'
 import { renderWithIntl } from '@/test-utils'
 
+import en from '../../../messages/en.json'
 import { type GuestConnections, GuestFeaturesCard, type PrivacyNotice } from './guest-features-card'
 
 vi.mock('@/server/composer/guest-features-actions', () => ({
@@ -279,5 +280,32 @@ describe('the "For guests" card', () => {
     expect(screen.getByRole('heading', { name: 'За гостите' })).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Повикване на сервитьор' })).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Поръчка от телефона' })).toBeTruthy()
+  })
+})
+
+// **Why a switch cannot be used, to a screen reader too (#997).** The line that explains it renders
+// only while the switch cannot be used, so a reader who cannot see it hears "switch, dimmed" and
+// nothing else: the explanation is missing exactly when it is the only thing worth hearing. The
+// switch names it, because `aria-describedby` belongs on the control and not on the text.
+describe('why a guest service cannot be turned on yet (#997)', () => {
+  /** What a screen reader would read after the switch's own name. */
+  const describedBy = (control: HTMLElement) => {
+    const id = control.getAttribute('aria-describedby')
+    return id === null ? null : (document.getElementById(id)?.textContent ?? null)
+  }
+
+  it('names the till line on the bill and ordering switches, and the card line on paying', () => {
+    setup({ connections: { pos: false, card: false } })
+    expect(describedBy(screen.getByTestId('feature-bill'))).toBe(en.ownerSettings.gf_needs_pos)
+    expect(describedBy(screen.getByTestId('feature-ordering'))).toBe(en.ownerSettings.gf_needs_pos)
+    expect(describedBy(screen.getByTestId('feature-pay'))).toBe(en.ownerSettings.gf_needs_card)
+  })
+
+  // And where there is nothing in the way, nothing to read: the switch keeps its label alone.
+  it('names nothing once the venue is connected and the switches can be used', () => {
+    setup({ connections: { pos: true, card: true } })
+    expect(screen.getByTestId('feature-bill').getAttribute('aria-describedby')).toBeNull()
+    expect(screen.getByTestId('feature-ordering').getAttribute('aria-describedby')).toBeNull()
+    expect(screen.getByTestId('feature-pay').getAttribute('aria-describedby')).toBeNull()
   })
 })

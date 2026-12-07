@@ -58,6 +58,7 @@ export function OnlineBookingCard({
               checked={shown}
               disabled={pending}
               onCheckedChange={setBooking}
+              aria-describedby="rs-booking-description"
               data-testid="rs-booking"
             />
           ) : (

@@ -16,10 +16,11 @@ import {
   savePrepaymentOffBillAction,
   saveReservationRulesAction,
 } from '@/server/settings/reservations-actions'
-import type { ReservationsView } from '@/server/settings/reservations-view'
 import { renderWithIntl } from '@/test-utils'
 
+import en from '../../../messages/en.json'
 import { ReservationsPanel } from './reservations-panel'
+import { BOOKING_ADDRESS, makeReservationsView, VENUE_ID } from './test-view'
 
 vi.mock('@/server/settings/reservations-actions', () => ({
   saveReservationRulesAction: vi.fn(),
@@ -45,47 +46,10 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn() },
 }))
 
-const VENUE = 'vn_0000000000000000000001'
-const ADDRESS = 'https://restro.example/book/night-group/club-night'
+const VENUE = VENUE_ID
+const ADDRESS = BOOKING_ADDRESS
 
-function view(
-  settings: Partial<ReservationsView['settings']> = {},
-  more: Partial<ReservationsView> = {},
-): ReservationsView {
-  return {
-    venueId: VENUE,
-    hoursScreen: 'ordering-settings',
-    canChange: true,
-    email: 'owner@example.com',
-    settings: {
-      saved: true,
-      turnMinutes: 120,
-      phoneRequired: true,
-      editPastNights: false,
-      privateNotesOn: true,
-      bookingPage: false,
-      guestMay: 'night',
-      autoConfirm: false,
-      bookingOffer: { spots: false, areas: false },
-      closedDates: [],
-      websites: [],
-      spots: [],
-      prepayment: {
-        on: false,
-        amountMinor: null,
-        wording: {},
-        refundWording: {},
-        offBill: false,
-        offBillOffered: false,
-      },
-      ...settings,
-    },
-    bookingAddress: ADDRESS,
-    prepayment: { allowed: false, payingOn: false, currency: 'EUR', minimumMinor: 50 },
-    plan: { plans: [], spots: [], kinds: [], tables: [], unreadable: 0 },
-    ...more,
-  }
-}
+const view = makeReservationsView
 
 const OK = { ok: true, details: {} } as const
 
@@ -854,5 +818,52 @@ describe('a role without the right', () => {
     expect(screen.getByTestId('pe-empty').textContent).toContain(
       'Someone who may change the reservation settings draws it here.',
     )
+  })
+})
+
+// **Each control names its own description (#997).** `SettingRow` gives the line under a label the
+// id `${htmlFor}-description`; only the control can name it, since `aria-describedby` belongs on the
+// control and not on the text. So a screen reader reads what the setting does with the field rather
+// than its label alone. The opt-in stays per row: a row whose description only repeated its label
+// would add noise instead of information.
+describe('a control names the line under its label (#997)', () => {
+  it('links the two rule switches to their descriptions', () => {
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    expect(screen.getByTestId('rs-past').getAttribute('aria-describedby')).toBe(
+      'rs-past-description',
+    )
+    expect(document.getElementById('rs-past-description')?.textContent).toBe(
+      en.ownerSettings.rs_past_d,
+    )
+    expect(screen.getByTestId('rs-private').getAttribute('aria-describedby')).toBe(
+      'rs-private-description',
+    )
+    expect(document.getElementById('rs-private-description')?.textContent).toBe(
+      en.ownerSettings.rs_private_d,
+    )
+  })
+
+  // What went wrong first, then what the setting does: a refusal is no use read after the
+  // explanation of a field the person has just failed to fill.
+  it('reads the hold time’s problem before its description, and the description alone without one', async () => {
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    const field = screen.getByTestId('rs-hold')
+    expect(field.getAttribute('aria-describedby')).toBe('rs-hold-description')
+    expect(document.getElementById('rs-hold-description')?.textContent).toBe(
+      en.ownerSettings.rs_hold_d,
+    )
+    await userEvent.clear(field)
+    await userEvent.type(field, '0')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(field.getAttribute('aria-describedby')).toBe('rs-hold-problem rs-hold-description'),
+    )
+  })
+
+  // And a row with no description names nothing: there is no paragraph to point at.
+  it('leaves the phone switch undescribed, since its row has no description', () => {
+    renderWithIntl(<ReservationsPanel view={view()} />)
+    expect(screen.getByTestId('rs-phone').getAttribute('aria-describedby')).toBeNull()
+    expect(document.getElementById('rs-phone-description')).toBeNull()
   })
 })

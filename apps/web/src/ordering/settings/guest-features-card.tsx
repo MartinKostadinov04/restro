@@ -173,16 +173,16 @@ export function GuestFeaturesCard({
       <SwitchRow
         id={`${ids}-bill`}
         label={t('gf_bill')}
+        description={connections.pos ? undefined : t('gf_needs_pos')}
         checked={shown.bill}
         disabled={locked}
         testId="feature-bill"
         onChange={(on) => change({ ...shown, bill: on })}
-      >
-        {connections.pos ? null : <Note>{t('gf_needs_pos')}</Note>}
-      </SwitchRow>
+      />
       <SwitchRow
         id={`${ids}-ordering`}
         label={t('gf_ordering')}
+        description={connections.pos ? undefined : t('gf_needs_pos')}
         checked={shown.ordering}
         // Ordering turns on only once the venue has a privacy notice link (RR-O44); ordering
         // already on stays on, and can be turned off.
@@ -190,7 +190,6 @@ export function GuestFeaturesCard({
         testId="feature-ordering"
         onChange={(on) => change({ ...shown, ordering: on })}
       >
-        {connections.pos ? null : <Note>{t('gf_needs_pos')}</Note>}
         {/* Ordering already on without the link is said once, at the top of Settings › Ordering. */}
         {privacy.onFile || features.ordering ? null : (
           <PrivacyLine state="need" href={privacy.href} testId="feature-ordering-privacy" />
@@ -199,13 +198,12 @@ export function GuestFeaturesCard({
       <SwitchRow
         id={`${ids}-pay`}
         label={t('gf_pay')}
+        description={connections.card ? undefined : t('gf_needs_card')}
         checked={shown.pay}
         disabled={locked}
         testId="feature-pay"
         onChange={(on) => change({ ...shown, pay: on })}
-      >
-        {connections.card ? null : <Note>{t('gf_needs_card')}</Note>}
-      </SwitchRow>
+      />
       {dialog}
     </section>
   )
@@ -214,6 +212,7 @@ export function GuestFeaturesCard({
 function SwitchRow({
   id,
   label,
+  description,
   checked,
   disabled,
   testId,
@@ -222,6 +221,12 @@ function SwitchRow({
 }: {
   id: string
   label: string
+  /**
+   * Why the switch cannot be used yet, where it cannot. The switch names it, so a screen reader
+   * reads it with the switch instead of hearing a dimmed control and no reason (#997); as a child
+   * it had no id and nothing could point at it.
+   */
+  description?: string
   checked: boolean
   disabled: boolean
   testId: string
@@ -240,14 +245,16 @@ function SwitchRow({
           checked={checked}
           disabled={disabled}
           onCheckedChange={onChange}
+          aria-describedby={description === undefined ? undefined : `${id}-description`}
           data-testid={testId}
         />
       </div>
+      {description === undefined ? null : (
+        <p id={`${id}-description`} className="text-sm text-muted-foreground">
+          {description}
+        </p>
+      )}
       {children}
     </div>
   )
-}
-
-function Note({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-muted-foreground">{children}</p>
 }
