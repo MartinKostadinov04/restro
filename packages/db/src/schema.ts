@@ -4862,6 +4862,19 @@ export const songSettings = restro.table(
     tiedGreetingsOn: boolean('tied_greetings_on').notNull().default(false),
     /** Whether a greeting may be asked on its own (D169; D171: off). */
     freeStandingGreetingsOn: boolean('free_standing_greetings_on').notNull().default(false),
+    /**
+     * Whether a greeting tied to a song may be given at no charge, which is what lets one ride on a
+     * free request (D196, built on D169's two switches). Off by default: the venue decides whether
+     * it gives a greeting away, and saying nothing is saying no.
+     */
+    freeTiedGreetingsOn: boolean('free_tied_greetings_on').notNull().default(false),
+    /**
+     * The same for a greeting asked on its own (D196). **`free_` here means "at no charge"**, while
+     * the older `free_standing_greetings_on` beside it and `song_prices.free_greeting_minor` use
+     * "free-standing"/"free" for the *kind* — a greeting with no song under it. This column is that
+     * kind's no-charge switch, which is why it says `standalone` for the kind instead.
+     */
+    freeStandaloneGreetingsOn: boolean('free_standalone_greetings_on').notNull().default(false),
     /** Whether a guest's name may show at all; each guest still chooses his own (D162; D171: on). */
     showGuestNames: boolean('show_guest_names').notNull().default(true),
     /**

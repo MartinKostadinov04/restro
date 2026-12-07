@@ -72,6 +72,14 @@ export const SONG_REFUSALS = [
   'greetings_off',
   /** The venue has set no price for a greeting of this kind, so none can be taken (D169). */
   'no_greeting_price',
+  /**
+   * The greeting would be free, and the venue has not given this kind away: each kind has its own
+   * no-charge switch, off by default (D196 on D169). Not `no_greeting_price`, because no price is
+   * what is missing — the request itself is free, so there is no price for the greeting to ride on.
+   * The guest's screen says what `greetings_off` says, since for them the outcome is the same: this
+   * venue takes no greeting they could have, and the song is still theirs to ask for.
+   */
+  'free_greeting_not_allowed',
   /** Restro holds no such song: the search records it before a request may name it (D173). */
   'song_missing',
   /** This venue has no such request tonight. */

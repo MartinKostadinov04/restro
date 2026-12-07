@@ -36,6 +36,9 @@ const DEFAULTS = {
   releaseMinutes: 90,
   tiedGreetingsOn: false,
   freeStandingGreetingsOn: false,
+  // Each greeting kind's own no-charge switch, off by default like the rest (D196 on D169).
+  freeTiedGreetingsOn: false,
+  freeStandaloneGreetingsOn: false,
   showGuestNames: true,
   freeRequestsPerGuest: 1,
 }
