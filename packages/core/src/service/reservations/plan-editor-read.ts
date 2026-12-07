@@ -23,6 +23,7 @@ import {
   withTenant,
 } from '@restro/db'
 import { and, asc, count, eq, gte, inArray, isNull, ne } from 'drizzle-orm'
+import { type PlanScenery, readPlanScenery } from '../../plan-scenery'
 import { checkSpotPlace, type SpotPlace, type SpotSymbol, spotSymbolOf } from '../../spot-shapes'
 import { tableCountsAsGuest } from '../guest-tables'
 import { HOLDING_STATUSES } from './status'
@@ -33,6 +34,7 @@ export interface EditorPlan {
   readonly name: string
   /** The plan tonight's screens draw unless another is asked for. */
   readonly current: boolean
+  readonly scenery?: PlanScenery
 }
 
 /** One spot as the editor draws and changes it. */
@@ -92,12 +94,28 @@ export async function readPlanEditor(
 ): Promise<PlanEditorRead> {
   return withTenant(pool, tenantId, async (tx) => {
     const planRows = await tx
-      .select({ id: floorPlans.id, name: floorPlans.name, current: floorPlans.isCurrent })
+      .select({
+        id: floorPlans.id,
+        name: floorPlans.name,
+        current: floorPlans.isCurrent,
+        scenery: floorPlans.scenery,
+      })
       .from(floorPlans)
       .where(and(eq(floorPlans.venueId, venueId), isNull(floorPlans.removedAt)))
       .orderBy(asc(floorPlans.createdAt), asc(floorPlans.id))
     // The current plan first, then the others in the order they were made.
-    const plans = [...planRows.filter((p) => p.current), ...planRows.filter((p) => !p.current)]
+    const plans: EditorPlan[] = [
+      ...planRows.filter((p) => p.current),
+      ...planRows.filter((p) => !p.current),
+    ].map((row) => {
+      const scenery = readPlanScenery(row.scenery)
+      return {
+        id: row.id,
+        name: row.name,
+        current: row.current,
+        ...(scenery.length === 0 ? {} : { scenery }),
+      }
+    })
 
     const kindRows = await tx
       .select({

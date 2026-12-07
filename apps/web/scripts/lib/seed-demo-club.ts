@@ -376,7 +376,7 @@ async function seedPlan(
   scope: Scope,
   tables: ReadonlyMap<string, string>,
 ): Promise<{ planId: string; spots: number; spotIds: Map<string, string> }> {
-  const { kinds, spots } = clubBiadFloor()
+  const { kinds, spots, scenery } = clubBiadFloor()
   for (const kind of kinds) {
     const saved = await runSettingsCommand(
       scope,
@@ -413,6 +413,7 @@ async function seedPlan(
       type: 'plan.save',
       ...(existingPlan === undefined ? {} : { planId: existingPlan.id }),
       name: DEMO_PLAN_NAME,
+      scenery,
       makeCurrent: true,
     },
     { own: true },

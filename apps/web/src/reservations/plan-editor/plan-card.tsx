@@ -390,6 +390,7 @@ export function PlanCard({ view, runner }: { view: ReservationsView; runner: Run
       <PlanCanvas
         key={plan.id}
         spots={canvasSpots}
+        scenery={plan.scenery ?? []}
         room={room}
         selected={selected}
         can={can}
