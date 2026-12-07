@@ -170,6 +170,19 @@ describe('Settings › Song requests (#529)', () => {
     expect(saveSongPricesAction).not.toHaveBeenCalled()
   })
 
+  // Where no price is set, the cap is the only limit on a guest — every request is free and the
+  // free-requests switch above is hidden — so its description says the limit covers all of them.
+  // At a priced venue the shorter one stands, since "free requests" names a real subset there.
+  it('says the cap covers every request where no price is set, and not where one is', () => {
+    const free = renderWithIntl(<SongsPanel view={view()} />)
+    expect(free.getByText(/this limit covers all of them/i)).toBeTruthy()
+    free.unmount()
+    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    expect(priced.queryByText(/this limit covers all of them/i)).toBeNull()
+    expect(priced.getByText(/Only requests still waiting count/i)).toBeTruthy()
+    expect(priced.getByTestId('sg-free-cap')).toBeTruthy()
+  })
+
   // The placeholder of its own this row needed. "Not offered", which every other optional price
   // shows, would say the opposite of D196 on this one: a venue with no price does take requests.
   it('says an empty price field means free, not that requests are not offered', () => {
@@ -231,8 +244,12 @@ describe('Settings › Song requests (#529)', () => {
 
   it('says every request is free, and hides what only means something beside a price (D196)', () => {
     renderWithIntl(<SongsPanel view={view()} />)
-    // The price row says it where the owner is looking.
-    expect(screen.getByText(/every request is free/i)).toBeTruthy()
+    // The price row says it where the owner is looking. Scoped to that row's own description: the
+    // cap row below says "every request is free" too, in the sentence that tells an owner the cap
+    // covers all of them (#991), so a screen-wide search finds both.
+    expect(document.getElementById('sg-price-description')?.textContent).toMatch(
+      /every request is free/i,
+    )
     // Moot without a price: the free-requests switch and the two greeting prices.
     expect(screen.queryByTestId('sg-free')).toBeNull()
     expect(screen.queryByTestId('sg-tied-price')).toBeNull()

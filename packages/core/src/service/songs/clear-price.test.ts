@@ -95,6 +95,26 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
     return (result as { details: Record<string, unknown> }).details
   }
 
+  /**
+   * The venue pricing its requests. Every test below sets or clears the price it depends on, so
+   * none of them reads a state left behind by the one above: this file shares one world across
+   * seven tests, and a test inserted between two others must not be able to break a neighbour.
+   */
+  const setPrice = async (
+    requestMinor: number,
+    tied: number | null = 300,
+    free: number | null = 400,
+  ) =>
+    await accepted(
+      {
+        type: 'song_prices.set',
+        requestMinor,
+        tiedGreetingMinor: tied,
+        freeGreetingMinor: free,
+      },
+      person(ownerId),
+    )
+
   /** A paid ask: the handle hash rides along, as the guest's own card form mints one (D127 2.2). */
   const ask = async (who: string, title: string) => {
     const details = await accepted(
@@ -240,26 +260,29 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   })
 
   it('ends the current price row, writes no successor, and keeps the history', async () => {
+    await setPrice(500)
     const before = await priceRows()
-    expect(before).toHaveLength(1)
-    const current = before[0]
-    expect(current?.ended_at).toBeNull()
+    const [current] = await currentPriceRows()
+    expect(current?.request_minor).toBe(500)
 
     const details = await clearAccepted()
     expect(details).toMatchObject({ priceId: current?.id })
 
     const after = await priceRows()
-    // The same row, ended: a history is never rewritten and never deleted (D162 point 4).
-    expect(after).toHaveLength(1)
-    expect(after[0]?.id).toBe(current?.id)
-    expect(after[0]?.request_minor).toBe(500)
-    expect(after[0]?.ended_at).not.toBeNull()
+    // No successor, and nothing lost: the very rows that stood before, in the same order.
+    expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id))
+    // And the row that stood is ended, never rewritten and never deleted (D162 point 4).
+    const ended = after.find((row) => row.id === current?.id)
+    expect(ended?.request_minor).toBe(500)
+    expect(ended?.ended_at).not.toBeNull()
     // And nothing current, which is what a free venue is: zero rows the index allows, since it
     // forbids two and not none.
     expect(await currentPriceRows()).toEqual([])
   })
 
   it('answers a second clear as unchanged, and writes nothing', async () => {
+    await setPrice(500)
+    await clearAccepted()
     const before = await priceRows()
     const details = await clearAccepted()
     expect(details).toMatchObject({ unchanged: true })
@@ -267,6 +290,8 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   })
 
   it('leaves the venue taking requests, now free (#982 removed the guard that refused it)', async () => {
+    // Whatever stood before: this test is about the venue with nothing current.
+    await clearAccepted()
     const view = await readSongSettings(world.app, world.tenantId, world.venueId)
     expect(view.requestsOn).toBe(true)
     expect(view.prices).toBeNull()
@@ -280,15 +305,7 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
 
   it('leaves every waiting paid request at the price it was asked at (D162 point 4)', async () => {
     // Asked and paid for while the price stood, then the price is taken away under them.
-    await accepted(
-      {
-        type: 'song_prices.set',
-        requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
-      },
-      person(ownerId),
-    )
+    await setPrice(500)
     const [priced] = await currentPriceRows()
     const alma = await ask('alma', 'Alma')
     const boris = await ask('boris', 'Boris')
@@ -312,6 +329,7 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   })
 
   it('takes the next ask free, with no price row behind it and no payment', async () => {
+    await clearAccepted()
     const clara = await ask('clara', 'Clara')
     expect(await requestRow(clara)).toMatchObject({
       is_free: true,
@@ -329,6 +347,9 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   // the free block by the guests who asked for it (D193), and breaks every remaining tie by the
   // earlier ask.
   it('orders the mixed queue paid before free, by money and then by guests', async () => {
+    // Its own price first: the tests above leave the venue cleared, and asks made there are taken
+    // free, so without this the paid half of the mixed queue would not exist at all.
+    await setPrice(500)
     // A paid pair: Dimo carries two guests' holds, Elena one, so Dimo stands above Elena.
     const dimo = await ask('dimo', 'Dimo')
     const elena = await ask('elena', 'Elena')
@@ -358,15 +379,7 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   })
 
   it('reads in the Log as the price the owner took away', async () => {
-    await accepted(
-      {
-        type: 'song_prices.set',
-        requestMinor: 700,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: null,
-      },
-      person(ownerId),
-    )
+    await setPrice(700, null, null)
     const [priced] = await currentPriceRows()
     await clearAccepted()
     const log = await rows(
