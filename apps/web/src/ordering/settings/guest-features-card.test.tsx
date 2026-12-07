@@ -294,6 +294,30 @@ describe('why a guest service cannot be turned on yet (#997)', () => {
     return id === null ? null : (document.getElementById(id)?.textContent ?? null)
   }
 
+  // The privacy notice line is a reason of its own, and until #1003 it had no id for the switch
+  // to name: a reader heard neither why ordering was dimmed nor what to do about it.
+  it('names the privacy line too, after the till line, while both are shown', () => {
+    setup({
+      connections: { pos: false, card: false },
+      privacy: { onFile: false, href: LEGAL_FORM },
+    })
+    const control = screen.getByTestId('feature-ordering')
+    const named = (control.getAttribute('aria-describedby') ?? '').split(' ')
+    expect(named).toHaveLength(2)
+    expect(document.getElementById(named[0] ?? '')?.textContent).toBe(en.ownerSettings.gf_needs_pos)
+    expect(document.getElementById(named[1] ?? '')).toBe(
+      screen.getByTestId('feature-ordering-privacy'),
+    )
+  })
+
+  it('names the privacy line alone where the till is connected', () => {
+    setup({ connections: { pos: true, card: true }, privacy: { onFile: false, href: LEGAL_FORM } })
+    const control = screen.getByTestId('feature-ordering')
+    expect(document.getElementById(control.getAttribute('aria-describedby') ?? '')).toBe(
+      screen.getByTestId('feature-ordering-privacy'),
+    )
+  })
+
   it('names the till line on the bill and ordering switches, and the card line on paying', () => {
     setup({ connections: { pos: false, card: false } })
     expect(describedBy(screen.getByTestId('feature-bill'))).toBe(en.ownerSettings.gf_needs_pos)

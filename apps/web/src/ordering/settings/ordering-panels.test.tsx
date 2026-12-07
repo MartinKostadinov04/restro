@@ -552,3 +552,34 @@ describe('Settings › Ordering', () => {
     expect(screen.queryByRole('button', { name: /use this spot/ })).toBeNull()
   })
 })
+
+// **The location switch says why, to a screen reader too (#1003, #1004).** Two lines sit under it:
+// the privacy notice it waits for, and what leaving it off means. Both were paragraphs the switch
+// did not name, and the first of them is the one that says why the switch cannot be moved at all.
+describe('what a screen reader is told about the location check (#1003)', () => {
+  /** The More section open, with the location switch handed back. */
+  async function locationSwitch(locationCheck: boolean, privacyNotice: boolean) {
+    const user = userEvent.setup()
+    renderWithIntl(<OrderingPanel view={view({ locationCheck }, { privacyNotice })} />)
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    return screen.getByRole('switch', { name: 'Check guests are in the venue' })
+  }
+
+  const describedBy = (control: HTMLElement) =>
+    (control.getAttribute('aria-describedby') ?? '').split(' ').filter((each) => each !== '')
+
+  it('names the privacy line before the line saying it is off', async () => {
+    expect(describedBy(await locationSwitch(false, false))).toEqual([
+      'ord-loc-privacy',
+      'ord-loc-off',
+    ])
+  })
+
+  it('names only what is on the screen once the notice is on file', async () => {
+    expect(describedBy(await locationSwitch(false, true))).toEqual(['ord-loc-off'])
+  })
+
+  it('names nothing where the check is on and the notice is on file', async () => {
+    expect(describedBy(await locationSwitch(true, true))).toEqual([])
+  })
+})

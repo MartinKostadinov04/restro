@@ -447,3 +447,31 @@ describe('Settings › Song requests (#529)', () => {
     expect(screen.getByTestId('settings-readonly')).toBeTruthy()
   })
 })
+
+// **Every row names the line under its label (#1003).** `renderWithIntl` now fails any render
+// where a description has a control that does not name it, so presence is guarded for the whole
+// screen and needs no test of its own. What a guardrail reading ids cannot check is the **order**
+// of what gets read, and that a row of each of the three kinds is wired rather than only the one
+// #991 reached.
+describe('what a screen reader is told about each row (#1003)', () => {
+  it('names the line under the label on a switch, a number and an amount', () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED, { requestsOn: true })} />)
+    expect(screen.getByTestId('sg-on').getAttribute('aria-describedby')).toBe('sg-on-description')
+    expect(screen.getByTestId('sg-set').getAttribute('aria-describedby')).toBe('sg-set-description')
+    expect(screen.getByTestId('sg-price').getAttribute('aria-describedby')).toBe(
+      'sg-price-description',
+    )
+  })
+
+  // What went wrong first, then what the setting does, as #991 established on the price row.
+  it('reads a number row’s problem before its description', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED, { requestsOn: true })} />)
+    const field = screen.getByTestId('sg-set')
+    await userEvent.clear(field)
+    await userEvent.type(field, '0')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(field.getAttribute('aria-describedby')).toBe('sg-set-problem sg-set-description'),
+    )
+  })
+})
