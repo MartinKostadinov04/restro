@@ -20,6 +20,8 @@ const stateWith = (mine: Mine): SongsState => ({
   price: { requestMinor: 500, tiedGreetingMinor: 200, freeGreetingMinor: 200, currency: 'EUR' },
   tiedGreetings: true,
   freeStandingGreetings: true,
+  freeTiedGreetings: false,
+  freeStandaloneGreetings: false,
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',

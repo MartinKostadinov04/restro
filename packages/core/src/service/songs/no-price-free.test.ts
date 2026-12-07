@@ -43,6 +43,7 @@ const TITLES = [
   'Foxtrot',
   'Golf',
   'Hotel',
+  'India',
   'Kilo',
 ] as const
 
@@ -266,11 +267,24 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
     expect(await paymentCount(id)).toBe(0)
   })
 
+  // **Both directions, because the kinds are two settings and not one.** The face gates each kind,
+  // so neither of these asks can be sent from a screen; they are held here for the same reason
+  // #982's guard needed its pair — no screen offering an ask is not the same as it being
+  // impossible, and a venue that gives one kind away has said nothing about the other.
   it('refuses a greeting on its own while that kind is off, though the tied kind is on', async () => {
     await settings({ freeTiedGreetingsOn: true, freeStandaloneGreetingsOn: false })
     expect(await refusedWith('iris', { greetingText: 'Hello from table four' })).toBe(
       'free_greeting_not_allowed',
     )
+  })
+
+  it('refuses a tied greeting while that kind is off, though the one on its own is on', async () => {
+    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    expect(
+      await refusedWith('ivan', { ...song('India'), greetingText: 'Happy birthday, Mira' }),
+    ).toBe('free_greeting_not_allowed')
+    // The song itself was never in question: the same ask without the words is taken.
+    await askAccepted('ivan', song('India'))
   })
 
   it('takes a greeting on its own once that kind is switched on, free and waiting', async () => {

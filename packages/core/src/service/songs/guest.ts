@@ -331,6 +331,9 @@ export interface GuestSongsRead {
   } | null
   readonly tiedGreetings: boolean
   readonly freeStandingGreetings: boolean
+  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
+  readonly freeTiedGreetings: boolean
+  readonly freeStandaloneGreetings: boolean
   readonly showNames: boolean
   /** How long a request may wait unplayed before the hold is released (row 1.22). */
   readonly releaseMinutes: number
@@ -574,6 +577,8 @@ export async function readGuestSongs(
             },
       tiedGreetings: settings?.tiedGreetingsOn === true,
       freeStandingGreetings: settings?.freeStandingGreetingsOn === true,
+      freeTiedGreetings: settings?.freeTiedGreetingsOn === true,
+      freeStandaloneGreetings: settings?.freeStandaloneGreetingsOn === true,
       showNames: settings?.showGuestNames !== false,
       releaseMinutes: settings?.releaseMinutes ?? 90,
       timeZone: venue.timezone,

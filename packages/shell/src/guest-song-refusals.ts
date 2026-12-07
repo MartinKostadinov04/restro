@@ -9,6 +9,7 @@ export const GUEST_SONG_REFUSALS = [
   'already_supporting',
   'free_limit_reached',
   'greetings_off',
+  'free_greeting_not_allowed',
   'no_price',
   'paying_unavailable',
   'unknown_song',

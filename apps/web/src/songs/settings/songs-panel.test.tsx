@@ -51,13 +51,18 @@ const PRICED = {
   currency: 'EUR',
 } satisfies NonNullable<SongsSettingsView['settings']['prices']>
 
-function view(canChange = true, prices: SongsSettingsView['settings']['prices'] = null) {
+function view(
+  canChange = true,
+  prices: SongsSettingsView['settings']['prices'] = null,
+  /** Settings this venue has saved, over D171's defaults. */
+  over: Partial<SongsSettingsView['settings']> = {},
+) {
   return {
     venueId: VENUE,
     currency: 'EUR',
     canChange,
     email: 'owner@example.com',
-    settings: { ...DEFAULTS, prices },
+    settings: { ...DEFAULTS, prices, ...over },
   } satisfies SongsSettingsView
 }
 
@@ -189,6 +194,52 @@ describe('Settings › Song requests (#529)', () => {
     expect(screen.getByTestId('sg-tied-price')).toBeTruthy()
     expect(screen.getByTestId('sg-alone-price')).toBeTruthy()
     expect(screen.queryByText(/every request is free/i)).toBeNull()
+  })
+
+  // Each greeting kind's no-charge switch sits under the switch that takes that kind, and is drawn
+  // only while it is on (#990, D196): off, there is nothing it could do, so the row says nothing
+  // and no description has to explain the dependency.
+  it('offers no free-greeting switch while the venue takes no greeting of that kind', () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    expect(screen.getByTestId('sg-tied')).toBeTruthy()
+    expect(screen.getByTestId('sg-alone')).toBeTruthy()
+    expect(screen.queryByTestId('sg-tied-free')).toBeNull()
+    expect(screen.queryByTestId('sg-alone-free')).toBeNull()
+  })
+
+  it('shows each free-greeting switch under its kind once that kind is on, off by default', () => {
+    renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
+      />,
+    )
+    expect(screen.getByTestId('sg-tied-free').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByTestId('sg-alone-free').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText('Free greetings with a song')).toBeTruthy()
+    expect(screen.getByText('Free greetings on their own')).toBeTruthy()
+  })
+
+  it('saves the tied kind’s free switch on its own key', async () => {
+    renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
+    await userEvent.click(screen.getByTestId('sg-tied-free'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeTiedGreetingsOn: true,
+      }),
+    )
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('saves the free switch of the kind sent on its own', async () => {
+    renderWithIntl(<SongsPanel view={view(true, null, { freeStandingGreetingsOn: true })} />)
+    await userEvent.click(screen.getByTestId('sg-alone-free'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeStandaloneGreetingsOn: true,
+      }),
+    )
   })
 
   it('keeps a number out of range and says so, saving nothing', async () => {

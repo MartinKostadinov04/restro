@@ -35,6 +35,8 @@ const STATE: SongsState = {
   price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
   tiedGreetings: true,
   freeStandingGreetings: true,
+  freeTiedGreetings: false,
+  freeStandaloneGreetings: false,
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',

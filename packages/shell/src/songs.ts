@@ -344,6 +344,13 @@ export const SongsStateSchema = z.strictObject({
     .nullable(),
   tiedGreetings: z.boolean(),
   freeStandingGreetings: z.boolean(),
+  /**
+   * Whether a greeting of that kind may be given at no charge (D196), which is what lets one ride
+   * on a free request. Both off by default, and each only matters where that kind is switched on
+   * above. At a venue with a price these change nothing: there the price decides.
+   */
+  freeTiedGreetings: z.boolean(),
+  freeStandaloneGreetings: z.boolean(),
   showNames: z.boolean(),
   releaseMinutes: z.int().min(1),
   /** The venue's own time zone (IANA), for the clock times the screen writes. */

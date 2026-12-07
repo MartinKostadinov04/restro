@@ -29,6 +29,8 @@ const STATE: SongsState = {
   price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
   tiedGreetings: true,
   freeStandingGreetings: true,
+  freeTiedGreetings: false,
+  freeStandaloneGreetings: false,
   showNames: true,
   releaseMinutes: 90,
   timeZone: 'Europe/Sofia',
@@ -375,6 +377,8 @@ describe.each(LANGUAGES)('the three refusals in %s', (_name, locale) => {
       {
         ...STATE,
         freeStandingGreetings: false,
+        freeTiedGreetings: false,
+        freeStandaloneGreetings: false,
         mine: [alone({ greeting: 'refused', ...ended })],
       },
     )
