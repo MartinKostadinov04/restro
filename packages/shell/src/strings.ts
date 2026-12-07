@@ -1683,6 +1683,8 @@ const EN: Strings = {
       free_limit_reached:
         'You already have as many free requests waiting as this venue allows. Wait until one reaches the DJ.',
       greetings_off: 'This venue doesn’t take greetings. Ask without one.',
+      free_not_allowed:
+        'This song can’t be asked for free right now. Ask for it at the price, or choose another one.',
       free_greeting_not_allowed: 'This venue doesn’t take free greetings.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
@@ -2422,6 +2424,8 @@ const BG: Strings = {
       free_limit_reached:
         'Вече имате толкова безплатни заявки в изчакване, колкото позволява заведението. Изчакайте някоя от тях да стигне до диджея.',
       greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
+      free_not_allowed:
+        'Тази песен не може да се заяви безплатно в момента. Заявете я на цената или изберете друга.',
       free_greeting_not_allowed: 'Заведението не приема безплатни поздрави.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',

@@ -220,6 +220,24 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(live.ask).toHaveBeenCalledWith()
   })
 
+  // A refused free ask says to ask at the price, which is only true if the screen then reads the
+  // state again and shows the paid form: the host does, and what it hands back is drawn here.
+  it('says the free ask was refused, and shows the paid form once the state is read again', () => {
+    const songs = bind({ refusal: 'free_not_allowed' })
+    const view = { ...richView(), locale }
+    const { rerender } = render(<EditorialMarketSongs view={view} songs={songs} />)
+    expect(screen.getByRole('alert').textContent).toBe(words.refusal.free_not_allowed)
+    rerender(
+      <EditorialMarketSongs
+        view={view}
+        songs={{ ...songs, state: { ...DOOR_OPEN, livePaid: ['abc'] } }}
+      />,
+    )
+    expect(screen.queryAllByRole('radio')).toHaveLength(0)
+    expect(screen.getByRole('alert').textContent).toBe(words.refusal.free_not_allowed)
+    expect(send().textContent).toMatch(FIVE)
+  })
+
   it('still offers the choice on another song while one has a live paid request', () => {
     draw(locale, { state: { ...DOOR_OPEN, livePaid: ['somebody-elses-song'] } })
     expect(radios()).toHaveLength(2)
