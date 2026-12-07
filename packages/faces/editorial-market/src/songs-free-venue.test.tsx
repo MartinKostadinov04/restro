@@ -21,7 +21,7 @@ import {
   type SongsState,
   stringsFor,
 } from '@restro/shell'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EditorialMarketSongs } from './songs'
@@ -190,7 +190,9 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
   it('sends with no address typed and nothing to check, since there is no field', () => {
     const ask = vi.fn()
     draw(locale, { picked: PICKED, ask })
-    screen.getAllByRole('button').at(-1)?.click()
+    const send = screen.getAllByRole('button').at(-1)
+    if (send === undefined) throw new Error('the step has no send button')
+    fireEvent.click(send)
     expect(ask).toHaveBeenCalledOnce()
   })
 
@@ -215,14 +217,33 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     draw(locale, { queue: QUEUE })
     const panel = screen.getByRole('region', { name: words.queue.title })
     expect(panel.textContent).toContain(words.queue.hintFree)
-    expect(screen.getAllByTestId('queue-support')).toHaveLength(1)
     expect(screen.queryByTestId('hold-rule')).toBeNull()
     expect(panel.textContent ?? '').not.toMatch(MONEY)
   })
 
+  it('offers a second ask on a waiting free request, and never reads it as with the DJ', () => {
+    // Every free request has a place of null (D165), so a row read by its place alone put the whole
+    // of a price-less venue's queue in the DJ's set and took every second ask off it. Which list it
+    // came from is what says where it is.
+    draw(locale, { queue: QUEUE })
+    const panel = screen.getByRole('region', { name: words.queue.title })
+    expect(screen.getAllByTestId('queue-support')).toHaveLength(1)
+    expect(panel.textContent).not.toContain(words.queue.withDj)
+    // A count of guests, which is what orders the free block (D193); no place, because it has none.
+    expect(panel.textContent).toContain(words.queue.wanted(2))
+  })
+
+  it('still says “with the DJ” for the request that is really with them', () => {
+    const withDj = queueItem({ id: 'sq_0123456789abcdefABCDEH' })
+    draw(locale, { queue: { withDj: [withDj], waiting: [], waitingTotal: 0 } })
+    const panel = screen.getByRole('region', { name: words.queue.title })
+    expect(panel.textContent).toContain(words.queue.withDj)
+    expect(screen.queryAllByTestId('queue-support')).toHaveLength(0)
+  })
+
   it('offers no money reason in the report of a free request: none can have been taken', () => {
     draw(locale, { state: { ...FREE, mine: [mineRequest()] } })
-    screen.getByTestId('song-report-open').click()
+    fireEvent.click(screen.getByTestId('song-report-open'))
     const reasons = screen
       .getAllByTestId('song-report-reason')
       .map((button) => button.getAttribute('data-reason'))

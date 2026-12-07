@@ -71,10 +71,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
    * sends one (D162's second door is unbuilt). The handle hash rides along as the door always
    * passes it; a free request opens no payment, so nothing uses it.
    */
-  const ask = (
-    who: string,
-    over: Record<string, unknown> = {},
-  ): Promise<{ status: string } & Record<string, unknown>> =>
+  const ask = (who: string, over: Record<string, unknown> = {}) =>
     run(
       {
         type: 'song_request.ask',
@@ -84,7 +81,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
         ...over,
       },
       guest(),
-    ) as Promise<{ status: string } & Record<string, unknown>>
+    )
   const askAccepted = async (who: string, over: Record<string, unknown> = {}) => {
     const result = await ask(who, over)
     expect(result.status, `${who}: ${JSON.stringify(result)}`).toBe('accepted')
@@ -93,7 +90,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   const refusedWith = async (who: string, over: Record<string, unknown> = {}) => {
     const result = await ask(who, over)
     expect(result.status, `${who}: ${JSON.stringify(result)}`).toBe('refused')
-    return (result as unknown as { code: string }).code
+    return (result as { code: string }).code
   }
   const song = (title: string) => ({ songId: songs.get(title) })
   const requestRow = async (id: string) =>
@@ -257,6 +254,8 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
       status: 'waiting',
     })
     expect(await refusedWith('finn', song('Golf'))).toBe('free_limit_reached')
-    expect(await refusedWith('finn', { greetingText: 'And another one' })).toBe('free_limit_reached')
+    expect(await refusedWith('finn', { greetingText: 'And another one' })).toBe(
+      'free_limit_reached',
+    )
   })
 })

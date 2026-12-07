@@ -144,8 +144,14 @@ export async function askSongRequest(
   }
 
   const price = await currentSongPrice(stx)
-  const free = command.free === true
-  if (free && !settings.freeRequestsOn) return refuse('free_not_allowed')
+  // **The venue's price decides the kind of this request** (D196): a venue that has set none takes
+  // every request free, and the guest is shown no choice. `command.free` keeps the meaning D162
+  // gave it — the second door a priced venue may open — and nothing in the product sends it yet.
+  const free = command.free === true || price === null
+  // Only that second door needs the venue's permission. The price-less path must never meet this
+  // refusal: `free_requests_on` is off by default (D171), so gating the whole of `free` on it
+  // would shut the venue D196 opens.
+  if (command.free === true && !settings.freeRequestsOn) return refuse('free_not_allowed')
   if (free && (await freeWaitingOf(stx, command.sessionHash)) >= settings.freeRequestsPerGuest) {
     return refuse('free_limit_reached')
   }
