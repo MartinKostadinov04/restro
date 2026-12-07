@@ -155,9 +155,21 @@ export async function askSongRequest(
   if (free && (await freeWaitingOf(stx, command.sessionHash)) >= settings.freeRequestsPerGuest) {
     return refuse('free_limit_reached')
   }
+  // **Interim, and the free-greetings ticket replaces it with the venue's switch.** Read this as a
+  // guard standing in for a setting that does not exist yet, not as a rule to preserve: when each
+  // greeting kind gains its own free option (D196, built on D169's two switches), what decides a
+  // free greeting is that switch, and the `else if` below goes.
+  //
+  // A greeting is priced from its own price (D169) and a free request has none to be priced from,
+  // so the only thing that could make one free is an option that is off by default and unbuilt
+  // (D196 → The lead's calls). No screen offers such a greeting — that is what the face's gates
+  // are for — but no screen offering it is not the same as it being impossible, so the command
+  // refuses it rather than storing a greeting nothing decided to give away.
   if (!free) {
     if (price === null) return refuse('no_price')
     if (hasGreeting && greetingMinorOf(price, kind) === null) return refuse('no_greeting_price')
+  } else if (hasGreeting) {
+    return refuse('no_greeting_price')
   }
 
   const requestId = newId('sq')
