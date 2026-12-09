@@ -14,7 +14,9 @@
 //
 // Everything here locks, reads and refuses; nothing writes, except the two rows a venue must have
 // before anything else can happen (`lockSongSettingsOrCreate`, `lockSongNightOrCreate`), which only
-// the settings and door commands call, and the awaiting-play fill, which is a write of its own.
+// the settings and door commands call, the awaiting-play fill, which is a write of its own, and
+// `restateStandingMoney`, which is the one answer to "the money behind this song moved" and is
+// shared by the three commands that can move it (D199).
 //
 // Nothing here calls a POS or a payment provider (rule 7, D127): a command decides and writes, and
 // the provider call is a worker job outside the transaction, asked for with `stx.owePaymentStep`.
@@ -631,7 +633,33 @@ function realSupporters() {
 }
 
 /**
- * The order the queue is read in (D193, decision log row 1.10a point 2), as four keys:
+ * When the money standing behind a request came in (D199): the `created_at` of the standing
+ * payments of `standingSupportRows`, which is the moment that guest tapped. Null where nothing
+ * stands, which is every free request and every paid one whose holds have all gone — the same rows
+ * `standingAmount` sums to 0, because a paid `song_supports` row always has an amount above zero
+ * (`song_supports_payment`).
+ *
+ * Both edges are read, each by one caller and for its own reason:
+ *
+ * - `min`, the **first** payment, breaks a tie in the paid block (Martin, 12-09). For an ordinary
+ *   paid request it is the ask itself, so nothing else about D193's order moves; for a song moved to
+ *   the paid block it is the paying guest's join, which is the point — the first asker's hours-old
+ *   time is not what that song's money arrived at.
+ * - `max`, the **newest** payment, is what a waiting song's release time counts from
+ *   (`waitingReleaseAt`), so a guest's money always gets the whole window the venue set.
+ *
+ * It needs no new column: the time is on the payment rows the order already reads, through the one
+ * filter `standingSupportRows` writes.
+ */
+function standingPaymentAt(edge: 'min' | 'max') {
+  const picked = edge === 'min' ? sql`min(${payments.createdAt})` : sql`max(${payments.createdAt})`
+  // The column's own decoder, because a bare expression is handed back as the driver's text: with
+  // it, this moment is read exactly as `asked_at` beside it is, and the two can be compared.
+  return sql`(select ${picked} ${standingSupportRows()})`.mapWith(payments.createdAt)
+}
+
+/**
+ * The order the queue is read in (D193, decision log row 1.10a point 2, D199), as five keys:
  *
  * 1. paid before free (D162: a free request is queued behind the paid); this key comes first so
  *    the two blocks never interleave;
@@ -639,13 +667,21 @@ function realSupporters() {
  *    is flat across the free block and orders the paid block only;
  * 3. the most real guests (D193, the count of D166). It is `0` on every paid request, so it is flat
  *    across the paid block and orders the free block only: a paid tie is never broken by the count,
- *    only by the earlier ask (two guests at 10 lv hold what one guest at 20 lv holds after a price
- *    change);
- * 4. the earliest ask, which breaks every remaining tie in both blocks.
+ *    only by the earlier time below it (two guests at 10 lv hold what one guest at 20 lv holds
+ *    after a price change);
+ * 4. the earliest time the request has to its name — in the free block its ask, and in the paid
+ *    block its **first standing payment** (D199, Martin 12-09). The two are the same moment for a
+ *    request asked for as paid, so this is D193's own key under another name there; for a song a
+ *    later guest paid for, it is that guest's join rather than the first asker's hours-old ask. A
+ *    paid request whose holds have all gone falls back on its ask, because it has no payment time
+ *    left to read;
+ * 5. the earliest ask, which breaks what is left: two paid requests whose first payments came in at
+ *    the same moment. Within one block key 4 is already the ask or newer, so this never reorders
+ *    the free block.
  *
  * So among paid requests the order is the total standing amount, and among free requests the
  * number of standing guests (D193: nothing is paid on a free song, so the guests who asked for
- * it are the only sign of interest), with `is_free` first and the earlier ask breaking a tie in
+ * it are the only sign of interest), with `is_free` first and the earlier time breaking a tie in
  * both. Computed on every read, so the order is a fact about the rows and never a number
  * somebody has to keep in step; each key is a correlated primary-key range scan.
  */
@@ -654,8 +690,137 @@ export function queueOrder() {
     asc(songRequests.isFree),
     desc(sql`case when ${songRequests.isFree} then 0 else ${standingAmount()} end`),
     desc(sql`case when ${songRequests.isFree} then ${realSupporters()} else 0 end`),
+    asc(
+      sql`case when ${songRequests.isFree} then ${songRequests.askedAt}
+               else coalesce(${standingPaymentAt('min')}, ${songRequests.askedAt}) end`,
+    ),
     asc(songRequests.askedAt),
   ]
+}
+
+/** What stands behind one request now: how much, and when the newest of it came in. */
+interface StandingMoney {
+  /** Minor units (rule 8); 0 where nothing stands. */
+  readonly minor: number
+  /** The newest standing payment's own moment; null where nothing stands. */
+  readonly newestAt: Date | null
+}
+
+/**
+ * The money standing behind one request, read through the one filter (`standingSupportRows`) that
+ * the queue's order reads it through, so the two can never disagree about what stands.
+ *
+ * The sum is a `bigint`, which the driver hands back as a string: it is cast in the database, as
+ * every other read of these amounts is, so a zero arrives here as a number and never as `'0'`.
+ */
+async function standingMoneyOf(stx: ServiceTx, requestId: string): Promise<StandingMoney> {
+  const [row] = await stx.tx
+    .select({
+      minor: sql<number>`(${standingAmount()})::int`,
+      newestAt: standingPaymentAt('max'),
+    })
+    .from(songRequests)
+    .where(and(eq(songRequests.id, requestId), eq(songRequests.venueId, stx.venueId)))
+  return { minor: row?.minor ?? 0, newestAt: row?.newestAt ?? null }
+}
+
+/**
+ * When the venue's release time runs out on a request that is still waiting (D163, D199): **the
+ * later of its ask and the newest money standing on it, plus the venue's window.**
+ *
+ * The ask alone was enough while a free request could hold no money. Once a later guest may pay for
+ * a song asked for free (D199), the ask alone would have a guest pay at 23:20 for a song asked at
+ * 22:00 and watch it swept at 23:30, ten minutes later, for a reason no screen can explain. So a
+ * guest's money always gets the whole window the venue set, counted from their own tap — and when
+ * that money goes the time falls back to the ask-based one, which may already have passed, and the
+ * song is then swept, which is the same fate it would have met had nobody paid at all.
+ *
+ * The window's length is the venue's setting and is not touched here. Pure arithmetic over two
+ * stored moments, never the clock: `make_interval(mins => n)` is `n` whole minutes.
+ */
+function waitingReleaseAt(request: SongRequest, money: StandingMoney, minutes: number): Date {
+  const from =
+    money.newestAt !== null && money.newestAt.getTime() > request.askedAt.getTime()
+      ? money.newestAt
+      : request.askedAt
+  return new Date(from.getTime() + minutes * 60_000)
+}
+
+/**
+ * Whether the guest who asked for this request asked for it **free**: the `song_supports` row they
+ * hold is the fact, taken back or not, because it says what they asked for and no later guest's tap
+ * rewrites it. A request whose asker's row is free while the request itself is paid is exactly a
+ * song moved to the paid block by somebody else's money (D199).
+ *
+ * False where the row cannot be read, which is the safe answer: nothing is demoted on a guess.
+ */
+async function askedFree(stx: ServiceTx, request: SongRequest): Promise<boolean> {
+  const [row] = await stx.tx
+    .select({ isFree: songSupports.isFree })
+    .from(songSupports)
+    .where(
+      and(
+        eq(songSupports.songRequestId, request.id),
+        eq(songSupports.guestSessionHash, request.guestSessionHash),
+      ),
+    )
+  return row?.isFree ?? false
+}
+
+/**
+ * What a request still waiting is after the money behind it has moved (D199): its release time
+ * recounted, and its kind put back where a song another guest paid for now holds nothing. The three
+ * commands that change what stands behind a waiting song call it — a guest taking their ask back
+ * (`ask.ts`), a hold let go and a hold reaching `held` (`money.ts`) — and each already holds this
+ * request's lock.
+ *
+ * **Back to free is deliberately narrow** (D199, Martin's "back to free"), and each of the three
+ * conditions carries its own reason:
+ *
+ * - **only a song still waiting.** A song that has reached the DJ stays as it is: D166 forbids
+ *   pushing a request out of that set, and the case Martin was shown was a song before the DJ
+ *   played it. A settled one has left the queue altogether.
+ * - **only money lost early.** A hold that simply lapses does so *at* the release time, which is
+ *   when the sweep takes the whole request out of the queue — there is nothing left to demote. This
+ *   is reached by a withdrawal, or by a hold the provider released or failed before then.
+ * - **only a moved song.** A song asked for *as* paid that loses its money is not turned free:
+ *   that would invent a free request its asker never made and spend a free slot they never used.
+ *
+ * Demoting restores the state the song was asked in — its amount and its price row go back to a
+ * free request's nothing, as the table's own check requires (`song_requests_amount`), and the
+ * asker's free slot counts it again (D193). Nobody is told: the first asker reads a place number
+ * while the song holds money and none when it does not, and never that another guest's money came
+ * or went (D162).
+ */
+export async function restateStandingMoney(
+  stx: ServiceTx,
+  request: SongRequest,
+  settings: SongSettings,
+): Promise<void> {
+  if (request.status !== 'waiting' || request.settledAt !== null) return
+  const money = await standingMoneyOf(stx, request.id)
+  const backToFree = money.minor <= 0 && !request.isFree && (await askedFree(stx, request))
+  const releaseBy = waitingReleaseAt(request, money, settings.releaseMinutes)
+  const sameTime = request.releaseBy?.getTime() === releaseBy.getTime()
+  if (!backToFree && sameTime) return
+
+  await stx.tx
+    .update(songRequests)
+    .set({
+      ...(backToFree ? { isFree: true, amountMinor: 0, priceId: null } : {}),
+      releaseBy,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(songRequests.id, request.id))
+  if (!backToFree) return
+  // No state word: the request is waiting before this and waiting after it, and what changed is its
+  // kind. The entry names the request and a code, as every song entry does (rule 3, D111).
+  await stx.log({
+    kind: 'song_request.status',
+    songRequestId: request.id,
+    details: { backToFree: true, free: true },
+  })
 }
 
 /**

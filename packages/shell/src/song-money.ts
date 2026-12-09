@@ -47,8 +47,13 @@ export interface SongMoneyView {
    * and unknown never earns the "payment wasn't completed" headline (D72).
    */
   readonly moneyWasHeld?: boolean
-  /** A free request has no payment, so no money line is ever about a hold that did not stand. */
-  readonly isFree?: boolean
+  /**
+   * **This guest's own ask** is free, so they have no payment and no money line of theirs is ever
+   * about a hold that did not stand. Their own row's kind, which is why it is not named for the
+   * request's (D199): a song they asked for free that a later guest paid for is a paid request,
+   * and they still owe nothing on it.
+   */
+  readonly ownFree?: boolean
 }
 
 /** The release reasons that say the hold never stood, so there was never anything to take. */
@@ -85,8 +90,9 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
     // request's own reason (`songReleaseReason`), so a payment that never held can carry
     // `not_played_in_time` or `night_ended`. A paid request whose hold never stood never waited in
     // the queue, and the headline answers from the same fact as the release sub-line (`releaseOf`).
-    // A free request has no payment, so `notCompleted` stays unreachable for it (`endedFree`).
-    if (view.isFree === false && view.moneyWasHeld === false) return 'notCompleted'
+    // A guest who asked for nothing to be taken has no payment, so `notCompleted` stays
+    // unreachable for them (`endedFree`).
+    if (view.ownFree === false && view.moneyWasHeld === false) return 'notCompleted'
     if (reason === 'not_played_in_time') return 'notInTime'
     if (reason === 'night_ended') return 'nightEnded'
     // An unknown or missing reason falls back on what the request itself says: the night's sweep

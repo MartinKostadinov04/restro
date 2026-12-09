@@ -75,6 +75,9 @@ const mineRequest = (over: Partial<Mine> = {}): Mine => ({
   title: 'Song A',
   artist: 'Artist A',
   isFree: true,
+  // Their own ask, which the request's kind is not once another guest has paid for the same song
+  // (D199). It follows `isFree` unless a case sets it, so every case below reads as it did.
+  ownFree: over.isFree ?? true,
   status: 'waiting',
   place: null,
   greeting: null,

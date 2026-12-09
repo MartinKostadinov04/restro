@@ -274,7 +274,20 @@ export interface GuestSongRequest {
   readonly kind: 'song' | 'greeting'
   readonly title: string | null
   readonly artist: string | null
+  /**
+   * Whether the **request** is free, which is what decides its block in the queue and so whether it
+   * has a place number (D162). It is not always what *this* guest asked for: a song asked for free
+   * that a later guest paid for is a paid request, and the guest who asked for it still owes nothing
+   * (D199). `ownFree` is the one to read about their money.
+   */
   readonly isFree: boolean
+  /**
+   * Whether **this guest's own ask** on it is free: their `song_supports` row's own kind, which no
+   * later guest's tap rewrites (D199). Everything about their money reads this and not `isFree` —
+   * whether they owe a card step, whether a hold of theirs can have failed, what the line says when
+   * it ends — because a guest who asked for nothing to be taken has nothing to be told about money.
+   */
+  readonly ownFree: boolean
   /** The request's status (`waiting`, `with_dj`, `played`, `released`, …). */
   readonly status: string
   /** Where it stands among the waiting; null with the DJ now, on a free request, or once settled. */
@@ -487,6 +500,9 @@ export async function readGuestSongs(
               title: songs.title,
               artist: songs.artist,
               isFree: songRequests.isFree,
+              // Their own row's kind, beside the request's: the two differ on a song they asked for
+              // free that another guest has since paid for (D199).
+              ownFree: songSupports.isFree,
               status: songRequests.status,
               requestReason: songRequests.reason,
               // Their own ask, or somebody else's request they added an ask to (#528). Compared in
@@ -646,6 +662,7 @@ export async function readGuestSongs(
           title: row.title,
           artist: row.artist,
           isFree: row.isFree,
+          ownFree: row.ownFree,
           status: withdrawn ? 'withdrawn' : row.status,
           // A free request shows no place at all (D165), and a request with the DJ has none: the
           // set has no order inside it, so none is invented (D164).

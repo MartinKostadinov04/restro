@@ -49,7 +49,9 @@ import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import {
   lockRequestOnItsNight,
+  readSongSettings,
   refuse,
+  restateStandingMoney,
   SONG_MONEY_REASONS,
   type SongMoneyReason,
   type SongRequest,
@@ -176,7 +178,24 @@ export async function releaseSongHold(
       currency: payment.currency ?? request.currency,
     },
   })
+  // This money has left the song, so its release time is recounted and a song that only this money
+  // had moved to the paid block goes back to the free one (D199). A request already settled — the
+  // ninety minutes, the night's sweep, a mark — is left alone by the restate itself: it has gone
+  // from the queue, and the hold being let go is the consequence of that, not a reason to demote.
+  await moneyMoved(stx, request)
   return accepted(null, { details: { state: 'released' } })
+}
+
+/**
+ * The song's own row restated after the money behind it moved (D199): what a waiting song's release
+ * time now counts from, and the kind of a song another guest's money had moved to the paid block.
+ * The caller holds the request's lock (`lockSongPayment`). A venue with no song settings runs no
+ * requests at all, so there is no window to count from and nothing to restate.
+ */
+async function moneyMoved(stx: ServiceTx, request: SongRequest): Promise<void> {
+  const settings = await readSongSettings(stx)
+  if (settings === null) return
+  await restateStandingMoney(stx, request, settings)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -470,6 +489,10 @@ export async function songHoldChecked(
         captureBefore: read.captureBefore,
       },
     })
+    // Money now stands behind this song, and a waiting song's release time counts from the newest
+    // of it (D199): this guest's own tap, so their money gets the whole window the venue set, even
+    // on a song somebody else asked for free hours earlier.
+    await moneyMoved(stx, request)
     return accepted(null, {
       details: { state: 'held', changed: true, captureBefore: read.captureBefore },
     })
