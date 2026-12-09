@@ -211,7 +211,9 @@ export async function askSongRequest(
     status: 'waiting',
     actionId: command.actionId,
     isFree: free,
-    // What *one* guest pays: the request's own price, which a second guest pays again.
+    // What *one* guest pays. A second guest does not pay this amount again: their join is
+    // charged the venue's price as it stands when they tap (D197), which is this one only while
+    // the venue has not re-priced since. This asker's own amount never moves (D162 point 4, D196).
     amountMinor: kind === 'greeting' ? greetingMinor : requestMinor,
     currency,
     priceId: free ? null : (price?.id ?? null),
@@ -373,7 +375,8 @@ export async function withdrawSongRequest(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Adds one guest's second ask to a request that is still open, with their own payment row (D166).
+ * Adds one guest's second ask to a request that is still open, with their own payment row (D166),
+ * charged the venue's current price rather than the amount frozen on the row they join (D197).
  */
 async function addSupport(
   stx: ServiceTx,
@@ -404,29 +407,42 @@ async function addSupport(
   }
   const existing = await supportOf(stx, request.id, guest.sessionHash)
   if (existing !== null && existing.withdrawnAt === null) return refuse('already_supporting')
+  // **A join is charged the venue's current price, never the amount frozen on the row it joins**
+  // (D197). This guest is asking now, so what it costs is what asking costs tonight; the guest
+  // who asked first is not re-priced, their own amount being already held or taken (D162 point
+  // 4, D196). Read here rather than passed in, because neither caller has it: the ask path
+  // returns above its own read, and `supportSongRequest` reads no price at all. After the three
+  // guards above, so a repeated tap still costs no query.
+  const price = await currentSongPrice(stx)
+  // **The kind is still the row's** (D196): a free row takes a free join, a paid row a paid one.
+  // The one thing the current price decides about the kind is the venue that has since cleared
+  // it — tonight there is nothing to take, so a join on a paid row is free too (D197).
+  const free = request.isFree || price === null
+  // A join is always on a song: `supportSongRequest` refuses every other kind, and the ask path
+  // reaches this only through a live request for a song. So it is the song's own price, and a
+  // joiner has no greeting to price (`greetingMinor` below stays 0).
+  const amountMinor = free || price === null ? 0 : requestPriceOf(price, 'song')
+  const currency = price?.currency ?? stx.venue.currency
   // A free join is a free request this guest has waiting too (D193); a paid one is never capped.
-  if (
-    request.isFree &&
-    (await freeWaitingOf(stx, guest.sessionHash)) >= settings.freeRequestsPerGuest
-  ) {
+  if (free && (await freeWaitingOf(stx, guest.sessionHash)) >= settings.freeRequestsPerGuest) {
     return refuse('free_limit_reached')
   }
 
   const name = settings.showGuestNames ? guest.guestName : null
-  if (!request.isFree && (guest.handleHash === undefined || guest.handleHash === null)) {
+  if (!free && (guest.handleHash === undefined || guest.handleHash === null)) {
     return refuse('no_payment_handle')
   }
   const paymentId =
-    request.isFree || guest.handleHash === undefined || guest.handleHash === null
+    free || guest.handleHash === undefined || guest.handleHash === null
       ? null
       : await openSongPayment(stx, {
           songRequestId: request.id,
           actionId: guest.actionId,
-          amountMinor: request.amountMinor,
-          currency: request.currency,
+          amountMinor,
+          currency,
           handleHash: guest.handleHash,
         })
-  if (!request.isFree && paymentId === null) return refuse('paying_unavailable')
+  if (!free && paymentId === null) return refuse('paying_unavailable')
 
   // The same guest asking again after taking their ask back keeps their one row (D166 counts
   // distinct guests, so a row per guest is the fact the count is read from). The newest tap's
@@ -442,12 +458,12 @@ async function addSupport(
       guestName: name,
       actionId: guest.actionId,
       paymentId,
-      isFree: request.isFree,
-      amountMinor: request.isFree ? 0 : request.amountMinor,
+      isFree: free,
+      amountMinor: free ? 0 : amountMinor,
       // A guest never adds words: a tied greeting is the asker's and rides on their own row.
       greetingMinor: 0,
       // A free `song_supports` row has no provider payment, so it keeps no address (D189 point 8a).
-      receiptEmail: request.isFree ? null : guest.receiptEmail,
+      receiptEmail: free ? null : guest.receiptEmail,
       ...stx.provenance,
     })
     .onConflictDoUpdate({
@@ -456,12 +472,12 @@ async function addSupport(
         guestName: name,
         actionId: guest.actionId,
         paymentId,
-        isFree: request.isFree,
-        amountMinor: request.isFree ? 0 : request.amountMinor,
+        isFree: free,
+        amountMinor: free ? 0 : amountMinor,
         greetingMinor: 0,
         // This tap's address, or none: a guest asking for it again after taking their
         // ask back is this tap's choice, never the one they gave the tap before it.
-        receiptEmail: request.isFree ? null : guest.receiptEmail,
+        receiptEmail: free ? null : guest.receiptEmail,
         supportedAt: sql`now()`,
         withdrawnAt: null,
         ...stx.provenance,
@@ -479,9 +495,9 @@ async function addSupport(
     ...(paymentId === null ? {} : { paymentId }),
     details: {
       supporters,
-      free: request.isFree,
-      amountMinor: request.isFree ? 0 : request.amountMinor,
-      currency: request.currency,
+      free,
+      amountMinor: free ? 0 : amountMinor,
+      currency,
     },
   })
   if (paymentId !== null) stx.owePaymentStep(paymentId)
@@ -489,7 +505,7 @@ async function addSupport(
   return accepted(guest.actionId, {
     // `free` says whether a payment was opened at all, which is what decides whether the door above
     // hands this guest a payment handle (#528): a free request's `song_supports` row opens none.
-    details: { songRequestId: request.id, supporters, supported: true, free: request.isFree },
+    details: { songRequestId: request.id, supporters, supported: true, free },
   })
 }
 
