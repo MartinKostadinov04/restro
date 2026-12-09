@@ -629,11 +629,11 @@ function endedMoneyWord(
   songMoney: SongMoneyStrings,
   words: Words['mine'],
   onItsOwn: boolean,
-  /** **This guest's own ask** was free, not the request's kind (D199): see `ownFree`. */
-  isFree: boolean,
+  /** **This guest's own ask** was free, which the request's kind is not (D199). */
+  ownFree: boolean,
 ): string {
-  if (outcome === 'withdrawn' && isFree) return words.endedFree.withdrawn
-  if ((outcome === 'notPlayed' || outcome === 'nightEnded' || outcome === 'notInTime') && isFree) {
+  if (outcome === 'withdrawn' && ownFree) return words.endedFree.withdrawn
+  if ((outcome === 'notPlayed' || outcome === 'nightEnded' || outcome === 'notInTime') && ownFree) {
     return onItsOwn ? words.greetingEndedFree[outcome] : words.endedFree[outcome]
   }
   if (onItsOwn && (outcome === 'notInTime' || outcome === 'notPlayed')) {

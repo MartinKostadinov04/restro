@@ -232,8 +232,8 @@ describe('which line is true for a song request', () => {
 describe('a paid request whose hold never stood (#774)', () => {
   // The Log's word, not the payment's reason: the worker stamps the request's own reason onto a
   // payment when the request is settled before the card check runs.
-  const never = { moneyWasHeld: false, isFree: false } as const
-  const stood = { moneyWasHeld: true, isFree: false } as const
+  const never = { moneyWasHeld: false, ownFree: false } as const
+  const stood = { moneyWasHeld: true, ownFree: false } as const
 
   it('reads "the payment wasn’t completed" whatever reason the release was written with', () => {
     for (const [status, reason] of [
@@ -281,7 +281,7 @@ describe('a paid request whose hold never stood (#774)', () => {
         status: 'swept',
         moneyState: 'released',
         reason: 'night_ended',
-        isFree: false,
+        ownFree: false,
       }),
     ).toBe('nightEnded')
   })
@@ -301,11 +301,11 @@ describe('a paid request whose hold never stood (#774)', () => {
             moneyState,
             reason,
             moneyWasHeld: false,
-            isFree: true,
+            ownFree: true,
           })
           // A free request reads what its own reason says: the new branch is not taken.
           expect(outcome).toBe(
-            songMoneyOutcome({ status, moneyState, reason, moneyWasHeld: true, isFree: true }),
+            songMoneyOutcome({ status, moneyState, reason, moneyWasHeld: true, ownFree: true }),
           )
         },
       ),

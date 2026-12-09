@@ -548,7 +548,7 @@ export function songStage(request: SongGuestRequest): SongStage {
     moneyState,
     reason,
     moneyWasHeld: request.moneyWasHeld,
-    isFree: request.ownFree,
+    ownFree: request.ownFree,
   }
   if (moneyState === 'captured' || status === 'played') {
     return { kind: 'played', outcome: request.ownFree ? null : songMoneyOutcome(view) }
