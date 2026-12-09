@@ -21,13 +21,22 @@
 //   venue the venue served before, or was made by hand before the till was linked) is archived
 //   and its code retired: on a venue that serves a till, the till's places are the tables (D95);
 // - an area from migration 0020 (no till key yet, named after the hall) adopts the hall's key
-//   the first time the till reports it.
+//   the first time the till reports it;
+// - a POS zone (an area with a hall's key) with no live table left is archived (D198), never
+//   deleted (D83): with its last table (the till deleting the place, here; Remove now and the
+//   automatic archive, `service/gone-tables.ts`), and at a complete read that concluded something
+//   (`sweepEmptyZones`) for a zone that is empty already. A zone whose tables are only hidden or
+//   gone keeps them live, so it stays. A hall a read lists again (an `active` place in it) brings
+//   its archived zone back with the name, order and hidden the manager gave it, as a gone table
+//   comes back (D195 §3). The zone's row is found by its key whether archived or not: the key is
+//   unique per venue (`areas_venue_id_source_key_unique`, archived rows too), so a second row is
+//   never made. A hall that only gone places name does not bring its zone back.
 // The caller passes EVERY stored place of the till venue, whatever its state, and writes
 // `places.table_id` from `linked` afterwards (the places are the connector's rows).
 
 import { areas, venueTables } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, notExists } from 'drizzle-orm'
 
 import { newId } from '../ids'
 import { sortKeyBetween } from '../sort-keys'
@@ -53,6 +62,10 @@ export interface MirrorResult {
   /** The code files of tables archived in this run (they must go; `codeFileNames`). */
   readonly retiredTokens: readonly string[]
   readonly areasCreated: number
+  /** Archived zones a listed hall brought back in this run (D198 §4). */
+  readonly areasRevived: number
+  /** The zones archived in this run because no live table is left in them (D198). */
+  readonly areasArchived: readonly string[]
   readonly tablesCreated: number
   /** Archived tables brought back in this run (Not assigned, New, no code). */
   readonly tablesRevived: number
@@ -107,12 +120,19 @@ export async function mirrorTillTables(
     readonly venueId: string
     readonly places: readonly MirroredPlace[]
     readonly now: Date
+    /**
+     * True only for a complete read that concluded something (rule 6: not held, and listing at
+     * least one table, D194): the venue's POS zones left with no live table are archived (D198 §2).
+     */
+    readonly sweepEmptyZones?: boolean
   },
 ): Promise<MirrorResult> {
   const { tenantId, venueId, now } = input
   const linked = new Map<string, string>()
   const retiredTokens: string[] = []
   let areasCreated = 0
+  let areasRevived = 0
+  let placeDeleted = false
   let tablesCreated = 0
   let tablesRevived = 0
 
@@ -124,6 +144,21 @@ export async function mirrorTillTables(
   const areaByKey = new Map<string, (typeof existingAreas)[number]>()
   for (const area of existingAreas) if (area.sourceKey !== null) areaByKey.set(area.sourceKey, area)
   let lastAreaKey = existingAreas.at(-1)?.sortKey ?? null
+  // The archived zones, by key: a hall listed again brings its own back (D198 §4).
+  const archivedByKey = new Map(
+    (
+      await tx
+        .select()
+        .from(areas)
+        .where(
+          and(eq(areas.venueId, venueId), isNotNull(areas.archivedAt), isNotNull(areas.sourceKey)),
+        )
+    ).map((area) => [area.sourceKey as string, area]),
+  )
+  // The halls a read lists now: an `active` place in them.
+  const listedHalls = new Set(
+    input.places.filter((place) => place.state === 'active').map(areaSourceKey),
+  )
 
   // Halls the till reports, in its order (by weight, then by name; places in no hall last): an
   // area each.
@@ -147,6 +182,20 @@ export async function mirrorTillTables(
   )
   for (const [key, hall] of ordered) {
     if (areaByKey.has(key)) continue
+    const archived = archivedByKey.get(key)
+    if (archived !== undefined) {
+      // Never a second row for the key. Only a listed hall brings its zone back, as it was.
+      if (!listedHalls.has(key)) continue
+      const [row] = await tx
+        .update(areas)
+        .set({ archivedAt: null })
+        .where(eq(areas.id, archived.id))
+        .returning()
+      if (row === undefined) throw new Error('the archived area was not brought back')
+      areaByKey.set(key, row)
+      areasRevived += 1
+      continue
+    }
     // An area from migration 0020 (no key yet) named after the hall adopts the hall's key.
     const orphan = existingAreas.find(
       (area) => area.sourceKey === null && area.name === hall.name && !areaByKey.has(key),
@@ -197,6 +246,7 @@ export async function mirrorTillTables(
       if (table !== undefined && table.archivedAt === null) {
         await tx.update(venueTables).set({ archivedAt: now }).where(eq(venueTables.id, table.id))
         retiredTokens.push(...codeFileNames(table))
+        placeDeleted = true
       }
       continue
     }
@@ -260,5 +310,66 @@ export async function mirrorTillTables(
       await tx.update(venueTables).set(changes).where(eq(venueTables.id, table.id))
     }
   }
-  return { linked, retiredTokens, areasCreated, tablesCreated, tablesRevived }
+  // D198: a zone goes with its last table (here, the till deleting the place) and, at a complete
+  // read that concluded something, when it is empty already.
+  const areasArchived =
+    placeDeleted || input.sweepEmptyZones === true
+      ? await archiveEmptyZonesIn(tx, { venueId, now })
+      : []
+  return {
+    linked,
+    retiredTokens,
+    areasCreated,
+    areasRevived,
+    areasArchived,
+    tablesCreated,
+    tablesRevived,
+  }
+}
+
+/**
+ * Archives the venue's POS zones (an area with a hall's key; a hand-made venue's areas have none)
+ * that have no live table left (D198): `archived_at` only, never a delete (D83). The name, order
+ * and hidden stay on the row for the day the hall is listed again. A zone another transaction is
+ * editing right now is skipped (a Table manager write locks the zone before the venue, so waiting
+ * for it here could deadlock); the next complete read archives it. Answers the zones archived, in
+ * id order. Called inside the transaction that archived the tables, after it did.
+ */
+export async function archiveEmptyZonesIn(
+  tx: WriteTx,
+  input: { readonly venueId: string; readonly now: Date },
+): Promise<string[]> {
+  const empty = await tx
+    .select({ id: areas.id })
+    .from(areas)
+    .where(
+      and(
+        eq(areas.venueId, input.venueId),
+        isNull(areas.archivedAt),
+        isNotNull(areas.sourceKey),
+        notExists(
+          tx
+            .select({ id: venueTables.id })
+            .from(venueTables)
+            .where(and(eq(venueTables.areaId, areas.id), isNull(venueTables.archivedAt))),
+        ),
+      ),
+    )
+    .orderBy(asc(areas.id))
+    .for('update', { skipLocked: true })
+  if (empty.length === 0) return []
+  const rows = await tx
+    .update(areas)
+    .set({ archivedAt: input.now })
+    .where(
+      and(
+        inArray(
+          areas.id,
+          empty.map((area) => area.id),
+        ),
+        isNull(areas.archivedAt),
+      ),
+    )
+    .returning({ id: areas.id })
+  return rows.map((row) => row.id).sort()
 }

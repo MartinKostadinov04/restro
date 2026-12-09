@@ -42,6 +42,8 @@ export async function mirrorTillVenueIn(
   integrationId: string,
   bid: number,
   now: Date,
+  /** A complete read that concluded something: zones with no live table go (D198 §2). */
+  { sweepEmptyZones = false }: { readonly sweepEmptyZones?: boolean } = {},
 ): Promise<readonly string[]> {
   const [link] = await tx
     .select({ venueId: venueLinks.venueId })
@@ -56,6 +58,7 @@ export async function mirrorTillVenueIn(
     tenantId,
     venueId: link.venueId,
     now,
+    sweepEmptyZones,
     places: rows.map((row) => ({
       id: row.id,
       placeNum: row.placeNum,
@@ -524,7 +527,10 @@ export async function upsertPlaces(
       if (change.to === 'deleted') deleted += 1
       else missing += 1
     }
-    const retiredTokens = await mirrorTillVenueIn(tx, tenantId, integrationId, bid, now)
+    // D198 §2: only a complete read that listed places and was not held concludes (rule 6).
+    const retiredTokens = await mirrorTillVenueIn(tx, tenantId, integrationId, bid, now, {
+      sweepEmptyZones: conclusion.complete && held === null && seen.size > 0,
+    })
     return {
       created,
       updated,

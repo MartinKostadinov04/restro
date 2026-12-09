@@ -205,7 +205,10 @@ export async function applyFloor(
     const listedTables = serving.filter((table) => !claimed.has(table.ref.pos))
 
     const placeResult = await writePlaces(tx, tenantId, input, listedTables, now)
-    const mirror = await mirrorPlaces(tx, tenantId, venueId, input, now)
+    // D198 §2: a reading that concluded (it lists tables and was not held) archives the zones
+    // left with no live table; one that concluded nothing archives none (rule 6, D194 §10).
+    const concluded = placeResult.held === null && listedTables.length > 0
+    const mirror = await mirrorPlaces(tx, tenantId, venueId, input, now, concluded)
     const tableOf = new Map(
       (
         await tx
@@ -428,6 +431,7 @@ async function mirrorPlaces(
   venueId: string,
   input: ApplyFloorInput,
   now: Date,
+  sweepEmptyZones: boolean,
 ) {
   const rows = await tx
     .select()
@@ -437,6 +441,7 @@ async function mirrorPlaces(
     tenantId,
     venueId,
     now,
+    sweepEmptyZones,
     places: rows.map((row) => ({
       id: row.id,
       placeNum: row.placeNum,
