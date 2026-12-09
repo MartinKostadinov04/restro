@@ -34,6 +34,7 @@ import {
   owePaymentStepsOf,
   recordSongPlayed,
   refuse,
+  restateStandingMoney,
   type SongReason,
 } from './rows'
 
@@ -182,6 +183,14 @@ export async function undoSongMark(
     toState: 'waiting',
     details: { undone: true },
   })
+  // The ask-based time above is the floor; a song waiting again with money standing on it counts
+  // from the newest of that money instead (D199), which is the one place that rule is written, so
+  // the two cannot drift apart. The row as it now stands is what it is asked about — the update
+  // above has already put it back to waiting. Ordinarily it only moves the time: a hold still
+  // stands through the undo window (`songPaymentStep` answers `wait`). Where the money had gone
+  // before the mark, a song a later guest had paid for goes back to the free block as it would have
+  // the moment that money went, and the fill below takes it back to the DJ all the same.
+  await restateStandingMoney(stx, { ...request, status: 'waiting', settledAt: null }, settings)
   // The set takes it back at once, which is what the DJ expects to see after a mis-tap.
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, { details: { songRequestId: request.id, status: 'waiting' } })

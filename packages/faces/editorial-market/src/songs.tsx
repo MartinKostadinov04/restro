@@ -629,6 +629,7 @@ function endedMoneyWord(
   songMoney: SongMoneyStrings,
   words: Words['mine'],
   onItsOwn: boolean,
+  /** **This guest's own ask** was free, not the request's kind (D199): see `ownFree`. */
   isFree: boolean,
 ): string {
   if (outcome === 'withdrawn' && isFree) return words.endedFree.withdrawn
@@ -729,7 +730,9 @@ function joinedNote(
   const request = mine.find((one) => one.id === joinedId)
   if (request === undefined) return null
   const kind = songStage(request).kind
-  if (request.isFree) {
+  // Their own ask and not the request's kind (D199): what they are told about their own tap does
+  // not change because another guest has since paid for the same song.
+  if (request.ownFree) {
     return kind === 'waiting' || kind === 'with_dj' ? words.mine.joinedFree : null
   }
   return kind === 'card' ? words.mine.joined : null
@@ -742,6 +745,10 @@ function joinedNote(
  * that could have not played; a free request took no money, so none can have been taken wrongly.
  * These are exactly the three facts the command checks (`reasonCannotApply`), so the screen never
  * offers a reason that would be refused.
+ *
+ * `isFree` here is the **request's** kind and not `ownFree`, for that reason alone: the command
+ * reads the request's, so a song another guest paid for offers *money* to the guest who asked for
+ * it free as well (D199). The report is about the request, which does hold money.
  */
 function reportReasons(request: SongGuestRequest): readonly SongReportReason[] {
   return SONG_REPORT_REASONS.filter((reason) => {
@@ -941,7 +948,7 @@ function Queue({
   /**
    * Tonight's price, which is what a paid join is charged (D197), or null where the venue has set
    * none — so `amount === null` is `price === null`, and a join there is free whatever the row was
-   * asked at (`ask.ts`: `request.isFree || price === null`).
+   * asked at and whichever door was chosen (`ask.ts`: a cleared price takes nothing, D197, D199).
    */
   const amount = price === null ? null : songAmountText(price.requestMinor, price.currency, locale)
   return (
@@ -1177,7 +1184,7 @@ function Mine({
       ) : null}
       {canRetryTied ? <TiedResend request={request} songs={songs} words={words} /> : null}
       {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
-      !request.isFree ? (
+      !request.ownFree ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
       ) : null}
       {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
@@ -1188,7 +1195,7 @@ function Mine({
               strings.services.songMoney,
               words.mine,
               onItsOwn,
-              request.isFree,
+              request.ownFree,
             )}
           </p>
           {stage.release === 'none' ? null : stage.outcome === 'notInTime' ? (

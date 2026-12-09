@@ -309,7 +309,19 @@ export const SongGuestRequestSchema = z.strictObject({
   kind: z.enum(['song', 'greeting']),
   title: z.string().nullable(),
   artist: z.string().nullable(),
+  /**
+   * Whether the **request** is free, which is what gives it its block in the queue and so its place
+   * number (D162). A song asked for free that a later guest paid for is a paid request, and the
+   * guest who asked for it still owes nothing (D199): `ownFree` is the one to read about money.
+   */
   isFree: z.boolean(),
+  /**
+   * Whether **this guest's own ask** on it is free: their own row's kind, which no later guest's tap
+   * rewrites (D199). Every money line reads this one — the card step, a hold that can have failed,
+   * what the ended line says — because a guest who asked for nothing to be taken is told nothing
+   * about money.
+   */
+  ownFree: z.boolean(),
   status: z.string(),
   place: z.int().min(1).nullable(),
   greeting: z.enum(['waiting', 'approved', 'refused']).nullable(),
@@ -506,7 +518,9 @@ export type SongStage =
 export type SongRelease = 'none' | 'pending' | 'done'
 
 function releaseOf(request: SongGuestRequest): SongRelease {
-  if (request.isFree) return 'none'
+  // Their own ask, not the request's kind (D199): a guest who asked for nothing to be taken has no
+  // hold of theirs for anything to be released from, whoever else has paid for the song since.
+  if (request.ownFree) return 'none'
   // `held` is its own proof that a hold stands. Every other state needs the Log's word that one ever
   // did: an abandoned card form is released by the worker too, and reads `released` afterwards.
   if (request.moneyState === 'held') return 'pending'
@@ -518,7 +532,15 @@ function releaseOf(request: SongGuestRequest): SongRelease {
 /** The request statuses that mean it is over without a play. */
 const ENDED = ['withdrawn', 'released', 'swept', 'not_played', 'refused']
 
-/** Which stage a request is at. Pure; never throws, so an unknown word can never blank the screen. */
+/**
+ * Which stage a request is at. Pure; never throws, so an unknown word can never blank the screen.
+ *
+ * **Two kinds are in play and they are not the same one** (D199). `ownFree` is this guest's own ask,
+ * and every money answer below reads it: a guest who asked for a song free owes no card step and
+ * can have had no hold fail, whoever else has paid for that song since. `isFree` is the request's,
+ * and it decides only the place number, which a paid request has and a free one does not (D162) —
+ * so the one thing the first asker sees when somebody pays for their song is a place appearing.
+ */
 export function songStage(request: SongGuestRequest): SongStage {
   const { status, moneyState, reason } = request
   const view = {
@@ -526,10 +548,10 @@ export function songStage(request: SongGuestRequest): SongStage {
     moneyState,
     reason,
     moneyWasHeld: request.moneyWasHeld,
-    isFree: request.isFree,
+    isFree: request.ownFree,
   }
   if (moneyState === 'captured' || status === 'played') {
-    return { kind: 'played', outcome: request.isFree ? null : songMoneyOutcome(view) }
+    return { kind: 'played', outcome: request.ownFree ? null : songMoneyOutcome(view) }
   }
   if (request.withdrawn || ENDED.includes(status)) {
     return { kind: 'ended', outcome: songMoneyOutcome(view), release: releaseOf(request) }
@@ -542,7 +564,7 @@ export function songStage(request: SongGuestRequest): SongStage {
       release: releaseOf(request),
     }
   }
-  if (!request.isFree && moneyState !== 'held') return { kind: 'card' }
+  if (!request.ownFree && moneyState !== 'held') return { kind: 'card' }
   if (status === 'with_dj') return { kind: 'with_dj' }
   return { kind: 'waiting', place: request.isFree ? null : request.place }
 }

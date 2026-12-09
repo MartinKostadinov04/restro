@@ -36,6 +36,7 @@ import {
   readSong,
   readSongSettings,
   refuse,
+  restateStandingMoney,
   type SongNight,
   type SongPrice,
   type SongRequest,
@@ -156,6 +157,10 @@ export async function askSongRequest(
         guestName: command.guestName ?? null,
         receiptEmail: command.receiptEmail ?? null,
         handleHash: command.handleHash ?? null,
+        // **The door this guest chose, which is this path's and not the join path's** (D199). The
+        // screen offered both on a song with a live free request, and the paid one sends no flag;
+        // taking that as the row's kind is what joined them free and took nothing (#1013).
+        freeDoor: command.free === true,
       })
     }
     const cooldownRefusal = await sameSongTooSoon(stx, settings, command.songId)
@@ -368,6 +373,10 @@ export async function withdrawSongRequest(
   // His money goes back whatever the request does next (`songPaymentStep`): a release, never a
   // refund, because nothing of it was ever taken (decision log row 1.18).
   if (support.paymentId !== null) stx.owePaymentStep(support.paymentId)
+  // Their money leaving changes what stands behind the song, so the release time is recounted and a
+  // song that only their money had moved to the paid block goes back to the free one (D199). Not
+  // where the request itself has gone: it has left the queue, and there is nothing to put back.
+  if (!gone) await restateStandingMoney(stx, request, settings)
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, { details: { songRequestId: request.id, supporters: left } })
 }
@@ -389,6 +398,12 @@ async function addSupport(
     readonly guestName: string | null
     readonly receiptEmail: string | null
     readonly handleHash?: string | null
+    /**
+     * Which door this guest chose, where they were shown one: `true` for the free door, `false` for
+     * the paid one. Left out by the join path (`song_request.support`), the queue's own "ask for it
+     * too", which offers no choice and so takes the row's kind (D196).
+     */
+    readonly freeDoor?: boolean
   },
 ): Promise<ServiceResult> {
   if (request.settledAt !== null) return refuse('request_settled')
@@ -414,10 +429,22 @@ async function addSupport(
   // returns above its own read, and `supportSongRequest` reads no price at all. After the three
   // guards above, so a repeated tap still costs no query.
   const price = await currentSongPrice(stx)
-  // **The kind is still the row's** (D196): a free row takes a free join, a paid row a paid one.
-  // The one thing the current price decides about the kind is the venue that has since cleared
-  // it — tonight there is nothing to take, so a join on a paid row is free too (D197).
-  const free = request.isFree || price === null
+  // **The door this guest chose decides the kind, and a paid door on a free row moves the row**
+  // (D199, Martin 12-09: "we let them pay, and then the song moves to the paid queue"). They asked
+  // for money to be taken, so it is taken, at tonight's price (D197) — and the song stops being a
+  // free request and becomes a paid one. D196's "a join takes the kind of the request it joins"
+  // now holds in one direction only: a free join still cannot reach a paid row, because the free
+  // door is not offered on one and an ask that arrives anyway is refused above.
+  //
+  // A join with no door behind it takes the row's kind, as D196 had it: the queue's "ask for it
+  // too" shows no choice, so there is nothing to read off the tap. And the venue that has since
+  // cleared its price takes nothing whatever the door said (D197): there is no price to charge.
+  const free = price === null ? true : (guest.freeDoor ?? request.isFree)
+  // **The move**: the kind of a request lives in this one column, and `queueOrder` splits the two
+  // blocks on it. The first asker's own `song_supports` row is untouched and stays free — their
+  // amount never moves (D162 point 4, D197) — and they are never charged; what they gain is a place
+  // number, because every paid request has one and no free one does (D162).
+  const moves = !free && request.isFree
   // A join is always on a song: `supportSongRequest` refuses every other kind, and the ask path
   // reaches this only through a live request for a song. So it is the song's own price, and a
   // joiner has no greeting to price (`greetingMinor` below stays 0).
@@ -485,9 +512,15 @@ async function addSupport(
     })
 
   const supporters = (await supportsOf(stx, request.id)).length
+  // Beside the kind, the two columns the table's own check requires of a paid request
+  // (`song_requests_amount`): what the request costs and the price row it was charged from. They
+  // are the paying guest's, because theirs is the only money on it — the first asker's own amount
+  // stays the nothing they asked at, on their own row — and no later join reads them, a join being
+  // charged tonight's price (D197).
+  const toPaid = moves && price !== null ? { isFree: false, amountMinor, priceId: price.id } : {}
   await stx.tx
     .update(songRequests)
-    .set({ supporters, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ supporters, ...toPaid, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(songRequests.id, request.id))
   await stx.log({
     kind: 'song_request.supported',
@@ -498,6 +531,9 @@ async function addSupport(
       free,
       amountMinor: free ? 0 : amountMinor,
       currency,
+      // The one entry that says this song changed block (D199), free to paid being the only way it
+      // can move; `free` above is false on it, the join that moved it having paid.
+      ...(moves ? { moved: true } : {}),
     },
   })
   if (paymentId !== null) stx.owePaymentStep(paymentId)

@@ -43,6 +43,9 @@ const request = (over: Record<string, unknown> = {}) =>
     title: 'Song',
     artist: 'Artist',
     isFree: false,
+    // Their own ask, which the request's kind is not once another guest has paid for the same song
+    // (D199). It follows `isFree` unless a case sets it, so every case below reads as it did.
+    ownFree: over.isFree ?? false,
     status: 'waiting',
     place: 2,
     greeting: null,
@@ -167,6 +170,20 @@ describe('the stage of a request', () => {
     expect(songStage(request({ isFree: true, moneyState: null, place: 4 }))).toEqual({
       kind: 'waiting',
       place: null,
+    })
+  })
+
+  // **The two kinds are not the same one** (D199): a guest asked for this song free and a later
+  // guest paid for it, so the request is paid and this guest still owes nothing. They are asked for
+  // no card — the thing that would otherwise happen, because the gate read the request's kind — and
+  // the place number the paid block gives the song is the one change they see.
+  it('asks a free asker for no card once another guest has paid for their song (D199)', () => {
+    const theirs = { isFree: false, ownFree: true, moneyState: null, moneyWasHeld: false }
+    expect(songStage(request({ ...theirs, place: 3 }))).toEqual({ kind: 'waiting', place: 3 })
+    // And nothing about money is said when it ends, either: the money that went was not theirs.
+    expect(songStage(request({ ...theirs, status: 'played', place: null }))).toEqual({
+      kind: 'played',
+      outcome: null,
     })
   })
 

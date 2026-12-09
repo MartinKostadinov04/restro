@@ -47,7 +47,12 @@ export interface SongMoneyView {
    * and unknown never earns the "payment wasn't completed" headline (D72).
    */
   readonly moneyWasHeld?: boolean
-  /** A free request has no payment, so no money line is ever about a hold that did not stand. */
+  /**
+   * **This guest's own ask** is free, so they have no payment and no money line of theirs is ever
+   * about a hold that did not stand. It is their own row's kind and not the request's (D199): a
+   * song they asked for free that a later guest paid for is a paid request, and they still owe
+   * nothing on it.
+   */
   readonly isFree?: boolean
 }
 
