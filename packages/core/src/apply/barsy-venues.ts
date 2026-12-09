@@ -31,10 +31,18 @@ import {
 import { mirrorTillTables } from './till-tables'
 import { lockLiveVenue } from './venue-lock'
 
+/** What `mirrorTillVenueIn` did beyond its rows. */
+export interface TillVenueMirrored {
+  /** The tokens of the tables the mirror archived (their files must go). */
+  readonly retiredTokens: readonly string[]
+  /** A zone was archived or brought back (D198): the venue's booking file must follow. */
+  readonly zonesChanged: boolean
+}
+
 /**
  * Mirrors the stored places of one till venue into the areas and tables of the venue it serves
  * (D95), and points each place at its table. Nothing happens for a till venue that serves no
- * venue. Returns the tokens of the tables the mirror archived (their files must go).
+ * venue.
  */
 export async function mirrorTillVenueIn(
   tx: WriteTx,
@@ -44,12 +52,12 @@ export async function mirrorTillVenueIn(
   now: Date,
   /** A complete read that concluded something: zones with no live table go (D198 §2). */
   { sweepEmptyZones = false }: { readonly sweepEmptyZones?: boolean } = {},
-): Promise<readonly string[]> {
+): Promise<TillVenueMirrored> {
   const [link] = await tx
     .select({ venueId: venueLinks.venueId })
     .from(venueLinks)
     .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
-  if (link === undefined || link.venueId === null) return []
+  if (link === undefined || link.venueId === null) return { retiredTokens: [], zonesChanged: false }
   const rows = await tx
     .select()
     .from(places)
@@ -73,7 +81,10 @@ export async function mirrorTillVenueIn(
   for (const [placeId, tableId] of mirrored.linked) {
     await tx.update(places).set({ tableId }).where(eq(places.id, placeId))
   }
-  return mirrored.retiredTokens
+  return {
+    retiredTokens: mirrored.retiredTokens,
+    zonesChanged: mirrored.areasArchived.length > 0 || mirrored.areasRevived > 0,
+  }
 }
 
 function checked(tenantId: string, integrationId: string): void {
@@ -402,6 +413,11 @@ export interface UpsertPlacesResult {
    * empty or far smaller than what is stored: nothing was concluded (T62). Null otherwise.
    */
   readonly held: AbsenceHeld | null
+  /**
+   * The run archived a zone or brought one back (D198): the venue's booking file, which offers its
+   * zones, must follow (the caller queues it after this commits).
+   */
+  readonly zonesChanged: boolean
 }
 
 /**
@@ -528,7 +544,7 @@ export async function upsertPlaces(
       else missing += 1
     }
     // D198 §2: only a complete read that listed places and was not held concludes (rule 6).
-    const retiredTokens = await mirrorTillVenueIn(tx, tenantId, integrationId, bid, now, {
+    const mirrored = await mirrorTillVenueIn(tx, tenantId, integrationId, bid, now, {
       sweepEmptyZones: conclusion.complete && held === null && seen.size > 0,
     })
     return {
@@ -539,8 +555,9 @@ export async function upsertPlaces(
       deleted,
       reactivated,
       complete: conclusion.complete,
-      retiredTokens,
+      retiredTokens: mirrored.retiredTokens,
       held,
+      zonesChanged: mirrored.zonesChanged,
     }
   })
 }

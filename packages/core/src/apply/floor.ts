@@ -140,6 +140,11 @@ export type FloorApplied =
       readonly barsSkipped: number
       /** The codes of tables the mirror archived (their files must go). */
       readonly retiredTokens: readonly string[]
+      /**
+       * The reading archived a zone or brought one back (D198): the venue's booking file, which
+       * offers its zones, must follow (the caller queues it after this commits).
+       */
+      readonly zonesChanged: boolean
       /** The connector's declaration was recorded because it changed (#78). */
       readonly capabilitiesRecorded: boolean
     }
@@ -246,6 +251,7 @@ export async function applyFloor(
       skippedClaimed: serving.length - listedTables.length,
       barsSkipped: barResult.skipped,
       retiredTokens: mirror.retiredTokens,
+      zonesChanged: mirror.zonesChanged,
       capabilitiesRecorded,
     } as const
   })
@@ -467,6 +473,7 @@ async function mirrorPlaces(
     created,
     retiredTokens: mirrored.retiredTokens,
     newTables: mirrored.tablesCreated + mirrored.tablesRevived,
+    zonesChanged: mirrored.areasArchived.length > 0 || mirrored.areasRevived > 0,
   }
 }
 

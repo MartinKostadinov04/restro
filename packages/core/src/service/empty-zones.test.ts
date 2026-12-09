@@ -193,7 +193,7 @@ describe.skipIf(!hasDatabase)(
       // Gone tables are still live (D195): the zone stays until they go.
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).toBeNull()
 
-      expect(await removeNow(at, goneTables)).toEqual({ archived: 2, left: 0 })
+      expect(await removeNow(at, goneTables)).toEqual({ archived: 2, left: 0, zonesArchived: 1 })
       const after = await zoneNamed(at.venueId, 'Terrace')
       expect(after.id).toBe(terrace.id)
       expect(after.archivedAt).not.toBeNull()
@@ -213,7 +213,7 @@ describe.skipIf(!hasDatabase)(
 
     it('archives the zone with its last table on the automatic archive', async () => {
       const { at, goneTables } = await terraceGone()
-      expect(await archiveDue(at, goneTables)).toEqual({ archived: 2, left: 0 })
+      expect(await archiveDue(at, goneTables)).toEqual({ archived: 2, left: 0, zonesArchived: 1 })
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).not.toBeNull()
       expect(await shown(at.venueId)).toEqual(['Hall'])
     })
@@ -228,9 +228,12 @@ describe.skipIf(!hasDatabase)(
       ])
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).toBeNull()
 
-      await read(at, complete(HALL))
+      // The read that archives it says so: its caller queues the booking file (D198).
+      expect(await read(at, complete(HALL))).toMatchObject({ kind: 'applied', zonesChanged: true })
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).not.toBeNull()
       expect((await zoneNamed(at.venueId, 'Hall')).archivedAt).toBeNull()
+      // A read that changes no zone says so too: nothing is queued for it.
+      expect(await read(at, complete(HALL))).toMatchObject({ kind: 'applied', zonesChanged: false })
     })
 
     it('keeps a zone whose tables are only hidden: hidden tables are live', async () => {
@@ -241,7 +244,7 @@ describe.skipIf(!hasDatabase)(
         expect((await setTableHidden(app, tenant, table.id, true)).ok).toBe(true)
       }
       expect((await setAreaHidden(app, tenant, terrace.id, true)).ok).toBe(true)
-      await read(at, complete(BOTH))
+      expect(await read(at, complete(BOTH))).toMatchObject({ zonesChanged: false })
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).toBeNull()
       expect(await shown(at.venueId)).toEqual(['Hall', 'Terrace'])
     })
@@ -257,7 +260,7 @@ describe.skipIf(!hasDatabase)(
         kind: 'incomplete',
       })
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).toBeNull()
-      expect(await read(at, complete([]))).toMatchObject({ kind: 'applied' })
+      expect(await read(at, complete([]))).toMatchObject({ kind: 'applied', zonesChanged: false })
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).toBeNull()
     })
 
@@ -270,12 +273,12 @@ describe.skipIf(!hasDatabase)(
       expect(archived.archivedAt).not.toBeNull()
 
       // A read that lists only the gone hall's name on no listed place brings nothing back.
-      await read(at, complete(HALL))
+      expect(await read(at, complete(HALL))).toMatchObject({ zonesChanged: false })
       expect((await zoneNamed(at.venueId, 'Roof terrace')).archivedAt).not.toBeNull()
 
       // The hall is listed again: the same row comes back, with its name, order and hidden.
       const result = await read(at, complete(BOTH))
-      expect(result).toMatchObject({ kind: 'applied' })
+      expect(result).toMatchObject({ kind: 'applied', zonesChanged: true })
       const back = await zoneNamed(at.venueId, 'Roof terrace')
       expect(back).toMatchObject({
         id: terrace.id,
@@ -312,13 +315,17 @@ describe.skipIf(!hasDatabase)(
       })
       expect((await zoneNamed(venue.id, 'Garden')).archivedAt).toBeNull()
       // Missing first, then deleted after a week of complete reads that do not list it.
-      await upsertPlaces(app, tenant, integrationId, bid, listed, { pagesOk: [true] })
+      expect(
+        await upsertPlaces(app, tenant, integrationId, bid, listed, { pagesOk: [true] }),
+      ).toMatchObject({ missing: 1, zonesChanged: false })
       expect((await zoneNamed(venue.id, 'Garden')).archivedAt).toBeNull()
       const weekLater = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000)
-      await upsertPlaces(app, tenant, integrationId, bid, listed, {
-        pagesOk: [true],
-        now: weekLater,
-      })
+      expect(
+        await upsertPlaces(app, tenant, integrationId, bid, listed, {
+          pagesOk: [true],
+          now: weekLater,
+        }),
+      ).toMatchObject({ deleted: 1, zonesChanged: true })
       const { rows } = await owner.query<{ state: string }>(
         `select state from restro.places where integration_id = $1 and place_id = '9'`,
         [integrationId],

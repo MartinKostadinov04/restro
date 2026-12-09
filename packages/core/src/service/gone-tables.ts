@@ -147,16 +147,26 @@ async function archiveGone(
     tableIds: free,
     now: stx.now,
   })
+  // D198 §1: a zone goes with its last table. `zonesArchived` tells the caller the venue's booking
+  // file, which offers its zones, must follow.
+  const zones =
+    result.archived.length > 0
+      ? await archiveEmptyZonesIn(stx.tx, { venueId: stx.venueId, now: stx.now })
+      : []
   if (result.archived.length > 0) {
-    // D198 §1: a zone goes with its last table.
-    await archiveEmptyZonesIn(stx.tx, { venueId: stx.venueId, now: stx.now })
     await stx.log({
       kind: 'settings.changed',
       reason,
       details: { archived: result.archived.length, left },
     })
   }
-  return accepted(null, { details: { archived: result.archived.length, left } })
+  return accepted(null, {
+    details: {
+      archived: result.archived.length,
+      left,
+      ...(zones.length > 0 ? { zonesArchived: zones.length } : {}),
+    },
+  })
 }
 
 /** `tables.remove_gone` (D195 §2): the owner's Remove now, for the gone tables shown to them. */

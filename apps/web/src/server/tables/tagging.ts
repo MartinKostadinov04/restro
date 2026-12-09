@@ -4,12 +4,31 @@
 // (tag-actions.ts) say who is asking; the tests call these with a pool.
 import { JOB_NAMES, MAX_RETIRED_TOKENS, type TenantId, type VenueId } from '@restro/core'
 import { archivedCodeFiles, findVenueTable } from '@restro/core/apply'
-import { MAX_GONE_TABLES } from '@restro/core/service'
+import { MAX_GONE_TABLES, type ServiceOptions } from '@restro/core/service'
 
 import { logError } from '../log'
 import { runSettingsCommand, type SettingsScope } from '../settings/command'
 import { hideTable, queueTokenFiles, type TablesServices } from './service'
 import type { TableTagView, TagActionResult } from './view'
+
+/**
+ * The service option that queues the venue's booking file in the command's own transaction when
+ * the command archived a zone (`zonesArchived`, D198); nothing otherwise, or without a queue.
+ */
+function bookingFileIfZonesWent(
+  scope: SettingsScope,
+  services: TablesServices,
+): ServiceOptions['queueJobs'] {
+  const enqueueIn = services.enqueueIn
+  if (enqueueIn === undefined) return undefined
+  return async (result, queue) => {
+    if (Number(result.details.zonesArchived ?? 0) <= 0) return
+    await enqueueIn(queue, JOB_NAMES.publishBooking, {
+      tenantId: scope.tenantId as TenantId,
+      venueId: scope.venueId as VenueId,
+    })
+  }
+}
 
 /** Who acts at which venue. */
 export interface TagContext {
@@ -91,7 +110,8 @@ export async function linkTable(
  * Remove now (D195 §2): archives the gone tables the screen counted, at once. It sends exactly the
  * ids the screen holds, so the archive never reaches a table the owner was not shown. A table open
  * for phones, or a Payment table a payment holds, is left out and counted in `left`. The retired
- * codes' files are queued for removal.
+ * codes' files are queued for removal. A zone that went with its last table (D198) queues the
+ * venue's booking file in the command's own transaction (#592), since the file offers the zones.
  */
 export async function removeGone(
   context: TagContext,
@@ -102,11 +122,13 @@ export async function removeGone(
   const ids = [...new Set(tableIds)]
   let archived = 0
   let left = 0
+  const queueJobs = bookingFileIfZonesWent(scope, services)
   for (let at = 0; at < ids.length; at += MAX_GONE_TABLES) {
-    const result = await runSettingsCommand(scope, {
-      type: 'tables.remove_gone',
-      tableIds: ids.slice(at, at + MAX_GONE_TABLES),
-    })
+    const result = await runSettingsCommand(
+      scope,
+      { type: 'tables.remove_gone', tableIds: ids.slice(at, at + MAX_GONE_TABLES) },
+      { service: queueJobs === undefined ? {} : { queueJobs } },
+    )
     if (!result.ok) return { ok: false, error: result.error }
     archived += Number(result.details.archived ?? 0)
     left += Number(result.details.left ?? 0)
