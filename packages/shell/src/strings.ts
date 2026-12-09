@@ -755,9 +755,10 @@ export interface SongStrings {
    * Tonight's queue as the whole room reads it, and the one button that asks for a request too
    * somebody else asked for (#528, spec #520 feature set 8; rows 1.3, 1.5, 1.10).
    *
-   * **No amount belongs to a request here** (row 1.3): the only figure is the venue's one price,
-   * said once where he is about to commit to it, and "moved up" is a shorter place number and
-   * nothing else. Nothing in these words implies a clock (D165).
+   * **No amount belongs to a request here** (row 1.3): the only figure is tonight's price, which is
+   * what a join is charged (D197), said on the button where they are about to commit to it and never
+   * a row's own amount, and "moved up" is a shorter place number and nothing else. Nothing in these
+   * words implies a clock (D165).
    */
   readonly queue: {
     readonly title: string
@@ -765,6 +766,12 @@ export interface SongStrings {
     /** The line on a request that is with the DJ. */
     readonly withDj: string
     readonly place: (place: number) => string
+    /**
+     * The line in place of a place on a waiting free request, at a venue that has a price (#992): a
+     * free request has no place (D165), so without it the row read as information missing rather
+     * than as free. It says where that row stands against the paid ones (D193).
+     */
+    readonly freeRow: string
     /** How many distinct guests have asked for it: a count of people, never money (D166). */
     readonly wanted: (count: number) => string
     readonly support: string
@@ -772,14 +779,39 @@ export interface SongStrings {
     /** The button's full name for a screen reader: which song it asks for. */
     readonly supportSong: (title: string, artist: string) => string
     /**
+     * The button on a paid row at a venue that has a price, and its full name for a screen reader
+     * (#992). Both name **tonight's** price, which is what the join is charged (D197), never the
+     * row's own: the queue file carries no amount (rule 3), and showing one would say what another
+     * guest paid (D162). The accessible name opens with the visible label (WCAG 2.5.3).
+     */
+    readonly supportPaid: (price: string) => string
+    readonly supportSongPaid: (title: string, artist: string, price: string) => string
+    /**
+     * The same pair on a free row: a join takes the kind of the request it joins (D196), so this one
+     * holds no money and names no amount.
+     */
+    readonly supportFree: string
+    readonly supportSongFree: (title: string, artist: string) => string
+    /**
      * They already asked for it, with their own ask or their own second ask: it counts them once
      * (D166).
      */
     readonly mine: string
-    readonly hint: (price: string) => string
     /**
-     * In place of `hint` where the venue has set no price, so every request is free (D196): what is
-     * left is the one thing that is still true, the order the free block is in (D193).
+     * The line above the list where the venue has a price and nothing free is in play: each row's
+     * own button says what asking for it costs, so this names no amount of its own.
+     */
+    readonly hintPriced: string
+    /**
+     * In place of `hintPriced` where free requests are in play as well (#992, D162's second door):
+     * the same line with the order of the two kinds added (D193).
+     */
+    readonly hintMixed: string
+    /**
+     * In place of both where the venue has set no price, so every request is free (D196): what is
+     * left is the one thing that is still true, the order the free block is in (D193). Both of the
+     * priced lines close on this sentence word for word, so a guest meets the same rule whichever
+     * one they read.
      */
     readonly hintFree: string
     /** How many wait beyond the ones listed: a count, never a time. */
@@ -1646,13 +1678,20 @@ const EN: Strings = {
       empty: 'Nobody has asked for a song yet.',
       withDj: 'With the DJ now.',
       place: (place) => `Number ${place} in the queue.`,
+      freeRow: 'Free. It waits behind every paid request.',
       wanted: (count) => (count === 1 ? '1 guest wants it.' : `${count} guests want it.`),
       support: 'Ask for it too',
       supporting: 'Sending…',
       supportSong: (title, artist) => `Ask for it too: ${title} by ${artist}`,
+      supportPaid: (price) => `Ask for it too, ${price}`,
+      supportSongPaid: (title, artist, price) => `Ask for it too, ${price}: ${title} by ${artist}`,
+      supportFree: 'Ask for it too, free',
+      supportSongFree: (title, artist) => `Ask for it too, free: ${title} by ${artist}`,
       mine: 'You already asked for this song.',
-      hint: (price) =>
-        `Asking for a song in the queue costs ${price}, the same as a new request. The more guests ask for a song, the higher it goes in the queue.`,
+      hintPriced:
+        'Each song’s button says what asking for it costs. The more guests ask for a song, the higher it goes in the queue.',
+      hintMixed:
+        'Each song’s button says what asking for it costs. Paid songs go ahead of free ones. The more guests ask for a song, the higher it goes in the queue.',
       hintFree: 'The more guests ask for a song, the higher it goes in the queue.',
       more: (count) => `And ${count} more waiting.`,
     },
@@ -2387,13 +2426,20 @@ const BG: Strings = {
       empty: 'Още никой не е заявил песен.',
       withDj: 'При диджея е в момента.',
       place: (place) => `На място ${place} в опашката.`,
+      freeRow: 'Безплатна. Чака след всички платени заявки.',
       wanted: (count) => (count === 1 ? '1 гост я иска.' : `${count} гости я искат.`),
       support: 'Поискай я',
       supporting: 'Изпращане…',
       supportSong: (title, artist) => `Поискай я: ${title} на ${artist}`,
+      supportPaid: (price) => `Поискай я за ${price}`,
+      supportSongPaid: (title, artist, price) => `Поискай я за ${price}: ${title} на ${artist}`,
+      supportFree: 'Поискай я безплатно',
+      supportSongFree: (title, artist) => `Поискай я безплатно: ${title} на ${artist}`,
       mine: 'Вече поискахте тази песен.',
-      hint: (price) =>
-        `Да поискате песен от опашката струва ${price}, колкото и нова заявка. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.`,
+      hintPriced:
+        'Бутонът на всяка песен казва колко струва да я поискате. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.',
+      hintMixed:
+        'Бутонът на всяка песен казва колко струва да я поискате. Платените песни са пред безплатните. Колкото повече гости искат една песен, толкова по-напред е тя в опашката.',
       hintFree: 'Колкото повече гости искат една песен, толкова по-напред е тя в опашката.',
       more: (count) => `И още ${count} в опашката.`,
     },

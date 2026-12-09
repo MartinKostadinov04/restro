@@ -21,9 +21,10 @@
 // **Tonight's queue, and one button (#528).** The room's own list comes from the host (the
 // published file of #525) and carries no amount of anybody's: a request's place and how many
 // distinct guests have asked for it, which is what the queue is ordered by (D166, row 1.5). Each
-// waiting request offers one second ask at the venue's same one price; a request with the DJ offers
-// none, because it no longer moves, and one they already asked for says so instead (row 1.3:
-// popularity, never an auction).
+// waiting request offers one second ask, which takes the kind of the request it joins (D196) and,
+// paid, tonight's one price (D197) — so each button says what that join costs and a free row's says
+// "free". A request with the DJ offers none, because it no longer moves, and one they already asked
+// for says so instead (row 1.3: popularity, never an auction).
 //
 // **His own report (#530, row 1.18).** Every one of his requests that has reached the queue carries
 // a quiet way to say something went wrong: a button on the row, a fixed list of reasons that opens
@@ -898,12 +899,13 @@ function ReportBlock({
 
 /**
  * Tonight's queue, as the whole room reads it (#528; rows 1.3, 1.5, 1.10, D166). One button per
- * waiting request: asking for it too costs the venue's same one price and moves it up, because the
- * queue is ordered by how many distinct guests have asked for a song.
+ * waiting request: asking for it too moves it up, because the queue is ordered by how many distinct
+ * guests have asked for a song. A join takes the kind of the request it joins (D196) and, where it
+ * is paid, tonight's price (D197) — so a free row's button holds nothing and names no amount.
  *
  * **No amount belongs to a request here** (row 1.3): no entry carries one, there is no total and
- * nothing says what anybody paid. The one figure on the panel is the venue's own price, said once
- * in the line above the list, where he is about to commit to it.
+ * nothing says what anybody paid. The one figure on the panel is tonight's own price, said on each
+ * paid row's button, where they are about to commit to it.
  *
  * **A request with the DJ is not offered a button.** It no longer moves (that set has no order
  * inside it, D164), so a button there would take money for a place that cannot change.
@@ -934,6 +936,14 @@ function Queue({
   const price = state.price
   const listed = queue.withDj.length + queue.waiting.length
   const beyond = queue.waitingTotal - queue.waiting.length
+  /** Free requests are in play: the door is open, or free rows made earlier are still waiting. */
+  const mixed = state.freeRequests || queue.waiting.some((i) => i.place === null)
+  /**
+   * Tonight's price, which is what a paid join is charged (D197), or null where the venue has set
+   * none — so `amount === null` is `price === null`, and a join there is free whatever the row was
+   * asked at (`ask.ts`: `request.isFree || price === null`).
+   */
+  const amount = price === null ? null : songAmountText(price.requestMinor, price.currency, locale)
   return (
     <Panel label={words.queue.title} labelledBy={`${id}-title`}>
       <h2 id={`${id}-title`}>{words.queue.title}</h2>
@@ -941,10 +951,19 @@ function Queue({
       {canSupport && queue.waiting.length > 0 ? (
         <p className="sg-hint sg-top-8">
           {/* With no price set every request is free (D196), so what is left of the line is the one
-              thing still true of it: more guests asking moves a song up the free block (D193). */}
+              thing still true of it: more guests asking moves a song up the free block (D193).
+              With a price, each row's own button says what that join costs, so the line names no
+              amount; it only adds the order of the two kinds once free requests are in play.
+              **Both halves of `mixed` are needed.** With the door open and no free row yet, a guest
+              can still make one from the decide step, so "paid go ahead of free" is the rule they
+              are about to meet; with the door shut after free rows were made, those rows still wait
+              behind the paid ones. `place === null` on a *waiting* row means free (D165) — the
+              with-DJ rows come from their own list — so reading it publishes nothing new. */}
           {price === null
             ? words.queue.hintFree
-            : words.queue.hint(songAmountText(price.requestMinor, price.currency, locale))}
+            : mixed
+              ? words.queue.hintMixed
+              : words.queue.hintPriced}
         </p>
       ) : null}
       {listed === 0 ? null : (
@@ -953,6 +972,29 @@ function Queue({
             ...queue.withDj.map((item) => ({ item, withDj: true })),
             ...queue.waiting.map((item) => ({ item, withDj: false })),
           ].map(({ item, withDj }) => {
+            /**
+             * What the join button says and what a screen reader calls it. The button is drawn only
+             * on a waiting row (`!withDj` below), so there `place === null` is freeness (D165) and
+             * nothing else — see the note on the place line above. A paid row names **tonight's**
+             * price, the one its join is charged (D197), never the row's own: the queue file carries
+             * no amount (rule 3) and showing one would say what another guest paid (D162). Each
+             * accessible name opens with the visible label (WCAG 2.5.3).
+             */
+            const join =
+              amount === null
+                ? {
+                    label: words.queue.support,
+                    name: words.queue.supportSong(item.title, item.artist),
+                  }
+                : item.place === null
+                  ? {
+                      label: words.queue.supportFree,
+                      name: words.queue.supportSongFree(item.title, item.artist),
+                    }
+                  : {
+                      label: words.queue.supportPaid(amount),
+                      name: words.queue.supportSongPaid(item.title, item.artist, amount),
+                    }
             return (
               <li key={item.id} data-testid="queue-item" className="sg-queue-item">
                 <p className="sg-song">{item.title}</p>
@@ -962,11 +1004,21 @@ function Queue({
                     **Which list it came from says whether it is with the DJ**, never a missing
                     place: a free request has no place whatever it is doing (D165), so reading one as
                     "with the DJ" would put the whole of a price-less venue's queue in the DJ's set
-                    and take every second ask off it (D196). A waiting request with no place says
-                    nothing of where it stands, because there is nothing true to say. */}
+                    and take every second ask off it (D196).
+                    **That split is what makes the free line safe** (#992): `place === null` means
+                    two different things in the published file — a free request in `waiting` (D165)
+                    and *every* row under `with_dj`, paid ones included (D164) — so only a row that
+                    reached the second branch is known to be free. Do not fold the two tests
+                    together, or a paid row with the DJ is marked free.
+                    At a price-less venue the line is left off: there every request is free (D196),
+                    so saying it of each row says nothing. */}
                 {withDj ? (
                   <p className="sg-place">{words.queue.withDj}</p>
-                ) : item.place === null ? null : (
+                ) : item.place === null ? (
+                  amount === null ? null : (
+                    <p className="sg-place">{words.queue.freeRow}</p>
+                  )
+                ) : (
                   <p className="sg-place">{words.queue.place(item.place)}</p>
                 )}
                 <p className="sg-hint">{words.queue.wanted(item.supporters)}</p>
@@ -980,12 +1032,12 @@ function Queue({
                     type="button"
                     className="sg-quiet"
                     data-testid="queue-support"
-                    aria-label={words.queue.supportSong(item.title, item.artist)}
+                    aria-label={join.name}
                     disabled={songs.supporting !== null}
                     aria-busy={songs.supporting === item.id}
                     onClick={() => songs.support(item.id)}
                   >
-                    {songs.supporting === item.id ? words.queue.supporting : words.queue.support}
+                    {songs.supporting === item.id ? words.queue.supporting : join.label}
                   </button>
                 ) : null}
               </li>
