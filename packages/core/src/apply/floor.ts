@@ -140,6 +140,11 @@ export type FloorApplied =
       readonly barsSkipped: number
       /** The codes of tables the mirror archived (their files must go). */
       readonly retiredTokens: readonly string[]
+      /**
+       * The reading archived a zone or brought one back (D198): the venue's booking file, which
+       * offers its zones, must follow (the caller queues it after this commits).
+       */
+      readonly zonesChanged: boolean
       /** The connector's declaration was recorded because it changed (#78). */
       readonly capabilitiesRecorded: boolean
     }
@@ -205,7 +210,10 @@ export async function applyFloor(
     const listedTables = serving.filter((table) => !claimed.has(table.ref.pos))
 
     const placeResult = await writePlaces(tx, tenantId, input, listedTables, now)
-    const mirror = await mirrorPlaces(tx, tenantId, venueId, input, now)
+    // D198 §2: a reading that concluded (it lists tables and was not held) archives the zones
+    // left with no live table; one that concluded nothing archives none (rule 6, D194 §10).
+    const concluded = placeResult.held === null && listedTables.length > 0
+    const mirror = await mirrorPlaces(tx, tenantId, venueId, input, now, concluded)
     const tableOf = new Map(
       (
         await tx
@@ -243,6 +251,7 @@ export async function applyFloor(
       skippedClaimed: serving.length - listedTables.length,
       barsSkipped: barResult.skipped,
       retiredTokens: mirror.retiredTokens,
+      zonesChanged: mirror.zonesChanged,
       capabilitiesRecorded,
     } as const
   })
@@ -428,6 +437,7 @@ async function mirrorPlaces(
   venueId: string,
   input: ApplyFloorInput,
   now: Date,
+  sweepEmptyZones: boolean,
 ) {
   const rows = await tx
     .select()
@@ -437,6 +447,7 @@ async function mirrorPlaces(
     tenantId,
     venueId,
     now,
+    sweepEmptyZones,
     places: rows.map((row) => ({
       id: row.id,
       placeNum: row.placeNum,
@@ -462,6 +473,7 @@ async function mirrorPlaces(
     created,
     retiredTokens: mirrored.retiredTokens,
     newTables: mirrored.tablesCreated + mirrored.tablesRevived,
+    zonesChanged: mirrored.areasArchived.length > 0 || mirrored.areasRevived > 0,
   }
 }
 

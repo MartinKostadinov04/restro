@@ -220,8 +220,9 @@ export interface FloorEnvironment {
   readonly log: Logger
   readonly now: () => Date
   /**
-   * Queues a job (pg-boss `send`): the token job that removes the code files of archived tables.
-   * Left out (some tests), the files wait for the next change to a table.
+   * Queues a job (pg-boss `send`): the token job that removes the code files of archived tables,
+   * and the booking file's when a zone was archived or came back (D198). Left out (some tests),
+   * the files wait for the next change.
    */
   readonly enqueue?: Enqueue
 }
@@ -458,6 +459,7 @@ export async function readFloorOf(
   // payment (a later complete reading tries those again).
   let archived = 0
   let archiveLeft = 0
+  let zonesArchived = 0
   for (let at = 0; at < applied.dueForArchive.length; at += MAX_GONE_TABLES) {
     const tableIds = applied.dueForArchive.slice(at, at + MAX_GONE_TABLES)
     try {
@@ -468,6 +470,7 @@ export async function readFloorOf(
       } else {
         archived += countOf(result.details.archived)
         archiveLeft += countOf(result.details.left)
+        zonesArchived += countOf(result.details.zonesArchived)
       }
     } catch (error) {
       stepsRefused += 1
@@ -511,6 +514,10 @@ export async function readFloorOf(
     )
   }
   if (retired.length > 0) await queueRetiredFiles(env, tenantId, applied.venueId, retired)
+  // A zone archived or brought back (D198): the booking file offers the venue's zones.
+  if (applied.zonesChanged || zonesArchived > 0) {
+    await queueBookingFile(env, tenantId, applied.venueId)
+  }
 
   // A held absence conclusion is said by `absence_held` (the history's "Held" badge and its line).
   const notes: RunNoteCode[] = [
@@ -580,6 +587,25 @@ async function queueRetiredFiles(
       // The tables are archived; only their files are late.
       env.log.error({ err: error }, 'the table token job could not be queued')
     }
+  }
+}
+
+/** Queues the venue's booking file job (`publish-booking`, #577), after the change committed. */
+async function queueBookingFile(
+  env: FloorEnvironment,
+  tenantId: string,
+  venueId: string,
+): Promise<void> {
+  if (env.enqueue === undefined) return
+  try {
+    const booking = prepareJob(JOB_NAMES.publishBooking, { tenantId, venueId })
+    await env.enqueue(JOB_NAMES.publishBooking, booking.data, {
+      singletonKey: booking.singletonKey,
+      ...(booking.group === undefined ? {} : { group: booking.group }),
+    })
+  } catch (error) {
+    // The zones are written; only the booking file is late, until its next change.
+    env.log.error({ err: error }, 'the booking file job could not be queued')
   }
 }
 

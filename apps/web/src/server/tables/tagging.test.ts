@@ -37,10 +37,19 @@ describe.skipIf(!hasDatabase)(
     let venue: Venue
     let spy: { mockRestore: () => void }
     const sent: { name: string; data: Record<string, unknown> }[] = []
+    /** The jobs queued inside a change's own transaction (`enqueueIn`). */
+    const inTx: { name: string; data: Record<string, unknown> }[] = []
+    let integrationId = ''
     const services: TablesServices = {
       enqueue: async (name, data) => {
         sent.push({ name, data: data as Record<string, unknown> })
         return 'job-1'
+      },
+      enqueueIn: async (queue, name, data) => {
+        // A real queue executor of the change's transaction: the job rides in it.
+        expect(typeof queue.executeSql).toBe('function')
+        inTx.push({ name, data: data as Record<string, unknown> })
+        return 'job-in-tx'
       },
       sealPublicKey: SEAL_PUBLIC_KEY,
     }
@@ -111,9 +120,7 @@ describe.skipIf(!hasDatabase)(
         name: 'Tagging venue',
         slug: testSlug('tagging'),
       })
-      const integrationId = (
-        await createIntegration(app, tenant, { kind: 'barsy', host: 'tg.test' })
-      ).id
+      integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'tg.test' })).id
       await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 7, name: 'Barsy seven' }])
       await mapBarsyVenue(app, tenant, integrationId, 7, venue.id)
       await upsertPlaces(
@@ -267,6 +274,48 @@ describe.skipIf(!hasDatabase)(
       const result = await removeGone(context(), services, [id('2'), id('5')])
       expect(result).toEqual({ ok: true, queued: true, archived: 0, left: 0 })
       expect((await row('2'))?.archived).toBe(false)
+    })
+
+    it('queues the booking file in the same transaction when Remove now takes a zone’s last table, and not otherwise (D198)', async () => {
+      // A second hall with one table; table 6 stays gone (not listed).
+      const listed = ['1', '2', '3', '4', '5'].map((place) => ({
+        placeId: place,
+        placeNum: place,
+        salonName: 'Main hall',
+        isPublic: place !== '4',
+      }))
+      await upsertPlaces(
+        app,
+        tenant,
+        integrationId,
+        7,
+        [...listed, { placeId: '7', placeNum: '7', salonName: 'Garden', isPublic: true }],
+        { pagesOk: [true] },
+      )
+      const { rows } = await owner.query<{ id: string }>(
+        `select id from restro.tables where venue_id = $1 and number = '7'`,
+        [venue.id],
+      )
+      ids.set('7', rows[0]?.id as string)
+
+      // Main hall keeps live tables: its zone stays, and nothing is queued for the booking file.
+      await gone('4')
+      inTx.length = 0
+      expect(await removeGone(context(), services, [id('4')])).toMatchObject({ archived: 1 })
+      expect(inTx).toEqual([])
+
+      // The Garden's only table goes: the zone goes with it, and the booking file follows.
+      await gone('7')
+      expect(await removeGone(context(), services, [id('7')])).toMatchObject({ archived: 1 })
+      expect(inTx).toEqual([
+        { name: JOB_NAMES.publishBooking, data: { tenantId: tenant, venueId: venue.id } },
+      ])
+      const { rows: garden } = await owner.query<{ archived: boolean }>(
+        `select archived_at is not null as archived from restro.areas
+          where venue_id = $1 and name = 'Garden'`,
+        [venue.id],
+      )
+      expect(garden).toEqual([{ archived: true }])
     })
   },
 )

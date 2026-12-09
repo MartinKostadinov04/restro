@@ -475,6 +475,76 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     ])
   })
 
+  it('queues the booking file when a zone goes with its last table, and not for a read that changes no zone (D198)', async () => {
+    resetSim()
+    const demo = await venue('Zone Bar', await liveInstance())
+    const capture = () => {
+      const sent: { name: string; data: unknown }[] = []
+      return {
+        sent,
+        env: {
+          ...env(),
+          enqueue: async (name: string, data: unknown) => {
+            sent.push({ name, data })
+            return null
+          },
+        },
+      }
+    }
+    const readWith = async (environment: ReturnType<typeof capture>['env']) => {
+      simClock.advance(1100)
+      return readFloorOf(
+        environment,
+        { tenantId, integrationId: demo.integrationId, venueId: demo.venueId },
+        { sim: policy, budgets: simBudgets(simClock) },
+      )
+    }
+    const bookingJobs = (sent: readonly { name: string }[]) =>
+      sent.filter((job) => job.name === JOB_NAMES.publishBooking)
+
+    // The first read makes the zones; a zone made is no zone archived or brought back.
+    const first = capture()
+    await readWith(first.env)
+    expect(bookingJobs(first.sent)).toEqual([])
+
+    // One hall leaves the POS: its tables are gone (still live), so its zone stays.
+    const state = sim.host.engine.state
+    const hall = state.tables[0]?.hall as string
+    const zoneOf = () =>
+      query<{ archived: boolean }>(
+        `select archived_at is not null as archived from restro.areas where venue_id = $1 and name = $2`,
+        [demo.venueId, hall],
+      )
+    for (let at = state.tables.length - 1; at >= 0; at--) {
+      if (state.tables[at]?.hall === hall) state.tables.splice(at, 1)
+    }
+    const goneRead = capture()
+    await readWith(goneRead.env)
+    expect(bookingJobs(goneRead.sent)).toEqual([])
+    expect(await zoneOf()).toEqual([{ archived: false }])
+
+    // A week and three readings on, the automatic archive takes them and the zone with them.
+    await query(
+      `update restro.places set missing_since = now() - interval '8 days', missing_reads = 2
+        where integration_id = $1 and state = 'missing'`,
+      [demo.integrationId],
+    )
+    const archiveRead = capture()
+    expect(await readWith(archiveRead.env)).toMatchObject({ kind: 'read' })
+    expect(await zoneOf()).toEqual([{ archived: true }])
+    expect(bookingJobs(archiveRead.sent)).toEqual([
+      {
+        name: JOB_NAMES.publishBooking,
+        data: { tenantId, venueId: demo.venueId },
+      },
+    ])
+
+    // The next read changes no zone: no booking file job.
+    const quiet = capture()
+    await readWith(quiet.env)
+    expect(bookingJobs(quiet.sent)).toEqual([])
+  })
+
   it('shares one POS instance between two venues that pick their halls or their bars', async () => {
     resetSim()
     const shared = await liveInstance()

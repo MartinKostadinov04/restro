@@ -13,7 +13,9 @@
 // holds (its lease's holder is a payment still on its way or unconfirmed, as the payment queue
 // sees it, or a payment not settled names it). The archive never deletes (D83): it retires the code
 // and keeps the row (`apply/pos-tables.ts`). Each archive answers how many it archived and how many
-// it left; the caller removes the code files (`archivedCodeFiles`).
+// it left; the caller removes the code files (`archivedCodeFiles`). A POS zone whose last live
+// table either archive took goes with it, in the same transaction (D198 §1): archived, never
+// deleted, and back with its hall.
 //
 // Locks, in the ledger's order (`lock-order.ts`): the venue row FOR UPDATE (the engine:
 // `venueLock: 'update'`), so a floor reading, which takes it FOR SHARE before it writes a place,
@@ -25,6 +27,7 @@ import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { archiveTablesIn, linkPosTableIn } from '../apply/pos-tables'
+import { archiveEmptyZonesIn } from '../apply/till-tables'
 import { idSchema } from '../ids'
 import { defineCommand, type ServiceTx } from './definition'
 import { tableIsGone } from './guest-tables'
@@ -144,6 +147,12 @@ async function archiveGone(
     tableIds: free,
     now: stx.now,
   })
+  // D198 §1: a zone goes with its last table. `zonesArchived` tells the caller the venue's booking
+  // file, which offers its zones, must follow.
+  const zones =
+    result.archived.length > 0
+      ? await archiveEmptyZonesIn(stx.tx, { venueId: stx.venueId, now: stx.now })
+      : []
   if (result.archived.length > 0) {
     await stx.log({
       kind: 'settings.changed',
@@ -151,7 +160,13 @@ async function archiveGone(
       details: { archived: result.archived.length, left },
     })
   }
-  return accepted(null, { details: { archived: result.archived.length, left } })
+  return accepted(null, {
+    details: {
+      archived: result.archived.length,
+      left,
+      ...(zones.length > 0 ? { zonesArchived: zones.length } : {}),
+    },
+  })
 }
 
 /** `tables.remove_gone` (D195 §2): the owner's Remove now, for the gone tables shown to them. */

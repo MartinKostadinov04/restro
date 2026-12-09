@@ -1103,6 +1103,22 @@ export async function syncPlaces(target: {
         env.log.error({ err: error }, 'the table token job could not be queued')
       }
     }
+    // A zone archived or brought back (D198): the venue's booking file offers its zones.
+    if (stored.zonesChanged) {
+      try {
+        const booking = prepareJob(JOB_NAMES.publishBooking, {
+          tenantId: session.tenantId,
+          venueId: venue.venueId,
+        })
+        await env.enqueue(JOB_NAMES.publishBooking, booking.data, {
+          singletonKey: booking.singletonKey,
+          ...(booking.group === undefined ? {} : { group: booking.group }),
+        })
+      } catch (error) {
+        // The zones are written; only the booking file is late, until its next change.
+        env.log.error({ err: error }, 'the booking file job could not be queued')
+      }
+    }
     return { counters, notes, read: true }
   } catch (error) {
     if (error instanceof AuthRefused) throw error
