@@ -204,7 +204,7 @@ export type SongWithdrawRequest = z.output<typeof SongWithdrawRequestSchema>
 
 /**
  * `POST /api/songs/support` (#528, spec #520 feature set 8): a request somebody else already asked
- * for, asked for again at the same one price (row 1.5). It names the request and nothing about
+ * for, asked for again at the venue's current price (row 1.5, D197). It names the request and nothing about
  * money: there is no amount to send, because there is only ever the venue's one price. No table
  * (D170).
  */
@@ -263,7 +263,7 @@ export const SongAskReplySchema = z.discriminatedUnion('ok', [
   z.strictObject({
     ok: z.literal(true),
     songRequestId: idSchema('sq'),
-    /** He joined a request that was already made, at the same price (row 1.5, D166). */
+    /** They joined a request that was already made, at the venue's current price (row 1.5, D166, D197). */
     supported: z.boolean(),
     /** The handle of the card form's payment, which the page keeps in its tab. Null on a free one. */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
@@ -648,7 +648,7 @@ export interface SongsBinding {
    * not read it — a venue that has never taken a request has no file, which is not an error.
    */
   readonly queue: SongQueueView | null
-  /** Adds an ask to a request somebody else asked for, at the same one price (row 1.5, D166). */
+  /** Adds an ask to a request somebody else asked for, at the venue's current price (row 1.5, D166, D197). */
   readonly support: (songRequestId: string) => void
   /** The id of the request being added to, or null. */
   readonly supporting: string | null
