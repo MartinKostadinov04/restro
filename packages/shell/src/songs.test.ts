@@ -610,9 +610,11 @@ describe('the queue’s words (#528)', () => {
     }
   })
 
-  it('says the venue’s one price once, where he is about to commit to it (D162)', () => {
-    expect(songStringsFor('en_US').queue.hint('€5.00')).toContain('€5.00')
-    expect(songStringsFor('bg_BG').queue.hint('5,00 €')).toContain('5,00 €')
+  // The price moved from the line above the list to the button of each paid row (#992, D197): it is
+  // still said once, and now on the control the guest taps. Same intent, new home.
+  it('says tonight’s price once, on the button they are about to commit with (D162, D197)', () => {
+    expect(songStringsFor('en_US').queue.supportPaid('€5.00')).toContain('€5.00')
+    expect(songStringsFor('bg_BG').queue.supportPaid('5,00 €')).toContain('5,00 €')
   })
 
   it('asks in the imperative and explains in the polite plural (the 12-01 ruling)', () => {

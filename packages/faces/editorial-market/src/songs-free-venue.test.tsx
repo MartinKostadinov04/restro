@@ -346,16 +346,26 @@ describe('a venue that has a price keeps the paid step (D162)', () => {
   })
 
   it('keeps the queue’s priced line and its hold rule', () => {
-    draw('en_US', { queue: QUEUE, state: PRICED })
+    // A paid row (it has a place, D165), so nothing free is in play and the line is the priced one.
+    // The amount a priced room names is on that row's own button now, not in the line (#992, D197).
+    draw('en_US', { queue: { ...QUEUE, waiting: [queueItem({ place: 1 })] }, state: PRICED })
     const panel = screen.getByRole('region', { name: words.queue.title })
     expect(panel.textContent ?? '').toMatch(MONEY)
-    // The free hint is word for word the second sentence of the priced one, so a priced room says
-    // both and the absence of the free words proves nothing. What only a priced room says is the
-    // whole line, money clause first — so that is what is held here.
-    expect(words.queue.hint('€5.00').endsWith(words.queue.hintFree)).toBe(true)
-    expect(panel.textContent).toContain(words.queue.hint('€5.00'))
+    expect(panel.textContent).toContain(words.queue.hintPriced)
+    expect(panel.textContent).not.toContain(words.queue.hintMixed)
     // This state draws the greeting panel too, which carries a hold rule of its own: the one held
     // here is the list's.
     expect(panel.querySelector('[data-testid="hold-rule"]')).toBeTruthy()
+  })
+
+  // The free line is word for word the closing sentence of each priced line, so a guest meets the
+  // same rule whichever one they read (the wording owner's own requirement, #992). Both lines and
+  // both languages, read from the live strings so a mistyped one fails here.
+  it('closes every priced line on the free line, word for word, in both languages', () => {
+    for (const [, locale] of LANGUAGES) {
+      const queue = stringsFor(locale).songs.queue
+      expect(queue.hintPriced.endsWith(queue.hintFree)).toBe(true)
+      expect(queue.hintMixed.endsWith(queue.hintFree)).toBe(true)
+    }
   })
 })

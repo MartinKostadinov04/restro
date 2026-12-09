@@ -3,8 +3,16 @@
 // here is what the ticket's acceptance asks of the screen: an "Ask for it too" button on a waiting
 // request that is not already theirs, none on one that is with the DJ (that set does not move,
 // D164) and none on one they already asked for (a guest counts once, D166) — and **no amount
-// anywhere on it** (row 1.3: one price, no bidding, so the queue never shows what anybody paid).
-import type { SongQueueView, SongsBinding, SongsState } from '@restro/shell'
+// against any request** (row 1.3: one price, no bidding, so the queue never shows what anybody
+// paid). The one figure on the panel is tonight's price, which is what a join is charged (D197),
+// and since #992 it is said on the button the guest taps rather than in a line above the list:
+// their own tap's amount, not an amount shown to a third party (D162).
+import {
+  type SongQueueView,
+  type SongsBinding,
+  type SongsState,
+  songAmountText,
+} from '@restro/shell'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -107,8 +115,10 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     expect(screen.getAllByTestId('queue-item')).toHaveLength(3)
     const buttons = screen.getAllByTestId('queue-support')
     expect(buttons).toHaveLength(1)
-    // The one button is on the waiting request they have not asked for yet.
-    expect(buttons[0]?.getAttribute('aria-label')).toBe('Ask for it too: Song A by Artist A')
+    // The one button is on the waiting request they have not asked for yet. It is a paid row — it
+    // has a place, which only a paid request does (D165) — so the name carries tonight's price,
+    // which is what that join is charged (#992, D197), and opens with the visible label (WCAG 2.5.3).
+    expect(buttons[0]?.getAttribute('aria-label')).toBe('Ask for it too, €5.00: Song A by Artist A')
     // Their own is marked instead of offered a second ask.
     expect(screen.getAllByTestId('queue-mine')).toHaveLength(1)
   })
@@ -120,13 +130,19 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     expect(support).toHaveBeenCalledExactlyOnceWith(WAITING)
   })
 
-  it('shows no amount against any request: one price, named once, and no bidding (row 1.3)', () => {
+  // Row 1.3 is held where it was aimed: no request's **own** amount is shown and nobody's payment
+  // is. Where the one price is said has moved (#992, D197): onto the button the guest taps, instead
+  // of a line above the list that claimed every row cost it — which stopped being true of a free
+  // row. So the row's own lines are read here with the button's label taken out of them.
+  it('shows no amount against any request: one price, named once on the button (row 1.3)', () => {
     draw(bind())
     for (const row of screen.getAllByTestId('queue-item')) {
-      expect(row.textContent ?? '').not.toMatch(/€|5\.00|EUR/)
+      const join = row.querySelector('[data-testid="queue-support"]')?.textContent ?? ''
+      expect((row.textContent ?? '').replace(join, '')).not.toMatch(/€|5\.00|EUR/)
     }
-    // The venue's single price is said once, in the panel's own line, not per request.
+    // Said once, and on the control they commit with. The line above the list names no amount now.
     expect(screen.getAllByText(/€5\.00/)).toHaveLength(1)
+    expect(screen.getByTestId('queue-support').textContent).toBe('Ask for it too, €5.00')
   })
 
   it('counts guests, and says where a request stands as a place, never as a time (D165)', () => {
@@ -216,9 +232,14 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     expect(marks(panel())).toHaveLength(1)
   })
 
+  // The price on the button did not cost the imperative: the label still opens on Поискай (rule 12).
+  // The amount comes from the formatter, because the Bulgarian one writes it with a non-breaking
+  // space a literal here would silently get wrong.
   it('asks in Bulgarian in the imperative, and explains in the polite plural', () => {
     draw(bind(), 'bg_BG')
-    expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe('Поискай я')
+    expect(screen.getAllByTestId('queue-support')[0]?.textContent).toBe(
+      `Поискай я за ${songAmountText(500, 'EUR', 'bg_BG')}`,
+    )
     expect(screen.getByTestId('queue-mine').textContent).toBe('Вече поискахте тази песен.')
   })
 })
