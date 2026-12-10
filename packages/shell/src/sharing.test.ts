@@ -31,6 +31,7 @@ import {
   shareProgressText,
   shareScreen,
   shareStartCommand,
+  shareTimeLeft,
   shareTotals,
 } from './sharing'
 import { stringsFor } from './strings'
@@ -250,6 +251,32 @@ describe('the screens', () => {
     }
   })
 
+  it('reads a share being let go as its ending, never covered or paying, on a phone with no part (#987 item 3)', () => {
+    for (const reason of ['expired', 'cancelled', 'withdrawn', 'bill_changed'] as const) {
+      const screen = shareScreen(shareView({ state: 'cancelling', reason, mine: null }))
+      expect(screen, reason).toEqual({
+        kind: 'ended',
+        end: reason,
+        again: reason === 'bill_changed',
+      })
+      expect(['closing', 'settled', 'paid']).not.toContain(screen.kind)
+    }
+  })
+
+  it('tells a guest who took their part back what became of the share (#987 item 6)', () => {
+    const gaveBack = shareHold({ state: 'released', reason: 'withdrawn', form: null })
+    // The others paid the bill: it is paid, not "Nothing was charged".
+    expect(shareScreen(shareView({ state: 'captured', mine: gaveBack })).kind).toBe('settled')
+    // The others covered it and the bill is being paid.
+    expect(shareScreen(shareView({ state: 'closed', mine: gaveBack })).kind).toBe('closing')
+    // The bill changed: the share's reason wins over the guest's own, with "Start again".
+    expect(
+      shareScreen(shareView({ state: 'released', reason: 'bill_changed', mine: gaveBack })),
+    ).toEqual({ kind: 'ended', end: 'bill_changed', again: true })
+    // Still gathering: back to the share.
+    expect(shareScreen(shareView({ mine: gaveBack })).kind).toBe('open')
+  })
+
   it('says "the bill changed" only for that ending, and nothing was charged for the others', () => {
     expect(shareEndText(words, 'bill_changed')).toBe('The bill changed. Nothing was charged.')
     for (const end of ['expired', 'cancelled', 'withdrawn', 'other'] as const) {
@@ -268,6 +295,22 @@ describe('what the screens say', () => {
     expect(at('2026-11-25T23:31:00.000Z')).toBe(null)
     expect(shareMinutesLeft(null, Date.now())).toBe(null)
     expect(shareMinutesLeft('not a time', Date.now())).toBe(null)
+  })
+
+  it('reads the time as ending, never "1 min", once the deadline passed while the share gathers (#987 item 7)', () => {
+    const endsAt = '2026-11-25T23:30:00.000Z'
+    const at = (iso: string, state: ShareView['state'] = 'awaiting_guest') =>
+      shareTimeLeft({ endsAt, state }, Date.parse(iso))
+    expect(at('2026-11-25T23:20:00.000Z')).toEqual({ kind: 'minutes', minutes: 10 })
+    expect(at('2026-11-25T23:29:30.000Z')).toEqual({ kind: 'minutes', minutes: 1 })
+    expect(at('2026-11-25T23:30:00.000Z')).toEqual({ kind: 'ending' })
+    expect(at('2026-11-25T23:34:00.000Z')).toEqual({ kind: 'ending' })
+    // Covered, or let go: the share's own screen says so, and no time line shows.
+    expect(at('2026-11-25T23:34:00.000Z', 'closed')).toBe(null)
+    expect(at('2026-11-25T23:34:00.000Z', 'cancelling')).toBe(null)
+    // No part taken yet: no deadline, no time line.
+    expect(shareTimeLeft({ endsAt: null, state: 'awaiting_guest' }, Date.now())).toBe(null)
+    expect(shareTimeLeft({ endsAt: 'not a time', state: 'awaiting_guest' }, Date.now())).toBe(null)
   })
 
   it('says what the table has covered of the shared amount, in the guest language', () => {

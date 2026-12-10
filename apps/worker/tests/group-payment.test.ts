@@ -682,10 +682,11 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       })
     }
     expect(await holdsOf(id)).toEqual([])
-    // Once €40 is held, a part above the €60 left is refused too.
+    // Once €40 is held, a part above the €60 left is refused too, with the €60 the server read, so
+    // the phone words what is left now and not its own figure from before (#987 item 7).
     await holding(id, 4_000)
     expect(await askHold(id, 6_001)).toMatchObject({
-      result: { status: 'rejected', code: 'above_share' },
+      result: { status: 'rejected', code: 'above_share', leftMinor: 6_000 },
     })
   })
 
@@ -768,7 +769,11 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       const answers = await Promise.all([askHold(id, 'rest'), askHold(id, 'rest')])
       const accepted = answers.filter((a) => a.ok && a.result.status === 'accepted')
       expect(accepted).toHaveLength(1)
-      expect(answers.filter((a) => a.ok && a.result.status === 'rejected')).toHaveLength(1)
+      // The phone that lost is told the others have the whole amount, not about the smallest card
+      // payment (#987 item 7).
+      expect(answers.filter((a) => a.ok && a.result.status === 'rejected')).toMatchObject([
+        { result: { status: 'rejected', code: 'share_covered', leftMinor: 0 } },
+      ])
       expect((await holdsOf(id)).length).toBe(2)
     })
 

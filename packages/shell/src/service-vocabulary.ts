@@ -123,6 +123,8 @@ export const GUEST_REFUSAL_CODES = [
   'prepayment_reserved',
   /** Split the amount: the share is no longer taking parts (covered, or let go). */
   'share_over',
+  /** Split the amount: nothing is left to claim, the others' parts take the whole amount. */
+  'share_covered',
   /** Split the amount: the part asked for is above what is left of the shared amount. */
   'above_share',
   /** Split the amount: the part would leave the others a rest nobody could pay. */

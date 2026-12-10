@@ -296,7 +296,15 @@ export function shareScenarios(): readonly ShareScenario[] {
     only('entered', 'closing'),
     only('checked', 'closing'),
     only('closed', 'closing'),
-    only('cancelling', 'closing'),
+    // Every hold is being let go: ending, worded by the share's reason, never covered (#987 item 3).
+    { ...only('cancelling', 'ended', { reason: 'expired' }), end: 'expired' },
+    { ...only('cancelling', 'ended', { reason: 'cancelled' }), end: 'cancelled' },
+    { ...only('cancelling', 'ended', { reason: 'withdrawn' }), end: 'withdrawn' },
+    {
+      ...only('cancelling', 'ended', { reason: 'bill_changed' }),
+      end: 'bill_changed',
+      again: true,
+    },
     only('captured', 'settled'),
     only('unconfirmed', 'checking'),
     only('stranded', 'checking'),
@@ -332,6 +340,36 @@ export function shareScenarios(): readonly ShareScenario[] {
         hold: { reason: 'expired' },
       }),
       end: 'expired',
+    },
+    // A guest who took their part back follows the share from then on (#987 item 6): the others
+    // covering it, then paying the bill, and the bill changing under it.
+    mine('released', 'closing', {
+      name: 'released:withdrawn:covered',
+      share: { state: 'closed' },
+      hold: { reason: 'withdrawn' },
+    }),
+    mine('released', 'settled', {
+      name: 'released:withdrawn:paid',
+      share: { state: 'captured', heldMinor: 10_900, claimedMinor: 10_900, leftMinor: 0 },
+      hold: { reason: 'withdrawn' },
+    }),
+    {
+      ...mine('released', 'ended', {
+        name: 'released:withdrawn:bill_changed',
+        share: { state: 'released', reason: 'bill_changed' },
+        hold: { reason: 'withdrawn' },
+      }),
+      end: 'bill_changed',
+      again: true,
+    },
+    {
+      ...mine('released', 'ended', {
+        name: 'released:withdrawn:cancelling',
+        share: { state: 'cancelling', reason: 'bill_changed' },
+        hold: { reason: 'withdrawn' },
+      }),
+      end: 'bill_changed',
+      again: true,
     },
   ]
 }

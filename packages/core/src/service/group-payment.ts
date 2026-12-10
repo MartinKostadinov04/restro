@@ -81,6 +81,8 @@ export const SHARE_REFUSALS = [
   ...SHARE_PART_PROBLEMS,
   /** The share is not gathering any more: covered, or let go. */
   'share_over',
+  /** Nothing is left to claim: the others' parts take the whole shared amount (#987 item 7). */
+  'share_covered',
   /** No group payment of this table has that id, or no hold that handle. */
   'unknown_payment',
   /** A tip where the POS can't put one on the receipt. */
@@ -458,6 +460,9 @@ export function shareHold() {
       }
       const claimed = claimedOf(holds)
       const left = shareRestMinor(payment.sharedMinor, claimed)
+      // The others' parts already take the whole amount: a phone that lost the race for "the rest"
+      // is told so, not that its part is below the smallest card payment (#987 item 7).
+      if (left === 0) return refuse('share_covered', { leftMinor: 0 })
       const partMinor = command.part.kind === 'rest' ? left : command.part.minor
       const minimumMinor = minimumOf(stx)
       const problem = sharePartProblem({

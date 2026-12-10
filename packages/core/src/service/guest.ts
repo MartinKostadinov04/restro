@@ -416,6 +416,13 @@ export interface GuestCommandResult {
    * face words ("below_minimum", "rate_limited"). Null for every other answer.
    */
   readonly payFirstRefused: string | null
+  /**
+   * A part of a group payment refused against the shared amount (`above_share`,
+   * `rest_below_minimum`, D160 2.12): what was left to claim when the server read the holds, so
+   * the phone words the amount as it is now, not as it saw it before the race (#987 item 7). Left
+   * out of every other answer.
+   */
+  readonly leftMinor?: number | null
 }
 
 /** Why a guest is answered with no state at all. */
@@ -1067,6 +1074,10 @@ export function guestResult(
           (typeof result.details.payFirstRefused === 'string'
             ? result.details.payFirstRefused
             : null)),
+    // Only a refused part of a group payment carries it (#987 item 7); every other answer leaves it out.
+    ...(result.status === 'refused' && typeof result.details.leftMinor === 'number'
+      ? { leftMinor: result.details.leftMinor }
+      : {}),
   }
 }
 

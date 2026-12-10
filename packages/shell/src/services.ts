@@ -467,6 +467,13 @@ export interface CommandResult {
    * "rate_limited"). Null or absent for every other answer.
    */
   readonly payFirstRefused?: string | null
+  /**
+   * A part of a group payment refused against the shared amount (`above_share`,
+   * `rest_below_minimum`): what was left to claim when the server read the holds, so the face
+   * words the amount as it is now, not as it saw it before the race (#987 item 7). Absent or null
+   * for every other answer.
+   */
+  readonly leftMinor?: number | null
 }
 
 /* ---------------------------------------------------------------------------------------------

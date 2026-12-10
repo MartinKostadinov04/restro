@@ -27,11 +27,11 @@ import {
   shareBlock,
   shareEndText,
   shareHoldCommand,
-  shareMinutesLeft,
   sharePart,
   sharePartText,
   shareProgressText,
   shareScreen,
+  shareTimeLeft,
   shareTotals,
   type TipChoice,
 } from '@restro/shell'
@@ -113,21 +113,22 @@ function Progress({
   const w = o.words.paying
   const [now, setNow] = useState(() => Date.now())
   // The minutes left are read from the share's own deadline, so a phone that sat on the screen for
-  // a while never shows a stale "10 min left"; it never counts the share out by itself (D72).
+  // a while never shows a stale "10 min left"; past it, the share reads as ending until the server
+  // lets the holds go, never as ended by the phone itself (D72, #987 item 7).
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15_000)
     return () => clearInterval(timer)
   }, [])
-  const minutes = shareMinutesLeft(share.endsAt, now)
+  const time = shareTimeLeft(share, now)
   return (
     <>
       <p className="ro-sum" data-slot="share.progress">
         <span>{shareProgressText(w, share, o.locale)}</span>
         <b>{money(share.leftMinor)}</b>
       </p>
-      {minutes === null ? null : (
+      {time === null ? null : (
         <p className="ro-allergy" data-slot="share.time">
-          {w.share.minutesLeft(minutes)}
+          {time.kind === 'minutes' ? w.share.minutesLeft(time.minutes) : w.share.timeUp}
         </p>
       )}
       {share.lines.length === 0 ? null : (
@@ -176,8 +177,45 @@ function Screen({
   )
 }
 
-/** The table's group payment, from the share that is gathering to what became of this phone's part. */
-export function ShareSheet({ share }: { readonly share: ShareView }) {
+/**
+ * "Paying together" on the bill, while this guest set the share aside with "Back to the bill" and
+ * it still gathers (#987 item 5): one tap brings the share back. The bill under it reads the shared
+ * lines "Being paid" as before.
+ */
+export function ShareReturn({ onReturn }: { readonly onReturn: () => void }) {
+  const o = useServicesRequired()
+  // The "Back to the bill" that was tapped is gone with the share's screen: the focus comes here,
+  // the way back, so it stays inside the sheet.
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    button.current?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="ro-ghost"
+      data-slot="pay.share.return"
+      onClick={onReturn}
+    >
+      {o.words.paying.share.title}
+    </button>
+  )
+}
+
+/**
+ * The table's group payment, from the share that is gathering to what became of this phone's part.
+ * `onAside` is "Back to the bill" while the share still gathers: the bill shows with a way back to
+ * the share (`ShareReturn`, #987 item 5). Absent, that button forgets the share's screen, as it
+ * does on the other screens.
+ */
+export function ShareSheet({
+  share,
+  onAside,
+}: {
+  readonly share: ShareView
+  readonly onAside?: () => void
+}) {
   const o = useServicesRequired()
   const { words, state, locale, run, binding } = o
   const w = words.paying
@@ -216,7 +254,9 @@ export function ShareSheet({ share }: { readonly share: ShareView }) {
           refusalText(words, outcome.result.code, {
             command: command.kind,
             minCard: money(share.minimumMinor),
-            left: money(share.leftMinor),
+            // What is left as the server read it when it refused, not this phone's figure from
+            // before the race (#987 item 7).
+            left: money(outcome.result.leftMinor ?? share.leftMinor),
           }),
         )
       }
@@ -351,7 +391,13 @@ export function ShareSheet({ share }: { readonly share: ShareView }) {
           )}
           <Invite />
           {notice}
-          {back}
+          {onAside === undefined ? (
+            back
+          ) : (
+            <button type="button" className="ro-ghost" data-slot="share.back" onClick={onAside}>
+              {w.backToBill}
+            </button>
+          )}
         </Screen>
       )
     }

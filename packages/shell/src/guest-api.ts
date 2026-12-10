@@ -570,6 +570,12 @@ export const GuestCommandResultSchema = z.strictObject({
    * went, the pay-first lines stayed, and this is the code the face words. Null otherwise.
    */
   payFirstRefused: z.string().max(64).nullable().default(null),
+  /**
+   * A part of a group payment refused against the shared amount (`above_share`,
+   * `rest_below_minimum`): what was left to claim when the server read the holds, so the phone
+   * words the amount as it is now (#987 item 7). Absent on every other answer.
+   */
+  leftMinor: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
 })
 
 /** What `POST /api/guest/actions` answers with 200: the result and the table's fresh state. */
