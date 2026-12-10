@@ -668,11 +668,14 @@ function realSupporters() {
  * filter `standingSupportRows` writes.
  */
 function firstStandingPaymentAt() {
+  // `min(...)` is its own chunk and the rows are theirs: a column at the **top level** of a piece
+  // of SQL that is handed to `select` as a field is written without its table where the select has
+  // one table, and these columns are another table's. Keeping every column one chunk deep is what
+  // keeps the subselect readable to Postgres (`column reference "tenant_id" is ambiguous`).
+  const picked = sql`min(${payments.createdAt})`
   // The column's own decoder, because a bare expression is handed back as the driver's text: with
   // it, this moment is read exactly as `asked_at` beside it is, and the two can be compared.
-  return sql`(select min(${payments.createdAt}) ${standingSupportRows()})`.mapWith(
-    payments.createdAt,
-  )
+  return sql`(select ${picked} ${standingSupportRows()})`.mapWith(payments.createdAt)
 }
 
 /**
@@ -713,7 +716,9 @@ function newestCommittedPaymentAt() {
     SONG_COMMITTING_PAYMENT_STATES.map((state) => sql`${state}`),
     sql`, `,
   )
-  return sql`(
+  // One nested chunk, columns and all, for the reason `firstStandingPaymentAt` carries: a column at
+  // the top level of SQL handed to `select` as a field loses its table name.
+  const newest = sql`
     select max(${payments.createdAt})
       from ${songSupports}
       join ${payments}
@@ -725,8 +730,8 @@ function newestCommittedPaymentAt() {
        and (${payments.state} in (${committing})
             or (${payments.state} = 'awaiting_guest'
                 and ${payments.sessionEndsAt} is not null
-                and ${payments.sessionEndsAt} > now()))
-  )`.mapWith(payments.createdAt)
+                and ${payments.sessionEndsAt} > now()))`
+  return sql`(${newest})`.mapWith(payments.createdAt)
 }
 
 /**
