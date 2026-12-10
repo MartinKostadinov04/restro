@@ -169,11 +169,11 @@ describe('pay first in the Table manager', () => {
       />,
     )
     expect(within(areaRow(TERRACE)).getByTestId('pay-first-select').textContent).toBe(
-      'Pay first: Off: everything on the bill',
+      'Pay first: Off, everything on the bill',
     )
     const row = await openRow(user, cardOf(TABLE))
     expect(within(row).getByTestId('pay-first-select').textContent).toBe(
-      'Pay first: Same as the area (Off: everything on the bill)',
+      'Pay first: Same as the area (Off, everything on the bill)',
     )
   })
 
@@ -182,7 +182,7 @@ describe('pay first in the Table manager', () => {
       <TablesPanel view={payFirstView({ table: shown({ own: true, level: 'table' }) })} />,
     )
     expect(within(cardOf(TABLE)).getByTestId('table-own-pay-first').textContent).toBe(
-      'Pay first: On: guests pay when they order',
+      'Pay first: On, guests pay when they order',
     )
     expect(within(cardOf(PLAIN)).queryByTestId('table-own-pay-first')).toBeNull()
     // No picker is drawn on a card: the Overrides badge lives in the dialog.
@@ -195,7 +195,7 @@ describe('pay first in the Table manager', () => {
       <TablesPanel view={payFirstView({ table: shown({ own: false, level: 'table' }) })} />,
     )
     expect(within(cardOf(TABLE)).getByTestId('table-own-pay-first').textContent).toBe(
-      'Pay first: Off: everything on the bill',
+      'Pay first: Off, everything on the bill',
     )
   })
 
@@ -205,11 +205,11 @@ describe('pay first in the Table manager', () => {
     const row = await openRow(user, cardOf(TABLE))
     await user.click(within(row).getByTestId('pay-first-select'))
     expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
-      'Same as the venue (On: guests pay when they order)',
-      'On: guests pay when they order',
-      'Off: everything on the bill',
+      'Same as the venue (On, guests pay when they order)',
+      'On, guests pay when they order',
+      'Off, everything on the bill',
     ])
-    await user.click(screen.getByRole('option', { name: 'Off: everything on the bill' }))
+    await user.click(screen.getByRole('option', { name: 'Off, everything on the bill' }))
     await waitFor(() =>
       expect(savePayFirstAction).toHaveBeenCalledWith({
         venueId: VENUE_ID,
@@ -218,11 +218,11 @@ describe('pay first in the Table manager', () => {
     )
     // The Select shows the choice before the server answers.
     expect(within(row).getByTestId('pay-first-select').textContent).toBe(
-      'Pay first: Off: everything on the bill',
+      'Pay first: Off, everything on the bill',
     )
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
     const [message, options] = vi.mocked(toast.success).mock.calls[0] ?? []
-    expect(message).toBe('Pay first for table 2: Off: everything on the bill')
+    expect(message).toBe('Pay first for table 2: Off, everything on the bill')
     const undo = (options as { action: { label: string; onClick: () => void } }).action
     expect(undo.label).toBe('Undo')
     undo.onClick()
@@ -239,7 +239,7 @@ describe('pay first in the Table manager', () => {
     renderWithIntl(
       <TablesPanel view={payFirstView({ area: shown({ own: false, level: 'area' }) })} />,
     )
-    await choose(user, areaRow(TERRACE), 'On: guests pay when they order')
+    await choose(user, areaRow(TERRACE), 'On, guests pay when they order')
     await waitFor(() =>
       expect(savePayFirstAction).toHaveBeenCalledWith({
         venueId: VENUE_ID,
@@ -262,14 +262,14 @@ describe('pay first in the Table manager', () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
     const row = await openRow(user, cardOf(TABLE))
-    await choose(user, row, 'On: guests pay when they order')
+    await choose(user, row, 'On, guests pay when they order')
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
       "Couldn't save. Check the connection and try again.",
     )
     await waitFor(() =>
       expect(within(row).getByTestId('pay-first-select').textContent).toBe(
-        'Pay first: Same as the venue (On: guests pay when they order)',
+        'Pay first: Same as the venue (On, guests pay when they order)',
       ),
     )
     expect(within(row).queryByTestId('pay-first-overrides')).toBeNull()
@@ -280,7 +280,7 @@ describe('pay first in the Table manager', () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
     const row = await openRow(user, cardOf(TABLE))
-    await choose(user, row, 'On: guests pay when they order')
+    await choose(user, row, 'On, guests pay when they order')
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
       'This table, area or venue is not there any more. Reload the page.',
@@ -293,7 +293,7 @@ describe('pay first in the Table manager', () => {
       <TablesPanel view={payFirstView({ table: shown({ own: true, level: 'table' }) })} />,
     )
     const row = await openRow(user, cardOf(TABLE))
-    await choose(user, row, 'On: guests pay when they order')
+    await choose(user, row, 'On, guests pay when they order')
     expect(savePayFirstAction).not.toHaveBeenCalled()
   })
 
@@ -308,7 +308,7 @@ describe('pay first in the Table manager', () => {
     expect(within(hallOf(TERRACE)).getAllByTestId('pay-first-text')).toHaveLength(1)
     expect(screen.getAllByTestId('pay-first-text')).toHaveLength(1)
     expect(within(cardOf(TABLE)).getByTestId('table-own-pay-first').textContent).toBe(
-      'Pay first: On: guests pay when they order',
+      'Pay first: On, guests pay when they order',
     )
     await user.click(within(cardOf(TABLE)).getByTestId('table-menu'))
     expect(await screen.findByTestId('toggle-hidden')).toBeTruthy()

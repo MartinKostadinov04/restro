@@ -25,8 +25,8 @@ test.setTimeout(240_000)
 const OWNER = 'paying-owner@demo-club.test'
 const VIEWER = 'paying-viewer@demo-club.test'
 const PAYING_VENUE = 'Paying Club Sofia'
-const OFF = 'Изключено: всичко по сметката'
-const ON = 'Включено: гостите плащат при поръчка'
+const OFF = 'Изключено, всичко по сметката'
+const ON = 'Включено, гостите плащат при поръчка'
 
 let venueId = ''
 

@@ -1031,9 +1031,18 @@ describe('the pickers behind a card’s "…" (#1036)', () => {
     const card = cardOf(CODED)
     expect(within(card).getByTestId('table-own-menu').textContent).toBe('Menu: Cocktails')
     expect(within(card).getByTestId('table-own-pay-first').textContent).toBe(
-      'Pay first: Off: everything on the bill',
+      'Pay first: Off, everything on the bill',
     )
     expect(within(cardOf(PLAIN)).queryByTestId('table-own-menu')).toBeNull()
+  })
+
+  it('says on the card when a table’s own menu is not published yet, and what guests see', () => {
+    renderWithIntl(<TablesPanel view={ownChoices({ menu: COCKTAILS })} />)
+    const card = cardOf(CODED)
+    expect(within(card).getByTestId('table-own-menu').textContent).toBe('Menu: Cocktails')
+    expect(within(card).getByTestId('table-own-menu-fallback').textContent).toBe(
+      'Not published yet: guests see Main menu for now.',
+    )
   })
 
   it('opens the same Select from the "…", and puts focus back on the "…" after it closes', async () => {

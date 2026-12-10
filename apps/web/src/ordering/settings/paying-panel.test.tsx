@@ -485,7 +485,7 @@ describe('Settings › Paying', () => {
       expect(within(section).queryAllByRole('switch')).toHaveLength(0)
       expect(screen.getByTestId('paying-pf-mode-text').textContent).toContain('On the bill')
       expect(screen.getByTestId('paying-pf-applies-text').textContent).toBe(
-        'On: guests pay when they order',
+        'On, guests pay when they order',
       )
     })
   })

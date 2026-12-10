@@ -462,9 +462,16 @@ export function TableCard({
       </div>
 
       {ownMenu === undefined ? null : (
-        <p className="text-xs text-muted-foreground" data-testid="table-own-menu">
-          {t('route.value', { menu: ownMenu.name })}
-        </p>
+        <div className="grid gap-0.5 text-xs text-muted-foreground">
+          <p data-testid="table-own-menu">{t('route.value', { menu: ownMenu.name })}</p>
+          {row.menu !== null && row.menu.id === ownMenu.id ? null : (
+            <p data-testid="table-own-menu-fallback">
+              {row.menu === null
+                ? t('route.notPublishedNone')
+                : t('route.notPublished', { menu: row.menu.name })}
+            </p>
+          )}
+        </div>
       )}
       {ownPayFirst === null ? null : (
         <p className="text-xs text-muted-foreground" data-testid="table-own-pay-first">
