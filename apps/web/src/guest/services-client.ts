@@ -1491,7 +1491,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       // The share is the table's, not this phone's: only its screen goes. It comes back by itself
       // when it moves (D72), and the polls go on, so the one another phone starts still shows.
       // A share still taking parts is never hidden here: hidden, the guest could not come back to it
-      // until it moved. The face sets it aside itself and keeps "Paying together" on the bill as the
+      // until it moved. The face sets it aside itself and keeps "Back to paying together" on the bill as the
       // way back (#987 item 5).
       if (share === null || share.state === 'awaiting_guest') return
       shareHidden = { id: share.id, state: share.state }

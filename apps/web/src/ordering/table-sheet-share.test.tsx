@@ -107,16 +107,16 @@ describe('a table sharing its bill (#545)', () => {
     const line = screen.getByTestId('sh-share')
     expect(line.tagName).toBe('DD')
     expect(line.previousElementSibling?.tagName).toBe('DT')
-    expect(line.previousElementSibling?.textContent).toBe('Payment')
+    expect(line.previousElementSibling?.textContent).toBe('Group payment')
   })
 
-  it('draws the shared table’s tile calm, never the red "Payment" (#987 item 4)', () => {
+  it('draws the shared table’s tile calm as "Group payment", never the red "Payment" (#987 item 4)', () => {
     open(gathering)
     const shared = screen.getAllByTestId('table-tile')[0] as HTMLElement
     expect(shared.getAttribute('data-state')).toBe('sharing')
     expect(shared.className).not.toMatch(/destructive/)
     expect(shared.className).not.toMatch(/text-info/)
-    expect(shared.textContent).toContain('Payment')
+    expect(shared.textContent).toContain('Group payment')
   })
 
   it('drops the time while no card is held yet, as the time starts with the first hold', async () => {

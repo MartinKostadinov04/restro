@@ -20,7 +20,7 @@ import { ShareReturn, ShareSheet } from './share-sheet'
 export function ServiceSheets() {
   const o = useServices()
   // The share this guest set aside with "Back to the bill" while it gathers (#987 item 5), by its id
-  // and state: the bill shows with "Paying together" to come back, and the share's own screen
+  // and state: the bill shows with "Back to paying together" to come back, and the share's own screen
   // returns by itself once it moves (covered, or let go), as the host's own hiding does (D72).
   const [aside, setAside] = useState<{ readonly id: string; readonly state: string } | null>(null)
   if (o === null) return null
@@ -55,7 +55,7 @@ export function ServiceSheets() {
         {sheet === 'call' ? <CallSheet /> : null}
         {/* A group payment of the table takes the pay sheet over on every phone (D160 §3): the
             others reach it by the QR code or the link, which open the table's page at `#pay`. A
-            guest who went back to the bill while it gathers gets "Paying together" above it. */}
+            guest who went back to the bill while it gathers gets "Back to paying together" above it. */}
         {sheet === 'pay' ? (
           share === null ? (
             <PaySheet />

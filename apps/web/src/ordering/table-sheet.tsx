@@ -254,7 +254,7 @@ export function TableSheet({
       {tile.share === undefined ? null : (
         // The tile's money word as the term, the sharing line as its description (#987 item 7).
         <div className="flex justify-between gap-3">
-          <dt className="shrink-0 text-muted-foreground">{t('w_pay')}</dt>
+          <dt className="shrink-0 text-muted-foreground">{t('w_pay_group')}</dt>
           <dd className="text-right [overflow-wrap:anywhere]" data-testid="sh-share">
             {tile.share.minutesLeft === null
               ? t('sh_share_start', {

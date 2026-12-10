@@ -2285,7 +2285,7 @@ describe('splitting the amount (#544)', () => {
     h.client.start()
     await h.tick()
     h.client.dismissShare()
-    // The face sets it aside and keeps "Paying together" on the bill: the share stays in the state,
+    // The face sets it aside and keeps "Back to paying together" on the bill: the share stays in the state,
     // and the poll stays fast while it gathers.
     expect(h.client.getState().share?.state).toBe('awaiting_guest')
     await h.tick()

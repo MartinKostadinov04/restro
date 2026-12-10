@@ -178,7 +178,7 @@ function Screen({
 }
 
 /**
- * "Paying together" on the bill, while this guest set the share aside with "Back to the bill" and
+ * "Back to paying together" on the bill, while this guest set the share aside with "Back to the bill" and
  * it still gathers (#987 item 5): one tap brings the share back. The bill under it reads the shared
  * lines "Being paid" as before.
  */
@@ -198,7 +198,7 @@ export function ShareReturn({ onReturn }: { readonly onReturn: () => void }) {
       data-slot="pay.share.return"
       onClick={onReturn}
     >
-      {o.words.paying.share.title}
+      {o.words.paying.share.backToShare}
     </button>
   )
 }

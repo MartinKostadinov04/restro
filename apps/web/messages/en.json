@@ -2647,6 +2647,7 @@
     "m_ok_toast": "Card charged {amt}",
     "m_no_toast": "Money released",
     "w_pay": "Payment",
+    "w_pay_group": "Group payment",
     "m_q_till": "Is the order on the till? Check its payment table in {source}.",
     "m_till_ok": "On the till",
     "m_till_no": "Not on the till",

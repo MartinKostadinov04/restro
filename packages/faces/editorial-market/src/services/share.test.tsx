@@ -364,7 +364,7 @@ describe('every state of the share', () => {
 })
 
 describe('going back to the bill while the share gathers (#987 item 5)', () => {
-  it('shows the bill with "Paying together", which brings the share back', () => {
+  it('shows the bill with "Back to paying together", which brings the share back', () => {
     const host = fakeHost({ ...base(), share: shareView() })
     const { sheet } = openPay(host)
     expect(screenOf(sheet)).toBe('open')
@@ -372,7 +372,7 @@ describe('going back to the bill while the share gathers (#987 item 5)', () => {
     // The share is set aside on this phone only; the host forgets nothing.
     expect(host.shareDismissed()).toBe(0)
     expect(screenOf(sheet)).toBeNull()
-    const back = within(sheet).getByRole('button', { name: 'Paying together' })
+    const back = within(sheet).getByRole('button', { name: 'Back to paying together' })
     expect(back.getAttribute('data-slot')).toBe('pay.share.return')
     expect(document.activeElement).toBe(back)
     // The bill offers no second share while this one is on.

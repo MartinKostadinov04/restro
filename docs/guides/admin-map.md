@@ -112,7 +112,7 @@ The baseline rows are D107's, copied from the acceptance walk (`docs/deliverable
 | Take a waiter call (Handled) | 1, no PIN | 1 | Tonight | `tonight/action-rows.tsx` |
 | Mark a paper receipt Brought ("Bring the receipt", "Brought") | 1, no PIN even on the shared tablet (Undo toast) | 1 | Tonight | `tonight/action-rows.tsx` |
 | See that a group payment reached your table (the waiter card of every table it covered, naming its own table) | 0 (the card in Needs you) | 0 | Tonight | `tonight/action-rows.tsx` |
-| See that a table is sharing its bill | 0 (its tile reads "Payment", calm, under any other word) | 0 | Tonight | `tonight/tables-grid.tsx` |
+| See that a table is sharing its bill | 0 (its tile reads "Group payment", calm, under any other word) | 0 | Tonight | `tonight/tables-grid.tsx` |
 | See what a shared bill holds of how much and the time left (never who) | 1 (the tile) | 1 | Tonight | `tonight/table-sheet.tsx` |
 | Cancel sharing (every held card let go, nothing charged; no PIN, as closing a table asks none) | 3 (the tile, "Cancel sharing", the confirmation) | 3 | Tonight | `tonight/table-sheet.tsx` |
 | Say the storno of a refund is made ("Storno done") | 1 on a manager's session, + a manager's PIN on the shared tablet (Undo toast) | 1 | Tonight | `tonight/action-rows.tsx` |

@@ -42,7 +42,7 @@ const TILE = {
   closed: { Icon: CircleDashedIcon, word: 'w_closed' },
   open: { Icon: CircleCheckIcon, word: 'w_open' },
   // A group payment gathering (#987 item 4): the money word, calm, with its own icon; never red.
-  sharing: { Icon: SplitIcon, word: 'w_pay' },
+  sharing: { Icon: SplitIcon, word: 'w_pay_group' },
   paused: { Icon: CirclePauseIcon, word: 'w_paused' },
   check: { Icon: SearchCheckIcon, word: 'w_order' },
   approval: { Icon: HourglassIcon, word: 'w_appr' },
