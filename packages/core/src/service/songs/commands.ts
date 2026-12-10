@@ -52,12 +52,19 @@ import {
   songHoldEmailRefused,
   songHoldUnknown,
 } from './money'
-import { answerSongGreeting, markSongNotPlayed, markSongPlayed, undoSongMark } from './queue'
+import {
+  answerBackersSongGreeting,
+  answerSongGreeting,
+  markSongNotPlayed,
+  markSongPlayed,
+  undoSongMark,
+} from './queue'
 import { replySongReport, reportSongRequest } from './reports'
 import { SONG_DJ_REASONS, SONG_MONEY_REASONS } from './rows'
 import { clearSongPrices, setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
 
 const songRequestId = idSchema('sq')
+const songBackingId = idSchema('sb')
 const songId = idSchema('sg')
 const paymentId = idSchema('py')
 
@@ -293,6 +300,28 @@ export const SONG_COMMANDS = {
     idempotency: 'by_nature',
     handle: (stx, command) =>
       answerSongGreeting(stx, { songRequestId: command.songRequestId, approve: false }),
+  }),
+  // The same two taps on a greeting a **backer** bought (D200, #1028), named by that backing's own
+  // `sb_` id. Their own commands and not the two above with a second id: the request's greeting and
+  // a backer's are never read for each other (D200), and the screen's own guard against that is
+  // that there is no id either command will take for the other.
+  'songs.approve_backing_greeting': defineCommand({
+    schema: z.strictObject({ type: z.literal('songs.approve_backing_greeting'), songBackingId }),
+    origins: ['staff'],
+    permission: 'songs.queue',
+    quickOnSharedDevice: true,
+    idempotency: 'by_nature',
+    handle: (stx, command) =>
+      answerBackersSongGreeting(stx, { songBackingId: command.songBackingId, approve: true }),
+  }),
+  'songs.refuse_backing_greeting': defineCommand({
+    schema: z.strictObject({ type: z.literal('songs.refuse_backing_greeting'), songBackingId }),
+    origins: ['staff'],
+    permission: 'songs.queue',
+    quickOnSharedDevice: true,
+    idempotency: 'by_nature',
+    handle: (stx, command) =>
+      answerBackersSongGreeting(stx, { songBackingId: command.songBackingId, approve: false }),
   }),
   // How many requests sit with the DJ at once: his own control as well as the owner's setting
   // (D171). His key, and a tap like the rest of his night.

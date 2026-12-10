@@ -488,6 +488,15 @@ export const SENTENCES = {
     c.say(
       (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
+  // What the DJ said to a greeting a backer bought (D200, #1028). The two sentences are the ones
+  // the request's greeting already has, because neither says whose words were answered and both are
+  // true of these: approved by the DJ, or not read out with only the greeting's money going back —
+  // which on a backing is the whole of the hold, the song being free there (D200). Whether this
+  // kind is to have sentences of its own is the wording owner's call, asked on #1028.
+  'song_support.greeting': (l, c) =>
+    c.say(
+      (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+    ),
   // One guest's money: taken once the request played, or let go.
   'song_request.money': (l, c) =>
     c.say(

@@ -4191,6 +4191,7 @@
       "refuseFree": "Refuse the greeting, end the request",
       "approvedToast": "Greeting approved",
       "refusedTiedToast": "Greeting refused. The song stays in the queue.",
+      "refusedWithDjToast": "Greeting refused. The song stays in your set.",
       "refusedFreeToast": "Greeting refused. The request is closed and its money released."
     },
     "set": {

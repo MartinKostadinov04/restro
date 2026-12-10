@@ -17,10 +17,11 @@
 // (`lockExpiredRequests`). So the window is counted from the payment, through the one helper both
 // this path and a waiting song's use, and only a payment that is still alive moves it (#1024).
 //
-// **What has no command yet**, so this file writes it with the owner's connection and says so where
-// it does: the DJ's answer to a greeting of a backer's own. A `song_supports` row is keyed by the
-// guest's session hash, which is the whole of their identity (D165) and may not reach the DJ's
-// screen, so answering one needs an id of its own — a migration beyond this ticket's 0082.
+// **The DJ's answer to a greeting of a backer's own** is a command of its own (#1028), named by
+// that backing's `sb_` id: a `song_supports` row is keyed by the guest's session hash, which is the
+// whole of their identity (D165) and may never reach the DJ's screen (rule 3), so until migration
+// 0083 gave the row an id there was nothing he could name. Everything below drives that command, as
+// his screen does; nothing here writes a greeting state with the owner's connection.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -220,17 +221,28 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     return payment
   }
 
+  /** The backing's own `sb_` id, which is the only handle the DJ's answer has on that row (#1028). */
+  const backingId = async (id: string, who: string) =>
+    (
+      await rows(
+        'select id from restro.song_supports where song_request_id = $1 and guest_session_hash = $2',
+        [id, sessionOf(who)],
+      )
+    )[0]?.id as string
+
   /**
-   * The DJ's answer to a greeting of a **backer's own**, written with the owner's connection
-   * because no command can reach it yet (see this file's head). It is the state alone: the money
-   * path reads it, and this file is about what the money path does with it.
+   * The DJ's answer to a greeting of a **backer's own** (#1028), through the real command: the
+   * backing's own id, as his screen has it, and `applyService` with its permission, provenance,
+   * locks and Log entry (rule 1). Nothing here writes a greeting state by hand.
    */
   async function answerBackersGreeting(id: string, who: string, state: 'approved' | 'refused') {
-    await world.owner.query(
-      `update restro.song_supports
-          set greeting_state = $3, greeting_by = 'system', greeting_at = now()
-        where song_request_id = $1 and guest_session_hash = $2`,
-      [id, sessionOf(who), state],
+    return await accepted(
+      {
+        type:
+          state === 'approved' ? 'songs.approve_backing_greeting' : 'songs.refuse_backing_greeting',
+        songBackingId: await backingId(id, who),
+      },
+      person(djId),
     )
   }
 
@@ -592,6 +604,109 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
       state: 'released',
       amount_minor: GREETING_MINOR,
     })
+  })
+
+  // --- The DJ's answer to a greeting of a backer's own (#1028) --------------------------------
+  // The command itself: what it writes, what it leaves alone, and what it refuses. Until it existed
+  // nothing could write that row's state, so D200's offer sold nothing — the hold was always
+  // released and the words never reached the room.
+
+  it("writes only that backing's own answer, and leaves the song and the asker alone", async () => {
+    const { id, songId } = await withDj('rada', false, { text: WORDS, answer: 'approved' })
+    await tapAccepted('simeon', songId, { greetingText: WORDS })
+    expect(await awaiting()).toBe(1)
+
+    const details = await answerBackersGreeting(id, 'simeon', 'approved')
+    expect(details).toMatchObject({
+      songBackingId: await backingId(id, 'simeon'),
+      greetingState: 'approved',
+    })
+    // Their own row carries the answer and the actor who gave it.
+    expect(await supportRow(id, 'simeon')).toMatchObject({
+      greeting_state: 'approved',
+      greeting_by: `user:${djId}`,
+    })
+    // The asker's own greeting is untouched, and so is the song: a backer's words gate nothing.
+    expect(await requestRow(id)).toMatchObject({ greeting_state: 'approved', status: 'with_dj' })
+    expect(await supportRow(id, 'rada')).toMatchObject({ greeting_state: null })
+    expect(await awaiting()).toBe(1)
+  })
+
+  // **A refusal keeps the song in the DJ's set** (D200): it is not the song's greeting, so there is
+  // nothing for the refusal to pull out of his set — only this guest's own words are refused.
+  it("keeps the song in the DJ's set when a backer's greeting is refused", async () => {
+    const { id, songId } = await withDj('todor', true)
+    await tapAccepted('veselin', songId, { greetingText: WORDS })
+    await held(id, 'veselin')
+
+    await answerBackersGreeting(id, 'veselin', 'refused')
+    expect(await supportRow(id, 'veselin')).toMatchObject({ greeting_state: 'refused' })
+    expect(await requestRow(id)).toMatchObject({ status: 'with_dj', settled_at: null })
+    expect(await awaiting()).toBe(1)
+  })
+
+  // The Log line names the backing and the request, and never the guest or the words (rule 3, D111,
+  // D189 point 8): a kind of its own, because these words are not the request's.
+  it("logs the answer under its own kind, with the backing's id and nothing of the guest", async () => {
+    const { id, songId } = await withDj('zdravka', true)
+    await tapAccepted('yordan', songId, { greetingText: WORDS })
+    const backing = await backingId(id, 'yordan')
+    await answerBackersGreeting(id, 'yordan', 'approved')
+
+    const log = await rows(
+      `select kind, song_request_id, from_state, to_state, details, actor
+         from restro.log_entries
+        where venue_id = $1 and kind = 'song_support.greeting'
+        order by seq desc limit 1`,
+      [world.venueId],
+    )
+    expect(log[0]).toMatchObject({
+      kind: 'song_support.greeting',
+      song_request_id: id,
+      from_state: 'waiting',
+      to_state: 'approved',
+      details: { backingId: backing },
+      actor: `user:${djId}`,
+    })
+    expect(JSON.stringify(log[0])).not.toContain(WORDS)
+    expect(JSON.stringify(log[0])).not.toContain(sessionOf('yordan'))
+  })
+
+  it('answers each greeting once: the same answer again is taken, the opposite one refused', async () => {
+    const { id, songId } = await withDj('ani', true)
+    await tapAccepted('bogdan', songId, { greetingText: WORDS })
+    const backing = await backingId(id, 'bogdan')
+    await answerBackersGreeting(id, 'bogdan', 'refused')
+
+    // The same tap again finds it done and says so, as the request's own answer does.
+    expect(
+      await run({ type: 'songs.refuse_backing_greeting', songBackingId: backing }, person(djId)),
+    ).toMatchObject({ status: 'accepted' })
+    // The other way is refused: a greeting is answered once and there is no revision loop (D169).
+    expect(
+      await run({ type: 'songs.approve_backing_greeting', songBackingId: backing }, person(djId)),
+    ).toMatchObject({ status: 'refused', code: 'greeting_answered' })
+    expect(await supportRow(id, 'bogdan')).toMatchObject({ greeting_state: 'refused' })
+  })
+
+  it('refuses a backing this venue has not got, and one that carries no words of its own', async () => {
+    const { id, songId } = await withDj('cveta', true)
+    // A backing with no greeting: the ordinary free tap, which buys no words.
+    await tapAccepted('dimitar', songId)
+    expect(
+      await run(
+        { type: 'songs.refuse_backing_greeting', songBackingId: await backingId(id, 'dimitar') },
+        person(djId),
+      ),
+      // Its own code, never the request's `no_greeting`: the two greeting states are never read for
+      // each other (D200), and that holds for a refusal as much as for a capture.
+    ).toMatchObject({ status: 'refused', code: 'backing_no_greeting' })
+    expect(
+      await run(
+        { type: 'songs.approve_backing_greeting', songBackingId: newId('sb') },
+        person(djId),
+      ),
+    ).toMatchObject({ status: 'refused', code: 'backing_missing' })
   })
 
   // **Words nobody has approved are never sold** (D199's lead call on D163): a backer's greeting

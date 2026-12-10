@@ -67,10 +67,11 @@ function Meta({ request }: { request: DjRequest }) {
 }
 
 /** The words a guest wrote, shown before they are read (D167's condition). */
-function GreetingText({ text }: { text: string }) {
+function GreetingText({ text, id }: { text: string; id?: string }) {
   const t = useTranslations('songs')
   return (
     <p
+      {...(id === undefined ? {} : { id })}
       className="rounded-md bg-muted px-3 py-2 text-base [overflow-wrap:anywhere]"
       data-testid="greeting-text"
     >
@@ -154,6 +155,15 @@ export function SetCard({ request, actions }: { request: DjRequest; actions: Car
         <Meta request={request} />
       </div>
       {request.greetingText === null ? null : <GreetingText text={request.greetingText} />}
+      {/*
+        Each greeting on this song gets its own line: the asker's above, and then one for every
+        greeting a backer bought and the DJ approved (D200). Two greetings may stand on one song and
+        he reads them both, so neither is folded into the other and neither is numbered or marked by
+        whose it is — he answers words, and does not need to know whose they are.
+      */}
+      {request.backingGreetings.map((text, index) => (
+        <GreetingText key={`${request.id}:${String(index)}`} text={text} />
+      ))}
       <PlayedAndNot
         request={request}
         reasons={DJ_REASONS}
@@ -203,6 +213,11 @@ export function ToAnswerRow({ request, actions }: { request: DjRequest; actions:
   const name = useSongName()(request)
   const tied = request.title !== null
   const waiting = actions.waiting(request.id)
+  // Two greetings can stand on one song — the asker's and a backer's (D200) — and then two items
+  // carry the same heading. So each item's buttons are described by that item's **own words**, which
+  // is what tells them apart for a screen reader: "Approve greeting" twice under one song would not.
+  const wordsId = `${request.id}:words`
+  const describe = request.greetingText === null ? {} : { 'aria-describedby': wordsId }
   return (
     <li
       className="space-y-3 rounded-lg border p-4"
@@ -219,7 +234,9 @@ export function ToAnswerRow({ request, actions }: { request: DjRequest; actions:
             {tied ? t('toAnswer.tied', { song: name }) : t('toAnswer.free')}
           </p>
           <Meta request={{ ...request, artist: null }} />
-          {request.greetingText === null ? null : <GreetingText text={request.greetingText} />}
+          {request.greetingText === null ? null : (
+            <GreetingText text={request.greetingText} id={wordsId} />
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -228,6 +245,7 @@ export function ToAnswerRow({ request, actions }: { request: DjRequest; actions:
           className={`${WRAPS} min-w-32 flex-1 text-base`}
           disabled={waiting}
           data-testid="greeting-approve"
+          {...describe}
           onClick={() => actions.answerGreeting(request, true)}
         >
           {t('toAnswer.approve')}
@@ -240,6 +258,7 @@ export function ToAnswerRow({ request, actions }: { request: DjRequest; actions:
               className={`${WRAPS} min-w-32 flex-1 text-base`}
               disabled={waiting}
               data-testid="greeting-refuse"
+              {...describe}
             >
               {t('toAnswer.refuse')}
               <ChevronDownIcon aria-hidden />

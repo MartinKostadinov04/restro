@@ -39,6 +39,9 @@ export type SongCommand =
   | { readonly type: 'songs.undo_mark'; readonly songRequestId: string }
   | { readonly type: 'songs.approve_greeting'; readonly songRequestId: string }
   | { readonly type: 'songs.refuse_greeting'; readonly songRequestId: string }
+  // A greeting a backer bought (D200, #1028): its own commands, named by the backing's `sb_` id.
+  | { readonly type: 'songs.approve_backing_greeting'; readonly songBackingId: string }
+  | { readonly type: 'songs.refuse_backing_greeting'; readonly songBackingId: string }
   | { readonly type: 'songs.open_door' }
   | { readonly type: 'songs.close_door' }
 

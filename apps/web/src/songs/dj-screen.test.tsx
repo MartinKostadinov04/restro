@@ -22,6 +22,7 @@ const actions = vi.hoisted(() => ({
   markNotPlayedAction: vi.fn(),
   undoMarkAction: vi.fn(),
   answerGreetingAction: vi.fn(),
+  answerBackingGreetingAction: vi.fn(),
   setDoorAction: vi.fn(),
   songQueueAction: vi.fn(),
 }))
@@ -29,6 +30,9 @@ vi.mock('@/server/songs/actions', () => actions)
 
 const request = (id: string, title: string | null, over: Partial<DjRequest> = {}): DjRequest => ({
   id,
+  backingId: null,
+  withDj: false,
+  backingGreetings: [],
   title,
   artist: title === null ? null : 'An Artist',
   supporters: 1,
@@ -37,6 +41,13 @@ const request = (id: string, title: string | null, over: Partial<DjRequest> = {}
   greetingText: null,
   ...over,
 })
+
+/**
+ * A greeting a backer bought on a song the DJ already has (D200, #1028): its own item, named by its
+ * own `sb_` id, standing on a song in his set.
+ */
+const backing = (id: string, title: string, over: Partial<DjRequest> = {}): DjRequest =>
+  request(id, title, { backingId: id, withDj: true, ...over })
 
 const VIEW: DjView = {
   requestsOn: true,
@@ -75,6 +86,7 @@ beforeEach(() => {
   actions.markNotPlayedAction.mockResolvedValue(ok)
   actions.undoMarkAction.mockResolvedValue(ok)
   actions.answerGreetingAction.mockResolvedValue(ok)
+  actions.answerBackingGreetingAction.mockResolvedValue(ok)
   actions.setDoorAction.mockResolvedValue(ok)
   actions.songQueueAction.mockResolvedValue({ ok: true, view: VIEW })
 })
@@ -190,6 +202,89 @@ describe('the DJ’s screen', () => {
         expect.anything(),
       ),
     )
+  })
+
+  // A greeting a backer bought (D200, #1028): its own item, its own target, and a refusal that says
+  // what is true of a song already in the set — never "stays in the queue", where it is not.
+  it("answers a backer's greeting by its own id, and its refusal keeps the song in the set", async () => {
+    const user = userEvent.setup()
+    const theirs = backing('sb_one', 'Bravo', { greetingText: 'For Nadia', guestName: 'Jana' })
+    const view = { ...VIEW, toAnswer: [...VIEW.toAnswer, theirs] }
+    // The screen reads the night again after every write, so the read has to hold this item too:
+    // otherwise the row would leave the screen between the two taps below.
+    actions.songQueueAction.mockResolvedValue({ ok: true, view })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={view} />)
+    const rows = screen.getAllByTestId('to-answer-row')
+    expect(rows).toHaveLength(3)
+    const row = rows[2] as HTMLElement
+    // Its own item, with its own words and the name this guest chose (D171).
+    expect(row.getAttribute('data-request-id')).toBe('sb_one')
+    expect(within(row).getByTestId('greeting-text').textContent).toContain('For Nadia')
+    expect(row.textContent).toContain('Greeting with Bravo')
+    expect(row.textContent).toContain('From Jana')
+
+    const count = countTaps()
+    await user.click(within(row).getByTestId('greeting-refuse'))
+    await user.click(await screen.findByTestId('greeting-refuse-confirm'))
+    expect(count.taps).toBe(2)
+    // The backing's own command, and never the request's: the two are never read for each other.
+    expect(actions.answerBackingGreetingAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      songBackingId: 'sb_one',
+      approve: false,
+    })
+    expect(actions.answerGreetingAction).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        'Greeting refused. The song stays in your set.',
+        expect.anything(),
+      ),
+    )
+
+    await user.click(within(row).getByTestId('greeting-approve'))
+    expect(actions.answerBackingGreetingAction).toHaveBeenLastCalledWith({
+      venueId: VENUE,
+      songBackingId: 'sb_one',
+      approve: true,
+    })
+  })
+
+  // Two greetings on one song read as two items under the same heading, so each item's buttons are
+  // described by that item's own words: "Approve greeting" twice would tell them apart for nobody.
+  it("tells two greetings on one song apart for a screen reader, by each item's own words", () => {
+    const askers = request('sq_b', 'Bravo', { greetingText: 'Happy birthday' })
+    const theirs = backing('sb_one', 'Bravo', { greetingText: 'For Nadia' })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, toAnswer: [askers, theirs] }} />)
+    const described = screen.getAllByTestId('to-answer-row').map((row) => {
+      const approve = within(row).getByTestId('greeting-approve')
+      const words = document.getElementById(approve.getAttribute('aria-describedby') ?? '')
+      return words?.textContent
+    })
+    expect(described[0]).toContain('Happy birthday')
+    expect(described[1]).toContain('For Nadia')
+    expect(
+      within(screen.getAllByTestId('to-answer-row')[1] as HTMLElement)
+        .getByTestId('greeting-refuse')
+        .getAttribute('aria-describedby'),
+    ).toBe('sb_one:words')
+  })
+
+  // "Your set" lists each greeting on a song with its own line: the asker's, and every one a backer
+  // bought that the DJ has approved (D200).
+  it('lists every greeting on a song in the set with its own line', () => {
+    const card = request('sq_b', 'Bravo', {
+      greetingText: 'Happy birthday',
+      withDj: true,
+      backingGreetings: ['For Nadia', 'And from Kiril'],
+    })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, set: [card] }} />)
+    const lines = within(screen.getByTestId('set-card'))
+      .getAllByTestId('greeting-text')
+      .map((line) => line.textContent)
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toContain('Happy birthday')
+    expect(lines[1]).toContain('For Nadia')
+    expect(lines[2]).toContain('And from Kiril')
   })
 
   it('marks played a request further down the queue in two taps', async () => {

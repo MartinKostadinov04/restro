@@ -428,10 +428,10 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     )
     await query(
       `insert into restro.song_supports
-         (tenant_id, venue_id, song_request_id, guest_session_hash, payment_id, amount_minor,
+         (id, tenant_id, venue_id, song_request_id, guest_session_hash, payment_id, amount_minor,
           source, actor, job_id)
-       values ($1, $2, $3, $4, $5, 500, $6, $7, $8)`,
-      [tenantId, venue, request, hash(), payment, ...SEED],
+       values ($1, $2, $3, $4, $5, $6, 500, $7, $8, $9)`,
+      [newId('sb'), tenantId, venue, request, hash(), payment, ...SEED],
     )
     await query(
       `insert into restro.song_awaiting
