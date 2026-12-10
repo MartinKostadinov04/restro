@@ -87,6 +87,14 @@
   --warning: oklch(0.5 0.12 70);
   --warning-foreground: oklch(0.985 0 0);
 
+  /* The floor plan's own colours (Martin 2026-12-11, "Yes, club colours"): the states free, busy,
+     seated and late take success, info, destructive and warning; reserved is the one orange the
+     tokens above lack. A sofa is the plan's scenery, drawn yellow with an edge. */
+  --plan-held: oklch(0.56 0.16 50);
+  --plan-held-foreground: oklch(0.985 0 0);
+  --plan-sofa: oklch(0.87 0.12 90);
+  --plan-sofa-edge: oklch(0.55 0.12 75);
+
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -130,6 +138,11 @@
   --success-foreground: oklch(0.141 0.005 285.823);
   --warning: oklch(0.82 0.13 80);
   --warning-foreground: oklch(0.141 0.005 285.823);
+
+  --plan-held: oklch(0.76 0.15 55);
+  --plan-held-foreground: oklch(0.141 0.005 285.823);
+  --plan-sofa: oklch(0.5 0.09 85);
+  --plan-sofa-edge: oklch(0.72 0.12 85);
 
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
@@ -181,6 +194,10 @@
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-plan-held: var(--plan-held);
+  --color-plan-held-foreground: var(--plan-held-foreground);
+  --color-plan-sofa: var(--plan-sofa);
+  --color-plan-sofa-edge: var(--plan-sofa-edge);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);

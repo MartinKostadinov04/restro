@@ -3035,7 +3035,7 @@
     "p_scenery_wall": "Стени",
     "p_scenery_sofa": "Дивани",
     "p_scenery_column": "Колони",
-    "p_scenery_fixture": "Обзавеждане",
+    "p_scenery_fixture": "Други неподвижни части",
     "p_view": "План на залата",
     "p_spot": "Място {name}, {kind}, {state}",
     "p_spot_party": "Място {name}, {kind}, {state}, компания {party}",

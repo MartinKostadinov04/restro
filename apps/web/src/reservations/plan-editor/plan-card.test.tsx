@@ -464,3 +464,27 @@ describe('read-only', () => {
     expect(screen.queryByTestId('pe-plan-more')).toBeNull()
   })
 })
+
+describe('a plan with scenery', () => {
+  it('sizes the room to hold a wall drawn past the outermost spot, so it is not cut off', () => {
+    // The spots end at x 46 and y 20; the wall runs on to x 500 and y 112.
+    const wall = { kind: 'wall' as const, x: 200, y: 100, width: 300, height: 12 }
+    renderWithIntl(
+      <Card
+        of={view({
+          ...WITH_PLAN,
+          plans: [{ id: PLAN, name: 'Main floor', current: true, scenery: [wall] }],
+        })}
+      />,
+    )
+    const scenery = within(screen.getByTestId('pe-room')).getByTestId('rv-plan-scenery')
+    // The room is the wall's far edges plus the editor's spare space (`ROOM_SPARE`, 20).
+    expect(scenery.getAttribute('viewBox')).toBe('0 0 520 132')
+    expect(scenery.querySelectorAll('rect')).toHaveLength(1)
+  })
+
+  it('draws no scenery layer when the plan has none', () => {
+    renderWithIntl(<Card of={view(WITH_PLAN)} />)
+    expect(screen.queryByTestId('rv-plan-scenery')).toBeNull()
+  })
+})

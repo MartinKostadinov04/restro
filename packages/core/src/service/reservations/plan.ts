@@ -8,6 +8,7 @@
 
 import { floorPlans, spots, venueSpotKinds } from '@restro/db'
 import { and, eq, isNull, ne, sql } from 'drizzle-orm'
+
 import { newId } from '../../ids'
 import type { PlanScenery } from '../../plan-scenery'
 import type { SpotSymbol } from '../../spot-shapes'

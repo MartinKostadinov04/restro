@@ -2,18 +2,42 @@
 // The host reads the venue's current editor view, reviews these commands, then runs them through
 // runSettingsCommand(scope, command, { own: true }) as a person with settings.reservations.
 // Do not run while another person edits the drawing: spot.save carries the complete read row.
-import { checkSpotPlace, type PlanScenery } from '@restro/core'
-import {
-  type EditorPlan,
-  type EditorSpot,
-  type ServiceCommand,
-  ServiceCommandSchema,
-} from '@restro/core/service'
+//
+// A one-club script helper, so it lives beside the seeds and never in the app: the app does not load
+// the club's scenery. A script never imports the service write path itself (dependency-cruiser's
+// `core-service-only-from-service-callers`), so the plan and its spots are typed from the editor's
+// read as Settings sees it, and each command is checked through the seed bridge.
+import { checkSpotPlace, type PlanScenery, type SpotPlace } from '@restro/core'
 
-import { clubBiadFloor } from '../../../scripts/lib/club-biad-plan'
+import { readsAsServiceCommand } from '../../src/server/seed/service'
+import type { ReservationsView } from '../../src/server/settings/reservations-view'
+import { clubBiadFloor } from './club-biad-plan'
+
+/** A plan as the editor reads it. */
+export type EditorPlan = ReservationsView['plan']['plans'][number]
+/** A spot as the editor reads it. */
+export type EditorSpot = ReservationsView['plan']['spots'][number]
+
+/** The two commands a restoration sends, in the shape the service write path reads. */
+export type RestoreCommand =
+  | {
+      readonly type: 'plan.save'
+      readonly planId: string
+      readonly name: string
+      readonly scenery: PlanScenery
+    }
+  | ({
+      readonly type: 'spot.save'
+      readonly spotId: string
+      readonly planId: string
+      readonly name: string
+      readonly kind: string
+      readonly seats: EditorSpot['seats']
+      readonly tableId: EditorSpot['tableId']
+    } & SpotPlace)
 
 type Restoration =
-  | { readonly ok: true; readonly commands: readonly ServiceCommand[] }
+  | { readonly ok: true; readonly commands: readonly RestoreCommand[] }
   | { readonly ok: false; readonly problems: readonly string[] }
 
 /**
@@ -37,7 +61,7 @@ export function restoreClubBiadPlan(
     byName.set(spot.name, spot)
     ids.add(spot.id)
   }
-  const shapeCommands: unknown[] = []
+  const shapeCommands: RestoreCommand[] = []
   for (const reference of floor.spots) {
     const spot = byName.get(reference.name)
     if (spot === undefined) {
@@ -80,14 +104,12 @@ export function restoreClubBiadPlan(
     scenery.push(item)
   }
   if (scenery.length > 1000) return { ok: false, problems: ['too_much_scenery'] }
-  const commands: ServiceCommand[] = []
-  for (const candidate of [
+  const commands: RestoreCommand[] = [
     { type: 'plan.save', planId: plan.id, name: plan.name, scenery },
     ...shapeCommands,
-  ]) {
-    const checked = ServiceCommandSchema.safeParse(candidate)
-    if (!checked.success) return { ok: false, problems: ['invalid_restoration_command'] }
-    commands.push(checked.data)
+  ]
+  if (!commands.every(readsAsServiceCommand)) {
+    return { ok: false, problems: ['invalid_restoration_command'] }
   }
   return { ok: true, commands }
 }

@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."floor_plans" ADD COLUMN "scenery" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "restro"."floor_plans" ADD CONSTRAINT "floor_plans_scenery" CHECK (jsonb_typeof("restro"."floor_plans"."scenery") = 'array' and jsonb_array_length("restro"."floor_plans"."scenery") <= 1000);

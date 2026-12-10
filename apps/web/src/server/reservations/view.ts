@@ -492,9 +492,10 @@ export interface RvPlanView {
   readonly planName: string | null
   readonly kinds: readonly RvKindView[]
   readonly spots: readonly RvSpotView[]
-  /** The box the spots take up, as the drawing's own view box. */
-  readonly scenery?: PlanScenery
+  /** The box the spots and the scenery take up, as the drawing's own view box. */
   readonly extent: PlanExtent
+  /** The plan's non-bookable walls, sofas, columns, fixtures and room names: drawn, never tapped. */
+  readonly scenery?: PlanScenery
   /** Spots whose stored numbers the folder refused: drawn nowhere, counted here. */
   readonly unreadable: number
   /**
@@ -581,8 +582,8 @@ export function rvPlanView(plan: FloorPlanRead, timezone: string): RvPlanView {
       holds: spot.holds.map((hold) => rvHoldView(hold, timezone)),
       leading: spot.leading === null ? null : rvHoldView(spot.leading, timezone),
     })),
-    scenery: plan.scenery ?? [],
     extent: plan.extent,
+    scenery: plan.scenery ?? [],
     unreadable: plan.unreadable,
     groups: plan.groups.map((group) => ({
       id: group.reservationId,

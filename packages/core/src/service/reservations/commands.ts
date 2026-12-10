@@ -1,4 +1,3 @@
-import { PlanScenerySchema } from '../../plan-scenery'
 // Every reservation command, as the service engine sees it (ticket #323; D122 §9, design §2.1).
 // `RESERVATION_COMMANDS` is spread into `SERVICE_COMMANDS`, so **every** write to the reservation
 // tables goes through `applyService`, with its origins, permission, provenance, row locks,
@@ -45,6 +44,7 @@ import { PlanScenerySchema } from '../../plan-scenery'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
+import { PlanScenerySchema } from '../../plan-scenery'
 import { SPOT_PLACE_FIELDS, SPOT_SYMBOLS, spotPlaceIssues } from '../../spot-shapes'
 import { WebsiteOriginSchema } from '../../website-origin'
 import { type CommandDefinition, defineCommand } from '../definition'

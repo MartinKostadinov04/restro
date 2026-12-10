@@ -11,6 +11,8 @@ const box = { x: coordinate, y: coordinate, width: size, height: size }
 export const PlanScenerySchema = z
   .array(
     z.discriminatedUnion('kind', [
+      // fixture = any fixed, non-bookable shape that is not a wall, sofa or column (a bar counter, a
+      // DJ booth, a stage)
       z.strictObject({ kind: z.enum(['wall', 'sofa', 'column', 'fixture']), ...box }),
       z.strictObject({
         kind: z.literal('label'),

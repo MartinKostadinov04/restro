@@ -1,16 +1,20 @@
 'use client'
 
+// Non-bookable venue geometry: fixed rectangles, escaped text, and no pointer targets.
+// The same layer is used in the night plan, the table picker and the plan editor, so none of them
+// loses its bearings. Every colour is a theme token (`app/globals.css`), so dark mode has its own.
 import type { PlanScenery } from '@restro/core'
 import { useTranslations } from 'next-intl'
+
 import { planLabelSize } from './plan-label-fit'
 import type { PlanBox } from './plan-shape'
 
-// Non-bookable venue geometry: fixed rectangles, escaped text, and no pointer targets.
-// The same layer is used in the night plan and the table picker, so neither loses its bearings.
 const SURFACE = {
   wall: 'fill-muted-foreground/65',
-  sofa: 'fill-amber-300 stroke-amber-700',
-  column: 'fill-zinc-950 stroke-zinc-400',
+  sofa: 'fill-plan-sofa stroke-plan-sofa-edge',
+  column: 'fill-foreground stroke-muted-foreground',
+  // fixture = any fixed, non-bookable shape that is not a wall, sofa or column (a bar counter, a DJ
+  // booth, a stage)
   fixture: 'fill-muted stroke-muted-foreground',
 } as const
 
@@ -61,6 +65,7 @@ export function PlanSceneryLayer({ scenery, box }: { scenery: PlanScenery; box: 
 
 export function SceneryLegend({ scenery }: { scenery: PlanScenery }) {
   const t = useTranslations('reservations')
+  // Fixtures last: the catch-all comes after the kinds it is not.
   const kinds = ['wall', 'sofa', 'column', 'fixture'] as const
   const shown = kinds.filter((kind) => scenery.some((item) => item.kind === kind))
   if (shown.length === 0) return null

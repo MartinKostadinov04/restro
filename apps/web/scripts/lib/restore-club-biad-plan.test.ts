@@ -1,8 +1,7 @@
-import type { EditorSpot } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
-import { clubBiadFloor } from '../../../scripts/lib/club-biad-plan'
-import { restoreClubBiadPlan } from './restore-club-biad-plan'
+import { clubBiadFloor } from './club-biad-plan'
+import { type EditorSpot, restoreClubBiadPlan } from './restore-club-biad-plan'
 
 const plan = { id: 'fp_0000000000000000000000', name: 'Existing Biad plan' }
 const existing = (): EditorSpot[] =>

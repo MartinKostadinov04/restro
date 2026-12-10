@@ -3035,7 +3035,7 @@
     "p_scenery_wall": "Walls",
     "p_scenery_sofa": "Sofas",
     "p_scenery_column": "Columns",
-    "p_scenery_fixture": "Fixtures",
+    "p_scenery_fixture": "Other fixed parts",
     "p_view": "Floor plan",
     "p_spot": "Spot {name}, {kind}, {state}",
     "p_spot_party": "Spot {name}, {kind}, {state}, party {party}",
