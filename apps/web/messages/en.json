@@ -1204,7 +1204,7 @@
     "confirm": {
       "title": "Return to version {version}?",
       "description": "Guests will see version {version} again. Changes made since then stay in the Studio but are not published. Automatic publishing is paused until you publish.",
-      "cancel": "Cancel",
+      "cancel": "Keep the live version",
       "confirm": "Return to version {version}",
       "working": "Returning…"
     },
@@ -3910,6 +3910,7 @@
     "al_tg_test": "Send a test message",
     "al_tg_test_sent": "Test message sent",
     "al_tg_unlink": "Unlink the group",
+    "al_tg_keep": "Keep it linked",
     "al_tg_unlink_body": "Alerts stop going to {group}. The bot stays in the group until you remove it there.",
     "al_tg_left": "Restro's bot left {group}. Link it again.",
     "al_tg_expired": "The link ran out. Make a new one.",

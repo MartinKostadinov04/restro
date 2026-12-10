@@ -651,7 +651,7 @@ test('the address card is read-only, and its test link is opened by the browser'
   await expect(page.getByTestId('qr-address')).toHaveText(`${origin}/t/<code>`)
   // Nothing to type, choose or save in it; a domain of your own is announced for later.
   await expect(card.locator('input, select, textarea')).toHaveCount(0)
-  await expect(card.getByRole('button', { name: 'Запиши адреса' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Запази адреса' })).toHaveCount(0)
   await expect(page.getByTestId('qr-address-domain')).toHaveText(
     'Собствен домейн за кодовете ще има по-късно.',
   )
