@@ -269,6 +269,11 @@ describe('Needs you, in the order of what costs most to leave', () => {
     expect(
       none.groups.flatMap((g) => g.tables).find((tile) => tile.id === t1)?.share,
     ).toMatchObject({ heldMinor: 0, minutesLeft: null })
+    // Past the deadline, before the worker lets the holds go: 0, never clamped to "1 min" (#987 item 7).
+    const past = view(tonight({ shares: [{ ...share, endsAt: new Date(NOW.getTime() - 30_000) }] }))
+    expect(
+      past.groups.flatMap((g) => g.tables).find((tile) => tile.id === t1)?.share,
+    ).toMatchObject({ minutesLeft: 0 })
     // The share names nobody: nothing of a hold's owner is on the tile.
     expect(JSON.stringify(of(t1)?.share)).not.toMatch(/handle|hold_|ph_/)
   })

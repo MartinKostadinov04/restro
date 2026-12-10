@@ -255,8 +255,10 @@ export interface TileShare {
   readonly sharedMinor: number
   readonly heldMinor: number
   /**
-   * Whole minutes left of the guests' time, rounded up, at the moment of the read; null while no
-   * card is held, since the time starts with the first hold (D160 2.7).
+   * Whole minutes left of the guests' time, rounded up, at the moment of the read: 1 or more while any
+   * time is left, 0 once the deadline has passed and the worker has not let the holds go yet (the
+   * sheet reads "time's up", never "1 min"; #987 item 7); null while no card is held, since the
+   * time starts with the first hold (D160 2.7).
    */
   readonly minutesLeft: number | null
 }
@@ -783,7 +785,7 @@ export function buildTonightView(input: {
     const minutesLeft =
       share.endsAt === null
         ? null
-        : Math.max(1, Math.ceil((share.endsAt.getTime() - input.now.getTime()) / 60_000))
+        : Math.max(0, Math.ceil((share.endsAt.getTime() - input.now.getTime()) / 60_000))
     const tileShare: TileShare = {
       paymentId: share.paymentId,
       sharedMinor: share.sharedMinor,

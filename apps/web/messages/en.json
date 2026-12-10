@@ -2327,6 +2327,7 @@
     "sh_group_not_final": "The total is not final yet",
     "sh_share": "Being shared · {held} of {total} · {m} min left",
     "sh_share_start": "Being shared · {held} of {total}",
+    "sh_share_ending": "Being shared · {held} of {total} · time's up",
     "sh_cancel": "Cancel sharing",
     "cs_t": "Cancel sharing?",
     "cs_b": "Every held amount is let go. Nothing is charged.",

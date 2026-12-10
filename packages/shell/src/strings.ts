@@ -1287,7 +1287,7 @@ const EN: Strings = {
       // D180.
       prepayment_reserved: 'Your party has a prepayment. Ask your waiter for the bill.',
       share_over: 'This split has closed. Open the bill again.',
-      share_covered: 'The others’ parts already cover the whole amount.',
+      share_covered: 'The others’ parts already cover the whole amount. Nothing was charged.',
       not_built: 'This is not available yet.',
     },
     refusedOther: 'That did not work. Try again.',
@@ -2029,7 +2029,7 @@ const BG: Strings = {
       // D180.
       prepayment_reserved: 'Компанията ви има предплащане. Помолете сервитьора за сметката.',
       share_over: 'Разделянето вече е затворено. Отворете сметката отново.',
-      share_covered: 'Частите на останалите вече покриват цялата сума.',
+      share_covered: 'Частите на останалите вече покриват цялата сума. Нищо не е таксувано.',
       not_built: 'Това още не е налично.',
     },
     refusedOther: 'Не се получи. Опитайте отново.',

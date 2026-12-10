@@ -326,7 +326,7 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 | `smallestCard` | Refusal: under the smallest card payment (`below_minimum`) | Най-малкото плащане с карта е {min}. | The smallest card payment is {min}. |
 | `restBelowMinimum` | Refusal: would leave the others a rest nobody could pay (`rest_below_minimum`) | Така ще остане по-малко от {min} за останалите. | That would leave less than {min} for the others. |
 | `timeUp` | The share screen: the deadline passed, the share is ending (#987) | Времето изтече | Time’s up |
-| `share_covered` (refusals) | Refusal: nothing is left to claim, the others’ parts cover the whole amount (#987) | Частите на останалите вече покриват цялата сума. | The others’ parts already cover the whole amount. |
+| `share_covered` (refusals) | Refusal: nothing is left to claim, the others’ parts cover the whole amount (#987) | Частите на останалите вече покриват цялата сума. Нищо не е таксувано. | The others’ parts already cover the whole amount. Nothing was charged. |
 | `backToShare` | The bill, while this guest set a gathering share aside with "Back to the bill": the way back to it (#987) | Обратно към общото плащане | Back to paying together |
 
 

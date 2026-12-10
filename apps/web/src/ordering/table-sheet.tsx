@@ -261,11 +261,17 @@ export function TableSheet({
                   held: money(tile.share.heldMinor, view.currency),
                   total: money(tile.share.sharedMinor, view.currency),
                 })
-              : t('sh_share', {
-                  held: money(tile.share.heldMinor, view.currency),
-                  total: money(tile.share.sharedMinor, view.currency),
-                  m: tile.share.minutesLeft,
-                })}
+              : tile.share.minutesLeft === 0
+                ? // Past the deadline, before the worker lets the holds go: never "1 min" (#987 item 7).
+                  t('sh_share_ending', {
+                    held: money(tile.share.heldMinor, view.currency),
+                    total: money(tile.share.sharedMinor, view.currency),
+                  })
+                : t('sh_share', {
+                    held: money(tile.share.heldMinor, view.currency),
+                    total: money(tile.share.sharedMinor, view.currency),
+                    m: tile.share.minutesLeft,
+                  })}
           </dd>
         </div>
       )}

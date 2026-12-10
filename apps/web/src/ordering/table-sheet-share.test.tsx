@@ -128,6 +128,14 @@ describe('a table sharing its bill (#545)', () => {
     expect(screen.getByTestId('sh-share').textContent).not.toMatch(/min left/)
   })
 
+  it('reads time’s up once the deadline has passed, never "1 min left" (#987 item 7)', async () => {
+    open({ ...gathering, minutesLeft: 0 })
+    await sheetOf()
+    expect(screen.getByTestId('sh-share').textContent).toMatch(
+      /^Being shared · .*60[.,]00.* of .*100[.,]00.* · time's up$/,
+    )
+  })
+
   it('says nothing of sharing for a table that is not', async () => {
     open(undefined)
     await sheetOf()
