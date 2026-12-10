@@ -183,7 +183,11 @@ test('the invite link opens the same table’s share in a browser that never saw
 
   // Another guest's phone, which never opened the table, opens the link and nothing else.
   const second = await freshPage(browser)
-  expect(await second.evaluate(() => sessionStorage.length + localStorage.length)).toBe(0)
+  // Nothing stored for any site yet: the page is still about:blank, so its storage is read from the
+  // context, not from the page.
+  const stored = await second.context().storageState()
+  expect(stored.cookies).toEqual([])
+  expect(stored.origins).toEqual([])
   await second.goto(link)
   await expect(faceRoot(second)).toBeVisible({ timeout: 20_000 })
   // The same table's share, with no part of its own: the pay sheet opened on it by itself.

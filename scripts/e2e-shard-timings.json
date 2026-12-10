@@ -23,6 +23,7 @@
     "guest-pay-group.spec.ts": 13,
     "guest-pay-refused.spec.ts": 60,
     "guest-pay-return.spec.ts": 11,
+    "guest-pay-share-invite.spec.ts": 30,
     "guest-pay-share.spec.ts": 27,
     "guest-pay.spec.ts": 18,
     "guest-send-events.spec.ts": 4,
