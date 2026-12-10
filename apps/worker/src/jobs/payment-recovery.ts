@@ -292,11 +292,20 @@ export async function recoverPayments(
             // `song_supports` row back, or the request is settled - a play-mark past the DJ's undo
             // window included. `songPaymentStep` decides again under the locks; this only says
             // "look at it".
+            //
+            // **The two outer columns are written out in full, schema and table.** This select
+            // reads one table, so drizzle renders `payments.id` as a bare "id" - and a bare name
+            // inside the sub-select is resolved against the sub-select's own tables first. Both
+            // `song_requests` and `song_supports` carry `id` (`sb_`, #1028) and `song_supports`
+            // carries `song_request_id`, so the short names bound to the joined rows instead of
+            // to the payment, and once both tables had an `id` Postgres called it ambiguous
+            // (42702) and the whole pass failed. Qualified, each one means the payment's own
+            // column, which is what the sentence above describes.
             songStepDue: sql<boolean>`${payments.kind} = 'song_request' and exists (select 1
             from restro.song_requests r
             left join restro.song_supports s
-              on s.song_request_id = r.id and s.payment_id = ${payments.id}
-            where r.id = ${payments.songRequestId}
+              on s.song_request_id = r.id and s.payment_id = restro.payments.id
+            where r.id = restro.payments.song_request_id
               and (s.withdrawn_at is not null
                 or (r.status = 'played'
                   and r.marked_at <= now() - make_interval(secs => ${MARK_UNDO_MS / 1000}))
