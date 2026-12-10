@@ -1763,7 +1763,6 @@
       "numberLabel": "Number",
       "noNumber": "no number",
       "hidden": "Hidden",
-      "codeActive": "Code active",
       "codeNone": "No code",
       "codePaused": "Code paused",
       "menu": "Menu: {menu}",
@@ -1796,17 +1795,20 @@
     "confirmNew": {
       "title": "Make a new code for table {table}?",
       "description": "The new code replaces the old one. Stickers already printed with the old code stop working: they will say the code is not active.",
-      "confirm": "Make new code"
+      "confirm": "Make new code",
+      "cancel": "Keep the old code"
     },
     "confirmOff": {
       "title": "Turn off the code of table {table}?",
       "description": "A guest who scans the printed sticker will be told the code is not active. You can create a new code later.",
-      "confirm": "Turn off"
+      "confirm": "Turn off",
+      "cancel": "Keep the code on"
     },
     "confirmDeleteTable": {
       "title": "Delete table {table}?",
       "description": "Its code stops working: a guest who scans the printed sticker will be told the code is not active.",
-      "confirm": "Delete table"
+      "confirm": "Delete table",
+      "cancel": "Keep table"
     },
     "route": {
       "label": "Menu for {target}",
@@ -1881,7 +1883,7 @@
       "left": "{left, plural, one {# table is open for phones or a payment is still using it, so it is removed once that ends.} other {# tables are open for phones or a payment is still using them, so they are removed once that ends.}}"
     },
     "manager": {
-      "introTill": "Tag each table {source} lists. Guests order from Guest tables, and each has a table code. Restro uses Payment tables for guests' card payments. Leave the rest Not assigned, such as the tables your staff use to split bills.",
+      "introTill": "Tag each table {source} lists: Guest tables get a table code, Payment tables take guests' card payments, and the rest stay Not assigned.",
       "tag": {
         "not_assigned": "Not assigned",
         "guest": "Guest",
@@ -3875,7 +3877,7 @@
     "pf_toast_default": "Items without their own choice: {mode}",
     "pf_toast_on": "Pay first applies at every table",
     "pf_toast_off": "Everything is ordered on the bill",
-    "pf_t_on": "On",
+    "pf_t_on": "On: guests pay when they order",
     "pf_t_off": "Off: everything on the bill",
     "pf_t_label": "Pay first for {target}",
     "pf_t_value": "Pay first: {value}",

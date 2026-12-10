@@ -140,9 +140,9 @@ export function AreaSection({
       data-numbers={`|${hall.tables.map((table) => table.number ?? '').join('|')}|`}
       aria-label={hall.name}
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="grid min-w-0 gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="grid gap-1.5">
+        <div className="flex items-start justify-between gap-x-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             {canManage ? (
               <>
                 <Label htmlFor={nameId} className="sr-only">
@@ -178,116 +178,115 @@ export function AreaSection({
               {t('halls.count', { count: hall.tables.length })}
             </span>
           </div>
-          <RoutePicker
+          {canManage ? (
+            <div className="flex items-center gap-1">
+              {fromTill ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => setAdding((open) => !open)}
+                  data-testid="add-table"
+                >
+                  <PlusIcon aria-hidden />
+                  {t('area.addTable')}
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    aria-label={t('area.actions', { name: hall.name })}
+                    disabled={pending}
+                    data-testid="hall-menu"
+                  >
+                    <MoreHorizontalIcon aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-48">
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      run(
+                        () =>
+                          setAreaHiddenAction({
+                            venueId,
+                            areaId: hall.id,
+                            hidden: hall.isPublic,
+                          }),
+                        hall.isPublic ? t('area.hiddenDone') : t('area.shownDone'),
+                      )
+                    }
+                    data-testid="toggle-hall-hidden"
+                  >
+                    {hall.isPublic ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
+                    {hall.isPublic ? t('area.hide') : t('area.show')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={index === 0}
+                    onSelect={() =>
+                      run(
+                        () => moveAreaAction({ venueId, areaId: hall.id, position: index - 1 }),
+                        t('area.moved'),
+                      )
+                    }
+                    data-testid="move-hall-up"
+                  >
+                    <ArrowUpIcon aria-hidden />
+                    {t('area.moveUp')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={index >= count - 1}
+                    onSelect={() =>
+                      run(
+                        () => moveAreaAction({ venueId, areaId: hall.id, position: index + 1 }),
+                        t('area.moved'),
+                      )
+                    }
+                    data-testid="move-hall-down"
+                  >
+                    <ArrowDownIcon aria-hidden />
+                    {t('area.moveDown')}
+                  </DropdownMenuItem>
+                  {fromTill ? null : (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => setConfirmDelete(true)}
+                        data-testid="delete-hall"
+                      >
+                        <Trash2Icon aria-hidden />
+                        {t('area.delete')}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ) : null}
+        </div>
+        <RoutePicker
+          venueId={venueId}
+          target={{ areaId: hall.id }}
+          targetName={t('route.area', { name: hall.name })}
+          menus={menus}
+          value={hall.routeMenuId}
+          effective={hall.menu}
+          canManage={canManage}
+        />
+        {payFirst !== null && hall.payFirst !== null ? (
+          <PayFirstPicker
             venueId={venueId}
             target={{ areaId: hall.id }}
             targetName={t('route.area', { name: hall.name })}
-            menus={menus}
-            value={hall.routeMenuId}
-            effective={hall.menu}
-            canManage={canManage}
+            payFirst={hall.payFirst}
+            canSet={payFirst.canSet}
+            email={payFirst.email}
           />
-          {payFirst !== null && hall.payFirst !== null ? (
-            <PayFirstPicker
-              venueId={venueId}
-              target={{ areaId: hall.id }}
-              targetName={t('route.area', { name: hall.name })}
-              payFirst={hall.payFirst}
-              canSet={payFirst.canSet}
-              email={payFirst.email}
-            />
-          ) : null}
-        </div>
-
-        {canManage ? (
-          <div className="flex items-center gap-1">
-            {fromTill ? null : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={pending}
-                onClick={() => setAdding((open) => !open)}
-                data-testid="add-table"
-              >
-                <PlusIcon aria-hidden />
-                {t('area.addTable')}
-              </Button>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-8"
-                  aria-label={t('area.actions', { name: hall.name })}
-                  disabled={pending}
-                  data-testid="hall-menu"
-                >
-                  <MoreHorizontalIcon aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-48">
-                <DropdownMenuItem
-                  onSelect={() =>
-                    run(
-                      () =>
-                        setAreaHiddenAction({
-                          venueId,
-                          areaId: hall.id,
-                          hidden: hall.isPublic,
-                        }),
-                      hall.isPublic ? t('area.hiddenDone') : t('area.shownDone'),
-                    )
-                  }
-                  data-testid="toggle-hall-hidden"
-                >
-                  {hall.isPublic ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
-                  {hall.isPublic ? t('area.hide') : t('area.show')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={index === 0}
-                  onSelect={() =>
-                    run(
-                      () => moveAreaAction({ venueId, areaId: hall.id, position: index - 1 }),
-                      t('area.moved'),
-                    )
-                  }
-                  data-testid="move-hall-up"
-                >
-                  <ArrowUpIcon aria-hidden />
-                  {t('area.moveUp')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={index >= count - 1}
-                  onSelect={() =>
-                    run(
-                      () => moveAreaAction({ venueId, areaId: hall.id, position: index + 1 }),
-                      t('area.moved'),
-                    )
-                  }
-                  data-testid="move-hall-down"
-                >
-                  <ArrowDownIcon aria-hidden />
-                  {t('area.moveDown')}
-                </DropdownMenuItem>
-                {fromTill ? null : (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => setConfirmDelete(true)}
-                      data-testid="delete-hall"
-                    >
-                      <Trash2Icon aria-hidden />
-                      {t('area.delete')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
         ) : null}
       </div>
 
