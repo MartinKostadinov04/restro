@@ -33,6 +33,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
+import { readSongQueue } from './read'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -611,8 +612,46 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // nothing could write that row's state, so D200's offer sold nothing — the hold was always
   // released and the words never reached the room.
 
+  // What his screen is given: the backing's own id and public fields, and no trace of the guest's
+  // session — the hash is the whole of their identity (D165) and never leaves the backend (rule 3).
+  it("gives the DJ's screen the backing's own id and public fields, and never the session", async () => {
+    const { id, songId } = await withDj('pavel', true)
+    await tapAccepted('rosen', songId, { greetingText: WORDS })
+    const backing = await backingId(id, 'rosen')
+
+    const read = await readSongQueue(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: { kind: 'user', userId: djId, sessionId: 'sess-read' },
+    })
+    if (!read.ok) throw new Error(`refused: ${read.code}`)
+    // Its own item of the greetings to check, named by the backing and standing on a song he has.
+    const theirs = read.queue.toAnswer.filter((row) => row.backingId !== null)
+    expect(theirs).toHaveLength(1)
+    expect(theirs[0]).toMatchObject({
+      id: backing,
+      backingId: backing,
+      withDj: true,
+      greetingText: WORDS,
+    })
+    // The song itself is in his set and stays there, and nothing of the guest's session is read.
+    expect(read.queue.set.map((row) => row.id)).toEqual([id])
+    expect(JSON.stringify(read.queue)).not.toContain(sessionOf('rosen'))
+
+    // Once approved it leaves the list to check and is listed on the song's own card instead.
+    await answerBackersGreeting(id, 'rosen', 'approved')
+    const after = await readSongQueue(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: { kind: 'user', userId: djId, sessionId: 'sess-read' },
+    })
+    if (!after.ok) throw new Error(`refused: ${after.code}`)
+    expect(after.queue.toAnswer.filter((row) => row.backingId !== null)).toEqual([])
+    expect(after.queue.set[0]?.backingGreetings).toEqual([WORDS])
+  })
+
   it("writes only that backing's own answer, and leaves the song and the asker alone", async () => {
-    const { id, songId } = await withDj('rada', false, { text: WORDS, answer: 'approved' })
+    const { id, songId } = await withDj('teodora', false, { text: WORDS, answer: 'approved' })
     await tapAccepted('simeon', songId, { greetingText: WORDS })
     expect(await awaiting()).toBe(1)
 
@@ -628,7 +667,7 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     })
     // The asker's own greeting is untouched, and so is the song: a backer's words gate nothing.
     expect(await requestRow(id)).toMatchObject({ greeting_state: 'approved', status: 'with_dj' })
-    expect(await supportRow(id, 'rada')).toMatchObject({ greeting_state: null })
+    expect(await supportRow(id, 'teodora')).toMatchObject({ greeting_state: null })
     expect(await awaiting()).toBe(1)
   })
 
