@@ -37,7 +37,7 @@ const tile = (id: string, label: string, share?: TableTile['share']): TableTile 
   id,
   label,
   numbered: true,
-  state: share === undefined ? 'open' : 'payment',
+  state: share === undefined ? 'open' : 'sharing',
   hidden: false,
   since: '21:53',
   sentOrders: 0,
@@ -103,6 +103,20 @@ describe('a table sharing its bill (#545)', () => {
     expect(screen.getByTestId('sh-share').textContent).toMatch(
       /^Being shared · .*60[.,]00.* of .*100[.,]00.* · 6 min left$/,
     )
+    // A term and its description, not a lone term (#987 item 7).
+    const line = screen.getByTestId('sh-share')
+    expect(line.tagName).toBe('DD')
+    expect(line.previousElementSibling?.tagName).toBe('DT')
+    expect(line.previousElementSibling?.textContent).toBe('Payment')
+  })
+
+  it('draws the shared table’s tile calm, never the red "Payment" (#987 item 4)', () => {
+    open(gathering)
+    const shared = screen.getAllByTestId('table-tile')[0] as HTMLElement
+    expect(shared.getAttribute('data-state')).toBe('sharing')
+    expect(shared.className).not.toMatch(/destructive/)
+    expect(shared.className).not.toMatch(/text-info/)
+    expect(shared.textContent).toContain('Payment')
   })
 
   it('drops the time while no card is held yet, as the time starts with the first hold', async () => {

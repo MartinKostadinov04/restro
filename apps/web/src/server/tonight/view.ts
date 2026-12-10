@@ -232,8 +232,20 @@ export interface MoneyRow {
   }
 }
 
-/** The words a table's tile can show, in the order they win (plan §5; `payment` is red, #115). */
-export type TileState = 'closed' | 'open' | 'paused' | 'check' | 'approval' | 'call' | 'payment'
+/**
+ * The words a table's tile can show, in the order they win (plan §5; `payment` is red, #115).
+ * `sharing` is a group payment gathering at the table: a calm money state that every other word
+ * wins over, so it never hides a call, an approval or a pause (#987 item 4).
+ */
+export type TileState =
+  | 'closed'
+  | 'open'
+  | 'sharing'
+  | 'paused'
+  | 'check'
+  | 'approval'
+  | 'call'
+  | 'payment'
 
 /** A share gathering at a table: what its sheet reads, and what "Cancel sharing" names. */
 export interface TileShare {
@@ -633,7 +645,7 @@ export function buildTonightView(input: {
   const stateOf = new Map<string, TileState>()
   const raise = (tableId: string, state: TileState) => {
     const rank = (s: TileState) =>
-      ['open', 'call', 'paused', 'approval', 'check', 'payment'].indexOf(s)
+      ['open', 'sharing', 'call', 'paused', 'approval', 'check', 'payment'].indexOf(s)
     const current = stateOf.get(tableId)
     if (current === undefined || rank(state) > rank(current)) stateOf.set(tableId, state)
   }
@@ -762,8 +774,10 @@ export function buildTonightView(input: {
       },
     })
   }
-  // A share gathering its holds: the table's tile shows the money state, its sheet the line (#545).
-  // The time left counts from the first hold; with none held yet there is none to say.
+  // A share gathering its holds: the table's tile shows the calm money state, its sheet the line
+  // (#545). Sharing is routine, not a question for staff: it is never the red "Payment", and any
+  // other word on the tile wins over it (#987 item 4). The time left counts from the first hold;
+  // with none held yet there is none to say.
   const shareOf = new Map<string, TileShare>()
   for (const share of tonight.shares ?? []) {
     const minutesLeft =
@@ -778,7 +792,7 @@ export function buildTonightView(input: {
     }
     for (const tableId of share.tableIds) {
       shareOf.set(tableId, tileShare)
-      raise(tableId, 'payment')
+      raise(tableId, 'sharing')
     }
   }
   // The storno and dispute to-dos (#222): present only for those who may see them.
@@ -936,12 +950,20 @@ export function buildTonightView(input: {
     const open = table.sitting !== null
     const barPaused = allBars || (table.barId !== null && pausedBars.has(table.barId))
     const sharing = shareOf.get(table.id)
+    const raised = stateOf.get(table.id)
     return {
       id: table.id,
       label: table.label,
       numbered: table.numbered,
       barId: table.barId,
-      state: !open ? 'closed' : (stateOf.get(table.id) ?? (barPaused ? 'paused' : 'open')),
+      // A paused bar's "Paused" wins over the calm sharing state too (#987 item 4).
+      state: !open
+        ? 'closed'
+        : raised !== undefined && raised !== 'sharing'
+          ? raised
+          : barPaused
+            ? 'paused'
+            : (raised ?? 'open'),
       since: clock(table.sitting?.openedAt ?? null),
       sentOrders: open ? (sentCount.get(table.id) ?? 0) : 0,
       sittingId: table.sitting?.id ?? null,

@@ -241,7 +241,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
     expect(new Set(rows.map((one) => one.id)).size).toBe(2)
   })
 
-  it('shows a gathering share on every table it covers: the money state, what is held, the time left (#545)', () => {
+  it('shows a gathering share on every table it covers: the calm money state, what is held, the time left (#545)', () => {
     const t1 = 'tb_000000000000000000001'
     const t3 = 'tb_000000000000000000003'
     const share = {
@@ -258,10 +258,10 @@ describe('Needs you, in the order of what costs most to leave', () => {
     const of = (id: string) => tiles.find((tile) => tile.id === id)
     // 5 min 10 s left reads "6 min": rounded up, never a share shown as over while it is not.
     expect(of(t1)).toMatchObject({
-      state: 'payment',
+      state: 'sharing',
       share: { paymentId: 'py_5', sharedMinor: 10000, heldMinor: 6000, minutesLeft: 6 },
     })
-    expect(of(t3)).toMatchObject({ state: 'payment', share: { paymentId: 'py_5' } })
+    expect(of(t3)).toMatchObject({ state: 'sharing', share: { paymentId: 'py_5' } })
     // A table the share does not cover reads as before.
     expect(tiles.find((tile) => tile.share === undefined)).toBeDefined()
     // No card held yet: the time has not started.
@@ -271,6 +271,43 @@ describe('Needs you, in the order of what costs most to leave', () => {
     ).toMatchObject({ heldMinor: 0, minutesLeft: null })
     // The share names nobody: nothing of a hold's owner is on the tile.
     expect(JSON.stringify(of(t1)?.share)).not.toMatch(/handle|hold_|ph_/)
+  })
+
+  it('shows a waiter call on a table being shared, never the red "Payment" (#987 item 4)', () => {
+    const t1 = 'tb_000000000000000000001'
+    const t3 = 'tb_000000000000000000003'
+    const share = {
+      paymentId: 'py_5',
+      paymentNumber: 'AB5CD',
+      tableId: t1,
+      tableIds: [t1, t3],
+      sharedMinor: 10000,
+      heldMinor: 6000,
+      currency: 'EUR',
+      endsAt: new Date(NOW.getTime() + 5 * 60_000),
+    }
+    const tiles = view(
+      tonight({
+        shares: [share],
+        waiterCalls: [
+          {
+            id: 'wc_1',
+            tableId: t1,
+            kinds: ['waiter'] as const,
+            calledAt: new Date('2026-10-27T21:00:00Z'),
+          },
+        ],
+        // The other table's bar is paused: its "Paused" wins over the sharing state too.
+        pauses: [pause({ targetId: BAR2 })],
+      }),
+    ).groups.flatMap((g) => g.tables)
+    const of = (id: string) => tiles.find((tile) => tile.id === id)
+    expect(of(t1)?.state).toBe('call')
+    expect(of(t3)?.state).toBe('paused')
+    // The sheet still carries the sharing line on both.
+    expect(of(t1)?.share?.paymentId).toBe('py_5')
+    expect(of(t3)?.share?.paymentId).toBe('py_5')
+    expect(tiles.some((tile) => tile.state === 'payment')).toBe(false)
   })
 
   it('puts the storno, the dispute and a refund that failed at rank 5, with what the storno needs (#222)', () => {

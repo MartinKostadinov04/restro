@@ -24,6 +24,7 @@ import {
   CreditCardIcon,
   HourglassIcon,
   SearchCheckIcon,
+  SplitIcon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCallback, useState } from 'react'
@@ -40,6 +41,8 @@ import { TableSheet } from './table-sheet'
 const TILE = {
   closed: { Icon: CircleDashedIcon, word: 'w_closed' },
   open: { Icon: CircleCheckIcon, word: 'w_open' },
+  // A group payment gathering (#987 item 4): the money word, calm, with its own icon; never red.
+  sharing: { Icon: SplitIcon, word: 'w_pay' },
   paused: { Icon: CirclePauseIcon, word: 'w_paused' },
   check: { Icon: SearchCheckIcon, word: 'w_order' },
   approval: { Icon: HourglassIcon, word: 'w_appr' },
@@ -57,7 +60,9 @@ function Tile({ tile, view, onOpen }: { tile: TableTile; view: TonightView; onOp
   const named = tile.parties.filter((party) => party.name !== null)
   const partyName = named[0]?.name ?? null
   const more = tile.parties.length - 1
-  const needs = tile.state !== 'open' && tile.state !== 'closed'
+  // Sharing is routine money, not a question for staff: neutral like an open table (#987 item 4).
+  const calm = tile.state === 'open' || tile.state === 'sharing'
+  const needs = !calm && tile.state !== 'closed'
   const closed = tile.state === 'closed'
   // A closed table's sheet only holds "Open for phones": without the right there is no sheet.
   const tapOpens = closed && view.can.openClose
@@ -68,7 +73,7 @@ function Tile({ tile, view, onOpen }: { tile: TableTile; view: TonightView; onOp
     needs && tile.state !== 'payment' && 'border-info/40 bg-info/10 text-info',
     // Red is only for money held on a guest's card (paying plan; screen 1).
     tile.state === 'payment' && 'border-destructive/40 bg-destructive/10 text-destructive',
-    tile.state === 'open' && 'bg-card',
+    calm && 'bg-card',
     closed && 'border-dashed bg-transparent text-muted-foreground',
   )
   const content = (
