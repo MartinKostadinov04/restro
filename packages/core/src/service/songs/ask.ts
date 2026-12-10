@@ -36,6 +36,7 @@ import {
   readSong,
   readSongSettings,
   refuse,
+  restateReleaseWindow,
   restateStandingMoney,
   type SongNight,
   type SongPrice,
@@ -143,14 +144,25 @@ export async function askSongRequest(
     if (song === null) return refuse('song_missing')
     const live = await lockLiveRequestForSong(stx, stx.serviceDate, command.songId)
     if (live !== null) {
+      // **A song the DJ already has is backed on either door, and words may be bought with it**
+      // (D200, Martin 12-09: "Every song with DJ"). Both guards below protect the paid block, and a
+      // song in the DJ's set has no place in that block at all (D164), so neither has anything left
+      // to protect there: the two doors lead to the same answer, and the greeting offered in the
+      // song's place is the one greeting a guest may send on somebody else's song.
+      const withDj = live.status === 'with_dj'
       // **No free choice on a song somebody has paid for** (Martin 12-07, #992). The screen offers
       // none, and says nothing about why, because a line saying another guest paid would tell this
       // one about their money (D162). A free ask that still arrives (the request went live after
       // the guest's screen was read) is refused rather than turned into a paid join: the guest
       // asked for nothing to be taken, so no card step may open on it. The paid join stays open to
-      // them with `free` left out.
-      if (command.free === true && !live.isFree) return refuse('free_not_allowed')
-      if (hasGreeting) return refuse('already_supporting')
+      // them with `free` left out. **Only while the song is still waiting**: there it would take
+      // the front of the paid block without paying for it, which is what the refusal is for.
+      if (command.free === true && !live.isFree && !withDj) return refuse('free_not_allowed')
+      // A guest never adds words to a song still waiting: a tied greeting is read with the song it
+      // is tied to and one mark covers both (D169), so the asker's is the song's one greeting. On a
+      // song the DJ already has there is nothing left to buy for the song, and a greeting is what
+      // is sold instead (D199, D200) — on this guest's own row, with its own state.
+      if (hasGreeting && !withDj) return refuse('already_supporting')
       return await addSupport(stx, night, settings, live, {
         actionId: command.actionId,
         sessionHash: command.sessionHash,
@@ -161,6 +173,9 @@ export async function askSongRequest(
         // screen offered both on a song with a live free request, and the paid one sends no flag;
         // taking that as the row's kind is what joined them free and took nothing (#1013).
         freeDoor: command.free === true,
+        // The greeting bought in the song's place, where the DJ has the song (D200); refused above
+        // on a song still waiting, so nothing else can carry words in here.
+        ...(command.greetingText === undefined ? {} : { greetingText: command.greetingText }),
       })
     }
     const cooldownRefusal = await sameSongTooSoon(stx, settings, command.songId)
@@ -404,6 +419,12 @@ async function addSupport(
      * too", which offers no choice and so takes the row's kind (D196).
      */
     readonly freeDoor?: boolean
+    /**
+     * The words of a greeting of this guest's own, bought in the song's place on a song the DJ
+     * already has (D200). Left out everywhere else, and the ask path refuses one before it reaches
+     * here: on a song still waiting the asker's greeting is the song's one greeting (D169).
+     */
+    readonly greetingText?: string
   },
 ): Promise<ServiceResult> {
   if (request.settledAt !== null) return refuse('request_settled')
@@ -429,6 +450,20 @@ async function addSupport(
   // returns above its own read, and `supportSongRequest` reads no price at all. After the three
   // guards above, so a repeated tap still costs no query.
   const price = await currentSongPrice(stx)
+  // **Nothing is taken for the song itself once the DJ has it** (D200, Martin 12-09: "Every song
+  // with DJ"). There is nothing left to buy for it: the DJ's set has no order inside it (D164), so
+  // money could not move the song even if it were taken, and the request does not change block.
+  // The tap is still recorded, as a free backing (D200's lead call) — the guest asked for the song,
+  // so it belongs among their own requests and the DJ can see the interest. What is sold in its
+  // place is a greeting to go with it, carried on this guest's own row.
+  const withDj = request.status === 'with_dj'
+  const greetingText = guest.greetingText ?? null
+  // **Where the venue takes no tied greeting or has set no price for one, there is nothing to
+  // offer** (D200): only the message applies, and a tap that asks for words anyway is refused the
+  // way a free greeting the venue has not given away is (`free_greeting_not_allowed`) — on this
+  // path the song costs nothing, so the greeting would be the free kind.
+  const greetingMinor = greetingText === null ? 0 : tiedGreetingMinorOf(price, settings)
+  if (greetingMinor === null) return refuse('free_greeting_not_allowed')
   // **The door this guest chose decides the kind, and a paid door on a free row moves the row**
   // (D199, Martin 12-09: "we let them pay, and then the song moves to the paid queue"). They asked
   // for money to be taken, so it is taken, at tonight's price (D197) — and the song stops being a
@@ -439,19 +474,31 @@ async function addSupport(
   // A join with no door behind it takes the row's kind, as D196 had it: the queue's "ask for it
   // too" shows no choice, so there is nothing to read off the tap. And the venue that has since
   // cleared its price takes nothing whatever the door said (D197): there is no price to charge.
-  const free = price === null ? true : (guest.freeDoor ?? request.isFree)
-  // **The move**: the kind of a request lives in this one column, and `queueOrder` splits the two
-  // blocks on it. The first asker's own `song_supports` row is untouched and stays free — their
-  // amount never moves (D162 point 4, D197) — and they are never charged; what they gain is a place
-  // number, because every paid request has one and no free one does (D162).
-  const moves = !free && request.isFree
+  const chosenFree = price === null ? true : (guest.freeDoor ?? request.isFree)
   // A join is always on a song: `supportSongRequest` refuses every other kind, and the ask path
-  // reaches this only through a live request for a song. So it is the song's own price, and a
-  // joiner has no greeting to price (`greetingMinor` below stays 0).
-  const amountMinor = free || price === null ? 0 : requestPriceOf(price, 'song')
+  // reaches this only through a live request for a song. So it is the song's own price — nothing
+  // where this guest chose the free door, and nothing at all where the DJ has the song.
+  const songMinor = withDj || chosenFree || price === null ? 0 : requestPriceOf(price, 'song')
+  const amountMinor = songMinor + greetingMinor
+  // What this tap costs decides whether it opens a payment at all: a greeting bought on a song the
+  // DJ has is the one paid `song_supports` row whose money is not the song's (D200).
+  const free = amountMinor <= 0
+  // **The move**: the kind of a request lives in this one column, and `queueOrder` splits the two
+  // blocks on it. It is the **song's** money that moves a song, so a row paying for a greeting
+  // alone moves nothing — and a song the DJ has is never moved (D164, D200). The first asker's own
+  // `song_supports` row is untouched and stays free — their amount never moves (D162 point 4,
+  // D197) — and they are never charged; what they gain is a place number, because every paid
+  // request has one and no free one does (D162).
+  const moves = songMinor > 0 && request.isFree
   const currency = price?.currency ?? stx.venue.currency
-  // A free join is a free request this guest has waiting too (D193); a paid one is never capped.
-  if (free && (await freeWaitingOf(stx, guest.sessionHash)) >= settings.freeRequestsPerGuest) {
+  // A free join is a free request this guest has waiting too (D193); a paid one is never capped. A
+  // backing on a song the DJ already has is neither: the cap counts free requests still **waiting**
+  // and that song is not one (D193, D200), so it spends no slot of theirs and meets no limit.
+  if (
+    free &&
+    !withDj &&
+    (await freeWaitingOf(stx, guest.sessionHash)) >= settings.freeRequestsPerGuest
+  ) {
     return refuse('free_limit_reached')
   }
 
@@ -487,8 +534,14 @@ async function addSupport(
       paymentId,
       isFree: free,
       amountMinor: free ? 0 : amountMinor,
-      // A guest never adds words: a tied greeting is the asker's and rides on their own row.
-      greetingMinor: 0,
+      // A guest adds words on one path only: a song the DJ already has, where the greeting is what
+      // is sold in the song's place (D200). Everywhere else a tied greeting is the asker's and
+      // rides on the request's own row, so this stays 0 and the columns below stay null.
+      greetingMinor,
+      greetingText,
+      // A greeting waits for the DJ's eyes before anything of it reaches the room (D167's
+      // condition), this guest's own as much as the asker's.
+      greetingState: greetingText === null ? null : 'waiting',
       // A free `song_supports` row has no provider payment, so it keeps no address (D189 point 8a).
       receiptEmail: free ? null : guest.receiptEmail,
       ...stx.provenance,
@@ -501,7 +554,15 @@ async function addSupport(
         paymentId,
         isFree: free,
         amountMinor: free ? 0 : amountMinor,
-        greetingMinor: 0,
+        greetingMinor,
+        // This tap's words and nothing of the tap before it, as with the address below: a guest
+        // asking for it again after taking their ask back is asking now, so an answer the DJ gave
+        // the words they withdrew is cleared with them.
+        greetingText,
+        greetingState: greetingText === null ? null : 'waiting',
+        greetingBy: null,
+        greetingAt: null,
+        greetingResent: false,
         // This tap's address, or none: a guest asking for it again after taking their
         // ask back is this tap's choice, never the one they gave the tap before it.
         receiptEmail: free ? null : guest.receiptEmail,
@@ -517,7 +578,10 @@ async function addSupport(
   // are the paying guest's, because theirs is the only money on it — the first asker's own amount
   // stays the nothing they asked at, on their own row — and no later join reads them, a join being
   // charged tonight's price (D197).
-  const toPaid = moves && price !== null ? { isFree: false, amountMinor, priceId: price.id } : {}
+  // The **song's** price and not this row's total: the two differ only where a greeting was bought
+  // with the tap, and such a tap never moves a song (D200).
+  const toPaid =
+    moves && price !== null ? { isFree: false, amountMinor: songMinor, priceId: price.id } : {}
   await stx.tx
     .update(songRequests)
     .set({ supporters, ...toPaid, ...stx.provenance, updatedAt: sql`now()` })
@@ -534,14 +598,31 @@ async function addSupport(
       // The one entry that says this song changed block (D199), free to paid being the only way it
       // can move; `free` above is false on it, the join that moved it having paid.
       ...(moves ? { moved: true } : {}),
+      // The backing the DJ's own set took nothing for (D200), and whether words were bought with
+      // it. Never the words themselves (rule 3, D111).
+      ...(withDj ? { withDj: true, greeting: greetingText !== null } : {}),
     },
   })
   if (paymentId !== null) stx.owePaymentStep(paymentId)
+  // **The window the venue set is this guest's from their own tap** (D199, #1024), and a greeting
+  // bought on a song the DJ already has is money arriving on a song whose ask may be hours old
+  // (D200): without this the sweep would take it a minute later (`lockExpiredRequests`). The kind
+  // is never touched here — a song the DJ has is not demoted (D166, D200), and the money this tap
+  // commits is not standing yet, so the demotion must not read it.
+  if (paymentId !== null) await restateReleaseWindow(stx, request, settings)
   await fillAwaitingSet(stx, night, settings)
   return accepted(guest.actionId, {
     // `free` says whether a payment was opened at all, which is what decides whether the door above
     // hands this guest a payment handle (#528): a free request's `song_supports` row opens none.
-    details: { songRequestId: request.id, supporters, supported: true, free },
+    // `withDj` says the DJ already has this song, so nothing was taken for the song and a greeting
+    // is what is offered in its place (D200).
+    details: {
+      songRequestId: request.id,
+      supporters,
+      supported: true,
+      free,
+      ...(withDj ? { withDj: true } : {}),
+    },
   })
 }
 
@@ -672,6 +753,22 @@ function requestPriceOf(price: SongPrice, kind: 'song' | 'greeting'): number {
 /** The price of a greeting of this kind, or null when the venue has set none (D169, D171). */
 function greetingMinorOf(price: SongPrice, kind: 'song' | 'greeting'): number | null {
   return kind === 'song' ? price.tiedGreetingMinor : price.freeGreetingMinor
+}
+
+/**
+ * What a greeting bought **in the song's place** costs, on a song the DJ already has (D200): the
+ * venue's price for a greeting tied to a song (D169), 0 where it has set none and gives that kind
+ * away (D196's free option), and **null where it does neither** — then there is nothing to offer and
+ * the guest is told only that the DJ has the song.
+ *
+ * The tied price and the tied switch, never the free-standing ones: what is sold here goes with a
+ * song, so it is that kind of greeting (D169). Whether the venue takes tied greetings at all is
+ * checked earlier, with the ask itself (`greetings_off`).
+ */
+function tiedGreetingMinorOf(price: SongPrice | null, settings: SongSettings): number | null {
+  const tied = price === null ? null : greetingMinorOf(price, 'song')
+  if (tied !== null) return tied
+  return freeGreetingAllowed(settings, 'song') ? 0 : null
 }
 
 /**

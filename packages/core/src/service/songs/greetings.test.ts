@@ -248,7 +248,12 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       markedAt: new Date(Date.now() - MARK_UNDO_MS - 1000),
       greetingState: 'refused' as const,
     }
-    const heldSupport = { withdrawnAt: null, amountMinor: 800, greetingMinor: 300 }
+    const heldSupport = {
+      withdrawnAt: null,
+      amountMinor: 800,
+      greetingMinor: 300,
+      greetingState: null,
+    }
     // Once the undo has run out, the worker takes the song's price and nothing of the greeting's:
     // the rest of the hold is let go at the provider.
     expect(songCaptureMinor(asRow, heldSupport)).toBe(500)
@@ -287,7 +292,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     expect(request?.status).toBe('not_played')
     const step = songPaymentStep(
       { status: 'not_played', markedAt: null, greetingState: 'approved' },
-      { withdrawnAt: null, amountMinor: 800, greetingMinor: 300 },
+      { withdrawnAt: null, amountMinor: 800, greetingMinor: 300, greetingState: null },
       new Date(),
     )
     expect(step).toBe('release')
