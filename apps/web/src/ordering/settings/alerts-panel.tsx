@@ -244,7 +244,7 @@ function TelegramGroup({ view, runner }: { view: AlertsView; runner: Runner }) {
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setUnlinking(false)}>
-              {t('al_cancel')}
+              {t('al_tg_keep')}
             </Button>
             <Button
               variant="destructive"

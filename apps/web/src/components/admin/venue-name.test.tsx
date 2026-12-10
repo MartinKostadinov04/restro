@@ -129,7 +129,7 @@ describe('the venue name', () => {
 
   it('is in Bulgarian when the interface is', () => {
     name(true, 'bg')
-    expect(save().textContent).toBe('Запиши името')
+    expect(save().textContent).toBe('Запази името')
   })
 
   it('after the password again, saves the name the field holds then, not the one first sent', async () => {
