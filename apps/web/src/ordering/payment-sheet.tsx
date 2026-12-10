@@ -83,6 +83,15 @@ function NotServed({
     )
   }
   const failed = refund?.state === 'failed'
+  // A group payment's line where one card's refund ran out of tries while the others' went back
+  // (#987 item 2): what went back is said, and "Not served" sends only the part that did not.
+  const partly = refund?.state === 'failed' && (refund.refundedMinor ?? 0) > 0 ? refund : null
+  const refundedText =
+    partly === null ? null : (
+      <span className="text-muted-foreground">
+        {t('py_refund_done', { amt: money(partly.refundedMinor ?? 0, frame.currency) })}
+      </span>
+    )
   const offered =
     runner !== null &&
     frame.can?.answer === true &&
@@ -92,9 +101,14 @@ function NotServed({
     closedMinor !== undefined &&
     closedMinor !== null
   if (!offered) {
-    return failed ? <span className="text-destructive">{t('py_refund_none')}</span> : null
+    return failed ? (
+      <span className="flex flex-wrap items-center justify-end gap-2">
+        {refundedText}
+        <span className="text-destructive">{t('py_refund_none')}</span>
+      </span>
+    ) : null
   }
-  const amt = money(closedMinor, frame.currency)
+  const amt = money(partly === null ? closedMinor : partly.amountMinor, frame.currency)
   const ask = () => {
     runner.run({
       id: `refund:${detail.row.id}:${position}`,
@@ -125,6 +139,7 @@ function NotServed({
   }
   return (
     <span className="flex flex-wrap items-center justify-end gap-2">
+      {refundedText}
       {failed ? <span className="text-destructive">{t('py_refund_none')}</span> : null}
       {confirming && frame.device !== true ? (
         <>

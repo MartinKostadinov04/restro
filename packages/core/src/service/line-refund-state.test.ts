@@ -55,13 +55,45 @@ describe('lineRefundStanding', () => {
       row({ refundId: 'rf_b', holdId: 'ph_b', amountMinor: 600, failedAt: at }),
       row({ refundId: 'rf_b2', holdId: 'ph_b', amountMinor: 600, actor: 'system' }),
     ]
-    expect(lineRefundStanding(rows)).toMatchObject({ state: 'sending', amountMinor: 1_200 })
-    // That card's tries ran out: the line still reads "being sent" for the card that got it back.
+    expect(lineRefundStanding(rows)).toMatchObject({
+      state: 'sending',
+      amountMinor: 1_200,
+      refundedMinor: 600,
+    })
+    // That card's tries ran out while the other card got its part back: the line is final, "did
+    // not go through" for the €6 of that card, beside the €6 that went back. This replaces the
+    // pinned "being sent" for good (#987 item 2).
     const out = [...rows.slice(0, 2), { ...(rows[2] as LineRefundRow), failedAt: at }]
-    expect(lineRefundStanding(out)).toMatchObject({ state: 'sending', amountMinor: 600 })
+    expect(lineRefundStanding(out)).toMatchObject({
+      state: 'failed',
+      amountMinor: 600,
+      refundedMinor: 600,
+    })
+    // While the other card is still on its way, the line still reads "being sent".
+    const onItsWay = out.map((card, index) => (index === 0 ? { ...card, confirmedAt: null } : card))
+    expect(lineRefundStanding(onItsWay)).toMatchObject({
+      state: 'sending',
+      amountMinor: 600,
+      refundedMinor: 0,
+    })
     // Every card's did not go through: failed, for the whole line.
     const none = out.map((card) => ({ ...card, confirmedAt: null, failedAt: at }))
-    expect(lineRefundStanding(none)).toMatchObject({ state: 'failed', amountMinor: 1_200 })
+    expect(lineRefundStanding(none)).toMatchObject({
+      state: 'failed',
+      amountMinor: 1_200,
+      refundedMinor: 0,
+    })
+    // Sent again by staff: the new row of that card stands, and the line is on its way again.
+    const again = [...out, row({ refundId: 'rf_b3', holdId: 'ph_b', amountMinor: 600 })]
+    expect(lineRefundStanding(again)).toMatchObject({ state: 'sending', amountMinor: 1_200 })
+    const back = again.map((card) =>
+      card.refundId === 'rf_b3' ? { ...card, confirmedAt: at } : card,
+    )
+    expect(lineRefundStanding(back)).toMatchObject({
+      state: 'refunded',
+      amountMinor: 1_200,
+      refundedMinor: 1_200,
+    })
   })
 
   it('reads a line of a bill that used the prepayment refunded only once the card and the booking are', () => {

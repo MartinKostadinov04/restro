@@ -132,4 +132,23 @@ describe('the Not served control', () => {
     )
     expect(screen.getByTestId('not-served')).toBeTruthy()
   })
+
+  it('on a group payment where one card’s refund ran out of tries, says what went back and sends only that card’s part again (#987 item 2)', async () => {
+    notServedAction.mockResolvedValue({ ok: true, details: { refundId: 'rf_2' } })
+    const by = { who: { kind: 'person', name: 'Ivan' }, telegram: false } as never
+    await open(
+      detail({
+        lines: [line({ refund: { state: 'failed', amountMinor: 360, refundedMinor: 840, by } })],
+      }),
+    )
+    const said = screen.getByTestId('payment-line-refund').textContent
+    expect(said).toContain('Refunded €8.40')
+    expect(said).toContain("Refund didn't go through. Please see the bar.")
+    await userEvent.click(screen.getByTestId('not-served'))
+    // The confirmation names the part that goes back: that card's, not the whole line.
+    expect(screen.getByTestId('not-served-yes').textContent).toBe('Refund €3.60')
+    await userEvent.click(screen.getByTestId('not-served-yes'))
+    await waitFor(() => expect(notServedAction).toHaveBeenCalledTimes(1))
+    expect(notServedAction.mock.calls[0]?.[0]).toMatchObject({ paymentId: 'py_1', position: 1 })
+  })
 })

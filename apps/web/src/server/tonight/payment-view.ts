@@ -419,10 +419,15 @@ export interface PaymentDetailView {
     readonly position?: number
     /** What the POS closed the line for; null when it was not paid (never refundable). */
     readonly closedMinor?: number | null
-    /** Restro's own refund of the line: `sending` until the provider's list shows it (D72). */
+    /**
+     * Restro's own refund of the line: `sending` until the provider's list shows it (D72). When
+     * `failed`, `amountMinor` is what did not go through and `refundedMinor` what the other cards
+     * got back (#987 item 2): "Not served" sends that part again.
+     */
     readonly refund?: {
       readonly state: 'sending' | 'refunded' | 'failed'
       readonly amountMinor: number
+      readonly refundedMinor?: number
       readonly by: WhoView
     } | null
   }[]
@@ -482,6 +487,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
           : {
               state: line.refund.state,
               amountMinor: line.refund.amountMinor,
+              refundedMinor: line.refund.refundedMinor,
               by: whoView(line.refund.by, null),
             },
     })),

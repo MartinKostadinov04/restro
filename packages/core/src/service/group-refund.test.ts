@@ -4,8 +4,9 @@
 // id (its idempotency key) and the staff's actor; a second tap pays no card twice, and the database
 // refuses a second live row for a card; each card is "refunded" only from the provider's list of
 // that card, the line only once every card is (D72); a card whose refund did not go through is
-// tried again with a new row, and the line reads "being sent" meanwhile; the night's alarm counts the
-// line once. The table is in no linked group: a group payment needs none. Skipped without a database.
+// tried again with a new row, and the line reads "being sent" meanwhile; once its tries run out while
+// the others went back, the line reads "did not go through" for that card's part and staff send only
+// that part again (#987 item 2); the night's alarm counts the line once. The table is in no linked group: a group payment needs none. Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -335,12 +336,15 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     ).toMatchObject({ details: { changed: false } })
   })
 
-  it('a card’s refund that did not go through is tried again, and the line reads "being sent"', async () => {
+  it('a card’s refund that runs out of tries while the others went back ends the line, and only that part is sent again', async () => {
+    // Replaces the test that pinned the line "being sent" for good once a card ran out of tries
+    // (#987 item 2).
     const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
     await tap(bill.id)
+    const failing = bill.cards[1] as Card
     const failCard = async () => {
       const live = (await rowsOf(bill.id)).find(
-        (row) => row.hold_id === bill.cards[1]?.id && row.failed_at === null,
+        (row) => row.hold_id === failing.id && row.failed_at === null,
       )
       if (live === undefined) return null
       return run(
@@ -348,8 +352,31 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
         worker(),
       )
     }
+    /** The provider takes one card's live refund and lists it back: confirmed, as D72 asks. */
+    const sendAndConfirm = async (card: Card, index: number) => {
+      const live = (await rowsOf(bill.id)).find(
+        (row) => row.hold_id === card.id && row.failed_at === null && row.confirmed_at === null,
+      )
+      if (live === undefined) throw new Error('no live row')
+      await run(
+        {
+          type: 'payment.refund_sent',
+          refundId: live.id,
+          outcome: 'sent',
+          providerRefundRef: `re_card_${index}`,
+        },
+        worker(),
+      )
+      expect(
+        await observe(bill.id, card, [
+          { ref: `re_card_${index}`, amountMinor: Number(live.amount_minor), rf: live.id },
+        ]),
+      ).toMatchObject({ status: 'accepted', details: { refundsConfirmed: 1 } })
+      return live
+    }
+
     expect(await failCard()).toMatchObject({ status: 'accepted', details: { changed: true } })
-    let card = (await rowsOf(bill.id)).filter((row) => row.hold_id === bill.cards[1]?.id)
+    let card = (await rowsOf(bill.id)).filter((row) => row.hold_id === failing.id)
     // The failed row paid nothing; a new row, its own id and key, is the retry, for the same 3.60.
     expect(card.map((row) => [Number(row.amount_minor), row.failed_at === null])).toEqual([
       [360, false],
@@ -357,19 +384,75 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     ])
     expect(card[1]?.actor).toBe('system')
     expect((await lineState(bill.id))?.state).toBe('sending')
+
+    // The other three cards get theirs back, and the refused card's tries run out.
+    for (const index of [0, 2, 3]) await sendAndConfirm(bill.cards[index] as Card, index)
+    expect((await lineState(bill.id))?.state).toBe('sending')
     for (let tries = 2; tries <= REFUND_CARD_TRIES; tries += 1) await failCard()
-    card = (await rowsOf(bill.id)).filter((row) => row.hold_id === bill.cards[1]?.id)
-    // Its tries ran out: no row stands for that card, and none is made again.
+    card = (await rowsOf(bill.id)).filter((row) => row.hold_id === failing.id)
+    // Its tries ran out: no row stands for that card, and none is made again by itself.
     expect(card).toHaveLength(REFUND_CARD_TRIES)
     expect(card.every((row) => row.failed_at !== null)).toBe(true)
-    // The other cards are still on their way: the line still reads "being sent", for what they get.
-    expect(await lineState(bill.id)).toMatchObject({ state: 'sending', amountMinor: 840 })
+    // The line is final: 3.60 of that card did not go through, 8.40 went back to the others.
+    expect(await lineState(bill.id)).toMatchObject({
+      state: 'failed',
+      amountMinor: 360,
+      refundedMinor: 840,
+    })
     // The venue's group's alert stays while other cards' refunds stand.
     const open = await world.owner.query(
       "select id from restro.alerts where kind = 'payment_refunded' and subject_id = $1 and done_at is null",
       [bill.id],
     )
     expect(open.rows).toHaveLength(1)
+
+    // Staff send it again: only that card's 3.60, a new row with its own id (its own key) and the
+    // staff's actor; no other card gets a row, and none is paid twice.
+    const before = await rowsOf(bill.id)
+    const again = await tap(bill.id)
+    expect(again).toMatchObject({
+      status: 'accepted',
+      details: { amountMinor: 360, paymentId: bill.id, cards: 1, resent: true },
+    })
+    const after = await rowsOf(bill.id)
+    const added = after.filter((row) => !before.some((old) => old.id === row.id))
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({
+      hold_id: failing.id,
+      line_position: 1,
+      amount_minor: '360',
+      failed_at: null,
+      actor: `user:${waiterId}`,
+      source: 'staff',
+    })
+    expect(before.some((row) => row.id === added[0]?.id)).toBe(false)
+    const log = await world.owner.query<{
+      reason: string | null
+      details: Record<string, unknown>
+    }>(
+      "select reason, details from restro.log_entries where payment_id = $1 and kind = 'payment.refund_requested' order by seq desc limit 1",
+      [bill.id],
+    )
+    expect(log.rows[0]).toMatchObject({
+      reason: 'resend',
+      details: { refundId: added[0]?.id, holdId: failing.id, amountMinor: 360 },
+    })
+    expect(await lineState(bill.id)).toMatchObject({ state: 'sending', amountMinor: 1_200 })
+    // While it is on its way, a tap sends nothing.
+    expect(await tap(bill.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
+    expect(await rowsOf(bill.id)).toHaveLength(after.length)
+
+    // It goes through: the line is refunded, each card exactly its part, none above its charge.
+    await sendAndConfirm(failing, 1)
+    expect(await lineState(bill.id)).toMatchObject({
+      state: 'refunded',
+      amountMinor: 1_200,
+      refundedMinor: 1_200,
+    })
+    const refunded = await refundedOf(bill.id)
+    expect(bill.cards.map((one) => refunded.cards.get(one.id))).toEqual([480, 360, 180, 180])
+    expect(refunded.payment).toBe(1_200)
+    expect(await tap(bill.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
   })
 
   it('never gives a card back more than it was charged less what it already got back', async () => {

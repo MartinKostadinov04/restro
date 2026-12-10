@@ -18,7 +18,9 @@
 // row per card, each its own idempotency key, through the same worker job and provider step. It is
 // once per line per card (the second unique index), the night's alarm counts the line once, and the
 // line reads "refunded" only once every card's refund is read back. A card whose refund did not go
-// through is tried again (`afterRefundFailed`).
+// through is tried again (`afterRefundFailed`); once its tries ran out and every other card's is
+// read back, the line reads "did not go through" for that part, and staff's next "Not served" sends
+// only that part again (`resendFailedParts`, #987 item 2).
 //
 // A bill that took a party's prepayment off (D181, #683; `refund-advance.ts`) refunds a line at its
 // full price, never cut down by the discount: first to the card(s) that paid the bill, each up to
@@ -73,6 +75,7 @@ import {
   PAYMENT_REFUNDED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
+import { standingRefundRows } from './line-refund-state'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
 import {
@@ -358,8 +361,9 @@ export async function tripStrayRefund(
 /**
  * `payment.refund_line` ("Not served"): a person who may answer alerts says a line the guest paid
  * for was never served. The refund row is written first; the worker sends it. Refused when the
- * route is off (`refund_route_off`), the line is not paid or not this payment's, or it was refunded
- * already (`refund_already`).
+ * route is off (`refund_route_off`), the line is not paid or not this payment's, or its refund is on
+ * its way or went back already (`refund_already`). On a line whose refund ended with one card's not
+ * going through while the others' went back, it sends only that card's part again (#987 item 2).
  */
 export function paymentRefundLine() {
   return defineCommand({
@@ -400,16 +404,29 @@ export function paymentRefundLine() {
       // A bill that took a party's prepayment off (D181): part of a line's refund may be a row of
       // the booking's prepayment, so its rows count too.
       const advance = payment.advanceMinor > 0 ? await advanceRowsOf(stx, payment) : null
-      if (
-        [...rows, ...(advance?.rows ?? [])].some(
-          (row) =>
-            row.origin === 'line' && row.linePosition === line.position && row.failedAt === null,
-        )
-      ) {
-        return refused(null, 'refund_already')
-      }
+      const lineRows = [...rows, ...(advance?.rows ?? [])].filter(
+        (row) => row.origin === 'line' && row.linePosition === line.position,
+      )
+      // Once per line per card: a line with a refund that stands sends nothing again, unless every
+      // card's has ended and one card's ran out of tries (#987 item 2): then only that part goes.
+      const resend = lineRows.some((row) => row.failedAt === null) ? failedParts(lineRows) : null
+      if (resend !== null && resend.length === 0) return refused(null, 'refund_already')
       if (line.closedMinor === null || line.closedQuantity === null) {
         return refused(null, 'line_not_paid')
+      }
+      if (resend !== null) {
+        return resendFailedParts(
+          stx,
+          payment,
+          {
+            position: line.position,
+            closedMinor: line.closedMinor,
+            closedQuantity: line.closedQuantity,
+          },
+          rows,
+          advance,
+          resend,
+        )
       }
       const amountMinor = refundAmountMinor(line.closedMinor, line.closedQuantity, command.quantity)
       if (amountMinor === null) return refused(null, 'refund_above_line')
@@ -610,6 +627,160 @@ async function refundGroupLine(
       amountMinor: refund.amountMinor,
       paymentId: payment.id,
       cards: ids.length,
+    },
+  })
+}
+
+/**
+ * The parts of a line's refund to send again, from the line's rows (the bill's and the booking's
+ * prepayment's): the standing row of each card whose refund ended without going through, once
+ * every other card's was confirmed (#987 item 2). Empty while a part is still on its way or every
+ * part went back: then nothing is sent again (`refund_already`).
+ */
+function failedParts(lineRows: readonly RefundRow[]): RefundRow[] {
+  const standing = standingRefundRows(
+    lineRows.map((row) => ({
+      refundId: row.id,
+      paymentId: row.paymentId,
+      holdId: row.holdId,
+      amountMinor: row.amountMinor,
+      failedAt: row.failedAt,
+      confirmedAt: row.confirmedAt,
+      actor: row.actor,
+      row,
+    })),
+  )
+  if (standing.some((part) => part.failedAt === null && part.confirmedAt === null)) return []
+  return standing.filter((part) => part.failedAt !== null).map((part) => part.row)
+}
+
+/**
+ * "Not served" again on a line whose refund ended with one card's (or the booking's part, D181)
+ * not going through while the others went back (#987 item 2): only those parts are sent again,
+ * each for the amount it was asked for before, as a new row with its own id (its own idempotency
+ * key) and the staff's actor and job, never to a card whose refund went back (the unique index of
+ * a card's live row stands behind that). Every part is held to the same bounds as a first tap:
+ * captured, tonight, within the line, and never above what the card was charged less what it got
+ * back. The line's storno to-do and the group's alert are the first tap's; the night's alarm counts
+ * the line once, as before. A part sent again that does not go through is not retried by itself:
+ * its card's tries ran out, so it is final again and staff decide. A quantity on the tap changes
+ * nothing here: what is sent again is what did not go through.
+ */
+async function resendFailedParts(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  line: {
+    readonly position: number
+    readonly closedMinor: number
+    readonly closedQuantity: string
+  },
+  rows: readonly RefundRow[],
+  advance: AdvanceRows | null,
+  failed: readonly RefundRow[],
+) {
+  const holds =
+    payment.sharedMinor === null
+      ? []
+      : await stx.tx.select().from(paymentHolds).where(eq(paymentHolds.paymentId, payment.id))
+  const parts: AdvancePart[] = []
+  for (const row of failed) {
+    let part: AdvancePart
+    if (row.paymentId === payment.id && row.holdId !== null) {
+      const hold = holds.find((candidate) => candidate.id === row.holdId)
+      if (hold === undefined) return refused(null, 'payment_not_captured')
+      part = {
+        payment,
+        holdId: hold.id,
+        bounds: cardBounds(payment, hold),
+        unsentMinor: pendingOnCard(rows, hold.id),
+        amountMinor: row.amountMinor,
+      }
+    } else if (row.paymentId === payment.id) {
+      part = {
+        payment,
+        holdId: null,
+        bounds: payment,
+        unsentMinor: unsentOn(rows),
+        amountMinor: row.amountMinor,
+      }
+    } else {
+      // The booking's prepayment's part (D181): never above what of it this bill took off less what
+      // earlier lines already gave back to it.
+      const prepayment = advance?.prepayment ?? null
+      if (advance === null || prepayment === null || prepayment.id !== row.paymentId) {
+        return refused(null, 'payment_not_captured')
+      }
+      const givenBackMinor = advance.rows
+        .filter((other) => other.origin === 'line' && other.failedAt === null)
+        .reduce((total, other) => addMinor(total, other.amountMinor), 0)
+      if (row.amountMinor > lessMinor(payment.advanceMinor, givenBackMinor)) {
+        return refused(null, 'refund_above_payment')
+      }
+      part = {
+        payment: prepayment,
+        holdId: null,
+        bounds: { ...prepayment, serviceDate: payment.serviceDate },
+        unsentMinor: unsentOn(advance.rows),
+        amountMinor: row.amountMinor,
+      }
+    }
+    const problem = refundBoundsProblem({
+      payment: part.bounds,
+      line,
+      amountMinor: part.amountMinor,
+      unsentMinor: part.unsentMinor,
+      serviceDate: stx.serviceDate,
+    })
+    if (problem !== null) return refused(null, problem)
+    parts.push(part)
+  }
+
+  const seenAt = await stx.dbNow()
+  const ids: string[] = []
+  for (const [index, part] of parts.entries()) {
+    const id = newId('rf')
+    ids.push(id)
+    await stx.tx.insert(paymentRefunds).values({
+      id,
+      tenantId: stx.tenantId,
+      venueId: stx.venueId,
+      paymentId: part.payment.id,
+      origin: 'line',
+      linePosition: line.position,
+      holdId: part.holdId,
+      amountMinor: part.amountMinor,
+      seenAt,
+      serviceDate: stx.serviceDate,
+      ...stx.provenance,
+    })
+    await stx.log({
+      kind: 'payment.refund_requested',
+      paymentId: part.payment.id,
+      tableId: payment.tableId,
+      sittingId: payment.sittingId,
+      toState: 'requested',
+      reason: 'resend',
+      details: {
+        refundId: id,
+        resendOf: failed[index]?.id ?? null,
+        amountMinor: part.amountMinor,
+        line: line.position,
+        ...(part.holdId === null ? {} : { holdId: part.holdId }),
+        ...(part.payment.id === payment.id ? {} : { billPaymentId: payment.id }),
+        providerKind: part.payment.providerKind,
+      },
+    })
+  }
+  const [first] = ids
+  if (first === undefined) return refused(null, 'refund_already')
+  await checkNight(stx, payment.id)
+  return accepted(null, {
+    details: {
+      refundId: first,
+      amountMinor: parts.reduce((total, part) => addMinor(total, part.amountMinor), 0),
+      paymentId: payment.id,
+      cards: ids.length,
+      resent: true,
     },
   })
 }
