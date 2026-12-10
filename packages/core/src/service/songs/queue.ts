@@ -19,6 +19,12 @@
 // greeting tied to a song keeps the song: only the greeting's own share is left behind when the
 // song's money is taken (`songCaptureMinor`). Refusing a free-standing greeting ends it, because
 // the words were the whole of it.
+//
+// **There are two kinds of greeting and two commands for them** (D200, #1028): the asker's, which
+// lives on the request, and one a backer bought on a song the DJ already has, which lives on their
+// own `song_supports` row. `answerSongGreeting` serves the first and `answerBackersSongGreeting`
+// the second, and neither reads the other's state — that separation is D200's rule, and one command
+// taking either id is how it would be broken.
 
 import { songRequests, songSupports } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'

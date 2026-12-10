@@ -368,20 +368,27 @@ export async function readSongQueue(
         ),
       )
 
-    // The greetings backers bought (D200), on this night's songs that are not finished: the ones
-    // still waiting for his eyes, and the ones he has approved and so is to read out. Both read in
-    // one go, because the set's own query above has already named the songs he holds. The session
-    // hash is not selected: it never leaves the backend (rule 3, D165).
-    const backings = await tx
+    // The greetings backers bought (D200), on this night's songs that are not finished. Two reads
+    // and not one with a limit over both: a greeting he has yet to answer must never be crowded off
+    // his screen by words he has already approved, so each kind gets its own `MAX_QUEUE_ROWS`. The
+    // session hash is not selected at all: it never leaves the backend (rule 3, D165).
+    const backingsWhere = (state: 'waiting' | 'approved') =>
+      and(
+        eq(songSupports.venueId, venueId),
+        eq(songRequests.serviceDate, night),
+        isNull(songRequests.settledAt),
+        isNull(songSupports.withdrawnAt),
+        eq(songSupports.greetingState, state),
+      )
+    // Waiting for his eyes, and only while the song is still with him: a backer's words on a song
+    // that has left his set were never read and never sold, so there is nothing left to answer.
+    const toAnswerBackings = await tx
       .select({
         id: songSupports.id,
-        songRequestId: songSupports.songRequestId,
-        greetingState: songSupports.greetingState,
-        greetingText: songSupports.greetingText,
         guestName: songSupports.guestName,
         isFree: songSupports.isFree,
+        greetingText: songSupports.greetingText,
         supporters: songRequests.supporters,
-        requestStatus: songRequests.status,
         title: songs.title,
         artist: songs.artist,
         supportedAt: songSupports.supportedAt,
@@ -389,22 +396,24 @@ export async function readSongQueue(
       .from(songSupports)
       .innerJoin(songRequests, eq(songRequests.id, songSupports.songRequestId))
       .leftJoin(songs, eq(songs.id, songRequests.songId))
-      .where(
-        and(
-          eq(songSupports.venueId, venueId),
-          eq(songRequests.serviceDate, night),
-          isNull(songRequests.settledAt),
-          isNull(songSupports.withdrawnAt),
-          inArray(songSupports.greetingState, ['waiting', 'approved']),
-        ),
-      )
+      .where(and(backingsWhere('waiting'), eq(songRequests.status, 'with_dj')))
       .orderBy(asc(songSupports.supportedAt), asc(songSupports.id))
       .limit(MAX_QUEUE_ROWS)
 
     // Approved words, by the song they are on: the set's cards list each beside the asker's own.
+    const approved = await tx
+      .select({
+        songRequestId: songSupports.songRequestId,
+        greetingText: songSupports.greetingText,
+      })
+      .from(songSupports)
+      .innerJoin(songRequests, eq(songRequests.id, songSupports.songRequestId))
+      .where(backingsWhere('approved'))
+      .orderBy(asc(songSupports.supportedAt), asc(songSupports.id))
+      .limit(MAX_QUEUE_ROWS)
     const approvedByRequest = new Map<string, string[]>()
-    for (const row of backings) {
-      if (row.greetingState !== 'approved' || row.greetingText === null) continue
+    for (const row of approved) {
+      if (row.greetingText === null) continue
       const words = approvedByRequest.get(row.songRequestId) ?? []
       words.push(row.greetingText)
       approvedByRequest.set(row.songRequestId, words)
@@ -417,14 +426,10 @@ export async function readSongQueue(
       }),
     )
     // The two kinds of greeting to check, oldest first, each its own item with its own target: an
-    // asker's named by the request, a backer's by their backing (D200). A backer's greeting on a
-    // song that has already left the set is left out — the words were never read and never sold, so
-    // there is nothing for the DJ to answer.
+    // asker's named by the request, a backer's by their backing (D200).
     const toAnswerRows = [
       ...toAnswer.map((row) => requestOf(row, showNames)),
-      ...backings
-        .filter((row) => row.greetingState === 'waiting' && row.requestStatus === 'with_dj')
-        .map((row) => backingOf(row, showNames)),
+      ...toAnswerBackings.map((row) => backingOf(row, showNames)),
     ].sort((a, b) => a.askedAt.getTime() - b.askedAt.getTime() || a.id.localeCompare(b.id))
     return {
       ok: true,
