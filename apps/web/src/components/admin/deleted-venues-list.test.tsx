@@ -53,7 +53,7 @@ describe('the deleted venues', () => {
     // The day after in Sofia: 1:30 in the night of the 11th, not the 10th.
     const date = within(first).getByTestId('deleted-venue-date').textContent ?? ''
     expect(date).toContain('Oct 11, 2026')
-    expect(date).toContain('1:30')
+    expect(date).toContain('01:30')
     expect(within(first).getByTestId('restore-venue').textContent).toBe('Restore')
     expect(within(first).getByTestId('purge-venue-open').textContent).toBe('Delete permanently')
   })
@@ -73,11 +73,11 @@ describe('the deleted venues', () => {
     // 22:30 UTC on 10 October + 30 days = 22:30 UTC on 9 November, which is the 10th in Sofia
     // (winter time, UTC+2, from 25 October).
     expect(within(items()[0] as HTMLElement).getByTestId('deleted-venue-date').textContent).toBe(
-      'Deleted on Oct 11, 2026, 1:30 AM · erased on Nov 10, 2026',
+      'Deleted on Oct 11, 2026, 01:30 · erased on Nov 10, 2026',
     )
     // 10:00 UTC on 1 March + 30 days is the 31st in Sofia (summer time from 29 March).
     expect(within(items()[1] as HTMLElement).getByTestId('deleted-venue-date').textContent).toBe(
-      'Deleted on Mar 1, 2026, 12:00 PM · erased on Mar 31, 2026',
+      'Deleted on Mar 1, 2026, 12:00 · erased on Mar 31, 2026',
     )
   })
 
@@ -191,6 +191,33 @@ describe('the deleted venues', () => {
     await user.click(screen.getByTestId('purge-venue-confirm'))
     expect((await screen.findByTestId('purge-venue-error')).textContent).toContain('does not match')
     expect(items()).toHaveLength(2)
+  })
+
+  it('shows a time before ten with two-digit hours in Bulgarian: 04:49, not 4:49', () => {
+    // 01:49 UTC on 11 October is 04:49 in Sofia (UTC+3).
+    renderWithIntl(
+      <DeletedVenuesList
+        venues={[
+          {
+            id: 'vn_cccccccccccccccccccccc',
+            name: 'Late Bar',
+            deletedAt: '2026-10-11T01:49:00.000Z',
+          },
+        ]}
+      />,
+      { locale: 'bg' },
+    )
+    const date = screen.getByTestId('deleted-venue-date').textContent ?? ''
+    expect(date).toContain('04:49')
+    expect(date).not.toMatch(/(^|D)4:49/)
+  })
+
+  it('shows the empty-state block, with its description and no button, when no venue is left', () => {
+    renderWithIntl(<DeletedVenuesList venues={[]} />)
+    const empty = screen.getByTestId('deleted-venues-empty')
+    expect(empty.textContent).toContain('No deleted venues')
+    expect(empty.textContent).toContain('A venue you delete appears here, and you can restore it.')
+    expect(within(empty).queryByRole('button')).toBeNull()
   })
 
   it('is in Bulgarian when the interface is', () => {
