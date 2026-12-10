@@ -299,6 +299,9 @@ describe.skipIf(!hasDatabase)('a refused tied greeting sent again (as the restro
       withdrawnAt: null,
       amountMinor: final.supports[0].amount as number,
       greetingMinor: final.supports[0].greeting as number,
+      // The asker's own row: their greeting is the request's, so the row carries no state of its
+      // own and the request's is what decides their hold (D200).
+      greetingState: null,
     }
     expect(songCaptureMinor(refusedTwice, heldSupport)).toBe(500)
   })
@@ -337,7 +340,7 @@ describe.skipIf(!hasDatabase)('a refused tied greeting sent again (as the restro
       markedAt: new Date(Date.now() - MARK_UNDO_MS - 1000),
       greetingState: 'approved' as const,
     }
-    const held = { withdrawnAt: null, amountMinor: 800, greetingMinor: 300 }
+    const held = { withdrawnAt: null, amountMinor: 800, greetingMinor: 300, greetingState: null }
     expect(support).toMatchObject({ amount: 800, greeting: 300 })
     // The greeting was approved in the end, so nothing is left behind: the hold's whole amount.
     expect(songCaptureMinor(asRow, held)).toBe(800)

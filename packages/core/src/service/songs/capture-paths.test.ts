@@ -48,18 +48,24 @@ const requests: fc.Arbitrary<Request> = fc
     greetingState,
   }))
 
-/** One guest's hold: its amount, the part of it that is a greeting, and whether it stands. */
+/**
+ * One guest's hold: its amount, the part of it that is a greeting, whether it stands, and the state
+ * of a greeting of **this row's own** — null on every row but one, a guest who bought words on a
+ * song the DJ already has (D200).
+ */
 const supports: fc.Arbitrary<Support> = fc
   .record({
     amountMinor: fc.integer({ min: 0, max: 1_000_000 }),
     greetingShare: fc.integer({ min: 0, max: 1_000_000 }),
     withdrawn: fc.boolean(),
+    greetingState: fc.constantFrom(...GREETING_STATES),
   })
-  .map(({ amountMinor, greetingShare, withdrawn }) => ({
+  .map(({ amountMinor, greetingShare, withdrawn, greetingState }) => ({
     amountMinor,
     // The table's own check: a greeting's part is never more than the hold it is part of.
     greetingMinor: Math.min(greetingShare, amountMinor),
     withdrawnAt: withdrawn ? new Date('2026-11-30T23:00:00.000Z') : null,
+    greetingState,
   }))
 
 const songsDir = fileURLToPath(new URL('.', import.meta.url))
@@ -118,7 +124,12 @@ describe("a song request's capture path", () => {
 
   it('waits while the DJ can still undo his mark, and only then captures', () => {
     const played = { status: 'played', greetingState: null } as const
-    const hold: Support = { amountMinor: 500, greetingMinor: 0, withdrawnAt: null }
+    const hold: Support = {
+      amountMinor: 500,
+      greetingMinor: 0,
+      withdrawnAt: null,
+      greetingState: null,
+    }
     const inside = new Date(NOW.getTime() - MARK_UNDO_MS + 1)
     expect(songPaymentStep({ ...played, markedAt: inside }, hold, NOW)).toBe('wait')
     const past = new Date(NOW.getTime() - MARK_UNDO_MS)
@@ -130,27 +141,64 @@ describe("a song request's capture path", () => {
   it('releases rather than captures when a refused greeting leaves nothing to take', () => {
     const request = { status: 'played', greetingState: 'refused' } as const
     const marked = new Date(NOW.getTime() - MARK_UNDO_MS - 1)
-    const greetingOnly: Support = { amountMinor: 300, greetingMinor: 300, withdrawnAt: null }
+    const greetingOnly: Support = {
+      amountMinor: 300,
+      greetingMinor: 300,
+      withdrawnAt: null,
+      greetingState: null,
+    }
     expect(songPaymentStep({ ...request, markedAt: marked }, greetingOnly, NOW)).toBe('release')
     expect(songCaptureMinor(request, greetingOnly)).toBe(0)
   })
 
-  it("takes the greeting's part off a refused greeting and nothing else (rule 8, integers)", () => {
+  it("takes the greeting's part off a greeting nobody heard and nothing else (rule 8, integers)", () => {
     fc.assert(
       fc.property(fc.constantFrom(...GREETING_STATES), supports, (greetingState, support) => {
         const taken = songCaptureMinor({ greetingState }, support)
         expect(Number.isInteger(taken)).toBe(true)
         expect(taken).toBeGreaterThanOrEqual(0)
         expect(taken).toBeLessThanOrEqual(support.amountMinor)
+        // **Each greeting decides its own hold and no other** (D200). A row with no greeting of its
+        // own is the asker's, where the request's greeting decides and only a refusal leaves
+        // anything behind — their words are answered before the song can be played at all. A row
+        // with one of its own is a guest who bought words on a song the DJ already has, where
+        // nothing is taken until the DJ has approved them: words nobody heard are never sold.
+        const whole =
+          support.greetingState === null
+            ? greetingState !== 'refused'
+            : support.greetingState === 'approved'
         expect(taken).toBe(
-          greetingState === 'refused'
-            ? support.amountMinor - support.greetingMinor
-            : support.amountMinor,
+          whole ? support.amountMinor : support.amountMinor - support.greetingMinor,
         )
         return true
       }),
       { numRuns: 1000 },
     )
+  })
+
+  // The two directions of the money path D200 names as the one most likely to go wrong, as the
+  // pure functions see them: two greetings on one song, each with its own answer.
+  it("reads a backer's own greeting state and the asker's for each other's hold, never crossed", () => {
+    const played = { status: 'played' as const, markedAt: new Date(NOW.getTime() - MARK_UNDO_MS) }
+    // The asker: the song's price and their greeting's, their state on the request.
+    const asker = { amountMinor: 800, greetingMinor: 300, withdrawnAt: null, greetingState: null }
+    // The backer: nothing for the song, the greeting's price alone, their state on their own row.
+    const backer = {
+      amountMinor: 300,
+      greetingMinor: 300,
+      withdrawnAt: null,
+      greetingState: 'approved' as const,
+    }
+    // The asker's greeting refused takes 300 off the asker's hold and nothing off the backer's.
+    const askerRefused = { ...played, greetingState: 'refused' as const }
+    expect(songCaptureMinor(askerRefused, asker)).toBe(500)
+    expect(songCaptureMinor(askerRefused, backer)).toBe(300)
+    // And the backer's refused leaves the asker's whole hold where it was.
+    const approved = { ...played, greetingState: 'approved' as const }
+    expect(songCaptureMinor(approved, { ...backer, greetingState: 'refused' })).toBe(0)
+    expect(songPaymentStep(approved, { ...backer, greetingState: 'refused' }, NOW)).toBe('release')
+    expect(songCaptureMinor(approved, asker)).toBe(800)
+    expect(songPaymentStep(approved, asker, NOW)).toBe('capture')
   })
 
   it("writes 'captured' in one file only, and that write asks the step function first", () => {

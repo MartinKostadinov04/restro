@@ -1,0 +1,10 @@
+ALTER TABLE "restro"."song_supports" ADD COLUMN "greeting_text" text;--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD COLUMN "greeting_state" text;--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD COLUMN "greeting_by" text;--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD COLUMN "greeting_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD COLUMN "greeting_resent" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD CONSTRAINT "song_supports_greeting_state" CHECK (("restro"."song_supports"."greeting_text" is null) = ("restro"."song_supports"."greeting_state" is null) and ("restro"."song_supports"."greeting_state" is null or "restro"."song_supports"."greeting_state" in ('waiting', 'approved', 'refused')));--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD CONSTRAINT "song_supports_greeting_text" CHECK ("restro"."song_supports"."greeting_text" is null or length(btrim("restro"."song_supports"."greeting_text")) between 1 and 200);--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD CONSTRAINT "song_supports_greeting_answered" CHECK (("restro"."song_supports"."greeting_at" is null) = ("restro"."song_supports"."greeting_by" is null) and ("restro"."song_supports"."greeting_state" is null or "restro"."song_supports"."greeting_state" = 'waiting' or "restro"."song_supports"."greeting_at" is not null));--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD CONSTRAINT "song_supports_greeting_resent" CHECK (not "restro"."song_supports"."greeting_resent" or "restro"."song_supports"."greeting_text" is not null);--> statement-breakpoint
+ALTER TABLE "restro"."song_supports" ADD CONSTRAINT "song_supports_greeting_by" CHECK ("restro"."song_supports"."greeting_by" is null or "restro"."song_supports"."greeting_by" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$');

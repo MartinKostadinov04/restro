@@ -9,9 +9,11 @@
 // 2. **open**: the choice is offered, and a free ask is taken free — a free row, no amount, no price
 //    row, no payment, and no address kept even where one was sent (D189 point 8a);
 // 3. **Martin's rule (12-07), both sides**: a song with a *live* paid request — waiting or with the
-//    DJ — is listed for the screen to offer no choice on, and a free ask that still arrives for it
-//    is refused rather than turned into a paid join; a request that was withdrawn, played, released
-//    or swept is not live, so the song is not listed and the free ask is taken;
+//    DJ — is listed for the screen to offer no choice on, and a free ask that still arrives for one
+//    **still waiting** is refused rather than turned into a paid join; a request that was
+//    withdrawn, played, released or swept is not live, so the song is not listed and the free ask
+//    is taken. On a song the DJ already has, that refusal is relaxed: there is no place in the paid
+//    block to ride, so the same tap is a free backing (D200, `with-dj-backing.test.ts`);
 // 4. D193's per-guest cap on this path: it limits the free ask and never the paid one;
 // 5. **the tied greeting on the free door**: refused `free_greeting_not_allowed` while the venue's
 //    no-charge switch for that kind is off, taken at no charge while it is on, and a paid ask's
@@ -275,15 +277,26 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
     expect(read.livePaid).not.toContain(refs.get('Bravo'))
   })
 
-  it('refuses a free ask on a song with a live paid request, and leaves the paid join open', async () => {
-    expect(await refusedWith('cy', 'Alpha', { free: true })).toBe('free_not_allowed')
+  it('refuses a free ask on a waiting song with a live paid request, and leaves the paid join open', async () => {
+    // **A song still waiting**, which is what this guard is for: a free ask there would take the
+    // front of the paid block without paying for it. On a song the DJ already has there is no place
+    // in that block to take, so the same tap is a free backing and not a refusal (D200), which is
+    // pinned in `with-dj-backing.test.ts` — and Alpha, asked first into a set of one, is one of
+    // those. Mike is asked now, so the set is full and it waits.
+    const paid = await askAccepted('payer-waiting', 'Mike')
+    const [waiting] = await rows('select status from restro.song_requests where id = $1', [
+      paid.songRequestId,
+    ])
+    expect(waiting).toMatchObject({ status: 'waiting' })
+
+    expect(await refusedWith('cy', 'Mike', { free: true })).toBe('free_not_allowed')
     // Nothing was written, and no card step opened for a guest who asked for none.
     const [count] = await rows(
       'select count(*)::int as n from restro.song_supports where guest_session_hash = $1',
       [sessionOf('cy')],
     )
     expect(count?.n).toBe(0)
-    const joined = await askAccepted('cy', 'Alpha')
+    const joined = await askAccepted('cy', 'Mike')
     expect(joined).toMatchObject({ supported: true, free: false })
   })
 
