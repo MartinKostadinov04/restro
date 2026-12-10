@@ -156,6 +156,25 @@ export function withCodeInFragment(href: string): string | null {
   return url.toString()
 }
 
+/**
+ * The link "Show the others" gives for a group payment of the table `code` (#987 item 1): this
+ * page's path with the table code in the fragment, never the query or the path (D122), and `pay`
+ * beside it, so a phone that never saw the table opens the same table's bill at the share.
+ */
+export function shareInviteUrl(href: string, code: string): string {
+  const url = new URL(href)
+  return `${url.origin}${url.pathname}#t=${encodeURIComponent(code)}&pay`
+}
+
+/**
+ * Whether the fragment is a share's invite (`#t=<code>&pay`): once the table is confirmed, the page
+ * turns it into `#pay` and the pay sheet opens on the share (#987 item 1).
+ */
+export function invitesToPay(fragment: string): boolean {
+  const params = new URLSearchParams(fragment.replace(/^#/, ''))
+  return params.has('t') && params.has('pay')
+}
+
 /** What a tab keeps between reloads: its `sessionStorage`. */
 export type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 

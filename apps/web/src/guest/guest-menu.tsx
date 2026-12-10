@@ -40,6 +40,7 @@ import {
   chooseLocale,
   confirmedTable,
   hasTableService,
+  invitesToPay,
   langParam,
   languageCookie,
   readLanguageCookie,
@@ -180,6 +181,17 @@ export function GuestMenu(props: GuestMenuProps) {
       (menu) => {
         const kept = rememberedTable(storage, menu.publicId)
         rememberTable(storage, menu.publicId, tableToKeep(menu.table, kept))
+        // A share's invite (`#t=<code>&pay`) of a table the files know opens its bill at the share
+        // (#987 item 1): the address becomes `#pay` before the page draws, so the face's sheet
+        // reads it on arrival. The code is kept for the tab above and in the fragment state.
+        if (
+          !cancelled &&
+          menu.table?.kind === 'found' &&
+          invitesToPay(window.location.hash) &&
+          readTableToken('', window.location.hash) === menu.table.token
+        ) {
+          window.history.replaceState(null, '', '#pay')
+        }
         if (!cancelled) setPhase({ kind: 'ready', menu })
       },
       (error: unknown) => {

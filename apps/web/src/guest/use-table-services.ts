@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 
 import type { CardFormLook } from '../connectors/card-form-types'
 import { cardFormFor, cardReturnUrl } from '../connectors/card-forms'
+import { shareInviteUrl } from './context'
 import {
   createTableServices,
   locateWith,
@@ -138,12 +139,15 @@ function payFormSlot(
  * no library of its own (`packages/faces/CLAUDE.md`).
  */
 function useShareInvite(
-  on: boolean,
+  /** The table's code while a share is on, null otherwise. */
+  code: string | null,
 ): { readonly url: string; readonly qrImage: string | null } | null {
   const [invite, setInvite] = useState<{ url: string; qrImage: string | null } | null>(null)
   useEffect(() => {
-    if (!on) return
-    const url = `${window.location.origin}${window.location.pathname}#pay`
+    if (code === null) return
+    // The table code travels in the fragment: a phone that never saw the table reaches the same
+    // table's share (#987 item 1).
+    const url = shareInviteUrl(window.location.href, code)
     setInvite((before) => (before?.url === url ? before : { url, qrImage: null }))
     let alive = true
     void shareQrImage(url).then((qrImage) => {
@@ -152,8 +156,8 @@ function useShareInvite(
     return () => {
       alive = false
     }
-  }, [on])
-  return on ? invite : null
+  }, [code])
+  return code === null ? null : invite
 }
 
 export function useTableServices(
@@ -202,7 +206,7 @@ export function useTableServices(
     services?.getState ?? NO_STATE,
     NO_STATE,
   )
-  const shareInvite = useShareInvite(state?.share != null)
+  const shareInvite = useShareInvite(state?.share != null ? code : null)
   // One slot per client: a face mounts the form once and keeps it across the polls' new states.
   const payForm = useMemo(
     () => (services === null ? null : payFormSlot(services, () => lookRef.current)),
