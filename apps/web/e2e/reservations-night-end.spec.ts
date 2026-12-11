@@ -12,8 +12,10 @@
 //
 // The fixture: scripts/seed-tonight-e2e.ts `night busy` (open tables, Table 1 with a sent order placed onto
 // its bill) and `book book` (Иванова booked past her hour and Димитров still to come, both
-// Reserved; Петров seated). e2e/night-end-hours.ts gives the club a closing hour still ahead
-// (06:59), so ending the night now is ending it early. The admin is read in English, then in
+// Reserved; Петров seated). e2e/night-end-hours.ts gives the club a closing hour a few hours
+// ahead of whenever this runs and prints the hour it chose, so ending the night now is ending it
+// early at any hour of the day (#1074); it puts the club's service day back afterwards, because the
+// other specs that share the club date their rows by it. The admin is read in English, then in
 // Bulgarian for the 390 px check.
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 
@@ -41,6 +43,35 @@ async function signIn(page: Page, email: string) {
 
 let venueId = ''
 let owner: { context: BrowserContext; page: Page }
+
+interface NightHours {
+  /** The closing hour the fixture chose, `HH:MM`. */
+  readonly closes: string
+  readonly dayEndsAt: string
+  /** The club's `service_day_ends_at` before the fixture ran, to be put back after. */
+  readonly was: string
+}
+
+/** The hours fixture's own account of what it wrote: the test asserts that, never a figure beside it. */
+function nightHoursFrom(printed: string): NightHours {
+  const line = printed
+    .trim()
+    .split('\n')
+    .filter((one) => one.startsWith('{'))
+    .at(-1)
+  if (line === undefined) throw new Error(`night-end-hours printed no JSON:\n${printed}`)
+  const read: unknown = JSON.parse(line)
+  const has = (key: string) =>
+    typeof read === 'object' &&
+    read !== null &&
+    typeof (read as Record<string, unknown>)[key] === 'string'
+  if (!has('closes') || !has('dayEndsAt') || !has('was')) {
+    throw new Error(`night-end-hours printed something else:\n${line}`)
+  }
+  return read as NightHours
+}
+
+let hours: NightHours
 
 const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text })
@@ -96,9 +127,11 @@ async function inEnglishOnATablet(page: Page) {
 
 test.beforeAll(async ({ browser }) => {
   seed('seed')
+  // The club's clock first: the night and the book are dated by its service day
+  // (scripts/seed-tonight-e2e.ts), so the hours have to be in place before any of it is seeded.
+  hours = nightHoursFrom(runScript('./e2e/night-end-hours.ts', 'set'))
   seed('night', 'busy')
   seed('book', 'book')
-  runScript('./e2e/night-end-hours.ts', 'set')
   const context = await browser.newContext({ viewport: TABLET })
   const page = await context.newPage()
   await signIn(page, TONIGHT_OWNER_EMAIL)
@@ -114,8 +147,9 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await owner?.context.close()
-  // The club as the other specs expect it: no hours, no open table, a fresh book.
-  runScript('./e2e/night-end-hours.ts', 'clear')
+  // The club as the other specs expect it: no hours, its own service day back, no open table, a
+  // fresh book.
+  runScript('./e2e/night-end-hours.ts', 'clear', hours.was)
   seed('night', 'empty')
   seed('book', 'book')
 })
@@ -135,7 +169,9 @@ test('the preview counts the open bills and warns before the closing hour; Keep 
   await expect(dialog.getByTestId('night-end-finished')).toHaveText('Finished: 1')
   await expect(dialog.getByTestId('night-end-noshows')).toHaveText('No-shows: 2')
   // The closing hour that has not come yet.
-  await expect(dialog.getByTestId('night-end-early')).toContainText('Your club closes at 06:59.')
+  await expect(dialog.getByTestId('night-end-early')).toContainText(
+    `Your club closes at ${hours.closes}.`,
+  )
   await expect(dialog.getByTestId('night-end-confirm')).toHaveText('End the night early')
 
   // Keeping the night open is the safe way out: nothing closed, nothing written.
