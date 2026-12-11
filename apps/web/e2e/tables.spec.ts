@@ -684,7 +684,11 @@ test('the address card is read-only, and its test link is opened by the browser'
   )
 
   // The test link is the address of the first table with a code, opened in a new tab.
-  const firstCoded = rows().filter({ hasText: 'Кодът е активен' }).first()
+  // A working code has no badge (S5): the first card with a picture and no code-status badge.
+  const firstCoded = rows()
+    .filter({ has: page.getByTestId('qr-picture') })
+    .filter({ hasNot: page.getByTestId('code-status') })
+    .first()
   const token = await tokenOf(firstCoded)
   const expected = `${origin}/t/${token}`
   const link = page.getByTestId('open-test-link')
