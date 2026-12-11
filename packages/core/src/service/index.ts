@@ -896,6 +896,7 @@ export {
   type SentOrderAnswer,
 } from './sent-order-answer'
 export { CLEARED_AT_DAY_CLOSE } from './service-day-close'
+export { REFUND_CARD_TRIES, shareRefundsEnded } from './share-refund-state'
 export { type GatheringShare, gatheringShares } from './share-rows'
 export {
   type DevicePerson,

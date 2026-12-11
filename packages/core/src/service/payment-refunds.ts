@@ -32,6 +32,7 @@ import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { advancePrepaymentOf } from './refund-advance'
 import { ADVANCE_FREEING_STATES } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
+import { REFUND_CARD_TRIES } from './share-refund-state'
 import { changedSince, tokenEntry, UndoTokenSchema } from './undo'
 
 const refundId = idSchema('rf')
@@ -415,13 +416,7 @@ export function cardOf(row: Pick<RefundRow, 'holdId'>): { holdId?: string } {
   return row.holdId === null ? {} : { holdId: row.holdId }
 }
 
-/**
- * How many times one card's refund of a group payment's line is asked of the provider, the first
- * included, before it stays "did not go through" (#546). A refusal is the provider's final word for
- * that idempotency key, so each try is a row of its own with its own id and key; the failed row paid
- * nothing, so a new one can never pay that card twice.
- */
-export const REFUND_CARD_TRIES = 3
+export { REFUND_CARD_TRIES } from './share-refund-state'
 
 /**
  * The payments one line's refund may go to (D181, #683): a bill that took a party's prepayment off
@@ -466,7 +461,8 @@ export async function afterRefundFailed(
   const { payment } = locked
   // A card's whole refund of a group payment that ended before its close (D202, #1068) is tried
   // again, as a new row with its own key, until its tries run out; the lines go back only once it
-  // is sent (`payment.undone`).
+  // is sent or its last try failed (`payment.undone`), and Tonight lists that last try for a
+  // manager (`refundsFailedAfterStorno`).
   if (row.origin === 'share_ended' && row.holdId !== null) {
     const tries = await stx.tx
       .select({ id: paymentRefunds.id })
@@ -851,8 +847,11 @@ async function markFailedSeen(
   if (refund === undefined) return refused(null, 'refund_missing')
   // Only a refund that did not go through can be seen as such.
   if (refund.failedAt === null) return refused(null, 'refund_not_failed')
-  // Tonight lists only a refund that failed after its storno was made (`refundsFailedAfterStorno`).
-  if (refund.stornoAt === null) return refused(null, 'invalid_command')
+  // Tonight lists only a refund that failed after its storno was made (`refundsFailedAfterStorno`),
+  // or a card's whole refund whose tries ran out, which never owed one (D202, #1068).
+  if (refund.stornoAt === null && refund.origin !== 'share_ended') {
+    return refused(null, 'invalid_command')
+  }
   const [latest] = await stx.tx
     .select({ toState: logEntries.toState })
     .from(logEntries)

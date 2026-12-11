@@ -132,7 +132,13 @@ const failed: ActionRow = {
   table: '7',
   numbered: true,
   at: '2026-10-29T21:25:00.000Z',
-  refundFailed: { refundId: 'rf_2', paymentId: 'py_1', amountMinor: 700, booking: null },
+  refundFailed: {
+    refundId: 'rf_2',
+    paymentId: 'py_1',
+    amountMinor: 700,
+    wholeCard: false,
+    booking: null,
+  },
 }
 
 function draw(row: ActionRow, view: ActionRowView) {
@@ -395,6 +401,25 @@ describe('the refund that did not go through', () => {
     const button = screen.getByRole('button', { name: 'Got it' })
     // Outline, never the filled answer, even on the top row (#234).
     expect(button.getAttribute('data-variant')).toBe('outline')
+  })
+
+  it('names no storno for a card’s whole refund whose tries ran out (D202, #1068)', () => {
+    draw(
+      {
+        ...failed,
+        refundFailed: {
+          refundId: 'rf_2',
+          paymentId: 'py_1',
+          amountMinor: 700,
+          wholeCard: true,
+          booking: null,
+        },
+      },
+      manager,
+    )
+    expect(screen.getByText(/^Refund of .*7\.00.* didn't go through at Stripe$/)).toBeTruthy()
+    expect(screen.queryByText(/storno/i)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy()
   })
 
   it('draws no button for a staff member’s own phone', () => {

@@ -122,6 +122,7 @@ import {
   SHARE_CAPTURE_TRIES,
   SHARE_SHORT,
   sentOrderLinesOf,
+  shareRefundsEnded,
   shareShort,
   type TablePayment,
   tableIsNotGone,
@@ -2560,7 +2561,8 @@ const undoStep: RouteStep = async (env, target, payment, deps) => {
       })
       if (ended.details.changed === true) return 'next'
     }
-    // The lines go back only once every captured card's refund was sent.
+    // The lines go back only once every captured card's refund was sent, or failed on its last
+    // try (Tonight lists that one for a manager).
     if (!(await shareRefundsSent(env, target))) {
       await queuePrepare(env, target, REFUND_WAIT_SECONDS)
       return 'wait'
@@ -3338,32 +3340,34 @@ async function gatherShort(
 }
 
 /**
- * A group payment's lines go back only once every captured card's whole refund was sent (D202,
- * #1068: `share_ended` rows, the refund job's). True where no card was captured.
+ * A group payment's lines go back only once every captured card's whole refund has ended (D202,
+ * #1068: `share_ended` rows, the refund job's): sent, or failed on its last try. True where no card
+ * was captured.
  */
 async function shareRefundsSent(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
   return withTenant(env.pool, target.tenantId, async (tx) => {
-    const taken = (
-      await tx
-        .select({ id: paymentHolds.id, capturedMinor: paymentHolds.capturedMinor })
-        .from(paymentHolds)
-        .where(
-          and(eq(paymentHolds.paymentId, target.paymentId), eq(paymentHolds.state, 'captured')),
-        )
-    ).filter((hold) => (hold.capturedMinor ?? 0) > 0)
-    if (taken.length === 0) return true
-    const sent = await tx
-      .select({ holdId: paymentRefunds.holdId })
+    const cards = await tx
+      .select({
+        id: paymentHolds.id,
+        state: paymentHolds.state,
+        capturedMinor: paymentHolds.capturedMinor,
+      })
+      .from(paymentHolds)
+      .where(eq(paymentHolds.paymentId, target.paymentId))
+    const tries = await tx
+      .select({
+        holdId: paymentRefunds.holdId,
+        failedAt: paymentRefunds.failedAt,
+        providerRefundRef: paymentRefunds.providerRefundRef,
+      })
       .from(paymentRefunds)
       .where(
         and(
           eq(paymentRefunds.paymentId, target.paymentId),
           eq(paymentRefunds.origin, 'share_ended'),
-          sql`${paymentRefunds.failedAt} is null and ${paymentRefunds.providerRefundRef} is not null`,
         ),
       )
-    const refunded = new Set(sent.map((row) => row.holdId))
-    return taken.every((hold) => refunded.has(hold.id))
+    return shareRefundsEnded(cards, tries)
   })
 }
 

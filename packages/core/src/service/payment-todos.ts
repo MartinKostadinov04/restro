@@ -33,6 +33,7 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 
 import { addMinor } from '../money'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
+import { REFUND_CARD_TRIES } from './share-refund-state'
 import { withoutTipMinor } from './staff-amount'
 
 /**
@@ -108,9 +109,15 @@ export interface RefundBooking {
   readonly partyLabel: string
 }
 
-/** A refund that did not go through after its storno was made: check with the accountant. */
+/**
+ * A refund that did not go through after its storno was made: check with the accountant. Or
+ * (`wholeCard`, D202, #1068) a card's whole capture that could not be given back after its group
+ * payment ended before the bill was paid, its tries run out: the venue refunds that guest itself.
+ */
 export interface RefundFailedAfterStorno {
   readonly refundId: string
+  /** A card's whole refund (`share_ended`) whose tries ran out; no storno was ever owed. */
+  readonly wholeCard: boolean
   readonly paymentId: string
   /** As {@link RefundToDo.tableId}: null for a booking's prepayment. */
   readonly tableId: string | null
@@ -340,6 +347,9 @@ export const failedRefundSeen = sql`coalesce((select l.to_state from ${logEntrie
  * The refunds that did not go through after their storno was made, failed after `failedFrom`: the
  * venue checks with its accountant (decision log 5.7). The caller keeps those of its service day.
  * One a manager has seen ("Got it") is left out; the one that was not leaves after `failedFrom`.
+ * With them, a card's whole refund of a group payment that ended before its close whose tries ran
+ * out (`share_ended`, D202, #1068): its last try, once, so a guest's charged card never goes
+ * unnoticed. No storno was owed for it.
  */
 export async function refundsFailedAfterStorno(
   tx: ReadTx,
@@ -350,6 +360,7 @@ export async function refundsFailedAfterStorno(
     .select({
       refundId: paymentRefunds.id,
       paymentId: paymentRefunds.paymentId,
+      wholeCard: sql<boolean>`${paymentRefunds.origin} = 'share_ended'`,
       tableId: payments.tableId,
       name: venueTables.name,
       number: venueTables.number,
@@ -370,7 +381,7 @@ export async function refundsFailedAfterStorno(
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
-        isNotNull(paymentRefunds.stornoAt),
+        or(isNotNull(paymentRefunds.stornoAt), wholeCardRanOut),
         gt(paymentRefunds.failedAt, failedFrom),
         // A song request's payment has no storno to have made (#869).
         isNull(payments.songRequestId),
@@ -395,6 +406,20 @@ export async function refundsFailedAfterStorno(
       ),
     )
 }
+
+/**
+ * A card's whole refund (`share_ended`, D202, #1068) that is its card's last try and failed: no
+ * try of that card is waiting or went through, and its tries ran out (`REFUND_CARD_TRIES`).
+ */
+const wholeCardRanOut = sql`(${paymentRefunds.origin} = 'share_ended'
+  and ${paymentRefunds.failedAt} is not null
+  and not exists (select 1 from ${paymentRefunds} r
+    where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
+      and r.origin = 'share_ended'
+      and (r.failed_at is null or (r.seen_at, r.id) > (${paymentRefunds.seenAt}, ${paymentRefunds.id})))
+  and (select count(*) from ${paymentRefunds} r
+    where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
+      and r.origin = 'share_ended') >= ${REFUND_CARD_TRIES})`
 
 /** A prepayment's booking, from its left-joined columns; null for a table's payment. */
 function bookingOf(reservationId: string | null, partyLabel: string | null): RefundBooking | null {

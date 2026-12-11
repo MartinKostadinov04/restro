@@ -117,6 +117,7 @@ import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-
 import type { Permission } from './permissions'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
+import { shareRefundsEnded } from './share-refund-state'
 
 /** The pause before each POS write of the route, inside the POS's calls per second (5 for the pilot). */
 export const PAYMENT_WRITE_PAUSE_MS = 1_000
@@ -597,30 +598,29 @@ export const UNDONE_REASONS: readonly string[] = [
 ]
 
 /**
- * True once every captured card of a group payment has a whole refund the provider took
- * (`share_ended`, D202, #1068): only then do its lines go back. True where no card was captured.
- * The refund rows are the worker's job (`payment-refunds.ts`).
+ * True once every captured card of a group payment has a whole refund that ended (`share_ended`,
+ * D202, #1068): sent to the provider, or failed on its last try, which Tonight lists for a manager.
+ * Only then do its lines go back. True where no card was captured. The refund rows are the
+ * worker's job (`payment-refunds.ts`); the rule is `shareRefundsEnded`.
  */
 export async function shareRefundsSent(stx: ServiceTx, id: string): Promise<boolean> {
-  const holds = await stx.tx
-    .select({ id: paymentHolds.id, capturedMinor: paymentHolds.capturedMinor })
+  const cards = await stx.tx
+    .select({
+      id: paymentHolds.id,
+      state: paymentHolds.state,
+      capturedMinor: paymentHolds.capturedMinor,
+    })
     .from(paymentHolds)
-    .where(and(eq(paymentHolds.paymentId, id), eq(paymentHolds.state, 'captured')))
-  const taken = holds.filter((hold) => (hold.capturedMinor ?? 0) > 0)
-  if (taken.length === 0) return true
-  const sent = await stx.tx
-    .select({ holdId: paymentRefunds.holdId })
+    .where(eq(paymentHolds.paymentId, id))
+  const tries = await stx.tx
+    .select({
+      holdId: paymentRefunds.holdId,
+      failedAt: paymentRefunds.failedAt,
+      providerRefundRef: paymentRefunds.providerRefundRef,
+    })
     .from(paymentRefunds)
-    .where(
-      and(
-        eq(paymentRefunds.paymentId, id),
-        eq(paymentRefunds.origin, 'share_ended'),
-        isNull(paymentRefunds.failedAt),
-        isNotNull(paymentRefunds.providerRefundRef),
-      ),
-    )
-  const refunded = new Set(sent.map((row) => row.holdId))
-  return taken.every((hold) => refunded.has(hold.id))
+    .where(and(eq(paymentRefunds.paymentId, id), eq(paymentRefunds.origin, 'share_ended')))
+  return shareRefundsEnded(cards, tries)
 }
 
 /** True when the payment's next POS write is moving lines back (an undo). */
@@ -1254,7 +1254,7 @@ export function paymentUndone() {
       // Money taken is never undone (D202): its bill closes, or a manager refunds it.
       if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
       // A group payment's captured cards are refunded whole before its lines go back (D202,
-      // #1068): never while one is charged and its refund not sent.
+      // #1068): never while a card's refund is still being tried.
       if (payment.sharedMinor !== null && !(await shareRefundsSent(stx, payment.id))) {
         return refused(null, 'share_refunds_pending')
       }

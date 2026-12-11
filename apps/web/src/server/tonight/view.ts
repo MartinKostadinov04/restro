@@ -140,6 +140,11 @@ export interface ActionRow {
     readonly refundId: string
     readonly paymentId: string
     readonly amountMinor: number
+    /**
+     * A card's whole refund after a group payment ended before its close, its tries run out (D202,
+     * #1068): no storno was made, so the row does not say one was.
+     */
+    readonly wholeCard: boolean
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
   }
@@ -847,6 +852,7 @@ export function buildTonightView(input: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
         amountMinor: refund.amountMinor,
+        wholeCard: refund.wholeCard,
         booking: refund.booking?.partyLabel ?? null,
       },
     })

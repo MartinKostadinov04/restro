@@ -42,6 +42,8 @@ import {
   guestAct,
   guestShare,
   guestState,
+  REFUND_CARD_TRIES,
+  readTonight,
   type ServiceCommand,
   type ServiceContext,
 } from '@restro/core/service'
@@ -1235,6 +1237,83 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(rowsOn(POS_TABLE)).toEqual(before)
     // Every phone reads that each card taken is being refunded, never Paid or nothing charged.
     expect(await seen()).toMatchObject({ state: 'released', reason: 'share_refunded' })
+  })
+
+  it('a card’s whole refund that runs out of tries: Tonight lists it for a manager, and the lines go back to the open bill (D202, #1068)', async () => {
+    const before = rowsOn(POS_TABLE)
+    const id = await shared()
+    await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    await applyService(
+      pool,
+      { type: 'share.cancel', tableId, paymentId: id },
+      { ...staff(), via: 'tonight' },
+    )
+    /** The provider refuses the card's refund that is waiting: the refund job's answer. */
+    const refuse = async () => {
+      const [live] = await query<{ id: string }>(
+        `select id from restro.payment_refunds
+          where payment_id = $1 and origin = 'share_ended' and failed_at is null`,
+        [id],
+      )
+      if (live === undefined) throw new Error('no refund waiting')
+      const { result } = await applyService(
+        pool,
+        { type: 'payment.refund_sent', refundId: live.id, outcome: 'failed', code: 'declined' },
+        {
+          tenantId,
+          venueId: demo.venueId,
+          origin: 'worker',
+          actor: { kind: 'system' },
+          jobId: `refund-${randomUUID()}`,
+        },
+      )
+      expect(result).toMatchObject({ status: 'accepted' })
+    }
+    const failedOnTonight = async () => {
+      const read = await readTonight(pool, {
+        tenantId,
+        venueId: demo.venueId,
+        actor: staff().actor,
+      })
+      if (!read.ok) throw new Error(read.code)
+      return (read.tonight.refunds?.failed ?? []).filter((one) => one.paymentId === id)
+    }
+
+    // Each refused try is followed by a new one, with its own key; nothing is listed meanwhile,
+    // and the lines wait on the payment table.
+    for (let tries = 1; tries < REFUND_CARD_TRIES; tries += 1) {
+      await refuse()
+      expect(await failedOnTonight()).toEqual([])
+      expect(await drive(id, 2)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
+      expect(PAYMENT_TABLES.some((table) => rowsOn(table).length > 0)).toBe(true)
+    }
+    await refuse()
+    const rows = await refundRows(id)
+    expect(rows).toHaveLength(REFUND_CARD_TRIES)
+    expect(rows.every((row) => row.hold_id === second.holdId && row.failed)).toBe(true)
+
+    // The tries ran out: the last one is a manager's, once, naming no storno.
+    const [listed, ...others] = await failedOnTonight()
+    expect(others).toEqual([])
+    expect(listed).toMatchObject({ wholeCard: true, amountMinor: 4_000 })
+
+    // The lines go back to the table's bill, still open; nothing was closed.
+    const end = await drive(id)
+    expect(end).toMatchObject({ state: 'released', settled: true, payment_table_id: null })
+    expect(calls('closeBill')).toBe(0)
+    expect(rowsOn(POS_TABLE)).toEqual(before)
+    expect(await refundRows(id)).toHaveLength(REFUND_CARD_TRIES)
+
+    // "Got it": a manager saw it, and Tonight stops listing it.
+    const { result } = await applyService(
+      pool,
+      { type: 'payment.refund_failed_seen', refundId: listed?.refundId ?? '' },
+      { ...staff(), via: 'tonight' },
+    )
+    expect(result).toMatchObject({ status: 'accepted', details: { changed: true } })
+    expect(await failedOnTonight()).toEqual([])
   })
 
   it('a hold gone at the last check: the other kept, that guest pays again, then one close (D202, #1068)', async () => {
