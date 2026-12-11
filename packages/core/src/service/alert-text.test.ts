@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { ALERT_RULES, PAYMENT_REFUND_ROUTE_OFF_KIND } from './alert-rules'
 import {
   type AlertLocale,
   alertLocale,
@@ -880,6 +881,59 @@ describe('the team’s alert about venues on one POS that paused together (#920)
         const { title } = grouped({ count: 4, minutes: 5, reason }, locale)
         expect(title).not.toMatch(/round|кръг|каса/i)
       }
+    }
+  })
+})
+
+describe('the resolved notice of an alert that closed by itself (#1060)', () => {
+  it('words the payment recovery working again in Menu design’s words, naming no phase or code', () => {
+    const details = { phase: 'song_payments', types: ['DatabaseError'], codes: ['42702'] }
+    const words = (locale: AlertLocale) =>
+      alertMessage(
+        { kind: 'payment_recovery_failing', details },
+        context(locale),
+        'resolved',
+        'team',
+      )
+    expect(words('en')).toEqual({
+      title: 'Card holds are being taken and released again for Club Nova’s organisation',
+      body: '',
+    })
+    expect(words('bg')).toEqual({
+      title:
+        'Задържаните суми по картите отново се вземат и освобождават за организацията на Club Nova',
+      body: '',
+    })
+  })
+
+  it('words a lost payment account that works again', () => {
+    const words = (locale: AlertLocale) =>
+      alertMessage(
+        { kind: 'payment_account_lost', details: { reason: 'access_removed' } },
+        context(locale),
+        'resolved',
+      )
+    expect(words('en')).toEqual({ title: 'Club Nova: card payments are back on', body: '' })
+    expect(words('bg')).toEqual({
+      title: 'Club Nova: плащанията с карта са пуснати отново',
+      body: '',
+    })
+  })
+
+  // Every kind the planner may announce resolved has words of its own for it, never its alarm's
+  // words again. A pause says back. The stray-refund stop is left out: only Restro's team closes
+  // it, by hand, and a person's close is never announced.
+  const resolving = Object.entries(ALERT_RULES)
+    .filter(([kind, rule]) => rule.closesItself && kind !== PAYMENT_REFUND_ROUTE_OFF_KIND)
+    .map(([kind]) => kind)
+
+  it.each(resolving)('%s has resolved words of its own, in both languages', (kind) => {
+    for (const locale of ['en', 'bg'] as const) {
+      const opened = alertMessage({ kind, details: {} }, context(locale), 'new')
+      const resolved = alertMessage({ kind, details: {} }, context(locale), 'resolved')
+      expect(resolved.title).not.toBe(opened.title)
+      expect(resolved.title).not.toContain(kind)
+      expect(resolved.body).toBe('')
     }
   })
 })

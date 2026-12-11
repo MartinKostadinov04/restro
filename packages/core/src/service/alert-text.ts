@@ -137,6 +137,8 @@ interface Strings {
   readonly prepaymentStuck: (venue: string) => string
   readonly paymentAccountLost: (venue: string) => string
   readonly paymentAccountLostBody: (reason: 'access_removed' | 'account_restricted') => string
+  /** Paying came back by itself after the account was lost (#1060): a reading found it working. */
+  readonly paymentAccountBack: (venue: string) => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
   readonly refundAlarm: (venue: string) => string
   readonly refundAlarmBody: string
@@ -160,6 +162,8 @@ interface Strings {
   readonly recoveryFailing: (venue: string, phase: string | null) => string
   readonly recoveryFailingBody: (failure: string) => string
   readonly recoveryPhases: Readonly<Record<RecoveryPhase, string>>
+  /** The same organisation's recovery works again: the alert closed by itself (#1060). */
+  readonly recoveryRecovered: (venue: string) => string
   /**
    * Restro's own refunds were stopped at the venue (148): a refund with Restro's mark and no row of
    * ours was made. Restro's team switches them back on after checking (#503); staff refund in the
@@ -348,6 +352,8 @@ const EN: Strings = {
     probes: 'the payment provider probes',
     warnings: 'the 48-hour warnings on prepayments',
   },
+  recoveryRecovered: (venue) =>
+    `Card holds are being taken and released again for ${venue}’s organisation`,
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -371,6 +377,8 @@ const EN: Strings = {
   disputedWhileDeductedBody: (provider) =>
     `The guest’s bank opened a card dispute on the booking’s prepayment while a card payment took it off the table’s bill. The party may get it back twice. Answer the dispute in ${provider} and check the bill.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
+  // PLACEHOLDER: Menu design words it (#1060).
+  paymentAccountBack: (venue) => `${venue}: card payments are back on`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
       ? 'Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect.'
@@ -540,6 +548,8 @@ const BG: Strings = {
     probes: 'проверките към доставчика на плащания',
     warnings: '48-часовите предупреждения за предплащания',
   },
+  recoveryRecovered: (venue) =>
+    `Задържаните суми по картите отново се вземат и освобождават за организацията на ${venue}`,
   refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
@@ -563,6 +573,8 @@ const BG: Strings = {
   disputedWhileDeductedBody: (provider) =>
     `Банката на госта откри спор по картово плащане на предплащането по резервацията, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Отговорете на спора в ${provider} и проверете сметката.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
+  // PLACEHOLDER: Menu design words it (#1060).
+  paymentAccountBack: (venue) => `${venue}: плащанията с карта са пуснати отново`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
       ? 'Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново.'
@@ -776,7 +788,7 @@ export function alertMessage(
       const barName = asText(alert.details.barName)
       const where =
         alert.details.scope === 'bar' && barName !== null ? `${barName}, ${venueName}` : venueName
-      if (step === 'back') return { title: words.back(where), body: '' }
+      if (step === 'back' || step === 'resolved') return { title: words.back(where), body: '' }
       const still = step === 'reminder' || step === 'still_paused'
       return {
         title: still ? words.stillPaused(where) : words.paused(where),
@@ -874,7 +886,9 @@ export function alertMessage(
         body: words.paymentHoldExpiredBody(source),
       }
     case 'paying_paused': {
-      if (step === 'back') return { title: words.payingBack(venueName), body: '' }
+      if (step === 'back' || step === 'resolved') {
+        return { title: words.payingBack(venueName), body: '' }
+      }
       const still = step === 'reminder' || step === 'still_paused'
       return {
         title: still ? words.payingStillPaused(venueName) : words.payingPaused(venueName),
@@ -915,6 +929,7 @@ export function alertMessage(
       return { title: words.paymentDisputed(table, day), body: '' }
     }
     case 'payment_account_lost':
+      if (step === 'resolved') return { title: words.paymentAccountBack(venueName), body: '' }
       return {
         title: words.paymentAccountLost(venueName),
         body: words.paymentAccountLostBody(
@@ -948,6 +963,7 @@ export function alertMessage(
     // The phase and the failure's codes only, each read back through a fixed list or a code's own
     // pattern: nothing else of the details can reach the words (D189 point 8).
     case 'payment_recovery_failing': {
+      if (step === 'resolved') return { title: words.recoveryRecovered(venueName), body: '' }
       const phase = recoveryPhaseOf(alert.details.phase)
       return {
         title: words.recoveryFailing(
