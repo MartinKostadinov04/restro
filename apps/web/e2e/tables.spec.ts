@@ -461,9 +461,10 @@ test('a name given in the tab reaches the guest page, shown as it is', async () 
   await expect(guest.getByText('Тераса Е5', { exact: true })).toBeVisible()
   await guest.context().close()
 
-  // An empty name goes back to the till's number.
-  await input.fill('')
-  await act(() => input.press('Enter'))
+  // An empty name goes back to the till's number (the field closed on save: the pencil opens it again).
+  await row.getByTestId('table-rename-open').click()
+  await row.getByTestId('table-rename-input').fill('')
+  await act(() => row.getByTestId('table-rename-input').press('Enter'))
   await runWorker()
   expect(await (await page.request.get(`/cdn/t/${hashOf(token)}.json`)).json()).toMatchObject({
     table_label: '5',
