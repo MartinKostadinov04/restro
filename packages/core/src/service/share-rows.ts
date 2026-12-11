@@ -55,10 +55,7 @@ export async function gatheringShares(
         isNotNull(payments.sharedMinor),
         or(
           inArray(payments.state, [...GATHERING_STATES]),
-          and(
-            inArray(payments.state, ['isolated', 'checked']),
-            eq(payments.reason, SHARE_SHORT),
-          ),
+          and(inArray(payments.state, ['isolated', 'checked']), eq(payments.reason, SHARE_SHORT)),
         ),
       ),
     )
@@ -75,10 +72,7 @@ export async function gatheringShares(
     })
     .from(paymentHolds)
     .where(
-      and(
-        inArray(paymentHolds.paymentId, ids),
-        inArray(paymentHolds.state, ['held', 'captured']),
-      ),
+      and(inArray(paymentHolds.paymentId, ids), inArray(paymentHolds.state, ['held', 'captured'])),
     )
   const lines = await tx
     .selectDistinct({ paymentId: paymentLines.paymentId, tableId: paymentLines.tableId })

@@ -126,9 +126,7 @@ export const SHARE_SHORT = 'share_short'
 export const SHARE_REFUNDED = 'share_refunded'
 
 /** True while a group payment whose lines moved waits for one guest's new card (`SHARE_SHORT`). */
-export function shareShort(
-  payment: Pick<PaymentRow, 'state' | 'reason' | 'sharedMinor'>,
-): boolean {
+export function shareShort(payment: Pick<PaymentRow, 'state' | 'reason' | 'sharedMinor'>): boolean {
   return (
     payment.sharedMinor !== null &&
     payment.reason === SHARE_SHORT &&
@@ -250,7 +248,9 @@ function pays(hold: Pick<HoldRow, 'state'>): boolean {
 
 /** The parts of the active and captured holds: what is claimed of the shared amount. */
 export function claimedOf(holds: readonly Pick<HoldRow, 'state' | 'amountMinor' | 'tipMinor'>[]) {
-  return sumSignedMinor(holds.filter((hold) => isActive(hold) || hold.state === 'captured').map(partOf))
+  return sumSignedMinor(
+    holds.filter((hold) => isActive(hold) || hold.state === 'captured').map(partOf),
+  )
 }
 
 /** The parts of the held and captured holds: what is held, or taken, of the shared amount. */
@@ -456,11 +456,7 @@ async function coverIfHeld(stx: ServiceTx, payment: PaymentRow): Promise<boolean
  * its state, the others' holds and captures stand, and the share takes parts again for 10 minutes
  * from now (D160 2.5). Logged with why.
  */
-async function waitShort(
-  stx: ServiceTx,
-  locked: Locked,
-  why: string,
-): Promise<void> {
+async function waitShort(stx: ServiceTx, locked: Locked, why: string): Promise<void> {
   const now = await stx.dbNow()
   await move(
     stx,
@@ -510,7 +506,8 @@ export async function endShareBeforeClose(
     const captured = hold.capturedMinor ?? 0
     if (hold.state !== 'captured' || captured === 0) continue
     taken = true
-    const amountMinor = captured > hold.refundedMinor ? subtractMinor(captured, hold.refundedMinor) : 0
+    const amountMinor =
+      captured > hold.refundedMinor ? subtractMinor(captured, hold.refundedMinor) : 0
     if (amountMinor === 0 || refunded.has(hold.id)) continue
     const id = newId('rf')
     await stx.tx.insert(paymentRefunds).values({
@@ -1243,8 +1240,7 @@ async function finishCaptures(
   const holds = await holdsOf(stx, payment.id)
   // Before the close, a hold let go before the cover is no part of the bill: the close does not
   // wait for its release, though the payment reads as paid only once it is (`payment.captured`).
-  const open = (row: HoldRow) =>
-    !isFinalHold(row.state) && !(first && row.state === 'releasing')
+  const open = (row: HoldRow) => !isFinalHold(row.state) && !(first && row.state === 'releasing')
   if (holds.some(open)) return null
   const capturedMinor = sumSignedMinor(holds.map((row) => row.capturedMinor ?? 0))
   if (first) {

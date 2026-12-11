@@ -10,10 +10,8 @@
 // to-do listing its four cards, a failed card's kept in it, and one "Storno done" answers them all
 // (#1068); a card of another payment at the same table is neither listed nor refunded. The table is in no linked group: a group payment needs none. Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
-
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { withTenant } from '@restro/db'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'

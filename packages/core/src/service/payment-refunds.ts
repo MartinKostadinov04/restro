@@ -766,7 +766,12 @@ async function markStorno(
     details: { refundId: refund.id, ...(ids.length > 1 ? { cards: ids.length } : {}) },
   })
   return accepted(null, {
-    details: { refundId: refund.id, done, changed: true, ...(ids.length > 1 ? { cards: ids.length } : {}) },
+    details: {
+      refundId: refund.id,
+      done,
+      changed: true,
+      ...(ids.length > 1 ? { cards: ids.length } : {}),
+    },
   })
 }
 

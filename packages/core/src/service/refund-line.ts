@@ -197,7 +197,11 @@ export interface WholeCardRefundInput {
  */
 export function wholeCardRefundProblem(input: WholeCardRefundInput): string | null {
   const { card } = input
-  if (card.state !== 'captured' || card.providerPaymentRef === null || card.capturedMinor === null) {
+  if (
+    card.state !== 'captured' ||
+    card.providerPaymentRef === null ||
+    card.capturedMinor === null
+  ) {
     return 'payment_not_captured'
   }
   if (card.serviceDate !== input.serviceDate) return 'refund_not_tonight'

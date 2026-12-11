@@ -33,12 +33,12 @@ import {
 import {
   applyService,
   forgetGuestCodes,
-  gatheringShares,
   GUEST_LIMITS,
   type GuestLimit,
   GuestLimiter,
   type GuestLimitName,
   type GuestStateInput,
+  gatheringShares,
   guestAct,
   guestShare,
   guestState,
@@ -981,7 +981,11 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await pass(id, BETWEEN_RUNS_MS)
       row = await drive(id, 1)
     }
-    expect(row).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown', captured_minor: null })
+    expect(row).toMatchObject({
+      state: 'unconfirmed',
+      reason: 'close_unknown',
+      captured_minor: null,
+    })
     expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['held', 'held'])
     return id
   }
@@ -1081,7 +1085,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)).toBe(true)
   })
 
-  it("a share closed before its captures (in flight at D202), \"Receipt printed\": a capture refused three times alerts the owners with that hold's amount", async () => {
+  it('a share closed before its captures (in flight at D202), "Receipt printed": a capture refused three times alerts the owners with that hold\'s amount', async () => {
     const id = await closedShareBeforeD202()
     const [first] = await holdsOf(id)
     expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
@@ -1127,7 +1131,11 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       ),
     ).toEqual([])
     // Every phone sees the share taking parts again, the first guest's €60 left.
-    expect(await seen()).toMatchObject({ state: 'awaiting_guest', sharedMinor: 10_000, leftMinor: 6_000 })
+    expect(await seen()).toMatchObject({
+      state: 'awaiting_guest',
+      sharedMinor: 10_000,
+      leftMinor: 6_000,
+    })
     const again = await holding(id, 'rest')
     const end = await drive(id)
     expect(end).toMatchObject({
@@ -1157,12 +1165,24 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     // The ten minutes are over: the captured card's refund is asked for, and the lines wait for it.
     expect(await drive(id, 3)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
     expect(await refundRows(id)).toEqual([
-      { origin: 'share_ended', hold_id: second.holdId, amount_minor: '4000', sent: false, failed: false },
+      {
+        origin: 'share_ended',
+        hold_id: second.holdId,
+        amount_minor: '4000',
+        sent: false,
+        failed: false,
+      },
     ])
     expect(PAYMENT_TABLES.some((table) => rowsOn(table).length > 0)).toBe(true)
     await refunds()
     expect(await refundRows(id)).toEqual([
-      { origin: 'share_ended', hold_id: second.holdId, amount_minor: '4000', sent: true, failed: false },
+      {
+        origin: 'share_ended',
+        hold_id: second.holdId,
+        amount_minor: '4000',
+        sent: true,
+        failed: false,
+      },
     ])
     const end = await drive(id)
     expect(end).toMatchObject({ state: 'released', settled: true, payment_table_id: null })
@@ -1200,7 +1220,13 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(result).toMatchObject({ status: 'accepted' })
     expect(await stored(id)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
     expect(await refundRows(id)).toEqual([
-      { origin: 'share_ended', hold_id: second.holdId, amount_minor: '4000', sent: false, failed: false },
+      {
+        origin: 'share_ended',
+        hold_id: second.holdId,
+        amount_minor: '4000',
+        sent: false,
+        failed: false,
+      },
     ])
     await refunds()
     const end = await drive(id)
