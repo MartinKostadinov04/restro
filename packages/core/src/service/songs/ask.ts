@@ -753,10 +753,14 @@ async function attachmentRefusal(
     .from(songRequests)
     .where(and(eq(songRequests.venueId, stx.venueId), eq(songRequests.id, attachedToId)))
   if (row === undefined) return 'attachment_not_yours'
-  if (row.guestSessionHash !== sessionHash) {
-    const joined = await supportOf(stx, attachedToId, sessionHash)
-    if (joined === null || joined.withdrawnAt !== null) return 'attachment_not_yours'
-  }
+  // **Their backing is what makes it theirs, asker or joiner** (D166). Every asker has a
+  // `song_supports` row of their own from the ask itself (#528), and `withdrawSongRequest` takes
+  // that row back by the same command a joiner uses: an asker whose own backing is withdrawn while
+  // the song lives on somebody else's is no more its guest than a joiner who has left, so the one
+  // check answers both. Their session alone is not read, because it stays on the request after the
+  // backing behind it has gone.
+  const theirs = await supportOf(stx, attachedToId, sessionHash)
+  if (theirs === null || theirs.withdrawnAt !== null) return 'attachment_not_yours'
   if (row.kind !== 'song') return 'attachment_not_a_song'
   // Played, not played, withdrawn, refused, released or swept: there is no song left to read it
   // with, and the order is refused rather than quietly read on its own (D203).
@@ -840,8 +844,12 @@ export async function orderSongGreeting(
   if (settings === null || !settings.requestsOn) return refuse('requests_off')
   const night = await lockSongNight(stx, stx.serviceDate)
   if (night === null || !night.requestsOpen) return refuse('requests_closed')
-  // The venue's own switch for greetings: a venue may take songs and no greetings (D169, D203).
-  if (!settings.freeStandingGreetingsOn) return refuse('greetings_off')
+  // **The venue's own switch for greetings**: a venue may take songs and no greetings (D169,
+  // D203). Two switches and two prices are still in the table, one of each from either kind D169
+  // priced. A greeting is one order at one price now (D204), and #1089 collapses each pair into
+  // one column; until it does, this reads both of a pair exactly as that migration will, so a
+  // venue with only the tied kind on is not told greetings are off.
+  if (!settings.tiedGreetingsOn && !settings.freeStandingGreetingsOn) return refuse('greetings_off')
 
   if ((await waitingGreetingsOf(stx, command.sessionHash)) >= GREETINGS_WAITING_PER_GUEST) {
     return refuse('greeting_limit_reached')
@@ -855,13 +863,24 @@ export async function orderSongGreeting(
 
   // **One price, whether a song is named with it or not** (D203): the attachment is a note to the
   // DJ and has no money rule of its own, so ticking the dropdown can never move the price in front
-  // of a guest. Where the venue has set no greeting price, its own no-charge switch decides whether
-  // greetings are given away — off by default, because giving one away is the venue's to choose and
-  // saying nothing is saying no (D196).
+  // of a guest. Of the two prices D169's two kinds left behind, the one that stands is the tied
+  // one: it is the price a guest attaching a greeting to a song is quoted today, so it is the value
+  // D204 keeps and the one #1089's migration carries over. Where the venue has set neither, its own
+  // no-charge switch decides whether greetings are given away — off by default, because giving one
+  // away is the venue's to choose and saying nothing is saying no (D196).
+  //
+  // **The no-charge switch is a pair too, and read as one** (D204, #1089). Each of the two carried
+  // the same rule for one of D169's kinds — no price set and this switch on, so a greeting of this
+  // kind is given away — and D203 merged the kinds, so a venue that gave either kind away has said
+  // yes to giving greetings away. Nothing of the venue's money rides on reading them together:
+  // this answers only a venue that has set no greeting price, where the alternative to free is
+  // refusing the greeting, never charging for it.
   const price = await currentSongPrice(stx)
-  const greetingMinor = price === null ? null : price.freeGreetingMinor
+  const greetingMinor = price === null ? null : (price.tiedGreetingMinor ?? price.freeGreetingMinor)
   const free = greetingMinor === null
-  if (free && !settings.freeStandaloneGreetingsOn) return refuse('free_greeting_not_allowed')
+  if (free && !settings.freeTiedGreetingsOn && !settings.freeStandaloneGreetingsOn) {
+    return refuse('free_greeting_not_allowed')
+  }
   const amountMinor = greetingMinor ?? 0
   const currency = price?.currency ?? stx.venue.currency
   if (!free && amountMinor <= 0) return refuse('no_price')

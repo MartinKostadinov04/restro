@@ -8,6 +8,10 @@
 //   - a greeting of the old shape keeps its words: there is no backfill, and none is wanted;
 //   - the state columns of both tables go, `song_requests.greeting_text` and
 //     `song_supports.greeting_minor` stay, and the table forces row-level security again;
+//   - **a hold taken for words this migration throws away is not charged for them** (step 2b):
+//     the greeting's share comes out of an open hold where the song's price is left to carry it,
+//     and the backing is taken back where the whole hold was the greeting's; a payment already
+//     settled and a greeting order's own hold are left exactly as they are;
 //   - every check the migration adds or replaces refuses what it is there to refuse, by name.
 //
 // Foreign keys are off for the seed and the inserts (`session_replication_role`): the row shapes
@@ -58,6 +62,11 @@ const DAY = '2026-12-11'
 const TIED = 'sq_Tied'
 const GREETING = 'sq_Greet'
 const PLAIN = 'sq_Plain'
+/** The four backings of the seed, each with a hold of its own at the provider. */
+const TIED_BACKING = 'sb_aaaaaaaaaaaaaaaaaaaaaa'
+const WORDS_BACKING = 'sb_bbbbbbbbbbbbbbbbbbbbbb'
+const TAKEN_BACKING = 'sb_cccccccccccccccccccccc'
+const GREETING_BACKING = 'sb_dddddddddddddddddddddd'
 
 describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order (#1086)', () => {
   const database = `restro_greet_${randomUUID().replaceAll('-', '').slice(0, 12)}`
@@ -126,6 +135,50 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
     )
   }
 
+  /**
+   * One guest's backing and the hold behind it, as the service path wrote them before this
+   * migration: the backing names its payment, and the payment is open (`held`) or already taken
+   * (`captured`, which is final, so it carries `settled_at`).
+   */
+  const insertOldSupport = async (
+    id: string,
+    requestId: string,
+    guest: number,
+    amountMinor: number,
+    greetingMinor: number,
+    state: 'held' | 'captured',
+  ) => {
+    const paymentId = `py_${id.slice(3)}`
+    const taken = state === 'captured'
+    await client.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, song_request_id, service_date, kind, state, handle_hash,
+          amount_minor, captured_minor, currency, provider_kind, settled_at, retain_until,
+          source, actor, job_id)
+       values ($1, 'org_x', 'vn_x', $2, '${DAY}', 'song_request', $3, $4, $5::bigint,
+               $6::bigint, 'EUR', 'sim-pay', $7::timestamptz, $7::timestamptz,
+               'restro', 'guest', 'test-seed')`,
+      [
+        paymentId,
+        requestId,
+        state,
+        hashOf(guest),
+        amountMinor,
+        taken ? amountMinor : null,
+        taken ? new Date().toISOString() : null,
+      ],
+    )
+    await client.query(
+      `insert into restro.song_supports
+         (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
+          amount_minor, payment_id, greeting_minor, greeting_text, greeting_state, source, actor,
+          job_id)
+       values ($1, 'org_x', 'vn_x', $2, $3, 'Boyan', false, $4::bigint, $5, $6::bigint,
+               'For Maria', 'waiting', 'restro', 'guest', 'test-seed')`,
+      [id, requestId, hashOf(guest), amountMinor, paymentId, greetingMinor],
+    )
+  }
+
   beforeAll(async () => {
     admin = new pg.Client({ connectionString: ownerDatabaseUrl() })
     await admin.connect()
@@ -150,16 +203,16 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
       by: 'user:dj',
     })
     await insertOldRequest(PLAIN, 'song', 'sg_b', null)
-    await client.query(
-      `insert into restro.song_supports
-         (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
-          amount_minor, payment_id, greeting_minor, greeting_text, greeting_state, source, actor,
-          job_id)
-       values ('sb_aaaaaaaaaaaaaaaaaaaaaa', 'org_x', 'vn_x', $1, $2, 'Boyan', false, 800,
-               'py_aaaaaaaaaaaaaaaaaaaaaa', 300, 'For Maria', 'waiting', 'restro', 'guest',
-               'test-seed')`,
-      [TIED, hashOf(3)],
-    )
+    // The four holds of the old model, each a real payment row: a backing's money is what its
+    // payment holds, so a bare backing would prove nothing about the case this is for.
+    //   the asker of a song who added words:   800 held, 300 of it the greeting's
+    //   a guest who bought words on a song the DJ already had (D200): 400 held, all of it words
+    //   the same, already captured: money taken before this deploy, which is never rewritten
+    //   a greeting of the old shape, whose words this migration keeps: its hold stands
+    await insertOldSupport(TIED_BACKING, TIED, 3, 800, 300, 'held')
+    await insertOldSupport(WORDS_BACKING, PLAIN, 4, 400, 400, 'held')
+    await insertOldSupport(TAKEN_BACKING, PLAIN, 5, 800, 300, 'captured')
+    await insertOldSupport(GREETING_BACKING, GREETING, 6, 300, 300, 'held')
     await migrateTo(through)
   }, 180_000)
 
@@ -237,8 +290,11 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
     ]) {
       expect(supports).not.toContain(gone)
     }
+    // The column is still there and still carries what a hold was for, read here off the one
+    // backing step 2b leaves untouched; what it does to the others is the money test below.
     const { rows } = await client.query<{ greeting_minor: number }>(
-      'select greeting_minor::int as greeting_minor from restro.song_supports',
+      'select greeting_minor::int as greeting_minor from restro.song_supports where id = $1',
+      [GREETING_BACKING],
     )
     expect(rows).toEqual([{ greeting_minor: 300 }])
   })
@@ -324,6 +380,62 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
         attached_to_id: PLAIN,
       }),
     ).rejects.toThrow(/song_requests_attached_to_greeting/)
+  })
+
+  it('takes the greeting’s share out of an open hold, and leaves the rest of the money alone', async () => {
+    const { rows } = await client.query<Record<string, unknown>>(
+      `select s.id, s.amount_minor::int as amount, s.greeting_minor::int as greeting,
+              s.withdrawn_at is not null as withdrawn, p.state as payment_state,
+              p.amount_minor::int as held
+         from restro.song_supports s
+         join restro.payments p on p.id = s.payment_id
+        order by s.id`,
+    )
+    expect(rows).toEqual([
+      // The asker of a song who added words: the greeting's 300 comes out and the song's own price
+      // carries the hold. The hold at the provider is untouched — a capture below it is what the
+      // old code took for a greeting the DJ refused, so this is that capture and not a new rule.
+      {
+        id: TIED_BACKING,
+        amount: 500,
+        greeting: 0,
+        withdrawn: false,
+        payment_state: 'held',
+        held: 800,
+      },
+      // Words on a song the DJ already had (D200): the whole hold was the greeting's, so it cannot
+      // be reduced and the backing is taken back instead. From here it is the existing path's:
+      // `songPaymentStep` releases a withdrawn backing's hold whatever the request does next, and
+      // the payment recovery looks at a payment whose backing carries `withdrawn_at`.
+      {
+        id: WORDS_BACKING,
+        amount: 400,
+        greeting: 400,
+        withdrawn: true,
+        payment_state: 'held',
+        held: 400,
+      },
+      // Money already taken is history: a settled payment is never rewritten, greeting's share and
+      // all.
+      {
+        id: TAKEN_BACKING,
+        amount: 800,
+        greeting: 300,
+        withdrawn: false,
+        payment_state: 'captured',
+        held: 800,
+      },
+      // A greeting of the old shape keeps its words, so its hold buys exactly what it bought
+      // before: nothing of it is given back, and the backing stands.
+      {
+        id: GREETING_BACKING,
+        amount: 300,
+        greeting: 300,
+        withdrawn: false,
+        payment_state: 'held',
+        held: 300,
+      },
+    ])
   })
 
   it('refuses a greeting read with itself', async () => {

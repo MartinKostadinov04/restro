@@ -171,7 +171,9 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       songs.set(title, id)
     }
     // A song and a greeting cost different amounts, so a figure counted twice can never match by
-    // coincidence — and the retired tied price is written here to show that nothing reads it.
+    // coincidence. Both greeting prices are set, and the one a greeting is written at is the tied
+    // one (D204, and `greeting-one-price.test.ts` for the pair of them): 300 here, while the 400
+    // beside it is the standalone price #1089's migration leaves behind.
     await accepted(
       {
         type: 'song_prices.set',
@@ -248,7 +250,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       kind: 'greeting',
       song_id: null,
       attached_to_id: null,
-      amount: 400,
+      amount: 300,
     })
 
     // The guest has no place in a queue, and the money they are shown is the money held (#735).
@@ -258,7 +260,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       'select amount_minor::int as amount from restro.payments where song_request_id = $1',
       [id],
     )
-    expect(mine?.amountMinor).toBe(400)
+    expect(mine?.amountMinor).toBe(300)
     expect(mine?.amountMinor).toBe(payment?.amount)
 
     // Reading it out is the DJ's one tap, and it ends the order without an awaiting-play row.
@@ -342,7 +344,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     // kept back for anything else: a greeting is one order, whole.
     expect(await paymentStepOf(greeting, afterUndo())).toEqual({
       step: 'capture',
-      amountMinor: 400,
+      amountMinor: 300,
     })
     // The song it named is untouched by that tap: still unsettled with the DJ, waiting to be
     // played, and still holding its own money.

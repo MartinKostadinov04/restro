@@ -344,21 +344,42 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   // two the guest's phone is told, and they are the pair a careless read crosses. The cases below
   // are asymmetric on purpose: a symmetric one passes on a column read twice.
   it('hands the guest the greeting switch and the no-charge switch apart from each other', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    const quiet = { tiedGreetingsOn: false, freeTiedGreetingsOn: false }
+    await settings({ ...quiet, freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
       freeStandingGreetings: true,
       freeStandaloneGreetings: false,
     })
-    await settings({ freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    await settings({ ...quiet, freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: true })
     expect(await guestRead('nina')).toMatchObject({
       freeStandingGreetings: false,
       freeStandaloneGreetings: true,
     })
     // And off is off, so neither reads the other way round.
-    await settings({ freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: false })
+    await settings({ ...quiet, freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
       freeStandingGreetings: false,
       freeStandaloneGreetings: false,
+    })
+    // **Both pairs D169's two kinds of greeting left are read as one** (D204, #1089): either
+    // switch of a pair answers for the pair, so a venue set up the old way neither loses greetings
+    // nor starts charging for the ones it gave away. The tied column of each pair is the one this
+    // screen never shows again, so it is the one tested here.
+    await settings({
+      tiedGreetingsOn: true,
+      freeTiedGreetingsOn: true,
+      freeStandingGreetingsOn: false,
+      freeStandaloneGreetingsOn: false,
+    })
+    expect(await guestRead('nina')).toMatchObject({
+      freeStandingGreetings: true,
+      freeStandaloneGreetings: true,
+    })
+    // Left as this file's own venue was set up, for the tests after it.
+    await settings({
+      tiedGreetingsOn: true,
+      freeTiedGreetingsOn: false,
+      freeStandingGreetingsOn: true,
     })
   })
 
