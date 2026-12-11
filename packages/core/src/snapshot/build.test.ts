@@ -212,7 +212,7 @@ describe('buildSnapshot', () => {
       tags: [SIGNATURE],
       badges: [],
     })
-    expect(withTags.tags).toEqual(vocabulary)
+    expect(withTags.tags).toEqual({ [SIGNATURE]: { label: { en_US: 'Signature' }, order: 0 } })
   })
 
   it('writes the colour token of a tag into the vocabulary, and only a known token', () => {
@@ -222,7 +222,7 @@ describe('buildSnapshot', () => {
     }
     const snapshot = snapshotOf(builder, context({ tagVocabulary: colored }), CONTEXT)
     expect(snapshot.tags).toEqual({
-      [SIGNATURE]: { label: { en_US: 'Signature' }, color: 'accent_text' },
+      [SIGNATURE]: { label: { en_US: 'Signature' }, color: 'accent_text', order: 0 },
     })
     // A raw colour is not a token: the snapshot would not pass its own schema.
     const raw = { [SIGNATURE]: { label: { en_US: 'Signature' }, color: '#ff0000' as never } }
@@ -240,6 +240,23 @@ describe('buildSnapshot', () => {
     expect(MenuSnapshotSchema.safeParse(withOrder(0)).success).toBe(true)
     expect(MenuSnapshotSchema.safeParse(withOrder(-1)).success).toBe(false)
     expect(MenuSnapshotSchema.safeParse(withOrder(1.5)).success).toBe(false)
+  })
+
+  it("writes each tag's place in the venue's order, not the id's, unused tags included (#817)", () => {
+    const builder = barMenu()
+    const SOUR = testId('tg', 'sour') as TagId
+    const UNUSED = testId('tg', 'unused') as TagId
+    builder.set(NEGRONI, 'tags', 'manual', [SOUR, SIGNATURE])
+    // The venue's order: Signature first, a tag no item carries, then Sour, whose id sorts first.
+    const vocabulary = {
+      [SIGNATURE]: { label: { en_US: 'Signature' } },
+      [UNUSED]: { label: { en_US: 'Unused' } },
+      [SOUR]: { label: { en_US: 'Sour' } },
+    }
+    const snapshot = snapshotOf(builder, context({ tagVocabulary: vocabulary }), CONTEXT)
+    expect(snapshot.tags[SIGNATURE]?.order).toBe(0)
+    expect(snapshot.tags[UNUSED]?.order).toBe(1)
+    expect(snapshot.tags[SOUR]?.order).toBe(2)
   })
 
   it('hashes the content without the header', () => {
