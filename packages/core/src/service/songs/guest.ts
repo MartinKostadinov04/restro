@@ -262,6 +262,42 @@ export async function resendGreeting(
   return result
 }
 
+/** What a guest's phone sends to buy the words to go with a song the DJ already has (D200). */
+export interface BuyBackingGreetingInput extends Scope {
+  readonly actionId: string
+  readonly sessionHash: string
+  readonly songRequestId: string
+  readonly greetingText: string
+}
+
+/**
+ * Buys the words to go with a song the DJ already has, on this guest's own backing of it (D200,
+ * #1065 point 2): the send from the offer the tap's answer carried. A handle is minted as the ask
+ * mints one, because the words are the venue's to charge for — and where the venue gives this kind
+ * away the command opens no payment, so none is handed out (`madeAPayment`). The command reads
+ * what the greeting costs itself: nothing of the price is sent from the page.
+ */
+export async function buyBackingGreeting(
+  pool: DbPool,
+  input: BuyBackingGreetingInput,
+): Promise<GuestSongResult> {
+  const handle = randomBytes(16).toString('base64url')
+  const { result } = await applyService(
+    pool,
+    {
+      type: 'song_request.buy_backing_greeting',
+      actionId: input.actionId,
+      sessionHash: input.sessionHash,
+      songRequestId: input.songRequestId,
+      greetingText: input.greetingText,
+      handleHash: hashPaymentHandle(handle),
+    },
+    guestContext(input),
+    optionsOf(input),
+  )
+  return madeAPayment(result) ? { ...result, paymentHandle: handle } : result
+}
+
 // ---------------------------------------------------------------------------------------------
 // What one phone reads
 

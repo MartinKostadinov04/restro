@@ -125,6 +125,14 @@ export const SONG_REFUSALS = [
    * DJ, a re-send would pull it out of his set and keep it unplayable (D185 part 1).
    */
   'greeting_with_dj',
+  /**
+   * The song left the DJ's set while this guest had the offer of a greeting open (D200, #1065): the
+   * DJ's undo, or a not-played mark. Back in the queue a song has one greeting and it is the
+   * asker's (D169), so there is nothing of this guest's to buy on it. Its own code because the
+   * screen says what happened in its own words: no code that already had words could, every one of
+   * them being about a request of this guest's own.
+   */
+  'song_left_dj',
   /** The one re-send of a refused greeting is already taken; the second refusal is final (D185 part 3). */
   'greeting_resend_used',
   /** The request has no play-mark to undo. */
