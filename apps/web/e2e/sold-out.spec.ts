@@ -87,6 +87,29 @@ async function markFromRowMenu(target: Page, name: string) {
 }
 
 /**
+ * Puts the evening back clean from the chip's list, and waits until the database holds no mark: the
+ * chip goes at once, before the action has saved, and the next test's first page reads the
+ * database. Without the wait it could still show the drink marked (a CI flake on 12-11, #1098: the
+ * next test's row menu offered "back on sale" instead of "sold out"). It waits for the state the
+ * next test reads rather than for a server action's answer, which another action, or a refusal,
+ * would also give. Every earlier mark was unmarked, so no lapsed mark keeps the count above 0.
+ */
+async function unmarkFromChip(target: Page) {
+  await target.getByTestId('sold-out-chip').click()
+  await target.getByTestId('sold-out-entry-unmark').click()
+  await expect(target.getByTestId('sold-out-chip')).toHaveCount(0)
+  await expect
+    .poll(async () => {
+      const { rows } = await db.query<{ marks: string }>(
+        `select count(*) as marks from restro.field_values where tenant_id = $1 and layer like 'edition:%'`,
+        [tenantId],
+      )
+      return Number(rows[0]?.marks)
+    }, GUEST_WAIT)
+    .toBe(0)
+}
+
+/**
  * What a guest sees of one drink, on a fresh browser (no cached `live.json`): on the menu, or gone
  * (D131: a sold-out item leaves the page). Waits for the page's overlay to arrive first.
  */
@@ -378,9 +401,7 @@ test('a plain member sees the marks and the chip, and can change nothing', async
     await context.close()
   }
   await openComposer()
-  await page.getByTestId('sold-out-chip').click()
-  await page.getByTestId('sold-out-entry-unmark').click()
-  await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
+  await unmarkFromChip(page)
 })
 
 test('on a phone: the row menu marks, the chip and its list fit the screen', async ({
@@ -400,9 +421,7 @@ test('on a phone: the row menu marks, the chip and its list fit the screen', asy
   await shoot(browser, 'bg-dark-desktop-marked', { scheme: 'dark' })
   // Back to a clean evening for the next test.
   await openComposer()
-  await page.getByTestId('sold-out-chip').click()
-  await page.getByTestId('sold-out-entry-unmark').click()
-  await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
+  await unmarkFromChip(page)
 })
 
 test("the mark lapses with the service day: the real worker's tick remakes live.json without it", async ({
