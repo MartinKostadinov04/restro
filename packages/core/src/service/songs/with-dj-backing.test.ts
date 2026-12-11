@@ -130,6 +130,31 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     return (result as { details: Record<string, unknown> }).details
   }
 
+  /**
+   * The words sent from the offer the tap's answer carried (#1065 point 2), through the real
+   * command: the request, this guest's session and the words, and **no amount** — what the greeting
+   * costs is the command's own read of the venue's price when it runs (D197). The handle is minted
+   * every time, as the guest's page mints one for every send, and the command leaves it unused
+   * where the venue gives this kind of greeting away.
+   */
+  const buyGreeting = (who: string, id: string, words: string = WORDS) =>
+    run(
+      {
+        type: 'song_request.buy_backing_greeting',
+        actionId: randomUUID(),
+        sessionHash: sessionOf(who),
+        songRequestId: id,
+        greetingText: words,
+        handleHash: handleOf(who),
+      },
+      guest(),
+    )
+  const boughtGreeting = async (who: string, id: string, words: string = WORDS) => {
+    const result = await buyGreeting(who, id, words)
+    expect(result.status, `${who} buys the words: ${JSON.stringify(result)}`).toBe('accepted')
+    return (result as { details: Record<string, unknown> }).details
+  }
+
   const requestRow = async (id: string) =>
     (
       await rows(
@@ -530,12 +555,117 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     })
   })
 
+  // **The greeting sold in the song's place** (D199, D200): the venue's tied price, on this guest's
+  // own row, which is not marked free — they pay nothing for the song and the greeting's price for
+  // the greeting, and their screen reads their own row to know they have a hold (D199). The tap
+  // above held nothing; this send is what holds, and the two halves are one scene read in order.
+  it("holds the tied greeting's price on a backer's own row, which is not free", async () => {
+    const { id, songId } = await withDj('gabi', true)
+    await tapAccepted('hris', songId)
+
+    const details = await boughtGreeting('hris', id)
+    expect(details).toMatchObject({ free: false, greetingState: 'waiting' })
+
+    expect(await supportRow(id, 'hris')).toMatchObject({
+      is_free: false,
+      amount_minor: GREETING_MINOR,
+      greeting_minor: GREETING_MINOR,
+      greeting_text: WORDS,
+      // Nothing of a greeting reaches the room before the DJ has seen the words (D167).
+      greeting_state: 'waiting',
+      greeting_by: null,
+      greeting_resent: false,
+    })
+    expect(await paymentOf(id, 'hris')).toMatchObject({
+      amount_minor: GREETING_MINOR,
+      currency: 'EUR',
+      state: 'priced',
+    })
+    // The song is not touched by it: the money is a greeting's, so the request stays the free one
+    // it was asked as and is not moved to the paid block (D200).
+    expect(await requestRow(id)).toMatchObject({
+      is_free: true,
+      amount_minor: 0,
+      price_id: null,
+      status: 'with_dj',
+      // The asker's own greeting state, which this guest's words never became.
+      greeting_state: null,
+    })
+  })
+
+  // **One backing, one greeting.** The same send again is a phone whose answer was lost, and finds
+  // its own words waiting rather than buying them twice; any other words are refused, there being
+  // no second greeting on a backing to buy and no revision loop (D169).
+  it('sells the words once: the same send again is taken, a second greeting refused', async () => {
+    const { id, songId } = await withDj('iva', true)
+    await tapAccepted('kalin', songId)
+    await boughtGreeting('kalin', id)
+
+    const again = await boughtGreeting('kalin', id)
+    expect(again).toMatchObject({ repeated: true, greetingState: 'waiting' })
+    expect(await paymentCount(id)).toBe(1)
+
+    expect(await buyGreeting('kalin', id, 'And one more thing')).toMatchObject({
+      status: 'refused',
+      code: 'greeting_unanswered',
+    })
+    expect(await supportRow(id, 'kalin')).toMatchObject({
+      greeting_text: WORDS,
+      amount_minor: GREETING_MINOR,
+    })
+    expect(await paymentCount(id)).toBe(1)
+
+    // And once the DJ has answered them, they are answered: the second refusal is final (D169).
+    await answerBackersGreeting(id, 'kalin', 'refused')
+    expect(await buyGreeting('kalin', id, 'Try again')).toMatchObject({
+      status: 'refused',
+      code: 'greeting_answered',
+    })
+    expect(await paymentCount(id)).toBe(1)
+  })
+
+  // **The price is the venue's when the words are sent, not the one the offer quoted** (D197, as a
+  // join is: "what it costs is what asking costs tonight"). The page sends no amount and the
+  // command reads the price itself, so a venue that re-prices while the guest types charges the
+  // price it has now. Nothing here passes a figure in, which is what makes this a test of where the
+  // amount came from.
+  it('charges the venue’s tied-greeting price as it stands when the words are sent', async () => {
+    const { id, songId } = await withDj('mila', true)
+    await tapAccepted('niki', songId)
+    await setPrice(GREETING_MINOR * 2)
+    try {
+      await boughtGreeting('niki', id)
+      expect(await supportRow(id, 'niki')).toMatchObject({
+        amount_minor: GREETING_MINOR * 2,
+        greeting_minor: GREETING_MINOR * 2,
+      })
+      expect(await paymentOf(id, 'niki')).toMatchObject({ amount_minor: GREETING_MINOR * 2 })
+    } finally {
+      await setPrice(GREETING_MINOR)
+    }
+  })
+
+  // A guest with no backing of their own has nothing to buy words on: the offer is made on the tap
+  // that recorded one, and another guest's backing is none of theirs (D165).
+  it('refuses words from a guest who has not backed the song', async () => {
+    const { id, songId } = await withDj('olia', true)
+    await tapAccepted('pena', songId)
+
+    expect(await buyGreeting('rumen', id)).toMatchObject({
+      status: 'refused',
+      code: 'not_supporting',
+    })
+    expect(await supportRow(id, 'rumen')).toBeUndefined()
+    expect(await paymentCount(id)).toBe(0)
+  })
+
   // **The money path D200 names as the one most likely to go wrong**, first direction: the asker's
   // greeting refused takes the asker's own words out of their hold and leaves the backer's alone.
   it("does not reduce a backer's greeting hold when the asker's greeting is refused", async () => {
     const { id, songId } = await withDj('irina', false, { text: WORDS, answer: 'refused' })
     const askersPayment = await held(id, 'irina')
-    await tapAccepted('jana', songId, { greetingText: WORDS })
+    await tapAccepted('jana', songId)
+    await boughtGreeting('jana', id)
     const backersPayment = await held(id, 'jana')
     await answerBackersGreeting(id, 'jana', 'approved')
     expect(await requestRow(id)).toMatchObject({ greeting_state: 'refused' })
@@ -572,7 +702,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   it("leaves the asker's hold whole when a backer's greeting is refused, and releases the backer's", async () => {
     const { id, songId } = await withDj('kiril', false, { text: WORDS, answer: 'approved' })
     const askersPayment = await held(id, 'kiril')
-    await tapAccepted('lora', songId, { greetingText: WORDS })
+    await tapAccepted('lora', songId)
+    await boughtGreeting('lora', id)
     const backersPayment = await held(id, 'lora')
     await answerBackersGreeting(id, 'lora', 'refused')
 
@@ -623,7 +754,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // (rule 3).
   it("gives the DJ's screen the backing's own id and public fields, and never the session", async () => {
     const { id, songId } = await withDj('pavel', true)
-    await tapAccepted('rosen', songId, { greetingText: WORDS })
+    await tapAccepted('rosen', songId)
+    await boughtGreeting('rosen', id)
     const backing = await backingId(id, 'rosen')
 
     const read = await readSongQueue(world.app, {
@@ -661,7 +793,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
 
   it("writes only that backing's own answer, and leaves the song and the asker alone", async () => {
     const { id, songId } = await withDj('teodora', false, { text: WORDS, answer: 'approved' })
-    await tapAccepted('simeon', songId, { greetingText: WORDS })
+    await tapAccepted('simeon', songId)
+    await boughtGreeting('simeon', id)
     expect(await awaiting()).toBe(1)
 
     const details = await answerBackersGreeting(id, 'simeon', 'approved')
@@ -684,7 +817,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // nothing for the refusal to pull out of their set — only this guest's own words are refused.
   it("keeps the song in the DJ's set when a backer's greeting is refused", async () => {
     const { id, songId } = await withDj('todor', true)
-    await tapAccepted('veselin', songId, { greetingText: WORDS })
+    await tapAccepted('veselin', songId)
+    await boughtGreeting('veselin', id)
     await held(id, 'veselin')
 
     await answerBackersGreeting(id, 'veselin', 'refused')
@@ -697,7 +831,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // D189 point 8): a kind of its own, because these words are not the request's.
   it("logs the answer under its own kind, with the backing's id and nothing of the guest", async () => {
     const { id, songId } = await withDj('zdravka', true)
-    await tapAccepted('yordan', songId, { greetingText: WORDS })
+    await tapAccepted('yordan', songId)
+    await boughtGreeting('yordan', id)
     const backing = await backingId(id, 'yordan')
     await answerBackersGreeting(id, 'yordan', 'approved')
 
@@ -722,7 +857,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
 
   it('answers each greeting once: the same answer again is taken, the opposite one refused', async () => {
     const { id, songId } = await withDj('ani', true)
-    await tapAccepted('bogdan', songId, { greetingText: WORDS })
+    await tapAccepted('bogdan', songId)
+    await boughtGreeting('bogdan', id)
     const backing = await backingId(id, 'bogdan')
     await answerBackersGreeting(id, 'bogdan', 'refused')
 
@@ -762,7 +898,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // has before anybody has read the words that arrived after it.
   it("takes nothing of a backer's greeting the DJ has not answered when the song plays", async () => {
     const { id, songId } = await withDj('mira', true)
-    await tapAccepted('nikola', songId, { greetingText: WORDS })
+    await tapAccepted('nikola', songId)
+    await boughtGreeting('nikola', id)
     const payment = await held(id, 'nikola')
     expect(await supportRow(id, 'nikola')).toMatchObject({ greeting_state: 'waiting' })
 
@@ -798,6 +935,14 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
         payment_id: null,
       })
       expect(await paymentCount(id)).toBe(0)
+      // And the send has nothing to sell either: no price, and this venue has not given the kind
+      // away, so the words are refused as a free greeting the venue does not take is.
+      expect(await buyGreeting('petar', id)).toMatchObject({
+        status: 'refused',
+        code: 'free_greeting_not_allowed',
+      })
+      expect(await supportRow(id, 'petar')).toMatchObject({ greeting_text: null })
+      expect(await paymentCount(id)).toBe(0)
     } finally {
       await setPrice(GREETING_MINOR)
     }
@@ -805,8 +950,9 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
 
   // The venue that gives tied greetings away instead (D196's free option on D169): the tap sells
   // nothing there either, and the words wait for the offer's own send as they do at any other
-  // venue (#1065 point 1) — one rule for the tap, so no screen has to tell the two apart.
-  it('stores no words on the tap where the venue gives that kind away', async () => {
+  // venue (#1065 point 1) — one rule for the tap, so no screen has to tell the two apart. The send
+  // then takes them free: the row stays free and no payment is opened for them.
+  it('takes the words free where the venue gives that kind away, and never on the tap', async () => {
     await setPrice(null)
     await accepted({ type: 'song_settings.set', freeTiedGreetingsOn: true }, person(ownerId))
     try {
@@ -820,6 +966,20 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
         greeting_minor: 0,
         greeting_text: null,
         greeting_state: null,
+        payment_id: null,
+      })
+      expect(await paymentCount(id)).toBe(0)
+
+      expect(await boughtGreeting('sasho', id)).toMatchObject({
+        free: true,
+        greetingState: 'waiting',
+      })
+      expect(await supportRow(id, 'sasho')).toMatchObject({
+        is_free: true,
+        amount_minor: 0,
+        greeting_minor: 0,
+        greeting_text: WORDS,
+        greeting_state: 'waiting',
         payment_id: null,
       })
       expect(await paymentCount(id)).toBe(0)
@@ -844,12 +1004,21 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // And a guest may not put words on somebody else's song while it waits: the asker's greeting is
   // the song's one greeting until the DJ has it (D169).
   it('still refuses words on a song that is waiting', async () => {
-    const { songId } = await waiting('yavor', false)
+    const { id, songId } = await waiting('yavor', false)
 
     expect(await tap('zina', songId, { greetingText: WORDS })).toMatchObject({
       status: 'refused',
       code: 'already_supporting',
     })
+    // And the send is refused there too, under the same code: a backer of a song still in the
+    // queue has no words of their own to buy, whether they carried them in on the tap or sent
+    // them after it. The song leaving the DJ's set while a guest typed is the race this covers.
+    await tapAccepted('zina', songId)
+    expect(await buyGreeting('zina', id)).toMatchObject({
+      status: 'refused',
+      code: 'already_supporting',
+    })
+    expect(await supportRow(id, 'zina')).toMatchObject({ greeting_text: null })
   })
 
   // **The release window** (D200's branching-manager call, #1024): a greeting paid for on a song
@@ -863,7 +1032,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     const stale = await requestRow(id)
     expect(stale.release_by?.getTime()).toBeLessThan(Date.now())
 
-    await tapAccepted('bojan', songId, { greetingText: WORDS })
+    await tapAccepted('bojan', songId)
+    await boughtGreeting('bojan', id)
     const payment = await paymentOf(id, 'bojan')
 
     const paid = await requestRow(id)
@@ -885,7 +1055,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     const asked = await requestRow(id)
 
     // The guest who walked away: their form is open at the provider and its ten minutes are gone.
-    await tapAccepted('dani', songId, { greetingText: WORDS })
+    await tapAccepted('dani', songId)
+    await boughtGreeting('dani', id)
     const abandoned = await paymentOf(id, 'dani')
     await world.owner.query(
       `update restro.payments
@@ -896,7 +1067,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     )
     // A second guest, whose own payment is let go again at once: that release is what makes the
     // window be recounted with the abandoned row as the only one left.
-    await tapAccepted('emil', songId, { greetingText: WORDS })
+    await tapAccepted('emil', songId)
+    await boughtGreeting('emil', id)
     const second = await paymentOf(id, 'emil')
     await accepted(
       { type: 'songs.release_hold', paymentId: second.id, reason: 'hold_expired' },

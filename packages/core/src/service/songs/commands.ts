@@ -35,7 +35,13 @@ import { z } from 'zod'
 import { idSchema } from '../../ids'
 import { SONG_REPORT_REASONS, SONG_REPORT_REPLY_MAX } from '../../song-report'
 import { type CommandDefinition, defineCommand } from '../definition'
-import { askSongRequest, resendSongGreeting, supportSongRequest, withdrawSongRequest } from './ask'
+import {
+  askSongRequest,
+  buyBackingSongGreeting,
+  resendSongGreeting,
+  supportSongRequest,
+  withdrawSongRequest,
+} from './ask'
 import {
   autoStopSongRequests,
   releaseExpiredSongRequests,
@@ -193,6 +199,30 @@ export const SONG_COMMANDS = {
     permission: null,
     idempotency: 'by_nature',
     handle: withdrawSongRequest,
+  }),
+  // **The words a guest buys on a song the DJ already has** (D200, #1065 point 2). Its own command
+  // and not a second ask: the tap sells nothing, so this is the send from the offer the tap's answer
+  // carried, with the greeting's price in front of the guest. Keyed by the request plus the session,
+  // as the re-send is, because the row it writes is this guest's own backing — one per guest per
+  // request. Its action id is the greeting payment's, so a lost answer opens no second one, and the
+  // repeat is recognised by the words already waiting on that backing.
+  'song_request.buy_backing_greeting': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('song_request.buy_backing_greeting'),
+      actionId: z.uuid(),
+      sessionHash,
+      songRequestId,
+      greetingText,
+      /**
+       * The hash of the payment handle the guest's page minted for its own card form (D127 2.2).
+       * Left out where the venue gives this kind of greeting away, which opens no payment.
+       */
+      handleHash: handleHash.optional(),
+    }),
+    origins: ['guest'],
+    permission: null,
+    idempotency: 'by_nature',
+    handle: buyBackingSongGreeting,
   }),
   // A refused tied greeting sent again with new words, once, while its song still waits (D185).
   // A state change: it opens no payment and takes no hold. The repeat of a lost answer finds the

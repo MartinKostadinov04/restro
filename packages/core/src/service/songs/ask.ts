@@ -932,3 +932,145 @@ export async function resendSongGreeting(
   })
   return accepted(null, { details: { songRequestId: request.id, greetingState: 'waiting' } })
 }
+
+// ---------------------------------------------------------------------------------------------
+
+/** What a guest's phone sends to buy the words to go with a song the DJ already has (D200). */
+export interface BuyBackingGreetingRequest {
+  readonly actionId: string
+  readonly sessionHash: string
+  readonly songRequestId: string
+  readonly greetingText: string
+  /**
+   * The hash of the payment handle the guest's page keeps for its own card form (D127 2.2), as the
+   * ask takes one. Left out where the venue gives this kind of greeting away, which opens no
+   * payment.
+   */
+  readonly handleHash?: string | null
+}
+
+/**
+ * Buys the words to go with a song the DJ already has (D200, #1065 point 2), on this guest's own
+ * backing of it.
+ *
+ * **This is the command the tap's answer offers, and the only thing that sells a backer's words.**
+ * The tap itself takes nothing and stores nothing (`addSupport`): a guest whose screen could not
+ * know the DJ had the song must not be charged for words it had already typed, so the tap records
+ * the backing and the offer is made with the greeting's price in front of them. This is its send.
+ *
+ * Its own command rather than a second ask, because `already_supporting` guards the waiting path
+ * too, where a second ask would re-run the free cap and the join's price.
+ *
+ * **The price is read here, now** (D197, as a join is: "what it costs is what asking costs
+ * tonight"). The screen sends no amount and none is trusted: a venue that re-priced while the guest
+ * typed is charged at its price now, and one door is open at a time — a tied price set makes the
+ * words paid, no price with the venue's free option on makes them free, and neither leaves nothing
+ * to buy.
+ *
+ * Nothing of the song moves: the DJ's set has no order inside it (D164), these words gate no
+ * play-mark (D200), and the request's own greeting is not touched — the two states are never read
+ * for each other.
+ */
+export async function buyBackingSongGreeting(
+  stx: ServiceTx,
+  command: BuyBackingGreetingRequest,
+): Promise<ServiceResult> {
+  const settings = await readSongSettings(stx)
+  if (settings === null) return refuse('requests_off')
+  const locked = await lockRequestOnItsNight(stx, command.songRequestId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { request } = locked
+  if (request.settledAt !== null) return refuse('request_settled')
+  // Their own backing and no other guest's: the row is one per guest per request, so the session is
+  // the whole of the identity here (D165). A backing they have taken back is none of theirs.
+  const backing = await supportOf(stx, request.id, command.sessionHash)
+  if (backing === null || backing.withdrawnAt !== null) return refuse('not_supporting')
+  // **One backing, one greeting.** The same send again (a lost answer on a phone) finds its own
+  // words already waiting and says so, so nothing is bought twice and no second payment is opened;
+  // any other words are refused, there being no revision loop (D169) and no second greeting to buy.
+  if (backing.greetingText !== null) {
+    if (backing.greetingState === 'waiting' && backing.greetingText === command.greetingText) {
+      return accepted(command.actionId, {
+        details: {
+          songRequestId: request.id,
+          songBackingId: backing.id,
+          free: backing.isFree,
+          greetingState: 'waiting',
+          repeated: true,
+        },
+      })
+    }
+    return refuse(backing.greetingState === 'waiting' ? 'greeting_unanswered' : 'greeting_answered')
+  }
+  // Only on a song the DJ has. A song back in the queue has one greeting and it is the asker's
+  // (D169), so there is nothing of this guest's to buy on it — which is what the ask path tells a
+  // tap that carries words on a waiting song, under this same code. No screen offers it: the song
+  // leaving the DJ's set while the guest typed is a race.
+  if (request.status !== 'with_dj') return refuse('already_supporting')
+  if (!settings.tiedGreetingsOn) return refuse('greetings_off')
+  const price = await currentSongPrice(stx)
+  const greetingMinor = tiedGreetingMinorOf(price, settings)
+  if (greetingMinor === null) return refuse('free_greeting_not_allowed')
+  const free = greetingMinor <= 0
+  if (!free && (command.handleHash === undefined || command.handleHash === null)) {
+    return refuse('no_payment_handle')
+  }
+  const currency = price?.currency ?? stx.venue.currency
+  const paymentId =
+    free || command.handleHash === undefined || command.handleHash === null
+      ? null
+      : await openSongPayment(stx, {
+          songRequestId: request.id,
+          actionId: command.actionId,
+          amountMinor: greetingMinor,
+          currency,
+          handleHash: command.handleHash,
+        })
+  if (!free && paymentId === null) return refuse('paying_unavailable')
+
+  // The one paid `song_supports` row whose money is not the song's (D200): what it costs is the
+  // greeting's price, and the row stops being free because money of theirs is now on it. A given-
+  // away greeting leaves all three as the tap left them.
+  await stx.tx
+    .update(songSupports)
+    .set({
+      ...(paymentId === null ? {} : { paymentId, isFree: false, amountMinor: greetingMinor }),
+      greetingMinor,
+      greetingText: command.greetingText,
+      // A greeting waits for the DJ's eyes before anything of it reaches the room (D167's
+      // condition), this guest's own as much as the asker's.
+      greetingState: 'waiting',
+      greetingBy: null,
+      greetingAt: null,
+      greetingResent: false,
+      ...stx.provenance,
+    })
+    .where(and(eq(songSupports.tenantId, stx.tenantId), eq(songSupports.id, backing.id)))
+  // The words themselves are never in the Log (rule 3, D111), and nor is the guest: the backing's
+  // own id, the request it is on, the state and what it costs (D189 point 8).
+  await stx.log({
+    kind: 'song_support.greeting',
+    songRequestId: request.id,
+    ...(paymentId === null ? {} : { paymentId }),
+    toState: 'waiting',
+    details: { backingId: backing.id, free, amountMinor: free ? 0 : greetingMinor, currency },
+  })
+  if (paymentId !== null) stx.owePaymentStep(paymentId)
+  // **The window the venue set is this guest's from their own send** (D199, #1024): money arriving
+  // on a song whose ask may be hours old, which the sweep would otherwise take a minute later
+  // (`lockExpiredRequests`). The kind is never touched — a song the DJ has is not demoted (D166,
+  // D200) — and a given-away greeting holds nothing, so it moves no window.
+  if (paymentId !== null) await restateReleaseWindow(stx, request, settings)
+  return accepted(command.actionId, {
+    // `free` says whether a payment was opened, which is what decides whether the door above hands
+    // this guest a payment handle (#528).
+    details: {
+      songRequestId: request.id,
+      songBackingId: backing.id,
+      free,
+      greetingState: 'waiting',
+      amountMinor: free ? 0 : greetingMinor,
+      currency,
+    },
+  })
+}
