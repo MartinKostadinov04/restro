@@ -6,6 +6,7 @@
 //          night 22:00–05:00, its reservation rules with online booking on or off, one closed
 //          date three nights from today and the club's own website (`e2eVenueWebsite`, #609); then
 //          the venue's booking file, written as the worker's `publish-booking` job writes it.
+//          The Style is Editorial, or the one E2E_SEED_STYLE names.
 //          With `area` or `spot` (#580) it also draws the plan "Ground floor": "Table 1" on Demo
 //          Bar's Table 1 (in the Area "Main hall"), and the bar stools "Bar 1" and "Bar 2" and the
 //          long thin "Bar counter" with no Table (scripts/e2e/booking-plan.ts). Guests then choose an Area, or pick their own spot with bookings that confirm
@@ -56,7 +57,7 @@ import { drawBookingPlan } from './e2e/booking-plan'
 import { seedBookingSettings } from './e2e/booking-settings'
 import { DEMO_BAR_VENUE } from './lib/demo-bar'
 import { readAdminCredentials } from './lib/guard'
-import { seedDemoBarTable } from './lib/seed-demo-bar-table'
+import { seedDemoBarTable, seedStyleFromEnv } from './lib/seed-demo-bar-table'
 
 const TENANT_ID = `tn_${'E2eBookingClub'.padEnd(22, '0')}` as TenantId
 const ORGANIZATION_SLUG = 'booking-club'
@@ -71,7 +72,7 @@ async function seed(simHost: string, on: boolean, guestMay: GuestMay): Promise<v
     organizationName: 'Booking Club',
     organizationSlug: ORGANIZATION_SLUG,
     simHost,
-    style: 'editorial',
+    style: seedStyleFromEnv('editorial'),
     ordering: {
       locationCheck: false,
       serviceHours: Object.fromEntries(WEEKDAYS.map((day) => [day, NIGHTLY])),

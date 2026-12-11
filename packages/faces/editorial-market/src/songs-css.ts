@@ -354,7 +354,9 @@ export const SONGS_CSS = `${TOKENS}
   color: var(--rm-text);
   overflow-wrap: anywhere;
 }
-.sg-btn {
+/* ".rm .sg-btn", not ".sg-btn" alone: the menu's ".rm button { color: inherit }" outranks one class, and
+   the text then took the page's colour over the button's fill (unreadable on an ink button, #730). */
+.rm .sg-btn {
   box-sizing: border-box;
   width: 100%;
   min-height: 52px;
@@ -380,7 +382,9 @@ export const SONGS_CSS = `${TOKENS}
   outline: 3px solid var(--rm-accent-text);
   outline-offset: 3px;
 }
-.sg-quiet {
+/* ".rm .sg-quiet", not ".sg-quiet" alone: the menu's ".rm button { color: inherit }" outranks one class, and
+   the text then took the page's colour over the button's fill (unreadable on an ink button, #730). */
+.rm .sg-quiet {
   box-sizing: border-box;
   min-height: 44px;
   margin-top: 8px;
@@ -484,9 +488,10 @@ export const SONGS_CSS = `${TOKENS}
   min-width: 0;
 }
 @media (prefers-reduced-motion: reduce) {
+  /* As specific as the rules they undo (.rm .sg-btn, .rm .sg-quiet), or they would lose to them. */
   .sg-result,
-  .sg-btn,
-  .sg-quiet {
+  .rm .sg-btn,
+  .rm .sg-quiet {
     transition: none;
   }
   .sg-result:active {

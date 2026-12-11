@@ -13,6 +13,7 @@
     "design.spec.ts": 64,
     "faces-a11y-services.spec.ts": 84,
     "faces-a11y.spec.ts": 120,
+    "faces-design-pages.spec.ts": 480,
     "faces-design-screens.spec.ts": 249,
     "faces-design.spec.ts": 228,
     "faces-visual.spec.ts": 0,

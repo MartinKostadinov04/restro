@@ -23,8 +23,10 @@ export function floorsOf({ root }: { root: string }): string[] {
     if (box.width === 0 || style.visibility !== 'visible') continue
     if (element.closest('[hidden]') !== null) continue
     const where = `${element.tagName.toLowerCase()}.${[...element.classList].join('.')}`
-    // The photo strip and the section rail scroll sideways inside their own box.
-    const scrolls = element.closest('.rm-sections, .rm-section.is-feature .rm-items') !== null
+    // The photo strip, the section rail and the booking page's plan of spots scroll sideways inside
+    // their own box (the plan's frame by design: booking-css.ts), so the page itself does not.
+    const scrolls =
+      element.closest('.rm-sections, .rm-section.is-feature .rm-items, .bk-plan-frame') !== null
     if (!scrolls && (box.right > edge.right + 0.5 || box.left < edge.left - 0.5)) {
       found.push(
         `${where} sticks out: ${Math.round(box.left - edge.left)}..${Math.round(box.right - edge.left)}`,
