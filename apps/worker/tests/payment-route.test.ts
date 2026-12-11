@@ -1336,6 +1336,61 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       },
     )
 
+    // A payment in flight when D202 shipped: the worker before it sent the close after the last
+    // check and before any capture (D127's order), and the close never landed. It ends as it did
+    // before D202: unconfirmed with the hold kept, asked "Receipt printed" or "No receipt", and
+    // "No receipt" puts the lines back and releases the hold.
+    it('a close sent before the capture (in flight at D202), then "No receipt": the lines back, released', async () => {
+      const id = await held(1)
+      // The run dies right after the check, its capture recorded but never sent.
+      await killAfter(id, 'capture', 'attempting')
+      // What D127's worker left instead: no capture, the close attempted and never answered.
+      await withOwnerClient(db.ownerUrl, async (client) => {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query(
+          `delete from restro.payment_steps where payment_id = $1 and step = 'capture'`,
+          [id],
+        )
+        await client.query(
+          `insert into restro.payment_steps
+             (tenant_id, venue_id, payment_id, step, outcome, idempotency_key, source, actor, job_id)
+           values ($1, $2, $3, 'payAndClose', 'attempting', $4, 'worker', 'system', 'test-seed')`,
+          [tenantId, demo.venueId, id, `${id}-close`],
+        )
+        await client.query('commit')
+      })
+      expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+      await recoverAfterDowntime(id)
+      const first = await drive(id)
+      expect(first.row).toMatchObject({
+        state: 'unconfirmed',
+        reason: 'close_unknown',
+        captured_minor: null,
+      })
+      // Nothing was taken: the old question, never "Paid by card", and no capture sent.
+      expect(
+        await query<{ question: string | null }>(
+          `select details->>'question' as question from restro.alerts where subject_id = $1`,
+          [id],
+        ),
+      ).toEqual([{ question: null }])
+      expect(await steps(id)).not.toContain('capture:attempting')
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'held' }),
+      ])
+      expect(await answer(id, 'close_on_till')).toMatchObject({ status: 'refused' })
+      expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+      const { row } = await drive(id)
+      expect(row).toMatchObject({ state: 'released', reason: 'no_receipt', payment_table_id: null })
+      expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+      expect(paymentTablesEmpty()).toBe(true)
+      expect(calls('closeBill')).toBe(0)
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'released' }),
+      ])
+    })
+
     // Hot spot 5 (B14c): the hardest kill, the POS closed the bill and the worker died before any
     // answer was written, so only `attempting` is on record. The close is never sent again, a
     // manager is asked only after the read-back window, nothing is released meanwhile, and
