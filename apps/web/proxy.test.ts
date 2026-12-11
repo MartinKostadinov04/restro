@@ -64,6 +64,9 @@ describe('proxy (the optimistic sign-in gate)', () => {
       '/login',
       // A tablet pairs before it has any sign-in (#311).
       '/pair',
+      // Restro's notice and terms for guests are public (#812).
+      '/legal/privacy',
+      '/legal/terms',
       '/api/auth/sign-in/email',
       '/api/health',
       '/_next/static/chunks/a.js',

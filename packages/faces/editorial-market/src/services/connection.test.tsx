@@ -55,10 +55,16 @@ describe('the location sheet (RR-48, D119, D121, D122)', () => {
     draw(host)
     const sheet = screen.getByRole('dialog', { name: en.locationAllowAgain })
     expect(sheet.textContent).toContain('Club X and Restro check your location')
+    // [Privacy] opens Restro's own notice in the guest's language (#812); the venue's own notice
+    // is one tap away beside it.
     const link = within(sheet).getByRole('link', { name: en.paying.legalPrivacyLink })
-    expect(link.getAttribute('href')).toBe(PRIVACY)
+    expect(link.getAttribute('href')).toBe('/legal/privacy?lang=en')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toContain('noopener')
+    const venue = within(sheet).getByRole('link', { name: stringsFor('en_US').legal.venuePrivacy })
+    expect(venue.getAttribute('href')).toBe(PRIVACY)
+    expect(venue.getAttribute('target')).toBe('_blank')
+    expect(venue.getAttribute('rel')).toContain('noopener')
     fireEvent.click(within(sheet).getByRole('button', { name: en.locationAllow }))
     fireEvent.click(within(sheet).getByRole('button', { name: en.locationNotNow }))
     expect(host.located).toEqual(['allow', 'decline'])
@@ -68,15 +74,24 @@ describe('the location sheet (RR-48, D119, D121, D122)', () => {
     const host = fakeHost({ location: location('consent'), paying: null })
     draw(host, 'bg_BG')
     const sheet = screen.getByRole('dialog', { name: bg.locationAllowAgain })
-    expect(within(sheet).getByRole('link', { name: bg.paying.legalPrivacyLink })).toBeTruthy()
+    expect(
+      within(sheet).getByRole('link', { name: bg.paying.legalPrivacyLink }).getAttribute('href'),
+    ).toBe('/legal/privacy')
+    expect(
+      within(sheet).getByRole('link', { name: stringsFor('bg_BG').legal.venuePrivacy }),
+    ).toBeTruthy()
     expect(within(sheet).getByRole('button', { name: bg.locationAllow })).toBeTruthy()
     expect(within(sheet).getByRole('button', { name: bg.locationNotNow })).toBeTruthy()
   })
 
-  it('draws no link where the venue has no privacy notice', () => {
+  it('draws only Restro’s own link where the venue has no privacy notice', () => {
     draw(fakeHost({ location: location('consent', 'needed', null), paying: payingOf() }))
     const sheet = screen.getByRole('dialog', { name: en.locationAllowAgain })
-    expect(within(sheet).queryByRole('link')).toBeNull()
+    expect(
+      within(sheet)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/legal/privacy?lang=en'])
   })
 
   it('closing the consent sheet is not an answer: it only goes back', () => {

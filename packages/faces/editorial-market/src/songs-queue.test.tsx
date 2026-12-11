@@ -112,6 +112,26 @@ function draw(songs: SongsBinding, locale: 'en_US' | 'bg_BG' = 'en_US'): void {
 }
 
 describe('tonight’s queue on the guest’s screen (#528)', () => {
+  it('links Restro’s privacy notice and terms at the foot, in the guest’s language, in another tab (#812)', () => {
+    for (const [locale, suffix] of [
+      ['en_US', '?lang=en'],
+      ['bg_BG', ''],
+    ] as const) {
+      cleanup()
+      draw(bind(), locale)
+      const legal = screen.getByTestId('song-legal')
+      const links = [...legal.querySelectorAll('a')]
+      expect(links.map((link) => link.getAttribute('href'))).toEqual([
+        `/legal/privacy${suffix}`,
+        `/legal/terms${suffix}`,
+      ])
+      expect(links.map((link) => link.textContent)).toEqual(
+        locale === 'en_US' ? ['Privacy', 'Terms'] : ['Поверителност', 'Условия'],
+      )
+      for (const link of links) expect(link.getAttribute('rel')).toContain('noopener')
+    }
+  })
+
   it('offers one second ask per waiting request that is not already theirs, and none elsewhere', () => {
     draw(bind())
     expect(screen.getAllByTestId('queue-item')).toHaveLength(3)

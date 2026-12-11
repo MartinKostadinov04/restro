@@ -1032,6 +1032,16 @@ export interface BookingLinkStrings {
 }
 
 /** The words of one language. `lang` is the language the strings are really in. */
+/** The links to Restro’s own notice and terms (#812) and to the venue’s notice beside them. */
+export interface LegalLinkStrings {
+  /** Restro’s privacy notice. */
+  readonly privacy: string
+  /** Restro’s terms for guests. */
+  readonly terms: string
+  /** The venue’s own privacy notice, where it is shown beside Restro’s. */
+  readonly venuePrivacy: string
+}
+
 export interface Strings {
   readonly lang: Locale
   readonly newBadge: string
@@ -1056,6 +1066,7 @@ export interface Strings {
   readonly booking: BookingStrings
   readonly bookingLink: BookingLinkStrings
   readonly songs: SongStrings
+  readonly legal: LegalLinkStrings
 }
 
 const EN: Strings = {
@@ -1807,6 +1818,11 @@ const EN: Strings = {
       invalid_request: 'Check the name and the greeting, then try again.',
       unavailable: 'That did not go through. Check the connection and tap again.',
     },
+  },
+  legal: {
+    privacy: 'Privacy',
+    terms: 'Terms',
+    venuePrivacy: 'Venue’s privacy notice',
   },
 }
 
@@ -2574,6 +2590,11 @@ const BG: Strings = {
       invalid_request: 'Проверете името и поздрава и опитайте пак.',
       unavailable: 'Не мина. Проверете връзката и натиснете пак.',
     },
+  },
+  legal: {
+    privacy: 'Поверителност',
+    terms: 'Условия',
+    venuePrivacy: 'Политика на заведението',
   },
 }
 
