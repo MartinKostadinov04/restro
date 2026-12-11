@@ -279,6 +279,11 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
           name: JOB_NAMES.publishTableTokens,
           data: { tenantId: tenant, venueId: venue.id, retired: [...codes].sort() },
         },
+        // The song queue file holds guests' names: it goes too (#1111).
+        {
+          name: JOB_NAMES.publishSongQueue,
+          data: { tenantId: tenant, venueId: venue.id },
+        },
       ])
       expect(revalidated).toEqual(['/'])
       // Not erased: the venue, its menu and the codes are still in the database.
@@ -303,6 +308,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       expect(queue.jobs.map((job) => job.name)).toEqual([
         JOB_NAMES.publishFiles,
         JOB_NAMES.publishTableTokens,
+        JOB_NAMES.publishSongQueue,
       ])
       expect(queue.jobs[1]?.data.retired).toEqual([])
     })
