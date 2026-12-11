@@ -6,7 +6,7 @@ import pg from 'pg'
 
 import { runScript } from './global-setup'
 import { addressOfVenue } from './menu-path'
-import { signInAs } from './sign-in'
+import { LANDS_IN_ONE_VENUE, signInAs } from './sign-in'
 import { PUBLISH_MEMBER_EMAIL, PUBLISH_OWNER_EMAIL, PUBLISH_SLUG } from './support'
 
 // Publishing on a production build with the REAL worker running beside it (briefs S3-05, S4; D96,
@@ -187,7 +187,8 @@ test.beforeAll(async ({ browser }) => {
   // The plain member signs in once too, in a context of their own.
   const memberContext = await browser.newContext()
   const memberPage = await memberContext.newPage()
-  await signIn(memberPage, PUBLISH_MEMBER_EMAIL)
+  // Their one venue role takes them straight into the venue.
+  await signInAs(memberPage, PUBLISH_MEMBER_EMAIL, { lands: LANDS_IN_ONE_VENUE })
   memberState = await memberContext.storageState()
   await memberContext.close()
 })
