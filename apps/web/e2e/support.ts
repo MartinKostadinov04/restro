@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 // What the e2e tests share: the demo owner that `pnpm db:seed:dev` creates. The values come from
 // the environment (.env.local) and default to the ones in .env.example, which are local-only.
@@ -75,4 +75,17 @@ export async function expectHydrated(control: Locator) {
       ),
     )
     .toBe(true)
+}
+
+/**
+ * Waits until no menu, popover or dialog is left on the page, the closing ones included, before a
+ * test opens a dialog and presses Escape in it (#1120). A Radix menu or dialog stays on the page
+ * for its closing animation, and while it is there it keeps hearing Escape: a dialog opened in
+ * that time takes Escape over one render after focus has already moved into it, so an Escape in
+ * between goes to the closing menu and the dialog stays open.
+ */
+export async function expectLayersClosed(page: Page) {
+  await expect(
+    page.locator('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]'),
+  ).toHaveCount(0)
 }

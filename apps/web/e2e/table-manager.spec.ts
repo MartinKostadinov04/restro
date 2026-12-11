@@ -2,7 +2,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
-import { ADMIN_EMAIL, expectHydrated } from './support'
+import { ADMIN_EMAIL, expectHydrated, expectLayersClosed } from './support'
 
 // The Table manager's own flows (#961; D194, D195) on a production build, in Bulgarian, against the
 // demo venue with eight POS tables (scripts/seed-tables-e2e.ts): every table starts Not assigned
@@ -48,10 +48,12 @@ async function tokenOf(card: Locator): Promise<string> {
   const thumb = card.getByTestId('qr-thumb')
   // A click before React has hydrated the thumbnail opens nothing.
   await expectHydrated(thumb)
+  // A menu still closing (an area's or a table's "…") would take the Escape below.
+  await expectLayersClosed(page)
   await thumb.click()
   await expect(dialog).toBeVisible()
   const address = (await dialog.getByTestId('qr-dialog-address').textContent()) ?? ''
-  // Escape is heard once the dialog's layer has mounted, which is when focus moves into it.
+  // With no other layer on the page, Escape is the dialog's by the time focus moves into it.
   await expect(page.locator('[data-testid="qr-dialog"]:focus-within')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
