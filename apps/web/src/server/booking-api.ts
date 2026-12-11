@@ -188,7 +188,7 @@ export async function handleBookingRequest(
   deps: BookingApiDeps,
 ): Promise<Response> {
   const body = await readCapped(request, BOOKING_API_MAX_BYTES)
-  if (!body.ok) return refusal('invalid_request', 413)
+  if (!body.ok) return refusal('too_large', 413)
   let raw: unknown
   try {
     raw = JSON.parse(body.text)

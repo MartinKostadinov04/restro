@@ -231,6 +231,17 @@ describe('the booking page of the Editorial Market (#577)', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/person/)
   })
 
+  it('words a body past the cap as a form to check, never a raw code (#1094)', () => {
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        binding={bindingOf({ refusal: 'too_large' })}
+      />,
+    )
+    expect(screen.getByRole('alert').textContent).toBe('Check the form and try again.')
+  })
+
   it('says the club takes no online bookings when the page is off, and links nowhere', () => {
     const { container } = render(
       <EditorialMarketBooking

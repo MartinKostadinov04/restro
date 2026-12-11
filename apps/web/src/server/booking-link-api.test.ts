@@ -239,6 +239,7 @@ describe('POST /api/booking/link/<token>', () => {
       deps(),
     )
     expect(big.status).toBe(413)
+    expect(await big.json()).toEqual({ ok: false, refusal: 'too_large' })
     expect(core.cancelGuestBooking).not.toHaveBeenCalled()
   })
 
@@ -264,6 +265,16 @@ describe('POST /api/booking/link/<token>', () => {
 
 describe('POST /api/booking/link/<token>/pay (#583)', () => {
   const HANDLE = 'Ab0_Ab0_Ab0_Ab0_Ab0_Ab'
+
+  it('refuses a body past its cap with 413 too_large, before the database is asked (#1094)', async () => {
+    const big = await handleGuestLinkPay(post({ ...FORM, humanToken: 'x'.repeat(9000) }), TOKEN, {
+      ...deps(),
+      prepaymentsAllowed: true,
+    })
+    expect(big.status).toBe(413)
+    expect(await big.json()).toEqual({ ok: false, refusal: 'too_large' })
+    expect(core.payGuestBooking).not.toHaveBeenCalled()
+  })
 
   it('starts the prepayment with Turnstile and answers the handle the card form follows', async () => {
     core.payGuestBooking.mockResolvedValue({

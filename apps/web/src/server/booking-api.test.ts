@@ -260,6 +260,7 @@ describe('POST /api/booking', () => {
   it('refuses a body past its cap and one that is not JSON', async () => {
     const big = await handleBookingRequest(post({ ...FORM, note: 'x'.repeat(5000) }), deps())
     expect(big.status).toBe(413)
+    expect(await big.json()).toEqual({ ok: false, refusal: 'too_large' })
     const broken = await handleBookingRequest(post('{not json'), deps())
     expect(broken.status).toBe(400)
     expect(core.requestBooking).not.toHaveBeenCalled()

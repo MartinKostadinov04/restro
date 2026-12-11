@@ -141,6 +141,8 @@ export const BOOKING_REFUSALS = [
   'human_check',
   'rate_limited',
   'invalid_request',
+  /** The body was past the route's cap (413), as ordering names it; worded as `invalid_request`. */
+  'too_large',
   'unavailable',
   'spot_taken',
   'already_requested',
@@ -499,6 +501,8 @@ export const GUEST_LINK_REFUSALS = [
   'human_check',
   'rate_limited',
   'invalid_request',
+  /** The body was past the route's cap (413), as ordering names it; worded as `invalid_request`. */
+  'too_large',
   'unavailable',
 ] as const
 
