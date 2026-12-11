@@ -1262,7 +1262,8 @@
     "down": "Move down",
     "rename": {
       "open": "Rename",
-      "label": "Menu name"
+      "label": "Menu name",
+      "help": "Guests see this name at the top of the menu after the next publish."
     },
     "delete": "Delete",
     "deleteLive": "The live menu cannot be deleted: make another menu live first.",
@@ -1271,10 +1272,11 @@
     "added": "Menu added.",
     "imported": "Menu imported.",
     "cancel": "Cancel",
-    "empty": "No menus yet. Add one.",
+    "empty": "No menus yet",
+    "emptyDescription": "A menu holds the sections and items guests see.",
     "emptyTill": "No menus yet: they appear after the first sync.",
     "add": {
-      "open": "Add menu",
+      "open": "New menu",
       "label": "Name of the new menu",
       "placeholder": "Name (empty = {name})",
       "submit": "Add"

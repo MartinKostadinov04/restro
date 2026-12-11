@@ -48,7 +48,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { FormSection } from '@/components/ui/form-section'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -408,6 +408,7 @@ export function MenusCard({
               <UtensilsCrossedIcon aria-hidden />
             </EmptyMedia>
             <EmptyTitle>{hasTill ? t('emptyTill') : t('empty')}</EmptyTitle>
+            {hasTill ? null : <EmptyDescription>{t('emptyDescription')}</EmptyDescription>}
           </EmptyHeader>
           {canAdd ? (
             <Button
@@ -477,6 +478,7 @@ export function MenusCard({
                               <RenameField
                                 initial={menu.name ?? ''}
                                 label={t('rename.label')}
+                                description={t('rename.help')}
                                 placeholder={venueName}
                                 allowEmpty
                                 testId="menu-name"

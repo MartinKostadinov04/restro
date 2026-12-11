@@ -106,6 +106,17 @@ describe('the Menus card', () => {
     expect(screen.queryByTestId('menu-name-input')).toBeNull()
   })
 
+  it('the open rename field has its help line tied to it', async () => {
+    const user = userEvent.setup()
+    render()
+    await user.click(within(row(1)).getByTestId('menu-rename'))
+    const input = screen.getByTestId('menu-name-input')
+    const help = document.getElementById(input.getAttribute('aria-describedby') ?? '')
+    expect(help?.textContent).toBe(
+      'Guests see this name at the top of the menu after the next publish.',
+    )
+  })
+
   it('Escape cancels the rename and writes nothing', async () => {
     const user = userEvent.setup()
     render()
@@ -244,7 +255,9 @@ describe('the Menus card', () => {
     const user = userEvent.setup()
     render({ menus: [], deleted: [] })
     const empty = screen.getByTestId('menus-empty')
-    expect(empty.textContent).toContain('No menus yet. Add one.')
+    expect(empty.textContent).toContain('No menus yet')
+    expect(empty.textContent).toContain('A menu holds the sections and items guests see.')
+    expect(within(empty).getByTestId('menu-add').textContent).toBe('New menu')
     expect(screen.getAllByTestId('menu-add')).toHaveLength(1)
     expect(within(empty).getByTestId('menu-add')).toBeTruthy()
     await user.click(screen.getByTestId('menu-add'))

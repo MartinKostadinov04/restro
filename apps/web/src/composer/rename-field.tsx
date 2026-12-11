@@ -5,7 +5,7 @@
 // It edits the text of one language, the one the composer shows (the caller decides which).
 import { CheckIcon, XIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -38,6 +38,7 @@ export function RenameField({
   testId = 'rename-field',
   allowEmpty = false,
   placeholder,
+  description,
 }: {
   /** The name shown now: the field starts with it. */
   initial: string
@@ -51,7 +52,10 @@ export function RenameField({
   /** An empty name is a valid answer (a menu with no name of its own shows the venue's): it saves an empty string. */
   allowEmpty?: boolean
   placeholder?: string
+  /** A line of help under the field, tied to it with aria-describedby. */
+  description?: string
 }) {
+  const descriptionId = useId()
   const t = useTranslations('composer.rename')
   const [value, setValue] = useState(initial)
   const input = useRef<HTMLInputElement>(null)
@@ -75,7 +79,11 @@ export function RenameField({
   return (
     <form
       onSubmit={submit}
-      className={cn('flex min-w-0 items-center gap-1', className)}
+      className={cn(
+        'flex min-w-0 items-center gap-1',
+        description !== undefined && 'flex-wrap',
+        className,
+      )}
       data-testid={testId}
     >
       <Input
@@ -83,6 +91,7 @@ export function RenameField({
         value={value}
         maxLength={MAX_NAME_LENGTH}
         aria-label={label}
+        aria-describedby={description === undefined ? undefined : descriptionId}
         placeholder={placeholder}
         aria-invalid={(trimmed === '' && !allowEmpty) || undefined}
         onChange={(event) => setValue(event.target.value)}
@@ -117,6 +126,11 @@ export function RenameField({
       >
         <XIcon aria-hidden />
       </Button>
+      {description === undefined ? null : (
+        <p id={descriptionId} className="basis-full text-xs text-muted-foreground">
+          {description}
+        </p>
+      )}
     </form>
   )
 }
