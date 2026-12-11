@@ -344,6 +344,40 @@ describe('every state of the share', () => {
     expect(host.shareDismissed()).toBe(1)
   })
 
+  it('says each card taken is being refunded when the share ended after some were taken, never "Paid" (D202, #1068)', () => {
+    for (const mine of [null, shareHold({ state: 'captured', form: null })]) {
+      resetPage()
+      const host = fakeHost({
+        ...base(),
+        share: shareView({ state: 'released', reason: 'share_refunded', mine }),
+      })
+      const { sheet } = openPay(host)
+      expect(screenOf(sheet)).toBe('ended')
+      expect(
+        within(sheet).getByText(
+          'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
+        ),
+      ).toBeTruthy()
+      expect(within(sheet).queryByText('Nothing was charged.')).toBeNull()
+      expect(within(sheet).queryByText('Paid')).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('says one card did not go through while the share takes parts again (D202, #1068)', () => {
+    resetPage()
+    const short = fakeHost({ ...base(), share: shareView({ reason: 'share_short' }) })
+    const { sheet } = openPay(short)
+    expect(screenOf(sheet)).toBe('open')
+    expect(sheet.querySelector('[data-slot="share.short"]')?.textContent).toBe(
+      'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
+    )
+    cleanup()
+    resetPage()
+    const plain = openPay(fakeHost({ ...base(), share: shareView() })).sheet
+    expect(plain.querySelector('[data-slot="share.short"]')).toBeNull()
+  })
+
   it('"Back to the bill" asks the host to forget the share, never the face alone (D72)', () => {
     const host = fakeHost({
       ...base(),
@@ -414,7 +448,12 @@ describe('in Bulgarian', () => {
       const host = fakeHost({ ...base(), share: scenario.share })
       const { sheet } = openPay(host, 'bg_BG')
       const text = sheet.textContent ?? ''
-      const want = scenario.end === 'bill_changed' ? bg.share.billChanged : said[scenario.screen]
+      const want =
+        scenario.end === 'bill_changed'
+          ? bg.share.billChanged
+          : scenario.end === 'refunded'
+            ? bg.share.refunded
+            : said[scenario.screen]
       expect(text, `${scenario.name}: ${want}`).toContain(want)
       // The share's own words are Bulgarian throughout: no English screen slipped in.
       expect(text, scenario.name).not.toContain('Paying together')

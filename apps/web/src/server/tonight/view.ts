@@ -112,6 +112,15 @@ export interface ActionRow {
     /** The receipt's day and time in the venue's zone, `YYYY-MM-DD HH:mm`. */
     readonly receiptTime: string | null
     readonly fiscalMemoryNumber: string | null
+    /**
+     * A group payment's line (#1068): each card by its place, what it gets back, and whether its
+     * refund did not go through. Absent or empty for a payment with one card.
+     */
+    readonly cards?: readonly {
+      readonly card: number
+      readonly amountMinor: number
+      readonly failed: boolean
+    }[]
   }
   /** A card dispute still open (#222). */
   readonly dispute?: {
@@ -131,6 +140,11 @@ export interface ActionRow {
     readonly refundId: string
     readonly paymentId: string
     readonly amountMinor: number
+    /**
+     * A card's whole refund after a group payment ended before its close, its tries run out (D202,
+     * #1068): no storno was made, so the row does not say one was.
+     */
+    readonly wholeCard: boolean
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
   }
@@ -822,6 +836,7 @@ export function buildTonightView(input: {
         receiptNumber: refund.receiptNumber,
         receiptTime: stamp,
         fiscalMemoryNumber: refund.fiscalMemoryNumber,
+        ...(refund.cards.length > 0 ? { cards: refund.cards } : {}),
       },
     })
   }
@@ -837,6 +852,7 @@ export function buildTonightView(input: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
         amountMinor: refund.amountMinor,
+        wholeCard: refund.wholeCard,
         booking: refund.booking?.partyLabel ?? null,
       },
     })

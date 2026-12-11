@@ -3,8 +3,8 @@
 //   payment-prepare  move one payment on: price it from a fresh reading of its table (`requested`),
 //                    make the provider's hold (`priced`), then the route once it is held: wait for a
 //                    payment table, move the lines onto it under the real table's turn, the last
-//                    check, the capture, the close (D202; a group payment: the close, then its
-//                    holds' captures, D127's order for now); or put the lines back and cancel it
+//                    check, the capture (a group payment: every guest's hold), then the close
+//                    (D202); or put the lines back and cancel it
 //   payment-check    read the provider's payment while the guest is at the card form
 //                    (`awaiting_guest`): held, still waiting, or past its deadline
 //
@@ -37,7 +37,7 @@
 //   or a receipt number (D127's third proof; an empty payment table is no proof). A close is sent
 //   once. The money is taken before it (D202): a close not proven asks a manager "Paid by card,
 //   not closed", and nothing is released or refunded on its own. Where the close came first (a
-//   group payment, or one in flight at D202's change), after a manager's "No receipt" the hold is
+//   payment in flight at D202's change, one card or a group), after a manager's "No receipt" the hold is
 //   released only once a fresh read shows the lines back on the real table; otherwise a manager is
 //   asked again (#153).
 //   An unknown capture is read back from the provider: captured is done; still held is tried
@@ -120,7 +120,10 @@ import {
   READ_BACK_EVERY_MS,
   type ServiceOptions,
   SHARE_CAPTURE_TRIES,
+  SHARE_SHORT,
   sentOrderLinesOf,
+  shareRefundsEnded,
+  shareShort,
   type TablePayment,
   tableIsNotGone,
   tableLabel,
@@ -136,6 +139,7 @@ import {
   paymentAccounts,
   paymentHolds,
   paymentLines,
+  paymentRefunds,
   paymentSteps,
   payments,
   places,
@@ -1975,17 +1979,16 @@ async function closedBillOf(
 
 /**
  * `checked` (D202: the money is taken before the close): a close attempted goes on from its
- * outcome (`closeOutcome`); the money taken, the close is sent (`closeStep`); a capture attempted
- * is tried again (`captureStep`, `captureShare`); nothing taken nor tried, the last check runs once
- * more before the capture (`checkAndCapture`: a run that died between them).
+ * outcome (`closeOutcome`); the money taken (one card, or every card of a group payment), the close
+ * is sent (`closeStep`); a capture attempted is tried again (`captureStep`, `captureShare`);
+ * nothing taken nor tried, the last check runs once more before the capture (`checkAndCapture`: a
+ * run that died between them).
  */
 const settleStep: RouteStep = async (env, target, payment, deps) => {
   const close = await callsOf(env, target, 'payAndClose')
   // A close attempted: under D202 after the capture, or under D127's earlier order before it.
   if (close !== null) return closeOutcome(env, target, payment, deps, close)
-  // A group payment keeps D127's order for now (close, then every hold's capture): its money first
-  // needs the whole-card refund of D202 item 2, which waits on a schema change (#1033 report).
-  if (payment.sharedMinor !== null) return checkAndCapture(env, target, payment, deps)
+  // The money taken (one card, or every guest's hold of a group payment): the close.
   if (payment.capturedMinor !== null) return closeStep(env, target, payment, deps)
   if ((await latestStep(env, target, 'capture')) !== null) {
     return captureStep(env, target, payment, deps)
@@ -2001,8 +2004,6 @@ const settleStep: RouteStep = async (env, target, payment, deps) => {
  */
 const checkAndCapture: RouteStep = async (env, target, payment, deps) => {
   if (!(await lastCheck(env, target, payment, deps))) return 'next'
-  // A group payment closes first, its holds captured after (D127, for now: see `settleStep`).
-  if (payment.sharedMinor !== null) return closeStep(env, target, payment, deps)
   // What follows is the provider: the POS's other tables go on.
   deps.posTurn?.release()
   const now = await paymentOf(env, target)
@@ -2135,11 +2136,10 @@ async function lastCheck(
   // The hold, read again right before the close: one cancelled or run out at the provider stops
   // the payment here, before a receipt is printed for a card that can't be charged.
   const account = await accountOf(env, target)
-  // A group payment's holds, each read (#543): their parts sum to what the share holds.
-  const shareHolds =
-    payment.sharedMinor === null
-      ? null
-      : (await holdsOf(env, target)).filter((row) => row.state === 'held')
+  // A group payment's cards, each held one read (#543): their parts sum to what the share holds,
+  // a card captured already (D202: a share covered again after one card was short) counted at
+  // what it took.
+  const shareHolds = payment.sharedMinor === null ? null : await holdsOf(env, target)
   const hold =
     shareHolds !== null ||
     account === null ||
@@ -2152,8 +2152,24 @@ async function lastCheck(
         )
   // A read that says nothing is tried again, a bounded number of times; then the check goes on with
   // no hold, and fails. It never reads as a hold gone or one still there (D125, D127 3.10).
-  let heldMinor: number | null =
-    shareHolds === null ? null : await heldOfShare(env, target, payment, shareHolds, deps)
+  let heldMinor: number | null = null
+  if (shareHolds !== null) {
+    const share = await heldOfShare(env, target, payment, shareHolds, deps)
+    if (typeof share === 'object' && share !== null) {
+      // One guest's hold is gone (D202, #1068): the others stay held, and that guest gets the card
+      // form back (`share_short`). Where the payment can't wait so (a check run again from
+      // `checked`), the hold counts as nothing and the check fails as before.
+      const gone = await apply(env, target, {
+        type: 'share.hold_gone',
+        paymentId: target.paymentId,
+        holdId: share.gone,
+      })
+      if (gone.details.changed === true) return false
+      heldMinor = share.otherMinor
+    } else {
+      heldMinor = share
+    }
+  }
   if (shareHolds === null && hold?.complete === true) {
     heldMinor = hold.value.status === 'held' ? hold.value.heldMinor : 0
   }
@@ -2241,8 +2257,8 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
     now === null ||
     now.state !== 'checked' ||
     now.amountMinor === null ||
-    // One card's money is taken before its close (D202); a group's holds after it (D127, for now).
-    (now.sharedMinor === null && now.capturedMinor === null)
+    // The money is taken before the close (D202): one card's, or every hold of a group payment's.
+    now.capturedMinor === null
   ) {
     return 'next'
   }
@@ -2260,13 +2276,14 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
       ? now.receiptEmail
       : null
   const ref = `${payment.id}-close`
-  // One card payment per hold on the one close (#543, `closeWithSeveralPayments`): each its part and
-  // its tip, named by the hold's id, so the till shows each guest's card on the one receipt.
+  // One card payment per guest's card on the one close (#543, `closeWithSeveralPayments`): each its
+  // part and its tip, named by the hold's id, so the till shows each guest's card on the one
+  // receipt. Every card was captured before it (D202).
   const closePayments =
     now.sharedMinor === null
       ? null
       : (await holdsOf(env, target))
-          .filter((row) => row.state === 'held')
+          .filter((row) => row.state === 'captured')
           .map((row) => ({ amountMinor: row.amountMinor, tipMinor: row.tipMinor, ref: row.id }))
   const outcome = await writePos(
     env,
@@ -2511,7 +2528,12 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
  * `closed` with the money taken before the close (D202): the payment is done, `captured`, with the
  * receipt to bring unless the guest's electronic receipt went out (#186, #200). No provider call.
  */
-const finishStep: RouteStep = async (env, target, payment) => {
+const finishStep: RouteStep = async (env, target, payment, deps) => {
+  // A group payment reads as paid only once no guest's card is held for nothing: a hold let go
+  // before the cover is released first (core's `payment.captured` waits for it too).
+  if (payment.sharedMinor !== null && (await releaseLetGo(env, target, payment, deps))) {
+    throw new PaymentStepRetry('a hold let go is to be released before the share is paid')
+  }
   const electronicReceipt = (await latestStep(env, target, 'receiptEmail'))?.outcome === 'done'
   await route(env, target, {
     type: 'payment.captured',
@@ -2529,6 +2551,23 @@ const finishStep: RouteStep = async (env, target, payment) => {
  * POS would not, or (after "No receipt") not back where they are not proven on the real table.
  */
 const undoStep: RouteStep = async (env, target, payment, deps) => {
+  if (payment.sharedMinor !== null && payment.state === 'isolated') {
+    // A failed check after some cards were captured (D202, #1068): each captured card is
+    // refunded whole first (the payment's reason becomes `share_refunded`).
+    if (payment.reason === 'check_failed') {
+      const ended = await apply(env, target, {
+        type: 'share.end_before_close',
+        paymentId: target.paymentId,
+      })
+      if (ended.details.changed === true) return 'next'
+    }
+    // The lines go back only once every captured card's refund was sent, or failed on its last
+    // try (Tonight lists that one for a manager).
+    if (!(await shareRefundsSent(env, target))) {
+      await queuePrepare(env, target, REFUND_WAIT_SECONDS)
+      return 'wait'
+    }
+  }
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) {
     await route(env, target, { type: 'payment.undone', outcome: 'stranded' })
@@ -2896,8 +2935,8 @@ const freeStep: RouteStep = async (env, target, payment, deps) => {
 // provider payment each, carrying the hold's id. Every provider call is a `payment.step` with the
 // hold's id, and its idempotency key is the hold's (`${holdId}:hold`, `:capture`, `:release`), so
 // a retry after an unknown outcome makes the provider do it once, and a lost answer is read back
-// by the hold's id (`findByPaymentId` with the hold, D125 3.9). The close is the route's, once,
-// with one card payment per hold; then each hold is captured on its own.
+// by the hold's id (`findByPaymentId` with the hold, D125 3.9). Each hold is captured on its own
+// after the last check (D202), then the close is the route's, once, with one card payment per card.
 
 type HoldRow = typeof paymentHolds.$inferSelect
 
@@ -3218,7 +3257,7 @@ async function checkShareHold(
  */
 async function queueShareDeadline(env: PaymentEnvironment, target: PaymentJob): Promise<void> {
   const payment = await paymentOf(env, target)
-  if (payment === null || payment.state !== 'awaiting_guest') return
+  if (payment === null || (payment.state !== 'awaiting_guest' && !shareShort(payment))) return
   const holds = await holdsOf(env, target)
   const times = [
     payment.gatheringEndsAt?.getTime() ?? null,
@@ -3265,6 +3304,75 @@ async function gather(
   }
   await queueShareDeadline(env, target)
 }
+
+/**
+ * A group payment whose lines moved, short of one guest's card (D202, #1068: `share_short`): past
+ * its 10 minutes, every captured card is refunded and the lines go back (`share.expire`). Otherwise
+ * each part asked for again is made at the provider, each hold let go is released, and each at the
+ * card form is read; covered again, the route goes on from the last check. The share's lines are
+ * on the payment table, so no reading of the real table is compared (`share.bill_check`): the last
+ * check reads the bill again.
+ */
+async function gatherShort(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<void> {
+  if (payment.gatheringEndsAt !== null && env.now() >= payment.gatheringEndsAt) {
+    // The database's clock decides; a worker clock a little ahead gathers on.
+    await apply(env, target, { type: 'share.expire', paymentId: target.paymentId })
+    const after = await paymentOf(env, target)
+    if (after === null || !shareShort(after)) return
+  }
+  for (const hold of await holdsOf(env, target)) {
+    if (hold.state === 'requested') await createShareHold(env, target, payment, hold, deps)
+    else if (hold.state === 'releasing') await releaseShareHold(env, target, payment, hold, deps)
+  }
+  const account = await shareAccountOf(env, target, payment)
+  if (account !== null) {
+    for (const hold of await holdsOf(env, target)) {
+      if (hold.state !== 'awaiting_guest') continue
+      await checkShareHold(env, target, payment, hold, account.accountRef, deps)
+    }
+  }
+  await queueShareDeadline(env, target)
+}
+
+/**
+ * A group payment's lines go back only once every captured card's whole refund has ended (D202,
+ * #1068: `share_ended` rows, the refund job's): sent, or failed on its last try. True where no card
+ * was captured.
+ */
+async function shareRefundsSent(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
+  return withTenant(env.pool, target.tenantId, async (tx) => {
+    const cards = await tx
+      .select({
+        id: paymentHolds.id,
+        state: paymentHolds.state,
+        capturedMinor: paymentHolds.capturedMinor,
+      })
+      .from(paymentHolds)
+      .where(eq(paymentHolds.paymentId, target.paymentId))
+    const tries = await tx
+      .select({
+        holdId: paymentRefunds.holdId,
+        failedAt: paymentRefunds.failedAt,
+        providerRefundRef: paymentRefunds.providerRefundRef,
+      })
+      .from(paymentRefunds)
+      .where(
+        and(
+          eq(paymentRefunds.paymentId, target.paymentId),
+          eq(paymentRefunds.origin, 'share_ended'),
+        ),
+      )
+    return shareRefundsEnded(cards, tries)
+  })
+}
+
+/** How soon a group payment waiting for its cards' refunds looks again (the refund job's tick). */
+const REFUND_WAIT_SECONDS = 15
 
 /**
  * A covered share's holds that were let go before the cover (a guest's withdrawal, a confirm
@@ -3322,9 +3430,11 @@ async function cancelShare(
 }
 
 /**
- * What the share's holds hold now, read right before the close (`checkAndClose`): each hold's
- * part of what it holds, never more than its amount, so one hold can't stand in for another
- * short. Zero for one gone; null when a hold can't be read (as the single payment's read).
+ * What the share's cards hold now, read right before the money is taken (the last check): each
+ * held hold's part of what it holds, never more than its amount, so one hold can't stand in for
+ * another short, and each captured card what it took (D202). Null when a hold can't be read (as the
+ * single payment's read). A hold the provider shows gone names itself (`gone`), with what the
+ * other cards hold.
  */
 async function heldOfShare(
   env: PaymentEnvironment,
@@ -3332,29 +3442,43 @@ async function heldOfShare(
   payment: PaymentRow,
   holds: readonly HoldRow[],
   deps: PaymentJobDeps,
-): Promise<number | null> {
+): Promise<number | null | { readonly gone: string; readonly otherMinor: number }> {
   const account = await accountOf(env, target)
   if (account === null || account.accountRef === null) return null
   const provider = providerFor(env, target, deps, payment.providerKind)
   let sum = 0
+  let gone: string | null = null
   for (const hold of holds) {
+    if (hold.state === 'captured') {
+      sum = addMinor(sum, Math.min(hold.capturedMinor ?? 0, hold.amountMinor))
+      continue
+    }
+    if (hold.state !== 'held') continue
     if (hold.providerPaymentRef === null) return 0
     const read = await provider.readPayment(
       providerRef(account.accountRef),
       providerRef(hold.providerPaymentRef),
     )
     if (!read.complete) return null
+    if (isOver(read.value)) {
+      gone ??= hold.id
+      continue
+    }
     const held = read.value.status === 'held' ? Math.min(read.value.heldMinor, hold.amountMinor) : 0
     sum = addMinor(sum, held)
   }
-  return sum
+  return gone === null ? sum : { gone, otherMinor: sum }
 }
 
 /**
- * `closed` (or "Receipt printed") of a group payment: each held hold is captured on its own, for
- * its amount, with its own key. A refused capture is tried again with a new key, up to
- * `SHARE_CAPTURE_TRIES`; then the hold is `capture_failed` and the owners are alerted with its
- * amount (D127 3.14). An unknown capture is read back from the provider, as the single one is.
+ * A group payment's captures: each held hold is captured on its own, for its amount, with its own
+ * key. A refused capture is tried again with a new key, up to `SHARE_CAPTURE_TRIES`. An unknown
+ * capture is read back from the provider, as the single one is.
+ * - `checked` (D202, #1068: after the last check, before the close): a capture refused for good
+ *   lets that hold go, the captured cards stay captured, and the payment waits `share_short` for
+ *   that guest's new card: no other hold is captured meanwhile. Every card taken, the close follows.
+ * - `closed` (or "Receipt printed") under D127's order (in flight when D202 shipped): refused for
+ *   good, the hold is `capture_failed` and the owners are alerted with its amount (D127 3.14).
  */
 async function captureShare(
   env: PaymentEnvironment,
@@ -3381,6 +3505,9 @@ async function captureShare(
       capturedMinor: minor,
       code,
     })
+  // Refused for good: true where the payment now waits for that guest's new card (D202).
+  const refusedForGood = async (hold: HoldRow, code: string) =>
+    (await captured(hold, 'refused', null, code)).details.reason === SHARE_SHORT
   // A hold let go before the cover is released first: the share never reads as done while a
   // guest's card is still held for nothing (core's `finishCaptures` waits for it too).
   let again = await releaseLetGo(env, target, payment, deps)
@@ -3415,7 +3542,7 @@ async function captureShare(
         (row) => row.outcome === 'refused',
       ).length
       if (refusals >= SHARE_CAPTURE_TRIES) {
-        await captured(hold, 'refused', null, outcome.refusal.code)
+        if (await refusedForGood(hold, outcome.refusal.code)) return 'next'
       } else {
         again = true
       }
@@ -3432,12 +3559,8 @@ async function captureShare(
       continue
     }
     if (answer === 'gone' && reading.complete) {
-      await captured(
-        hold,
-        'refused',
-        null,
-        ranOut(reading.value, env.now()) ? 'hold_expired' : 'not_held',
-      )
+      const code = ranOut(reading.value, env.now()) ? 'hold_expired' : 'not_held'
+      if (await refusedForGood(hold, code)) return 'next'
       continue
     }
     again = true
@@ -3458,7 +3581,8 @@ async function checkShare(
   deps: PaymentJobDeps,
 ): Promise<PaymentRunOutcome> {
   const account = await shareAccountOf(env, target, payment)
-  if (payment.state === 'awaiting_guest') {
+  // Gathering, or short of one guest's card after its lines moved (D202, #1068).
+  if (payment.state === 'awaiting_guest' || shareShort(payment)) {
     if (payment.gatheringEndsAt !== null && env.now() >= payment.gatheringEndsAt) {
       await apply(env, target, { type: 'share.expire', paymentId: target.paymentId })
     } else if (account !== null) {
@@ -3494,7 +3618,7 @@ async function checkShare(
   if (after === null) return { kind: 'missing' }
   // Held (covered), let go, or holds to make or release: the prepare step takes it on.
   await queuePrepare(env, target)
-  if (after.state === 'awaiting_guest') await queueShareDeadline(env, target)
+  if (after.state === 'awaiting_guest' || shareShort(after)) await queueShareDeadline(env, target)
   return { kind: 'at', state: after.state }
 }
 
@@ -3545,6 +3669,10 @@ function routeStep(payment: RouteState): RouteStep | null {
     return queueStep
   }
   if (state === 'queued') return payment.kind === 'pay_first' ? enterStep : isolateStep
+  // A group payment short of one guest's card after its lines moved (D202, #1068).
+  if (shared && reason === SHARE_SHORT && (state === 'isolated' || state === 'checked')) {
+    return stepOf(gatherShort)
+  }
   // A failed check, or a capture refused before the close (D202): the lines go back.
   if (state === 'isolated' && UNDONE_REASONS.includes(reason ?? '')) return undoStep
   // D202: the last check, the capture, then the close.

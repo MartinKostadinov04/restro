@@ -378,6 +378,17 @@ export interface ShareStrings {
   readonly nothingCharged: string
   /** The bill changed under the share. */
   readonly billChanged: string
+  /**
+   * The share ended after some cards were taken (one guest's card did not go through, and the time
+   * ran out or staff cancelled before they paid again): each card taken is being refunded in full
+   * (D202, #1068).
+   */
+  readonly refunded: string
+  /**
+   * Above what is left, while the share takes parts again because one card did not go through
+   * after the bill was set aside (D202, #1068).
+   */
+  readonly shortOfCard: string
   /** The button under it. */
   readonly startAgain: string
   /** An amount above what is left of the shared amount (`left` the amount as text). */
@@ -1427,6 +1438,10 @@ const EN: Strings = {
         settled: 'The bill is paid.',
         nothingCharged: 'Nothing was charged.',
         billChanged: 'The bill changed. Nothing was charged.',
+        refunded:
+          'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
+        shortOfCard:
+          'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
         startAgain: 'Start again',
         aboveShare: (left) => `Only ${left} is left to pay.`,
         smallestCard: (min) => `The smallest card payment is ${min}.`,
@@ -2175,6 +2190,10 @@ const BG: Strings = {
         settled: 'Сметката е платена.',
         nothingCharged: 'Нищо не е таксувано.',
         billChanged: 'Сметката се промени. Нищо не е таксувано.',
+        refunded:
+          'Общото плащане приключи и сметката остава отворена. Всяка карта, която е платила, получава цялата сума обратно.',
+        shortOfCard:
+          'Едно плащане с карта не мина, останалите карти са платили. Платете остатъка, за да приключите.',
         startAgain: 'Започни отначало',
         aboveShare: (left) => `Остават само ${left}.`,
         smallestCard: (min) => `Най-малкото плащане с карта е ${min}.`,

@@ -7,8 +7,9 @@
 // Two phones at the same table share it: the first starts the share and takes half, the second
 // takes "The rest". A third phone, the one that opened the table's QR or the link the first phone
 // showed, sees the same share with no part of its own — that is what the QR and the link carry.
-// Each part is a card hold: nothing reads as paid until the close has happened at the POS, and only
-// then is every hold captured. One bill is closed on a payment table, with every line on it.
+// Each part is a card hold: every hold is captured after the last check, and only then is the bill
+// closed at the POS (D202, #1068); nothing reads as paid before. One bill is closed on a payment
+// table, with every line on it.
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -261,7 +262,7 @@ test('split the amount: two parts cover one bill, and a third phone sees the sam
     'accepted',
   )
 
-  // Covered: the bill is closed once, and only then is every part captured.
+  // Covered: every part is captured, then the bill is closed once (D202).
   await expect.poll(async () => (await third.share())?.state, SETTLED).toBe('captured')
   const closed = await third.share()
   // Both parts were captured, so both count as held and none is still gathering.

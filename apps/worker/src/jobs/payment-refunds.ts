@@ -33,6 +33,7 @@ import {
   type PendingRefund,
   pendingRefunds,
   refundBoundsProblem,
+  wholeCardRefundProblem,
 } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
@@ -136,20 +137,31 @@ export async function runPaymentRefunds(
       let current = row
       if (row.providerRefundRef === null) {
         // Restro's own bounds, once more, in one place. The row's own amount is in the unsent total.
-        const problem = refundBoundsProblem({
-          payment: {
-            state: row.state,
-            providerPaymentRef: row.providerPaymentRef,
-            capturedMinor: row.capturedMinor,
-            refundedMinor: row.refundedMinor,
-            serviceDate: row.serviceDate,
-          },
-          line: { closedMinor: row.closedMinor, closedQuantity: row.closedQuantity },
-          amountMinor: row.amountMinor,
-          unsentMinor: Math.max(0, row.unsentMinor - row.amountMinor),
-          // The day the staff tapped: a refund confirmed is never held back by the clock.
-          serviceDate: row.refundServiceDate,
-        })
+        const card = {
+          state: row.state,
+          providerPaymentRef: row.providerPaymentRef,
+          capturedMinor: row.capturedMinor,
+          refundedMinor: row.refundedMinor,
+          serviceDate: row.serviceDate,
+        }
+        const unsentMinor = Math.max(0, row.unsentMinor - row.amountMinor)
+        const problem =
+          row.origin === 'share_ended'
+            ? // A card's whole capture given back before any close (D202, #1068): no line.
+              wholeCardRefundProblem({
+                card,
+                amountMinor: row.amountMinor,
+                unsentMinor,
+                serviceDate: row.refundServiceDate,
+              })
+            : refundBoundsProblem({
+                payment: card,
+                line: { closedMinor: row.closedMinor, closedQuantity: row.closedQuantity },
+                amountMinor: row.amountMinor,
+                unsentMinor,
+                // The day the staff tapped: a refund confirmed is never held back by the clock.
+                serviceDate: row.refundServiceDate,
+              })
         if (problem !== null) {
           env.log.warn({ refundId: row.refundId, problem }, 'a refund is outside its bounds')
           if (await recordFailed(env, row, problem)) failed += 1

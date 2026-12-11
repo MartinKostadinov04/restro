@@ -2,12 +2,15 @@
 // collecting its holds, what is held of how much, when the guests' time runs out, and the tables it
 // covers. A plain read on a transaction the caller opened; it checks no right (Tonight's read does,
 // and `share.cancel` asks for `tables.open_close`). It names nobody who pays (2.4, 2.16): the holds
-// come only as sums, and our ids and public fields are all it carries (rule 3).
+// come only as sums, and our ids and public fields are all it carries (rule 3). A share short of one
+// guest's card after its lines moved (D202, #1068: `share_short`) gathers again, so it is listed
+// too, a card already taken counted as covered: "Cancel sharing" then gives every taken card back.
 
 import { paymentHolds, paymentLines, payments, type ReadTx } from '@restro/db'
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm'
 
 import { subtractMinor, sumSignedMinor } from '../money'
+import { SHARE_SHORT } from './group-payment'
 import { foundByTable } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 
@@ -50,7 +53,10 @@ export async function gatheringShares(
       and(
         eq(payments.venueId, venueId),
         isNotNull(payments.sharedMinor),
-        inArray(payments.state, [...GATHERING_STATES]),
+        or(
+          inArray(payments.state, [...GATHERING_STATES]),
+          and(inArray(payments.state, ['isolated', 'checked']), eq(payments.reason, SHARE_SHORT)),
+        ),
       ),
     )
     .orderBy(asc(payments.createdAt), asc(payments.id))
@@ -65,7 +71,9 @@ export async function gatheringShares(
       tipMinor: paymentHolds.tipMinor,
     })
     .from(paymentHolds)
-    .where(and(inArray(paymentHolds.paymentId, ids), eq(paymentHolds.state, 'held')))
+    .where(
+      and(inArray(paymentHolds.paymentId, ids), inArray(paymentHolds.state, ['held', 'captured'])),
+    )
   const lines = await tx
     .selectDistinct({ paymentId: paymentLines.paymentId, tableId: paymentLines.tableId })
     .from(paymentLines)

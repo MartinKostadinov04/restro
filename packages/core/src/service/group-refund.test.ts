@@ -6,9 +6,11 @@
 // that card, the line only once every card is (D72); a card whose refund did not go through is
 // tried again with a new row, and the line reads "being sent" meanwhile; once its tries run out while
 // the others went back, the line reads "did not go through" for that card's part and staff send only
-// that part again (#987 item 2); the night's alarm counts the line once. The table is in no linked group: a group payment needs none. Skipped without a database.
+// that part again (#987 item 2); the night's alarm counts the line once. The line is one storno
+// to-do listing its four cards, a failed card's kept in it, and one "Storno done" answers them all
+// (#1068); a card of another payment at the same table is neither listed nor refunded. The table is in no linked group: a group payment needs none. Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
-
+import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
@@ -17,11 +19,13 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readPaymentDetail, type ServiceCommand } from './index'
 import { REFUND_CARD_TRIES } from './payment-refunds'
+import { refundsToDo } from './payment-todos'
 
 describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_app role)', () => {
   let world: ServiceWorld
   let waiterId: string
   let readerId: string
+  let managerId: string
 
   beforeAll(async () => {
     world = await openServiceWorld('group-refund')
@@ -29,6 +33,8 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     await world.addStaff(['alerts.answer'], waiterId)
     readerId = await world.addUser('member')
     await world.addStaff(['log.view'], readerId)
+    managerId = await world.addUser('member')
+    await world.addStaff(['money.follow_up'], managerId)
     await world.owner.query(
       `insert into restro.payment_accounts
          (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
@@ -231,6 +237,68 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       [world.venueId],
     )
     expect(alarms.rows).toHaveLength(0)
+  })
+
+  it('makes one storno to-do for the line, listing its four cards, answered for all by one storno (#1068)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500], { table: 3 })
+    // Another group payment at the same table: none of its cards is listed or refunded.
+    const other = await sharedBill([5_000, 5_000], { table: 3 })
+    expect(await tap(bill.id)).toMatchObject({ status: 'accepted', details: { cards: 4 } })
+    const todos = async () =>
+      (await withTenant(world.app, world.tenantId, (tx) => refundsToDo(tx, world.venueId))).filter(
+        (todo) => todo.paymentId === bill.id || todo.paymentId === other.id,
+      )
+    const [first] = await rowsOf(bill.id)
+    expect(await todos()).toEqual([
+      expect.objectContaining({
+        refundId: first?.id,
+        paymentId: bill.id,
+        amountMinor: 1_200,
+        chargeMinor: 1_200,
+        receiptNumber: 'R-000546',
+        cards: [
+          { card: 1, amountMinor: 480, failed: false },
+          { card: 2, amountMinor: 360, failed: false },
+          { card: 3, amountMinor: 180, failed: false },
+          { card: 4, amountMinor: 180, failed: false },
+        ],
+      }),
+    ])
+    expect(await rowsOf(other.id)).toEqual([])
+    // The fourth card's refund did not go through: it stays in the line's to-do, marked.
+    const fourth = (await rowsOf(bill.id))[3]
+    await world.owner.query('update restro.payment_refunds set failed_at = now() where id = $1', [
+      fourth?.id,
+    ])
+    expect(await todos()).toEqual([
+      expect.objectContaining({
+        refundId: first?.id,
+        amountMinor: 1_020,
+        cards: [
+          { card: 1, amountMinor: 480, failed: false },
+          { card: 2, amountMinor: 360, failed: false },
+          { card: 3, amountMinor: 180, failed: false },
+          { card: 4, amountMinor: 180, failed: true },
+        ],
+      }),
+    ])
+    // One "Storno done" answers every card that got money back.
+    expect(
+      await run({ type: 'payment.storno_done', refundId: first?.id }, context(user(managerId))),
+    ).toMatchObject({ status: 'accepted', details: { changed: true, cards: 3 } })
+    const stornos = await world.owner.query<{ id: string; storno: boolean }>(
+      'select id, storno_at is not null as storno from restro.payment_refunds where payment_id = $1',
+      [bill.id],
+    )
+    expect(stornos.rows.filter((row) => row.storno)).toHaveLength(3)
+    expect(stornos.rows.find((row) => row.id === fourth?.id)?.storno).toBe(false)
+    expect(await todos()).toEqual([])
+    // Told once, answered once: the line's alert is closed.
+    const open = await world.owner.query(
+      "select id from restro.alerts where kind = 'payment_refunded' and subject_id = $1 and done_at is null",
+      [bill.id],
+    )
+    expect(open.rows).toHaveLength(0)
   })
 
   it('refunds 4.80, 3.60, 1.80 and 1.80 to the four cards, a row each with the staff’s actor', async () => {

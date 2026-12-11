@@ -132,7 +132,13 @@ const failed: ActionRow = {
   table: '7',
   numbered: true,
   at: '2026-10-29T21:25:00.000Z',
-  refundFailed: { refundId: 'rf_2', paymentId: 'py_1', amountMinor: 700, booking: null },
+  refundFailed: {
+    refundId: 'rf_2',
+    paymentId: 'py_1',
+    amountMinor: 700,
+    wholeCard: false,
+    booking: null,
+  },
 }
 
 function draw(row: ActionRow, view: ActionRowView) {
@@ -165,6 +171,31 @@ describe('the storno row', () => {
         /Refund of .*4\.00.* for Table 7, night of 28 October\. Receipt R-000123 of 2026-10-28 22:15, fiscal memory FM-77881\./,
       ),
     ).toBeTruthy()
+  })
+
+  it('lists the cards of a group payment’s line, a card whose refund failed marked, under one storno (#1068)', () => {
+    const cards = [
+      { card: 1, amountMinor: 480, failed: false },
+      { card: 2, amountMinor: 360, failed: false },
+      { card: 3, amountMinor: 180, failed: false },
+      { card: 4, amountMinor: 180, failed: true },
+    ]
+    draw(
+      { ...storno, storno: { ...(storno.storno as NonNullable<ActionRow['storno']>), cards } },
+      manager,
+    )
+    const items = [...document.querySelectorAll('[data-slot="storno.cards"] li')].map(
+      (item) => item.textContent ?? '',
+    )
+    expect(items).toHaveLength(4)
+    expect(items[0]).toMatch(/^Card 1: .*4\.80/)
+    expect(items[3]).toMatch(/^Card 4: .*1\.80 · refund didn't go through$/)
+    expect(screen.getAllByRole('button', { name: 'Storno done' })).toHaveLength(1)
+  })
+
+  it('lists no cards for a payment with one card', () => {
+    draw(storno, manager)
+    expect(document.querySelector('[data-slot="storno.cards"]')).toBeNull()
   })
 
   it('gives a manager one tap, the tablet a button and a staff member’s own phone none', () => {
@@ -370,6 +401,35 @@ describe('the refund that did not go through', () => {
     const button = screen.getByRole('button', { name: 'Got it' })
     // Outline, never the filled answer, even on the top row (#234).
     expect(button.getAttribute('data-variant')).toBe('outline')
+  })
+
+  const wholeCard: ActionRow = {
+    ...failed,
+    refundFailed: {
+      refundId: 'rf_2',
+      paymentId: 'py_1',
+      amountMinor: 700,
+      wholeCard: true,
+      booking: null,
+    },
+  }
+  const byHand =
+    /^A refund of .*7\.00.* didn't go through at Stripe\. Refund it by hand in Stripe's dashboard\.$/
+
+  it('asks for a card’s whole refund by hand once its tries ran out, naming no storno (D202, #1068)', () => {
+    draw(wholeCard, manager)
+    expect(screen.getByText(byHand)).toBeTruthy()
+    expect(screen.queryByText(/storno/i)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy()
+  })
+
+  it('puts the same words in the PIN sheet on the tablet (D202, #1068)', async () => {
+    draw(wholeCard, tablet)
+    await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    // The row's title and the sheet's body.
+    expect(screen.getAllByText(byHand)).toHaveLength(2)
+    expect(screen.queryByText(/storno/i)).toBeNull()
   })
 
   it('draws no button for a staff member’s own phone', () => {

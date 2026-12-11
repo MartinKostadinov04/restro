@@ -31,6 +31,7 @@ import {
   sharePartText,
   shareProgressText,
   shareScreen,
+  shareShortOfCard,
   shareTimeLeft,
   shareTotals,
   type TipChoice,
@@ -304,6 +305,12 @@ export function ShareSheet({
       return (
         <Screen kind="open">
           <h3 className="ro-h">{w.share.title}</h3>
+          {shareShortOfCard(share) ? (
+            // One card did not go through after the bill was set aside (D202, #1068).
+            <p className="ro-notice" data-slot="share.short">
+              {w.share.shortOfCard}
+            </p>
+          ) : null}
           <Progress share={share} money={money} />
           {taking ? (
             <>

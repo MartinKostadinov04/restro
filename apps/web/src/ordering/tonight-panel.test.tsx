@@ -30,37 +30,33 @@ vi.mock('@/server/tonight/tables', () => ({}))
 vi.mock('@/server/tonight/payment-actions', () => ({}))
 vi.mock('@/server/tonight/night-actions', () => ({}))
 
-const draw = (over: Partial<TonightView>) =>
-  renderWithIntl(
-    <TonightPanel
-      view={
-        {
-          venueId: 'vn_0123456789ABCDEFGHIJKL',
-          source: 'Mistral',
-          currency: 'EUR',
-          provider: null,
-          device: false,
-          operator: false,
-          can: { openClose: true, resume: true, pause: true, lift: true },
-          nightEnd: null,
-          phoneOrders: null,
-          banners: [],
-          paying: null,
-          rows: [],
-          outOfStock: [],
-          groups: [],
-          paymentTables: [],
-          openCount: 0,
-          tableCount: 0,
-          pausableBars: [],
-          canPauseAll: false,
-          now: '2026-11-06T20:00:00.000Z',
-          timezone: 'Europe/Sofia',
-          ...over,
-        } as unknown as TonightView
-      }
-    />,
-  )
+const viewOf = (over: Partial<TonightView>) =>
+  ({
+    venueId: 'vn_0123456789ABCDEFGHIJKL',
+    source: 'Mistral',
+    currency: 'EUR',
+    provider: null,
+    device: false,
+    operator: false,
+    can: { openClose: true, resume: true, pause: true, lift: true },
+    nightEnd: null,
+    phoneOrders: null,
+    banners: [],
+    paying: null,
+    rows: [],
+    outOfStock: [],
+    groups: [],
+    paymentTables: [],
+    openCount: 0,
+    tableCount: 0,
+    pausableBars: [],
+    canPauseAll: false,
+    now: '2026-11-06T20:00:00.000Z',
+    timezone: 'Europe/Sofia',
+    ...over,
+  }) as unknown as TonightView
+
+const draw = (over: Partial<TonightView>) => renderWithIntl(<TonightPanel view={viewOf(over)} />)
 
 describe('Tonight with nothing waiting', () => {
   it('tells a venue with no tables where to add them, and offers no Open all', () => {
@@ -412,5 +408,34 @@ describe('a card hold that ends within 48 hours (#583)', () => {
     expect(screen.getByTestId('action-row').textContent).toContain(
       'The card hold for Maria ends soon',
     )
+  })
+})
+
+describe('a card’s whole refund that did not go through (D202, #1068)', () => {
+  it('announces the row with the words that ask for the refund by hand, never a storno', () => {
+    const row = {
+      id: 'refund_failed:rf_2',
+      kind: 'refund_failed' as const,
+      tableId: 'tb_7',
+      table: '7',
+      numbered: true,
+      at: '2026-11-06T19:55:00.000Z',
+      refundFailed: {
+        refundId: 'rf_2',
+        paymentId: 'py_1',
+        amountMinor: 700,
+        wholeCard: true,
+        booking: null,
+      },
+    }
+    const shown = draw({ provider: 'Stripe' } as Partial<TonightView>)
+    shown.rerender(
+      <TonightPanel view={viewOf({ provider: 'Stripe', rows: [row] } as Partial<TonightView>)} />,
+    )
+    const announced = screen.getByTestId('announcement').textContent ?? ''
+    expect(announced).toMatch(
+      /A refund of .*7.00.* didn't go through at Stripe. Refund it by hand in Stripe's dashboard./,
+    )
+    expect(announced).not.toMatch(/storno/i)
   })
 })

@@ -374,6 +374,7 @@ export {
   sharePartText,
   shareProgressText,
   shareScreen,
+  shareShortOfCard,
   shareStartCommand,
   shareTimeLeft,
   shareTotals,

@@ -260,10 +260,27 @@ export function ActionRowItem({
             date: dateText(storno.serviceDate),
           })
     title = t('st_t', { source: view.source })
+    // A group payment's line is one storno for all its cards (#1068): each card and what it gets
+    // back, a card whose refund did not go through kept in the list.
+    const cards = storno.cards ?? []
     body = (
-      <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-        {stornoText(storno.amountMinor)}
-      </p>
+      <>
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {stornoText(storno.amountMinor)}
+        </p>
+        {cards.length > 0 ? (
+          <ul className="text-sm text-muted-foreground" data-slot="storno.cards">
+            {cards.map((card) => (
+              <li key={card.card}>
+                {t(card.failed ? 'st_card_failed' : 'st_card', {
+                  n: card.card,
+                  amt: money(card.amountMinor, view.currency),
+                })}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </>
     )
     // "Storno done": a manager's PIN on the shared tablet (its sheet says what is recorded), one
     // tap on a manager's own session; nothing on a staff member's own phone. The Undo gets the
@@ -459,7 +476,9 @@ export function ActionRowItem({
     // the row early (#234; it leaves by itself after three days): a manager's PIN on the shared
     // tablet, one tap on a manager's own session; the Undo gets the same PIN.
     const { refundFailed } = row
-    title = t('rf_fail_t', {
+    // A card's whole refund whose tries ran out (D202, #1068) owed no storno: its row asks for the
+    // refund by hand instead. The PIN sheet's body is the same words.
+    title = t(refundFailed.wholeCard ? 'rf_card_t' : 'rf_fail_t', {
       amt: money(refundFailed.amountMinor, view.currency),
       provider,
     })

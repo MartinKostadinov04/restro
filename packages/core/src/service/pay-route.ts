@@ -9,10 +9,13 @@
 //    └── busy / paused ───┴─▶ cancelling ◀─ undone ◀──────────────────────────────────────────┘                     └─answer─▶ captured
 //                                  └──▶ released (or stranded)
 //
-// A group payment (#543) keeps D127's order until D202's whole-card refund lands: checked ─closed─▶
-// closed, then every hold captured (`group-payment.ts`); an unknown close asks "Receipt printed" or
-// "No receipt" as before. A payment closed before its capture under D127 (in flight at the change)
-// is captured the old way too.
+// A group payment (#543) takes the money first too (D202, #1068): after the last check every
+// guest's hold is captured (`share.hold_captured`), the payment records what was taken, and the one
+// close follows, then `captured`; a close not proven asks "Paid by card, not closed" as for one
+// card. One card short after the lines moved waits for that guest's new card (`share_short`); a
+// share that ends then refunds every captured card whole before its lines go back
+// (`share_refunded`, `group-payment.ts`). A payment closed before its capture under D127 (in flight
+// at the change), one card or a group, is captured the old way.
 //
 // - The queue (D124 §1): a held payment joins its bar's queue, or the venue's where its table has
 //   no bar (then the payment tables with no bar serve it). First come, first served: it takes the
@@ -54,13 +57,15 @@ import {
   alerts,
   logEntries,
   paymentAccounts,
+  paymentHolds,
   paymentLines,
+  paymentRefunds,
   paymentSteps,
   payments,
   sentOrders,
   venueTables,
 } from '@restro/db'
-import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -96,6 +101,7 @@ import { orderingPaused } from './pause-scope'
 import {
   captureAttempted,
   closeAttempted,
+  isFinalHold,
   isFinalPaymentState,
   lockSentOrder,
   logPayment,
@@ -111,6 +117,7 @@ import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-
 import type { Permission } from './permissions'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
+import { shareRefundsEnded } from './share-refund-state'
 
 /** The pause before each POS write of the route, inside the POS's calls per second (5 for the pilot). */
 export const PAYMENT_WRITE_PAUSE_MS = 1_000
@@ -577,9 +584,44 @@ export function paymentTableFreed() {
 
 /**
  * Why an isolated payment's lines go back: a failed last check, or a capture refused before the
- * close (D202: the card was refused, the bill did not change, and the guest is told so).
+ * close (D202: the card was refused, the bill did not change, and the guest is told so). A group
+ * payment short of one card that ran out of time or was cancelled (D202, #1068): `expired` or
+ * `cancelled` where nothing was captured, `share_refunded` once every captured card's refund is
+ * sent (`group-payment.ts`).
  */
-export const UNDONE_REASONS: readonly string[] = ['check_failed', 'capture_refused']
+export const UNDONE_REASONS: readonly string[] = [
+  'check_failed',
+  'capture_refused',
+  'expired',
+  'cancelled',
+  'share_refunded',
+]
+
+/**
+ * True once every captured card of a group payment has a whole refund that ended (`share_ended`,
+ * D202, #1068): sent to the provider, or failed on its last try, which Tonight lists for a manager.
+ * Only then do its lines go back. True where no card was captured. The refund rows are the
+ * worker's job (`payment-refunds.ts`); the rule is `shareRefundsEnded`.
+ */
+export async function shareRefundsSent(stx: ServiceTx, id: string): Promise<boolean> {
+  const cards = await stx.tx
+    .select({
+      id: paymentHolds.id,
+      state: paymentHolds.state,
+      capturedMinor: paymentHolds.capturedMinor,
+    })
+    .from(paymentHolds)
+    .where(eq(paymentHolds.paymentId, id))
+  const tries = await stx.tx
+    .select({
+      holdId: paymentRefunds.holdId,
+      failedAt: paymentRefunds.failedAt,
+      providerRefundRef: paymentRefunds.providerRefundRef,
+    })
+    .from(paymentRefunds)
+    .where(and(eq(paymentRefunds.paymentId, id), eq(paymentRefunds.origin, 'share_ended')))
+  return shareRefundsEnded(cards, tries)
+}
 
 /** True when the payment's next POS write is moving lines back (an undo). */
 function undoDue(payment: PaymentRow): boolean {
@@ -1097,6 +1139,17 @@ export function paymentCaptured() {
         if (command.outcome !== 'captured' || captured !== payment.capturedMinor) {
           return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
         }
+        // A group payment reads as paid only once no guest's card is held for nothing: a hold let
+        // go before the cover is released first (the worker's `releaseLetGo`).
+        if (payment.sharedMinor !== null) {
+          const holds = await stx.tx
+            .select({ state: paymentHolds.state })
+            .from(paymentHolds)
+            .where(eq(paymentHolds.paymentId, payment.id))
+          if (holds.some((hold) => !isFinalHold(hold.state))) {
+            return at(payment, payment.state, false, { waiting: 'holds' })
+          }
+        }
         const toBring = payment.sharedMinor !== null || !command.electronicReceipt
         await move(
           stx,
@@ -1200,6 +1253,11 @@ export function paymentUndone() {
       if (!undoDue(payment)) return at(payment, payment.state, false)
       // Money taken is never undone (D202): its bill closes, or a manager refunds it.
       if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
+      // A group payment's captured cards are refunded whole before its lines go back (D202,
+      // #1068): never while a card's refund is still being tried.
+      if (payment.sharedMinor !== null && !(await shareRefundsSent(stx, payment.id))) {
+        return refused(null, 'share_refunds_pending')
+      }
       if (payment.reason !== 'no_receipt' && (await closeAttempted(stx, payment.id))) {
         return refused(null, 'close_attempted')
       }
@@ -1590,6 +1648,8 @@ export function paymentStuck() {
       const waits =
         isFinalPaymentState(payment.state) ||
         payment.state === 'awaiting_guest' ||
+        // A group payment waiting for one guest's new card (D202, `share_short`).
+        (payment.sharedMinor !== null && payment.reason === 'share_short') ||
         ((payment.state === 'held' || payment.state === 'queued') &&
           payment.paymentTableId === null)
       if (waits || locked.alerts.has(PAYMENT_STUCK_KIND)) {

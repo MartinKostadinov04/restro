@@ -345,12 +345,14 @@ describe('Needs you, in the order of what costs most to leave', () => {
             receiptAt: new Date('2026-10-26T20:15:00Z'),
             fiscalMemoryNumber: 'FM-77881',
             seenAt: new Date('2026-10-27T21:10:00Z'),
+            cards: [],
           },
         ],
         failed: [
           {
             refundId: 'rf_C',
             paymentId: 'py_1',
+            wholeCard: false,
             tableId: 'tb_000000000000000000001',
             name: null,
             number: '1',
@@ -415,6 +417,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       refundId: 'rf_C',
       paymentId: 'py_1',
       amountMinor: 700,
+      wholeCard: false,
       booking: null,
     })
     // None of them turns a tile red, and a waiter's own phone is given none.
