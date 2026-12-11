@@ -242,7 +242,11 @@ export {
   partOf,
   SHARE_CAPTURE_TRIES,
   SHARE_END_REASONS,
+  SHARE_REFUNDED,
   SHARE_REFUSALS,
+  SHARE_SHORT,
+  shareShort,
+  shareTakesParts,
 } from './group-payment'
 export {
   ForbiddenValueError,
@@ -565,6 +569,7 @@ export {
   REFUND_LINE_PERMISSION,
   refundAmountMinor,
   refundBoundsProblem,
+  wholeCardRefundProblem,
 } from './refund-line'
 export {
   NIGHTLY_READ_AFTER_MS,

@@ -94,7 +94,7 @@ import {
   wantsFreshReading,
 } from './bill'
 import type { ServiceContext } from './context'
-import { partOf, SHARE_ACTIVE_HOLD_STATES } from './group-payment'
+import { claimedOf, partOf, SHARE_ACTIVE_HOLD_STATES, shareShort } from './group-payment'
 import { GuestLimiter, type GuestLimitName, type LimitAnswer } from './guest-limits'
 import {
   type LocationPassClaims,
@@ -2472,7 +2472,11 @@ async function readShare(
 
   // The worker's next step, queued again where a job was lost: a hold to ask for or let go is the
   // prepare step's; a deadline passed is the check's.
-  const gathering = payment.state === 'awaiting_guest'
+  // A share short of one guest's card after its lines moved (D202, #1068) takes parts again, with
+  // its own 10 minutes: to the phones it is gathering, so the guest whose card failed sees what is
+  // left and Pay, and gets the card form back.
+  const short = shareShort(payment)
+  const gathering = payment.state === 'awaiting_guest' || short
   const pending = holds.some((hold) => hold.state === 'requested' || hold.state === 'releasing')
   const overdue =
     gathering &&
@@ -2490,7 +2494,8 @@ async function readShare(
   }
 
   const active = holds.filter((hold) => SHARE_ACTIVE_HOLD_STATES.includes(hold.state))
-  const claimedMinor = sumSignedMinor(active.map(partOf))
+  // A captured card's part stays claimed: it is paid (D202).
+  const claimedMinor = claimedOf(holds)
   const heldMinor = sumSignedMinor(
     holds.filter((hold) => hold.state === 'held' || hold.state === 'captured').map(partOf),
   )
@@ -2501,7 +2506,7 @@ async function readShare(
   const answer: GuestTableShare = {
     id: payment.id,
     number: paymentNumberOf(payment.id),
-    state: payment.state,
+    state: short ? 'awaiting_guest' : payment.state,
     reason: payment.reason,
     currency: payment.currency,
     sharedMinor,

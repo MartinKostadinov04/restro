@@ -258,7 +258,7 @@ export async function reconcileRefunds(
     if (row.providerRefundRef !== null) byRef.set(row.providerRefundRef, row)
     if (row.failedAt !== null) continue
     // A refund Restro sent that has no provider id yet is not in the provider's total.
-    if (row.origin === 'line' && row.providerRefundRef === null) continue
+    if (ownRefund(row) && row.providerRefundRef === null) continue
     rowsMinor = addMinor(rowsMinor, row.amountMinor)
     if (row.providerRefundRef !== null) recorded = lessMinor(recorded, row.amountMinor)
   }
@@ -268,7 +268,7 @@ export async function reconcileRefunds(
   // call was lost, and never by an amount.
   for (const refund of refunds) {
     if (refund.restroRefundId === undefined || byRef.has(refund.ref)) continue
-    const row = rows.find((r) => r.id === refund.restroRefundId && r.origin === 'line')
+    const row = rows.find((r) => r.id === refund.restroRefundId && ownRefund(r))
     if (
       row === undefined ||
       row.providerRefundRef !== null ||
@@ -331,7 +331,7 @@ export async function reconcileRefunds(
     } else if (
       !refund.failed &&
       row.failedAt === null &&
-      row.origin === 'line' &&
+      ownRefund(row) &&
       row.confirmedAt === null
     ) {
       // Read back: only now is the refund "refunded" for the guest (D72).
@@ -398,6 +398,18 @@ async function markRefundFailed(
   await afterRefundFailed(stx, locked, row)
 }
 
+/**
+ * The origins of the refunds Restro sends itself (D148): a line not served, and a card's whole
+ * capture given back when its group payment ended before the close (`share_ended`, D202, #1068).
+ * Every other row is one the venue made in its own dashboard, read back.
+ */
+export const OWN_REFUND_ORIGINS: readonly string[] = ['line', 'share_ended']
+
+/** True for a refund Restro sends itself (`OWN_REFUND_ORIGINS`). */
+export function ownRefund(row: { readonly origin: string }): boolean {
+  return OWN_REFUND_ORIGINS.includes(row.origin)
+}
+
 /** The card of a group payment a refund went to, for the Log's details; nothing on one card. */
 export function cardOf(row: Pick<RefundRow, 'holdId'>): { holdId?: string } {
   return row.holdId === null ? {} : { holdId: row.holdId }
@@ -452,6 +464,50 @@ export async function afterRefundFailed(
   row: RefundRow,
 ): Promise<void> {
   const { payment } = locked
+  // A card's whole refund of a group payment that ended before its close (D202, #1068) is tried
+  // again, as a new row with its own key, until its tries run out; the lines go back only once it
+  // is sent (`payment.undone`).
+  if (row.origin === 'share_ended' && row.holdId !== null) {
+    const tries = await stx.tx
+      .select({ id: paymentRefunds.id })
+      .from(paymentRefunds)
+      .where(
+        and(
+          eq(paymentRefunds.paymentId, payment.id),
+          eq(paymentRefunds.origin, 'share_ended'),
+          eq(paymentRefunds.holdId, row.holdId),
+        ),
+      )
+    if (tries.length >= REFUND_CARD_TRIES) return
+    const id = newId('rf')
+    await stx.tx.insert(paymentRefunds).values({
+      id,
+      tenantId: stx.tenantId,
+      venueId: stx.venueId,
+      paymentId: payment.id,
+      origin: 'share_ended',
+      holdId: row.holdId,
+      amountMinor: row.amountMinor,
+      seenAt: await stx.dbNow(),
+      serviceDate: row.serviceDate,
+      ...stx.provenance,
+    })
+    await stx.log({
+      kind: 'payment.refund_requested',
+      paymentId: payment.id,
+      ...refundPlaceOf(payment),
+      toState: 'requested',
+      reason: 'retry',
+      details: {
+        refundId: id,
+        retryOf: row.id,
+        amountMinor: row.amountMinor,
+        ...cardOf(row),
+        providerKind: payment.providerKind,
+      },
+    })
+    return
+  }
   const shared =
     row.origin === 'line' && row.linePosition !== null
       ? row.holdId !== null

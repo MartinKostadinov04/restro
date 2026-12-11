@@ -57,7 +57,7 @@ import {
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -86,6 +86,8 @@ import {
   closeAlertRows,
   insertRefundAlert,
   lockRefundRoute,
+  OWN_REFUND_ORIGINS,
+  ownRefund,
   type RefundPayment,
   type RefundRow,
   refundPlaceOf,
@@ -171,6 +173,39 @@ export function refundAmountMinor(
   const closed = decimalToMinor(closedQuantity, 6)
   if (asked < 1 || asked > closed) return null
   return ratioOfMinor(closedMinor, asked, closed)
+}
+
+/** What the bounds of a card's whole refund look at (`share_ended`, D202, #1068). */
+export interface WholeCardRefundInput {
+  readonly card: {
+    readonly state: string
+    readonly providerPaymentRef: string | null
+    readonly capturedMinor: number | null
+    readonly refundedMinor: number
+    readonly serviceDate: string
+  }
+  readonly amountMinor: number
+  /** The card's other refunds of ours the provider's total does not hold yet. */
+  readonly unsentMinor: number
+  readonly serviceDate: string
+}
+
+/**
+ * Why a card's whole refund (`share_ended`) is outside Restro's own bounds, or null: only a card
+ * Restro captured, only tonight, and never above what it was charged less what it got back and
+ * what is on its way to it (rule 8). It names no line: no receipt printed, so none was closed.
+ */
+export function wholeCardRefundProblem(input: WholeCardRefundInput): string | null {
+  const { card } = input
+  if (card.state !== 'captured' || card.providerPaymentRef === null || card.capturedMinor === null) {
+    return 'payment_not_captured'
+  }
+  if (card.serviceDate !== input.serviceDate) return 'refund_not_tonight'
+  if (input.amountMinor < 1) return 'refund_above_payment'
+  const given = addMinor(card.refundedMinor, input.unsentMinor)
+  if (given >= card.capturedMinor) return 'refund_above_payment'
+  if (input.amountMinor > subtractMinor(card.capturedMinor, given)) return 'refund_above_payment'
+  return null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1102,7 +1137,7 @@ export function paymentRefundSent() {
         .from(paymentRefunds)
         .where(eq(paymentRefunds.id, command.refundId))
         .for('update')
-      if (row === undefined || row.origin !== 'line') return refused(null, 'refund_missing')
+      if (row === undefined || !ownRefund(row)) return refused(null, 'refund_missing')
       if (command.outcome === 'sent') {
         if (command.providerRefundRef === undefined) return refused(null, 'invalid_command')
         if (row.failedAt !== null) return refused(null, 'refund_failed')
@@ -1220,6 +1255,8 @@ export interface PendingRefund {
   readonly venueId: string
   readonly refundId: string
   readonly paymentId: string
+  /** `line`, or `share_ended` for a card's whole capture given back (D202, #1068). */
+  readonly origin: string
   /**
    * The card of a group payment the refund goes to (#546); null on a payment with one card. For a
    * card, the provider's payment, the state and the amounts below are that card's.
@@ -1263,6 +1300,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
           venueId: paymentRefunds.venueId,
           refundId: paymentRefunds.id,
           paymentId: paymentRefunds.paymentId,
+          origin: paymentRefunds.origin,
           holdId: paymentRefunds.holdId,
           providerKind: payments.providerKind,
           accountRef: paymentAccounts.accountRef,
@@ -1292,7 +1330,8 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
                 and r.failed_at is null and r.provider_refund_ref is null), 0)
             else coalesce((select sum(r.amount_minor) from ${paymentRefunds} r
               where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
-                and r.origin = 'line' and r.failed_at is null and r.confirmed_at is null), 0) end`,
+                and r.origin in ('line', 'share_ended') and r.failed_at is null
+                and r.confirmed_at is null), 0) end`,
         })
         .from(paymentRefunds)
         .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
@@ -1305,7 +1344,8 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
             eq(paymentAccounts.providerKind, payments.providerKind),
           ),
         )
-        .innerJoin(
+        // A card's whole refund (`share_ended`) names no line.
+        .leftJoin(
           paymentLines,
           and(
             eq(
@@ -1317,7 +1357,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         )
         .where(
           and(
-            eq(paymentRefunds.origin, 'line'),
+            inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
             isNull(paymentRefunds.failedAt),
             isNull(paymentRefunds.confirmedAt),
           ),
@@ -1332,6 +1372,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         venueId: row.venueId,
         refundId: row.refundId,
         paymentId: row.paymentId,
+        origin: row.origin,
         holdId: row.holdId,
         providerKind: row.providerKind,
         accountRef: row.accountRef,
@@ -1343,8 +1384,8 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         refundedMinor: Number(row.refundedMinor),
         serviceDate: row.serviceDate,
         refundServiceDate: row.refundServiceDate,
-        closedMinor: row.closedMinor,
-        closedQuantity: row.closedQuantity,
+        closedMinor: row.closedMinor ?? null,
+        closedQuantity: row.closedQuantity ?? null,
         unsentMinor: Number(row.unsentMinor),
       })
     }

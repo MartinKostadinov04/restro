@@ -23,7 +23,7 @@ import {
   songs,
   venueTables,
 } from '@restro/db'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
@@ -184,6 +184,9 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
         isNull(paymentRefunds.failedAt),
         // A song request's payment has no receipt to storno (#869).
         isNull(payments.songRequestId),
+        // A card's whole refund of a group payment that ended before its close (D202, #1068):
+        // no receipt printed, so there is no storno to make.
+        ne(paymentRefunds.origin, 'share_ended'),
       ),
     )
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
