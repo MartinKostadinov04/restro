@@ -6,6 +6,7 @@
 //   POST /api/songs/withdraw                                 his own request, while it is still waiting
 //   POST /api/songs/report                                   one reason against his own request, one tap (#530)
 //   POST /api/songs/resend-greeting                         new words on his refused tied greeting, once, on its standing hold (D185)
+//   POST /api/songs/buy-greeting                             the words to go with a song the DJ already has (D200)
 //   GET  /api/songs/payment?organization=&venue=             (handle in X-Restro-Payment) how his hold stands
 //   POST /api/songs/payment?organization=&venue=             (the guest is back from the card form)
 //
@@ -22,6 +23,7 @@ import { randomUUID } from 'node:crypto'
 import { JOB_NAMES, PaymentJobSchema } from '@restro/core'
 import {
   askForSong,
+  buyBackingGreeting,
   readGuestSongs,
   readSongPayment,
   reportSong,
@@ -36,6 +38,8 @@ import {
   SONG_API_MAX_BYTES,
   SongAskReplySchema,
   SongAskRequestSchema,
+  SongBuyGreetingReplySchema,
+  SongBuyGreetingRequestSchema,
   SongPaymentReplySchema,
   type SongReportRefusal,
   SongReportReplySchema,
@@ -153,6 +157,20 @@ function queueSteps(
       await enqueueJobIn(queue as never, JOB_NAMES.paymentPrepare, PaymentJobSchema.parse(step))
     }
     await queueSongQueueFileIn(queue, scope)
+  }
+}
+
+/**
+ * What a greeting bought on a backing owes the worker: the first step of its hold, and nothing of
+ * the room's queue file. The file carries a request's own fields and its `supporters` count (D166)
+ * and no greeting of anybody's (rule 3), and this send moves none of them: the song keeps its
+ * block, its place and its count, so there is nothing for five hundred phones to re-read.
+ */
+function holdSteps(): NonNullable<Parameters<typeof buyBackingGreeting>[1]['queueJobs']> {
+  return async (_result, queue, owed) => {
+    for (const step of owed.paymentSteps) {
+      await enqueueJobIn(queue as never, JOB_NAMES.paymentPrepare, PaymentJobSchema.parse(step))
+    }
   }
 }
 
@@ -366,6 +384,61 @@ export async function handleSongResendGreeting(
     return refusal(guestSongRefusalOf(result.code), 409)
   } catch (error) {
     logError('song_resend_greeting_failed', error)
+    return refusal('unavailable', 500)
+  }
+}
+
+/**
+ * `POST /api/songs/buy-greeting` (D200, #1065 point 2): the words this guest sends from the offer
+ * the tap's answer carried, to go with a song the DJ already has.
+ *
+ * **The same door as every other guest write**: the body is parsed before anything else, the
+ * network's own write budget is counted (`songAsks`, the limiter the ask, the second ask, the
+ * withdrawal and the re-send all share), and the guest is the server's own cookie and never a field
+ * of the request (D165, D170).
+ *
+ * **No amount is sent or answered.** What the greeting costs is the command's own read of the
+ * venue's price when it runs (D197), so there is nothing here for a page to get wrong or to lie
+ * about; what comes back is the handle of the card step those words opened, or null where the venue
+ * gives this kind of greeting away and nothing is held.
+ */
+export async function handleSongBuyGreeting(
+  request: Request,
+  deps: SongsApiDeps,
+): Promise<Response> {
+  const parsed = SongBuyGreetingRequestSchema.safeParse(await bodyOf(request))
+  if (!parsed.success) return refusal('invalid_request', 400)
+  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
+  const form = parsed.data
+  const session = readSongSession(request, form.venue)
+  // No cookie means no backing of theirs to put words on: the same answer as a request that is
+  // not theirs.
+  if (session === null) return refusal('request_settled', 409)
+  try {
+    const result = await buyBackingGreeting(deps.pool, {
+      tenantId: form.organization,
+      venueId: form.venue,
+      actionId: form.actionId,
+      sessionHash: session.hash,
+      songRequestId: form.songRequestId,
+      greetingText: form.greetingText,
+      queueJobs: holdSteps(),
+      ...(deps.now === undefined ? {} : { now: deps.now() }),
+    })
+    if (result.status === 'accepted') {
+      // Never the words and never the amount: the venue and that a greeting was bought (D111).
+      logInfo('song_backing_greeting_bought', { venueId: form.venue })
+      return json(
+        SongBuyGreetingReplySchema.parse({
+          ok: true,
+          payment: result.paymentHandle === undefined ? null : { handle: result.paymentHandle },
+        }),
+      )
+    }
+    return refusal(guestSongRefusalOf(result.code), 409)
+  } catch (error) {
+    logError('song_buy_greeting_failed', error)
     return refusal('unavailable', 500)
   }
 }

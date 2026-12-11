@@ -303,6 +303,36 @@ export const SongResendGreetingReplySchema = z.discriminatedUnion('ok', [
 
 export type SongResendGreetingReply = z.output<typeof SongResendGreetingReplySchema>
 
+/**
+ * `POST /api/songs/buy-greeting` (D200, #1065 point 2): the words a guest sends from the offer the
+ * tap carried back, to go with a song the DJ already has. It names the request and the words and
+ * **nothing about money**: what the greeting costs is the command's own read of the venue's price
+ * when it runs (D197), so a page that sent an amount could not be believed anyway. No table (D170).
+ */
+export const SongBuyGreetingRequestSchema = z.strictObject({
+  organization: idSchema('tn'),
+  venue: idSchema('vn'),
+  actionId: z.uuid(),
+  songRequestId: idSchema('sq'),
+  greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting),
+})
+
+export type SongBuyGreetingRequest = z.output<typeof SongBuyGreetingRequestSchema>
+
+/**
+ * The answer of `POST /api/songs/buy-greeting`: the handle of the card step the words opened, or
+ * null where the venue gives this kind of greeting away and nothing is held (D196, D72).
+ */
+export const SongBuyGreetingReplySchema = z.discriminatedUnion('ok', [
+  z.strictObject({
+    ok: z.literal(true),
+    payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
+  }),
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
+])
+
+export type SongBuyGreetingReply = z.output<typeof SongBuyGreetingReplySchema>
+
 /** One request of his own, as the page reads it back. */
 export const SongGuestRequestSchema = z.strictObject({
   id: idSchema('sq'),
