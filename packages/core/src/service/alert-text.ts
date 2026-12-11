@@ -517,13 +517,13 @@ const BG: Strings = {
   paymentCaptureFailedBody: (source) =>
     `Сметката е приключена в ${source}, но картата не е таксувана.`,
   paymentReleaseRefused: (venue, table) =>
-    `${venue}: блокираната сума на отказано плащане с карта не можа да бъде освободена (${table})`,
+    `${venue}: блокираната сума на отменено плащане с карта не можа да бъде освободена (${table})`,
   paymentReleaseRefusedBody:
     'Картата не е таксувана. Restro проверява, докато банката не освободи сумата.',
   paymentReleaseRefusedCapturedBody:
     'Картата е таксувана. Ако е нужно, върнете сумата на госта през доставчика на плащания.',
   paymentReleaseReleased: (venue, table) =>
-    `${venue}: блокираната сума на отказано плащане с карта е освободена (${table})`,
+    `${venue}: блокираната сума на отменено плащане с карта е освободена (${table})`,
   paymentHoldExpired: (venue, table) =>
     `${venue}: блокираната сума на плащане с карта изтече преди някой да отговори (${table})`,
   paymentHoldExpiredBody: (source) =>

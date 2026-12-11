@@ -942,7 +942,7 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
       body: '',
     })
     expect(released('bg')).toEqual({
-      title: 'Club Nova: блокираната сума на отказано плащане с карта е освободена (Маса 7)',
+      title: 'Club Nova: блокираната сума на отменено плащане с карта е освободена (Маса 7)',
       body: '',
     })
   })
