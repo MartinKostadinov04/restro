@@ -1049,14 +1049,14 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     const { row } = await drive(id)
     expect(row).toMatchObject({
       state: 'released',
-      reason: 'check_failed',
+      reason: 'capture_refused',
       payment_table_id: null,
       captured_minor: null,
     })
     expect(await steps(id)).toContain('capture:refused:capture_refused')
     expect((await steps(id)).some((step) => step.startsWith('payAndClose'))).toBe(false)
     expect(calls('closeBill')).toBe(0)
-    // The guest is told it did not go through, as after a failed check; nobody is asked to refund.
+    // Its own reason: the card was refused, the bill did not change; nobody is asked to refund.
     expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
     expect(paymentTablesEmpty()).toBe(true)
@@ -1103,7 +1103,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const { row } = await drive(id, 40, overrides)
         expect(row).toMatchObject({
           state: 'released',
-          reason: 'check_failed',
+          reason: 'capture_refused',
           captured_minor: null,
           settled: true,
         })
@@ -1139,7 +1139,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         },
       })
       const { row } = await drive(id, 40, { providers: new Map([[SIM_PAY_KIND, failing]]) })
-      expect(row).toMatchObject({ state: 'released', reason: 'check_failed', captured_minor: null })
+      expect(row).toMatchObject({
+        state: 'released',
+        reason: 'capture_refused',
+        captured_minor: null,
+      })
       expect(await steps(id)).toContain('capture:unknown:gone')
       await nothingCharged(id)
     })
@@ -1158,7 +1162,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(calls('closeBill')).toBe(0)
       // The reads come back; the server error stays under the key.
       engine.clearFaults()
-      expect((await drive(id)).row).toMatchObject({ state: 'released', reason: 'check_failed' })
+      expect((await drive(id)).row).toMatchObject({ state: 'released', reason: 'capture_refused' })
       expect(await steps(id)).toContain('capture:unknown:gone')
       await nothingCharged(id)
     })

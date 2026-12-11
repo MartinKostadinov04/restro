@@ -30,6 +30,8 @@ const CORE_RELEASE_REASONS = [
   'not_on_till',
   'expired',
   'hold_refused',
+  // D202: a capture refused before the close.
+  'capture_refused',
   'below_minimum',
   // The lead's words, awaiting Martin 10-30.
   'item_unavailable',

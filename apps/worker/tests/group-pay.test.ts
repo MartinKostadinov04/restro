@@ -762,7 +762,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     const row = await drive(id)
     expect(row).toMatchObject({
       state: 'released',
-      reason: 'check_failed',
+      reason: 'capture_refused',
       payment_table_id: null,
       captured_minor: null,
     })

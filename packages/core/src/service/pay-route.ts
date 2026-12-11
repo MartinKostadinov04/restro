@@ -5,7 +5,7 @@
 // One card (D202: the money is taken before the POS closes the bill):
 //
 //   held ─claim_table─▶ queued ─isolated─▶ isolated ─checked─▶ checked ─captured─▶ checked (taken) ─closed─▶ closed ─captured─▶ captured
-//    │                    │                    │                   └─ refused: check_failed ─┐                └─▶ unconfirmed (paid, not closed)
+//    │                    │                    │                   └ refused: capture_refused ┐                └─▶ unconfirmed (paid, not closed)
 //    └── busy / paused ───┴─▶ cancelling ◀─ undone ◀──────────────────────────────────────────┘                     └─answer─▶ captured
 //                                  └──▶ released (or stranded)
 //
@@ -29,7 +29,7 @@
 //   A lower amount only when a fresh read of the real table shows the missing line was voided.
 // - The capture (D202): right after the last check, before any close. Captured, the payment stays
 //   `checked` with what was taken (`captured_minor`). Refused for good, nothing was charged: an
-//   on-bill payment's lines go back (`check_failed`, the guest told as after a failed check); a
+//   on-bill payment's lines go back (`capture_refused`: the guest told nothing was charged); a
 //   pay-first sent order, already on the till, is `capture_failed` for the owners.
 // - Once the money is taken it is never released, undone or refunded on its own: only a manager's
 //   refund (D148) gives it back. The close is sent once and read back; proven, the payment is
@@ -575,10 +575,16 @@ export function paymentTableFreed() {
 // ---------------------------------------------------------------------------------------------
 // The real table's write turn
 
+/**
+ * Why an isolated payment's lines go back: a failed last check, or a capture refused before the
+ * close (D202: the card was refused, the bill did not change, and the guest is told so).
+ */
+export const UNDONE_REASONS: readonly string[] = ['check_failed', 'capture_refused']
+
 /** True when the payment's next POS write is moving lines back (an undo). */
 function undoDue(payment: PaymentRow): boolean {
   return (
-    (payment.state === 'isolated' && payment.reason === 'check_failed') ||
+    (payment.state === 'isolated' && UNDONE_REASONS.includes(payment.reason ?? '')) ||
     (payment.state === 'unconfirmed' && payment.reason === 'no_receipt')
   )
 }
@@ -1055,8 +1061,8 @@ export function paymentClosed() {
  * `payment.captured`: the capture's outcome (D202: the money is taken before the close).
  * - From `checked` (the last check passed, nothing taken yet, no close attempted): captured, the
  *   payment stays `checked` with what was taken, for the close. Refused for good, nothing was
- *   charged and no receipt printed: an on-bill payment's lines go back to the real table, as after
- *   a failed check (`isolated`, `check_failed`, why `capture_refused`); a pay-first sent order is on
+ *   charged and no receipt printed: an on-bill payment's lines go back to the real table, undone as
+ *   after a failed check (`isolated`, `capture_refused`, why the provider's code); a pay-first sent order is on
  *   the payment table already, so it is `capture_failed` and the owners are told.
  * - From `closed` with the money already taken: the close is proven, and the payment is
  *   `captured`, with the receipt to bring unless the guest's electronic one went out (#200).
@@ -1126,10 +1132,11 @@ export function paymentCaptured() {
         }
         const why = command.code ?? 'capture_refused'
         if (payment.kind === 'on_bill') {
-          // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`).
-          await move(stx, locked, 'isolated', { reason: 'check_failed' }, { why })
+          // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its
+          // own reason: the card was refused, the bill did not change (staff's alert says so).
+          await move(stx, locked, 'isolated', { reason: 'capture_refused' }, { why })
           await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
-          return at(payment, 'isolated', true, { reason: 'check_failed', why })
+          return at(payment, 'isolated', true, { reason: 'capture_refused', why })
         }
         await move(stx, locked, 'capture_failed', { reason: why })
         await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up')

@@ -592,6 +592,8 @@ describe("the payment's screens (#110, D127)", () => {
     const ended = (reason: string | null) => payScreen(payment({ state: 'released', reason }))
     expect(ended('busy')).toEqual({ kind: 'ended', end: 'busy', again: true })
     expect(ended('check_failed')).toEqual({ kind: 'ended', end: 'check_failed', again: true })
+    // D202: a capture refused before the close: the card, not the bill. Another card may pay.
+    expect(ended('capture_refused')).toEqual({ kind: 'ended', end: 'no_receipt', again: true })
     expect(ended('bill_changed')).toEqual({ kind: 'ended', end: 'check_failed', again: true })
     expect(ended('expired')).toEqual({ kind: 'ended', end: 'expired', again: true })
     expect(ended('paying_paused')).toEqual({ kind: 'ended', end: 'paying_paused', again: false })

@@ -472,6 +472,7 @@ export {
   PAYMENT_WRITE_PAUSE_MS,
   paymentTurnSeconds,
   RECEIPT_EMAIL_KEPT_MS,
+  UNDONE_REASONS,
 } from './pay-route'
 export { payingPaused } from './paying-pause'
 export {

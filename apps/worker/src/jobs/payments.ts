@@ -43,7 +43,7 @@
 //   An unknown capture is read back from the provider: captured is done; still held is tried
 //   again with a new key (`not_landed`); a read that tells nothing, again with the same key; a
 //   hold the read shows gone, or a refusal, takes nothing: before the close an on-bill payment's
-//   lines go back (`check_failed`), a pay-first one is `capture_failed`; after a D127 close it is
+//   lines go back (`capture_refused`), a pay-first one is `capture_failed`; after a D127 close it is
 //   `capture_failed` and the owners are told.
 // - Pay-first (#113): a `pay_first` payment's lines are not on the POS. It is priced from what the
 //   guest saw at Send, and once queued its sent order is entered on the free payment table
@@ -125,6 +125,7 @@ import {
   tableIsNotGone,
   tableLabel,
   tablePaymentOf,
+  UNDONE_REASONS,
 } from '@restro/core/service'
 import {
   type DbPool,
@@ -3544,7 +3545,8 @@ function routeStep(payment: RouteState): RouteStep | null {
     return queueStep
   }
   if (state === 'queued') return payment.kind === 'pay_first' ? enterStep : isolateStep
-  if (state === 'isolated' && reason === 'check_failed') return undoStep
+  // A failed check, or a capture refused before the close (D202): the lines go back.
+  if (state === 'isolated' && UNDONE_REASONS.includes(reason ?? '')) return undoStep
   // D202: the last check, the capture, then the close.
   if (state === 'isolated' || state === 'entered') return checkAndCapture
   if (state === 'checked') return settleStep

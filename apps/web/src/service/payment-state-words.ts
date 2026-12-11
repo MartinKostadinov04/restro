@@ -35,6 +35,8 @@ export const PAYMENT_RELEASE_REASONS: Readonly<Record<string, string>> = {
   not_on_till: 'pr_not_on_till',
   expired: 'pr_expired',
   hold_refused: 'pr_hold_refused',
+  // D202: the capture refused before the close: the card was not approved.
+  capture_refused: 'pr_hold_refused',
   below_minimum: 'pr_below_minimum',
   // The lead's words, awaiting Martin 10-30 (paying plan, "Release reasons").
   bill_changed: 'pr_bill_changed',
