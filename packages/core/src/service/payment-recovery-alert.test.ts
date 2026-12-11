@@ -122,7 +122,12 @@ describe('its words', () => {
           const words = `${message.title}\n${message.body}`
           expect(words, `${locale}/${step}/${receiver}`).not.toContain('Anna')
           expect(words, `${locale}/${step}/${receiver}`).not.toContain('@')
-          expect(words, `${locale}/${step}/${receiver}`).toContain('Error (23505)')
+          // The resolved notice (#1060) names no failure at all: it is over.
+          if (step === 'resolved') {
+            expect(words, `${locale}/${step}/${receiver}`).not.toContain('23505')
+          } else {
+            expect(words, `${locale}/${step}/${receiver}`).toContain('Error (23505)')
+          }
         }
       }
     }

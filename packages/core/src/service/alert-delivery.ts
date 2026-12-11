@@ -23,7 +23,10 @@ import { z } from 'zod'
 
 import { type KindRule, ruleOf, type ServiceHoursWindow } from './alert-rules'
 
-/** A new alert older than this was raised for another night: it is not announced now. */
+/**
+ * A new alert older than this was raised for another night: it is not announced now. Nor is an
+ * alert resolved longer ago than this (#1060).
+ */
 export const STALE_NEW_MS = 6 * 3_600_000
 
 /** Who is told. */
@@ -280,14 +283,20 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
         // Resolved by itself (#1060): told once, on the next pass, to a receiver told it began.
         // Alertmanager sends a resolved notice on the group's next notification cycle, and a
         // pass is ours; waiting longer could send it after the alarm of the same trouble's return,
-        // which is a new alert (its own row), and so read as the wrong way round.
+        // which is a new alert (its own row), and so read as the wrong way round. One that closed
+        // on another night (a pass that could not run for hours) is not news any more.
         const resolves = (alert: PlannedAlert) =>
           rule.closesItself && alert.doneAt !== null && alert.closedByItself === true
         add(
           'resolved',
           ofKind.filter((alert) => {
             const state = stateOf(alert)
-            return resolves(alert) && state !== undefined && state.resolvedAt === undefined
+            return (
+              resolves(alert) &&
+              state !== undefined &&
+              state.resolvedAt === undefined &&
+              nowMs - (alert.doneAt as Date).getTime() <= STALE_NEW_MS
+            )
           }),
         )
         if (receiver === 'venueTelegram') {

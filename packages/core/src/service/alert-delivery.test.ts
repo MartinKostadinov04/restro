@@ -492,6 +492,11 @@ describe('resolved by itself (#1060)', () => {
     ).toEqual([{ receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false }])
   })
 
+  it('does not tell of one that closed on another night', () => {
+    expect(plan([recovery({ doneAt: at(6 * 3600) })]).steps).toHaveLength(1)
+    expect(plan([recovery({ doneAt: at(6 * 3600 + 1) })]).steps).toEqual([])
+  })
+
   it('tells several of a kind in one message, where the receiver groups', () => {
     const steps = plan([recovery(), recovery({ id: 'al_rec2' })]).steps
     expect(steps).toEqual([
