@@ -23,7 +23,6 @@ import { FONT_STACKS } from '@/fonts'
 import { cleanAddressBar } from '../../connectors/card-forms'
 import { CDN_BASE } from '../../guest/cdn'
 import { buildContext, chooseLocale } from '../../guest/context'
-import { useVenueThemeColor } from '../../guest/theme-color'
 import {
   type GuestAddress,
   GuestLoadError,
@@ -33,6 +32,7 @@ import {
   loadSnapshot,
   resolveGuestAddress,
 } from '../../guest/load'
+import { useVenueThemeColor } from '../../guest/theme-color'
 import { cardLookFor } from './look'
 import { useSongPayForm } from './use-song-pay-form'
 import { useSongs } from './use-songs'
