@@ -339,8 +339,9 @@ test('lists the barsy tables Not assigned and New, and tagging them Guest gives 
   await page.getByTestId('tag-ticked-guest').click()
   await toast('7 маси са отбелязани като „За гости“.')
   await expect(rows()).toHaveCount(7)
+  // A working code has no badge (S5).
   await expect(page.getByTestId('code-status').filter({ hasText: 'Кодът е активен' })).toHaveCount(
-    7,
+    0,
   )
   await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
   // The table left out is still Not assigned, hidden, with its New badge: nobody pressed its row.
@@ -354,7 +355,12 @@ test('lists the barsy tables Not assigned and New, and tagging them Guest gives 
   await expect(rowOf('5').getByTestId('table-number')).toHaveCount(0)
   // Each table says which menu its code opens: the venue's live one, nobody chose another.
   await expect(page.getByTestId('venue-menu')).toHaveCount(0)
-  await expect(rowOf('5').getByTestId('route-select')).toContainText('Менюто на заведението')
+  // A card draws a line only for its own choice, and its picker is behind its "…".
+  await expect(rowOf('5').getByTestId('route-select')).toHaveCount(0)
+  await expect(rowOf('5').getByTestId('table-own-menu')).toHaveCount(0)
+  await expect(areaOf('5').getByTestId('route-select').first()).toContainText(
+    'Менюто на заведението',
+  )
   await expect(page.getByTestId('menu-overrides')).toHaveCount(0)
 
   // Every table that can have a code has one, so the print sheet is the main action.
@@ -519,7 +525,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
     // Shown again: the same code comes back with the next job.
     await menuAction(six, 'table-menu', 'toggle-hidden')
     await toast('Масата е показана.')
-    await expect(six.getByTestId('code-status')).toHaveText('Кодът е активен')
+    await expect(six.getByTestId('code-status')).toHaveCount(0)
     await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
     await runWorker()
     expect(await tokenOf(six)).toBe(token)
@@ -536,6 +542,18 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
     }
   }
 })
+
+/** A table's menu picker is behind its "…": the menu, the Menu item, then the dialog's Select. */
+async function openTableRoute(card: Locator) {
+  await card.getByTestId('table-menu').click()
+  await page.getByTestId('pick-menu').click()
+  return page.getByTestId('picker-dialog').getByTestId('route-select')
+}
+/** A pick closes the dialog by itself, with focus back on the card's "…". */
+async function pickedAndClosed(card: Locator) {
+  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
+  await expect(card.getByTestId('table-menu')).toBeFocused()
+}
 
 test('a menu chosen for an area or a table reaches the files of the codes after the job', async () => {
   const created = runScript('./scripts/seed-tables-e2e.ts', 'second-menu')
@@ -556,19 +574,25 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   expect(live).not.toBe(late)
 
   // The venue's menus are offered by name, the live one marked; the others by their own name.
-  await three.getByTestId('route-select').click()
+  await (await openTableRoute(three)).click()
   const offered = await page.getByRole('option').allTextContents()
   expect(offered[0]).toBe('Като зоната')
   expect(offered).toContain('Late night')
   expect(offered.some((text) => text.endsWith('(на живо)'))).toBe(true)
+  // No pick: the first Escape closes only the open list, the second the dialog.
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('option').first()).toBeHidden()
+  await expect(page.getByTestId('picker-dialog')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
+  await expect(three.getByTestId('table-menu')).toBeFocused()
 
   // A table's own choice: the card says it overrides, and only its file changes.
-  await three.getByTestId('route-select').click()
+  await (await openTableRoute(three)).click()
   await act(() => page.getByRole('option', { name: 'Late night' }).click())
   await toast('Менюто е записано.')
-  await expect(three.getByTestId('menu-overrides')).toHaveText('Заменя')
-  await expect(three.getByTestId('route-select')).toContainText('Late night')
+  await pickedAndClosed(three)
+  await expect(three.getByTestId('table-own-menu')).toContainText('Late night')
   await runWorker()
   expect((await fileOf(tokens.three)).menu_id).toBe(late)
   expect((await fileOf(tokens.one)).menu_id).toBe(live)
@@ -582,19 +606,22 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   expect((await fileOf(tokens.one)).menu_id).toBe(late)
   expect((await fileOf(tokens.three)).menu_id).toBe(late)
   // The table's choice beats the area's: back to the venue's live menu for table 3 alone.
-  await three.getByTestId('route-select').click()
+  await (await openTableRoute(three)).click()
   await act(() => page.getByRole('option', { name: /\(на живо\)$/ }).click())
+  await pickedAndClosed(three)
   await runWorker()
   expect((await fileOf(tokens.three)).menu_id).toBe(live)
   expect((await fileOf(tokens.one)).menu_id).toBe(late)
   await page.screenshot({ path: shot('menu-route-area-bg') })
 
   // Taking the choices away: every code goes back to the venue's live menu.
-  await three.getByTestId('route-select').click()
+  await (await openTableRoute(three)).click()
   await act(() => page.getByRole('option', { name: 'Като зоната', exact: true }).click())
+  await pickedAndClosed(three)
   await hall.getByTestId('route-select').first().click()
   await act(() => page.getByRole('option', { name: 'Менюто на заведението', exact: true }).click())
   await expect(page.getByTestId('menu-overrides')).toHaveCount(0)
+  await expect(page.getByTestId('table-own-menu')).toHaveCount(0)
   await runWorker()
   expect((await fileOf(tokens.one)).menu_id).toBe(live)
   expect((await fileOf(tokens.three)).menu_id).toBe(live)
@@ -609,11 +636,11 @@ test('"New code" asks first, and the old sticker then says the code is not activ
   await row.getByTestId('table-menu').click()
   await page.getByTestId('new-code').click()
   const dialog = page.getByTestId('confirm-new-code')
-  await expect(dialog).toContainText('Нов код за маса 2?')
+  await expect(dialog).toContainText('Да направя ли нов код за маса 2?')
   await expect(dialog).toContainText('Стикерите, вече отпечатани със стария код, спират да работят')
   await page.screenshot({ path: shot('new-code-confirm-bg') })
-  // Cancel changes nothing.
-  await dialog.getByRole('button', { name: 'Отказ' }).click()
+  // Keeping the old code changes nothing.
+  await dialog.getByRole('button', { name: 'Остави стария код' }).click()
   await expect(dialog).toBeHidden()
   expect(await tokenOf(row)).toBe(oldToken)
 
@@ -657,7 +684,11 @@ test('the address card is read-only, and its test link is opened by the browser'
   )
 
   // The test link is the address of the first table with a code, opened in a new tab.
-  const firstCoded = rows().filter({ hasText: 'Кодът е активен' }).first()
+  // A working code has no badge (S5): the first card with a picture and no code-status badge.
+  const firstCoded = rows()
+    .filter({ has: page.getByTestId('qr-picture') })
+    .filter({ hasNot: page.getByTestId('code-status') })
+    .first()
   const token = await tokenOf(firstCoded)
   const expected = `${origin}/t/${token}`
   const link = page.getByTestId('open-test-link')
@@ -834,7 +865,7 @@ test('taking a table out of Guest asks first, and the sticker then says the code
   // And the Guest tag gives it a code again, a different one.
   await (await posRowOf('6')).getByTestId('tag-guest').click()
   await expect(rows()).toHaveCount(7)
-  await expect(rowOf('6').getByTestId('code-status')).toHaveText('Кодът е активен')
+  await expect(rowOf('6').getByTestId('code-status')).toHaveCount(0)
   await runWorker()
   await expect.poll(() => tokenOf(rowOf('6'))).not.toBe(token)
   const again = await tokenOf(rowOf('6'))

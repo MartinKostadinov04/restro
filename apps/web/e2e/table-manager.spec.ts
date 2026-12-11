@@ -102,7 +102,8 @@ test('tags a Not assigned table Guest, and its code shows', async () => {
 
   const card = cardOf('1')
   await expect(card).toBeVisible()
-  await expect(card.getByTestId('code-status')).toHaveText('Кодът е активен')
+  // A working code has no badge (S5).
+  await expect(card.getByTestId('code-status')).toHaveCount(0)
   await expect(card.getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('tables-summary')).toHaveText('1 маса, 1 с код')
   // It has left the Not assigned group, and its New badge went with the tag.

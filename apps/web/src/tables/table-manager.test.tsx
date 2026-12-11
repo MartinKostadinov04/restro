@@ -213,10 +213,10 @@ describe('each row state', () => {
     expect(screen.getAllByTestId('new-badge')).toHaveLength(1)
   })
 
-  it('Guest: the card with its code, the tag control and Change', () => {
+  it('Guest: the card with its code and no badge, the tag control and Change', () => {
     renderWithIntl(<TablesPanel view={managerView()} />)
     const card = cardOf(G5)
-    expect(within(card).getByTestId('code-status').textContent).toBe('Code active')
+    expect(within(card).queryByTestId('code-status')).toBeNull()
     expect(within(card).getByTestId('tag-guest').getAttribute('aria-pressed')).toBe('true')
     expect(within(card).getByTestId('change-table').textContent).toBe('Change')
   })

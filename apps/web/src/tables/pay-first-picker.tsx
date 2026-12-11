@@ -38,6 +38,7 @@ export function PayFirstPicker({
   payFirst,
   canSet,
   email,
+  onSaved,
 }: {
   venueId: string
   target: RouteTarget
@@ -48,6 +49,8 @@ export function PayFirstPicker({
   canSet: boolean
   /** The signed-in person's email, for the password again. */
   email: string
+  /** Called once a pick has saved (the table's dialog closes on it). */
+  onSaved?: () => void
 }) {
   const t = useTranslations('ownerSettings')
   const missing = useTranslations('tables.errors')
@@ -97,6 +100,7 @@ export function PayFirstPicker({
     run(() => save(ownOf(choice)), {
       done: t('pf_t_toast', { target: targetName, value: wordOf(choice) }),
       words,
+      onOk: () => onSaved?.(),
       onFail: (error) => {
         setShown(choiceOf(previous))
         // The table or area is gone: bring the page's rows up to date.

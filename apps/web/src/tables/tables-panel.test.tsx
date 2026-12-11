@@ -26,7 +26,7 @@ import type { TablesView } from '@/server/tables/view'
 import { renderWithIntl } from '@/test-utils'
 
 import { missingCodes, TablesPanel } from './tables-panel'
-import { SVG, TOKEN_A, VENUE_ID, view } from './test-view'
+import { COCKTAILS, SVG, TOKEN_A, VENUE_ID, view } from './test-view'
 
 vi.mock('@/server/tables/actions', () => ({
   createAllCodesAction: vi.fn(),
@@ -219,10 +219,12 @@ describe('the Table manager at a venue made by hand', () => {
     expect(screen.getByTestId('venue-menu').textContent).toContain('no menu yet')
   })
 
-  it('shows for each table its number, hidden or not, and the state of its code', () => {
+  it('shows for each table its number, hidden or not, and a badge only when its code is not working', () => {
     renderWithIntl(<TablesPanel view={view()} />)
     const coded = cardOf(CODED)
-    expect(within(coded).getByTestId('code-status').textContent).toBe('Code active')
+    // A working code has no badge (S5): only a code that is not working is marked.
+    expect(within(coded).queryByTestId('code-status')).toBeNull()
+    expect(screen.queryByText('Code active')).toBeNull()
     expect(within(coded).getByTestId('qr-thumb')).toBeTruthy()
     expect(within(coded).queryByTestId('table-hidden')).toBeNull()
     const plain = cardOf(PLAIN)
@@ -480,7 +482,7 @@ describe('the Table manager at a venue made by hand', () => {
     expect(toast.success).toHaveBeenCalledWith('Code created.')
   })
 
-  it('asks before a new code: the printed sticker stops working; Cancel changes nothing', async () => {
+  it('asks before a new code: the printed sticker stops working; Keeping the old code changes nothing', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
     await open(user, cardOf(CODED), 'table-menu')
@@ -490,7 +492,7 @@ describe('the Table manager at a venue made by hand', () => {
     expect(
       within(dialog).getByText(/Stickers already printed with the old code stop working/),
     ).toBeTruthy()
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Keep the old code' }))
     expect(issueCodeAction).not.toHaveBeenCalled()
 
     await open(user, cardOf(CODED), 'table-menu')
@@ -507,6 +509,14 @@ describe('the Table manager at a venue made by hand', () => {
   it('asks before turning a code off', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={byHand()} />)
+    await open(user, cardOf(CODED), 'table-menu')
+    await user.click(await screen.findByTestId('turn-off-code'))
+    await user.click(
+      within(await screen.findByTestId('confirm-turn-off-code')).getByRole('button', {
+        name: 'Keep the code on',
+      }),
+    )
+    expect(turnOffCodeAction).not.toHaveBeenCalled()
     await open(user, cardOf(CODED), 'table-menu')
     await user.click(await screen.findByTestId('turn-off-code'))
     await user.click(
@@ -843,7 +853,15 @@ describe('a venue made by hand', () => {
     const dialog = await screen.findByTestId('confirm-delete-table')
     expect(within(dialog).getByText('Delete table 2?')).toBeTruthy()
     expect(deleteTableAction).not.toHaveBeenCalled()
-    await user.click(within(dialog).getByRole('button', { name: 'Delete table' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Keep table' }))
+    expect(deleteTableAction).not.toHaveBeenCalled()
+    await open(user, cardOf(CODED), 'table-menu')
+    await user.click(await screen.findByTestId('delete-table'))
+    await user.click(
+      within(await screen.findByTestId('confirm-delete-table')).getByRole('button', {
+        name: 'Delete table',
+      }),
+    )
     await waitFor(() =>
       expect(deleteTableAction).toHaveBeenCalledWith({ venueId: VENUE_ID, tableId: CODED }),
     )
@@ -930,10 +948,11 @@ describe('a member who may not manage codes', () => {
       'Terrace',
       'Tables',
     ])
-    // Who cannot open the picker reads the menu's name.
-    expect(within(cardOf(CODED)).getByTestId('route-text').textContent).toBe(
+    // Who cannot open the picker reads the area's menu as text; a card says nothing without its own choice.
+    expect(within(areaOf(AREA_TERRACE)).getByTestId('route-text').textContent).toBe(
       "The venue's menu (Main menu)",
     )
+    expect(within(cardOf(CODED)).queryByTestId('table-own-menu')).toBeNull()
   })
 
   it('keeps the area index, which changes nothing', () => {
@@ -951,7 +970,7 @@ describe('in Bulgarian', () => {
     expect(screen.queryByTestId('create-all')).toBeNull()
     const box = within(cardOf(CODED)).getByTestId('table-name') as HTMLInputElement
     expect(box.placeholder).toBe('Като в barsy (2)')
-    expect(within(cardOf(CODED)).getByTestId('route-select').textContent).toBe(
+    expect(within(areaOf(AREA_TERRACE)).getByTestId('route-select').textContent).toBe(
       'Менюто на заведението',
     )
     expect(screen.getAllByTestId('tag-control')).toHaveLength(5)
@@ -971,5 +990,116 @@ describe('in Bulgarian', () => {
       'Само собственици и администратори виждат кодовете.',
     )
     expect(screen.getByRole('link', { name: 'Terrace, 2 маси' })).toBeTruthy()
+  })
+})
+
+/** The terrace's first table with its own menu, and its second with its own pay first. */
+function ownChoices(options: { menu?: string; payFirst?: boolean | null } = {}): TablesView {
+  const base = byHand({ payFirst: { canSet: true, email: 'owner@example.com' } })
+  const shown = (own: boolean | null) => ({
+    own,
+    applies: own ?? true,
+    level: own === null ? ('venue' as const) : ('table' as const),
+    inherited: { applies: true, level: 'venue' as const },
+  })
+  return {
+    ...base,
+    halls: base.halls.map((hall) => ({
+      ...hall,
+      tables: hall.tables.map((table) => ({
+        ...table,
+        routeMenuId: table.id === CODED ? (options.menu ?? null) : null,
+        payFirst: shown(table.id === CODED ? (options.payFirst ?? null) : null),
+      })),
+    })),
+  }
+}
+
+describe('the pickers behind a card’s "…" (#1036)', () => {
+  it('draws no Menu or Pay first line, and no picker, on a table without its own choice', () => {
+    renderWithIntl(<TablesPanel view={ownChoices()} />)
+    const card = cardOf(CODED)
+    expect(within(card).queryByTestId('table-own-menu')).toBeNull()
+    expect(within(card).queryByTestId('table-own-pay-first')).toBeNull()
+    expect(within(card).queryByTestId('route-select')).toBeNull()
+    expect(within(card).queryByTestId('pay-first-select')).toBeNull()
+    expect(within(card).queryByText(/^Menu:/)).toBeNull()
+  })
+
+  it('draws the Menu and Pay first lines of a table that has its own choice', () => {
+    renderWithIntl(<TablesPanel view={ownChoices({ menu: COCKTAILS, payFirst: false })} />)
+    const card = cardOf(CODED)
+    expect(within(card).getByTestId('table-own-menu').textContent).toBe('Menu: Cocktails')
+    expect(within(card).getByTestId('table-own-pay-first').textContent).toBe(
+      'Pay first: Off, everything on the bill',
+    )
+    expect(within(cardOf(PLAIN)).queryByTestId('table-own-menu')).toBeNull()
+  })
+
+  it('says on the card when a table’s own menu is not published yet, and what guests see', () => {
+    renderWithIntl(<TablesPanel view={ownChoices({ menu: COCKTAILS })} />)
+    const card = cardOf(CODED)
+    expect(within(card).getByTestId('table-own-menu').textContent).toBe('Menu: Cocktails')
+    expect(within(card).getByTestId('table-own-menu-fallback').textContent).toBe(
+      'Not published yet: guests see Main menu for now.',
+    )
+  })
+
+  it('opens the same Select from the "…", and puts focus back on the "…" after it closes', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={ownChoices()} />)
+    const menuButton = within(cardOf(CODED)).getByTestId('table-menu')
+    expect(menuButton.getAttribute('aria-label')).toBe('Actions for table 2')
+    await user.click(menuButton)
+    await user.click(await screen.findByTestId('pick-menu'))
+    const dialog = await screen.findByTestId('picker-dialog')
+    await user.click(within(dialog).getByTestId('route-select'))
+    await user.click(await screen.findByRole('option', { name: 'Cocktails' }))
+    await waitFor(() =>
+      expect(setMenuRouteAction).toHaveBeenCalledWith({
+        venueId: VENUE_ID,
+        target: { tableId: CODED },
+        menuId: COCKTAILS,
+      }),
+    )
+    // A pick is the action: once it has saved, the dialog closes by itself.
+    await waitFor(() => expect(screen.queryByTestId('picker-dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(menuButton))
+  })
+
+  it('closes with Escape and no pick, focus back on the "…", and saves nothing', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={ownChoices()} />)
+    const menuButton = within(cardOf(CODED)).getByTestId('table-menu')
+    await user.click(menuButton)
+    await user.click(await screen.findByTestId('pick-menu'))
+    await user.click(within(await screen.findByTestId('picker-dialog')).getByTestId('route-select'))
+    await screen.findByRole('option', { name: 'Cocktails' })
+    await user.keyboard('{Escape}')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('picker-dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(menuButton))
+    expect(setMenuRouteAction).not.toHaveBeenCalled()
+  })
+
+  it('offers no picker items on a payment table', async () => {
+    const user = userEvent.setup({ delay: null })
+    const base = ownChoices()
+    renderWithIntl(
+      <TablesPanel
+        view={{
+          ...base,
+          halls: base.halls.map((hall) => ({
+            ...hall,
+            tables: hall.tables.map((table) =>
+              table.id === PLAIN ? { ...table, isPaymentTable: true, payFirst: null } : table,
+            ),
+          })),
+        }}
+      />,
+    )
+    await user.click(within(cardOf(PLAIN)).getByTestId('table-menu'))
+    expect(screen.queryByTestId('pick-menu')).toBeNull()
+    expect(screen.queryByTestId('pick-pay-first')).toBeNull()
   })
 })

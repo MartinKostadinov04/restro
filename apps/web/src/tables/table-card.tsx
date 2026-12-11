@@ -4,7 +4,7 @@
 // enlarge; owners and admins only), the name guests see (editable by owners and admins; "from
 // {source}: <number>" beside it when a till gave the table and the name is another one, a number
 // field of its own when the owner made it), whether its code is active, and the menu its code
-// opens (marked when it is the table's own choice). The card's menu holds every action: create a
+// opens and pay first sit behind the card's menu, each in a small dialog; the card shows a line only when the table has its own choice. The card's menu holds every action: create a
 // code, make a new one or turn it off (the last two stop the printed sticker, so they ask first), hide or show the table, move it up or down (and to another
 // area, and delete it, on a venue made by hand). Where a connector takes payments the menu also
 // marks the table as its bar's payment table (it asks first: the table is hidden and its code stops
@@ -22,10 +22,11 @@ import {
   Trash2Icon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { type MouseEvent, type ReactNode, useEffect, useId, useState } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -119,6 +120,9 @@ export function TableCard({
   const [number, setNumber] = useState(row.number ?? '')
   const [confirm, setConfirm] = useState<'new' | 'off' | 'delete' | 'payment' | null>(null)
   const [enlarged, setEnlarged] = useState(false)
+  // The picker a "…" item opened in a small dialog; focus goes back to the "…" when it closes.
+  const [picking, setPicking] = useState<'menu' | 'payFirst' | null>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
   const shown = row.shownAs ?? t('row.noNumber')
   const paymentTable = usePaymentTable({
     venueId,
@@ -148,7 +152,20 @@ export function TableCard({
     : row.number === null
       ? t('row.namePlaceholder')
       : t('row.sameAsSource', { source, number: row.number })
-  const codeStatus = hasCode ? (active ? 'codeActive' : 'codePaused') : 'codeNone'
+  // A working code has no badge: the badge says only when it is not working.
+  const codeStatus = hasCode ? (active ? null : 'codePaused') : 'codeNone'
+  const targetName = t('route.table', { table: shown })
+  // The pickers sit behind the "…"; the card shows a choice only when the table has its own.
+  const canPickMenu = canManage && !isPaymentTable
+  const canPickPayFirst =
+    payFirst !== null && row.payFirst !== null && !isPaymentTable && payFirst.canSet
+  const ownMenu = isPaymentTable
+    ? undefined
+    : row.routeMenuId === null
+      ? undefined
+      : menus.find((menu) => menu.id === row.routeMenuId)
+  const ownPayFirst =
+    payFirst !== null && row.payFirst !== null && !isPaymentTable ? row.payFirst.own : null
 
   function saveName() {
     if (name.trim().replace(/\s+/g, ' ') === (row.label ?? '')) return
@@ -284,6 +301,7 @@ export function TableCard({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
+                ref={menuButton}
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -330,6 +348,24 @@ export function TableCard({
                   <LandmarkIcon aria-hidden />
                   {isPaymentTable ? tp('pt_unmark') : tp('pt_mark')}
                 </DropdownMenuItem>
+              ) : null}
+              {canPickMenu || canPickPayFirst ? (
+                <>
+                  <DropdownMenuSeparator />
+                  {canPickMenu ? (
+                    <DropdownMenuItem onSelect={() => setPicking('menu')} data-testid="pick-menu">
+                      {t('route.label', { target: targetName })}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canPickPayFirst ? (
+                    <DropdownMenuItem
+                      onSelect={() => setPicking('payFirst')}
+                      data-testid="pick-pay-first"
+                    >
+                      {tp('pf_t_label', { target: targetName })}
+                    </DropdownMenuItem>
+                  ) : null}
+                </>
               ) : null}
               {!canManage || isPaymentTable ? null : (
                 <>
@@ -411,12 +447,11 @@ export function TableCard({
                 {t('row.hidden')}
               </Badge>
             )}
-            <Badge
-              variant={codeStatus === 'codeActive' ? 'success' : 'outline'}
-              data-testid="code-status"
-            >
-              {t(`row.${codeStatus}`)}
-            </Badge>
+            {codeStatus === null ? null : (
+              <Badge variant="outline" data-testid="code-status">
+                {t(`row.${codeStatus}`)}
+              </Badge>
+            )}
           </>
         )}
         {payment !== null ? (
@@ -426,30 +461,68 @@ export function TableCard({
         ) : null}
       </div>
 
-      {isPaymentTable ? null : (
-        <RoutePicker
-          venueId={venueId}
-          target={{ tableId: row.id }}
-          targetName={t('route.table', { table: shown })}
-          menus={menus}
-          value={row.routeMenuId}
-          effective={row.menu}
-          canManage={canManage}
-        />
+      {ownMenu === undefined ? null : (
+        <div className="grid gap-0.5 text-xs text-muted-foreground">
+          <p data-testid="table-own-menu">{t('route.value', { menu: ownMenu.name })}</p>
+          {row.menu !== null && row.menu.id === ownMenu.id ? null : (
+            <p data-testid="table-own-menu-fallback">
+              {row.menu === null
+                ? t('route.notPublishedNone')
+                : t('route.notPublished', { menu: row.menu.name })}
+            </p>
+          )}
+        </div>
       )}
-      {payFirst !== null && row.payFirst !== null && !isPaymentTable ? (
-        <PayFirstPicker
-          venueId={venueId}
-          target={{ tableId: row.id }}
-          targetName={t('route.table', { table: shown })}
-          payFirst={row.payFirst}
-          canSet={payFirst.canSet}
-          email={payFirst.email}
-        />
-      ) : null}
+      {ownPayFirst === null ? null : (
+        <p className="text-xs text-muted-foreground" data-testid="table-own-pay-first">
+          {tp('pf_t_value', { value: ownPayFirst ? tp('pf_t_on') : tp('pf_t_off') })}
+        </p>
+      )}
 
       {managed?.footer}
 
+      <Dialog open={picking !== null} onOpenChange={(open) => setPicking(open ? picking : null)}>
+        <DialogContent
+          className="sm:max-w-md"
+          aria-describedby={undefined}
+          data-testid="picker-dialog"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            menuButton.current?.focus()
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {picking === 'payFirst'
+                ? tp('pf_t_label', { target: targetName })
+                : t('route.label', { target: targetName })}
+            </DialogTitle>
+          </DialogHeader>
+          {picking === 'menu' ? (
+            <RoutePicker
+              venueId={venueId}
+              target={{ tableId: row.id }}
+              targetName={targetName}
+              menus={menus}
+              value={row.routeMenuId}
+              effective={row.menu}
+              canManage={canManage}
+              onSaved={() => setPicking(null)}
+            />
+          ) : null}
+          {picking === 'payFirst' && payFirst !== null && row.payFirst !== null ? (
+            <PayFirstPicker
+              venueId={venueId}
+              target={{ tableId: row.id }}
+              targetName={targetName}
+              payFirst={row.payFirst}
+              canSet={payFirst.canSet}
+              email={payFirst.email}
+              onSaved={() => setPicking(null)}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
       <QrDialog row={row} open={enlarged} onOpenChange={setEnlarged} />
       {paymentTable.dialog}
       <ConfirmDialog
@@ -472,6 +545,7 @@ export function TableCard({
         title={t('confirmNew.title', { table: shown })}
         description={t('confirmNew.description')}
         confirmLabel={t('confirmNew.confirm')}
+        cancelLabel={t('confirmNew.cancel')}
         pending={pending}
         testId="confirm-new-code"
         onConfirm={() =>
@@ -488,6 +562,7 @@ export function TableCard({
         title={t('confirmOff.title', { table: shown })}
         description={t('confirmOff.description')}
         confirmLabel={t('confirmOff.confirm')}
+        cancelLabel={t('confirmOff.cancel')}
         pending={pending}
         testId="confirm-turn-off-code"
         onConfirm={() =>
@@ -504,6 +579,7 @@ export function TableCard({
         title={t('confirmDeleteTable.title', { table: shown })}
         description={t('confirmDeleteTable.description')}
         confirmLabel={t('confirmDeleteTable.confirm')}
+        cancelLabel={t('confirmDeleteTable.cancel')}
         pending={pending}
         testId="confirm-delete-table"
         onConfirm={() =>
