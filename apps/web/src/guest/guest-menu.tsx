@@ -65,6 +65,7 @@ import {
   refetchLiveForSnapshot,
 } from './load'
 import { PAY_RETURNED_KEY } from './services-client'
+import { useVenueThemeColor } from './theme-color'
 import { useGuestEvents } from './use-guest-events'
 import { SHARED_ORDER_FACES, useTableServices } from './use-table-services'
 
@@ -380,6 +381,8 @@ export function GuestMenu(props: GuestMenuProps) {
           ),
     [snapshot, live, locale, now, tableToken, sharedOrder],
   )
+  // The phone's status bar takes the venue's background (#816).
+  useVenueThemeColor(view?.theme ?? null)
   // The card form looks as the venue's General does (#258, D130): from the snapshot's view, so the
   // page reads no database (rule 4).
   const cardLook = useMemo(() => {

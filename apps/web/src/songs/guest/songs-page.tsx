@@ -23,6 +23,7 @@ import { FONT_STACKS } from '@/fonts'
 import { cleanAddressBar } from '../../connectors/card-forms'
 import { CDN_BASE } from '../../guest/cdn'
 import { buildContext, chooseLocale } from '../../guest/context'
+import { useVenueThemeColor } from '../../guest/theme-color'
 import {
   type GuestAddress,
   GuestLoadError,
@@ -156,6 +157,8 @@ export function SongsPage({ address }: { readonly address: GuestAddress }) {
           ),
     [snapshot, locale, now],
   )
+  // The phone's status bar takes the venue's background (#816).
+  useVenueThemeColor(view?.theme ?? null)
   const look = useMemo(
     () => (snapshot === null ? null : cardLookFor(snapshot, locale)),
     [snapshot, locale],
