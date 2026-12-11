@@ -126,6 +126,99 @@ function Panel({
 }
 
 /**
+ * The optional address the **payment provider** sends its own confirmation of the payment to
+ * (D189 points 1 and 6a). Optional and never required: an empty field asks, holds, queues and
+ * captures exactly as before, and nothing is withheld or disabled for want of it. It shows whatever
+ * the venue does about names, because the DJ never sees this one.
+ *
+ * **One field for both the steps that take money on this screen**: the ask, and the offer on a song
+ * the DJ already has, where the greeting is what is paid for (D200). The same label, the same hint,
+ * the same judgement and the same place — the last field of its step, with only the standing hints
+ * between it and the send — because it is the same thing being asked for, and a second copy of it
+ * would be free to drift from this one.
+ *
+ * It is never drawn where nothing is paid for: there is no payment to confirm, and the command keeps
+ * no address on a free row at all (D196, D189 point 8a), so the field would ask for one only to
+ * throw it away. Each step decides that for itself and passes it in.
+ */
+function useReceiptEmail(songs: Binding) {
+  const field = useRef<HTMLInputElement>(null)
+  // Nothing is checked while they type (D189 point 6a, Menu design's rule): the address is looked at
+  // when they leave the field and when they send, and the error shows only from then on.
+  const [checked, setChecked] = useState(false)
+  return {
+    field,
+    wrong: checked && songEmailLooksWrong(songs.email),
+    // Typing is a correction in progress: it clears the error at once and puts the field back to
+    // unchecked, so a reader is not told the same thing again on every key and a new mistake waits
+    // for them to leave the field.
+    type: (value: string) => {
+      setChecked(false)
+      songs.setEmail(value)
+    },
+    leave: () => setChecked(true),
+    /**
+     * Whether the send must wait: a send is the other moment the address is looked at, so something
+     * that is not an address holds it and says so, and emptying the field is the way on, since it is
+     * optional. The focus goes to the field, because on a narrow phone their thumb is on the button
+     * and the error is above the fold: the browser scrolls it into view, and a reader hears the
+     * label, the hint and the error from the field's own description.
+     */
+    holdsTheSend: () => {
+      if (!songEmailLooksWrong(songs.email)) return false
+      setChecked(true)
+      field.current?.focus()
+      return true
+    },
+  }
+}
+
+function ReceiptEmail({
+  id,
+  songs,
+  words,
+  email,
+}: {
+  /** The step's own id, so the field, its hint and its error are named within that step. */
+  readonly id: string
+  readonly songs: Binding
+  readonly words: Words['decide']
+  readonly email: ReturnType<typeof useReceiptEmail>
+}) {
+  return (
+    <div className="sg-field">
+      <label className="sg-label" htmlFor={`${id}-email`}>
+        {words.emailLabel}
+      </label>
+      <input
+        id={`${id}-email`}
+        ref={email.field}
+        className="sg-input"
+        type="email"
+        inputMode="email"
+        autoComplete="email"
+        maxLength={SONG_LIMITS.email}
+        value={songs.email}
+        onChange={(event) => email.type(event.target.value)}
+        onBlur={email.leave}
+        aria-invalid={email.wrong ? true : undefined}
+        // The error joins the hint's description only while it shows, so a reader hears the hint
+        // alone until there is something wrong to say.
+        aria-describedby={email.wrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`}
+      />
+      <p id={`${id}-email-hint`} className="sg-hint">
+        {words.emailHint}
+      </p>
+      {email.wrong ? (
+        <p id={`${id}-email-error`} role="alert" className="sg-refusal">
+          {words.emailInvalid}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
  * The provider's mark and its link out, once for each block that shows provider-sourced titles
  * (search, decide, the room's list, their own requests) and never on a row (D182 point 6,
  * Martin 12-04). The terms link is a separate piece, `SongTerms`, shown once on the page.
@@ -276,10 +369,16 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
  * request, and takes no money, so deriving the offer from either would decide this screen by the
  * money the song does not cost. What decides it is the venue's own two switches, below.
  *
- * **Nothing of the waiting step survives the tap**: no price line, no kind choice, no address
- * field, no same-song line and no send for the request — none of them is true of this song any
- * more. The song's title stays, so the guest can see what the offer is about, and the way to
- * another song stays with it; no button declines the offer, leaving by that one being the way out.
+ * **Nothing of the waiting step survives the tap**: no price line, no kind choice, no same-song
+ * line and no send for the request — none of them is true of this song any more. The song's title
+ * stays, so the guest can see what the offer is about, and the way to another song stays with it;
+ * no button declines the offer, leaving by that one being the way out.
+ *
+ * **The address field comes back where the greeting is sold**, as the step's last field, because
+ * there is a payment again and it is the same thing being asked for as in the ask (D189 point 1);
+ * it is the ask's own field, through `useReceiptEmail`. Where the venue gives this kind of greeting
+ * away there is no payment and no field, and the command keeps no address on that row either
+ * (D189 point 8a), so nothing turns on the screen having hidden it.
  *
  * **The words the guest had typed are in the offer's field**, where they can see them, and they
  * travel when the guest presses the offer's own send: nothing is held on the tap (D200), so nothing
@@ -299,6 +398,7 @@ function WithDj({
   readonly locale: SongsHostProps['view']['locale']
 }) {
   const id = useId()
+  const email = useReceiptEmail(songs)
   const note = useRef<HTMLParagraphElement>(null)
   // The button that had the focus is gone with the request's send, so the focus goes to the line
   // that says why: without it the focus falls to the page body and a reader hears nothing (the
@@ -355,6 +455,9 @@ function WithDj({
                 : words.greetingOnly.hint(priceText)}
             </p>
           </div>
+          {priceText === null ? null : (
+            <ReceiptEmail id={id} songs={songs} words={words.decide} email={email} />
+          )}
           {/* A greeting given away holds nothing, so the hold rule has nothing to say (D196). */}
           {priceText === null ? null : (
             <HoldRule words={words} minutes={state.releaseMinutes} withDj />
@@ -365,7 +468,15 @@ function WithDj({
             data-testid="with-dj-send"
             disabled={songs.asking || songs.greeting.trim() === ''}
             aria-busy={songs.asking}
-            onClick={() => songs.ask()}
+            // `buyGreeting`, not `ask`: this guest's backing of the request is already written, by
+            // the tap that offered this, and the ask refuses a session that holds one. What is sold
+            // here is the greeting on that backing row (D200), which is its own command.
+            onClick={() => {
+              // A greeting the venue gives away has no field to look at and no payment to confirm,
+              // so the send never waits on an address.
+              if (priceText !== null && email.holdsTheSend()) return
+              songs.buyGreeting(songs.greeting)
+            }}
           >
             {songs.asking
               ? words.decide.sending
@@ -393,11 +504,7 @@ function Decide({
 }) {
   const id = useId()
   const heading = useRef<HTMLHeadingElement>(null)
-  const emailField = useRef<HTMLInputElement>(null)
-  // Nothing is checked while he types (D189 point 6a, Menu design's rule): the address is looked at
-  // when he leaves the field and when he sends, and the error shows only from then on.
-  const [emailChecked, setEmailChecked] = useState(false)
-  const emailWrong = emailChecked && songEmailLooksWrong(songs.email)
+  const email = useReceiptEmail(songs)
   const picked = songs.picked
   const price = state.price
   // The guest's choice of a free request beside a price (D162, #992), kept as the song it was made
@@ -545,55 +652,12 @@ function Decide({
           </p>
         </div>
       )}
-      {/* The optional address the **payment provider** sends its own confirmation of the payment to
-          (D189 points 1 and 6a). Optional and never required: an empty field asks, holds, queues and
-          captures exactly as before, and nothing here is withheld or disabled for want of it. It
-          is the last field of the step, with only the standing hints — the same-song line and the
-          hold rule — between it and the send button, because it is about the payment where the name
-          and the greeting are about what the DJ sees; with greetings off it falls straight after the
-          name. It shows whatever the venue does about names, because the DJ never
-          sees this one. **Not where the request is free** (D196): there is no payment to confirm,
-          and the command keeps no address on a free row at all (D189 point 8a), so the field would
-          ask for one only to throw it away. */}
-      {free ? null : (
-        <div className="sg-field">
-          <label className="sg-label" htmlFor={`${id}-email`}>
-            {words.decide.emailLabel}
-          </label>
-          <input
-            id={`${id}-email`}
-            ref={emailField}
-            className="sg-input"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            maxLength={SONG_LIMITS.email}
-            value={songs.email}
-            // Typing is a correction in progress: it clears the error at once and puts the field
-            // back to unchecked, so a reader is not told the same thing again on every key and a
-            // new mistake waits for them to leave the field.
-            onChange={(event) => {
-              setEmailChecked(false)
-              songs.setEmail(event.target.value)
-            }}
-            onBlur={() => setEmailChecked(true)}
-            aria-invalid={emailWrong ? true : undefined}
-            // The error joins the hint's description only while it shows, so a reader hears the hint
-            // alone until there is something wrong to say.
-            aria-describedby={
-              emailWrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`
-            }
-          />
-          <p id={`${id}-email-hint`} className="sg-hint">
-            {words.decide.emailHint}
-          </p>
-          {emailWrong ? (
-            <p id={`${id}-email-error`} role="alert" className="sg-refusal">
-              {words.decide.emailInvalid}
-            </p>
-          ) : null}
-        </div>
-      )}
+      {/* The address field is the last field of the step, with only the standing hints — the
+          same-song line and the hold rule — between it and the send button, because it is about the
+          payment where the name and the greeting are about what the DJ sees; with greetings off it
+          falls straight after the name. It is not drawn where the request is free (D196), which is
+          `useReceiptEmail`'s own reason. */}
+      {free ? null : <ReceiptEmail id={id} songs={songs} words={words.decide} email={email} />}
       <p className="sg-hint sg-top-14">
         {free ? words.decide.sameSongFree : words.decide.sameSong}
       </p>
@@ -610,17 +674,9 @@ function Decide({
         disabled={songs.asking}
         aria-busy={songs.asking}
         onClick={() => {
-          // A send is the other moment the address is looked at: something that is not an address
-          // holds the send and says so, and emptying the field is the way on, since it is optional.
-          // The focus goes to the field, because on a narrow phone his thumb is on the button and
-          // the error is above the fold: the browser scrolls it into view, and a reader hears the
-          // label, the hint and the error from the field's own description. A free request has no
-          // field to look at and no payment to confirm, so the send never waits on one (D196).
-          if (!free && songEmailLooksWrong(songs.email)) {
-            setEmailChecked(true)
-            emailField.current?.focus()
-            return
-          }
+          // A free request has no field to look at and no payment to confirm, so the send never
+          // waits on an address (D196).
+          if (!free && email.holdsTheSend()) return
           // Only a chosen free request says so: the ordinary ask carries nothing extra (#992).
           if (chosenFree) songs.ask({ free: true })
           else songs.ask()

@@ -322,6 +322,15 @@ export const SongBuyGreetingRequestSchema = z.strictObject({
   actionId: z.uuid(),
   songRequestId: idSchema('sq'),
   greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting),
+  /**
+   * The address the payment provider sends its own confirmation of the payment to, where they left
+   * one (D189 points 1 and 2) — the ask's own field, on this step too, because a guest who buys a
+   * greeting on a song the DJ already has pays real money and the receipt is the only record they
+   * get. Left out for none, which is the ordinary case; one that is not an address is refused with
+   * the step's own refusal and never stored. **Never sent on to the provider for a greeting the
+   * venue gives away**, which the command decides and not this page (D196, D189 point 8a).
+   */
+  receiptEmail: SongReceiptEmailSchema.optional(),
 })
 
 export type SongBuyGreetingRequest = z.output<typeof SongBuyGreetingRequestSchema>
@@ -689,8 +698,18 @@ export interface SongsBinding {
   readonly resendTiedGreeting: (songRequestId: string, words: string) => void
   /** The id of the request being sent again, or null. */
   readonly resendingTied: string | null
+  /**
+   * Buys the greeting the tap's answer offered on a song the DJ already has (D200): the words, and
+   * nothing else — the request the tap recorded is the host's to remember, not the screen's. The
+   * song was not charged for, so what this opens is the greeting's own card step, and nothing at all
+   * where the venue gives that kind away (D196, D72: the screen moves on what the host reads back).
+   * It is not `ask`: the ask refuses a guest who already backs the request, which a tap on a song
+   * with the DJ has just made them.
+   */
+  readonly buyGreeting: (words: string) => void
   /** Sends the request; the screen shows it only once the host reads it back as his. */
   readonly ask: (options?: { readonly free?: boolean }) => void
+  /** A send of this step is in flight: the ask, or the greeting bought from the with-DJ offer. */
   readonly asking: boolean
   /** Why the last ask or withdrawal was refused, or null. */
   readonly refusal: GuestSongRefusal | null

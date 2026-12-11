@@ -268,6 +268,12 @@ export interface BuyBackingGreetingInput extends Scope {
   readonly sessionHash: string
   readonly songRequestId: string
   readonly greetingText: string
+  /**
+   * The address the payment provider sends its own confirmation of the payment to, where this
+   * guest left one (D189 points 1 and 2); null or left out for none. The command keeps it only
+   * where the greeting is paid for, so a given-away greeting stores none (D189 point 8a).
+   */
+  readonly receiptEmail?: string | null
 }
 
 /**
@@ -290,6 +296,7 @@ export async function buyBackingGreeting(
       sessionHash: input.sessionHash,
       songRequestId: input.songRequestId,
       greetingText: input.greetingText,
+      ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),

@@ -947,6 +947,13 @@ export interface BuyBackingGreetingRequest {
    * payment.
    */
   readonly handleHash?: string | null
+  /**
+   * The address the payment provider sends its own confirmation of the payment to, where the guest
+   * left one (D189 points 1 and 2), as the ask takes one. Optional and never required. **Kept only
+   * where this greeting is paid for**: the expression below is what decides that, not the screen
+   * that drew the field (D189 point 8a).
+   */
+  readonly receiptEmail?: string | null
 }
 
 /**
@@ -1050,6 +1057,11 @@ export async function buyBackingSongGreeting(
       greetingBy: null,
       greetingAt: null,
       greetingResent: false,
+      // The provider's own confirmation goes to the address this guest left, and a greeting the
+      // venue gives away has no provider payment to confirm, so it keeps none (D189 points 2 and
+      // 8a). The decision is here and not on the screen: a field the page drew anyway, or a page
+      // that sent an address with a free greeting, still leaves nothing stored.
+      receiptEmail: free ? null : (command.receiptEmail ?? null),
       ...stx.provenance,
     })
     .where(and(eq(songSupports.tenantId, stx.tenantId), eq(songSupports.id, backing.id)))

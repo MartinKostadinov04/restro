@@ -80,6 +80,7 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     sentGreetingWords: () => undefined,
     resendTiedGreeting: vi.fn(),
     resendingTied: null,
+    buyGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,
     refusal: null,

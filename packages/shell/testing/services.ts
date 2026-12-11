@@ -57,6 +57,7 @@ export function stubSongs(): SongsBinding {
     sentGreetingWords: () => undefined,
     resendTiedGreeting: noop,
     resendingTied: null,
+    buyGreeting: noop,
     ask: noop,
     asking: false,
     refusal: null,

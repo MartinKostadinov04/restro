@@ -169,6 +169,47 @@ describe('POST /api/songs/buy-greeting (#1065 point 2)', () => {
     expect(buyBackingGreeting).not.toHaveBeenCalled()
   })
 
+  // D189 point 1: the address the guest may leave for the provider's own confirmation of this
+  // payment. The door carries it where there is one and leaves the key out where there is none, so
+  // the command's own `?? null` is what decides, not a key the door invented.
+  it("carries the guest's address where they left one, and no key at all where they did not", async () => {
+    buyBackingGreeting.mockResolvedValue({
+      status: 'accepted',
+      actionId: 'a',
+      details: { songRequestId, free: false, greetingState: 'waiting' },
+      paymentHandle: HANDLE,
+    })
+    await handleSongBuyGreeting(post(body({ receiptEmail: 'mira@example.test' })), { pool })
+    const withOne = buyBackingGreeting.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(withOne.receiptEmail).toBe('mira@example.test')
+
+    buyBackingGreeting.mockClear()
+    await handleSongBuyGreeting(post(body()), { pool })
+    const without = buyBackingGreeting.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(Object.keys(without)).not.toContain('receiptEmail')
+  })
+
+  // The address is judged at the boundary, as the ask's is (D189 point 1a, #915): what the provider
+  // would refuse never reaches a payment, and the greeting is not lost to it.
+  it('refuses an address that is not one, without calling the command', async () => {
+    const response = await handleSongBuyGreeting(post(body({ receiptEmail: 'mira@' })), { pool })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ ok: false, refusal: 'invalid_request' })
+    expect(buyBackingGreeting).not.toHaveBeenCalled()
+  })
+
+  // The schema stays strict with the address in it (#1066's own reason: a page cannot smuggle an
+  // amount). An unknown key is still a body that is not one.
+  it('refuses a key it does not know, the address notwithstanding', async () => {
+    const response = await handleSongBuyGreeting(
+      post(body({ receiptEmail: 'mira@example.test', greetingMinor: 1 })),
+      { pool },
+    )
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ ok: false, refusal: 'invalid_request' })
+    expect(buyBackingGreeting).not.toHaveBeenCalled()
+  })
+
   it('refuses a guest with no session of their own, without calling the command', async () => {
     const response = await handleSongBuyGreeting(post(body(), { signedIn: false }), { pool })
     expect(response.status).toBe(409)

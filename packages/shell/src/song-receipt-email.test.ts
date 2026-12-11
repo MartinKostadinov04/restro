@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SONG_LIMITS,
   SongAskRequestSchema,
+  SongBuyGreetingRequestSchema,
   SongReceiptEmailSchema,
   SongSupportRequestSchema,
   songEmailLooksWrong,
@@ -49,6 +50,20 @@ const words = (locale: Locale) => {
   const { decide } = stringsFor(locale).songs
   return [decide.emailLabel, decide.emailHint, decide.emailInvalid]
 }
+
+/**
+ * The words sent from the offer on a song the DJ already has (D200, #1062): a greeting of a
+ * backer's own is sold at the venue's tied price, so that payment takes the address too.
+ */
+const greeting = (over: Record<string, unknown> = {}) =>
+  SongBuyGreetingRequestSchema.safeParse({
+    organization: ORG,
+    venue: VENUE,
+    actionId: ACTION,
+    songRequestId: REQUEST,
+    greetingText: 'Happy birthday, Mira',
+    ...over,
+  })
 
 describe("the guest's optional email on the pay step (#883)", () => {
   it('says the words Menu design wrote, in English, to the letter', () => {
@@ -113,8 +128,8 @@ describe("the guest's optional email on the pay step (#883)", () => {
     }
   })
 
-  it('carries the address on both wire shapes, and refuses one that is not an address', () => {
-    for (const parse of [ask, support]) {
+  it('carries the address on every wire shape that pays, and refuses one that is not an address', () => {
+    for (const parse of [ask, support, greeting]) {
       // Absent is the ordinary case: the field is optional and never required.
       expect(parse().success).toBe(true)
       const withOne = parse({ receiptEmail: ' guest@example.com ' })
@@ -125,5 +140,14 @@ describe("the guest's optional email on the pay step (#883)", () => {
       expect(parse({ receiptEmail: '' }).success).toBe(false)
       expect(parse({ receiptEmail: null }).success).toBe(false)
     }
+  })
+
+  // **The greeting's shape stays strict with the address in it** (#1062's third merge gate, #1066's
+  // own reason): a page may not smuggle what the greeting costs, and adding a field it may send is
+  // not a reason to start accepting fields it may not. Guardrails only tighten (D67).
+  it('still refuses a key it does not know on the greeting’s shape, address and all', () => {
+    expect(greeting({ receiptEmail: 'guest@example.com' }).success).toBe(true)
+    expect(greeting({ receiptEmail: 'guest@example.com', greetingMinor: 1 }).success).toBe(false)
+    expect(greeting({ amountMinor: 1 }).success).toBe(false)
   })
 })

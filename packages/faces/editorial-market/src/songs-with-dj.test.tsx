@@ -4,8 +4,11 @@
 //
 //   - before the tap nothing changes: the ordinary decide step, with its price line and its send;
 //   - after it, the line that says the song is already with the DJ, in a live region with the
-//     focus on it, and none of the waiting step left — no price line, no kind choice, no address
-//     field, no same-song line, no send for the request;
+//     focus on it, and none of the waiting step left — no price line, no kind choice, no same-song
+//     line, no send for the request;
+//   - the offer's send is `buyGreeting` and never the ask, which refuses a session that already
+//     holds a backing row (#1062's first merge gate), and the optional address rides with it where
+//     the greeting is sold and nowhere else;
 //   - the greeting offered in the song's place: priced where the venue prices tied greetings, free
 //     where it gives them away and has set no price, and absent where it takes none;
 //   - **the gate reads the venue's two switches and never the song's money**: a venue that gives
@@ -95,6 +98,7 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     sentGreetingWords: () => undefined,
     resendTiedGreeting: vi.fn(),
     resendingTied: null,
+    buyGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,
     refusal: null,
@@ -144,7 +148,6 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     // Nothing of the waiting step is true of this song any more.
     expect(document.querySelector('.sg-price')).toBeNull()
     expect(screen.queryAllByRole('radio')).toHaveLength(0)
-    expect(screen.queryByLabelText(words.decide.emailLabel)).toBeNull()
     expect(screen.queryByText(words.decide.sameSong)).toBeNull()
     expect(screen.queryByText(words.decide.sameSongFree)).toBeNull()
     // The way to another song stays, and no button declines the offer.
@@ -167,7 +170,64 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     const send = offerSend() as HTMLElement
     expect(send.textContent).toBe(words.greetingOnly.send(priceText))
     fireEvent.click(send)
-    expect(songs.ask).toHaveBeenCalledWith()
+    // **`buyGreeting`, and never the ask.** This guest's backing is already written by the tap
+    // that offered this, and the ask refuses exactly that state, so a send through it would be
+    // refused however the screen read (#1062's first merge gate, proved against the real command
+    // in `packages/core/src/service/songs/with-dj-backing.test.ts`).
+    expect(songs.buyGreeting).toHaveBeenCalledWith('Happy birthday')
+    expect(songs.ask).not.toHaveBeenCalled()
+  })
+
+  // **The ask's own address field, where the greeting is sold** (D189 point 1, resolved on #1062 by
+  // the menu design area): the same label and the same hint, which is what "no new strings" means
+  // here — the values are read from the wording owner's file, so a copy of its own would fail this.
+  it('offers the ask’s own address field for the greeting’s payment, as the step’s last field', () => {
+    const songs = draw(locale, { greeting: 'Happy birthday' })
+    const field = screen.getByLabelText(words.decide.emailLabel) as HTMLInputElement
+    expect(field.tagName).toBe('INPUT')
+    expect(field.required).toBe(false)
+    expect(document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      words.decide.emailHint,
+    )
+    fireEvent.change(field, { target: { value: 'mira@example.test' } })
+    expect(songs.setEmail).toHaveBeenCalledWith('mira@example.test')
+
+    // Its place is the ask's: the last field of the step, after the greeting and before the send,
+    // with only the hold rule between it and the button.
+    const greetingField = screen.getByLabelText(words.greetingOnly.label)
+    const send = offerSend() as HTMLElement
+    const after = (one: Node, two: Node) =>
+      Boolean(one.compareDocumentPosition(two) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after(greetingField, field)).toBe(true)
+    expect(after(field, send)).toBe(true)
+  })
+
+  // A greeting the venue gives away takes no money, so there is no payment to confirm and no field
+  // to ask for one. The server drops the address on that row in any case (D189 point 8a), which is
+  // asserted where that decision lives; here it is the screen's half.
+  it('asks for no address where the greeting is given away', () => {
+    draw(locale, { state: GIVES_AWAY, greeting: 'Hello' })
+    expect(screen.getByLabelText(words.greetingOnly.label)).toBeTruthy()
+    expect(screen.queryByLabelText(words.decide.emailLabel)).toBeNull()
+    expect(screen.queryByText(words.decide.emailHint)).toBeNull()
+  })
+
+  // The ask's judgement too, at the same moment: an address that is not one holds the send and says
+  // so in place, and the greeting is not lost to the provider's refusal of it (#915).
+  it('holds the send on an address that is not one, and sends nothing', () => {
+    const songs = draw(locale, { greeting: 'Happy birthday', email: 'mira@' })
+    fireEvent.click(offerSend() as HTMLElement)
+    expect(songs.buyGreeting).not.toHaveBeenCalled()
+    const error = screen.getByText(words.decide.emailInvalid)
+    expect(error.getAttribute('role')).toBe('alert')
+    const field = screen.getByLabelText(words.decide.emailLabel) as HTMLInputElement
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(field)
+    // And nothing about the address stops a guest who left none: it is never required.
+    cleanup()
+    const none = draw(locale, { greeting: 'Happy birthday' })
+    fireEvent.click(offerSend() as HTMLElement)
+    expect(none.buyGreeting).toHaveBeenCalledWith('Happy birthday')
   })
 
   it('sends nothing while the field is empty', () => {

@@ -426,6 +426,7 @@ export async function handleSongBuyGreeting(
       sessionHash: session.hash,
       songRequestId: form.songRequestId,
       greetingText: form.greetingText,
+      ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       queueJobs: holdSteps(),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
