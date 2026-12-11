@@ -360,7 +360,22 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
 
   // First: the recovery pass runs over every payment of the database.
   it('raises the 48-hour warning once, however often the recovery pass runs', async () => {
-    const { reservationId } = await held()
+    const { reservationId, paymentId } = await held()
+    // Another venue's `warned` entry carrying the same payment id holds nothing back (#1050): the
+    // sub-select names the payment's own venue in full. Read as a bare name, it bound to the
+    // entry's own venue and matched any, and this warning would never have been raised.
+    const other = await provisionVenue(pool, tenantId, {
+      name: 'Друг клуб',
+      slug: testSlug('pp-pending-other'),
+    })
+    await query(
+      `insert into restro.log_entries
+         (tenant_id, venue_id, service_date, kind, payment_id, to_state, details, retention,
+          source, actor, job_id)
+       values ($1, $2, current_date, 'reservation.prepayment', $3, 'warned', '{}'::jsonb, 'night',
+               'worker', 'system', 'test-seed')`,
+      [tenantId, other.id, paymentId],
+    )
 
     const first = await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
     expect(first.warned).toBe(1)
