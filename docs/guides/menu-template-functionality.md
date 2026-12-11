@@ -315,9 +315,9 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 | `takeBack` | The share screen: give this phone's own part back | Вземи частта си обратно | Take my part back |
 | `showOthers` | The share screen: the QR code and the link | Покажи на останалите | Show the others |
 | `invite` | Under them | Останалите сканират този код или отварят връзката, за да платят своята част. | The others scan this code, or open the link, to pay their part. |
-| `waiting` | This phone's part is held, the others' are not | Твоята част е готова. Изчакваме останалите. | Your part is ready. Waiting for the others. |
+| `waiting` | This phone's part is held, the others' are not | Вашата част е готова. Изчакваме останалите. | Your part is ready. Waiting for the others. |
 | `closing` | Covered: the bill is being paid | Цялата сума е събрана. Сметката се плаща… | The whole amount is covered. Paying the bill… |
-| `releasing` | This phone's part is being given back | Частта ти се връща… | Giving your part back… |
+| `releasing` | This phone's part is being given back | Частта ви се връща… | Giving your part back… |
 | `settled` | The table paid, on a phone with no part of its own | Сметката е платена. | The bill is paid. |
 | `nothingCharged` | Ended: the time ran out, staff cancelled, or the part came back | Нищо не е таксувано. | Nothing was charged. |
 | `billChanged` | Ended: the bill changed under the share | Сметката се промени. Нищо не е таксувано. | The bill changed. Nothing was charged. |
