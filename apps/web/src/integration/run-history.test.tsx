@@ -625,7 +625,7 @@ describe('the run history of a floor read (#942)', () => {
       code: 'run_interrupted',
       status: 'failed',
       en: 'This run never finished, so Restro marked it as failed. The next one runs as usual.',
-      bg: 'Това изпълнение така и не завърши, затова Restro го отбеляза като неуспешно. Следващото минава както обикновено.',
+      bg: 'Това изпълнение така и не завърши, затова Restro го отбеляза като неуспешно. Следващото ще се изпълни както обикновено.',
     },
     {
       code: 'some_future_code',
