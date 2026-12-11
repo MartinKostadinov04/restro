@@ -50,6 +50,7 @@ export function VenueMoreMenu({
             type="button"
             variant="outline"
             size="icon"
+            className="size-11"
             aria-label={tMore('more')}
             data-testid="venue-more"
           >
