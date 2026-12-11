@@ -243,7 +243,11 @@ export interface KindRule {
    * same one (D120: keyed per pause, a pause that returns within 10 minutes is the same pause).
    */
   readonly backAfterMs: number
-  /** It ends by itself (a pause lifting), so nobody presses Done on it. */
+  /**
+   * It ends by itself (a pause lifting), so nobody presses Done on it. When Restro closes it, each
+   * receiver told it began is told it is over: "back" for a kind with `back`, else a resolved notice
+   * on the next pass (#1060). A person's close is never announced.
+   */
   readonly closesItself: boolean
   /**
    * Only a staff answer closes it, never the end of the night: a card hold still waits on the
@@ -408,7 +412,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // (about 90 seconds) before raising it, so the team is told at once, at any hour (guests' money
   // may stay held at night as by day), and reminded hourly, 3 times at most, as a pause is: only a
   // fix of ours ends it, and nobody at a venue can act on it. It closes by itself on the phase's
-  // first good pass, so nobody presses Done.
+  // first good pass, so nobody presses Done, and the team is then told it is resolved (#1060).
   [PAYMENT_RECOVERY_FAILING_KIND]: {
     ...NOBODY,
     team: {
