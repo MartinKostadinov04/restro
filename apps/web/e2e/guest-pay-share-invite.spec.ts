@@ -149,7 +149,7 @@ async function startShare(request: APIRequestContext): Promise<string> {
 
 /** The amounts a line names, in order, whichever language writes them ("0,00 €" or "€0.00"). */
 function amountsOf(text: string | null): string[] {
-  return (text ?? '').match(/d+[.,]d{2}/g)?.map((amount) => amount.replace(',', '.')) ?? []
+  return (text ?? '').match(/\d+[.,]\d{2}/g)?.map((amount) => amount.replace(',', '.')) ?? []
 }
 
 /** A page of a fresh browser context: no storage, no table it ever saw. */
