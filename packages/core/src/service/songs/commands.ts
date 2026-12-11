@@ -218,6 +218,12 @@ export const SONG_COMMANDS = {
        * Left out where the venue gives this kind of greeting away, which opens no payment.
        */
       handleHash: handleHash.optional(),
+      /**
+       * The address the provider sends its own confirmation of the payment to, where the guest left
+       * one (D189 points 1 and 2), as the ask takes one. The handler keeps it only where the
+       * greeting is paid for.
+       */
+      receiptEmail: receiptEmail.optional(),
     }),
     origins: ['guest'],
     permission: null,

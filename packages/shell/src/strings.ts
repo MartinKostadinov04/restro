@@ -640,6 +640,18 @@ export interface SongStrings {
     readonly kindPaidHint: string
     readonly kindFree: string
     readonly kindFreeHint: string
+    /**
+     * The DJ already has this song, so asking for it takes nothing (D200). It stands in place of
+     * the price line, the kind choice, the same-song line and the send button, and it is always
+     * shown on that path. It gives no time, makes no reading-order promise and says nothing about
+     * anybody else's money, and it reads true before the tap as well as after.
+     */
+    readonly withDj: string
+    /**
+     * Under it, only where a greeting is offered: the venue takes greetings tied to a song (D169)
+     * and either has a price for one or gives that kind away (D196).
+     */
+    readonly withDjOffer: string
   }
   /** A greeting sent on its own, with no song under it (D169). */
   readonly greetingOnly: {
@@ -652,11 +664,24 @@ export interface SongStrings {
     /** The button where the greeting is free (D196): it names no amount. */
     readonly sendFree: string
   }
-  readonly hold: { readonly rule: (minutes: number) => string }
+  readonly hold: {
+    readonly rule: (minutes: number) => string
+    /**
+     * In place of `rule` wherever the greeting bought on a song the DJ already has is held (D200):
+     * under that offer, and on the guest's own row. Nothing is taken for the song on that path, so
+     * the hold is the greeting's and ends with the DJ's answer to it.
+     */
+    readonly ruleWithDj: (minutes: number) => string
+  }
   readonly card: {
     readonly title: string
     readonly preparing: string
     readonly text: string
+    /**
+     * In place of `text` on the card step of a greeting bought on a song the DJ already has (D200).
+     * `text` says the request joins the queue, which is false there: the DJ has the song already.
+     */
+    readonly textGreeting: string
     readonly by: (time: string) => string
     readonly pay: (price: string) => string
     readonly failed: string
@@ -1612,6 +1637,8 @@ const EN: Strings = {
       kindPaidHint: 'It goes ahead of every free request.',
       kindFree: 'Free',
       kindFreeHint: 'It waits behind every paid request.',
+      withDj: 'This song is already with the DJ, so asking for it costs nothing.',
+      withDjOffer: 'Would you like to send a greeting with it?',
     },
     greetingOnly: {
       title: 'Send a greeting',
@@ -1624,11 +1651,15 @@ const EN: Strings = {
     hold: {
       rule: (minutes) =>
         `Nothing is taken until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
+      ruleWithDj: (minutes) =>
+        `Nothing is taken unless the DJ reads your greeting. Until then the money is held on your card, and if the song plays first or ${minutes} minutes pass, we release it.`,
     },
     card: {
       title: 'Finish paying',
       preparing: 'Getting the payment ready…',
       text: 'Pay with your card, Apple Pay or Google Pay. Your request joins the queue once the money is held.',
+      textGreeting:
+        'Pay with your card, Apple Pay or Google Pay. Your greeting goes to the DJ once the money is held.',
       by: (time) => `Finish by ${time}.`,
       pay: (price) => `Confirm ${price}`,
       failed: 'The card form could not load. Reload the page and try again.',
@@ -2371,6 +2402,8 @@ const BG: Strings = {
       kindPaidHint: 'Минава пред всички безплатни заявки.',
       kindFree: 'Безплатно',
       kindFreeHint: 'Чака след всички платени заявки.',
+      withDj: 'Тази песен вече е при диджея, така че да я поискате не струва нищо.',
+      withDjOffer: 'Искате ли да изпратите поздрав с нея?',
     },
     greetingOnly: {
       title: 'Изпрати поздрав',
@@ -2383,11 +2416,15 @@ const BG: Strings = {
     hold: {
       rule: (minutes) =>
         `Нищо не се взема, докато диджеят не пусне песента или не прочете поздрава. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
+      ruleWithDj: (minutes) =>
+        `Нищо не се взема, освен ако диджеят не прочете поздрава ви. Дотогава сумата е запазена по картата ви, а ако песента бъде пусната преди това или минат ${minutes} минути, я освобождаваме.`,
     },
     card: {
       title: 'Довършете плащането',
       preparing: 'Подготвяме плащането…',
       text: 'Платете с карта, Apple Pay или Google Pay. Заявката влиза в опашката, щом сумата бъде запазена.',
+      textGreeting:
+        'Платете с карта, Apple Pay или Google Pay. Поздравът отива при диджея, щом сумата бъде запазена.',
       by: (time) => `Довършете до ${time}.`,
       pay: (price) => `Потвърди ${price}`,
       failed: 'Формата за картата не се зареди. Презаредете страницата и опитайте пак.',

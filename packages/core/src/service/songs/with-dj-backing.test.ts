@@ -137,7 +137,12 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
    * every time, as the guest's page mints one for every send, and the command leaves it unused
    * where the venue gives this kind of greeting away.
    */
-  const buyGreeting = (who: string, id: string, words: string = WORDS) =>
+  const buyGreeting = (
+    who: string,
+    id: string,
+    words: string = WORDS,
+    options: { readonly receiptEmail?: string } = {},
+  ) =>
     run(
       {
         type: 'song_request.buy_backing_greeting',
@@ -146,11 +151,17 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
         songRequestId: id,
         greetingText: words,
         handleHash: handleOf(who),
+        ...(options.receiptEmail === undefined ? {} : { receiptEmail: options.receiptEmail }),
       },
       guest(),
     )
-  const boughtGreeting = async (who: string, id: string, words: string = WORDS) => {
-    const result = await buyGreeting(who, id, words)
+  const boughtGreeting = async (
+    who: string,
+    id: string,
+    words: string = WORDS,
+    options: { readonly receiptEmail?: string } = {},
+  ) => {
+    const result = await buyGreeting(who, id, words, options)
     expect(result.status, `${who} buys the words: ${JSON.stringify(result)}`).toBe('accepted')
     return (result as { details: Record<string, unknown> }).details
   }
@@ -180,7 +191,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     (
       await rows(
         `select is_free, amount_minor::int as amount_minor, greeting_minor::int as greeting_minor,
-                payment_id, greeting_text, greeting_state, greeting_by, greeting_resent, withdrawn_at
+                payment_id, greeting_text, greeting_state, greeting_by, greeting_resent,
+                receipt_email, withdrawn_at
            from restro.song_supports where song_request_id = $1 and guest_session_hash = $2`,
         [id, sessionOf(who)],
       )
@@ -194,6 +206,7 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
           greeting_state: string | null
           greeting_by: string | null
           greeting_resent: boolean
+          receipt_email: string | null
           withdrawn_at: Date | null
         }
       | undefined
@@ -601,6 +614,68 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
       // The asker's own greeting state, which this guest's words never became.
       greeting_state: null,
     })
+  })
+
+  // **The send the offer's button makes, on the state the ask refuses** (#1062's first merge gate).
+  // The guest's backing is already written by the tap that offered this, so the ask has nothing to
+  // give them: it refuses the second tap as `already_supporting`, which is why the offer's button
+  // cannot be the ask's. Both halves are driven on one session here, so the contrast is read from
+  // the live commands rather than from a comment about them — move the offer's button back to the
+  // ask and this test says what the guest would see.
+  it("refuses the ask a backer's second tap, and takes the same words through the offer's own send", async () => {
+    const { id, songId } = await withDj('mitko', true)
+    await tapAccepted('nadia', songId)
+
+    expect(await tap('nadia', songId, { greetingText: WORDS })).toMatchObject({
+      status: 'refused',
+      code: 'already_supporting',
+    })
+
+    const details = await boughtGreeting('nadia', id)
+    expect(details).toMatchObject({ free: false, greetingState: 'waiting' })
+    expect(await supportRow(id, 'nadia')).toMatchObject({
+      greeting_text: WORDS,
+      greeting_state: 'waiting',
+      greeting_minor: GREETING_MINOR,
+    })
+  })
+
+  // **The address, and the one expression that decides it** (D189 points 1, 2 and 8a; #1062's
+  // second merge gate): a paid greeting keeps what the guest left for the provider's confirmation,
+  // and a greeting the venue gives away keeps nothing — asserted on the row the worker reads, with
+  // the address sent anyway, because the rule is the command's and not the screen's.
+  it("keeps a paid greeting's address for the provider, and none where the kind is given away", async () => {
+    const { id, songId } = await withDj('ognyan', true)
+    await tapAccepted('plamen', songId)
+    await boughtGreeting('plamen', id, WORDS, { receiptEmail: 'plamen@example.test' })
+    expect(await supportRow(id, 'plamen')).toMatchObject({
+      is_free: false,
+      greeting_minor: GREETING_MINOR,
+      receipt_email: 'plamen@example.test',
+    })
+    // The asker's own row is not a party to this guest's payment, so it keeps no address of theirs.
+    expect(await supportRow(id, 'ognyan')).toMatchObject({ receipt_email: null })
+
+    await setPrice(null)
+    await accepted({ type: 'song_settings.set', freeTiedGreetingsOn: true }, person(ownerId))
+    try {
+      const given = await withDj('radost', true)
+      await tapAccepted('stefan', given.songId)
+      expect(
+        await boughtGreeting('stefan', given.id, WORDS, { receiptEmail: 'stefan@example.test' }),
+      ).toMatchObject({ free: true })
+      // No provider payment, so nothing to confirm and nothing kept — whatever the page sent and
+      // whatever field it drew.
+      expect(await supportRow(given.id, 'stefan')).toMatchObject({
+        greeting_text: WORDS,
+        payment_id: null,
+        receipt_email: null,
+      })
+      expect(await paymentCount(given.id)).toBe(0)
+    } finally {
+      await accepted({ type: 'song_settings.set', freeTiedGreetingsOn: false }, person(ownerId))
+      await setPrice(GREETING_MINOR)
+    }
   })
 
   // **One backing, one greeting.** The same send again is a phone whose answer was lost, and finds
