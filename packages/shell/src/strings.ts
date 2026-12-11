@@ -1031,7 +1031,6 @@ export interface BookingLinkStrings {
   }
 }
 
-/** The words of one language. `lang` is the language the strings are really in. */
 /** The links to Restro’s own notice and terms (#812) and to the venue’s notice beside them. */
 export interface LegalLinkStrings {
   /** Restro’s privacy notice. */
@@ -1042,6 +1041,7 @@ export interface LegalLinkStrings {
   readonly venuePrivacy: string
 }
 
+/** The words of one language. `lang` is the language the strings are really in. */
 export interface Strings {
   readonly lang: Locale
   readonly newBadge: string
@@ -2594,7 +2594,7 @@ const BG: Strings = {
   legal: {
     privacy: 'Поверителност',
     terms: 'Условия',
-    venuePrivacy: 'Политика на заведението',
+    venuePrivacy: 'Поверителност на заведението',
   },
 }
 

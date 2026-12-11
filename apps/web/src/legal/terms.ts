@@ -55,7 +55,7 @@ export const TERMS_EN: LegalDocument = {
       blocks: [
         {
           kind: 'p',
-          text: 'To add to your table’s bill, the venue and Restro check your location once, with your consent (see the privacy notice). If you say no, you can still see the menu, pay first where the venue offers it, call a waiter or order from your waiter.',
+          text: 'To add to your table’s bill, the venue and Restro check your location, with your consent (see the privacy notice). If you say no, you can still see the menu, pay first where the venue offers it, call a waiter or order from your waiter.',
         },
       ],
     },
@@ -90,7 +90,7 @@ export const TERMS_EN: LegalDocument = {
             'A request is a request: the DJ decides whether and when to play your song. Nothing promises a time or a place beyond the place the page shows.',
             'When you ask, your money is held, not taken. It is taken only when the DJ marks your song played. It is released, never taken, if the DJ does not play it, if the time shown on the screen passes without a play, or if the night ends first. A release is not a refund: nothing was taken, so nothing goes back.',
             'You can take your request back while it is still waiting, not once it has reached the DJ.',
-            'When others ask for a song that is already in the queue, they ask at the venue’s one price. Nobody can pay their way past anybody.',
+            'Everyone who pays for a request tonight pays the same price. Requests paid for come before free ones, and among them the song with the most money behind it comes first.',
             'A greeting is its own order, at its own price, with its own hold. You can attach it to a song of yours that has not played yet, or order it alone. Nothing you type is read out before the DJ has seen it, and the DJ may refuse it: the money for a refused greeting is released, and you may order another. The money for a greeting is taken only when the DJ marks it said.',
             'If a request asked for with money is not marked at all, you are not charged.',
             'If you give an email, the payment provider sends you its own receipt once the money is taken. It is not a fiscal receipt.',
@@ -218,7 +218,7 @@ export const TERMS_BG: LegalDocument = {
       blocks: [
         {
           kind: 'p',
-          text: 'За да добавите към сметката на масата си, заведението и Restro проверяват местоположението ви еднократно, с вашето съгласие (вижте политиката за поверителност). Ако откажете, пак можете да гледате менюто, да плащате първо там, където заведението предлага това, да извикате сервитьор или да поръчате при сервитьора.',
+          text: 'За да добавите към сметката на масата си, заведението и Restro проверяват местоположението ви с вашето съгласие (вижте политиката за поверителност). Ако откажете, пак можете да гледате менюто, да плащате първо там, където заведението предлага това, да извикате сервитьор или да поръчате при сервитьора.',
         },
       ],
     },
@@ -253,7 +253,7 @@ export const TERMS_BG: LegalDocument = {
             'Заявката е молба: диджеят решава дали и кога да пусне песента ви. Нищо не обещава час или място освен мястото, което показва страницата.',
             'Когато заявите, парите ви се задържат, не се вземат. Вземат се само когато диджеят отбележи песента ви като пусната. Освобождават се и никога не се вземат, ако диджеят не я пусне, ако времето, показано на екрана, мине без пускане или ако вечерта свърши преди това. Освобождаването не е възстановяване: нищо не е взето, така че няма какво да се връща.',
             'Можете да оттеглите заявката си, докато още чака, не и след като е стигнала до диджея.',
-            'Когато други заявят песен, която вече е в опашката, те я заявяват на единствената цена на заведението. Никой не може да изпревари другиго с пари.',
+            'Всеки, който плаща за заявка тази вечер, плаща една и съща цена. Платените заявки са преди безплатните, а сред тях първа е песента, за която са платени най-много пари.',
             'Поздравът е отделна поръчка, с отделна цена и отделно задържане. Можете да го прикачите към своя песен, която още не е пусната, или да го поръчате сам. Нищо написано от вас не се чете на глас, преди диджеят да го е видял, и той може да го откаже: парите за отказан поздрав се освобождават и можете да поръчате друг. Парите за поздрав се вземат само когато диджеят го отбележи като прочетен.',
             'Ако заявка, поискана с пари, изобщо не бъде отбелязана, не се таксувате.',
             'Ако дадете имейл, доставчикът на плащания ви изпраща собствена бележка, щом парите бъдат взети. Тя не е фискален бон.',

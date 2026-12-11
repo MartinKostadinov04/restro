@@ -90,7 +90,7 @@ export const PRIVACY_EN: LegalDocument = {
       blocks: [
         {
           kind: 'p',
-          text: 'When you send an order, start a payment or send a booking request, Cloudflare Turnstile checks that you are not a program. It is invisible: you are never asked to click anything. Cloudflare reads signals from your browser for this, such as your IP address and browser details.',
+          text: 'When you send an order, start a payment or send a booking request, Cloudflare Turnstile checks that you are not a program. Usually you see nothing; only if Cloudflare is unsure does a box appear for you to tap. Cloudflare reads signals from your browser for this, such as your IP address and browser details.',
         },
         {
           kind: 'list',
@@ -338,7 +338,7 @@ export const PRIVACY_BG: LegalDocument = {
       blocks: [
         {
           kind: 'p',
-          text: 'Когато изпращате поръчка, започвате плащане или изпращате заявка за резервация, Cloudflare Turnstile проверява, че не сте програма. Проверката е невидима: никога не ви се иска да натискате нещо. За нея Cloudflare чете сигнали от браузъра ви, например IP адреса и данни за браузъра.',
+          text: 'Когато изпращате поръчка, започвате плащане или изпращате заявка за резервация, Cloudflare Turnstile проверява, че не сте програма. Обикновено не виждате нищо; само ако Cloudflare се съмнява, се показва поле, което да натиснете. За нея Cloudflare чете сигнали от браузъра ви, например IP адреса и данни за браузъра.',
         },
         {
           kind: 'list',
