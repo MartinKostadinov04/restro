@@ -21,12 +21,12 @@
 // one is simply unknown. Both answers are `no-store`. Nothing about the guest (the name, the phone,
 // the email, the note, the address) is logged: only the event and the venue.
 //
-// The limits: a network may send 20 requests, ask about 120 nights and ask how a prepayment
-// stands 1500 times in 10 minutes, then waits 15 minutes (the bad-code limiter's mechanism,
-// `guard/bad-codes.ts`; a club's guests usually book from their own networks, and a request that is
-// the same request again is one row). The page asks about its prepayment every 2 seconds while its
-// card form is open, so that limit allows five guests of one network at once; the handle is 128
-// random bits, so the limit is against load. Turnstile is the real gate on the write.
+// The limits (#975): what a network may send, ask about and poll in 10 minutes before it waits 15
+// is at the constants below, each with the arithmetic behind it, over the volume limiter's window
+// and block (`guard/network-volume.ts`). A network is one address, and a venue's wi-fi or a mobile
+// carrier's NAT is one address for everybody behind it, so every budget there is sized for a crowd
+// and never for one phone. The handle is 128 random bits, so the prepayment limit is against load,
+// not guessing. Turnstile is the real gate on the write.
 //
 // The logic sits here, apart from the route files, so tests can call it with their own pool.
 
@@ -59,7 +59,8 @@ import {
 } from '@restro/shell'
 
 import { clientAddressFrom, serverEnv } from './env'
-import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from './guard/bad-codes'
+import { clientNetwork } from './guard/bad-codes'
+import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { paymentHandleOf, queuePaymentStep, readCapped } from './guest-api'
 import { enqueueJobIn } from './jobs'
 import { logError, logInfo } from './log'
@@ -70,9 +71,9 @@ export interface BookingApiDeps {
   readonly pool: DbPool
   readonly humanCheck: HumanCheck
   readonly now?: () => Date
-  readonly requests?: BadCodeLimiter
-  readonly nights?: BadCodeLimiter
-  readonly payments?: BadCodeLimiter
+  readonly requests?: VolumeLimiter
+  readonly nights?: VolumeLimiter
+  readonly payments?: VolumeLimiter
   /** The key the guest's own link is made with (#579); without it a request gets no link. */
   readonly guestLinkKey?: string
   /** Queues the request's email in the command's transaction (#579); tests pass their own. */
@@ -106,38 +107,47 @@ function refusal(code: BookingRefusal, status: number): Response {
   return json(BookingReplySchema.parse({ ok: false, refusal: code } satisfies BookingReply), status)
 }
 
-/** How many booking requests a network may send in the window before it waits. */
-const REQUEST_LIMITS = {
-  ...BAD_CODE_LIMITS,
-  turnstileAfter: Number.MAX_SAFE_INTEGER,
-  blockAfter: 20,
-}
+/**
+ * How many booking requests one **network** may send in the window before it waits (#975). A
+ * network is the client's address, so a venue's wi-fi is one bucket for the whole room and so is a
+ * mobile carrier's NAT: these are sized for a crowd, never for one phone.
+ *
+ * The ceiling all three are set against is **200 guests behind one address acting in a 10-minute
+ * window** — reservations opening for a big night. That is well above anything pilot scale
+ * produces, and high on purpose: crossing a budget refuses the whole address for fifteen minutes,
+ * and a refused booking costs the venue money. Each figure is then **doubled**, because the
+ * two-bucket sliding window reads traffic bunched across a window's edge at up to twice its real
+ * rate, and the budgets are what pays for that (`guard/network-volume.ts`).
+ *   - **requests:** 200 guests x 3 sends (the request, a correction, a resubmit after a refusal)
+ *     = 600, doubled;
+ *   - **nights:** 200 x 10 nights looked at while choosing a date = 2,000, doubled;
+ *   - **prepayment polls:** 50 of the 200 reach a card step, and each polls every 2 seconds
+ *     (`PREPAYMENT_POLL_MS`, `src/guest/booking-page.tsx`) for up to 2 minutes = 60 polls, so
+ *     50 x 60 = 3,000, doubled.
+ *
+ * The window, the block and how many networks are remembered are `VOLUME_WINDOW`. All three are
+ * exported so that `booking-limits.test.ts` drives the figures that actually run.
+ */
+export const REQUEST_LIMITS: VolumeLimits = { ...VOLUME_WINDOW, blockAfter: 1_200 }
+/** How many nights a network may ask about in the window before it waits; see above. */
+export const NIGHT_LIMITS: VolumeLimits = { ...VOLUME_WINDOW, blockAfter: 4_000 }
+/** How many times a network may ask how a prepayment stands in the window; see above. */
+export const PAYMENT_LIMITS: VolumeLimits = { ...VOLUME_WINDOW, blockAfter: 6_000 }
 
-/** How many nights a network may ask about in the window before it waits. */
-const NIGHT_LIMITS = {
-  ...BAD_CODE_LIMITS,
-  turnstileAfter: Number.MAX_SAFE_INTEGER,
-  blockAfter: 120,
-}
+/** The process's limiters (one web instance at pilot scale), bounded as `VOLUME_WINDOW` says. */
+export const bookingRequests = new VolumeLimiter(REQUEST_LIMITS)
+export const bookingNights = new VolumeLimiter(NIGHT_LIMITS)
+export const bookingPayments = new VolumeLimiter(PAYMENT_LIMITS)
 
-/** How many times a network may ask about a prepayment in the window before it waits. */
-const PAYMENT_LIMITS = {
-  ...BAD_CODE_LIMITS,
-  turnstileAfter: Number.MAX_SAFE_INTEGER,
-  blockAfter: 1500,
-}
-
-/** The process's limiters (one web instance at pilot scale, as the bad-code limiter). */
-export const bookingRequests = new BadCodeLimiter(REQUEST_LIMITS)
-export const bookingNights = new BadCodeLimiter(NIGHT_LIMITS)
-export const bookingPayments = new BadCodeLimiter(PAYMENT_LIMITS)
-
-/** True when the network may go on; counts this ask. */
-function allowed(limiter: BadCodeLimiter, request: Request): boolean {
+/**
+ * True when the network may go on; counts this ask. The venue is logged on the block, so a room
+ * that has gone dark can be found: it is the venue's own id, and nothing of any guest's — the
+ * client's address is not logged here or anywhere, and no guest's email ever reaches a log.
+ */
+function allowed(limiter: VolumeLimiter, request: Request, venueId: string): boolean {
   const network = clientNetwork(request.headers, clientAddressFrom())
-  if (limiter.check(network).kind === 'blocked') return false
-  const { verdict, blockedNow } = limiter.recordWrong(network)
-  if (blockedNow) logInfo('booking_limit_reached', {})
+  const { verdict, blockedNow } = limiter.record(network)
+  if (blockedNow) logInfo('booking_limit_reached', { venueId })
   return verdict.kind !== 'blocked'
 }
 
@@ -149,7 +159,8 @@ export async function handleBookingNight(
   const url = new URL(request.url)
   const parsed = BookingNightQuerySchema.safeParse(Object.fromEntries(url.searchParams))
   if (!parsed.success) return json({ code: 'invalid_request' }, 400)
-  if (!allowed(deps.nights ?? bookingNights, request)) return json({ code: 'rate_limited' }, 429)
+  if (!allowed(deps.nights ?? bookingNights, request, parsed.data.venue))
+    return json({ code: 'rate_limited' }, 429)
   const { organization, venue, night } = parsed.data
   try {
     const now = deps.now?.() ?? new Date()
@@ -186,7 +197,8 @@ export async function handleBookingRequest(
   }
   const parsed = BookingRequestSchema.safeParse(raw)
   if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.requests ?? bookingRequests, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.requests ?? bookingRequests, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   const form = parsed.data
   try {
     const result = await requestBooking(deps.pool, {
@@ -269,7 +281,7 @@ export async function handleBookingPayment(
   const url = new URL(request.url)
   const parsed = BookingPaymentQuerySchema.safeParse(Object.fromEntries(url.searchParams))
   if (!parsed.success) return json({ code: 'invalid_request' }, 400)
-  if (!allowed(deps.payments ?? bookingPayments, request)) {
+  if (!allowed(deps.payments ?? bookingPayments, request, parsed.data.venue)) {
     return json({ code: 'rate_limited' }, 429)
   }
   const handle = paymentHandleOf(request)

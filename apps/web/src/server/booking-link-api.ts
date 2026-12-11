@@ -19,10 +19,12 @@
 // with `link_unknown`, after the same work (the token is hashed and looked up whatever it is), so
 // nobody can tell which it was. Every answer is `no-store` with no referrer.
 //
-// The limit: a network may ask 120 times in 10 minutes, then waits 15 minutes (the bad-code
-// limiter's mechanism, `guard/bad-codes.ts`). A token is 256 bits, so the limit is against load,
-// not guessing. The logic sits here, apart from the route file, so tests can call it with their own
-// pool.
+// The limit (#975): how many times a network may ask in 10 minutes before it waits 15 is at the
+// constant below, with the arithmetic behind it, over the volume limiter's window and block
+// (`guard/network-volume.ts`). A network is one address, and a venue's wi-fi or a mobile carrier's
+// NAT is one address for everybody behind it, so that budget is sized for a crowd and never for one
+// phone. A token is 256 bits, so the limit is against load, not guessing. The logic sits here, apart
+// from the route file, so tests can call it with their own pool.
 
 import { JOB_NAMES, prepaymentsAllowed } from '@restro/core'
 import {
@@ -52,7 +54,8 @@ import {
 } from '@restro/shell'
 
 import { clientAddressFrom, serverEnv } from './env'
-import { BAD_CODE_LIMITS, BadCodeLimiter, clientNetwork } from './guard/bad-codes'
+import { clientNetwork } from './guard/bad-codes'
+import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { readCapped } from './guest-api'
 import { enqueueJobIn, enqueuePaymentStepsIn } from './jobs'
 import { logError, logInfo } from './log'
@@ -65,7 +68,7 @@ export interface BookingLinkApiDeps {
   /** GUEST_LINK_KEY: a token must be this key's for its booking. Without it no link opens. */
   readonly guestLinkKey: string | undefined
   readonly now?: () => Date
-  readonly limiter?: BadCodeLimiter
+  readonly limiter?: VolumeLimiter
   /** Queues the cancellation's email in the command's transaction; tests pass their own. */
   readonly queueJobs?: ServiceOptions['queueJobs']
   /** Whether the platform lets prepayments run here (`prepaymentsAllowed`, #583). */
@@ -94,22 +97,35 @@ function gone(): Response {
   return refusal('link_unknown', 404)
 }
 
-/** How many times a network may ask about links in the window before it waits. */
-const LINK_LIMITS = {
-  ...BAD_CODE_LIMITS,
-  turnstileAfter: Number.MAX_SAFE_INTEGER,
-  blockAfter: 120,
-}
+/**
+ * How many times one **network** may ask about links in the window before it waits (#975). A
+ * network is the client's address, so a venue's wi-fi is one bucket for the whole room and so is a
+ * mobile carrier's NAT: this is sized for a crowd, never for one phone.
+ *
+ * The ceiling is the booking endpoints' own (`booking-api.ts`): 200 guests behind one address
+ * acting in a 10-minute window. 200 x 3 opens (from the confirmation email, a re-open, a refresh)
+ * = 600, **doubled**, because the two-bucket sliding window reads traffic bunched across a window's
+ * edge at up to twice its real rate (`guard/network-volume.ts`). The window, the block and how many
+ * networks are remembered are `VOLUME_WINDOW`.
+ *
+ * A bigger budget is not a bigger guessing budget: a token is 256 bits, as the head of this file
+ * says, and every token that opens nothing costs the same work and gets the same answer. It is
+ * exported so that `booking-limits.test.ts` drives the figure that actually runs.
+ */
+export const LINK_LIMITS: VolumeLimits = { ...VOLUME_WINDOW, blockAfter: 1_200 }
 
-/** The process's limiter (one web instance at pilot scale, as the bad-code limiter). */
-export const bookingLinks = new BadCodeLimiter(LINK_LIMITS)
+/** The process's limiter (one web instance at pilot scale), bounded as `VOLUME_WINDOW` says. */
+export const bookingLinks = new VolumeLimiter(LINK_LIMITS)
 
-/** True when the network may go on; counts this ask. */
-function allowed(limiter: BadCodeLimiter, request: Request): boolean {
+/**
+ * True when the network may go on; counts this ask. The venue is logged on the block, so a room
+ * that has gone dark can be found — which is what the head of this file says the logs do. It is the
+ * venue's own id and nothing of any guest's: not the token, not the client's address, no email.
+ */
+function allowed(limiter: VolumeLimiter, request: Request, venueId: string): boolean {
   const network = clientNetwork(request.headers, clientAddressFrom())
-  if (limiter.check(network).kind === 'blocked') return false
-  const { verdict, blockedNow } = limiter.recordWrong(network)
-  if (blockedNow) logInfo('booking_link_limit_reached', {})
+  const { verdict, blockedNow } = limiter.record(network)
+  if (blockedNow) logInfo('booking_link_limit_reached', { venueId })
   return verdict.kind !== 'blocked'
 }
 
@@ -144,7 +160,8 @@ export async function handleGuestLinkRead(
   const url = new URL(request.url)
   const parsed = GuestLinkQuerySchema.safeParse(Object.fromEntries(url.searchParams))
   if (!parsed.success) return gone()
-  if (!allowed(deps.limiter ?? bookingLinks, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.limiter ?? bookingLinks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   try {
     const booking = await readGuestBooking(deps.pool, {
       tenantId: parsed.data.organization,
@@ -178,7 +195,8 @@ export async function handleGuestLinkCancel(
   }
   const parsed = GuestCancelRequestSchema.safeParse(raw)
   if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.limiter ?? bookingLinks, request)) return refusal('rate_limited', 429)
+  if (!allowed(deps.limiter ?? bookingLinks, request, parsed.data.venue))
+    return refusal('rate_limited', 429)
   const form = parsed.data
   const now = deps.now?.() ?? new Date()
   try {
@@ -251,7 +269,8 @@ export async function handleGuestLinkPay(
   // "Email me the receipt" tick (#668).
   const parsed = GuestPayRequestSchema.safeParse(raw)
   if (!parsed.success) return payRefusal('invalid_request', 400)
-  if (!allowed(deps.limiter ?? bookingLinks, request)) return payRefusal('rate_limited', 429)
+  if (!allowed(deps.limiter ?? bookingLinks, request, parsed.data.venue))
+    return payRefusal('rate_limited', 429)
   const form = parsed.data
   try {
     const result = await payGuestBooking(deps.pool, {
