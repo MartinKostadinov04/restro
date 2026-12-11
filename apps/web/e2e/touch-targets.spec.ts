@@ -175,6 +175,40 @@ async function floorMisses(
   )
 }
 
+/**
+ * Waits until every finite animation the page draws has finished (#190).
+ *
+ * Only the ones that are drawn. A template's items are `content-visibility: auto` and its photos fade
+ * in (`.rm img`, 0.5 s): when the Design preview's frame changes size and an item leaves the frame's
+ * view mid-fade, Chromium skips that item's rendering, the fade is never updated again, and its
+ * `finished` never settles until the item is on screen again. A wait on it hung for ever (staging run
+ * 48703784538). What is skipped is not painted and cannot be hit, so there is nothing to measure
+ * there: the wait leaves out an animation whose target `checkVisibility` finds skipped. Two frames
+ * first, so the skipped state is the one of the present layout (an item that has just left the view is
+ * marked skipped on the next frame).
+ */
+async function animationsDrawn(page: Page | Frame): Promise<void> {
+  await (page as Frame).evaluate(async () => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+    await frame()
+    await frame()
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+        )
+        .filter((animation) => {
+          const target = (animation.effect as KeyframeEffect | null)?.target
+          return (
+            !(target instanceof Element) || target.checkVisibility({ contentVisibilityAuto: true })
+          )
+        })
+        .map((animation) => animation.finished.catch(() => undefined)),
+    )
+  })
+}
+
 /** `atLeast`: how many controls the screen has, so a page that failed to draw cannot pass. */
 async function expectFloor(
   page: Page | Frame,
@@ -184,16 +218,7 @@ async function expectFloor(
   floorPx: number = FLOOR,
 ) {
   // A menu opens with a zoom, and a box measured half-way is smaller than it will be.
-  await (page as Frame).evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  )
+  await animationsDrawn(page)
   const { checked, misses } = await floorMisses(page, scope, floorPx)
   expect(checked, `${where}: controls found`).toBeGreaterThanOrEqual(atLeast)
   expect(misses, `${where}: controls under ${floorPx} x ${floorPx} px`).toEqual([])
@@ -526,16 +551,7 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
     const rows = page.getByRole('menuitem')
     await expect(rows.first()).toBeVisible()
     // The menu opens with a zoom: a row measured half-way is smaller than it will be.
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter(
-            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
-          )
-          .map((animation) => animation.finished.catch(() => undefined)),
-      ),
-    )
+    await animationsDrawn(page)
     for (const row of await rows.all()) {
       const box = await row.boundingBox()
       expect(box?.height ?? 0, 'a row of More').toBeGreaterThanOrEqual(FLOOR)
