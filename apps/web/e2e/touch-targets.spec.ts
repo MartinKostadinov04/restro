@@ -421,7 +421,15 @@ test('Settings -> Integrations: every control has a 44 px hit area on a phone', 
     if ((await box.getAttribute('aria-checked')) !== 'true') {
       await box.click()
       await page.getByRole('button', { name: 'Запази системите' }).click()
-      await expect(page.getByText('Системите са запазени.')).toBeVisible()
+      // The save answers with a toast (#1045), which on a phone lies across the top of the screen,
+      // the header's controls included, for its 8 seconds (one Toaster, top-right, app/layout.tsx;
+      // the phone's bottom bar keeps the bottom). It has no control of its own and leaves by
+      // itself: the screen is measured once it has gone, and a toast that stayed would fail here.
+      const saved = page
+        .locator('[data-sonner-toast]')
+        .filter({ hasText: 'Системите са запазени.' })
+      await expect(saved).toBeVisible()
+      await expect(saved).toHaveCount(0, { timeout: 15_000 })
     }
     await expectFloor(page, 'integrations, system chosen', 5)
     if ((await page.getByTestId('instance').count()) === 0) {
