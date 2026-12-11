@@ -5,6 +5,7 @@
 // the three.
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
@@ -21,6 +22,7 @@ const actions = vi.hoisted(() => ({
   listImportSourcesAction: vi.fn(),
 }))
 vi.mock('@/server/menus-actions', () => actions)
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 
 const VENUE = 'vn_demoVenueForMenusTests'
 const MAIN: MenuRow = { id: 'nd_main', name: null, live: true, deletedAt: null }
@@ -38,6 +40,9 @@ beforeEach(() => {
     action.mockReset()
     action.mockResolvedValue({ ok: true, menu: { id: 'nd_x' } })
   }
+  vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.error).mockClear()
+  vi.mocked(toast.warning).mockClear()
   actions.setLiveMenuAction.mockResolvedValue({ ok: true, menu: { id: 'nd_brunch' }, queued: true })
 })
 
@@ -68,13 +73,6 @@ function render(
 
 const rows = () => screen.getAllByTestId('menu-row')
 const row = (index: number) => rows()[index] as HTMLElement
-/** A row's button once the action before it has come back (the buttons wait while one runs). */
-async function ready(index: number, testId: string): Promise<HTMLButtonElement> {
-  const button = within(row(index)).getByTestId(testId) as HTMLButtonElement
-  await waitFor(() => expect(button.disabled).toBe(false))
-  return button
-}
-
 describe('the Menus card', () => {
   it('lists the menus in order: the venue’s name for a menu without one, the Live badge, ">" into the composer', () => {
     render()
@@ -93,44 +91,97 @@ describe('the Menus card', () => {
     expect(composerMenuHref(VENUE, 'nd_brunch')).toBe(`/venues/${VENUE}/studio?menu=nd_brunch`)
   })
 
-  it('renames a menu in place', async () => {
+  it('renames a menu in place: the pencil opens the field, Enter saves', async () => {
     const user = userEvent.setup()
     render()
     await user.click(within(row(1)).getByTestId('menu-rename'))
-    const input = screen.getByTestId('menu-rename-input')
+    const input = screen.getByTestId('menu-name-input')
     await user.clear(input)
-    await user.type(input, 'Sunday brunch')
-    await user.click(screen.getByTestId('menu-rename-save'))
+    await user.type(input, 'Sunday brunch{Enter}')
     expect(actions.renameMenuAction).toHaveBeenCalledWith({
       venueId: VENUE,
       menuId: 'nd_brunch',
       name: 'Sunday brunch',
     })
+    expect(screen.queryByTestId('menu-name-input')).toBeNull()
+  })
+
+  it('the open rename field has its help line tied to it', async () => {
+    const user = userEvent.setup()
+    render()
+    await user.click(within(row(1)).getByTestId('menu-rename'))
+    const input = screen.getByTestId('menu-name-input')
+    const help = document.getElementById(input.getAttribute('aria-describedby') ?? '')
+    expect(help?.textContent).toBe(
+      'Guests see this name at the top of the menu after the next publish.',
+    )
+  })
+
+  it('Escape cancels the rename and writes nothing', async () => {
+    const user = userEvent.setup()
+    render()
+    await user.click(within(row(1)).getByTestId('menu-rename'))
+    await user.type(screen.getByTestId('menu-name-input'), ' changed{Escape}')
+    expect(screen.queryByTestId('menu-name-input')).toBeNull()
+    expect(actions.renameMenuAction).not.toHaveBeenCalled()
+    expect(within(row(1)).getByText('Brunch')).toBeTruthy()
+  })
+
+  it('an empty name saves, so the menu shows the venue’s name again', async () => {
+    const user = userEvent.setup()
+    render()
+    await user.click(within(row(1)).getByTestId('menu-rename'))
+    await user.clear(screen.getByTestId('menu-name-input'))
+    await user.keyboard('{Enter}')
+    expect(actions.renameMenuAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      menuId: 'nd_brunch',
+      name: '',
+    })
+  })
+
+  async function openMore(index: number) {
+    const user = userEvent.setup()
+    await user.click(within(row(index)).getByTestId('menu-more'))
+    return user
+  }
+
+  it('has a drag handle on every row, and "…" with Move up / Move down for one hand', async () => {
+    render()
+    expect(screen.getAllByTestId('menu-handle')).toHaveLength(3)
+    // The first row cannot go up and the last cannot go down.
+    await openMore(0)
+    expect(screen.queryByTestId('menu-up')).toBeNull()
+    expect(screen.getByTestId('menu-down')).toBeTruthy()
   })
 
   it('moves a menu up before the one above, and down before the one after the next (or to the end)', async () => {
-    const user = userEvent.setup()
     render()
-    expect((within(row(0)).getByTestId('menu-up') as HTMLButtonElement).disabled).toBe(true)
-    expect((within(row(2)).getByTestId('menu-down') as HTMLButtonElement).disabled).toBe(true)
-    await user.click(await ready(2, 'menu-up'))
+    let user = await openMore(2)
+    expect(screen.queryByTestId('menu-down')).toBeNull()
+    await user.click(screen.getByTestId('menu-up'))
     expect(actions.moveMenuAction).toHaveBeenLastCalledWith({
       venueId: VENUE,
       menuId: 'nd_late',
       position: { before: 'nd_brunch' },
     })
-    await user.click(await ready(0, 'menu-down'))
+    await waitFor(() =>
+      expect((within(row(0)).getByTestId('menu-more') as HTMLButtonElement).disabled).toBe(false),
+    )
+    user = await openMore(0)
+    await user.click(screen.getByTestId('menu-down'))
     expect(actions.moveMenuAction).toHaveBeenLastCalledWith({
       venueId: VENUE,
       menuId: 'nd_main',
       position: { before: 'nd_late' },
     })
-    await user.click(await ready(1, 'menu-down'))
-    expect(actions.moveMenuAction).toHaveBeenLastCalledWith({
-      venueId: VENUE,
-      menuId: 'nd_brunch',
-      position: 'end',
-    })
+  })
+
+  it('one menu: no handle and no Move up or Move down', () => {
+    render({ menus: [MAIN] })
+    expect(screen.queryByTestId('menu-handle')).toBeNull()
+    expect(screen.queryByTestId('menu-more')).toBeNull()
+    expect(within(row(0)).getByTestId('menu-rename')).toBeTruthy()
   })
 
   it('"Set live" says it publishes, and only then makes the menu live', async () => {
@@ -144,8 +195,8 @@ describe('the Menus card', () => {
     expect(actions.setLiveMenuAction).not.toHaveBeenCalled()
     await user.click(within(dialog).getByTestId('menu-set-live-confirm'))
     expect(actions.setLiveMenuAction).toHaveBeenCalledWith({ venueId: VENUE, menuId: 'nd_brunch' })
-    expect((await screen.findByTestId('menus-note')).textContent).toBe(
-      'It is the live menu now. Publishing it…',
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('It is the live menu now. Publishing it…'),
     )
   })
 
@@ -155,8 +206,10 @@ describe('the Menus card', () => {
     render()
     await user.click(within(row(1)).getByTestId('menu-set-live'))
     await user.click(screen.getByTestId('menu-set-live-confirm'))
-    expect((await screen.findByTestId('menus-note')).textContent).toContain(
-      'could not be published just now',
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        expect.stringContaining('could not be published just now'),
+      ),
     )
   })
 
@@ -166,29 +219,55 @@ describe('the Menus card', () => {
     expect((within(row(0)).getByTestId('menu-delete') as HTMLButtonElement).disabled).toBe(true)
     await user.click(within(row(2)).getByTestId('menu-delete'))
     expect(actions.deleteMenuAction).toHaveBeenCalledWith({ venueId: VENUE, menuId: 'nd_late' })
-    expect((await screen.findByTestId('menus-note')).textContent).toBe('Moved to Deleted menus.')
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Moved to Deleted menus.'))
   })
 
-  it('words a refusal', async () => {
+  it('words a refusal as an error toast that stays', async () => {
     const user = userEvent.setup()
     actions.deleteMenuAction.mockResolvedValue({ ok: false, error: 'menu_live' })
     render()
     await user.click(within(row(2)).getByTestId('menu-delete'))
-    expect((await screen.findByTestId('menus-error')).textContent).toBe(
-      'The live menu cannot be deleted: make another menu live first.',
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'The live menu cannot be deleted: make another menu live first.',
+        expect.objectContaining({ closeButton: true, duration: Number.POSITIVE_INFINITY }),
+      ),
     )
   })
 
-  it('adds a menu; an empty name is the venue’s', async () => {
+  it('adds a menu in a dialog; an empty name is the venue’s', async () => {
     const user = userEvent.setup()
     render()
+    expect(screen.queryByTestId('menu-add-name')).toBeNull()
     await user.click(screen.getByTestId('menu-add'))
-    expect(screen.getByTestId('menu-add-name').getAttribute('placeholder')).toBe(
+    const dialog = screen.getByTestId('menu-add-dialog')
+    expect(within(dialog).getByTestId('menu-add-name').getAttribute('placeholder')).toBe(
       'Name (empty = Demo Club)',
     )
-    await user.type(screen.getByTestId('menu-add-name'), 'Drinks')
-    await user.click(screen.getByTestId('menu-add-submit'))
+    await user.type(within(dialog).getByTestId('menu-add-name'), 'Drinks')
+    await user.click(within(dialog).getByTestId('menu-add-submit'))
     expect(actions.createMenuAction).toHaveBeenCalledWith({ venueId: VENUE, name: 'Drinks' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Menu added.'))
+    await waitFor(() => expect(screen.queryByTestId('menu-add-dialog')).toBeNull())
+  })
+
+  it('no menus: the empty block with its one button, which opens the add dialog', async () => {
+    const user = userEvent.setup()
+    render({ menus: [], deleted: [] })
+    const empty = screen.getByTestId('menus-empty')
+    expect(empty.textContent).toContain('No menus yet')
+    expect(empty.textContent).toContain('A menu holds the sections and items guests see.')
+    expect(within(empty).getByTestId('menu-add').textContent).toBe('New menu')
+    expect(screen.getAllByTestId('menu-add')).toHaveLength(1)
+    expect(within(empty).getByTestId('menu-add')).toBeTruthy()
+    await user.click(screen.getByTestId('menu-add'))
+    expect(screen.getByTestId('menu-add-dialog')).toBeTruthy()
+  })
+
+  it('no menus on a POS venue: the block says they come with the first sync, with no button', () => {
+    render({ menus: [], hasTill: true })
+    expect(screen.getByTestId('menus-empty').textContent).toContain('appear after the first sync')
+    expect(screen.queryByTestId('menu-add')).toBeNull()
   })
 
   it('keeps deleted menus in a collapsed list with the day and Restore', async () => {
@@ -234,7 +313,7 @@ describe('the Menus card', () => {
     expect(screen.queryByTestId('menu-delete')).toBeNull()
     expect(screen.queryByTestId('menus-bin-toggle')).toBeNull()
     expect(within(row(1)).getByTestId('menu-rename')).toBeTruthy()
-    expect(within(row(1)).getByTestId('menu-up')).toBeTruthy()
+    expect(within(row(1)).getByTestId('menu-more')).toBeTruthy()
     expect(within(row(1)).getByTestId('menu-set-live')).toBeTruthy()
     // The POS is named by its system (D82), never "the till".
     expect(document.body.textContent).toContain('The menus come from test POS:')
@@ -247,6 +326,8 @@ describe('the Menus card', () => {
     expect(screen.queryByTestId('menu-rename')).toBeNull()
     expect(screen.queryByTestId('menu-set-live')).toBeNull()
     expect(screen.queryByTestId('menu-add')).toBeNull()
+    expect(screen.queryByTestId('menu-handle')).toBeNull()
+    expect(screen.queryByTestId('menu-more')).toBeNull()
     // The composer stays one click away.
     expect(within(row(0)).getByTestId('menu-open')).toBeTruthy()
   })

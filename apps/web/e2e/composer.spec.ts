@@ -491,9 +491,9 @@ test('a long menu name wraps beside its live mark at phone width, never cut (#78
       .filter({ has: page.getByTestId('menu-live-badge') })
       .first()
     await row.getByTestId('menu-rename').click()
-    await page.getByTestId('menu-rename-input').fill(name)
+    await page.getByTestId('menu-name-input').fill(name)
     const saved = page.waitForResponse(isServerAction)
-    await page.getByTestId('menu-rename-save').click()
+    await page.getByTestId('menu-name-save').click()
     await saved
     await settle()
   }
