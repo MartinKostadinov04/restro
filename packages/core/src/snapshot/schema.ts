@@ -231,11 +231,17 @@ const OptionSchema = z.strictObject({
 })
 
 /**
- * A tag of the venue's vocabulary (D60): its name per language and, since S3-06, the colour token
- * the face resolves against the theme. Optional so a snapshot published before tags had colours
- * still passes; the publisher always writes it.
+ * A tag of the venue's vocabulary (D60): its name per language, since S3-06 the colour token the
+ * face resolves against the theme, and (#817) its place in the venue's own order of tags, lowest
+ * first. Both optional so an older snapshot still passes: the publisher always writes the colour,
+ * and writes `order` one deploy after the readers accept it (parser-first). At `menu-snapshot/2`
+ * the colour becomes required.
  */
-const TagSchema = z.strictObject({ label: NamedTextSchema, color: TagColorSchema.optional() })
+const TagSchema = z.strictObject({
+  label: NamedTextSchema,
+  color: TagColorSchema.optional(),
+  order: z.number().int().nonnegative().optional(),
+})
 
 const SnapshotShape = z.strictObject({
   schema: z.literal(SNAPSHOT_SCHEMA),

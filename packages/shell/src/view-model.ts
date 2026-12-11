@@ -16,6 +16,7 @@ import type {
   NodeId,
   SectionLayout,
   SnapshotMenuLayout,
+  TagColor,
   TagId,
   ThemeScheme,
 } from '@restro/core'
@@ -58,10 +59,14 @@ export interface ViewDietary {
   readonly label: ViewText
 }
 
-/** A venue-defined tag with its name (D60). */
+/**
+ * A venue-defined tag with its name (D60) and its colour token (S3-06), which the face resolves
+ * against its theme. `null` only for a snapshot published before tags had colours.
+ */
 export interface ViewTag {
   readonly id: TagId
   readonly label: ViewText
+  readonly color: TagColor | null
 }
 
 /** A badge the publisher passed through. Dietary labels and tags already shown in their own slot are not repeated here. */
