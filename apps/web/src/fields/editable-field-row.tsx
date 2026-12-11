@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { FieldEditorSheet } from './field-editor-sheet'
 import { FieldRow } from './field-row'
+import { isFieldEditable } from './registry'
 import type { Provenance } from './types'
 
 interface EditableFieldRowProps {
@@ -39,7 +40,7 @@ export function EditableFieldRow({ definition, initialValue, provenance }: Edita
         definition={definition}
         value={value}
         provenance={shown}
-        onEdit={() => setOpen(true)}
+        onEdit={isFieldEditable(definition.type) ? () => setOpen(true) : undefined}
       />
       <FieldEditorSheet
         definition={definition}

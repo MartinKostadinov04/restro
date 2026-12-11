@@ -24,7 +24,7 @@ import {
   type Locale,
   type LocalizedText,
 } from '@restro/core'
-
+import { EDITORLESS_FIELD_TYPES } from '@/fields/editorless-types'
 import type { LayerView } from './layers'
 import type { FieldAccess } from './types'
 
@@ -269,6 +269,8 @@ export function fieldAccess(
 ): FieldAccess {
   const { definition } = context
   if (definition.type === 'image') return { kind: 'media' }
+  // No editor built for this type: its value shows, with no pencil and no note.
+  if (EDITORLESS_FIELD_TYPES.has(definition.type)) return { kind: 'display' }
   if (definition.combinator === 'all_true') {
     // A flag the till says false for (hidden, off sale) is the till's call; ours only add to it.
     if (resolved?.value === false && resolved.layer === 'till') {

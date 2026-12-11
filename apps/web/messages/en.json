@@ -61,7 +61,6 @@
     },
     "editor": {
       "title": "Edit {field}",
-      "description": "Saving is local for now: nothing is written to the database until Stage 2.",
       "save": "Save",
       "cancel": "Cancel",
       "clear": "Clear value",
@@ -122,10 +121,6 @@
     },
     "media": {
       "noAlt": "No description"
-    },
-    "comingSoon": {
-      "title": "Coming in Stage 2",
-      "description": "This kind of field can be viewed here already. Editing it arrives in Stage 2."
     }
   },
   "options": {

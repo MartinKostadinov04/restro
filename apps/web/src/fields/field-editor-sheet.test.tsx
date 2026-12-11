@@ -124,28 +124,6 @@ describe('FieldEditorSheet', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(['gluten']))
   })
 
-  it.each(['date', 'datetime', 'range', 'file', 'reference'])(
-    'shows a disabled "Coming in Stage 2" notice for %s and can only be cancelled',
-    async (type) => {
-      const sample = EXTRA_TYPE_SAMPLES.find((entry) => entry.definition.type === type)
-      if (!sample) throw new Error(`no sample for ${type}`)
-      // Make sure the sample is what the registry would show.
-      expect(FIELD_TYPES[sample.definition.type].validate(sample.value, sample.definition).ok).toBe(
-        true,
-      )
-      const { onSave } = open(sample.definition, sample.value)
-      expect(screen.getByTestId('editor-coming-soon')).toBeTruthy()
-      expect(screen.getByText('Coming in Stage 2')).toBeTruthy()
-      // A placeholder editor offers no Save or Clear (saving would mark a barsy value as
-      // overridden), and Ctrl+Enter does nothing; only Cancel remains.
-      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
-      expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
-      await userEvent.keyboard('{Control>}{Enter}{/Control}')
-      expect(onSave).not.toHaveBeenCalled()
-    },
-  )
-
   it('shows the sheet title in the interface language, with the field label from the definition', () => {
     open(definitionOf('price'), undefined)
     expect(screen.getByRole('heading', { name: 'Edit Price' })).toBeTruthy()

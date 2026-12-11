@@ -31,7 +31,8 @@ export interface EditorProps<K extends FieldType> {
 /** What every field type registers for the UI. */
 export interface FieldUi<K extends FieldType> {
   readonly Display: ComponentType<DisplayProps<K>>
-  readonly Editor: ComponentType<EditorProps<K>>
+  /** Absent while the type's editing is not built: its value is shown and has no pencil. */
+  readonly Editor?: ComponentType<EditorProps<K>>
 }
 
 /** One entry per field type; `satisfies FieldRegistry` makes a missing one a compile error. */

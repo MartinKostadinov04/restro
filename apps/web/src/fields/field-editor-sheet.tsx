@@ -33,7 +33,7 @@ import {
 import { useIsMobile } from '@/hooks/use-mobile'
 
 import { useFieldLabel } from './field-row'
-import { FieldEditor, isFieldEditable } from './registry'
+import { FieldEditor } from './registry'
 import { buildEditorSchema, type EditorFormValues, type EditorIssue } from './schema'
 
 export interface FieldEditorSheetProps {
@@ -44,7 +44,7 @@ export interface FieldEditorSheetProps {
   onOpenChange: (open: boolean) => void
   /** Called with the new value (`undefined` = cleared) once it is valid. */
   onSave: (value: unknown) => void
-  /** What the sheet says about saving; the default is the Stage 1 preview's "saved locally". */
+  /** What the sheet says about saving; none when omitted. */
   description?: string
   /** True while a save is under way: the buttons wait, so a value is not saved twice. */
   saving?: boolean
@@ -72,11 +72,8 @@ function EditorForm({ definition, value, onSave, onCancel, saving }: EditorFormP
     resolver: zodResolver(schema),
     defaultValues: { value },
   })
-  // Placeholder editors (Stage 2 types) must never save: the unchanged value would still mark a
-  // barsy value as overridden.
-  const editable = isFieldEditable(definition.type)
   const save = handleSubmit((data) => {
-    if (editable && !saving) onSave(data.value)
+    if (!saving) onSave(data.value)
   })
   const issue = errors.value?.message as EditorIssue | undefined
 
@@ -85,7 +82,7 @@ function EditorForm({ definition, value, onSave, onCancel, saving }: EditorFormP
       onSubmit={save}
       // Scoped to this form: Cmd/Ctrl+Enter saves while focus is inside it. No window listener.
       onKeyDown={(event) => {
-        if (editable && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
           event.preventDefault()
           void save()
         }
@@ -115,9 +112,9 @@ function EditorForm({ definition, value, onSave, onCancel, saving }: EditorFormP
         ) : null}
       </div>
       <div className="mt-auto grid gap-3">
-        {editable ? <p className="text-xs text-muted-foreground">{t('shortcutHint')}</p> : null}
+        <p className="text-xs text-muted-foreground">{t('shortcutHint')}</p>
         <div className="flex flex-wrap justify-end gap-2">
-          {editable && value !== undefined && definition.required !== true ? (
+          {value !== undefined && definition.required !== true ? (
             <Button
               type="button"
               variant="ghost"
@@ -131,11 +128,9 @@ function EditorForm({ definition, value, onSave, onCancel, saving }: EditorFormP
           <Button type="button" variant="outline" onClick={onCancel}>
             {t('cancel')}
           </Button>
-          {editable ? (
-            <Button type="submit" disabled={saving}>
-              {t('save')}
-            </Button>
-          ) : null}
+          <Button type="submit" disabled={saving}>
+            {t('save')}
+          </Button>
         </div>
       </div>
     </form>
@@ -170,7 +165,7 @@ export function FieldEditorSheet({
         <DrawerContent className="max-h-[85svh]">
           <DrawerHeader className="text-left">
             <DrawerTitle>{t('title', { field: label })}</DrawerTitle>
-            <DrawerDescription>{description ?? t('description')}</DrawerDescription>
+            {description ? <DrawerDescription>{description}</DrawerDescription> : null}
           </DrawerHeader>
           {form}
         </DrawerContent>
@@ -186,7 +181,7 @@ export function FieldEditorSheet({
       >
         <SheetHeader>
           <SheetTitle>{t('title', { field: label })}</SheetTitle>
-          <SheetDescription>{description ?? t('description')}</SheetDescription>
+          {description ? <SheetDescription>{description}</SheetDescription> : null}
         </SheetHeader>
         {form}
       </SheetContent>

@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { LayerEntry, LayerView } from './layers'
 import {
+  fieldAccess,
   type Plan,
   type PlanContext,
   type PlannedWrite,
@@ -282,6 +283,19 @@ describe('locked and read-only fields', () => {
       ok: false,
       refusal: 'read_only',
     })
+  })
+})
+
+describe('how a field is edited from the sheet', () => {
+  it('gives the availability field no edit access: its editor is not built', () => {
+    expect(fieldAccess(context('availability'), undefined)).toEqual({ kind: 'display' })
+    expect(fieldAccess(context('availability', { linked: false }), undefined)).toEqual({
+      kind: 'display',
+    })
+  })
+
+  it('keeps edit access for a field whose editor exists', () => {
+    expect(fieldAccess(context('portion'), undefined)).toEqual({ kind: 'edit' })
   })
 })
 

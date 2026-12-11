@@ -9,7 +9,6 @@ import { FIELD_TYPES, type FieldDefinition, type FieldType, type FieldValue } fr
 import { useTranslations } from 'next-intl'
 import type { ComponentType } from 'react'
 
-import { ComingSoonEditor } from './coming-soon'
 import type { DisplayProps, EditorProps, FieldRegistry, FieldUi } from './types'
 import { boolean, enumSet, enumType } from './types/choices'
 import { file, image, reference } from './types/media'
@@ -28,7 +27,7 @@ export const FIELD_REGISTRY = {
   datetime,
   money,
   measurement,
-  range: { Display: RangeDisplay, Editor: ComingSoonEditor },
+  range: { Display: RangeDisplay },
   tags,
   enum: enumType,
   enum_set: enumSet,
@@ -45,17 +44,17 @@ export const FIELD_REGISTRY = {
  */
 function uiFor(type: FieldType): {
   Display: ComponentType<DisplayProps<FieldType>>
-  Editor: ComponentType<EditorProps<FieldType>>
+  Editor?: ComponentType<EditorProps<FieldType>>
 } {
   return FIELD_REGISTRY[type] as unknown as FieldUi<FieldType>
 }
 
 /**
- * False while a type's Editor is the Stage 2 placeholder (`ComingSoonEditor`). The editor sheet
- * then offers no Save or Clear, so opening it can never change a value or its provenance.
+ * False for a type that registers no Editor: its value is shown with no pencil, and the editor
+ * sheet is never opened for it.
  */
 export function isFieldEditable(type: FieldType): boolean {
-  return (FIELD_REGISTRY[type].Editor as unknown) !== ComingSoonEditor
+  return uiFor(type).Editor !== undefined
 }
 
 /**
@@ -93,6 +92,7 @@ export function FieldEditor({
   invalid?: boolean
 }) {
   const { Editor } = uiFor(definition.type)
+  if (!Editor) return null
   return (
     <Editor
       definition={definition}
