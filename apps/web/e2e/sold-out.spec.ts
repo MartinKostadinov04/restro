@@ -87,21 +87,26 @@ async function markFromRowMenu(target: Page, name: string) {
 }
 
 /**
- * Puts the evening back clean from the chip's list, and waits for the server action's answer: the
- * chip goes at once, before the action has answered, and the next test's first page reads the
- * database. Without the wait it could still show the drink marked (a CI flake on 12-11: the next
- * test's row menu offered "back on sale" instead of "sold out").
+ * Puts the evening back clean from the chip's list, and waits until the database holds no mark: the
+ * chip goes at once, before the action has saved, and the next test's first page reads the
+ * database. Without the wait it could still show the drink marked (a CI flake on 12-11, #1098: the
+ * next test's row menu offered "back on sale" instead of "sold out"). It waits for the state the
+ * next test reads rather than for a server action's answer, which another action, or a refusal,
+ * would also give. Every earlier mark was unmarked, so no lapsed mark keeps the count above 0.
  */
 async function unmarkFromChip(target: Page) {
   await target.getByTestId('sold-out-chip').click()
-  const answered = target.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      response.request().headers()['next-action'] !== undefined,
-  )
   await target.getByTestId('sold-out-entry-unmark').click()
-  await answered
   await expect(target.getByTestId('sold-out-chip')).toHaveCount(0)
+  await expect
+    .poll(async () => {
+      const { rows } = await db.query<{ marks: string }>(
+        `select count(*) as marks from restro.field_values where tenant_id = $1 and layer like 'edition:%'`,
+        [tenantId],
+      )
+      return Number(rows[0]?.marks)
+    }, GUEST_WAIT)
+    .toBe(0)
 }
 
 /**
