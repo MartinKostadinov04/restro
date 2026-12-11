@@ -2527,7 +2527,12 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
  * `closed` with the money taken before the close (D202): the payment is done, `captured`, with the
  * receipt to bring unless the guest's electronic receipt went out (#186, #200). No provider call.
  */
-const finishStep: RouteStep = async (env, target, payment) => {
+const finishStep: RouteStep = async (env, target, payment, deps) => {
+  // A group payment reads as paid only once no guest's card is held for nothing: a hold let go
+  // before the cover is released first (core's `payment.captured` waits for it too).
+  if (payment.sharedMinor !== null && (await releaseLetGo(env, target, payment, deps))) {
+    throw new PaymentStepRetry('a hold let go is to be released before the share is paid')
+  }
   const electronicReceipt = (await latestStep(env, target, 'receiptEmail'))?.outcome === 'done'
   await route(env, target, {
     type: 'payment.captured',

@@ -1151,8 +1151,9 @@ async function capturesFirst(stx: ServiceTx, payment: PaymentRow): Promise<boole
 /** A share closed before its captures, under D127's order (in flight when D202 shipped). */
 function closedFirst(payment: PaymentRow): boolean {
   return (
-    payment.state === 'closed' ||
-    (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed')
+    payment.capturedMinor === null &&
+    (payment.state === 'closed' ||
+      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
   )
 }
 
@@ -1240,7 +1241,11 @@ async function finishCaptures(
   const first = await capturesFirst(stx, payment)
   if (!first && !closedFirst(payment)) return null
   const holds = await holdsOf(stx, payment.id)
-  if (holds.some((row) => !isFinalHold(row.state))) return null
+  // Before the close, a hold let go before the cover is no part of the bill: the close does not
+  // wait for its release, though the payment reads as paid only once it is (`payment.captured`).
+  const open = (row: HoldRow) =>
+    !isFinalHold(row.state) && !(first && row.state === 'releasing')
+  if (holds.some(open)) return null
   const capturedMinor = sumSignedMinor(holds.map((row) => row.capturedMinor ?? 0))
   if (first) {
     const taken = holds.filter((row) => row.state === 'captured')

@@ -101,6 +101,7 @@ import { orderingPaused } from './pause-scope'
 import {
   captureAttempted,
   closeAttempted,
+  isFinalHold,
   isFinalPaymentState,
   lockSentOrder,
   logPayment,
@@ -1137,6 +1138,17 @@ export function paymentCaptured() {
       if (payment.state === 'closed' && payment.capturedMinor !== null) {
         if (command.outcome !== 'captured' || captured !== payment.capturedMinor) {
           return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+        }
+        // A group payment reads as paid only once no guest's card is held for nothing: a hold let
+        // go before the cover is released first (the worker's `releaseLetGo`).
+        if (payment.sharedMinor !== null) {
+          const holds = await stx.tx
+            .select({ state: paymentHolds.state })
+            .from(paymentHolds)
+            .where(eq(paymentHolds.paymentId, payment.id))
+          if (holds.some((hold) => !isFinalHold(hold.state))) {
+            return at(payment, payment.state, false, { waiting: 'holds' })
+          }
         }
         const toBring = payment.sharedMinor !== null || !command.electronicReceipt
         await move(
