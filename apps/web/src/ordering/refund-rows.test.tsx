@@ -183,7 +183,7 @@ describe('the storno row', () => {
     )
     expect(items).toHaveLength(4)
     expect(items[0]).toMatch(/^Card 1: .*4\.80/)
-    expect(items[3]).toMatch(/^Card 4: .*1\.80.*, didn’t go through$/)
+    expect(items[3]).toMatch(/^Card 4: .*1\.80 · refund didn't go through$/)
     expect(screen.getAllByRole('button', { name: 'Storno done' })).toHaveLength(1)
   })
 

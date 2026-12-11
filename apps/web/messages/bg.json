@@ -2776,7 +2776,7 @@
     "st_d": "Връщане на {amt} за {table}, вечерта на {date}. Бележка {rcpt} от {rcptTime}, фискална памет {fm}.",
     "st_d_bk": "Връщане на {amt} от предплащането по резервацията на {party}, вечерта на {date}.",
     "st_card": "Карта {n}: {amt}",
-    "st_card_failed": "Карта {n}: {amt}, не е минало",
+    "st_card_failed": "Карта {n}: {amt} · връщането не е минало",
     "st_bk": "резервацията на {party}",
     "sq_name": "„{title}“ – {artist}",
     "sq_name_title": "„{title}“",

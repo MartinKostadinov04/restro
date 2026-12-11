@@ -262,7 +262,6 @@ export function ActionRowItem({
     title = t('st_t', { source: view.source })
     // A group payment's line is one storno for all its cards (#1068): each card and what it gets
     // back, a card whose refund did not go through kept in the list.
-    // PLACEHOLDER: Menu design words it (st_card, st_card_failed).
     const cards = storno.cards ?? []
     body = (
       <>

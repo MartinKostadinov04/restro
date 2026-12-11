@@ -355,7 +355,7 @@ describe('every state of the share', () => {
       expect(screenOf(sheet)).toBe('ended')
       expect(
         within(sheet).getByText(
-          'The bill wasn’t paid in time. Every card that paid is being refunded in full.',
+          'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
         ),
       ).toBeTruthy()
       expect(within(sheet).queryByText('Nothing was charged.')).toBeNull()
@@ -370,7 +370,7 @@ describe('every state of the share', () => {
     const { sheet } = openPay(short)
     expect(screenOf(sheet)).toBe('open')
     expect(sheet.querySelector('[data-slot="share.short"]')?.textContent).toBe(
-      'One card didn’t go through. Pay what’s left to finish.',
+      'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
     )
     cleanup()
     resetPage()

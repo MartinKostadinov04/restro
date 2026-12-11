@@ -2776,7 +2776,7 @@
     "st_d": "Refund of {amt} for {table}, night of {date}. Receipt {rcpt} of {rcptTime}, fiscal memory {fm}.",
     "st_d_bk": "Refund of {amt} of the prepayment for {party}’s reservation, night of {date}.",
     "st_card": "Card {n}: {amt}",
-    "st_card_failed": "Card {n}: {amt}, didn’t go through",
+    "st_card_failed": "Card {n}: {amt} · refund didn't go through",
     "st_bk": "{party}’s reservation",
     "sq_name": "“{title}” – {artist}",
     "sq_name_title": "“{title}”",
