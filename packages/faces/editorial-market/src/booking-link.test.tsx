@@ -144,6 +144,11 @@ describe("a guest's own link to his booking (#579)", () => {
     )
   })
 
+  it('words a body past the cap as the request it could not read, never a raw code (#1094)', () => {
+    draw(linkOf({ refusal: 'too_large' }))
+    expect(screen.getByRole('alert').textContent).toBe('Something went wrong. Try again.')
+  })
+
   it('draws one plain page for a link that opens nothing, whatever the reason', () => {
     draw(linkOf({ stage: 'gone', booking: null }), { ...BOOKING, on: false })
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('This booking has passed')

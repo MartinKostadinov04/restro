@@ -75,6 +75,14 @@ describe('the booking strings (#577)', () => {
     }
   })
 
+  it('words a body past the cap as it words a request it cannot read, on both pages (#1094)', () => {
+    for (const locale of ['bg_BG', 'en_US'] as const) {
+      const { booking, bookingLink } = stringsFor(locale)
+      expect(booking.refusals.too_large).toBe(booking.refusals.invalid_request)
+      expect(bookingLink.refusals.too_large).toBe(bookingLink.refusals.invalid_request)
+    }
+  })
+
   it('says the settled words of the answer screen and the page that is off', () => {
     expect(stringsFor('en_US').booking).toMatchObject({
       sentTitle: 'Your request is with the club',

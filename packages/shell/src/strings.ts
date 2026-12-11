@@ -967,6 +967,8 @@ export interface BookingStrings {
     readonly human_check: string
     readonly rate_limited: string
     readonly invalid_request: string
+    /** A body past the cap (#1094): the same words as `invalid_request`. */
+    readonly too_large: string
     readonly unavailable: string
     /** Somebody took a picked spot meanwhile (#580): the plan is shown again. */
     readonly spot_taken: string
@@ -1021,6 +1023,8 @@ export interface BookingLinkStrings {
     readonly human_check: string
     readonly rate_limited: string
     readonly invalid_request: string
+    /** A body past the cap (#1094): the same words as `invalid_request`. */
+    readonly too_large: string
     readonly unavailable: string
   }
 }
@@ -1536,6 +1540,7 @@ const EN: Strings = {
       human_check: 'We could not check that you are a person. Try again.',
       rate_limited: 'Slow down a moment.',
       invalid_request: 'Check the form and try again.',
+      too_large: 'Check the form and try again.',
       unavailable: 'The request did not go through. Try again in a moment.',
       spot_taken: 'Someone just took that spot. Pick another one on the plan.',
       already_requested: 'You already asked for this night. The club will write to you.',
@@ -1578,6 +1583,7 @@ const EN: Strings = {
       human_check: 'We could not check that you are a person. Try again.',
       rate_limited: 'Slow down a moment.',
       invalid_request: 'Something went wrong. Try again.',
+      too_large: 'Something went wrong. Try again.',
       unavailable: 'The cancellation did not go through. Try again in a moment.',
     },
   },
@@ -2296,6 +2302,7 @@ const BG: Strings = {
       human_check: 'Не успяхме да проверим, че сте човек. Опитайте отново.',
       rate_limited: 'Малко по-бавно, моля.',
       invalid_request: 'Проверете формата и опитайте отново.',
+      too_large: 'Проверете формата и опитайте отново.',
       unavailable: 'Заявката не беше изпратена. Опитайте отново след малко.',
       spot_taken: 'Някой току-що зае това място. Изберете друго от плана.',
       already_requested: 'Вече сте заявили тази вечер. Клубът ще ви пише.',
@@ -2339,6 +2346,7 @@ const BG: Strings = {
       human_check: 'Не успяхме да проверим, че сте човек. Опитайте отново.',
       rate_limited: 'Малко по-бавно, моля.',
       invalid_request: 'Нещо се обърка. Опитайте отново.',
+      too_large: 'Нещо се обърка. Опитайте отново.',
       unavailable: 'Отмяната не мина. Опитайте отново след малко.',
     },
   },

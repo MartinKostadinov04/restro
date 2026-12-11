@@ -186,7 +186,7 @@ export async function handleGuestLinkCancel(
   deps: BookingLinkApiDeps,
 ): Promise<Response> {
   const body = await readCapped(request, BOOKING_API_MAX_BYTES)
-  if (!body.ok) return refusal('invalid_request', 413)
+  if (!body.ok) return refusal('too_large', 413)
   let raw: unknown
   try {
     raw = JSON.parse(body.text)
@@ -258,7 +258,7 @@ export async function handleGuestLinkPay(
   deps: BookingLinkApiDeps,
 ): Promise<Response> {
   const body = await readCapped(request, BOOKING_API_MAX_BYTES)
-  if (!body.ok) return payRefusal('invalid_request', 413)
+  if (!body.ok) return payRefusal('too_large', 413)
   let raw: unknown
   try {
     raw = JSON.parse(body.text)
