@@ -14,6 +14,7 @@ import {
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
   PAYMENT_ALERT_KINDS,
+  PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   quietReceivers,
@@ -119,7 +120,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change and the floor’s tables outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables and a failing recovery outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -137,6 +138,8 @@ describe('ruleOf (D120: who is told, how often)', () => {
         // #960: a floor read runs at any hour; its new and gone tables are the owner's to sort.
         FLOOR_TABLES_NEW_KIND,
         FLOOR_TABLES_GONE_KIND,
+        // #1050: a recovery that keeps failing may leave guests’ money held at any hour.
+        PAYMENT_RECOVERY_FAILING_KIND,
       ].sort(),
     )
   })

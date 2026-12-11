@@ -105,6 +105,36 @@ export const PAYMENT_STUCK_KIND = 'payment_stuck'
  */
 export const SONG_HOLD_EMAIL_REFUSED_KIND = 'song_hold_email_refused'
 /**
+ * One phase of the payment recovery failed for one organisation on 3 passes in a row (#1050):
+ * holds may sit on guests' cards with nothing reading them back. Audience `restro`, one open per
+ * organisation and phase (`payment_recovery.failing`); it closes by itself on that phase's first
+ * good pass (`payment_recovery.recovered`). Its row sits on one of the organisation's venues, but
+ * its subject is the organisation. It carries the phase and the failure's types and SQLSTATE codes
+ * only (D189 point 8).
+ */
+export const PAYMENT_RECOVERY_FAILING_KIND = 'payment_recovery_failing'
+/**
+ * The phases of one organisation's recovery pass, each with its own `try`, failure count and log:
+ * - `table_payments`: the payments on a table's bill (on-bill and pay-first), their stuck alarm;
+ * - `prepayments`: a booking's prepayments, their stuck alarm, and their receipts (#585);
+ * - `song_payments`: the song requests' holds (#523; never reported stuck);
+ * - `orphan_tables`: the payment tables held by a payment that no longer owns them;
+ * - `probes`: the paused payment providers' probes;
+ * - `warnings`: a held prepayment's 48-hour warning (#583).
+ */
+export const RECOVERY_PHASES = [
+  'table_payments',
+  'prepayments',
+  'song_payments',
+  'orphan_tables',
+  'probes',
+  'warnings',
+] as const
+
+/** One phase of the recovery pass. */
+export type RecoveryPhase = (typeof RECOVERY_PHASES)[number]
+
+/**
  * The venue's payment account was lost (#109; D125 2.4): the provider's access was removed or the
  * account can't take card payments any more. Paying is paused; owners and managers are told, with
  * "Reconnect". It closes by itself when paying comes back.
@@ -179,6 +209,7 @@ export const TEAM_ALERT_KINDS = [
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
+  PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
 
 const MINUTE = 60_000
@@ -372,6 +403,21 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [SONG_HOLD_EMAIL_REFUSED_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 5 * MINUTE, minGapMs: 60 * MINUTE, reminder: null },
+  },
+  // A recovery phase failing for an organisation (#1050): the worker already waited 3 passes
+  // (about 90 seconds) before raising it, so the team is told at once, at any hour (guests' money
+  // may stay held at night as by day), and reminded hourly, 3 times at most, as a pause is: only a
+  // fix of ours ends it, and nobody at a venue can act on it. It closes by itself on the phase's
+  // first good pass, so nobody presses Done.
+  [PAYMENT_RECOVERY_FAILING_KIND]: {
+    ...NOBODY,
+    team: {
+      firstDelayMs: 0,
+      minGapMs: 0,
+      reminder: { afterMs: 60 * MINUTE, max: 3, ownersOnly: false },
+    },
+    closesItself: true,
+    outsideServiceHours: true,
   },
   // A guest's report on his song request (#530): the ticked accounts and the venue's group are told
   // once, in service hours (D120), and the alert stays in the list until a reply closes it. No
