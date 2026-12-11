@@ -450,6 +450,17 @@ describe("the Log's sentences", () => {
       'В касата е',
     )
   })
+
+  // D202: paid by card, the close not confirmed; the manager closes it in the venue's POS.
+  it('words "I\'ll close it" with the venue\'s POS by name', () => {
+    const answered = line('payment.answered', { paymentAnswer: 'close_on_till' })
+    expect(logSentence(answered, context('en', new Set()))).toBe(
+      'Payment for Table 7: To be closed in Mistral by hand',
+    )
+    expect(logSentence(answered, context('bg', new Set()))).toContain(
+      'Ще бъде затворена ръчно в Mistral',
+    )
+  })
 })
 
 describe('the sentences of refunds, stornos and disputes (#222)', () => {

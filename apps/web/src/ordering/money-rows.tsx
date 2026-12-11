@@ -87,7 +87,6 @@ const QUESTION_WORDS = {
     noToast: 'm_no_toast',
   },
   // D202: the card was charged before the close; nothing is released or refunded on its own.
-  // PLACEHOLDER: Menu design words it (#1033): every m_paid_* key, in both languages.
   paid: {
     ok: 'receipt_printed',
     no: 'close_on_till',
@@ -192,7 +191,9 @@ export function useMoneyRowParts(
           ? {
               pin: {
                 level: 'manager' as const,
-                title: t(choice === 'ok' ? words.okLabel : words.noLabel),
+                title: t(choice === 'ok' ? words.okLabel : words.noLabel, {
+                  source: view.source,
+                }),
                 body: t(choice === 'ok' ? words.okBody : words.noBody, {
                   amt: charge,
                   table: name,
@@ -215,7 +216,10 @@ export function useMoneyRowParts(
           router.refresh()
           return result
         },
-        done: t(choice === 'ok' ? words.okToast : words.noToast, { amt: charge }),
+        done: t(choice === 'ok' ? words.okToast : words.noToast, {
+          amt: charge,
+          source: view.source,
+        }),
       })
     }
     return {
@@ -230,7 +234,7 @@ export function useMoneyRowParts(
             disabled={busy}
             onClick={() => choose('ok')}
           >
-            {t(words.okLabel)}
+            {t(words.okLabel, { source: view.source })}
           </Button>
           <Button
             type="button"
@@ -239,7 +243,7 @@ export function useMoneyRowParts(
             disabled={busy}
             onClick={() => choose('no')}
           >
-            {t(words.noLabel)}
+            {t(words.noLabel, { source: view.source })}
           </Button>
         </>
       ),

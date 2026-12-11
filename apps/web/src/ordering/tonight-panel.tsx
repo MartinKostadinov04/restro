@@ -584,7 +584,7 @@ export function TonightPanel({
   // A venue with no POS still reads right where a sentence names its system.
   const named = view.source === '' ? { ...view, source: t('source_none') } : view
   return (
-    <RunProvider asks={view.asks}>
+    <RunProvider asks={view.asks} source={view.source}>
       <Content view={named} pushKey={pushKey} tablet={tablet} />
     </RunProvider>
   )
