@@ -275,6 +275,10 @@ test('a guest searches, picks, gives their name, finishes the card, sees their p
   await pay.click()
 
   // Waiting: their place, a fact; the hold wording again; no time estimate; a way to take it back.
+  // They wait because the DJ's set is full — the fixture puts another guest's song in it, and the
+  // set here holds one (D164). With room in it their own song would go straight to the DJ, with no
+  // place to show and nothing to take back: the set fills itself, and no greeting of theirs holds a
+  // song out of it any more (D203).
   await expect(request).toHaveAttribute('data-stage', 'waiting', { timeout: ROUND_TRIP })
   await expect(page.getByTestId('song-place')).toHaveText(/number 1|място 1/i)
   await expect(request.getByTestId('hold-rule')).toBeVisible()

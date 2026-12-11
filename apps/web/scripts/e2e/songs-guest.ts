@@ -7,7 +7,10 @@
 //           greetings at all — its own switch for them is off, so a greeting order (D203) is not
 //           offered here; a connected payment account of the simulated provider (the
 //           e2e worker's engine knows it: `WORKER_PAYMENTS_SIM_ACCOUNT`), and three songs already
-//           in our own table, so the search needs no key and calls no service.
+//           in our own table, so the search needs no key and calls no service. **Another guest's
+//           song is already with the DJ, in a set of one**, because the awaiting-play set fills
+//           itself (D164): with room in it the next song asked for goes straight to the DJ, and
+//           only a full set leaves a guest waiting with a place of their own to see.
 //   closed  the same with the door closed.
 //   free    the venue of D196: the door open and **no price at all**, so every request it takes is
 //           free. No payment account either, because nothing here can take money: a free venue
@@ -19,6 +22,8 @@
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
+//           The rows the story itself wrote, never the ones this fixture planted: a test reads back
+//           what the app did.
 //
 // Refuses a database that is not on this machine.
 import { newId, serviceDate } from '@restro/core'
@@ -69,8 +74,8 @@ try {
       `select s.title, r.status, r.reason, r.kind, r.greeting_text, r.attached_to_id, r.is_free,
               r.amount_minor::int as amount_minor, r.supporters, r.guest_name
          from restro.song_requests r left join restro.songs s on s.id = r.song_id
-        where r.venue_id = $1 and r.service_date = $2 order by r.asked_at`,
-      [venue.id, night],
+        where r.venue_id = $1 and r.service_date = $2 and r.job_id <> $3 order by r.asked_at`,
+      [venue.id, night, SEED[2]],
     )
     const payments = await owner.query(
       `select p.state, p.reason, p.amount_minor::int as amount_minor, p.table_id, p.sitting_id
@@ -98,6 +103,7 @@ try {
       state !== 'closed',
       state === 'free' || state === 'free-greetings',
       state === 'free-greetings',
+      state === 'night',
     )
   }
 } finally {
@@ -146,14 +152,16 @@ async function write(
   noPrice = false,
   /** #994: the venue takes greetings and gives them away (the switches default to off). */
   freeGreetings = false,
+  /** A song of another guest's already with the DJ, in a set of one: see this file's head. */
+  fullSet = false,
 ) {
   await owner.query(
     `insert into restro.song_settings
        (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
         release_minutes, free_standing_greetings_on, free_tied_greetings_on,
-        free_standalone_greetings_on, source, actor, job_id)
-     values ($1, $2, true, false, true, true, 90, $6, $6, $6, $3, $4, $5)`,
-    [tenantId, venueId, ...SEED, freeGreetings],
+        free_standalone_greetings_on, awaiting_set_size, source, actor, job_id)
+     values ($1, $2, true, false, true, true, 90, $6, $6, $6, $7, $3, $4, $5)`,
+    [tenantId, venueId, ...SEED, freeGreetings, fullSet ? 1 : 3],
   )
   if (!noPrice) {
     await owner.query(
@@ -184,11 +192,51 @@ async function write(
     ['Midnight Rain', 'Ana Petrova'],
     ['Summer Fire', 'The Nightjars'],
   ] as const
+  const songIds: string[] = []
   for (const [index, [title, artist]] of songs.entries()) {
+    const id = newId('sg')
+    songIds.push(id)
     await owner.query(
       `insert into restro.songs (id, provider_kind, provider_ref, title, artist, source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [newId('sg'), PROVIDER, `e2e-guest-${index + 1}`, title, artist, ...SEED],
+      [id, PROVIDER, `e2e-guest-${index + 1}`, title, artist, ...SEED],
     )
   }
+  if (fullSet) await fillTheSet(tenantId, venueId, night, songIds[2] ?? null)
+}
+
+/**
+ * One song of another guest's, with the DJ and holding the whole set (the night's set is one here).
+ * Free and at no amount, so it writes no payment of its own and the story's own payment stands
+ * alone. Its session hash is plainly nobody's phone: a guest's own is the sha-256 of their cookie.
+ */
+async function fillTheSet(tenantId: string, venueId: string, night: string, songId: string | null) {
+  const id = newId('sq')
+  await owner.query(
+    `insert into restro.song_requests
+       (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, guest_name,
+        status, is_free, amount_minor, currency, supporters, asked_at, release_by,
+        source, actor, job_id)
+     values ($1, $2, $3, $4, 'song', $5, $6, 'Boyan', 'with_dj', true, 0, 'EUR', 1,
+        now() - interval '10 minutes', now() + interval '80 minutes', $7, $8, $9)`,
+    [id, tenantId, venueId, night, songId, 'f'.repeat(64), ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_supports
+       (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
+        amount_minor, greeting_minor, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'Boyan', true, 0, 0, $6, $7, $8)`,
+    [newId('sb'), tenantId, venueId, id, 'f'.repeat(64), ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_awaiting
+       (tenant_id, venue_id, service_date, song_request_id, entered_no, source, actor, job_id)
+     values ($1, $2, $3, $4, 1, $5, $6, $7)`,
+    [tenantId, venueId, night, id, ...SEED],
+  )
+  await owner.query(
+    `update restro.song_nights set awaiting_entered = 1
+      where venue_id = $1 and service_date = $2 and tenant_id = $3`,
+    [venueId, night, tenantId],
+  )
 }
