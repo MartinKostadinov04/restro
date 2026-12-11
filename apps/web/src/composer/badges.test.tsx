@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
@@ -69,19 +69,34 @@ describe('the warning that the name shown is the till’s own (D75)', () => {
     )
   })
 
-  it('shows the way out on hover or focus: fill the public name in the till, or type one here', async () => {
+  it('opens the way out on a click: fill the public name in the till, or type one here', async () => {
     const user = userEvent.setup()
     renderWithIntl(<NameFromTillBadge />, { tillLabel: 'Kasa 2' })
-    await user.hover(screen.getByTestId('name-from-till-badge'))
+    await user.click(screen.getByTestId('name-from-till-badge'))
     expect((await screen.findByTestId('name-from-till-help')).textContent).toBe(
       'Fill in the public name in Kasa 2, or type a name here.',
     )
   })
 
+  it('opens the same help from the keyboard, and Escape closes it and returns focus', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<NameFromTillBadge />, { tillLabel: 'Kasa 2' })
+    await user.tab()
+    const trigger = screen.getByTestId('name-from-till-badge')
+    expect(document.activeElement).toBe(trigger)
+    await user.keyboard('{Enter}')
+    expect((await screen.findByTestId('name-from-till-help')).textContent).toBe(
+      'Fill in the public name in Kasa 2, or type a name here.',
+    )
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('name-from-till-help')).toBeNull())
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it('a section’s help line names the till, or renaming the section here (S6)', async () => {
     const user = userEvent.setup()
     renderWithIntl(<NameFromTillBadge target="section" />, { tillLabel: 'Kasa 2' })
-    await user.hover(screen.getByTestId('name-from-till-badge'))
+    await user.click(screen.getByTestId('name-from-till-badge'))
     expect((await screen.findByTestId('name-from-till-help')).textContent).toBe(
       'Fill in the public name in Kasa 2, or rename the section here.',
     )

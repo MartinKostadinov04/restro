@@ -23,13 +23,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { type EnvironmentTag, FieldEnvironmentProvider, type TagDraft } from '@/fields/environment'
@@ -57,6 +50,7 @@ import {
   useModeInSentence,
 } from './item-sheet-payment-mode'
 import { ItemSheetTranslationsTab } from './item-sheet-translations-tab'
+import { ResponsiveSheet } from './responsive-sheet'
 
 export interface ItemSheetProps {
   /** The item's node id (`nd_…`). */
@@ -325,142 +319,137 @@ export function ItemSheet({
   const title = data ? data.title || t('untitled') : t('loadingTitle')
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="w-full gap-0 p-0 sm:max-w-2xl"
-        data-testid="item-sheet"
-        aria-busy={loaded.status === 'loading' || busy}
-      >
-        <SheetHeader className="border-b pr-12">
-          <SheetTitle data-testid="item-sheet-title">{title}</SheetTitle>
-          <SheetDescription asChild>
-            <div className="flex flex-wrap items-center gap-2">
-              {data ? (
-                <>
-                  <Badge variant={data.linkedToTill ? 'info' : 'secondary'}>
-                    {data.linkedToTill ? t('linked', { source }) : t('createdHere')}
-                  </Badge>
-                  {data.linkState === 'missing' || data.linkState === 'deleted' ? (
-                    <Badge variant="danger">{t(`linkState.${data.linkState}`, { source })}</Badge>
-                  ) : null}
-                  <span>{t('issueCount', { count: data.issues.length })}</span>
-                </>
-              ) : (
-                t('description')
-              )}
-            </div>
-          </SheetDescription>
-        </SheetHeader>
+    <ResponsiveSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      testId="item-sheet"
+      sheetClassName="sm:max-w-2xl"
+      titleTestId="item-sheet-title"
+      title={title}
+      busy={loaded.status === 'loading' || busy}
+      description={
+        data ? (
+          <>
+            <Badge variant={data.linkedToTill ? 'info' : 'secondary'}>
+              {data.linkedToTill ? t('linked', { source }) : t('createdHere')}
+            </Badge>
+            {data.linkState === 'missing' || data.linkState === 'deleted' ? (
+              <Badge variant="danger">{t(`linkState.${data.linkState}`, { source })}</Badge>
+            ) : null}
+            <span>{t('issueCount', { count: data.issues.length })}</span>
+          </>
+        ) : (
+          t('description')
+        )
+      }
+    >
+      {loaded.status === 'loading' ? (
+        <div className="grid gap-3 p-4" data-testid="item-sheet-loading">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
+        </div>
+      ) : null}
+      {loaded.status === 'missing' || loaded.status === 'error' ? (
+        <p
+          role="alert"
+          className="p-4 text-sm text-muted-foreground"
+          data-testid="item-sheet-problem"
+        >
+          {t(loaded.status === 'missing' ? 'missing' : 'loadError')}
+        </p>
+      ) : null}
 
-        {loaded.status === 'loading' ? (
-          <div className="grid gap-3 p-4" data-testid="item-sheet-loading">
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </div>
-        ) : null}
-        {loaded.status === 'missing' || loaded.status === 'error' ? (
-          <p
-            role="alert"
-            className="p-4 text-sm text-muted-foreground"
-            data-testid="item-sheet-problem"
+      {data && readOnly ? (
+        <p className="mx-4 mt-3 text-sm text-muted-foreground" data-testid="item-sheet-read-only">
+          {composer('readOnly')}
+        </p>
+      ) : null}
+      {data ? <ReviewNotice data={data} readOnly={readOnly} /> : null}
+
+      {data ? (
+        <TillLabelProvider label={data.tillLabel}>
+          <FieldEnvironmentProvider
+            enabledLocales={data.enabledLocales}
+            currency={data.currency as 'EUR'}
+            timezone={data.timezone}
+            assetUrls={assetUrls}
+            defaultLocale={data.defaultLocale}
+            tags={tags}
+            createTag={onCreateTag}
           >
-            {t(loaded.status === 'missing' ? 'missing' : 'loadError')}
-          </p>
-        ) : null}
-
-        {data && readOnly ? (
-          <p className="mx-4 mt-3 text-sm text-muted-foreground" data-testid="item-sheet-read-only">
-            {composer('readOnly')}
-          </p>
-        ) : null}
-        {data ? <ReviewNotice data={data} readOnly={readOnly} /> : null}
-
-        {data ? (
-          <TillLabelProvider label={data.tillLabel}>
-            <FieldEnvironmentProvider
-              enabledLocales={data.enabledLocales}
-              currency={data.currency as 'EUR'}
-              timezone={data.timezone}
-              assetUrls={assetUrls}
-              defaultLocale={data.defaultLocale}
-              tags={tags}
-              createTag={onCreateTag}
+            <Tabs
+              value={tab}
+              onValueChange={(value) => {
+                if (isTab(value)) setTab(value)
+              }}
+              className="min-h-0 flex-1 gap-0"
             >
-              <Tabs
-                value={tab}
-                onValueChange={(value) => {
-                  if (isTab(value)) setTab(value)
-                }}
-                className="min-h-0 flex-1 gap-0"
-              >
-                <div className="border-b px-4 py-2">
-                  <TabsList className="w-full">
-                    {TABS.map((id) => (
-                      <TabsTrigger key={id} value={id}>
-                        {t(`tabs.${id}`)}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </div>
-                <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-4">
-                  {/* Details, Translations and Media stay mounted when hidden (Radix leaves a
+              <div className="border-b px-4 py-2">
+                <TabsList className="w-full">
+                  {TABS.map((id) => (
+                    <TabsTrigger key={id} value={id}>
+                      {t(`tabs.${id}`)}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
+              <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-4">
+                {/* Details, Translations and Media stay mounted when hidden (Radix leaves a
                     force-mounted panel showing, so the wrapper hides it), so a half-written
                     translation survives a look at another tab. History loads when it is opened. */}
-                  <TabsContent value="details" forceMount>
-                    <div hidden={tab !== 'details'}>
-                      <ItemSheetDetailsTab
-                        data={data}
-                        busy={busy}
-                        readOnly={readOnly}
-                        onSave={saveField}
-                        onRevert={revertField}
-                        onKeep={keepField}
-                        onOpenMedia={() => setTab('media')}
-                        onSoldOut={setSoldOut}
-                        onPaymentMode={savePaymentMode}
-                      />
-                    </div>
-                  </TabsContent>
-                  <TabsContent value="translations" forceMount>
-                    <div hidden={tab !== 'translations'}>
-                      <ItemSheetTranslationsTab
-                        data={data}
-                        busy={busy}
-                        readOnly={readOnly}
-                        onSave={saveTranslation}
-                      />
-                    </div>
-                  </TabsContent>
-                  <TabsContent value="media" forceMount>
-                    <div hidden={tab !== 'media'}>
-                      <ItemSheetMediaTab
-                        key={`${data.revision}:${data.image?.assetId ?? ''}`}
-                        data={data}
-                        busy={busy}
-                        readOnly={readOnly}
-                        onAttach={attachImage}
-                        onSaveDetails={saveImageDetails}
-                        onRemove={removeImage}
-                      />
-                    </div>
-                  </TabsContent>
-                  <TabsContent value="history">
-                    {venueId ? (
-                      <ItemSheetHistoryTab
-                        venueId={venueId}
-                        itemId={itemId}
-                        revision={data.revision}
-                      />
-                    ) : null}
-                  </TabsContent>
-                </div>
-              </Tabs>
-            </FieldEnvironmentProvider>
-          </TillLabelProvider>
-        ) : null}
-      </SheetContent>
-    </Sheet>
+                <TabsContent value="details" forceMount>
+                  <div hidden={tab !== 'details'}>
+                    <ItemSheetDetailsTab
+                      data={data}
+                      busy={busy}
+                      readOnly={readOnly}
+                      onSave={saveField}
+                      onRevert={revertField}
+                      onKeep={keepField}
+                      onOpenMedia={() => setTab('media')}
+                      onSoldOut={setSoldOut}
+                      onPaymentMode={savePaymentMode}
+                    />
+                  </div>
+                </TabsContent>
+                <TabsContent value="translations" forceMount>
+                  <div hidden={tab !== 'translations'}>
+                    <ItemSheetTranslationsTab
+                      data={data}
+                      busy={busy}
+                      readOnly={readOnly}
+                      onSave={saveTranslation}
+                    />
+                  </div>
+                </TabsContent>
+                <TabsContent value="media" forceMount>
+                  <div hidden={tab !== 'media'}>
+                    <ItemSheetMediaTab
+                      key={`${data.revision}:${data.image?.assetId ?? ''}`}
+                      data={data}
+                      busy={busy}
+                      readOnly={readOnly}
+                      onAttach={attachImage}
+                      onSaveDetails={saveImageDetails}
+                      onRemove={removeImage}
+                    />
+                  </div>
+                </TabsContent>
+                <TabsContent value="history">
+                  {venueId ? (
+                    <ItemSheetHistoryTab
+                      venueId={venueId}
+                      itemId={itemId}
+                      revision={data.revision}
+                    />
+                  ) : null}
+                </TabsContent>
+              </div>
+            </Tabs>
+          </FieldEnvironmentProvider>
+        </TillLabelProvider>
+      ) : null}
+    </ResponsiveSheet>
   )
 }

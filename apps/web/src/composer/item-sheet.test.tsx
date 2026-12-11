@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as actions from '@/server/item-sheet/actions'
 import { renderWithIntl } from '@/test-utils'
@@ -31,6 +31,38 @@ const ITEM = 'nd_0123456789ABCDEFGHIJKL'
 beforeEach(() => {
   vi.clearAllMocks()
   A.loadItemHistoryAction.mockResolvedValue({ entries: [], nextBefore: null })
+})
+
+describe('ItemSheet on a phone', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('is a bottom drawer below the phone breakpoint, with every tab in it', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    )
+    A.loadItemSheetAction.mockResolvedValue(sheetData({ title: 'Негрони' }))
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    expect((await screen.findByTestId('item-sheet-title')).textContent).toBe('Негрони')
+    const sheet = screen.getByTestId('item-sheet')
+    expect(sheet.getAttribute('data-slot')).toBe('drawer-content')
+    expect(
+      within(sheet)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual(['Details', 'Translations', 'Media', 'History'])
+  })
 })
 
 describe('ItemSheet', () => {
