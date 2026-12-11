@@ -16,7 +16,7 @@ import QRCode from 'qrcode'
 import { svgFromDataUri } from '../src/tables/svg-uri'
 import { runScript, startScript } from './global-setup'
 import { addressOfVenue, type VenueAddress } from './menu-path'
-import { signInAs } from './sign-in'
+import { LANDS_IN_ONE_VENUE, signInAs } from './sign-in'
 import { ADMIN_EMAIL, expectHydrated, GUEST_SLUG } from './support'
 
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
@@ -921,7 +921,8 @@ test('a plain member reads the tables, is told the codes are for owners and admi
   })
   try {
     const member = await memberContext.newPage()
-    await signIn(member, MEMBER_EMAIL)
+    // Their one venue role takes them straight into the venue.
+    await signInAs(member, MEMBER_EMAIL, { lands: LANDS_IN_ONE_VENUE })
     await member.goto(tabUrl)
     await expect(member.getByTestId('tables-tab')).toBeVisible()
     // The areas and tables are there to read; the codes are not, and the tab says why (S25).
