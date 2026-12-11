@@ -328,8 +328,17 @@ export interface GuestSongRequest {
   readonly status: string
   /** Where it stands among the waiting; null with the DJ now, on a free request, or once settled. */
   readonly place: number | null
+  /**
+   * Where **this guest's own** greeting stands, and null where they have none. A guest who backed a
+   * song the DJ already had and bought a greeting for it carries theirs on their own backing row
+   * (D200), the asker carries theirs on the request, and a backer who bought none has none — the
+   * asker's words are not theirs to be told about.
+   */
   readonly greeting: 'waiting' | 'approved' | 'refused' | null
-  /** His refused greeting was already sent again once (D185): the second refusal is final. */
+  /**
+   * Their own refused greeting was already sent again once (D185): the second refusal is final.
+   * Follows the same ownership as `greeting`.
+   */
   readonly greetingResent: boolean
   /**
    * A free-standing greeting's standing in its own list: how many greetings the DJ approved before
@@ -548,6 +557,12 @@ export async function readGuestSongs(
               settledAt: songRequests.settledAt,
               greetingState: songRequests.greetingState,
               greetingResent: songRequests.greetingResent,
+              // A greeting of this guest's own, which only a backer has: bought for a song the DJ
+              // already had, it lives on their own backing row and not on the request (D200). The
+              // state is null exactly while the words are (`song_supports_greeting_state`), so it
+              // is also the answer to whether they have one at all.
+              ownGreetingState: songSupports.greetingState,
+              ownGreetingResent: songSupports.greetingResent,
               supportAmount: songSupports.amountMinor,
               currency: songRequests.currency,
               withdrawnAt: songSupports.withdrawnAt,
@@ -692,6 +707,17 @@ export async function readGuestSongs(
         const waitingNow = row.status === 'waiting' && !withdrawn
         // Their own ask only, so a guest reads neither the asker's report nor the venue's reply.
         const report = row.ownAsk ? (reportBySubject.get(row.id) ?? null) : null
+        // Whose greeting this row has, if anybody's: the backing row's where this guest bought one
+        // of their own (D200), the request's where they are the guest who asked, and none at all
+        // for a backer who bought none — being told "your greeting is waiting" about the asker's
+        // words would be a report of somebody else's greeting as theirs.
+        const ownGreeting = row.ownGreetingState !== null
+        const greetingState = ownGreeting
+          ? row.ownGreetingState
+          : row.ownAsk
+            ? row.greetingState
+            : null
+        const greetingResent = ownGreeting ? row.ownGreetingResent : row.greetingResent
         return {
           id: row.id,
           kind: row.kind === 'greeting' ? 'greeting' : 'song',
@@ -703,8 +729,8 @@ export async function readGuestSongs(
           // A free request shows no place at all (D165), and a request with the DJ has none: the
           // set has no order inside it, so none is invented (D164).
           place: waitingNow && !row.isFree && row.kind === 'song' ? placeOf(row.id) : null,
-          greeting: greetingOf(row.greetingState),
-          greetingResent: row.greetingResent,
+          greeting: greetingOf(greetingState),
+          greetingResent: greetingState === null ? false : greetingResent,
           ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
           moneyWasHeld: row.moneyWasHeld,
