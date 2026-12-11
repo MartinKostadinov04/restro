@@ -590,6 +590,100 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     ).result
   const fault = (...rules: FaultRule[]) => sim.host.engine.faults.add(...rules)
 
+  class Killed extends Error {}
+  /** Nobody touched the payment for two minutes (as the owner, past the `updated_at` trigger). */
+  const untouched = (id: string) =>
+    withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `update restro.payments set updated_at = updated_at - interval '2 minutes' where id = $1`,
+        [id],
+      )
+      await client.query('commit')
+    })
+
+  /** Runs the payment's route until the worker dies right after it records `step` `outcome`. */
+  async function killAfter(id: string, step: string, outcome: string) {
+    const killed = {
+      ...env(),
+      onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
+        if (recorded.step === step && recorded.outcome === outcome) throw new Killed(step)
+      },
+    }
+    let died = false
+    for (let run = 0; run < 10 && !died; run += 1) {
+      try {
+        await preparePayment(killed, target(id), deps())
+      } catch (error) {
+        if (error instanceof Killed) died = true
+        else if (!(error instanceof PaymentStepRetry)) throw error
+      }
+    }
+    expect(died).toBe(true)
+  }
+  /** The recovery's pass, after the worker was down: it queues the payment's prepare. */
+  async function recoverAfterDowntime(id: string) {
+    await pass(id, 120_000)
+    await untouched(id)
+    sent.length = 0
+    await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+    expect(sent).toContainEqual(
+      expect.objectContaining({
+        name: JOB_NAMES.paymentPrepare,
+        options: expect.objectContaining({ singletonKey: id }),
+      }),
+    )
+  }
+
+  /**
+   * A single-card payment in flight when D202 shipped: D127's worker sent the close after the last
+   * check and before any capture, and the close never answered. Recovered, it is `unconfirmed`
+   * (`close_unknown`) with nothing taken, its hold kept and its lines on the payment table: the
+   * route D127 gave it (the move back after "No receipt", `lines_not_back`, `stranded`, the capture
+   * after "Receipt printed") still runs for it.
+   */
+  async function closedBeforeD202(): Promise<string> {
+    const id = await held(1)
+    // The run dies right after the check, its capture recorded but never sent.
+    await killAfter(id, 'capture', 'attempting')
+    // What D127's worker left instead: no capture, the close attempted and never answered.
+    await withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `delete from restro.payment_steps where payment_id = $1 and step = 'capture'`,
+        [id],
+      )
+      await client.query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, idempotency_key, source, actor, job_id)
+         values ($1, $2, $3, 'payAndClose', 'attempting', $4, 'worker', 'system', 'test-seed')`,
+        [tenantId, demo.venueId, id, `${id}-close`],
+      )
+      await client.query('commit')
+    })
+    expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+    await recoverAfterDowntime(id)
+    expect((await drive(id)).row).toMatchObject({
+      state: 'unconfirmed',
+      reason: 'close_unknown',
+      captured_minor: null,
+      settled: true,
+    })
+    expect(paymentTablesEmpty()).toBe(false)
+    return id
+  }
+  /** The close D127's worker sent lands late: the payment table's bill closes by card. */
+  const landTheOldClose = () => {
+    const till = sim.host.engine
+    for (const bill of till.state.bills) {
+      if (PAYMENT_TABLES.includes(bill.table) && bill.state === 'open') {
+        till.waiter.closeBill(bill.id, 'card')
+      }
+    }
+  }
+
   it('pays a line: a payment table, the move, the check, the capture, the close', async () => {
     const id = await held(1)
     const { row } = await drive(id)
@@ -1238,52 +1332,6 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
   })
 
   describe('a worker killed after a recorded step (the recovery alone finishes it)', () => {
-    class Killed extends Error {}
-    /** Nobody touched the payment for two minutes (as the owner, past the `updated_at` trigger). */
-    const untouched = (id: string) =>
-      withOwnerClient(db.ownerUrl, async (client) => {
-        await client.query('begin')
-        await client.query('set local session_replication_role = replica')
-        await client.query(
-          `update restro.payments set updated_at = updated_at - interval '2 minutes' where id = $1`,
-          [id],
-        )
-        await client.query('commit')
-      })
-
-    /** Runs the payment's route until the worker dies right after it records `step` `outcome`. */
-    async function killAfter(id: string, step: string, outcome: string) {
-      const killed = {
-        ...env(),
-        onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
-          if (recorded.step === step && recorded.outcome === outcome) throw new Killed(step)
-        },
-      }
-      let died = false
-      for (let run = 0; run < 10 && !died; run += 1) {
-        try {
-          await preparePayment(killed, target(id), deps())
-        } catch (error) {
-          if (error instanceof Killed) died = true
-          else if (!(error instanceof PaymentStepRetry)) throw error
-        }
-      }
-      expect(died).toBe(true)
-    }
-    /** The recovery's pass, after the worker was down: it queues the payment's prepare. */
-    async function recoverAfterDowntime(id: string) {
-      await pass(id, 120_000)
-      await untouched(id)
-      sent.length = 0
-      await recoverPayments({ pool, log, now: () => clock, queue }, deps())
-      expect(sent).toContainEqual(
-        expect.objectContaining({
-          name: JOB_NAMES.paymentPrepare,
-          options: expect.objectContaining({ singletonKey: id }),
-        }),
-      )
-    }
-
     // `payAndClose done` is recorded with the state in one transaction, so a worker killed after
     // it finds the payment `closed` already; the recorded close without its state is below (F4).
     it.each([
@@ -1345,33 +1393,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     // before D202: unconfirmed with the hold kept, asked "Receipt printed" or "No receipt", and
     // "No receipt" puts the lines back and releases the hold.
     it('a close sent before the capture (in flight at D202), then "No receipt": the lines back, released', async () => {
-      const id = await held(1)
-      // The run dies right after the check, its capture recorded but never sent.
-      await killAfter(id, 'capture', 'attempting')
-      // What D127's worker left instead: no capture, the close attempted and never answered.
-      await withOwnerClient(db.ownerUrl, async (client) => {
-        await client.query('begin')
-        await client.query('set local session_replication_role = replica')
-        await client.query(
-          `delete from restro.payment_steps where payment_id = $1 and step = 'capture'`,
-          [id],
-        )
-        await client.query(
-          `insert into restro.payment_steps
-             (tenant_id, venue_id, payment_id, step, outcome, idempotency_key, source, actor, job_id)
-           values ($1, $2, $3, 'payAndClose', 'attempting', $4, 'worker', 'system', 'test-seed')`,
-          [tenantId, demo.venueId, id, `${id}-close`],
-        )
-        await client.query('commit')
-      })
-      expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
-      await recoverAfterDowntime(id)
-      const first = await drive(id)
-      expect(first.row).toMatchObject({
-        state: 'unconfirmed',
-        reason: 'close_unknown',
-        captured_minor: null,
-      })
+      const id = await closedBeforeD202()
       // Nothing was taken: the old question, never "Paid by card", and no capture sent.
       expect(
         await query<{ question: string | null }>(
@@ -1390,6 +1412,157 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       expect(paymentTablesEmpty()).toBe(true)
       expect(calls('closeBill')).toBe(0)
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'released' }),
+      ])
+    })
+
+    it('"No receipt" after a move back with no lines recorded: not back, and no move sent (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+      // An earlier move back whose lines could not be recorded (too many, say): what it took is
+      // unknown, so nothing proves the lines back.
+      await query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, idempotency_key, source, actor, job_id)
+         values ($1, $2, $3, 'undoIsolate', 'attempting', $4, 'worker', 'system', 'test-seed')`,
+        [tenantId, demo.venueId, id, `${id}-undo`],
+      )
+      await pass(id, TIMINGS.readBackWindowMs)
+      const moves = calls('moveRows')
+      const { row } = await drive(id)
+      expect(row).toMatchObject({ state: 'unconfirmed', reason: 'lines_not_back' })
+      expect(calls('moveRows')).toBe(moves)
+      expect(paymentTablesEmpty()).toBe(false)
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'held' }),
+      ])
+    })
+
+    it('"No receipt", the move back landing after its run: the recorded lines prove it back (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      const moves = calls('moveRows')
+      fault({ on: 'moveRows', fault: { kind: 'landsLate' } })
+      expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+      // The move back's answer is late: still on the payment table, read back on a later run.
+      expect((await drive(id, 1)).row).toMatchObject({ state: 'unconfirmed', reason: 'no_receipt' })
+      expect(paymentTablesEmpty()).toBe(false)
+      const [recorded] = await query<{ lines: unknown }>(
+        `select lines from restro.payment_steps
+          where payment_id = $1 and step = 'undoIsolate' and outcome = 'attempting'`,
+        [id],
+      )
+      expect(recorded?.lines).toEqual([
+        { pos: expect.any(String), quantity: '2', amountMinor: 2200 },
+      ])
+      // It lands; the next run finds the payment table empty and the recorded line on the table.
+      await pass(id, LATE_LANDING_MS + 1_000)
+      sim.host.engine.settle()
+      expect(paymentTablesEmpty()).toBe(true)
+      const { row } = await drive(id)
+      expect(row).toMatchObject({ state: 'released', reason: 'no_receipt', payment_table_id: null })
+      expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+      expect(calls('moveRows')).toBe(moves + 1)
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+    })
+
+    it('the close, landing after the read-back window, then "No receipt": the hold stays (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      // The manager looks before the close lands: no receipt yet.
+      expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+      // The close lands before the worker puts the lines back: the payment table reads empty.
+      landTheOldClose()
+      const { row } = await drive(id)
+      expect(row).toMatchObject({ state: 'unconfirmed', reason: 'lines_not_back' })
+      expect(row?.payment_table_id).not.toBeNull()
+      expect(await alertsOf(id)).toEqual([
+        'payment_lines_not_back:money.follow_up',
+        'payment_unconfirmed:money.follow_up',
+      ])
+      expect(await steps(id)).not.toContain('release:attempting')
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'held' }),
+      ])
+      expect(rowsOn(POS_TABLE)).toEqual(['2001'])
+      // A late "Receipt printed" to the first question is refused: it was answered.
+      expect(await answer(id, 'receipt_printed')).toMatchObject({
+        status: 'refused',
+        code: 'payment_answered',
+      })
+      // Asked again, the manager finds the receipt: captured.
+      expect(await answer(id, 'receipt_printed', 'lines_not_back')).toMatchObject({
+        status: 'accepted',
+      })
+      expect((await drive(id)).row).toMatchObject({
+        state: 'captured',
+        captured_minor: '2200',
+        payment_table_id: null,
+      })
+      expect(calls('closeBill')).toBe(0)
+    })
+
+    it('"No receipt", and the close lands as the lines go back (bill_closed): the hold stays (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+      // The close lands right after the worker read the payment table, before its move back.
+      beforeCall = (method) => {
+        if (method === 'undoIsolate') landTheOldClose()
+      }
+      const { row } = await drive(id)
+      expect(await steps(id)).toContain('undoIsolate:refused:bill_closed')
+      expect(row).toMatchObject({ state: 'unconfirmed', reason: 'lines_not_back' })
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'held' }),
+      ])
+    })
+
+    it('"No receipt" and lines the POS would not move back: the hold stays until asked again (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      const isolating = calls('moveRows')
+      fault({ on: 'moveRows', times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
+      expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+      const first = await drive(id)
+      expect(first.row).toMatchObject({ state: 'unconfirmed', reason: 'lines_not_back' })
+      expect(calls('moveRows')).toBeGreaterThan(isolating + 1)
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'held' }),
+      ])
+      expect(await alertsOf(id)).toEqual([
+        'payment_lines_not_back:money.follow_up',
+        'payment_unconfirmed:money.follow_up',
+      ])
+      // A late "No receipt" to the first question (a second manager, a retry, an old push) is not
+      // the second answer: nothing changes, the hold stays.
+      const moves = calls('moveRows')
+      expect(await answer(id, 'no_receipt')).toMatchObject({
+        status: 'accepted',
+        details: { changed: false },
+      })
+      expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'lines_not_back' })
+      expect((await drive(id)).row).toMatchObject({
+        state: 'unconfirmed',
+        reason: 'lines_not_back',
+      })
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'held' }),
+      ])
+      // The manager checks the till again, the items missing from the table: released, stranded.
+      expect(await answer(id, 'no_receipt', 'lines_not_back')).toMatchObject({
+        status: 'accepted',
+        details: { changed: true },
+      })
+      expect(await answer(id, 'no_receipt', 'lines_not_back')).toMatchObject({
+        status: 'accepted',
+        details: { changed: false },
+      })
+      expect(await answer(id, 'receipt_printed', 'lines_not_back')).toMatchObject({
+        status: 'refused',
+        code: 'payment_answered',
+      })
+      const { row } = await drive(id)
+      expect(row).toMatchObject({ state: 'stranded', reason: 'stranded', settled: true })
+      // No move back is tried again: the manager saw the items missing.
+      expect(calls('moveRows')).toBe(moves)
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
         expect.objectContaining({ status: 'released' }),
       ])
@@ -1944,6 +2117,35 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
         expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
       ])
+    })
+
+    it('a manager’s "No receipt" with the items missing ends it stranded: the lines are free (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      fault({ on: 'moveRows', times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
+      await answer(id, 'no_receipt')
+      expect((await drive(id)).row).toMatchObject({ reason: 'lines_not_back' })
+      expect(await claims(id)).toEqual([true])
+      await answer(id, 'no_receipt', 'lines_not_back')
+      expect((await drive(id)).row).toMatchObject({ state: 'stranded' })
+      expect(await claims(id)).toEqual([false])
+    })
+
+    it('a "Receipt printed" whose capture the provider refuses ends it capture_failed: the lines are free (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      engine.fault('capture', { kind: 'refuse', code: 'capture_refused' })
+      await answer(id, 'receipt_printed')
+      expect((await drive(id)).row).toMatchObject({ state: 'capture_failed' })
+      expect(await claims(id)).toEqual([false])
+    })
+
+    it('a hold that runs out unanswered ends it released: the lines are free (in flight before D202)', async () => {
+      const id = await closedBeforeD202()
+      payClock.advance(engine.switches.holdDays * 24 * 60 * 60 * 1000)
+      expect(await checkPayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await claims(id)).toEqual([false])
     })
 
     // Rule 3: its lines read as being paid, and that is all a phone learns of it.

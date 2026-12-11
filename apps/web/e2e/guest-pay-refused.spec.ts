@@ -53,7 +53,12 @@ const TURNSTILE_STUB = `window.turnstile = {
   remove() {},
 }`
 
-type Bill = { state: string; rows: { article: string; note: string | null }[] }
+type Bill = {
+  state: string
+  rows: { article: string; note: string | null }[]
+  /** What was paid on the bill, in minor units: 0 when no close with a payment was sent. */
+  paidMinor: number
+}
 
 /** A running pay harness with the simulated provider on in its process, and what it said. */
 class Harness {
@@ -332,7 +337,9 @@ test.describe('a capture the provider refuses, on the screen', () => {
     // the simulator closes a bill emptied that way (`emptiedBill: 'closes'`, as the POS does). No
     // close with a payment was sent: nothing is paid on it, so no receipt.
     const bills = await harness.paymentTableBills()
-    expect(bills.every((bill) => bill.rows.length === 0)).toBe(true)
+    expect(bills).toHaveLength(1)
+    expect(bills[0]?.rows).toEqual([])
+    expect(bills[0]?.paidMinor).toBe(0)
 
     // Back to the bill: every line is owed again, none being paid, and Pay is offered.
     await page.locator('[data-slot="pay.back"]').click()
