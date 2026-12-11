@@ -19,6 +19,7 @@ import {
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
+  PAYMENT_RELEASE_REFUSED_KIND,
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
@@ -515,6 +516,40 @@ describe('resolved by itself (#1060)', () => {
       })
     expect(plan([lifted(5)]).steps).toEqual([])
     expect(plan([lifted(601)]).steps.map((s) => s.step)).toEqual(['back', 'back', 'back'])
+  })
+
+  describe('a refused hold release, which opts in although the owners may press Done', () => {
+    /** Told to the owners' push and Restro's team, as every owners' money alert is. */
+    const refused = (partial: Partial<PlannedAlert> = {}) =>
+      alert({
+        id: 'al_rel',
+        kind: PAYMENT_RELEASE_REFUSED_KIND,
+        raisedAt: at(2000),
+        doneAt: at(5),
+        closedByItself: true,
+        delivery: { push: told(1800), team: told(1800) },
+        ...partial,
+      })
+
+    it('tells the owners and the team once when the bank dropped the hold', () => {
+      expect(plan([refused()]).steps).toEqual([
+        { receiver: 'push', step: 'resolved', alertIds: ['al_rel'], ownersOnly: true },
+        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], ownersOnly: false },
+      ])
+      const once = { ...told(1800), resolvedAt: iso(3) }
+      expect(plan([refused({ delivery: { push: once, team: once } })]).steps).toEqual([])
+    })
+
+    it('tells only a receiver that heard of it', () => {
+      expect(plan([refused({ delivery: { team: told(1800) } })]).steps).toEqual([
+        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], ownersOnly: false },
+      ])
+      expect(plan([refused({ delivery: {} })]).steps).toEqual([])
+    })
+
+    it('tells nothing new after a person’s Done', () => {
+      expect(plan([refused({ closedByItself: false })]).steps).toEqual([])
+    })
   })
 
   it('tells nothing new for a kind a person closes, whoever closed it', () => {

@@ -12,9 +12,10 @@
 //   a person closes it (D122 §7);
 // - a pause that ends is announced ("Ordering is back") to those told it began, once it has been
 //   over for 10 minutes; one still on when the venue opens is announced once ("still paused");
-// - any other alert that closes by itself (its kind's `closesItself`, and closed by Restro, never a
-//   person nor the night's end: `closedByItself`) is announced resolved once, on the next pass, to
-//   each receiver told it began (#1060; Alertmanager's `send_resolved`, PagerDuty's resolve event).
+// - any other alert that closes by itself (its kind's `closesItself` or `resolvedNotice`, and
+//   closed by Restro, never a person nor the night's end: `closedByItself`) is announced resolved
+//   once, on the next pass, to each receiver told it began (#1060; Alertmanager's
+//   `send_resolved`, PagerDuty's resolve event).
 //   A receiver never told hears nothing, and neither does anyone when a person closed it: they know;
 // - an alert answered in Restro gets its Telegram message edited to "Done by …" (one resolved by
 //   itself gets its resolved message instead).
@@ -286,7 +287,9 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
         // which is a new alert (its own row), and so read as the wrong way round. One that closed
         // on another night (a pass that could not run for hours) is not news any more.
         const resolves = (alert: PlannedAlert) =>
-          rule.closesItself && alert.doneAt !== null && alert.closedByItself === true
+          (rule.closesItself || rule.resolvedNotice === true) &&
+          alert.doneAt !== null &&
+          alert.closedByItself === true
         add(
           'resolved',
           ofKind.filter((alert) => {

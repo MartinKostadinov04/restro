@@ -250,6 +250,12 @@ export interface KindRule {
    */
   readonly closesItself: boolean
   /**
+   * Announced resolved when Restro closes it, as a `closesItself` kind is, although a person may
+   * also press Done on it (#1060): a person's Done is never announced. Kept apart from
+   * `closesItself`, which also takes the Done button away and keeps the day's close off it.
+   */
+  readonly resolvedNotice?: boolean
+  /**
    * Only a staff answer closes it, never the end of the night: a card hold still waits on the
    * answer (up to 7 days), so the day's close leaves it open (#162), and nobody presses Done on
    * it (#112).
@@ -446,7 +452,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // that ran out unanswered and a hold the provider would not release are told the same way (#112).
   [PAYMENT_CAPTURE_FAILED_KIND]: ownersMoney,
   [PAYMENT_HOLD_EXPIRED_KIND]: ownersMoney,
-  [PAYMENT_RELEASE_REFUSED_KIND]: ownersMoney,
+  // The refused release closes by itself when the bank drops the hold (`payment.expired`), and
+  // those told it began are then told it is released (#1060); the owners may still press Done.
+  [PAYMENT_RELEASE_REFUSED_KIND]: { ...ownersMoney, resolvedNotice: true },
   // Paying paused (#112) is told as an ordering pause is, to the ticked accounts (owners and
   // managers, D127 3.8) and the team; not the venue's group, since ordering goes on.
   [PAYING_PAUSED_KIND]: {

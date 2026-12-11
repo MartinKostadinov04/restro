@@ -886,22 +886,63 @@ describe('the team’s alert about venues on one POS that paused together (#920)
 })
 
 describe('the resolved notice of an alert that closed by itself (#1060)', () => {
-  it('words the payment recovery working again in Menu design’s words, naming no phase or code', () => {
+  const recovered = (locale: AlertLocale, details: Record<string, unknown>) =>
+    alertMessage({ kind: 'payment_recovery_failing', details }, context(locale), 'resolved', 'team')
+
+  it('words the payment recovery working again with its phase, as the failing line names it', () => {
     const details = { phase: 'song_payments', types: ['DatabaseError'], codes: ['42702'] }
-    const words = (locale: AlertLocale) =>
-      alertMessage(
-        { kind: 'payment_recovery_failing', details },
-        context(locale),
-        'resolved',
-        'team',
-      )
-    expect(words('en')).toEqual({
-      title: 'Card holds are being taken and released again for Club Nova’s organisation',
+    expect(recovered('en', details)).toEqual({
+      title:
+        'Card holds are being taken and released again for Club Nova’s organisation: paid song requests',
       body: '',
     })
-    expect(words('bg')).toEqual({
+    expect(recovered('bg', details)).toEqual({
       title:
-        'Задържаните суми по картите отново се вземат и освобождават за организацията на Club Nova',
+        'Задържаните суми по картите отново се вземат и освобождават за организацията на Club Nova: платени заявки за песни',
+      body: '',
+    })
+    // The failing line it closes names the same phase.
+    for (const locale of ['en', 'bg'] as const) {
+      const failing = alertMessage(
+        { kind: 'payment_recovery_failing', details },
+        context(locale),
+        'new',
+        'team',
+      )
+      const phase = failing.title.split(': ').at(-1) as string
+      expect(recovered(locale, details).title.endsWith(`: ${phase}`)).toBe(true)
+      expect(recovered(locale, details).title).not.toContain('42702')
+    }
+  })
+
+  it('words the payment recovery working again without a phase it does not know', () => {
+    for (const details of [{}, { phase: 'secret' }]) {
+      expect(recovered('en', details)).toEqual({
+        title: 'Card holds are being taken and released again for Club Nova’s organisation',
+        body: '',
+      })
+      expect(recovered('bg', details)).toEqual({
+        title:
+          'Задържаните суми по картите отново се вземат и освобождават за организацията на Club Nova',
+        body: '',
+      })
+    }
+  })
+
+  it('words a refused hold release that the bank dropped after all, naming the table', () => {
+    const released = (locale: AlertLocale) =>
+      alertMessage(
+        { kind: 'payment_release_refused', details: { code: 'key_reused' } },
+        context(locale),
+        'resolved',
+        'push',
+      )
+    expect(released('en')).toEqual({
+      title: 'Club Nova: a cancelled card payment’s hold was released (Table 7)',
+      body: '',
+    })
+    expect(released('bg')).toEqual({
+      title: 'Club Nova: блокираната сума на отказано плащане с карта е освободена (Маса 7)',
       body: '',
     })
   })
@@ -921,11 +962,25 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
   })
 
   // Every kind the planner may announce resolved has words of its own for it, never its alarm's
-  // words again. A pause says back. The stray-refund stop is left out: only Restro's team closes
+  // words again. A pause says "back". The stray-refund stop is left out: only Restro's team closes
   // it, by hand, and a person's close is never announced.
   const resolving = Object.entries(ALERT_RULES)
-    .filter(([kind, rule]) => rule.closesItself && kind !== PAYMENT_REFUND_ROUTE_OFF_KIND)
+    .filter(
+      ([kind, rule]) =>
+        (rule.closesItself || rule.resolvedNotice === true) &&
+        kind !== PAYMENT_REFUND_ROUTE_OFF_KIND,
+    )
     .map(([kind]) => kind)
+
+  it('counts the kinds that may be announced resolved', () => {
+    expect([...resolving].sort()).toEqual([
+      'ordering_paused',
+      'paying_paused',
+      'payment_account_lost',
+      'payment_recovery_failing',
+      'payment_release_refused',
+    ])
+  })
 
   it.each(resolving)('%s has resolved words of its own, in both languages', (kind) => {
     for (const locale of ['en', 'bg'] as const) {

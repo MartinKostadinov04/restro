@@ -769,7 +769,8 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(sent).toEqual([
         {
           chatId: TEAM_CHAT,
-          text: 'Card holds are being taken and released again for Club Nova’s organisation',
+          // The phase, as the failing line named it.
+          text: 'Card holds are being taken and released again for Club Nova’s organisation: paid song requests',
           doneFor: undefined,
           doneLabel: undefined,
         },
@@ -836,6 +837,51 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       // A new message, not an edit of the first.
       expect(edits).toHaveLength(0)
       expect(await pass()).toBe(0)
+    })
+
+    it('tells the owners and the team once when the bank dropped a refused hold after all', async () => {
+      const id = await seedAlert('payment_release_refused', {
+        permission: 'money.follow_up',
+        details: { code: 'key_reused' },
+      })
+      await pass()
+      const owners = pushed.map((p) => p.device.endpoint)
+      expect(owners.length).toBeGreaterThan(0)
+      expect(sent.map((m) => m.chatId)).toEqual([TEAM_CHAT])
+      pushed.length = 0
+      sent.length = 0
+
+      // The worker's `payment.expired` closed it: the provider shows the hold gone.
+      await closeAs(id, 'system')
+      expect(await pass()).toBe(2)
+      expect(pushed.map((p) => p.device.endpoint)).toEqual(owners)
+      expect(pushed[0]?.payload).toMatchObject({
+        title: 'Club Nova: a cancelled card payment’s hold was released (Table 7)',
+        body: '',
+      })
+      expect(sent.map((m) => [m.chatId, m.text, m.doneFor])).toEqual([
+        [TEAM_CHAT, 'Club Nova: a cancelled card payment’s hold was released (Table 7)', undefined],
+      ])
+      expect(await pass()).toBe(0)
+    })
+
+    it('tells nothing new when an owner marked a refused hold release Done', async () => {
+      const id = await seedAlert('payment_release_refused', {
+        permission: 'money.follow_up',
+        details: { code: 'key_reused' },
+      })
+      await pass()
+      pushed.length = 0
+      sent.length = 0
+
+      const { result } = await applyService(
+        pool,
+        { type: 'alert.done', alertId: id },
+        user(ownerId),
+      )
+      expect(result.status).toBe('accepted')
+      expect(await pass()).toBe(0)
+      expect([pushed.length, sent.length, edits.length]).toEqual([0, 0, 0])
     })
 
     it('tells nothing new when a person closed it: the group’s message says who', async () => {

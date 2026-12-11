@@ -124,6 +124,8 @@ interface Strings {
   readonly paymentReleaseRefused: (venue: string, table: string) => string
   readonly paymentReleaseRefusedBody: string
   readonly paymentReleaseRefusedCapturedBody: string
+  /** The bank dropped the refused hold after all, and the alert closed by itself (#1060). */
+  readonly paymentReleaseReleased: (venue: string, table: string) => string
   readonly paymentHoldExpired: (venue: string, table: string) => string
   readonly paymentHoldExpiredBody: (source: string) => string
   readonly payingPaused: (venue: string) => string
@@ -163,7 +165,7 @@ interface Strings {
   readonly recoveryFailingBody: (failure: string) => string
   readonly recoveryPhases: Readonly<Record<RecoveryPhase, string>>
   /** The same organisation's recovery works again: the alert closed by itself (#1060). */
-  readonly recoveryRecovered: (venue: string) => string
+  readonly recoveryRecovered: (venue: string, phase: string | null) => string
   /**
    * Restro's own refunds were stopped at the venue (148): a refund with Restro's mark and no row of
    * ours was made. Restro's team switches them back on after checking (#503); staff refund in the
@@ -320,6 +322,8 @@ const EN: Strings = {
     'The card was not charged. Restro keeps checking until the bank drops the hold.',
   paymentReleaseRefusedCapturedBody:
     'The card was charged. Refund the guest with the payment provider if needed.',
+  paymentReleaseReleased: (venue, table) =>
+    `${venue}: a cancelled card payment’s hold was released (${table})`,
   paymentHoldExpired: (venue, table) =>
     `${venue}: a card payment’s hold ran out before anyone answered (${table})`,
   paymentHoldExpiredBody: (source) =>
@@ -352,8 +356,8 @@ const EN: Strings = {
     probes: 'the payment provider probes',
     warnings: 'the 48-hour warnings on prepayments',
   },
-  recoveryRecovered: (venue) =>
-    `Card holds are being taken and released again for ${venue}’s organisation`,
+  recoveryRecovered: (venue, phase) =>
+    `Card holds are being taken and released again for ${venue}’s organisation${phase === null ? '' : `: ${phase}`}`,
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -377,7 +381,6 @@ const EN: Strings = {
   disputedWhileDeductedBody: (provider) =>
     `The guest’s bank opened a card dispute on the booking’s prepayment while a card payment took it off the table’s bill. The party may get it back twice. Answer the dispute in ${provider} and check the bill.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
-  // PLACEHOLDER: Menu design words it (#1060).
   paymentAccountBack: (venue) => `${venue}: card payments are back on`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -516,6 +519,8 @@ const BG: Strings = {
     'Картата не е таксувана. Restro проверява, докато банката не освободи сумата.',
   paymentReleaseRefusedCapturedBody:
     'Картата е таксувана. Ако е нужно, върнете сумата на госта през доставчика на плащания.',
+  paymentReleaseReleased: (venue, table) =>
+    `${venue}: блокираната сума на отказано плащане с карта е освободена (${table})`,
   paymentHoldExpired: (venue, table) =>
     `${venue}: блокираната сума на плащане с карта изтече преди някой да отговори (${table})`,
   paymentHoldExpiredBody: (source) =>
@@ -548,8 +553,8 @@ const BG: Strings = {
     probes: 'проверките към доставчика на плащания',
     warnings: '48-часовите предупреждения за предплащания',
   },
-  recoveryRecovered: (venue) =>
-    `Задържаните суми по картите отново се вземат и освобождават за организацията на ${venue}`,
+  recoveryRecovered: (venue, phase) =>
+    `Задържаните суми по картите отново се вземат и освобождават за организацията на ${venue}${phase === null ? '' : `: ${phase}`}`,
   refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
@@ -573,7 +578,6 @@ const BG: Strings = {
   disputedWhileDeductedBody: (provider) =>
     `Банката на госта откри спор по картово плащане на предплащането по резервацията, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Отговорете на спора в ${provider} и проверете сметката.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
-  // PLACEHOLDER: Menu design words it (#1060).
   paymentAccountBack: (venue) => `${venue}: плащанията с карта са пуснати отново`,
   paymentAccountLostBody: (reason) =>
     reason === 'access_removed'
@@ -872,6 +876,9 @@ export function alertMessage(
         body: words.paymentCaptureFailedBody(source),
       }
     case 'payment_release_refused':
+      if (step === 'resolved') {
+        return { title: words.paymentReleaseReleased(venueName, table), body: '' }
+      }
       return {
         title: words.paymentReleaseRefused(venueName, table),
         // The provider's refusal says what happened to the card: captured is charged.
@@ -963,13 +970,14 @@ export function alertMessage(
     // The phase and the failure's codes only, each read back through a fixed list or a code's own
     // pattern: nothing else of the details can reach the words (D189 point 8).
     case 'payment_recovery_failing': {
-      if (step === 'resolved') return { title: words.recoveryRecovered(venueName), body: '' }
       const phase = recoveryPhaseOf(alert.details.phase)
+      const phaseWords = phase === null ? null : words.recoveryPhases[phase]
+      // The resolved line names the phase as the failing line does, so the two pair (#1060).
+      if (step === 'resolved') {
+        return { title: words.recoveryRecovered(venueName, phaseWords), body: '' }
+      }
       return {
-        title: words.recoveryFailing(
-          venueName,
-          phase === null ? null : words.recoveryPhases[phase],
-        ),
+        title: words.recoveryFailing(venueName, phaseWords),
         body: words.recoveryFailingBody(failureWordsOf(alert.details)),
       }
     }
