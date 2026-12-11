@@ -3,11 +3,13 @@
 // same on every tab. The bar and the warnings read the page's one publish state, which builds
 // every menu's draft: they stream in under Suspense boundaries of their own, so the name, the
 // address and the tabs never wait for them, and are drawn once.
+import { venueStateOf } from '@restro/core'
 import { type ReactNode, Suspense } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { venuePublishState } from '@/server/publish/summary'
 import type { PublishBarView } from '@/server/publish/view'
+import { getVenue } from '@/server/venues'
 
 import { PublishBar } from './publish-bar'
 import { PublisherProvider, PublisherStateSync, PublishOutcome } from './publisher-context'
@@ -27,9 +29,22 @@ async function HeaderBar({
   canPublish: boolean
   onlyWhatWorks?: boolean
 }) {
-  const state = await venuePublishState(tenantId, venueId)
+  const [state, venue] = await Promise.all([
+    venuePublishState(tenantId, venueId),
+    getVenue(tenantId, venueId),
+  ])
+  // Live as the All venues card says it: not unpublished, and the live menu has a published version.
+  const venueLive =
+    venue !== null &&
+    venueStateOf({
+      archivedAt: null,
+      unpublishedAt: venue.unpublishedAt,
+      livePublished: state.menus.some((menu) => menu.live && menu.published),
+    }) === 'live'
   const view: PublishBarView = {
     venueId,
+    venueName: venue?.name ?? '',
+    venueLive,
     canPublish,
     addressServed: state.addressServed,
     paused: state.paused,

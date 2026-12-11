@@ -42,7 +42,7 @@ Taps are counted from the venues list to the screen with its content visible: a 
 | Настройки › Известия / Settings › Alerts | `/venues/{venue}/ordering/settings?section=alerts` | Whose phones ring, the venue's Telegram group (linked from a button), and who may press Done in it. Only with `settings.alerts`. | Open, Settings under Ordering, then the section. | 3 | 5 |
 | Настройки › Публикуване / Settings › Publish | `/venues/{venue}/settings?section=publish` | How a POS venue syncs its menu and whether a sync goes live by itself. Only venues with a POS. | Open, Settings under Venue, then the section. | 3 | 5 |
 | Настройки › Версии / Settings › Versioning | `/venues/{venue}/settings?section=versioning` | The live version and earlier ones, with "Return to this version". | Open, Settings under Venue, then the section. | 3 | 5 |
-| Публикуване / Publish (confirmation dialog, with Преглед на чернова / Preview of the draft) | any tab of the venue | See what will change for guests, preview it on a phone, publish. The Publish button and "Open the guest page" sit top right on every tab. | Publish button (with several menus: pick the menu first, one more tap). | 2 (preview 3) | 2 (3) |
+| Публикуване / Publish (confirmation dialog, with Преглед на чернова / Preview of the draft) | any tab of the venue | See what will change for guests, preview it on a phone, publish. The Publish button and "Open the guest page" sit top right on every tab. For a live venue and an owner or admin a "…" beside them holds Unpublish… (the same confirmation as the card). | Publish button (with several menus: pick the menu first, one more tap). | 2 (preview 3) | 2 (3) |
 | Организация › Общи / Organisation › General | `/settings/general` | The organisation's name and its address name (the part after /m/). | "Settings" in the sidebar (opens this). | 1 | 2 |
 | Организация › Интеграции / Organisation › Integrations | `/settings/integrations` | The POS systems the organisation uses, a tab for each, its named connections, credentials, status and sync history. | Sidebar Settings, then the section. | 2 | 3 |
 | Организация › Изтрити заведения / Organisation › Deleted venues | `/settings/deleted-venues` | Venues an owner deleted: Restore, or delete permanently. Owners only. | Sidebar Settings, then the section; also the link in the toast after deleting a venue. | 2 | 3 |
@@ -61,7 +61,7 @@ The baseline rows are D107's, copied from the acceptance walk (`docs/deliverable
 | Mark an item sold out tonight | 2 | 2 | Structure | Walk, line 35 |
 | Rename a section | 2 plus typing | 2 plus typing | Structure | Walk, line 35 |
 | Publish | 2 | 2 | any venue tab | Walk, line 35 |
-| Unpublish a venue | 2 | 2 | Venues list | Walk, line 35 |
+| Unpublish a venue | 2 (3 from inside the venue: the "…" beside Publish, then Unpublish…) | 2 (3) | Venues list, or any venue tab (and the Design page) | Walk, line 35; `publish/venue-more-menu.tsx` |
 | Delete a venue | 3 | 3 | Settings › General | Walk, line 35 |
 | Restore a venue | 1 | 1 | Deleted venues | Walk, line 35 |
 | Delete a menu | 1 | 1 | Settings › General | Walk, line 35 |

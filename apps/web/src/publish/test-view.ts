@@ -124,6 +124,8 @@ export function barMenu(overrides: Partial<PublishBarMenu> = {}): PublishBarMenu
 export function barView(overrides: Partial<PublishBarView> = {}): PublishBarView {
   return {
     venueId: VENUE_ID,
+    venueName: 'Demo Club',
+    venueLive: true,
     canPublish: true,
     addressServed: true,
     paused: false,

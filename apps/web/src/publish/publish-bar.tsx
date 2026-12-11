@@ -27,6 +27,7 @@ import type { PublishBarMenu, PublishBarView, PublishBlock } from '@/server/publ
 import { publishBlock, targetOf, useBlockReason } from './publish-button'
 import { PublishConfirm } from './publish-confirm'
 import { usePublisherContext } from './publisher-context'
+import { VenueMoreMenu } from './venue-more-menu'
 
 /** A menu row with whether, and why not, it can be published now. */
 interface Row {
@@ -154,8 +155,10 @@ export function PublishBar({
   const guestOff = view.guestPath === null || !view.addressServed || liveMenu?.published !== true
   const offerGuest = !onlyWhatWorks || !guestOff
   const offerPublish = !heldBack && (!onlyWhatWorks || block === null)
+  // "…" with Unpublish (#1041): a Live venue, a role that may, never on Tonight's bar.
+  const offerMore = view.canPublish && view.venueLive && !tonightWay
   const offerReason = offerPublish || block === 'busy' || stateOnly || heldBack
-  if (!offerGuest && !offerReason) return null
+  if (!offerGuest && !offerReason && !offerMore) return null
   // Before the first publish of a single menu, the reason line already says guests see nothing:
   // the guest link's hint would say it twice (S5).
   const saysFirstPublish =
@@ -268,6 +271,13 @@ export function PublishBar({
             {count}
           </Button>
         )}
+        {offerMore ? (
+          <VenueMoreMenu
+            venueId={view.venueId}
+            venueName={view.venueName}
+            disabled={busy || rows.some((row) => row.menu.busy !== null)}
+          />
+        ) : null}
       </div>
       {offerReason ? (
         <p

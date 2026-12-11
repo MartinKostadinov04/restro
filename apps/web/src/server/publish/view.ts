@@ -311,6 +311,10 @@ export interface PublishBarMenu extends PublishSummaryMenu {
 /** What the Publish bar and the warnings under the venue header need. */
 export interface PublishBarView {
   readonly venueId: string
+  /** The venue's name, for the Unpublish confirmation. */
+  readonly venueName: string
+  /** The venue is Live (not a Draft): the "…" offers Unpublish only then. */
+  readonly venueLive: boolean
   /** Owner or admin: may publish, approve, reject and resume. */
   readonly canPublish: boolean
   readonly addressServed: boolean
