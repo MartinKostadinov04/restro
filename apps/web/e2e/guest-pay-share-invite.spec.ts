@@ -147,6 +147,11 @@ async function startShare(request: APIRequestContext): Promise<string> {
   return answer.result.subjectId
 }
 
+/** The amounts a line names, in order, whichever language writes them ("0,00 €" or "€0.00"). */
+function amountsOf(text: string | null): string[] {
+  return (text ?? '').match(/d+[.,]d{2}/g)?.map((amount) => amount.replace(',', '.')) ?? []
+}
+
 /** A page of a fresh browser context: no storage, no table it ever saw. */
 async function freshPage(browser: Browser): Promise<Page> {
   const context = await browser.newContext({ ...PHONE })
@@ -180,6 +185,7 @@ test('the invite link opens the same table’s share in a browser that never saw
   expect(invite.search).toBe('')
   expect(invite.pathname).not.toContain(code)
   const progress = await first.locator('[data-slot="share.progress"]').textContent()
+  expect(amountsOf(progress).length).toBeGreaterThan(0)
 
   // Another guest's phone, which never opened the table, opens the link and nothing else.
   const second = await freshPage(browser)
@@ -192,7 +198,14 @@ test('the invite link opens the same table’s share in a browser that never saw
   await expect(faceRoot(second)).toBeVisible({ timeout: 20_000 })
   // The same table's share, with no part of its own: the pay sheet opened on it by itself.
   await expect(second.locator('[data-share-screen="open"]')).toBeVisible(SETTLED)
-  await expect(second.locator('[data-slot="share.progress"]')).toHaveText(progress ?? '')
+  // The same amounts as the first phone's: the link carries no language, so this phone may read them
+  // in the venue's own ("0,00 €" for "€0.00"); the figures are compared, not the words.
+  await expect
+    .poll(
+      async () => amountsOf(await second.locator('[data-slot="share.progress"]').textContent()),
+      SETTLED,
+    )
+    .toEqual(amountsOf(progress))
   // The address now names the sheet only; the table stays this tab's.
   expect(new URL(second.url()).hash).toBe('#pay')
 
