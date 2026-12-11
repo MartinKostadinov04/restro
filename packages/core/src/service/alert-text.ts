@@ -172,6 +172,8 @@ interface Strings {
    * provider's dashboard meanwhile. The owners' push names the refund's amount and time.
    */
   readonly refundRouteOff: (venue: string) => string
+  /** Restro's team switched Restro's refunds back on (#1081): the owners told "off" hear it. */
+  readonly refundRouteBack: (venue: string) => string
   readonly refundRouteOffBody: (provider: string, refund: RefundWords | null) => string
   /**
    * A bill closed with a party's prepayment taken off (D181) does not show that discount for
@@ -362,6 +364,7 @@ const EN: Strings = {
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
   refundRouteOff: (venue) => `${venue}: refunds from Restro are switched off`,
+  refundRouteBack: (venue) => `${venue}: refunds from Restro are back on`,
   refundRouteOffBody: (provider, refund) =>
     `${
       refund === null
@@ -559,6 +562,7 @@ const BG: Strings = {
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
   refundRouteOff: (venue) => `${venue}: връщанията от Restro са спрени`,
+  refundRouteBack: (venue) => `${venue}: връщанията от Restro са пуснати отново`,
   refundRouteOffBody: (provider, refund) =>
     `${
       refund === null
@@ -984,6 +988,7 @@ export function alertMessage(
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }
     case 'payment_refund_route_off':
+      if (step === 'resolved') return { title: words.refundRouteBack(venueName), body: '' }
       return {
         title: words.refundRouteOff(venueName),
         // Only a push names the refund's amount; Restro's team chat reads it with none.

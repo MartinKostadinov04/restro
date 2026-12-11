@@ -19,6 +19,7 @@ import {
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
+  PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
@@ -552,6 +553,38 @@ describe('resolved by itself (#1060)', () => {
     })
   })
 
+  describe('refunds from Restro switched back on by Restro’s team (#1081)', () => {
+    /** The stray-refund stop, pushed and told to the team. */
+    const stop = (doneBy: string) =>
+      alert({
+        id: 'al_off',
+        kind: PAYMENT_REFUND_ROUTE_OFF_KIND,
+        raisedAt: at(2000),
+        doneAt: at(5),
+        closedByItself: closedByItself({
+          kind: PAYMENT_REFUND_ROUTE_OFF_KIND,
+          doneAt: at(5),
+          doneBy,
+          details: {},
+        }),
+        delivery: { push: told(1800), team: told(1800) },
+      })
+
+    it('tells each receiver told "off" once that refunds are back on', () => {
+      // The same people as the "off" push: its first message goes to every ticked account.
+      expect(plan([stop('operator:us_1')]).steps).toEqual([
+        { receiver: 'push', step: 'resolved', alertIds: ['al_off'], ownersOnly: false },
+        { receiver: 'team', step: 'resolved', alertIds: ['al_off'], ownersOnly: false },
+      ])
+    })
+
+    it('counts no venue person’s close as Restro’s', () => {
+      for (const person of ['user:us_1', 'staff:sm_1', 'guest']) {
+        expect(plan([stop(person)]).steps, person).toEqual([])
+      }
+    })
+  })
+
   it('tells nothing new for a kind a person closes, whoever closed it', () => {
     const answered = alert({
       id: 'al_1',
@@ -579,6 +612,15 @@ describe('closedByItself', () => {
     for (const person of ['user:us_1', 'staff:sm_1', 'operator:us_2', 'guest', null]) {
       expect(closedByItself(closed(person)), String(person)).toBe(false)
     }
+  })
+
+  it('counts Restro’s team only on a kind only the team closes (#1081)', () => {
+    const operator = closed('operator:us_2')
+    expect(closedByItself({ ...operator, kind: PAYMENT_REFUND_ROUTE_OFF_KIND })).toBe(true)
+    expect(closedByItself({ ...operator, kind: PAYMENT_RELEASE_REFUSED_KIND })).toBe(false)
+    expect(closedByItself({ ...closed('user:us_1'), kind: PAYMENT_REFUND_ROUTE_OFF_KIND })).toBe(
+      false,
+    )
   })
 
   it('is not an open alert, nor one the day’s close cleared', () => {

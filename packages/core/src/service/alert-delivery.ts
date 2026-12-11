@@ -97,15 +97,23 @@ export const CLEARED_AT_DAY_CLOSE = 'day_close'
  * True when Restro itself closed the alert because what it was about ended (#1060): the row's
  * `done_by` is the system's or an integration's, never a person's (`user:`, `staff:`, `operator:`,
  * `guest`), and the day's close did not clear it (nothing got better there, the night only ended).
- * A closed row with no `done_by` is not counted: who closed it is unknown.
+ * A closed row with no `done_by` is not counted: who closed it is unknown. One exception: a kind
+ * only Restro's team can close (`resolvedByRestro`, #1081) counts an operator's close too, since
+ * there it is the trouble ending, not a person who read it.
  */
 export function closedByItself(row: {
+  readonly kind?: string
   readonly doneAt: Date | null
   readonly doneBy: string | null
   readonly details: Readonly<Record<string, unknown>>
 }): boolean {
   if (row.doneAt === null || row.details.clearedAt === CLEARED_AT_DAY_CLOSE) return false
-  return row.doneBy === 'system' || (row.doneBy?.startsWith('integration:') ?? false)
+  if (row.doneBy === 'system' || (row.doneBy?.startsWith('integration:') ?? false)) return true
+  return (
+    row.kind !== undefined &&
+    ruleOf(row.kind, 'venue').resolvedByRestro === true &&
+    (row.doneBy?.startsWith('operator:') ?? false)
+  )
 }
 
 /** The state after a step was sent to a receiver at `at`. */
