@@ -143,7 +143,7 @@ export type DeleteVenueError =
  * The answer of `deleteVenueAction`. `filesQueued` is false when the jobs that take the venue's
  * pages and QR codes off the guests' side could not be queued: the venue is deleted all the same
  * (the admin and the sync have stopped), and the guest pages stop working once the files are taken
- * out, which an operator can still trigger.
+ * out: the worker's withdraw run does it at its next start or within the hour (#819).
  */
 export type DeleteVenueResult =
   | { readonly ok: true; readonly filesQueued: boolean }

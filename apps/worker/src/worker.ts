@@ -188,6 +188,11 @@ export async function startWorker(
     if (jobs.some((job) => job.name === JOB_NAMES.sealTableCodes)) {
       await boss.send(JOB_NAMES.sealTableCodes, {})
     }
+    // The deleted venues' guest files (#819) are withdrawn at once: a deletion whose jobs the queue
+    // could not take while it was down is repaired now, not within the hour.
+    if (jobs.some((job) => job.name === JOB_NAMES.publishWithdrawTick)) {
+      await boss.send(JOB_NAMES.publishWithdrawTick, {})
+    }
     // The payment recovery (#112) runs at once: a payment a dead worker left goes on now.
     if (jobs.some((job) => job.name === JOB_NAMES.paymentRecoveryTick)) {
       await boss.send(JOB_NAMES.paymentRecoveryTick, {})

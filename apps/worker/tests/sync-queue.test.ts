@@ -384,6 +384,8 @@ describe('buildJobs', () => {
       JOB_NAMES.publishBooking,
       // The song queue file (#525) is published from the database alone, like the booking file.
       JOB_NAMES.publishSongQueue,
+      // The deleted venues' guest files (#819), from the database and the store alone.
+      JOB_NAMES.publishWithdrawTick,
       // The provider notices (#108) need no POS and no sealing key.
       JOB_NAMES.providerNotices,
       JOB_NAMES.walletDomain,
@@ -459,6 +461,8 @@ describe('buildJobs', () => {
       JOB_NAMES.publishOrganizationIndex,
       JOB_NAMES.publishBooking,
       JOB_NAMES.publishSongQueue,
+      // The deleted venues' guest files (#819), from the database and the store alone.
+      JOB_NAMES.publishWithdrawTick,
       JOB_NAMES.providerNotices,
       JOB_NAMES.walletDomain,
       JOB_NAMES.guestEmail,
