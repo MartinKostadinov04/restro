@@ -328,7 +328,11 @@ test.describe('a capture the provider refuses, on the screen', () => {
     )
     await expect(page.locator('[data-pay-screen="paid"]')).toHaveCount(0)
     expect((await run.paymentOf(page, request)).state).toBe('released')
-    expect(await harness.paymentTableBills()).toEqual([])
+    // The lines were isolated, then moved back: the payment table's bill is left with no rows, and
+    // the simulator closes a bill emptied that way (`emptiedBill: 'closes'`, as the POS does). No
+    // close with a payment was sent: nothing is paid on it, so no receipt.
+    const bills = await harness.paymentTableBills()
+    expect(bills.every((bill) => bill.rows.length === 0)).toBe(true)
 
     // Back to the bill: every line is owed again, none being paid, and Pay is offered.
     await page.locator('[data-slot="pay.back"]').click()
