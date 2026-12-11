@@ -5,8 +5,8 @@
 //
 // A phone at table 1 sees both tables' bills and that one payment may cover them (`paysAcross`).
 // It pays "The whole bill": a phone at table 2 sees its own line as being paid. The guest pays at
-// the card form, the route moves each table's lines onto one payment table and closes that one
-// bill, and the payment is captured for the whole group's amount.
+// the card form, the route moves each table's lines onto one payment table, captures the payment
+// for the whole group's amount and then closes that one bill (D202).
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -172,7 +172,7 @@ test("pay a group's whole bill: one payment over both tables, one bill closed", 
   expect(atTwo.length).toBeGreaterThan(0)
   expect(atTwo.every((line) => line.beingPaid)).toBe(true)
 
-  // The card form, the guest pays, and the route closes the one bill and captures the hold.
+  // The card form, the guest pays, and the route captures the hold, then closes the one bill.
   await expect.poll(async () => (await payer.payment()).state, SETTLED).toBe('awaiting_guest')
   expect((await payer.payment()).amountMinor).toBe(total)
   harness.stdin.write(`pay ${paymentId}\n`)

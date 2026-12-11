@@ -33,6 +33,7 @@ import {
 import {
   applyService,
   forgetGuestCodes,
+  gatheringShares,
   GUEST_LIMITS,
   type GuestLimit,
   GuestLimiter,
@@ -44,7 +45,7 @@ import {
   type ServiceCommand,
   type ServiceContext,
 } from '@restro/core/service'
-import { createPool, type DbPool } from '@restro/db'
+import { createPool, type DbPool, withTenant } from '@restro/db'
 import {
   createSimPayProvider,
   SIM_PAY_KIND,
@@ -1178,6 +1179,36 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await drive(id, 2)
     expect(await refundRows(id)).toHaveLength(1)
     expect(refundedAt()).toEqual([[4_000, 4_000]])
+  })
+
+  it("staff's Cancel sharing on a share short of one card: the captured card refunded whole, then the lines back (D202, #1068)", async () => {
+    const before = rowsOn(POS_TABLE)
+    const id = await shared()
+    await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    // Tonight lists it as sharing again, the taken card counted as covered.
+    const listed = await withTenant(pool, tenantId, (tx) => gatheringShares(tx, demo.venueId))
+    expect(listed.filter((share) => share.paymentId === id)).toEqual([
+      expect.objectContaining({ sharedMinor: 10_000, heldMinor: 4_000 }),
+    ])
+    const { result } = await applyService(
+      pool,
+      { type: 'share.cancel', tableId, paymentId: id },
+      { ...staff(), via: 'tonight' },
+    )
+    expect(result).toMatchObject({ status: 'accepted' })
+    expect(await stored(id)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
+    expect(await refundRows(id)).toEqual([
+      { origin: 'share_ended', hold_id: second.holdId, amount_minor: '4000', sent: false, failed: false },
+    ])
+    await refunds()
+    const end = await drive(id)
+    expect(end).toMatchObject({ state: 'released', settled: true, payment_table_id: null })
+    expect(calls('closeBill')).toBe(0)
+    expect(rowsOn(POS_TABLE)).toEqual(before)
+    // Every phone reads that each card taken is being refunded, never Paid or nothing charged.
+    expect(await seen()).toMatchObject({ state: 'released', reason: 'share_refunded' })
   })
 
   it('a hold gone at the last check: the other kept, that guest pays again, then one close (D202, #1068)', async () => {
