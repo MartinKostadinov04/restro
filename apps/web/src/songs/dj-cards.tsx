@@ -158,8 +158,8 @@ export function SetCard({ request, actions }: { request: DjRequest; actions: Car
       {/*
         Each greeting on this song gets its own line: the asker's above, and then one for every
         greeting a backer bought and the DJ approved (D200). Two greetings may stand on one song and
-        he reads them both, so neither is folded into the other and neither is numbered or marked by
-        whose it is — he answers words, and does not need to know whose they are.
+        the DJ reads them both, so neither is folded into the other and neither is numbered or
+        marked by whose it is — the DJ answers words, and does not need to know whose they are.
       */}
       {request.backingGreetings.map((text, index) => (
         <GreetingText key={`${request.id}:${String(index)}`} text={text} />

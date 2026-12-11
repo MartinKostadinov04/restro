@@ -62,9 +62,10 @@ export interface AnswerGreetingRequest extends MarkSongRequest {
 }
 
 /**
- * His answer to a greeting a **backer** bought (D200), named by that backing's own `sb_` id and
- * never by the request's: the row is keyed by the guest's session hash, which is the whole of their
- * identity (D165) and may never reach his screen (rule 3), so the id is the only handle he has.
+ * The DJ's answer to a greeting a **backer** bought (D200), named by that backing's own `sb_`
+ * id and never by the request's: the row is keyed by the guest's session hash, which is the whole of their
+ * identity (D165) and may never reach the DJ's screen (rule 3), so this id is the only handle
+ * there is.
  */
 export interface AnswerBackingGreetingRequest {
   readonly songBackingId: string
@@ -301,7 +302,8 @@ export async function answerSongGreeting(
  *
  * **Nothing of the song moves.** A backer's greeting gates nothing: the song was already with the
  * DJ when the words arrived, it may be played with them still unread, and a refusal leaves it in
- * his set. So there is no fill of the awaiting-play set and no status to write — only the answer,
+ * the DJ's set. So there is no fill of the awaiting-play set and no status to write — only the
+ * answer,
  * and the worker told to look at this guest's own hold again.
  */
 export async function answerBackersSongGreeting(

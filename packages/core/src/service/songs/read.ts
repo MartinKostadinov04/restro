@@ -62,13 +62,15 @@ export interface SongQueueRequest {
   readonly backingId: string | null
   /**
    * Whether the song is with the DJ now. The refusal the screen says depends on it, not on whether
-   * the greeting is tied or free: a song in his set stays in it (every backer's greeting is on one,
+   * the greeting is tied or free: a song in the DJ's set stays in it (every backer's greeting is
+   * on one,
    * D200), while one still waiting stays in the queue.
    */
   readonly withDj: boolean
   /**
    * The words of the greetings backers bought on this song and the DJ has approved, oldest first
-   * (D200): each is read out beside the asker's and so is listed beside it in his set. Empty on
+   * (D200): each is read out beside the asker's and so is listed beside it in the DJ's set. Empty
+   * on
    * every other list and on every song nobody has backed with words.
    */
   readonly backingGreetings: readonly string[]
@@ -100,8 +102,8 @@ export interface SongQueueRead {
   /** How many requests sit with the DJ at once (D164). */
   readonly awaitingSetSize: number
   /**
-   * The greetings waiting for his answer, oldest first. An asker's keeps its song out of the set
-   * until he approves it (D167); a backer's gates nothing and stands on a song already in it
+   * The greetings waiting for the DJ's answer, oldest first. An asker's keeps its song out of the
+   * set until they approve it (D167); a backer's gates nothing and stands on a song already in it
    * (D200), so the two are one list of greetings and not one list of requests.
    */
   readonly toAnswer: readonly SongQueueRequest[]
@@ -201,7 +203,7 @@ function backingOf(row: BackingRow, showNames: boolean): SongQueueRequest {
     id: row.id,
     backingId: row.id,
     // Every backer's greeting stands on a song already in the DJ's set (D200), which is the whole
-    // reason it gates nothing and the whole reason his refusal says the song stays in it.
+    // reason it gates nothing and the whole reason the DJ's refusal says the song stays in it.
     withDj: true,
     backingGreetings: [],
     kind: 'song',
@@ -369,9 +371,10 @@ export async function readSongQueue(
       )
 
     // The greetings backers bought (D200), on this night's songs that are not finished. Two reads
-    // and not one with a limit over both: a greeting he has yet to answer must never be crowded off
-    // his screen by words he has already approved, so each kind gets its own `MAX_QUEUE_ROWS`. The
-    // session hash is not selected at all: it never leaves the backend (rule 3, D165).
+    // and not one with a limit over both: a greeting the DJ has yet to answer must never be crowded
+    // off their screen by words they have already approved, so each kind gets its own
+    // `MAX_QUEUE_ROWS`. The session hash is not selected at all: it never leaves the backend
+    // (rule 3, D165).
     const backingsWhere = (state: 'waiting' | 'approved') =>
       and(
         eq(songSupports.venueId, venueId),
@@ -380,8 +383,9 @@ export async function readSongQueue(
         isNull(songSupports.withdrawnAt),
         eq(songSupports.greetingState, state),
       )
-    // Waiting for his eyes, and only while the song is still with him: a backer's words on a song
-    // that has left his set were never read and never sold, so there is nothing left to answer.
+    // Waiting for the DJ's eyes, and only while the song is still with them: a backer's words on
+    // a song that has left their set were never read and never sold, so there is nothing left
+    // to answer.
     const toAnswerBackings = await tx
       .select({
         id: songSupports.id,

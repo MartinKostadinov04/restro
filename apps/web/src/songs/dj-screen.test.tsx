@@ -44,7 +44,7 @@ const request = (id: string, title: string | null, over: Partial<DjRequest> = {}
 
 /**
  * A greeting a backer bought on a song the DJ already has (D200, #1028): its own item, named by its
- * own `sb_` id, standing on a song in his set.
+ * own `sb_` id, standing on a song in the DJ's set.
  */
 const backing = (id: string, title: string, over: Partial<DjRequest> = {}): DjRequest =>
   request(id, title, { backingId: id, withDj: true, ...over })

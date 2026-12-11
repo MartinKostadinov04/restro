@@ -20,8 +20,8 @@
 // **The DJ's answer to a greeting of a backer's own** is a command of its own (#1028), named by
 // that backing's `sb_` id: a `song_supports` row is keyed by the guest's session hash, which is the
 // whole of their identity (D165) and may never reach the DJ's screen (rule 3), so until migration
-// 0083 gave the row an id there was nothing he could name. Everything below drives that command, as
-// his screen does; nothing here writes a greeting state with the owner's connection.
+// 0083 gave the row an id there was nothing the DJ could name. Everything below drives that
+// command, as their screen does; nothing here writes a greeting state with the owner's connection.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -233,7 +233,7 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
 
   /**
    * The DJ's answer to a greeting of a **backer's own** (#1028), through the real command: the
-   * backing's own id, as his screen has it, and `applyService` with its permission, provenance,
+   * backing's own id, as the DJ's screen has it, and `applyService` with its permission, provenance,
    * locks and Log entry (rule 1). Nothing here writes a greeting state by hand.
    */
   async function answerBackersGreeting(id: string, who: string, state: 'approved' | 'refused') {
@@ -612,8 +612,9 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   // nothing could write that row's state, so D200's offer sold nothing — the hold was always
   // released and the words never reached the room.
 
-  // What his screen is given: the backing's own id and public fields, and no trace of the guest's
-  // session — the hash is the whole of their identity (D165) and never leaves the backend (rule 3).
+  // What the DJ's screen is given: the backing's own id and public fields, and no trace of the
+  // guest's session — the hash is the whole of their identity (D165) and never leaves the backend
+  // (rule 3).
   it("gives the DJ's screen the backing's own id and public fields, and never the session", async () => {
     const { id, songId } = await withDj('pavel', true)
     await tapAccepted('rosen', songId, { greetingText: WORDS })
@@ -625,7 +626,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
       actor: { kind: 'user', userId: djId, sessionId: 'sess-read' },
     })
     if (!read.ok) throw new Error(`refused: ${read.code}`)
-    // Its own item of the greetings to check, named by the backing and standing on a song he has.
+    // Its own item of the greetings to check, named by the backing and standing on a song the DJ
+    // has.
     const theirs = read.queue.toAnswer.filter((row) => row.backingId !== null)
     expect(theirs).toHaveLength(1)
     expect(theirs[0]).toMatchObject({
@@ -634,7 +636,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
       withDj: true,
       greetingText: WORDS,
     })
-    // The song itself is in his set and stays there, and nothing of the guest's session is read.
+    // The song itself is in the DJ's set and stays there, and nothing of the guest's session is
+    // read.
     expect(read.queue.set.map((row) => row.id)).toEqual([id])
     expect(JSON.stringify(read.queue)).not.toContain(sessionOf('rosen'))
 
@@ -672,7 +675,7 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   })
 
   // **A refusal keeps the song in the DJ's set** (D200): it is not the song's greeting, so there is
-  // nothing for the refusal to pull out of his set — only this guest's own words are refused.
+  // nothing for the refusal to pull out of their set — only this guest's own words are refused.
   it("keeps the song in the DJ's set when a backer's greeting is refused", async () => {
     const { id, songId } = await withDj('todor', true)
     await tapAccepted('veselin', songId, { greetingText: WORDS })
