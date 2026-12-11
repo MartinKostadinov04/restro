@@ -9,6 +9,7 @@ import {
   buildContext,
   chooseLocale,
   confirmedTable,
+  invitesToPay,
   langParam,
   languageCookie,
   languageCookieName,
@@ -16,6 +17,7 @@ import {
   readTableToken,
   rememberedTable,
   rememberTable,
+  shareInviteUrl,
   type TabStorage,
   tableToKeep,
   withCodeInFragment,
@@ -536,6 +538,22 @@ describe('the guest context', () => {
       `https://x.test/m/a#t=${code}`,
     )
     expect(withCodeInFragment('https://x.test/m/a?lang=bg')).toBeNull()
+  })
+
+  it('gives a share invite that carries the table code in the fragment, never the query (#987 item 1)', () => {
+    const code = 'tb_0123456789ABCDEFGHIJKL'
+    const invite = shareInviteUrl(`https://x.test/m/a?lang=bg#t=${code}`, code)
+    expect(invite).toBe(`https://x.test/m/a#t=${code}&pay`)
+    // From a dish page, whose address took the fragment, the code still travels.
+    expect(shareInviteUrl('https://x.test/m/a#item-nd_1', code)).toBe(invite)
+    const fragment = new URL(invite).hash
+    expect(readTableToken('', fragment)).toBe(code)
+    expect(invitesToPay(fragment)).toBe(true)
+    expect(new URL(invite).search).toBe('')
+    // An ordinary table link, the pay sheet alone or a dish page is no invite.
+    expect(invitesToPay(`#t=${code}`)).toBe(false)
+    expect(invitesToPay('#pay')).toBe(false)
+    expect(invitesToPay('#item-nd_1')).toBe(false)
   })
 
   it('tells the shell about a table only when the lookup of that very code found one (A5-F5)', () => {

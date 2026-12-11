@@ -364,6 +364,7 @@ export {
   type SharePart,
   type SharePartChoice,
   type ShareScreen,
+  type ShareTimeLeft,
   shareBlock,
   shareEndText,
   shareGathering,
@@ -374,6 +375,7 @@ export {
   shareProgressText,
   shareScreen,
   shareStartCommand,
+  shareTimeLeft,
   shareTotals,
 } from './sharing'
 export {

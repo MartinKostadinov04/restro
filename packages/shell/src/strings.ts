@@ -350,6 +350,16 @@ export interface ShareStrings {
   readonly progress: (paid: string, total: string, left: string) => string
   /** How long the share still has. */
   readonly minutesLeft: (minutes: number) => string
+  /**
+   * In place of the minutes once the deadline has passed while the share still gathers: it is
+   * ending, and nothing is said of what was charged until the server lets the holds go (#987 item 7).
+   */
+  readonly timeUp: string
+  /**
+   * On the bill, while this guest set a share that still gathers aside with "Back to the bill": the
+   * way back to it (#987 item 5).
+   */
+  readonly backToShare: string
   /** This guest gives their own part back, until the shared amount is covered. */
   readonly takeBack: string
   /** The control that shows the QR code and the link for the others. */
@@ -1277,6 +1287,7 @@ const EN: Strings = {
       // D180.
       prepayment_reserved: 'Your party has a prepayment. Ask your waiter for the bill.',
       share_over: 'This split has closed. Open the bill again.',
+      share_covered: 'The others’ parts already cover the whole amount. Nothing was charged.',
       not_built: 'This is not available yet.',
     },
     refusedOther: 'That did not work. Try again.',
@@ -1405,6 +1416,8 @@ const EN: Strings = {
         title: 'Paying together',
         progress: (paid, total, left) => `${paid} of ${total} paid · ${left} left`,
         minutesLeft: (minutes) => `${minutes} min left`,
+        timeUp: 'Time’s up',
+        backToShare: 'Back to paying together',
         takeBack: 'Take my part back',
         showOthers: 'Show the others',
         invite: 'The others scan this code, or open the link, to pay their part.',
@@ -2016,6 +2029,7 @@ const BG: Strings = {
       // D180.
       prepayment_reserved: 'Компанията ви има предплащане. Помолете сервитьора за сметката.',
       share_over: 'Разделянето вече е затворено. Отворете сметката отново.',
+      share_covered: 'Частите на останалите вече покриват цялата сума. Нищо не е таксувано.',
       not_built: 'Това още не е налично.',
     },
     refusedOther: 'Не се получи. Опитайте отново.',
@@ -2148,6 +2162,8 @@ const BG: Strings = {
         title: 'Плащате заедно',
         progress: (paid, total, left) => `Платени ${paid} от ${total} · остават ${left}`,
         minutesLeft: (minutes) => `Остават ${minutes} мин`,
+        timeUp: 'Времето изтече',
+        backToShare: 'Обратно към общото плащане',
         takeBack: 'Вземи частта си обратно',
         showOthers: 'Покажи на останалите',
         invite: 'Останалите сканират този код или отварят връзката, за да платят своята част.',

@@ -136,8 +136,9 @@ test('a share gathering reads what is held and the time left on both tables, nev
   seed('night', 'sharing')
   const { page } = tablet
   await open(page)
+  // The calm money state, never the red "Payment" a question waiting for staff shows (#987 item 4).
   for (const name of ['Table 1', 'Table 2']) {
-    await expect(tile(page, name)).toHaveAttribute('data-state', 'payment')
+    await expect(tile(page, name)).toHaveAttribute('data-state', 'sharing')
   }
   await tile(page, 'Table 2').click()
   const sheet = page.getByTestId('table-sheet')
@@ -161,7 +162,7 @@ test('Cancel sharing asks once, then lets every hold go, in three taps', async (
   // No PIN on the shared tablet: nothing is charged, as closing a table asks none.
   await expect(page.getByTestId('pin-sheet')).toHaveCount(0)
   for (const name of ['Table 1', 'Table 2']) {
-    await expect(tile(page, name)).not.toHaveAttribute('data-state', 'payment')
+    await expect(tile(page, name)).not.toHaveAttribute('data-state', 'sharing')
   }
   // The story's target: the tile, the button, the confirmation.
   expect(taps.count).toBe(3)

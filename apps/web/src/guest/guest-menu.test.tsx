@@ -190,6 +190,22 @@ describe('the guest menu page', () => {
     expect(screen.queryByText(/Маса/)).toBeNull()
   })
 
+  it('opens a share’s invite (#t=…&pay) at the table’s bill, keeping the table (#987 item 1)', async () => {
+    serve(published())
+    visit(`#t=${TOKEN}&pay`)
+    const invited = render(<GuestMenu venue={PARAM} />)
+    expect(await screen.findByText('Маса 12')).toBeTruthy()
+    // The pay sheet's own address, with the table this tab now keeps.
+    expect(window.location.hash).toBe('#pay')
+    expect(window.sessionStorage.getItem(`restro.table.${CODE}`)).toBe(TOKEN)
+    // The invite of a code the files do not know opens nothing.
+    invited.unmount()
+    visit('#t=tb_ZZZZZZZZZZZZZZZZZZZZZZ&pay')
+    render(<GuestMenu venue={PARAM} />)
+    expect(await screen.findByText('Негрони')).toBeTruthy()
+    expect(window.location.hash).toBe('#t=tb_ZZZZZZZZZZZZZZZZZZZZZZ&pay')
+  })
+
   it('moves the code of an older link (?t=) into the fragment, keeping ?lang=', async () => {
     serve(published())
     visit(`?t=${TOKEN}&lang=bg`)

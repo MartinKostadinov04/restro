@@ -2280,16 +2280,32 @@ describe('splitting the amount (#544)', () => {
     },
   )
 
-  it('backs off while the share is one the guest sent away', async () => {
+  it('never hides a share that still takes parts, so the guest can come back to it (#987 item 5)', async () => {
     const h = harness(server(() => shareAnswer()))
     h.client.start()
     await h.tick()
     h.client.dismissShare()
+    // The face sets it aside and keeps "Back to paying together" on the bill: the share stays in the state,
+    // and the poll stays fast while it gathers.
+    expect(h.client.getState().share?.state).toBe('awaiting_guest')
+    await h.tick()
+    expect(h.nextWait()).toBe(2_000)
+    expect(h.client.getState().share?.id).toBe(PY)
+  })
+
+  it('forgets the screen of a share that ended, until another one starts', async () => {
+    let share = shareAnswer({ state: 'released', reason: 'expired' })
+    const h = harness(server(() => share))
+    h.client.start()
+    await h.tick()
+    expect(h.client.getState().share?.state).toBe('released')
+    h.client.dismissShare()
     expect(h.client.getState().share).toBeNull()
     await h.tick()
-    await h.tick()
-    expect(h.nextWait()).toBe(4_000)
     expect(h.client.getState().share).toBeNull()
+    share = shareAnswer({ id: newId('py') })
+    await h.tick()
+    expect(h.client.getState().share?.state).toBe('awaiting_guest')
   })
 
   it('sends its handle with the poll, and draws its own part', async () => {

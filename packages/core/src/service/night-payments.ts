@@ -1174,12 +1174,15 @@ export interface PaymentLineDetail {
   readonly closedMinor: number | null
   /**
    * Restro's own refund of the line, if one was asked (148): `sending` until the provider's list
-   * shows it (D72), then `refunded`; `failed` when it did not go through.
+   * shows it (D72), then `refunded`; `failed` when it did not go through, for every card or for
+   * one card of a group payment whose tries ran out (#987 item 2). `amountMinor` is what goes back,
+   * or, when `failed`, what did not go through; `refundedMinor` is what the provider confirmed.
    */
   readonly refund: {
     readonly refundId: string
     readonly state: 'sending' | 'refunded' | 'failed'
     readonly amountMinor: number
+    readonly refundedMinor: number
     readonly by: Who
   } | null
 }
@@ -1371,6 +1374,7 @@ export async function readPaymentDetail(
                 refundId: refund.first.refundId,
                 state: refund.state,
                 amountMinor: refund.amountMinor,
+                refundedMinor: refund.refundedMinor,
                 by: names.get(refund.first.actor) ?? RESTRO,
               },
       }

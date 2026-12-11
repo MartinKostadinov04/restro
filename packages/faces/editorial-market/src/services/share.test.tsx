@@ -131,10 +131,13 @@ describe('the share every phone sees', () => {
     vi.setSystemTime(Date.parse('2026-11-25T23:28:30.000Z'))
     act(() => void vi.advanceTimersByTime(16_000))
     expect(sheet.querySelector('[data-slot="share.time"]')?.textContent).toBe('2 min left')
-    // Once the time is gone the line goes, and the share stays as the server last sent it.
+    // Once the time is gone it reads as ending, never "1 min", and the share stays as the server
+    // last sent it until the server lets the holds go (D72, #987 item 7).
     vi.setSystemTime(Date.parse('2026-11-25T23:31:00.000Z'))
     act(() => void vi.advanceTimersByTime(16_000))
-    expect(sheet.querySelector('[data-slot="share.time"]')).toBeNull()
+    expect(sheet.querySelector('[data-slot="share.time"]')?.textContent).toBe(
+      enWords.paying.share.timeUp,
+    )
     expect(screenOf(sheet)).toBe('open')
   })
 })
@@ -234,6 +237,40 @@ describe('taking a part', () => {
     )
   })
 
+  it('words an above-the-share refusal with what is left as the server read it, not before the race (#987 item 7)', async () => {
+    const host = fakeHost({ ...base(), share: shareView() })
+    const { sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Your part' }))
+    fireEvent.change(sheet.querySelector('[data-slot="share.amount"]') as HTMLInputElement, {
+      target: { value: '40' },
+    })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Pay €40.00' }))
+    await waitFor(() => expect(host.of('share.hold')).toHaveLength(1))
+    // The phone saw €81.50 left; another phone took €61.50 meanwhile.
+    host.of('share.hold')[0]?.answer({ status: 'rejected', code: 'above_share', leftMinor: 2_000 })
+    await waitFor(() =>
+      expect(sheet.querySelector('[data-slot="share.refusal"]')?.textContent).toBe(
+        'Only €20.00 is left to pay.',
+      ),
+    )
+  })
+
+  it('tells the phone that lost the race for "The rest" that the others have it, not about the smallest card payment (#987 item 7)', async () => {
+    const host = fakeHost({ ...base(), share: shareView() })
+    const { sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Your part' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'The rest' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Pay €81.50' }))
+    await waitFor(() => expect(host.of('share.hold')).toHaveLength(1))
+    host.of('share.hold')[0]?.answer({ status: 'rejected', code: 'share_covered', leftMinor: 0 })
+    await waitFor(() =>
+      expect(sheet.querySelector('[data-slot="share.refusal"]')?.textContent).toBe(
+        enWords.refusals.share_covered,
+      ),
+    )
+    expect(sheet.querySelector('[data-slot="share.refusal"]')?.textContent).not.toContain('€0.50')
+  })
+
   it('offers no tip row where the POS records no tip', () => {
     const host = fakeHost({
       ...base(),
@@ -323,6 +360,38 @@ describe('every state of the share', () => {
     expect(host.shareDismissed()).toBe(1)
     // The share is still the host's: the face did not close the screen by itself.
     expect(screenOf(sheet)).toBe('paid')
+  })
+})
+
+describe('going back to the bill while the share gathers (#987 item 5)', () => {
+  it('shows the bill with "Back to paying together", which brings the share back', () => {
+    const host = fakeHost({ ...base(), share: shareView() })
+    const { sheet } = openPay(host)
+    expect(screenOf(sheet)).toBe('open')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Back to the bill' }))
+    // The share is set aside on this phone only; the host forgets nothing.
+    expect(host.shareDismissed()).toBe(0)
+    expect(screenOf(sheet)).toBeNull()
+    const back = within(sheet).getByRole('button', { name: 'Back to paying together' })
+    expect(back.getAttribute('data-slot')).toBe('pay.share.return')
+    expect(document.activeElement).toBe(back)
+    // The bill offers no second share while this one is on.
+    expect(within(sheet).queryByRole('button', { name: 'Split the amount' })).toBeNull()
+    fireEvent.click(back)
+    expect(screenOf(sheet)).toBe('open')
+  })
+
+  it('brings the share back by itself once it moves', () => {
+    const host = fakeHost({ ...base(), share: shareView() })
+    const { sheet, page } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Back to the bill' }))
+    expect(screenOf(sheet)).toBeNull()
+    // More parts held, still gathering: still aside.
+    page.update({ share: shareView({ state: 'awaiting_guest', heldMinor: 5_000 }) })
+    expect(screenOf(sheet)).toBeNull()
+    // Covered: the share's own screen comes back.
+    page.update({ share: shareView({ state: 'closed' }) })
+    expect(screenOf(sheet)).toBe('closing')
   })
 })
 

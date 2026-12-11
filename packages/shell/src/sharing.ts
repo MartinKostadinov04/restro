@@ -53,7 +53,7 @@ export function offersShare(state: ServiceState): boolean {
  * `awaiting_guest` the share is still being priced from the POS's own amounts, and nothing of it
  * can be claimed yet.
  */
-export function shareGathering(share: ShareView): boolean {
+export function shareGathering(share: Pick<ShareView, 'state'>): boolean {
   return share.state === 'awaiting_guest'
 }
 
@@ -67,6 +67,32 @@ export function shareMinutesLeft(endsAt: string | null, now: number): number | n
   const left = Date.parse(endsAt) - now
   if (Number.isNaN(left) || left <= 0) return null
   return Math.max(1, Math.ceil(left / 60_000))
+}
+
+/** How long a group payment still has, as a phone says it. */
+export type ShareTimeLeft =
+  /** Minutes left, rounded up: never below 1 while any time is left. */
+  | { readonly kind: 'minutes'; readonly minutes: number }
+  /**
+   * The deadline has passed and the share still gathers: the worker has not let the holds go yet.
+   * It reads as ending, never as "1 min" (#987 item 7), and never as ended before the server says so.
+   */
+  | { readonly kind: 'ending' }
+
+/**
+ * The time line of a group payment: the minutes left, "ending" once the deadline passed while the
+ * share still gathers, or null where there is no deadline yet (no part taken) or the share no longer
+ * gathers (covered, or let go: its own screen says so).
+ */
+export function shareTimeLeft(
+  share: Pick<ShareView, 'endsAt' | 'state'>,
+  now: number,
+): ShareTimeLeft | null {
+  if (share.endsAt === null) return null
+  const minutes = shareMinutesLeft(share.endsAt, now)
+  if (minutes !== null) return { kind: 'minutes', minutes }
+  if (Number.isNaN(Date.parse(share.endsAt)) || !shareGathering(share)) return null
+  return { kind: 'ending' }
 }
 
 /** What the guest chose as their part: an amount they typed, or "The rest" as one tap. */
@@ -266,8 +292,12 @@ function shareOnly(share: ShareView): ShareScreen {
     case 'entered':
     case 'checked':
     case 'closed':
-    case 'cancelling':
       return { kind: 'closing' }
+    // Every hold is being let go (the time ran out, staff cancelled, the last part was taken back or
+    // the bill changed): ending with nothing charged, worded by the share's own reason, never
+    // "covered" (D72, #987 item 3). Nothing of it was ever taken: a hold is not a charge.
+    case 'cancelling':
+      return endedScreen(share.reason)
     case 'captured':
       return { kind: 'settled' }
     case 'unconfirmed':
@@ -282,8 +312,10 @@ function shareOnly(share: ShareView): ShareScreen {
 /**
  * The one screen this phone draws for a group payment. A phone with no part of its own follows the
  * share; a phone with one follows its own hold, because that is what its card did. Only `captured`
- * is ever drawn as paid (D72), and a guest who took their part back while the share still gathers
- * comes back to the share rather than to an ending.
+ * is ever drawn as paid (D72). A part that was let go (the guest took it back, or the card never
+ * held) no longer speaks for this phone: it follows the share like a phone with no part, so the
+ * guest sees the share still gathering, the bill paid by the others, or the share's own ending,
+ * "The bill changed" with "Start again" included (#987 item 6).
  */
 export function shareScreen(share: ShareView): ShareScreen {
   const mine = share.mine
@@ -303,8 +335,8 @@ export function shareScreen(share: ShareView): ShareScreen {
     case 'capture_failed':
       return { kind: 'checking' }
     case 'released':
-      // The guest gave this part back and the others are still taking theirs: back to the share.
-      return shareGathering(share) ? { kind: 'open' } : endedScreen(mine.reason ?? share.reason)
+      // Nothing of this phone's card is held any more: the share itself says what is true now.
+      return shareOnly(share)
   }
 }
 
