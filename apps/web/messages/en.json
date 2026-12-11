@@ -1546,6 +1546,7 @@
         "floor_failed": "The tables could not be read or saved, so nothing was changed. The next read tries again.",
         "floor_claimed_elsewhere": "{count, plural, one {# table belongs} other {# tables belong}} to another venue in {source}, so {count, plural, one {it was} other {they were}} left out.",
         "floor_bars_unkeyed": "Restro could not keep {count, plural, one {# bar} other {# bars}} from {source}, so {count, plural, one {its tables have} other {their tables have}} no bar.",
+        "run_interrupted": "This run never finished, so Restro marked it as failed. The next one runs as usual.",
         "other": "One more note that this screen can't show in words yet."
       }
     },

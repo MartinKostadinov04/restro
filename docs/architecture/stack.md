@@ -167,6 +167,7 @@ The queue names are `JOB_NAMES` in `packages/core/src/jobs.ts`; each job's file 
 | Song requests | `song-night-tick`, `song-door-tick`, `song-refresh` | every minute (the night's releases, the automatic stop); the catalogue refresh nightly at 05:10 |
 | Reservations | `guest-email` | a reservation command that emails the guest |
 | Alerts and health | `alert-delivery`, `healthcheck-ping`, `worker-heartbeat` | every minute: Web Push and Telegram alerts; the Healthchecks.io ping; the heartbeat that tells `GET /health` the worker is alive |
+| Housekeeping | `pairing-pointer-sweep`, `job-runs-sweep` | daily at 04:20 (the bar tablet codes' expired pointers); hourly and at the worker's start, failing the runs (`job_runs`) a stopped or hung worker left `running` for two hours with the note `run_interrupted` (#821) |
 | Purge | `purge-venue`, `purge-tick` | an erased venue, and daily at 04:30 for retention, through the role `restro_purge` (D83) |
 | Backups | `db-backup` | hourly; takes a dump while a venue is in service hours (and for an hour after it closes), otherwise about once a day. `pg_dump` of `restro` and `drizzle` (not `pgboss`) into a private R2 bucket of its own through `@restro/assets`; removes dumps older than 30 days; a failed run fails the job and messages the Restro team's Telegram chat. Runs only where `DATABASE_URL_BACKUP` (the role `restro_backup`, D143) is set |
 

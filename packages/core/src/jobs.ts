@@ -287,6 +287,12 @@ export const JOB_NAMES = {
    * Better Auth's own verification rows are its own. Not sent by anyone else.
    */
   pairingPointerSweep: 'pairing-pointer-sweep',
+  /**
+   * Scheduled, hourly, and sent by the worker at its start (#821, T58): fails the runs
+   * (`job_runs`) a stopped or hung worker left `running` past `JOB_RUN_STUCK_AFTER_MS`, with the
+   * note `run_interrupted`. Not sent by anyone else.
+   */
+  jobRunsSweep: 'job-runs-sweep',
 } as const
 
 /** One of the queue names. */

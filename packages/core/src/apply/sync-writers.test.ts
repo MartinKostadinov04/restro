@@ -4,6 +4,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 
 import { barsyVenues, createPool, type DbPool, jobRuns, places, withTenant } from '@restro/db'
+import { withTenantWrite } from '@restro/db/write'
 import { and, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -121,9 +122,8 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
     })
 
     it('absence: missing only after a complete pull; deleted after seven days; listed again is active', async () => {
-      // `places.updated_at` (a trigger) stands in for "when it entered its state", so the clock
-      // the writer is given is compared with the real one: the grace period is tested by asking
-      // eight days into the future.
+      // The grace period counts from `missing_since`, which carries the writer's clock: it is
+      // tested by asking eight days into the future.
       const day = 24 * 60 * 60 * 1000
       await upsertPlaces(app, tenant, integrationId, 10, [place('1'), place('2'), place('3')], {
         pagesOk: [true],
@@ -154,6 +154,65 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
       })
       expect(late.deleted).toBe(1)
       expect((await stateOf('3'))?.state).toBe('deleted')
+    })
+
+    it('absence: a later write to a missing place does not restart its grace period (#821)', async () => {
+      const BID = 14
+      const day = 24 * 60 * 60 * 1000
+      const eightDaysAgo = new Date(Date.now() - 8 * day)
+      const onBid = async (placeId: string) =>
+        (
+          await withTenant(app, tenant, (tx) =>
+            tx
+              .select()
+              .from(places)
+              .where(
+                and(
+                  eq(places.integrationId, integrationId),
+                  eq(places.bid, BID),
+                  eq(places.placeId, placeId),
+                ),
+              ),
+          )
+        )[0]
+      await upsertBarsyVenues(app, tenant, integrationId, [{ bid: BID, name: 'Clock venue' }])
+      const listed = [place('41'), place('42'), place('43'), place('44'), place('45')]
+      await upsertPlaces(app, tenant, integrationId, BID, listed, {
+        pagesOk: [true],
+        now: eightDaysAgo,
+      })
+      // Eight days ago a complete read lacked 44 and 45: they went missing then.
+      await upsertPlaces(app, tenant, integrationId, BID, listed.slice(0, 3), {
+        pagesOk: [true],
+        now: eightDaysAgo,
+      })
+      expect(await onBid('45')).toMatchObject({ state: 'missing', missingSince: eightDaysAgo })
+      // Since then something else wrote to its row, as the mirror or the floor read does; the
+      // trigger moved `updated_at` to now.
+      await withTenantWrite(app, tenant, (tx) =>
+        tx
+          .update(places)
+          .set({ paymentFlag: false })
+          .where(
+            and(
+              eq(places.integrationId, integrationId),
+              eq(places.bid, BID),
+              eq(places.placeId, '45'),
+            ),
+          ),
+      )
+      // Today: 45 is still absent and eight days gone, so it is deleted; 44 is listed again and
+      // comes back with its clock cleared.
+      const today = await upsertPlaces(app, tenant, integrationId, BID, listed.slice(0, 4), {
+        pagesOk: [true],
+      })
+      expect(today.deleted).toBe(1)
+      expect((await onBid('45'))?.state).toBe('deleted')
+      expect(await onBid('44')).toMatchObject({
+        state: 'active',
+        missingSince: null,
+        missingReads: 0,
+      })
     })
 
     describe('a read that lists nothing, or far less than is stored, is held (T62)', () => {
