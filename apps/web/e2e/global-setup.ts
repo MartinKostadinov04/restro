@@ -69,8 +69,9 @@ export function runScriptWith(
 // development mode and a database on this machine only), then the item the item sheet's test
 // opens. Both are idempotent.
 export default function globalSetup() {
-  // Without Demo Bar (#71): the specs take the one demo venue, its menu and its tables.
-  runScriptWith({ SEED_DEMO_BAR: '0' }, './scripts/seed-dev.ts')
+  // Without Demo Bar (#71) or Demo Lounge (#26): the specs take the one demo venue, its menu and
+  // its tables.
+  runScriptWith({ SEED_DEMO_BAR: '0', SEED_DEMO_TILL: '0' }, './scripts/seed-dev.ts')
   runScript('./scripts/seed-item-sheet.ts')
   runScript('./scripts/seed-integration-e2e.ts', 'seed')
   // The Publish tab's own organisation (nothing published yet); the worker publishes for it.

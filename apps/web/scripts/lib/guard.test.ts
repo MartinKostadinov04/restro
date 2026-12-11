@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { assertDevEnvironment, readAdminCredentials, seedsDemoBar, seedsDemoMenu } from './guard'
+import {
+  assertDevEnvironment,
+  readAdminCredentials,
+  seedsDemoBar,
+  seedsDemoMenu,
+  seedsDemoTill,
+} from './guard'
 
 const local = {
   NODE_ENV: 'development',
@@ -80,5 +86,16 @@ describe('SEED_DEMO_BAR', () => {
     expect(seedsDemoBar({ SEED_DEMO_BAR: '0' })).toBe(false)
     expect(seedsDemoBar({ SEED_DEMO_MENU: '0' })).toBe(false)
     expect(seedsDemoBar({ SEED_DEMO_BAR: '1' })).toBe(true)
+  })
+})
+
+describe('SEED_DEMO_TILL', () => {
+  it('seeds Demo Lounge unless SEED_DEMO_TILL or SEED_DEMO_MENU is 0', () => {
+    expect(seedsDemoTill({})).toBe(true)
+    expect(seedsDemoTill({ SEED_DEMO_TILL: '0' })).toBe(false)
+    expect(seedsDemoTill({ SEED_DEMO_MENU: '0' })).toBe(false)
+    expect(seedsDemoTill({ SEED_DEMO_TILL: '1' })).toBe(true)
+    // Each switch is its own: turning Demo Bar off keeps Demo Lounge.
+    expect(seedsDemoTill({ SEED_DEMO_BAR: '0' })).toBe(true)
   })
 })

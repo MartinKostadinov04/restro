@@ -64,3 +64,12 @@ export function seedsDemoMenu(env: Record<string, string | undefined>): boolean 
 export function seedsDemoBar(env: Record<string, string | undefined>): boolean {
   return seedsDemoMenu(env) && env.SEED_DEMO_BAR !== '0'
 }
+
+/**
+ * Whether the dev seed writes Demo Lounge (#26), the till venue on the made-up barsy instance: not
+ * when SEED_DEMO_MENU is 0 nor when SEED_DEMO_TILL is 0. The e2e seed sets the second, for the
+ * same reason as SEED_DEMO_BAR: its specs meet the one demo venue, made by hand.
+ */
+export function seedsDemoTill(env: Record<string, string | undefined>): boolean {
+  return seedsDemoMenu(env) && env.SEED_DEMO_TILL !== '0'
+}
