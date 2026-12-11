@@ -128,6 +128,17 @@ describe('the Publish bar with one menu', () => {
     expect(reason()).toBe('Nothing visible to publish: show at least one item in Structure.')
   })
 
+  it('names the other cause of nothing visible: shown items outside every section (#1039)', () => {
+    render(
+      barView({ menus: [barMenu({ changes: null, list: null, blocked: 'no_items_in_sections' })] }),
+      { locale: 'bg' },
+    )
+    expect(button().disabled).toBe(true)
+    expect(reason()).toBe(
+      'Няма нищо видимо за публикуване: показаните артикули са извън всички раздели. Сложете поне един в раздел в „Структура“.',
+    )
+  })
+
   it('draws no Publish for a role that may not publish, and no sentence on why (RR-90)', () => {
     render(barView({ canPublish: false }))
     expect(screen.queryByTestId('publish-button')).toBeNull()
@@ -450,7 +461,9 @@ describe('"Version N is live" after a publish (S5)', () => {
     expect((await screen.findByTestId('publish-outcome-title')).textContent).toBe(
       'Version 1 is live',
     )
-    expect(screen.getByTestId('publish-outcome').textContent).not.toContain('Guests see it now')
+    expect(screen.getByTestId('publish-outcome').textContent).not.toContain(
+      'Guests see it within a minute',
+    )
     expect(reason()).toBe('Up to date: guests see the latest version.')
 
     rerender(page(barView(), run))

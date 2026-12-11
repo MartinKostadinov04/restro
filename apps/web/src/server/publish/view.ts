@@ -71,6 +71,8 @@ export type DraftView =
     }
   /** V10: no item would be visible. */
   | { readonly state: 'nothing_visible' }
+  /** V10: no item would be visible, but shown items sit outside every section (#1039). */
+  | { readonly state: 'outside_sections' }
   /** Something blocks the whole menu (a missing language, template or root). */
   | { readonly state: 'blocked' }
   | { readonly state: 'unavailable' }
@@ -200,6 +202,7 @@ export interface HistoryPage {
 /** Why the publisher refused a run, as the tab words it. */
 export type RefusalCode =
   | 'no_visible_items'
+  | 'no_items_in_sections'
   | 'menu_blocked'
   | 'invalid_design'
   | 'held_outdated'
@@ -376,6 +379,7 @@ export function targetOf(
 
 const REFUSALS: readonly RefusalCode[] = [
   'no_visible_items',
+  'no_items_in_sections',
   'menu_blocked',
   'invalid_design',
   'held_outdated',

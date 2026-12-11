@@ -1076,6 +1076,7 @@
         "allUpToDate": "Up to date: every menu is published as it is.",
         "noMenu": "This venue has no menu yet.",
         "no_visible_items": "Nothing visible to publish: show at least one item in Structure.",
+        "no_items_in_sections": "Nothing visible to publish: the shown items sit outside every section. Put at least one in a section in Structure.",
         "menu_blocked": "The menu cannot be published yet. Check Structure in the Studio.",
         "invalid_design": "The saved design can no longer be read, so nothing was published. Save the design again on the Design page, then publish.",
         "held_outdated": "The menu has changed since the publish was held.",
@@ -1128,6 +1129,7 @@
         "look": "The menu's look (style, colours, logo)",
         "sections": "Sections and their order",
         "menu": "The menu's title or introduction",
+        "features": "Guest features",
         "languages": "Languages or currency",
         "tags": "Tags"
       },
@@ -1139,9 +1141,10 @@
     "updatingFiles": "Updating what guests see…",
     "outcome": {
       "published": "Version {version} is live",
-      "publishedText": "Guests see it now.",
+      "publishedText": "Guests see it within a minute.",
       "unchanged": "Nothing new to publish: the menu is already version {version}.",
       "no_visible_items": "Nothing visible to publish",
+      "no_items_in_sections": "Nothing visible to publish: the shown items sit outside every section. Put at least one in a section in Structure.",
       "menu_blocked": "The menu cannot be published yet. Check Structure in the Studio.",
       "invalid_design": "The saved design can no longer be read, so nothing was published. Save the design again on the Design page, then publish.",
       "held_outdated": "The menu has changed since this publish was held, so it cannot be approved any more. Publish the menu as it is now instead.",

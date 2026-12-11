@@ -65,6 +65,7 @@ export interface VenuePublishState {
 /** A draft that could not be built, as the refusal the bar words. */
 function refusalOf(view: DraftView): RefusalCode {
   if (view.state === 'nothing_visible') return 'no_visible_items'
+  if (view.state === 'outside_sections') return 'no_items_in_sections'
   if (view.state === 'blocked') return 'menu_blocked'
   return 'other'
 }

@@ -6,10 +6,11 @@
 // areas it is routed to in brackets (the live menu says "venue address") and its change count;
 // a row that cannot be published is greyed with the reason. Either way a confirmation lists the
 // changes before anything is published. "Open the guest page" stands beside it, off while the
-// address is switched off.
+// address is switched off. A page with unsaved edits of its own (the Design page's draft, #1039)
+// holds Publish back (`PublishHeldBack`): the bar says where the venue stands, with no button.
 import { ChevronDownIcon, ExternalLinkIcon, RocketIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useEffect, useId, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -33,6 +34,14 @@ interface Row {
   readonly block: PublishBlock | null
 }
 
+/**
+ * True while the page around the bar has unsaved edits of its own (the Design page's draft, #1039):
+ * Publish would put live something other than what is on screen, so the bar shows its state line
+ * and no Publish button, and the page's own save (Done) is the only action.
+ */
+const HeldBackContext = createContext(false)
+export const PublishHeldBack = HeldBackContext.Provider
+
 /** The change count a row shows: what differs, or everything for a first publish. */
 const countOf = (menu: PublishBarMenu): number => menu.changes ?? 0
 
@@ -55,6 +64,7 @@ export function PublishBar({
   const reasonOf = useBlockReason()
   const publisher = usePublisherContext()
   const reasonId = useId()
+  const heldBack = useContext(HeldBackContext)
   const [asking, setAsking] = useState<PublishBarMenu | null>(null)
 
   const busy = publisher.busy
@@ -143,8 +153,8 @@ export function PublishBar({
   const liveMenu = rows.find((row) => row.menu.live)?.menu
   const guestOff = view.guestPath === null || !view.addressServed || liveMenu?.published !== true
   const offerGuest = !onlyWhatWorks || !guestOff
-  const offerPublish = !onlyWhatWorks || block === null
-  const offerReason = offerPublish || block === 'busy' || stateOnly
+  const offerPublish = !heldBack && (!onlyWhatWorks || block === null)
+  const offerReason = offerPublish || block === 'busy' || stateOnly || heldBack
   if (!offerGuest && !offerReason) return null
   // Before the first publish of a single menu, the reason line already says guests see nothing:
   // the guest link's hint would say it twice (S5).

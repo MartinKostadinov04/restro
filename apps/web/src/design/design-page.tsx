@@ -11,7 +11,10 @@
 // to a draft in this browser: the preview follows at once, and nothing is written until Done, which
 // saves the whole design through `saveDesignAction` (D129, rule 1) from the revision the page loaded.
 // Someone else's save in between refuses it: the page says so and takes the saved design. The design
-// reaches guests on the next publish; nothing here writes a published file.
+// reaches guests on the next publish; nothing here writes a published file. The header carries the
+// venue header's Publish bar (#1039, `publishBar`), reading the same publish state: while the draft
+// has changes it shows where the venue stands with no Publish, so Done is the only action; Publish
+// appears once the draft is saved.
 //
 // A POS venue and a hand-made venue both get this page: the design is Restro's own.
 import type {
@@ -62,6 +65,8 @@ import { resolveAdminLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
 import { WRAPS } from '@/lib/wrapping'
 import type { PreviewScheme } from '@/publish/draft-face'
+import { PublishHeldBack } from '@/publish/publish-bar'
+import { PublisherProvider, PublishOutcome } from '@/publish/publisher-context'
 import { saveDesignAction } from '@/server/design/actions'
 import type { DesignView } from '@/server/design/service'
 import type { MyStyles as MyStylesData } from '@/server/design/styles'
@@ -256,6 +261,7 @@ export function DesignPage({
   initial,
   myStyles,
   menuId,
+  publishBar,
 }: {
   venueId: string
   venueName: string
@@ -264,6 +270,8 @@ export function DesignPage({
   myStyles: MyStylesData
   /** The menu the preview draws: the one the Studio had open, else the live one. */
   menuId: string | null
+  /** The venue header's Publish bar (`PagePublishBar`), drawn by the page's server side. */
+  publishBar?: ReactNode
 }) {
   const t = useTranslations('design')
   const router = useRouter()
@@ -720,9 +728,9 @@ export function DesignPage({
     )
   }
 
-  return (
+  const page = (
     <div className="flex min-h-svh flex-col md:h-svh" data-testid="design-page">
-      <header className="flex min-w-0 items-center gap-3 border-b px-2 py-2 sm:px-4">
+      <header className="flex min-w-0 flex-wrap items-center gap-3 border-b px-2 py-2 sm:px-4">
         <Button asChild variant="ghost" size="sm">
           <Link
             href={backHref}
@@ -741,7 +749,19 @@ export function DesignPage({
         <h1 className="min-w-0 truncate text-sm font-semibold">
           {t('title')} <span className="font-normal text-muted-foreground">· {venueName}</span>
         </h1>
+        {publishBar === undefined ? null : (
+          <div className="ml-auto max-w-full" data-testid="design-publish">
+            {/* While the draft has changes Done is the only action: Publish would put live the saved
+                design, not the one on screen. It appears once the draft is saved. */}
+            <PublishHeldBack value={canEdit && dirty}>{publishBar}</PublishHeldBack>
+          </div>
+        )}
       </header>
+      {publishBar === undefined ? null : (
+        <div className="border-b px-2 py-2 empty:hidden sm:px-4">
+          <PublishOutcome />
+        </div>
+      )}
 
       <div className="grid flex-1 md:min-h-0 md:grid-cols-[22rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[26rem_minmax(0,1fr)]">
         <div
@@ -926,5 +946,10 @@ export function DesignPage({
         </DialogContent>
       </Dialog>
     </div>
+  )
+  return publishBar === undefined ? (
+    page
+  ) : (
+    <PublisherProvider venueId={venueId}>{page}</PublisherProvider>
   )
 }

@@ -684,3 +684,109 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     expect(error).toMatchObject({ name: 'PublishError', code: 'no_visible_items', issues: ['V10'] })
   })
 })
+
+describe.skipIf(!hasDatabase)('V10 names its cause (#25, #1039)', () => {
+  // A tenant of its own: a hand-made item placed nowhere is listed in every hand-made venue's
+  // Unsorted, so these items must not reach the other tests' venues.
+  const tenant = newId('tn')
+  const section = newId('nd')
+  const hidden = newId('nd')
+  const loose = newId('nd')
+  const placed = newId('nd')
+  let app: DbPool
+  let owner: pg.Pool
+  let venueId: `vn_${string}`
+  let menu: ProvisionedMenu
+
+  const manual = (node: string, fieldKey: string, value: unknown) => ({
+    op: 'setField',
+    node: { id: node },
+    fieldKey,
+    layer: 'manual',
+    scope: 'master',
+    value,
+  })
+  async function run(ops: unknown[]) {
+    const result = await apply(app, tenant, {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'user:us_test',
+      observedAt: new Date().toISOString(),
+      ops,
+    } as ChangeSet)
+    expect(result.rejected).toEqual([])
+  }
+  const item = (id: string, name: string) => [
+    { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
+    manual(id, 'name', { bg_BG: name, en_US: name }),
+    manual(id, 'price', { amount_minor: 700, currency: 'EUR' }),
+    manual(id, 'allergens', []),
+  ]
+  const scope = () => ({ menuId: menu.id, venueId })
+  const publish = () => publishMenu(app, tenant, { ...scope(), reason: 'manual', actor: 'system' })
+
+  beforeAll(async () => {
+    owner = openOwnerPool()
+    app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-publish-v10-tests' })
+    await provisionTenant(app, { tenantId: tenant, name: 'V10 test club' })
+    venueId = (await provisionVenue(app, tenant, { name: 'Loose', slug: testSlug('loose') }))
+      .id as `vn_${string}`
+    menu = await provisionMenu(app, tenant, venueId)
+    await run([
+      {
+        op: 'createNode',
+        id: section,
+        nodeType: 'section',
+        parent: { id: menu.id },
+        status: 'active',
+        sortKey: 'end',
+      },
+      manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
+      // Placed nowhere and hidden: not shown, so not a cause of its own.
+      ...item(hidden, 'Mojito'),
+      manual(hidden, 'visible', false),
+    ])
+  })
+
+  afterAll(async () => {
+    if (owner) await cleanUp(owner, [tenant])
+    await owner?.end()
+    await app?.end()
+  })
+
+  it('nothing shown at all: no_visible_items, writing nothing', async () => {
+    await expect(publish()).rejects.toMatchObject({
+      name: 'PublishError',
+      code: 'no_visible_items',
+      issues: ['V10'],
+    })
+    await expect(loadDraft(app, tenant, scope())).rejects.toMatchObject({
+      code: 'no_visible_items',
+    })
+    expect(await loadCurrentSnapshot(app, tenant, scope())).toBeNull()
+  })
+
+  it('shown items only outside every section: no_items_in_sections, writing nothing', async () => {
+    await run(item(loose, 'Spritz'))
+    await expect(publish()).rejects.toMatchObject({
+      name: 'PublishError',
+      code: 'no_items_in_sections',
+      issues: ['V10'],
+    })
+    await expect(loadDraft(app, tenant, scope())).rejects.toMatchObject({
+      code: 'no_items_in_sections',
+    })
+    expect(await loadCurrentSnapshot(app, tenant, scope())).toBeNull()
+  })
+
+  it('a menu with a visible item publishes, though a shown item still sits outside every section', async () => {
+    await run([
+      ...item(placed, 'Negroni'),
+      { op: 'setPlacement', item: { id: placed }, section: { id: section }, sortKey: 'end' },
+    ])
+    const result = await publish()
+    expect(result.status).toBe('published')
+    expect(Object.keys(result.snapshot.body?.items ?? {})).toEqual([placed])
+  })
+})

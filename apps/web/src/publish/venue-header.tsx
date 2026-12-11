@@ -61,6 +61,34 @@ function BarSkeleton() {
 }
 
 /**
+ * The venue header's bar for a page of its own outside the venue frame (the Design page, #1039):
+ * the same bar reading the same publish state, streamed in under its own Suspense. The page draws
+ * it inside its `PublisherProvider`, with `PublishOutcome` under its header.
+ */
+export function PagePublishBar({
+  tenantId,
+  venueId,
+  guestPath,
+  canPublish,
+}: {
+  tenantId: string
+  venueId: string
+  guestPath: string | null
+  canPublish: boolean
+}) {
+  return (
+    <Suspense fallback={<BarSkeleton />}>
+      <HeaderBar
+        tenantId={tenantId}
+        venueId={venueId}
+        guestPath={guestPath}
+        canPublish={canPublish}
+      />
+    </Suspense>
+  )
+}
+
+/**
  * Publish on Tonight (RR-80): the night's work comes first, so for someone who may publish the bar
  * and its warnings come after it, with only what can be pressed now, and for anyone else not at all.
  * With nothing to show the section isn't there.

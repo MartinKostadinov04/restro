@@ -291,6 +291,9 @@ export async function buildDraft(
       if (error.code === 'no_visible_items') {
         return { kind: 'refused', view: { state: 'nothing_visible' } }
       }
+      if (error.code === 'no_items_in_sections') {
+        return { kind: 'refused', view: { state: 'outside_sections' } }
+      }
       if (error.code === 'menu_blocked') return { kind: 'refused', view: { state: 'blocked' } }
     }
     return { kind: 'refused', view: { state: 'unavailable' } }

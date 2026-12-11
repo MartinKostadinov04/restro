@@ -44,6 +44,7 @@ describe('toPublishRunView', () => {
 
   it.each([
     ['publish refused: no_visible_items (V10)', 'no_visible_items'],
+    ['publish refused: no_items_in_sections (V10)', 'no_items_in_sections'],
     ['publish refused: menu_blocked (missing_root)', 'menu_blocked'],
     ['publish refused: invalid_design', 'invalid_design'],
     ['publish refused: held_outdated', 'held_outdated'],

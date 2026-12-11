@@ -2,7 +2,8 @@
 // The Design page on a screen (D129, #175): Style tiles, the three colours and the fonts in a draft,
 // Undo, Cancel, Done with the revision it loaded, a refused save, an unreadable pair, the leave
 // warning, the read-only view and a preview that could not load; the list of parts (D159), its
-// summaries, opening a part and back, the address's `?part=` and the level switch. The server
+// summaries, opening a part and back, the address's `?part=` and the level switch; the venue
+// header's Publish bar in the page's header (#1039). The server
 // actions, the toast and the navigation are the only fakes. The frames' own drawing is the
 // Playwright spec's (design.spec.ts).
 import { DEFAULT_DESIGN, designThemeOf } from '@restro/core'
@@ -12,7 +13,10 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PublishBar } from '@/publish/publish-bar'
+import { barMenu, barView } from '@/publish/test-view'
 import type { DesignView } from '@/server/design/service'
+import type { PublishBarView } from '@/server/publish/view'
 import { renderWithIntl } from '@/test-utils'
 
 import { DesignPage } from './design-page'
@@ -36,10 +40,15 @@ vi.mock('@/server/design/actions', () => ({
   saveStyleAction: actions.saveStyleAction,
   setStyleStatusAction: actions.setStyleStatusAction,
 }))
-vi.mock('@/server/publish/actions', () => ({ previewDraftAction: actions.previewDraftAction }))
+vi.mock('@/server/publish/actions', () => ({
+  previewDraftAction: actions.previewDraftAction,
+  publishNowAction: vi.fn(),
+  approveHeldAction: vi.fn(),
+  rejectHeldAction: vi.fn(),
+}))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(address.part === null ? '' : `part=${address.part}`),
 }))
 
@@ -61,7 +70,7 @@ const SAVED: DesignView = {
   canEdit: true,
 }
 
-function setup(initial: Partial<DesignView> = {}) {
+function setup(initial: Partial<DesignView> = {}, bar?: PublishBarView) {
   return renderWithIntl(
     <DesignPage
       venueId={VENUE}
@@ -69,6 +78,7 @@ function setup(initial: Partial<DesignView> = {}) {
       initial={{ ...SAVED, ...initial }}
       myStyles={{ saved: [], venues: [] }}
       menuId={MENU}
+      publishBar={bar === undefined ? undefined : <PublishBar view={bar} />}
     />,
     { locale: 'en' },
   )
@@ -626,6 +636,50 @@ describe('the Design page', () => {
       within(screen.getByTestId('design-preview')).getByRole('button', { name: 'Try again' }),
     )
     await waitFor(() => expect(screen.getByTestId('design-preview-frame')).toBeTruthy())
+  })
+})
+
+describe('Publish from the Design page (#1039)', () => {
+  const publish = () => screen.getByTestId('publish-button') as HTMLButtonElement
+
+  it("shows the venue header's Publish bar; while the draft has changes only its state line, so Done is the only action", async () => {
+    setup({}, barView())
+    expect(within(screen.getByTestId('design-publish')).getByTestId('publish-bar')).toBeTruthy()
+    expect(publish().disabled).toBe(false)
+
+    await userEvent.click(radio('editorial'))
+    expect(screen.queryByTestId('publish-button')).toBeNull()
+    expect(screen.getByTestId('publish-block-reason').textContent).toBe('1 change waiting')
+    expect(done().disabled).toBe(false)
+
+    await userEvent.click(done())
+    await waitFor(() => expect(screen.queryByTestId('design-unsaved')).toBeNull())
+    expect(publish().disabled).toBe(false)
+  })
+
+  it("says the bar's own state: up to date, or why the menu cannot be published", () => {
+    setup({}, barView({ menus: [barMenu({ changes: 0, identical: true, list: null })] }))
+    expect(publish().disabled).toBe(true)
+    expect(screen.getByTestId('publish-block-reason').getAttribute('data-block')).toBe('up_to_date')
+    cleanup()
+    setup(
+      {},
+      barView({ menus: [barMenu({ changes: null, list: null, blocked: 'no_visible_items' })] }),
+    )
+    expect(screen.getByTestId('publish-block-reason').textContent).toBe(
+      'Nothing visible to publish: show at least one item in Structure.',
+    )
+  })
+
+  it('a role that may not publish sees no Publish', () => {
+    setup({ canEdit: false }, barView({ canPublish: false }))
+    expect(screen.getByTestId('publish-bar')).toBeTruthy()
+    expect(screen.queryByTestId('publish-button')).toBeNull()
+  })
+
+  it('has no bar where the page is given none', () => {
+    setup()
+    expect(screen.queryByTestId('design-publish')).toBeNull()
   })
 })
 
