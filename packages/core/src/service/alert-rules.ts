@@ -243,8 +243,18 @@ export interface KindRule {
    * same one (D120: keyed per pause, a pause that returns within 10 minutes is the same pause).
    */
   readonly backAfterMs: number
-  /** It ends by itself (a pause lifting), so nobody presses Done on it. */
+  /**
+   * It ends by itself (a pause lifting), so nobody presses Done on it. When Restro closes it, each
+   * receiver told it began is told it is over: "back" for a kind with `back`, else a resolved notice
+   * on the next pass (#1060). A person's close is never announced.
+   */
   readonly closesItself: boolean
+  /**
+   * Announced resolved when Restro closes it, as a `closesItself` kind is, although a person may
+   * also press Done on it (#1060): a person's Done is never announced. Kept apart from
+   * `closesItself`, which also takes the Done button away and keeps the day's close off it.
+   */
+  readonly resolvedNotice?: boolean
   /**
    * Only a staff answer closes it, never the end of the night: a card hold still waits on the
    * answer (up to 7 days), so the day's close leaves it open (#162), and nobody presses Done on
@@ -408,7 +418,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // (about 90 seconds) before raising it, so the team is told at once, at any hour (guests' money
   // may stay held at night as by day), and reminded hourly, 3 times at most, as a pause is: only a
   // fix of ours ends it, and nobody at a venue can act on it. It closes by itself on the phase's
-  // first good pass, so nobody presses Done.
+  // first good pass, so nobody presses Done, and the team is then told it is resolved (#1060).
   [PAYMENT_RECOVERY_FAILING_KIND]: {
     ...NOBODY,
     team: {
@@ -442,7 +452,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // that ran out unanswered and a hold the provider would not release are told the same way (#112).
   [PAYMENT_CAPTURE_FAILED_KIND]: ownersMoney,
   [PAYMENT_HOLD_EXPIRED_KIND]: ownersMoney,
-  [PAYMENT_RELEASE_REFUSED_KIND]: ownersMoney,
+  // The refused release closes by itself when the bank drops the hold (`payment.expired`), and
+  // those told it began are then told it is released (#1060); the owners may still press Done.
+  [PAYMENT_RELEASE_REFUSED_KIND]: { ...ownersMoney, resolvedNotice: true },
   // Paying paused (#112) is told as an ordering pause is, to the ticked accounts (owners and
   // managers, D127 3.8) and the team; not the venue's group, since ordering goes on.
   [PAYING_PAUSED_KIND]: {

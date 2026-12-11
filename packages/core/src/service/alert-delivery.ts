@@ -12,13 +12,22 @@
 //   a person closes it (D122 §7);
 // - a pause that ends is announced ("Ordering is back") to those told it began, once it has been
 //   over for 10 minutes; one still on when the venue opens is announced once ("still paused");
-// - an alert answered in Restro gets its Telegram message edited to "Done by …".
+// - any other alert that closes by itself (its kind's `closesItself` or `resolvedNotice`, and
+//   closed by Restro, never a person nor the night's end: `closedByItself`) is announced resolved
+//   once, on the next pass, to each receiver told it began (#1060; Alertmanager's
+//   `send_resolved`, PagerDuty's resolve event).
+//   A receiver never told hears nothing, and neither does anyone when a person closed it: they know;
+// - an alert answered in Restro gets its Telegram message edited to "Done by …" (one resolved by
+//   itself gets its resolved message instead).
 
 import { z } from 'zod'
 
 import { type KindRule, ruleOf, type ServiceHoursWindow } from './alert-rules'
 
-/** A new alert older than this was raised for another night: it is not announced now. */
+/**
+ * A new alert older than this was raised for another night: it is not announced now. Nor is an
+ * alert resolved longer ago than this (#1060).
+ */
 export const STALE_NEW_MS = 6 * 3_600_000
 
 /** Who is told. */
@@ -28,7 +37,7 @@ export const RECEIVERS = ['push', 'venueTelegram', 'team'] as const
 export type Receiver = (typeof RECEIVERS)[number]
 
 /** The kind of message a step sends. */
-export const STEPS = ['new', 'reminder', 'back', 'still_paused', 'done_edit'] as const
+export const STEPS = ['new', 'reminder', 'back', 'still_paused', 'done_edit', 'resolved'] as const
 
 /** One step. */
 export type Step = (typeof STEPS)[number]
@@ -42,6 +51,8 @@ const ReceiverStateSchema = z.strictObject({
   /** Messages sent: the first and each reminder (and "still paused"). */
   count: z.int().min(1),
   backAt: Instant.optional(),
+  /** When it was told the alert closed by itself (#1060). */
+  resolvedAt: Instant.optional(),
   editedDoneAt: Instant.optional(),
   /** The service day it was last told "still paused". */
   stillPausedOn: z
@@ -79,6 +90,24 @@ export function withDelivery(
   return { ...details, delivery: state }
 }
 
+/** What an alert's `details.clearedAt` and its Log line's `at` say: the day's close cleared it. */
+export const CLEARED_AT_DAY_CLOSE = 'day_close'
+
+/**
+ * True when Restro itself closed the alert because what it was about ended (#1060): the row's
+ * `done_by` is the system's or an integration's, never a person's (`user:`, `staff:`, `operator:`,
+ * `guest`), and the day's close did not clear it (nothing got better there, the night only ended).
+ * A closed row with no `done_by` is not counted: who closed it is unknown.
+ */
+export function closedByItself(row: {
+  readonly doneAt: Date | null
+  readonly doneBy: string | null
+  readonly details: Readonly<Record<string, unknown>>
+}): boolean {
+  if (row.doneAt === null || row.details.clearedAt === CLEARED_AT_DAY_CLOSE) return false
+  return row.doneBy === 'system' || (row.doneBy?.startsWith('integration:') ?? false)
+}
+
 /** The state after a step was sent to a receiver at `at`. */
 export function recordStep(
   state: DeliveryState,
@@ -92,10 +121,11 @@ export function recordStep(
   const next: ReceiverState =
     before === undefined
       ? { firstAt: when, lastAt: when, count: 1 }
-      : step === 'back' || step === 'done_edit'
+      : step === 'back' || step === 'done_edit' || step === 'resolved'
         ? { ...before }
         : { ...before, lastAt: when, count: before.count + 1 }
   if (step === 'back') next.backAt = when
+  if (step === 'resolved') next.resolvedAt = when
   if (step === 'done_edit') next.editedDoneAt = when
   if (step === 'still_paused' && options.day !== undefined) next.stillPausedOn = options.day
   return { ...state, [receiver]: next }
@@ -108,6 +138,8 @@ export interface PlannedAlert {
   readonly audience: 'venue' | 'restro'
   readonly raisedAt: Date
   readonly doneAt: Date | null
+  /** Closed by Restro because it ended ({@link closedByItself}); left out, it was not. */
+  readonly closedByItself?: boolean
   readonly delivery: DeliveryState
   /** The venue group's message to edit, once sent. */
   readonly telegramRef: string | null
@@ -248,20 +280,44 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
             )
           }),
         )
-      } else if (receiver === 'venueTelegram') {
-        // Answered in Restro: the group's message says who, and when.
+      } else {
+        // Resolved by itself (#1060): told once, on the next pass, to a receiver told it began.
+        // Alertmanager sends a resolved notice on the group's next notification cycle, and a
+        // pass is ours; waiting longer could send it after the alarm of the same trouble's return,
+        // which is a new alert (its own row), and so read as the wrong way round. One that closed
+        // on another night (a pass that could not run for hours) is not news any more.
+        const resolves = (alert: PlannedAlert) =>
+          (rule.closesItself || rule.resolvedNotice === true) &&
+          alert.doneAt !== null &&
+          alert.closedByItself === true
         add(
-          'done_edit',
+          'resolved',
           ofKind.filter((alert) => {
             const state = stateOf(alert)
             return (
-              alert.doneAt !== null &&
-              alert.telegramRef !== null &&
+              resolves(alert) &&
               state !== undefined &&
-              state.editedDoneAt === undefined
+              state.resolvedAt === undefined &&
+              nowMs - (alert.doneAt as Date).getTime() <= STALE_NEW_MS
             )
           }),
         )
+        if (receiver === 'venueTelegram') {
+          // Answered in Restro: the group's message says who, and when.
+          add(
+            'done_edit',
+            ofKind.filter((alert) => {
+              const state = stateOf(alert)
+              return (
+                alert.doneAt !== null &&
+                !resolves(alert) &&
+                alert.telegramRef !== null &&
+                state !== undefined &&
+                state.editedDoneAt === undefined
+              )
+            }),
+          )
+        }
       }
     }
   }

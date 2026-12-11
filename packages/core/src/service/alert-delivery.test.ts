@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  CLEARED_AT_DAY_CLOSE,
+  closedByItself,
   type DeliveryState,
   type PlanInput,
   type PlannedAlert,
@@ -12,9 +14,12 @@ import {
 import {
   MONEY_REPEAT_MS,
   PAUSED_KIND,
+  PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
+  PAYMENT_RECOVERY_FAILING_KIND,
+  PAYMENT_RELEASE_REFUSED_KIND,
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
@@ -398,6 +403,190 @@ describe('"back" and Done', () => {
   })
 })
 
+describe('resolved by itself (#1060)', () => {
+  const told = (secondsAgo: number) => ({
+    firstAt: iso(secondsAgo),
+    lastAt: iso(secondsAgo),
+    count: 1,
+  })
+  const toldEveryone: DeliveryState = {
+    push: told(1800),
+    venueTelegram: told(1800),
+    team: told(1800),
+  }
+  /** Paying lost and found again: a venue alert told to all three receivers. */
+  const accountLost = (partial: Partial<PlannedAlert> = {}) =>
+    alert({
+      id: 'al_lost',
+      kind: PAYMENT_ACCOUNT_LOST_KIND,
+      raisedAt: at(2000),
+      doneAt: at(5),
+      closedByItself: true,
+      telegramRef: '-1:9',
+      delivery: toldEveryone,
+      ...partial,
+    })
+  /** A recovery phase failing for an organisation (#1050): Restro's team alone is told. */
+  const recovery = (partial: Partial<PlannedAlert> = {}) =>
+    alert({
+      id: 'al_rec',
+      kind: PAYMENT_RECOVERY_FAILING_KIND,
+      audience: 'restro',
+      raisedAt: at(2000),
+      doneAt: at(5),
+      closedByItself: true,
+      delivery: { team: told(1800) },
+      ...partial,
+    })
+
+  it('tells each receiver that heard it began, once each, on the next pass', () => {
+    expect(plan([accountLost()]).steps).toEqual([
+      { receiver: 'push', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
+      { receiver: 'venueTelegram', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
+      { receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
+    ])
+    expect(plan([recovery()]).steps).toEqual([
+      { receiver: 'team', step: 'resolved', alertIds: ['al_rec'], ownersOnly: false },
+    ])
+  })
+
+  it('tells a receiver at any hour, since it was told the alert began', () => {
+    expect(plan([recovery()], { window: CLOSED_WINDOW }).steps).toEqual([
+      { receiver: 'team', step: 'resolved', alertIds: ['al_rec'], ownersOnly: false },
+    ])
+  })
+
+  it('tells no receiver that never heard of it', () => {
+    expect(plan([accountLost({ delivery: { team: told(1800) } })]).steps).toEqual([
+      { receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
+    ])
+    expect(plan([accountLost({ delivery: { suppressed: true } })]).steps).toEqual([])
+    expect(plan([recovery({ delivery: {} })]).steps).toEqual([])
+  })
+
+  it('tells nobody when a person closed it: the group’s message says who, as before', () => {
+    expect(plan([recovery({ closedByItself: false })]).steps).toEqual([])
+    expect(plan([accountLost({ closedByItself: false })]).steps).toEqual([
+      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_lost'], ownersOnly: false },
+    ])
+  })
+
+  it('tells nobody when the night’s end cleared it: nothing got better', () => {
+    const cleared = {
+      doneAt: at(5),
+      doneBy: 'system',
+      details: { clearedAt: CLEARED_AT_DAY_CLOSE },
+    }
+    expect(closedByItself(cleared)).toBe(false)
+    expect(
+      plan([recovery({ closedByItself: closedByItself(cleared) })]).steps.map((s) => s.step),
+    ).toEqual([])
+  })
+
+  it('never tells a receiver twice', () => {
+    const once = { ...told(1800), resolvedAt: iso(3) }
+    expect(plan([recovery({ delivery: { team: once } })]).steps).toEqual([])
+    expect(
+      plan([accountLost({ delivery: { push: once, venueTelegram: once, team: told(1800) } })])
+        .steps,
+    ).toEqual([{ receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false }])
+  })
+
+  it('does not tell of one that closed on another night', () => {
+    expect(plan([recovery({ doneAt: at(6 * 3600) })]).steps).toHaveLength(1)
+    expect(plan([recovery({ doneAt: at(6 * 3600 + 1) })]).steps).toEqual([])
+  })
+
+  it('tells several of a kind in one message, where the receiver groups', () => {
+    const steps = plan([recovery(), recovery({ id: 'al_rec2' })]).steps
+    expect(steps).toEqual([
+      { receiver: 'team', step: 'resolved', alertIds: ['al_rec', 'al_rec2'], ownersOnly: false },
+    ])
+  })
+
+  it('leaves a pause to its own "back", 10 minutes after it lifted', () => {
+    const lifted = (secondsAgo: number) =>
+      alert({
+        id: 'al_p',
+        kind: PAUSED_KIND,
+        raisedAt: at(2000),
+        doneAt: at(secondsAgo),
+        closedByItself: true,
+        delivery: toldEveryone,
+      })
+    expect(plan([lifted(5)]).steps).toEqual([])
+    expect(plan([lifted(601)]).steps.map((s) => s.step)).toEqual(['back', 'back', 'back'])
+  })
+
+  describe('a refused hold release, which opts in although the owners may press Done', () => {
+    /** Told to the owners' push and Restro's team, as every owners' money alert is. */
+    const refused = (partial: Partial<PlannedAlert> = {}) =>
+      alert({
+        id: 'al_rel',
+        kind: PAYMENT_RELEASE_REFUSED_KIND,
+        raisedAt: at(2000),
+        doneAt: at(5),
+        closedByItself: true,
+        delivery: { push: told(1800), team: told(1800) },
+        ...partial,
+      })
+
+    it('tells the owners and the team once when the bank dropped the hold', () => {
+      expect(plan([refused()]).steps).toEqual([
+        { receiver: 'push', step: 'resolved', alertIds: ['al_rel'], ownersOnly: true },
+        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], ownersOnly: false },
+      ])
+      const once = { ...told(1800), resolvedAt: iso(3) }
+      expect(plan([refused({ delivery: { push: once, team: once } })]).steps).toEqual([])
+    })
+
+    it('tells only a receiver that heard of it', () => {
+      expect(plan([refused({ delivery: { team: told(1800) } })]).steps).toEqual([
+        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], ownersOnly: false },
+      ])
+      expect(plan([refused({ delivery: {} })]).steps).toEqual([])
+    })
+
+    it('tells nothing new after a person’s Done', () => {
+      expect(plan([refused({ closedByItself: false })]).steps).toEqual([])
+    })
+  })
+
+  it('tells nothing new for a kind a person closes, whoever closed it', () => {
+    const answered = alert({
+      id: 'al_1',
+      doneAt: at(5),
+      closedByItself: true,
+      telegramRef: '-1:9',
+      delivery: toldEveryone,
+    })
+    expect(plan([answered]).steps).toEqual([
+      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_1'], ownersOnly: false },
+    ])
+  })
+})
+
+describe('closedByItself', () => {
+  const closed = (doneBy: string | null, details: Record<string, unknown> = {}) => ({
+    doneAt: NOW,
+    doneBy,
+    details,
+  })
+
+  it('is Restro itself or an integration, never a person', () => {
+    expect(closedByItself(closed('system'))).toBe(true)
+    expect(closedByItself(closed('integration:in_1'))).toBe(true)
+    for (const person of ['user:us_1', 'staff:sm_1', 'operator:us_2', 'guest', null]) {
+      expect(closedByItself(closed(person)), String(person)).toBe(false)
+    }
+  })
+
+  it('is not an open alert, nor one the day’s close cleared', () => {
+    expect(closedByItself({ doneAt: null, doneBy: 'system', details: {} })).toBe(false)
+    expect(closedByItself(closed('system', { clearedAt: CLEARED_AT_DAY_CLOSE }))).toBe(false)
+  })
+})
+
 describe('"still paused" at opening', () => {
   const pausedSince = (hoursAgo: number, delivery: DeliveryState = {}) =>
     alert({
@@ -467,6 +656,18 @@ describe('recordStep', () => {
     expect(state.venueTelegram?.backAt).toBe(first.toISOString())
     state = recordStep(state, 'venueTelegram', 'still_paused', first, { day: '2026-10-23' })
     expect(state.venueTelegram?.stillPausedOn).toBe('2026-10-23')
+  })
+
+  it('marks resolved, and keeps the count and the last message’s time (#1060)', () => {
+    const later = new Date(first.getTime() + 600_000)
+    const state = recordStep(recordStep({}, 'team', 'new', first), 'team', 'resolved', later)
+    expect(state.team).toEqual({
+      firstAt: first.toISOString(),
+      lastAt: first.toISOString(),
+      count: 1,
+      resolvedAt: later.toISOString(),
+    })
+    expect(readDelivery(withDelivery({}, state))).toEqual(state)
   })
 })
 

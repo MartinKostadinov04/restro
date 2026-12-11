@@ -17,6 +17,8 @@ export {
 } from '../pin-guard'
 export { ACTION_RING_SIZE } from './action-ring'
 export {
+  CLEARED_AT_DAY_CLOSE,
+  closedByItself,
   type DeliveryPlan,
   type DeliveryState,
   type DeliveryStep,
@@ -895,7 +897,6 @@ export {
   SENT_ORDER_ANSWERS,
   type SentOrderAnswer,
 } from './sent-order-answer'
-export { CLEARED_AT_DAY_CLOSE } from './service-day-close'
 export { REFUND_CARD_TRIES, shareRefundsEnded } from './share-refund-state'
 export { type GatheringShare, gatheringShares } from './share-rows'
 export {

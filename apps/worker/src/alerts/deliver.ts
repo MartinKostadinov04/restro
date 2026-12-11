@@ -8,6 +8,9 @@
 // Receivers: the ticked accounts' installed devices (Web Push), the venue's Telegram group (each
 // alert its own message, with a Done button where someone can answer it) and the Restro team's
 // chat. A receiver with nobody to reach is left out. Texts carry no note and no guest data.
+//
+// An alert that closed by itself is announced resolved (#1060) to each receiver told it began, as
+// a new message like any other step, never an edit: a new message rings, an edit does not.
 
 import { randomUUID } from 'node:crypto'
 
@@ -20,6 +23,7 @@ import {
   CLEARED_AT_DAY_CLOSE,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
   clearedLine,
+  closedByItself,
   type DeliveryStep,
   digestMessage,
   doneButtonText,
@@ -80,7 +84,7 @@ export interface DeliveryDeps {
   readonly retryAfter?: Map<string, number>
 }
 
-/** Closed alerts still looked at: a "back", or an edit to "Done by …", may be due. */
+/** Closed alerts still looked at: a "back", a resolved notice or an edit to "Done by …" may be due. */
 const CLOSED_LOOKBACK_MS = 24 * 3_600_000
 /** After a failed send, the same message waits this long. */
 const RETRY_AFTER_MS = 30_000
@@ -317,6 +321,7 @@ async function deliverForVenue(
       audience: row.audience as 'venue' | 'restro',
       raisedAt: row.raisedAt,
       doneAt: row.doneAt,
+      closedByItself: closedByItself(row),
       delivery: readDelivery(row.details),
       telegramRef: row.telegramMessageRef,
       quietFor: quietReceivers(row.kind, row.details),
@@ -625,9 +630,9 @@ async function sendStep(deps: DeliveryDeps, input: StepInput): Promise<boolean> 
           await record()
           return true
         }
-        // A button only where a person can answer it: not on a pause, nor on "back", nor on a card
-        // payment's question, which is answered in Restro (#112). A money alert's repeats carry it
-        // too (D122 §7), since each one asks for the Done that stops them.
+        // A button only where a person can answer it: not on a pause, nor on "back" or a resolved
+        // notice, nor on a card payment's question, which is answered in Restro (#112). A money
+        // alert's repeats carry it too (D122 §7), since each one asks for the Done that stops them.
         const rule = ruleOf(alert.planned.kind, alert.planned.audience)
         const asks = step.step === 'new' || (step.step === 'reminder' && rule.untilDone === true)
         const answerable = asks && !rule.closesItself && !rule.closesByAnswer

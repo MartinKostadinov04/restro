@@ -14,9 +14,11 @@ import {
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
   PAYMENT_ALERT_KINDS,
+  PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
+  PAYMENT_RELEASE_REFUSED_KIND,
   quietReceivers,
   ruleOf,
   SONG_REPORT_KIND,
@@ -260,5 +262,19 @@ describe('the floor’s new and gone tables (#960)', () => {
         false,
       ])
     }
+  })
+})
+
+describe('a refused hold release that the bank drops after all (#1060)', () => {
+  it('is announced resolved, and stays a money alert the owners may still mark Done', () => {
+    const rule = ruleOf(PAYMENT_RELEASE_REFUSED_KIND, 'venue')
+    expect(rule.resolvedNotice).toBe(true)
+    expect([rule.untilDone ?? false, rule.closesByAnswer, rule.closesItself]).toEqual([
+      true,
+      false,
+      false,
+    ])
+    const { resolvedNotice: _, ...rest } = rule
+    expect(rest).toEqual(ruleOf(PAYMENT_CAPTURE_FAILED_KIND, 'venue'))
   })
 })
