@@ -41,10 +41,12 @@
 // The purge pool is opened for the run and closed after it: a purge is rare, and the worker
 // holds no idle connection as the role that may delete.
 import {
+  bookingPath,
   currentPath,
   livePath,
   type PublishStore,
   snapshotPath,
+  songQueuePath,
   tableTokenPath,
   venueIndexPath,
 } from '@restro/assets'
@@ -765,6 +767,10 @@ export async function purgeVenue(
       livePath(menuId as NodeId, venueId as VenueId),
     ]),
     ...erased.snapshotIds.map((id) => snapshotPath(id as SnapshotId)),
+    // The booking file (the venue's name and hours) and the song queue file (the names its guests
+    // chose to show) are the venue's data too (#1101).
+    bookingPath(venueId as VenueId),
+    songQueuePath(venueId as VenueId),
   ]
   for (const file of files) await deps.store.delete(file)
   await writeOrganizationIndex({ pool: deps.pool, store: deps.store }, tenantId)
