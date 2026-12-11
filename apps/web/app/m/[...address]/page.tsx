@@ -6,7 +6,7 @@
 // page, starting from the organisation's index for the new address and from the venue's own file
 // for the old one. The page corrects the address bar to the current names. Anything deeper than
 // two parts names no venue, except "songs" after them (the song requests, #524). The sign-in gate in proxy.ts leaves this path alone.
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { notFound } from 'next/navigation'
 import { createTranslator } from 'next-intl'
 
@@ -14,6 +14,19 @@ import { GuestMenu } from '@/guest/guest-menu'
 import { SongsPage } from '@/songs/guest/songs-page'
 import bg from '../../../messages/bg.json'
 import en from '../../../messages/en.json'
+
+/**
+ * The guest page reaches under the notch and the home bar (T91, #816): both templates pad their bars
+ * with `env(safe-area-inset-*)`, which is 0 unless the page asks for `viewport-fit=cover`. The
+ * phone's keyboard resizes the page, so a field near the bottom stays in view. The status-bar colour
+ * is the venue's background, known only in the browser: `useVenueThemeColor` sets it.
+ */
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
+}
 
 /**
  * The tab's first title, in the language the address asks for (`?lang=en`), Bulgarian otherwise.

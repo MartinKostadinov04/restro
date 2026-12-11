@@ -32,6 +32,7 @@ import {
   loadSnapshot,
   resolveGuestAddress,
 } from '../../guest/load'
+import { useVenueThemeColor } from '../../guest/theme-color'
 import { cardLookFor } from './look'
 import { useSongPayForm } from './use-song-pay-form'
 import { useSongs } from './use-songs'
@@ -156,6 +157,8 @@ export function SongsPage({ address }: { readonly address: GuestAddress }) {
           ),
     [snapshot, locale, now],
   )
+  // The phone's status bar takes the venue's background (#816).
+  useVenueThemeColor(view?.theme ?? null)
   const look = useMemo(
     () => (snapshot === null ? null : cardLookFor(snapshot, locale)),
     [snapshot, locale],
