@@ -18,7 +18,7 @@ export function useFailureText(source?: string) {
       if (error === 'payment_answered') {
         const code = details?.answer
         const word = typeof code === 'string' ? PAYMENT_ANSWER_WORDS[code] : undefined
-        // An answer's words may name the POS (`m_paid_till`): the venue's, or "the POS".
+        // An answer's words may name the POS (`lg_pay_close_on_till`): the venue's, or "the POS".
         const pos = source === undefined || source === '' ? t('source_none') : source
         return word === undefined
           ? t('errors.failed')
