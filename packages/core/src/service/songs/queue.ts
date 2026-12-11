@@ -19,13 +19,20 @@
 // greeting tied to a song keeps the song: only the greeting's own share is left behind when the
 // song's money is taken (`songCaptureMinor`). Refusing a free-standing greeting ends it, because
 // the words were the whole of it.
+//
+// **There are two kinds of greeting and two commands for them** (D200, #1028): the asker's, which
+// lives on the request, and one a backer bought on a song the DJ already has, which lives on their
+// own `song_supports` row. `answerSongGreeting` serves the first and `answerBackersSongGreeting`
+// the second, and neither reads the other's state — that separation is D200's rule, and one command
+// taking either id is how it would be broken.
 
-import { songRequests } from '@restro/db'
-import { eq, sql } from 'drizzle-orm'
+import { songRequests, songSupports } from '@restro/db'
+import { and, eq, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import {
+  backingById,
   fillAwaitingSet,
   leaveAwaitingSet,
   lockRequestOnItsNight,
@@ -34,6 +41,7 @@ import {
   owePaymentStepsOf,
   recordSongPlayed,
   refuse,
+  requestOfBacking,
   restateStandingMoney,
   type SongReason,
 } from './rows'
@@ -50,6 +58,17 @@ export interface MarkNotPlayedRequest extends MarkSongRequest {
 
 /** His answer to a greeting's wording (D169): approve or refuse, and nothing in between. */
 export interface AnswerGreetingRequest extends MarkSongRequest {
+  readonly approve: boolean
+}
+
+/**
+ * The DJ's answer to a greeting a **backer** bought (D200), named by that backing's own `sb_`
+ * id and never by the request's: the row is keyed by the guest's session hash, which is the whole of their
+ * identity (D165) and may never reach the DJ's screen (rule 3), so this id is the only handle
+ * there is.
+ */
+export interface AnswerBackingGreetingRequest {
+  readonly songBackingId: string
   readonly approve: boolean
 }
 
@@ -266,4 +285,78 @@ export async function answerSongGreeting(
   if (!command.approve) await owePaymentStepsOf(stx, request.id)
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, { details: { songRequestId: request.id, greetingState } })
+}
+
+/**
+ * Answers a greeting of a **backer's own** (D200): a guest who taps to back a song the DJ already
+ * has pays nothing for the song and may buy a greeting to go with it, and those words live on
+ * their own `song_supports` row. Until this command there was nothing that could write that row's
+ * state, so the offer D200 made sold nothing: the hold was always released and the words never
+ * reached the room (#1028).
+ *
+ * **It is a command of its own, and `answerSongGreeting` is left exactly as it was.** D200's rule
+ * is that the two greeting states are never read for each other — the asker's being refused must
+ * not reduce a backer's hold, nor the reverse — and one command serving both ids is how that rule
+ * gets broken. So this one writes `song_supports` and nothing else, and the request's own greeting
+ * is not read here at all.
+ *
+ * **Nothing of the song moves.** A backer's greeting gates nothing: the song was already with the
+ * DJ when the words arrived, it may be played with them still unread, and a refusal leaves it in
+ * the DJ's set. So there is no fill of the awaiting-play set and no status to write — only the
+ * answer,
+ * and the worker told to look at this guest's own hold again.
+ */
+export async function answerBackersSongGreeting(
+  stx: ServiceTx,
+  command: AnswerBackingGreetingRequest,
+): Promise<ServiceResult> {
+  // The request first, so the night's row and then the request are locked in the fixed order
+  // (`lock-order.ts`); the backing is read under them, as the capture path reads one.
+  const requestId = await requestOfBacking(stx, command.songBackingId)
+  if (requestId === null) return refuse('backing_missing')
+  const locked = await lockRequestOnItsNight(stx, requestId)
+  if ('refusal' in locked) return refuse('backing_missing')
+  const { request } = locked
+  const backing = await backingById(stx, command.songBackingId)
+  if (backing === null) return refuse('backing_missing')
+  if (backing.greetingText === null || backing.greetingState === null) {
+    return refuse('backing_no_greeting')
+  }
+  if (backing.greetingState !== 'waiting') {
+    // The same answer again finds it done and says so; the opposite one is refused, because a
+    // greeting is answered once and there is no revision loop (D169).
+    if (backing.greetingState === (command.approve ? 'approved' : 'refused')) {
+      return accepted(null, {
+        details: { songBackingId: backing.id, greetingState: backing.greetingState },
+      })
+    }
+    return refuse('greeting_answered')
+  }
+  if (request.settledAt !== null) return refuse('request_settled')
+  const greetingState = command.approve ? 'approved' : 'refused'
+
+  await stx.tx
+    .update(songSupports)
+    .set({
+      greetingState,
+      greetingBy: stx.provenance.actor,
+      greetingAt: sql`now()`,
+      ...stx.provenance,
+    })
+    .where(and(eq(songSupports.tenantId, stx.tenantId), eq(songSupports.id, backing.id)))
+  // The words themselves are never in the Log (rule 3, D111), and nor is the guest: the backing's
+  // own id, the request it is on and the state, and nothing else (D189 point 8).
+  await stx.log({
+    kind: 'song_support.greeting',
+    songRequestId: request.id,
+    ...(backing.paymentId === null ? {} : { paymentId: backing.paymentId }),
+    fromState: 'waiting',
+    toState: greetingState,
+    details: { backingId: backing.id },
+  })
+  // Only this guest's own hold is affected, so only their payment is handed back to the worker: a
+  // refusal of these words cannot change what anybody else's hold owes (D200). The worker holds the
+  // step until the song is marked, as it does for every other hold of a song with the DJ.
+  if (!command.approve && backing.paymentId !== null) stx.owePaymentStep(backing.paymentId)
+  return accepted(null, { details: { songBackingId: backing.id, greetingState } })
 }

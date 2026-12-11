@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { WRAPS } from '@/lib/wrapping'
 import {
+  answerBackingGreetingAction,
   answerGreetingAction,
   markNotPlayedAction,
   markPlayedAction,
@@ -226,15 +227,26 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
     },
     answerGreeting: (request, approve) => {
       const tied = request.title !== null
+      // A backer's greeting is answered by its own `sb_` id and the asker's by the request's: the
+      // two states are never read for each other (D200), and neither action takes the other's id.
+      const backingId = request.backingId
       run({
         id: `greeting:${request.id}`,
         requestIds: [request.id],
-        act: () => answerGreetingAction({ venueId, songRequestId: request.id, approve }),
+        act: () =>
+          backingId === null
+            ? answerGreetingAction({ venueId, songRequestId: request.id, approve })
+            : answerBackingGreetingAction({ venueId, songBackingId: backingId, approve }),
+        // What a refusal leaves behind is the **song's stage**, not whose greeting it was: a song in
+        // the DJ's set stays in it, which is every backer's greeting (D200) and is why the queue's
+        // wording would be false there. A greeting with no song at all ends its own request (D169).
         done: approve
           ? t('toAnswer.approvedToast')
-          : tied
-            ? t('toAnswer.refusedTiedToast')
-            : t('toAnswer.refusedFreeToast'),
+          : !tied
+            ? t('toAnswer.refusedFreeToast')
+            : request.withDj
+              ? t('toAnswer.refusedWithDjToast')
+              : t('toAnswer.refusedTiedToast'),
       })
     },
   }

@@ -263,6 +263,7 @@ export async function askSongRequest(
   // guest. It carries the same action id as the request above it: a repeat of this tap is
   // answered from the request, which `requestOfAction` looks for first.
   await stx.tx.insert(songSupports).values({
+    id: newId('sb'),
     tenantId: stx.tenantId,
     venueId: stx.venueId,
     songRequestId: requestId,
@@ -525,6 +526,9 @@ async function addSupport(
   await stx.tx
     .insert(songSupports)
     .values({
+      // A backing's own id, which the row keeps for life: the conflict branch below never sets it
+      // again, so a guest who asks for the song a second time is still the same backing (#1028).
+      id: newId('sb'),
       tenantId: stx.tenantId,
       venueId: stx.venueId,
       songRequestId: request.id,

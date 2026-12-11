@@ -106,6 +106,16 @@ export const SONG_REFUSALS = [
   'already_with_dj',
   /** The request carries no greeting, so there is nothing to approve or refuse. */
   'no_greeting',
+  /** This venue has no such backing of a request tonight (#1028). */
+  'backing_missing',
+  /**
+   * The backing carries no greeting of its own, so there is nothing of this guest's to answer
+   * (#1028). Its own code and never `no_greeting`, which is the request's: the two greeting states
+   * are never read for each other (D200), and that holds for a refusal as much as for a capture.
+   * No tap reaches it — the screen gives a backing no button without words — so it is a race, and
+   * the screen has no words of its own for it yet (the wording owner's, asked on #1028).
+   */
+  'backing_no_greeting',
   /** The greeting has already been answered (D169: approve or refuse, and no revision loop). */
   'greeting_answered',
   /** The greeting's words have not been through the DJ's eyes, so nothing of it can be read (D167). */
@@ -470,6 +480,32 @@ export async function supportsOf(stx: ServiceTx, requestId: string): Promise<Son
     .from(songSupports)
     .where(and(eq(songSupports.songRequestId, requestId), isNull(songSupports.withdrawnAt)))
     .orderBy(asc(songSupports.supportedAt))
+}
+
+/**
+ * Which request a backing belongs to, read without a lock so the night and the request can be
+ * taken first — the same shape as `nightOfRequest`, and safe for the same reason: a backing never
+ * moves to another request.
+ */
+export async function requestOfBacking(stx: ServiceTx, backingId: string): Promise<string | null> {
+  const [row] = await stx.tx
+    .select({ songRequestId: songSupports.songRequestId })
+    .from(songSupports)
+    .where(and(eq(songSupports.id, backingId), eq(songSupports.venueId, stx.venueId)))
+  return row?.songRequestId ?? null
+}
+
+/**
+ * One backing of this venue by its own `sb_` id (#1028), or null where the venue has none. Read
+ * under the request's lock, which the night's row already serialises, exactly as the capture path
+ * reads a backing under its payment's and its request's locks (`lockSongPayment`).
+ */
+export async function backingById(stx: ServiceTx, backingId: string): Promise<SongSupport | null> {
+  const [row] = await stx.tx
+    .select()
+    .from(songSupports)
+    .where(and(eq(songSupports.id, backingId), eq(songSupports.venueId, stx.venueId)))
+  return row ?? null
 }
 
 /** This guest's own `song_supports` row of a request, taken back or not. */

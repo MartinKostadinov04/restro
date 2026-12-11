@@ -19,7 +19,10 @@ import { z } from 'zod'
  * spot may link to a `tb` table and is never one), `rv` one reservation (a booking, a walk-in, a
  * waiting party or a block), `gu` one guest record of a venue.
  * Song requests (D162 to D173; ticket #521): `sg` one song in Restro's own record of the music
- * service's tracks, `sq` one song request of a night, `pl` one row of a venue's song prices.
+ * service's tracks, `sq` one song request of a night, `pl` one row of a venue's song prices,
+ * `sb` one backing of a song request — one guest's `song_supports` row (D166, D200), which the DJ
+ * needs an id for because its own key is the guest's session hash and that may never reach a
+ * screen (rule 3, D165).
  */
 export const ID_KINDS = [
   'nd',
@@ -61,6 +64,7 @@ export const ID_KINDS = [
   'sg',
   'sq',
   'pl',
+  'sb',
   'im',
 ] as const
 
@@ -142,6 +146,12 @@ export type SongId = Id<'sg'>
 export type SongRequestId = Id<'sq'>
 /** Id of one row of a venue's song prices (D162 point 4): the row that priced a request. */
 export type SongPriceId = Id<'pl'>
+/**
+ * Id of one backing of a song request (D166, D200): one guest's `song_supports` row. The row's own
+ * key is the guest's session hash, which is the whole of their identity (D165) and never leaves the
+ * backend, so the DJ's screen addresses the row by this id and by nothing else (rule 3).
+ */
+export type SongBackingId = Id<'sb'>
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 const RANDOM_BYTES = 16

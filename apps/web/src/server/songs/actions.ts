@@ -17,6 +17,7 @@ import { invalidSongWrite, performSongWrite, type SongCommand, type SongWriteRes
 
 const venueId = idSchema('vn')
 const requestId = idSchema('sq')
+const backingId = idSchema('sb')
 
 const OnRequest = z.strictObject({ venueId, songRequestId: requestId })
 const NotPlayed = OnRequest.extend({
@@ -104,6 +105,22 @@ export async function answerGreetingAction(input: unknown): Promise<SongWriteRes
   return write(parsed.data.venueId, {
     type: parsed.data.approve ? 'songs.approve_greeting' : 'songs.refuse_greeting',
     songRequestId: parsed.data.songRequestId,
+  })
+}
+
+/**
+ * Approves or refuses a greeting a backer bought (D200, #1028). Its own action, taking the
+ * backing's own `sb_` id and no other: the request's greeting and a backer's are never read for
+ * each other (D200), and an action that took either id is how that would start.
+ */
+export async function answerBackingGreetingAction(input: unknown): Promise<SongWriteResult> {
+  const parsed = z
+    .strictObject({ venueId, songBackingId: backingId, approve: z.boolean() })
+    .safeParse(input)
+  if (!parsed.success) return invalidSongWrite()
+  return write(parsed.data.venueId, {
+    type: parsed.data.approve ? 'songs.approve_backing_greeting' : 'songs.refuse_backing_greeting',
+    songBackingId: parsed.data.songBackingId,
   })
 }
 

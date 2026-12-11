@@ -2925,6 +2925,9 @@
     "lg_sq_swept": "Song request let go at the night's end: nothing taken",
     "lg_sq_greet_approved": "Greeting approved by the DJ",
     "lg_sq_greet_refused": "Greeting not read out: only its money goes back",
+    "lg_sq_support_greet_approved": "Another guest's greeting approved by the DJ",
+    "lg_sq_support_greet_refused": "Another guest's greeting not read out: its money goes back",
+    "lg_sq_support_greet_refused_free": "Another guest's greeting not read out",
     "lg_sq_money_captured": "Song request: the money was taken",
     "lg_sq_money_released": "Song request: the money was let go, nothing taken",
     "lg_sq_report_open": "A guest reported a problem with this song request",
@@ -4192,6 +4195,7 @@
       "refuseFree": "Refuse the greeting, end the request",
       "approvedToast": "Greeting approved",
       "refusedTiedToast": "Greeting refused. The song stays in the queue.",
+      "refusedWithDjToast": "Greeting refused. The song stays in your set.",
       "refusedFreeToast": "Greeting refused. The request is closed and its money released."
     },
     "set": {

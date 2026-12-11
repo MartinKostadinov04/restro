@@ -631,6 +631,51 @@ describe("a prepaid party's deduction in the POS (D180)", () => {
   })
 })
 
+// The DJ's answer to a greeting a backer bought (D200, #1028): its own three lines, which the
+// wording owner gave because the request's two would read as the asker's under the same song.
+describe("the DJ's answer to a greeting a backer bought (#1028)", () => {
+  const answered = (toState: string, paymentId: string | null) =>
+    line('song_support.greeting', { songStatus: toState, paymentId })
+
+  it("reads as another guest's greeting, never as the asker's, in both languages", () => {
+    const askers = {
+      en: logSentence(
+        line('song_request.greeting', { songStatus: 'approved' }),
+        context('en', new Set()),
+      ),
+      bg: logSentence(
+        line('song_request.greeting', { songStatus: 'approved' }),
+        context('bg', new Set()),
+      ),
+    }
+    for (const locale of ['en', 'bg'] as const) {
+      const text = logSentence(answered('approved', 'py_x'), context(locale, new Set()))
+      expect(text, locale).toBeTruthy()
+      expect(text).not.toMatch(/\{\w+\}|song_support/)
+      // The whole point of the new keys: the two answers under one song are not the same sentence.
+      expect(text).not.toBe(askers[locale])
+    }
+    expect(logSentence(answered('approved', 'py_x'), context('en', new Set()))).toBe(
+      "Another guest's greeting approved by the DJ",
+    )
+  })
+
+  // Chosen by what the entry carries, not by the venue's switch today: a greeting the venue gave
+  // away held nothing, so there is no money to go back (D196).
+  it('says money goes back only where the entry carries a payment', () => {
+    const en = context('en', new Set())
+    expect(logSentence(answered('refused', 'py_x'), en)).toBe(
+      "Another guest's greeting not read out: its money goes back",
+    )
+    expect(logSentence(answered('refused', null), en)).toBe("Another guest's greeting not read out")
+    const bgCtx = context('bg', new Set())
+    expect(logSentence(answered('refused', null), bgCtx)).toBe(
+      'Поздравът на друг гост няма да бъде прочетен',
+    )
+    expect(logSentence(answered('refused', 'py_x'), bgCtx)).toContain('парите')
+  })
+})
+
 describe("a guest's song report (#530)", () => {
   it('names what he reported in both languages, and never the reply', () => {
     const texts = new Set<string>()

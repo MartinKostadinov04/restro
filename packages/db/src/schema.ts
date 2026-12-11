@@ -5197,6 +5197,17 @@ export const songRequests = restro.table(
 export const songSupports = restro.table(
   'song_supports',
   {
+    /**
+     * This backing's own id (`sb_`, migration 0083): the one handle anything outside the backend
+     * has on this row. The table is keyed by the tenant, the request and the guest's session hash,
+     * and that hash is the whole of the guest's identity (D165) and may never reach a screen
+     * (rule 3) — so the DJ's answer to a greeting of this guest's own (D200) names this id instead.
+     *
+     * Not the primary key: the key stays where it was, because nothing needs the table re-keyed and
+     * every reader of it reaches a row by the guest and their request. A re-ask keeps the row and so
+     * keeps this id (`onConflictDoUpdate` in `core/service/songs/ask.ts` never sets it again).
+     */
+    id: text('id').notNull(),
     tenantId: text('tenant_id')
       .notNull()
       .references(() => tenants.id, { onDelete: 'restrict' }),
@@ -5329,6 +5340,9 @@ export const songSupports = restro.table(
     // (`song_requests`, `payments`, `payment_holds`, `sent_orders` all declare the same pair).
     // Nulls pass a unique constraint, so the rows written before `0071` need no backfill.
     unique('song_supports_tenant_id_action_id_unique').on(t.tenantId, t.actionId),
+    // The backing's own id, unique within the tenant as every other id of this schema is: a command
+    // given an `sb_` id finds one row of one tenant and no other (migration 0083).
+    unique('song_supports_tenant_id_id_unique').on(t.tenantId, t.id),
     venueFk('song_supports', t),
     foreignKey({
       name: 'song_supports_request_fk',
@@ -5347,6 +5361,7 @@ export const songSupports = restro.table(
     // This guest's own requests and `song_supports` rows: the only read their phone ever makes
     // (D165).
     index('song_supports_session_idx').on(t.tenantId, t.guestSessionHash, t.supportedAt.desc()),
+    check('song_supports_id_format', sql`${t.id} ~ '^sb_[0-9A-Za-z]+$'`),
     check('song_supports_request_id_format', sql`${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$'`),
     check(
       'song_supports_payment_id_format',

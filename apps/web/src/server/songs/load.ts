@@ -8,7 +8,18 @@ import { getPool } from '../db'
 
 /** One request on the DJ's screen. */
 export interface DjRequest {
+  /**
+   * What a tap on this item names: the request's `sq_` id, or — on a greeting a backer bought
+   * (D200) — that backing's own `sb_` id, which is the only handle the screen has on that row
+   * (rule 3). `backingId` says which, and the action routes on it.
+   */
   readonly id: string
+  /** The backing this greeting belongs to (`sb_`), or null where the greeting is the asker's. */
+  readonly backingId: string | null
+  /** Whether the song is with the DJ: which refusal the toast says turns on it, not on tied/free. */
+  readonly withDj: boolean
+  /** The words of the greetings backers bought on this song and the DJ approved, oldest first. */
+  readonly backingGreetings: readonly string[]
   readonly title: string | null
   readonly artist: string | null
   readonly supporters: number
@@ -43,6 +54,9 @@ export interface DjView {
 
 const requestOf = (request: SongQueueRead['set'][number]): DjRequest => ({
   id: request.id,
+  backingId: request.backingId,
+  withDj: request.withDj,
+  backingGreetings: request.backingGreetings,
   title: request.title,
   artist: request.artist,
   supporters: request.supporters,

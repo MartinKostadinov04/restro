@@ -177,6 +177,27 @@ export const SONG_GREETING_SENTENCES: Readonly<Record<string, string>> = {
   refused: 'lg_sq_greet_refused',
 }
 
+/**
+ * What the DJ said to a greeting a **backer** bought (D200, #1028). Three lines of its own, given by
+ * the wording owner (D105) on #1028, and never the request's two above — they said so for both
+ * reasons: "Greeting approved by the DJ" has only ever meant the asker's words, so under one song a
+ * backer's answer would read as theirs; and "only its money goes back" implies a remainder that a
+ * backing has none of, the greeting being the whole of that hold. These follow `lg_sq_supported`
+ * ("Another guest asked for the same song"), so a backer's line reads as another guest's.
+ *
+ * **The refused line is chosen by whether the entry carries a payment**, which is what happened
+ * then, and not by the venue's switch today: a greeting the venue gave away held nothing, so there
+ * is no money to go back (D196). The entry's `paymentId` is set only where the backing has one
+ * (`answerBackersSongGreeting`), which is what makes the choice possible.
+ */
+function songSupportGreetingKey(line: LogLineView): string {
+  if (line.songStatus === 'approved') return 'lg_sq_support_greet_approved'
+  if (line.songStatus !== 'refused') return 'lg_sq_other'
+  return line.paymentId === null
+    ? 'lg_sq_support_greet_refused_free'
+    : 'lg_sq_support_greet_refused'
+}
+
 /** One guest's money on a request: taken after it played, or let go. */
 export const SONG_MONEY_SENTENCES: Readonly<Record<string, string>> = {
   captured: 'lg_sq_money_captured',
@@ -488,6 +509,9 @@ export const SENTENCES = {
     c.say(
       (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
+  // What the DJ said to a greeting a backer bought (D200, #1028): its own three lines, and the
+  // refusal chosen by whether the entry carries a payment (`songSupportGreetingKey`).
+  'song_support.greeting': (l, c) => c.say(songSupportGreetingKey(l)),
   // One guest's money: taken once the request played, or let go.
   'song_request.money': (l, c) =>
     c.say(
