@@ -180,13 +180,22 @@ export const SHARE_HOLD_STATES = [
 export type ShareHoldState = (typeof SHARE_HOLD_STATES)[number]
 
 /**
- * How a group payment, or one guest's part of it, ended with nothing charged (the words are
- * `strings.services.paying.share.ended`): the time ran out, staff cancelled it, this guest took
- * their part back, or the bill changed under it. `other` carries no reason of its own.
+ * How a group payment, or one guest's part of it, ended before the bill was paid (the words are
+ * `strings.services.paying.share`): the time ran out, staff cancelled it, this guest took their
+ * part back, or the bill changed under it, each with nothing charged; or (`refunded`, D202, #1068)
+ * it ended after some cards were taken, and each is being refunded in full. `other` carries no
+ * reason of its own.
  */
-export const SHARE_ENDS = ['expired', 'cancelled', 'withdrawn', 'bill_changed', 'other'] as const
+export const SHARE_ENDS = [
+  'expired',
+  'cancelled',
+  'withdrawn',
+  'bill_changed',
+  'refunded',
+  'other',
+] as const
 
-/** One way a group payment ended with nothing charged. */
+/** One way a group payment ended before the bill was paid. */
 export type ShareEnd = (typeof SHARE_ENDS)[number]
 
 /** How a payment ended with nothing charged (the words are `strings.services.paying.ended`). */

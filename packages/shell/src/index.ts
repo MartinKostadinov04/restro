@@ -368,6 +368,7 @@ export {
   shareBlock,
   shareEndText,
   shareGathering,
+  shareShortOfCard,
   shareHoldCommand,
   shareMinutesLeft,
   sharePart,

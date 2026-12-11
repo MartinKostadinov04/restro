@@ -239,9 +239,12 @@ describe('the screens', () => {
   it('never draws paid before the server says captured (D72)', () => {
     for (const scenario of shareScenarios()) {
       const paid = scenario.screen === 'paid' || scenario.screen === 'settled'
+      // A card taken and then refunded whole, the share ended before the bill was paid, is not
+      // paid either (D202, #1068).
+      const refunded = scenario.share.reason === 'share_refunded'
       const captured =
         scenario.share.mine?.state === 'captured' || scenario.share.state === 'captured'
-      expect(paid, scenario.name).toBe(captured)
+      expect(paid, scenario.name).toBe(captured && !refunded)
     }
   })
 

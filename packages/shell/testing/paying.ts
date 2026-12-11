@@ -319,6 +319,12 @@ export function shareScenarios(): readonly ShareScenario[] {
       again: true,
     },
     { ...only('released', 'ended'), end: 'other' },
+    // Short of one guest's card after the bill was set aside, the share takes parts again; ended
+    // so, each card taken is being refunded in full, never "covered" (D202, #1068).
+    only('awaiting_guest', 'open', { reason: 'share_short' }),
+    { ...only('isolated', 'ended', { reason: 'share_refunded' }), end: 'refunded' },
+    { ...only('cancelling', 'ended', { reason: 'share_refunded' }), end: 'refunded' },
+    { ...only('released', 'ended', { reason: 'share_refunded' }), end: 'refunded' },
     // A phone that has taken one follows its own part, because that is what its card did.
     mine('requested', 'preparing'),
     mine('awaiting_guest', 'card'),
@@ -332,6 +338,22 @@ export function shareScenarios(): readonly ShareScenario[] {
       hold: { tipMinor: 250 },
     }),
     mine('capture_failed', 'checking', { share: { state: 'unconfirmed' } }),
+    // This card was taken, then the share ended before the bill was paid: it is being refunded in
+    // full, so it is never drawn as paid (D202, #1068).
+    {
+      ...mine('captured', 'ended', {
+        name: 'captured:refunded',
+        share: { state: 'released', reason: 'share_refunded' },
+      }),
+      end: 'refunded',
+    },
+    // This card did not go through after the bill was set aside: the share takes parts again,
+    // and this phone has Pay once more (D202, #1068).
+    mine('released', 'open', {
+      name: 'released:short',
+      share: { reason: 'share_short' },
+      hold: { reason: 'capture_refused' },
+    }),
     // A part given back while the others still take theirs: back to the share, not to an ending.
     mine('released', 'open', { name: 'released:gathering', hold: { reason: 'withdrawn' } }),
     {

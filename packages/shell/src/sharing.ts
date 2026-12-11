@@ -260,7 +260,10 @@ export type ShareScreen =
   | { readonly kind: 'settled' }
   /** "The venue is checking the payment": a capture that did not go through. */
   | { readonly kind: 'checking' }
-  /** Ended with nothing charged; `again` offers "Start again". */
+  /**
+   * Ended before the bill was paid: with nothing charged, or (`refunded`) with each card taken
+   * being refunded in full; `again` offers "Start again".
+   */
   | { readonly kind: 'ended'; readonly end: ShareEnd; readonly again: boolean }
 
 /** The end reasons the ticket words, and the one that offers "Start again". */
@@ -270,6 +273,22 @@ const ENDS: Readonly<Record<string, { end: ShareEnd; again: boolean }>> = {
   withdrawn: { end: 'withdrawn', again: false },
   // The bill moved under the share, so nothing was charged and the picking starts over (2.13).
   bill_changed: { end: 'bill_changed', again: true },
+  // Some cards were taken before one guest's was refused, and the share ran out or was cancelled
+  // before that guest paid again: each card taken is being refunded in full (D202, #1068).
+  share_refunded: { end: 'refunded', again: false },
+}
+
+/** The share's reason once it ended after some cards were taken (core's `SHARE_REFUNDED`). */
+const SHARE_REFUNDED = 'share_refunded'
+/** The share's reason while it waits for one guest's new card (core's `SHARE_SHORT`). */
+const SHARE_SHORT = 'share_short'
+
+/**
+ * Whether a share takes parts again because one card did not go through after the lines moved
+ * (D202, #1068): the open screen says so above what is left.
+ */
+export function shareShortOfCard(share: Pick<ShareView, 'state' | 'reason'>): boolean {
+  return shareGathering(share) && share.reason === SHARE_SHORT
 }
 
 function endedScreen(reason: string | null): ShareScreen {
@@ -292,6 +311,8 @@ function shareOnly(share: ShareView): ShareScreen {
     case 'entered':
     case 'checked':
     case 'closed':
+      // Ended after some cards were taken: they are being refunded, never "covered" (D72).
+      if (share.reason === SHARE_REFUNDED) return endedScreen(share.reason)
       return { kind: 'closing' }
     // Every hold is being let go (the time ran out, staff cancelled, the last part was taken back or
     // the bill changed): ending with nothing charged, worded by the share's own reason, never
@@ -331,7 +352,9 @@ export function shareScreen(share: ShareView): ShareScreen {
     case 'releasing':
       return { kind: 'releasing' }
     case 'captured':
-      return { kind: 'paid' }
+      // This card was taken, but the share ended before the bill was paid: it is being refunded
+      // in full (D202, #1068), so "Paid" would be untrue (D72).
+      return share.reason === SHARE_REFUNDED ? endedScreen(share.reason) : { kind: 'paid' }
     case 'capture_failed':
       return { kind: 'checking' }
     case 'released':
@@ -350,9 +373,11 @@ export function offersTakeBack(share: ShareView): boolean {
   )
 }
 
-/** The words of a group payment that ended with nothing charged. */
+/** The words of a group payment that ended before the bill was paid. */
 export function shareEndText(words: PayingStrings, end: ShareEnd): string {
-  return end === 'bill_changed' ? words.share.billChanged : words.share.nothingCharged
+  if (end === 'bill_changed') return words.share.billChanged
+  if (end === 'refunded') return words.share.refunded
+  return words.share.nothingCharged
 }
 
 /** "27,50 EUR of 109,00 EUR paid · 81,50 EUR left": what the table has covered so far. */
