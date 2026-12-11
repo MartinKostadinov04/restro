@@ -227,6 +227,8 @@ describe('putting a dish on the table’s order', () => {
     fireEvent.click(add) // the Size is required: the page stays and says so
     expect(screen.getByRole('dialog', { name: 'Bowl' })).toBeTruthy()
     expect(page.querySelector('.ro-group.is-invalid')).not.toBeNull()
+    // Said in words and announced, not only coloured (T88).
+    expect(within(page).getByRole('alert').textContent).toBe('Choose here first.')
     expect(host.of('order.add')).toHaveLength(0)
 
     fireEvent.click(within(page).getByRole('radio', { name: /Large/ }))

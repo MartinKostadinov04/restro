@@ -1580,3 +1580,4 @@
 @media (min-width: 641px) .rm .ro-page { padding-left: 34px }
 @media (prefers-reduced-motion: reduce) .rm .ro-bagbar, .rm .ro-bagbar button, .rm .ro-count, .rm .ro-stepper output, .rm .ro-primary b, .rm .ro-check, .rm .ro-spinner, .rm .ro-pulse, .rm .ro-toast { animation: none !important }
 @media (prefers-reduced-motion: reduce) .rm .ro-primary:active, .rm .ro-pay:active, .rm .ro-plus:active, .rm .ro-bagbar button:active { transform: none }
+.rm .ro-sum > b, .rm .ro-line-head > b, .rm .ro-sent-order li > b { font-variant-numeric: tabular-nums }

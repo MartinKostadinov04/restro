@@ -240,3 +240,18 @@ html[data-guest-page] body {
 html[data-guest-page]::-webkit-scrollbar {
   display: none;
 }
+
+/* Reduced motion (D109, T88, docs/guides/operational-screens.md): off, never "gentler". Durations
+   go to near zero rather than zero so the `animationend` and `transitionend` events a closing
+   dialog waits for still fire. It sits outside any @layer, so it wins over Tailwind's utilities
+   (all layered) with no !important. The guest templates carry the same rule in their own styles. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+}

@@ -83,6 +83,8 @@ export interface ServiceStrings {
   readonly quantity: string
   // The dish page.
   readonly required: string
+  /** Under a required choice the guest left empty and tried to add: said, not only coloured (T88). */
+  readonly choiceMissing: string
   readonly optional: string
   readonly pickOne: string
   readonly pickUpTo: (max: number) => string
@@ -1141,6 +1143,7 @@ const EN: Strings = {
     decrease: 'One less',
     quantity: 'Quantity',
     required: 'Required',
+    choiceMissing: 'Choose here first.',
     optional: 'Optional',
     pickOne: 'Choose 1',
     pickUpTo: (max) => `Choose up to ${max}`,
@@ -1892,6 +1895,7 @@ const BG: Strings = {
     decrease: 'Едно по-малко',
     quantity: 'Количество',
     required: 'Задължително',
+    choiceMissing: 'Първо изберете тук.',
     optional: 'По избор',
     pickOne: 'Изберете 1',
     pickUpTo: (max) => `Изберете до ${max}`,
