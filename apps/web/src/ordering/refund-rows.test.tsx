@@ -167,6 +167,31 @@ describe('the storno row', () => {
     ).toBeTruthy()
   })
 
+  it('lists the cards of a group payment’s line, a card whose refund failed marked, under one storno (#1068)', () => {
+    const cards = [
+      { card: 1, amountMinor: 480, failed: false },
+      { card: 2, amountMinor: 360, failed: false },
+      { card: 3, amountMinor: 180, failed: false },
+      { card: 4, amountMinor: 180, failed: true },
+    ]
+    draw(
+      { ...storno, storno: { ...(storno.storno as NonNullable<ActionRow['storno']>), cards } },
+      manager,
+    )
+    const items = [...document.querySelectorAll('[data-slot="storno.cards"] li')].map(
+      (item) => item.textContent ?? '',
+    )
+    expect(items).toHaveLength(4)
+    expect(items[0]).toMatch(/^Card 1: .*4\.80/)
+    expect(items[3]).toMatch(/^Card 4: .*1\.80.*, didn’t go through$/)
+    expect(screen.getAllByRole('button', { name: 'Storno done' })).toHaveLength(1)
+  })
+
+  it('lists no cards for a payment with one card', () => {
+    draw(storno, manager)
+    expect(document.querySelector('[data-slot="storno.cards"]')).toBeNull()
+  })
+
   it('gives a manager one tap, the tablet a button and a staff member’s own phone none', () => {
     draw(storno, manager)
     expect(screen.getByRole('button', { name: 'Storno done' })).toBeTruthy()

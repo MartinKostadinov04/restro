@@ -831,7 +831,7 @@ export function buildTonightView(input: {
         receiptNumber: refund.receiptNumber,
         receiptTime: stamp,
         fiscalMemoryNumber: refund.fiscalMemoryNumber,
-        cards: refund.cards,
+        ...(refund.cards.length > 0 ? { cards: refund.cards } : {}),
       },
     })
   }

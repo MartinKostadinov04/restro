@@ -345,6 +345,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             receiptAt: new Date('2026-10-26T20:15:00Z'),
             fiscalMemoryNumber: 'FM-77881',
             seenAt: new Date('2026-10-27T21:10:00Z'),
+            cards: [],
           },
         ],
         failed: [
