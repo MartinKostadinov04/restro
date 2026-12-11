@@ -1,6 +1,7 @@
 // The guest files of deleted venues, withdrawn again (#819, D76). Deleting a venue queues the jobs
 // that take its guest files out: the venue index `v/<code>.json` (publish-files) and the table
-// files `t/<code hash>.json` (publish-table-tokens). When the queue cannot take them, the venue is
+// files `t/<code hash>.json` (publish-table-tokens) and the song queue file `q/<venue id>.json`,
+// which holds guests' names (publish-song-queue, #1111). When the queue cannot take them, the venue is
 // deleted all the same (the action answers `filesQueued: false`), and nothing else would ever
 // withdraw them: a deleted venue gets no publish. So this run looks at every deleted venue of every
 // organisation and withdraws what is still out, through the functions the two jobs use. It is
@@ -27,6 +28,7 @@ import { and, inArray, isNotNull, isNull } from 'drizzle-orm'
 
 import { withdrawVenueIndexOf } from './files'
 import { writeOrganizationIndex } from './organization-index'
+import { withdrawSongQueueOf } from './song-queue'
 import { writeTableTokenFiles } from './table-tokens'
 
 export interface WithdrawSweepDeps {
@@ -48,6 +50,8 @@ export interface WithdrawSweepReport {
   readonly indexesRemoved: number
   /** Table files taken out of the store. */
   readonly tableFilesRemoved: number
+  /** Song queue files taken out of the store (#1111). */
+  readonly songQueuesRemoved: number
   /** Organisations or venues whose look failed; the others went on. */
   readonly failed: number
 }
@@ -87,7 +91,7 @@ export async function deletedVenuesOf(pool: DbPool, tenantId: string): Promise<D
 }
 
 /**
- * Withdraws the venue index and the table files of every deleted venue that still has them out,
+ * Withdraws the venue index, the table files and the song queue file of every deleted venue that still has them out,
  * and writes the organisation's index again where it has a deleted venue. Never throws for one
  * organisation's or venue's trouble: it is counted in `failed` and the rest go on.
  */
@@ -101,6 +105,7 @@ export async function withdrawDeletedVenues(
   let looked = 0
   let indexesRemoved = 0
   let tableFilesRemoved = 0
+  let songQueuesRemoved = 0
   let failed = 0
   for (const { id: tenantId } of organisations) {
     let deleted: DeletedVenue[]
@@ -123,6 +128,8 @@ export async function withdrawDeletedVenues(
           retired: venue.tableTokens,
         })
         if (tables.status === 'withdrawn') tableFilesRemoved += tables.removed
+        const queue = await withdrawSongQueueOf(deps, { tenantId, venueId: venue.venueId })
+        if (queue.status === 'withdrawn' && queue.removed) songQueuesRemoved += 1
       } catch (error) {
         failed += 1
         onFailure(error)
@@ -136,5 +143,5 @@ export async function withdrawDeletedVenues(
       onFailure(error)
     }
   }
-  return { venues: looked, indexesRemoved, tableFilesRemoved, failed }
+  return { venues: looked, indexesRemoved, tableFilesRemoved, songQueuesRemoved, failed }
 }

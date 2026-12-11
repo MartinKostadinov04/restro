@@ -350,9 +350,10 @@ const DeleteVenueInput = z.strictObject({
 /**
  * Deletes a venue: it is archived, nothing is erased (D76). Owners only, and the server itself
  * checks that `confirmName` (trimmed) is the venue's name, whatever the dialog did. After the
- * commit the worker is asked to take the venue's guest files out: the venue index (publish-files)
- * and the table files (publish-table-tokens, with the codes the deletion reported, since the till
- * link that found them is gone). Failing to queue is logged and said (`filesQueued: false`): the
+ * commit the worker is asked to take the venue's guest files out: the venue index (publish-files),
+ * the table files (publish-table-tokens, with the codes the deletion reported, since the till
+ * link that found them is gone) and the song queue file, which holds guests' names
+ * (publish-song-queue, #1111). Failing to queue is logged and said (`filesQueued: false`): the
  * venue is deleted all the same, and the worker's withdraw run (publish-withdraw-tick, at its
  * start and every hour) takes the files out instead (#819).
  */
@@ -394,6 +395,7 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
           retired: tokens.splice(0, MAX_RETIRED_TOKENS),
         })
       } while (tokens.length > 0)
+      await enqueueJob(JOB_NAMES.publishSongQueue, { tenantId, venueId: venueId as VenueId })
     } catch (error) {
       logError('venue_delete_files_not_queued', error)
       filesQueued = false

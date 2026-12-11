@@ -13,6 +13,12 @@
 // guest's session hash, nor the music service's own id of a song, nor the price row a request was
 // taken at. No amount is in the file at all, so there is nothing to walk for: the file's shape
 // (core/guest-files.ts) has no field that could hold one.
+//
+// A DELETED venue (D76, `venues.archived_at`) has its file removed (#1111), the way its `v/` and
+// `t/` files are: it holds the names guests chose to show, and the night it describes is over for
+// the venue. The delete action queues this job; a restore brings the file back with the next
+// publish, which writes it again (jobs/publish.ts). A venue the job's tenant does not have is left
+// alone: its file is not this tenant's to remove.
 import {
   type PublishStore,
   publishPutOptions,
@@ -21,7 +27,8 @@ import {
 } from '@restro/assets'
 import type { VenueId } from '@restro/core'
 import { forbiddenPaths, readSongQueueFile, songQueueBackendValues } from '@restro/core/service'
-import type { DbPool } from '@restro/db'
+import { type DbPool, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 
 export interface SongQueueFileDeps {
   readonly pool: DbPool
@@ -30,8 +37,10 @@ export interface SongQueueFileDeps {
 }
 
 export type SongQueueFileResult =
-  /** The tenant has no such live venue: nothing was written. */
+  /** The tenant has no such venue: nothing was written or removed. */
   | { readonly status: 'unknown_venue' }
+  /** The venue is deleted: its file was removed, or was not there (`removed: false`). */
+  | { readonly status: 'withdrawn'; readonly removed: boolean }
   /** The file was written, or was already right. */
   | {
       readonly status: 'done'
@@ -50,7 +59,7 @@ export async function writeSongQueueFile(
   scope: { readonly tenantId: string; readonly venueId: string },
 ): Promise<SongQueueFileResult> {
   const file = await readSongQueueFile(deps.pool, scope.tenantId, scope.venueId, deps.now())
-  if (file === null) return { status: 'unknown_venue' }
+  if (file === null) return withdrawSongQueueOf(deps, scope)
   const leaks = forbiddenPaths(file, await songQueueBackendValues(deps.pool, file, scope))
   if (leaks.length > 0) {
     throw new Error(`the song queue file holds a backend value at ${leaks.join(', ')}`)
@@ -63,4 +72,22 @@ export async function writeSongQueueFile(
   }
   await deps.store.put(path, bytes, publishPutOptions(path))
   return { status: 'done', written: true, ...counts }
+}
+
+/**
+ * Removes `q/<venue id>.json` of a venue the tenant has deleted; see the header. Also run by the
+ * hourly withdraw sweep (#819), for a deletion whose job the queue could not take.
+ */
+export async function withdrawSongQueueOf(
+  deps: Pick<SongQueueFileDeps, 'pool' | 'store'>,
+  scope: { readonly tenantId: string; readonly venueId: string },
+): Promise<SongQueueFileResult> {
+  const [venue] = await withTenant(deps.pool, scope.tenantId, (tx) =>
+    tx.select({ archivedAt: venues.archivedAt }).from(venues).where(eq(venues.id, scope.venueId)),
+  )
+  if (venue?.archivedAt == null) return { status: 'unknown_venue' }
+  const path = songQueuePath(scope.venueId as VenueId)
+  if ((await deps.store.get(path)) === null) return { status: 'withdrawn', removed: false }
+  await deps.store.delete(path)
+  return { status: 'withdrawn', removed: true }
 }

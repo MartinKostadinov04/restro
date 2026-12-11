@@ -20,8 +20,13 @@ import path from 'node:path'
 
 import { LocalPublishStore, songQueuePath } from '@restro/assets'
 import { JOB_NAMES, newId, SONG_QUEUE_MERGE_SECONDS, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
-import { applyService, type ServiceCommand, type ServiceContext } from '@restro/core/service'
+import { archiveVenue, provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
+import {
+  applyService,
+  hasOpenPrepayment,
+  type ServiceCommand,
+  type ServiceContext,
+} from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -127,14 +132,14 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     return { songRequestId, sessionHash, songId, providerRef: `ref-${songId}` }
   }
 
-  /** Runs the real `publish-song-queue` handler for this venue. */
-  async function runQueueJob() {
+  /** Runs the real `publish-song-queue` handler for this venue, as this test's tenant by default. */
+  async function runQueueJob(asTenant: string = tenantId) {
     const job = jobs.get(JOB_NAMES.publishSongQueue)
     if (!job) throw new Error('no publish-song-queue job')
     const item = {
       id: newId('jb'),
       name: JOB_NAMES.publishSongQueue,
-      data: { tenantId, venueId },
+      data: { tenantId: asTenant, venueId },
       signal: new AbortController().signal,
       retryCount: 0,
     } as unknown as Job<object>
@@ -342,5 +347,23 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     await apply({ type: 'song_settings.set', requestsOn: false } as unknown as ServiceCommand)
     await runQueueJob()
     expect(await published()).toMatchObject({ with_dj: [], waiting: [], waiting_total: 0 })
+  })
+
+  it("removes a deleted venue's file, names and all, and only for the venue's own tenant (#1111)", async () => {
+    await apply({ type: 'song_settings.set', requestsOn: true } as unknown as ServiceCommand)
+    await runQueueJob()
+    expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
+
+    // A job naming this venue under another tenant finds no venue: the file is not its to remove.
+    await runQueueJob(newId('tn'))
+    expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
+
+    // Deleted (archived, D76): the delete action queues this job, and the file goes.
+    await archiveVenue(pool, tenantId, venueId, { openPrepayments: hasOpenPrepayment })
+    await runQueueJob()
+    expect(await store.get(songQueuePath(venueId))).toBeNull()
+    // Run again (the night's sweep queues it too): nothing is written back.
+    await runQueueJob()
+    expect(await store.get(songQueuePath(venueId))).toBeNull()
   })
 })

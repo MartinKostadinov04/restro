@@ -12,7 +12,8 @@
 //   publish-booking  b/<venue id>.json, what the venue's booking page shows (#577); also written
 //                    after every publish
 //   publish-song-queue  q/<venue id>.json, the song queue the whole room reads (#525); queued by
-//                    every write that moves the queue, merged per venue
+//                    every write that moves the queue, merged per venue, and by a venue's deletion,
+//                    which removes it (#1111); also written after every publish
 //   publish-withdraw-tick  at the worker's start and every hour: withdraws the guest files of every
 //                    deleted venue that still has some out (#819, ../publish/withdraw-sweep.ts)
 //
@@ -135,6 +136,25 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
       )
     } catch (error) {
       context.log.warn({ err: error }, 'the booking file could not be written after a publish')
+    }
+  }
+
+  /**
+   * The venue's song queue file after a publish (#1111): a deleted venue's file is removed, and
+   * this is what writes it again once the restored venue is published. Idempotent; a failure is
+   * logged and does not fail the publish, and the queue's next change repairs it.
+   */
+  async function refreshSongQueue(
+    context: WorkerContext,
+    scope: { tenantId: string; venueId: string },
+  ): Promise<void> {
+    try {
+      await writeSongQueueFile(
+        { pool: context.pool, store: deps.publishStore, now: context.now },
+        scope,
+      )
+    } catch (error) {
+      context.log.warn({ err: error }, 'the song queue file could not be written after a publish')
     }
   }
 
@@ -276,6 +296,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
             }
             await refreshLive(context, { tenantId, menuId, venueId })
             await refreshBooking(context, { tenantId, venueId })
+            await refreshSongQueue(context, { tenantId, venueId })
             await queueTableFiles(context, tenantId, venueId)
             const written = files.status === 'checked' ? files.written.length : 0
             return {
@@ -339,6 +360,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
             }
             await refreshLive(context, payload)
             await refreshBooking(context, payload)
+            await refreshSongQueue(context, payload)
             return {
               counters: { snapshot_version: result.version, files_written: result.written.length },
               notes: [`files of version ${result.version} are in place`],
@@ -610,7 +632,13 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
       )
       // Every hour: say so only when something was removed or went wrong.
       const level =
-        report.indexesRemoved + report.tableFilesRemoved + report.failed > 0 ? 'info' : 'debug'
+        report.indexesRemoved +
+          report.tableFilesRemoved +
+          report.songQueuesRemoved +
+          report.failed >
+        0
+          ? 'info'
+          : 'debug'
       context.log[level](report, 'deleted venues: guest files withdrawn')
     },
   })

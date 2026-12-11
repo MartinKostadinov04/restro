@@ -12,14 +12,23 @@ import {
   organizationIndexPath,
   readOrganizationFile,
   readVenueIndex,
+  songQueuePath,
   venueIndexPath,
 } from '@restro/assets'
-import { type ChangeSet, JOB_NAMES, type NodeId, newId, prepareJob } from '@restro/core'
+import {
+  type ChangeSet,
+  JOB_NAMES,
+  type NodeId,
+  newId,
+  prepareJob,
+  type VenueId,
+} from '@restro/core'
 import {
   apply,
   archiveVenue,
   recordOrganizationSlug,
   renameVenueSlug,
+  restoreVenue,
   setModules,
   unpublishVenue,
 } from '@restro/core/apply'
@@ -277,5 +286,30 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
     // A `t/` file is never written for it either; `venueIndexPath` is the only `v/` path.
     expect(venueIndexPath(world.venuePublicId)).toBe(`v/${world.venuePublicId}.json`)
     expect(world.menuId as NodeId).toMatch(/^nd_/)
+  })
+
+  it("a deleted venue's song queue file goes, and a restore brings it back with the next publish (#1111)", async () => {
+    const queueFile = songQueuePath(world.venueId as VenueId)
+    const queueJob = () =>
+      runJob(JOB_NAMES.publishSongQueue, { tenantId: world.tenantId, venueId: world.venueId })
+    // The test before deleted the venue: bring it back and publish, so it is live again.
+    await restoreVenue(world.pool, world.tenantId, world.venueId)
+    await publish()
+    expect(await store.get(queueFile)).not.toBeNull()
+
+    // Deleted: the delete action queues the song queue job beside the files job, and both go.
+    await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+    await queueJob()
+    await files()
+    expect(await store.get(queueFile)).toBeNull()
+    expect(await readVenueIndex(store, world.venuePublicId)).toBeNull()
+
+    // Restored, it is a Draft and its files stay withdrawn ...
+    await restoreVenue(world.pool, world.tenantId, world.venueId)
+    expect(await store.get(queueFile)).toBeNull()
+    // ... until the publish, which brings the queue file back with the others.
+    await publish()
+    expect(await store.get(queueFile)).not.toBeNull()
+    expect(await readVenueIndex(store, world.venuePublicId)).not.toBeNull()
   })
 })
