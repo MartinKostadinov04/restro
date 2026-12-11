@@ -669,6 +669,44 @@ describe('tags, dietary labels and badges', () => {
     expect(view.filters.tags.map((tag) => tag.label.text)).toEqual(['Фирмено', 'Spicy'])
   })
 
+  it("passes each tag's colour and lists the tags in the venue's order (#817)", () => {
+    const f = fixture('tags-dietary')
+    const first = fixtureId('tg', 1)
+    const second = fixtureId('tg', 2)
+    const tags = f.snapshot.tags as Record<string, MenuSnapshot['tags'][string]>
+    const snapshot: MenuSnapshot = {
+      ...f.snapshot,
+      tags: {
+        ...f.snapshot.tags,
+        // The venue puts Spicy first, although the menu reads Фирмено first.
+        [first]: { ...tags[first]!, color: 'accent', order: 1 },
+        [second]: { ...tags[second]!, color: 'border', order: 0 },
+      },
+    }
+    const view = buildViewModel(snapshot, f.overlay, { ...f.context, locale: 'bg_BG' })
+    expect(view.filters.tags.map((tag) => [tag.label.text, tag.color])).toEqual([
+      ['Spicy', 'border'],
+      ['Фирмено', 'accent'],
+    ])
+    // An item keeps its own tags in the order the item lists them.
+    expect(items(view)[0]?.tags.map((tag) => tag.color)).toEqual(['accent', 'border'])
+  })
+
+  it('reads a snapshot from before tag colours and order: no colour, reading order', () => {
+    const f = fixture('tags-dietary')
+    const tags = Object.fromEntries(
+      Object.entries(f.snapshot.tags).map(([id, tag]) => [id, { label: tag.label }]),
+    )
+    const view = buildViewModel({ ...f.snapshot, tags }, f.overlay, {
+      ...f.context,
+      locale: 'bg_BG',
+    })
+    expect(view.filters.tags.map((tag) => [tag.label.text, tag.color])).toEqual([
+      ['Фирмено', null],
+      ['Spicy', null],
+    ])
+  })
+
   it('names dietary labels in the language and lists them for the filter', () => {
     const bg = build('tags-dietary', { locale: 'bg_BG' })
     expect(items(bg)[0]?.dietary.map((d) => d.label.text)).toEqual(['Веган', 'Без глутен'])

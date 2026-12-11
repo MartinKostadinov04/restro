@@ -229,6 +229,19 @@ describe('buildSnapshot', () => {
     expect(() => snapshotOf(builder, context({ tagVocabulary: raw }), CONTEXT)).toThrow()
   })
 
+  it("accepts a tag's place in the venue's order, a whole number from 0 (#817)", () => {
+    const builder = barMenu()
+    const vocabulary = { [SIGNATURE]: { label: { en_US: 'Signature' }, color: 'accent' as const } }
+    const snapshot = snapshotOf(builder, context({ tagVocabulary: vocabulary }), CONTEXT)
+    const withOrder = (order: number) => ({
+      ...snapshot,
+      tags: { [SIGNATURE]: { ...snapshot.tags[SIGNATURE], order } },
+    })
+    expect(MenuSnapshotSchema.safeParse(withOrder(0)).success).toBe(true)
+    expect(MenuSnapshotSchema.safeParse(withOrder(-1)).success).toBe(false)
+    expect(MenuSnapshotSchema.safeParse(withOrder(1.5)).success).toBe(false)
+  })
+
   it('hashes the content without the header', () => {
     const one = snapshotOf(barMenu())
     const other = snapshotOf(

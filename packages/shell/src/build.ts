@@ -203,8 +203,9 @@ function viewDietary(env: Env, code: DietaryLabel): ViewDietary {
 
 function viewTag(env: Env, id: string): ViewTag | null {
   if (!has(env.snapshot.tags, id)) return null
-  const label = pickText(env.snapshot.tags[id as TagId]?.label, env.chain)
-  return label === null ? null : { id: id as TagId, label }
+  const tag = env.snapshot.tags[id as TagId]
+  const label = pickText(tag?.label, env.chain)
+  return label === null ? null : { id: id as TagId, label, color: tag?.color ?? null }
 }
 
 function viewPortion(
@@ -372,8 +373,15 @@ function viewTheme(env: Env, menuTitle: ViewText | null): ViewTheme {
   }
 }
 
-/** Walks the view in reading order and collects what is really on the menu. */
-function collect(sections: readonly ViewSection[]): {
+/**
+ * Walks the view in reading order and collects what is really on the menu. The tags come in the
+ * venue's own order (#817), where the snapshot carries one; a tag without a place keeps its reading
+ * order, after those that have one.
+ */
+function collect(
+  sections: readonly ViewSection[],
+  tagOrder: (id: TagId) => number | undefined,
+): {
   allergens: Set<Allergen>
   tags: ViewTag[]
   dietary: Set<DietaryLabel>
@@ -392,7 +400,10 @@ function collect(sections: readonly ViewSection[]): {
     }
   }
   visit(sections)
-  return { allergens, tags: [...tags.values()], dietary }
+  const place = (tag: ViewTag) => tagOrder(tag.id) ?? Number.POSITIVE_INFINITY
+  // A stable sort: equal places (none) keep the reading order they were collected in.
+  const ordered = [...tags.values()].sort((a, b) => place(a) - place(b) || 0)
+  return { allergens, tags: ordered, dietary }
 }
 
 /**
@@ -428,7 +439,7 @@ export function buildViewModel(
   }
 
   const sections = viewSections(env, snapshot.menu.sections, new Set())
-  const onMenu = collect(sections)
+  const onMenu = collect(sections, (id) => snapshot.tags[id]?.order)
   const title = pickText(snapshot.menu.title, env.chain)
   const menuSchedule: ViewSchedule | null = env.menuStatus.open
     ? null
