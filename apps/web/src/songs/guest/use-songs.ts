@@ -126,6 +126,11 @@ export function useSongs(
   const [asking, setAsking] = useState(false)
   const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
   const [joined, setJoined] = useState<string | null>(null)
+  // The song the last tap found already in the DJ's set (D200), by the provider's ref: the one
+  // thing the page cannot work out for itself, the published queue carrying no song id. It is the
+  // command's own answer and not a local success (D72): the tap was taken, and what it says is
+  // that nothing was taken for the song.
+  const [withDj, setWithDj] = useState<string | null>(null)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [resendingTied, setResendingTied] = useState<string | null>(null)
   const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
@@ -348,6 +353,8 @@ export function useSongs(
     setPicked(song)
     setRefusal(null)
     setJoined(null)
+    // Another song is another decision: the offer the DJ's set made on the last one goes with it.
+    setWithDj(null)
     actionId.current = null
   }, [])
 
@@ -385,6 +392,13 @@ export function useSongs(
           const answer: SongAskReply = parsed.data
           if (answer.ok) {
             setJoined(answer.supported ? answer.songRequestId : null)
+            // **The DJ already has this song** (D200): nothing was taken for it, and a greeting is
+            // what is offered in its place. The chosen song stays on the screen so the offer can be
+            // made on it, with anything they had typed still in the field, where they can see it
+            // before they send it. Only a tap that bought no words stays: the greeting's own send
+            // is an ask like any other and leaves the step when it is taken.
+            const offering = answer.withDj && what.greetingText === undefined
+            if (offering && what.providerRef !== undefined) setWithDj(what.providerRef)
             if (answer.payment !== null) {
               const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
               writeKept(tabStorage(), venue, next)
@@ -399,7 +413,7 @@ export function useSongs(
             }
             if (what.providerRef === undefined) {
               setStandaloneGreeting('')
-            } else {
+            } else if (!offering) {
               setPicked(null)
               setQuery('')
               setGreeting('')
@@ -674,6 +688,7 @@ export function useSongs(
     asking,
     refusal,
     joined,
+    withDj,
     withdraw,
     withdrawing,
     queue,

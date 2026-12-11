@@ -76,6 +76,7 @@ const binding = (over: Partial<SongsBinding> = {}, state: SongsState = STATE): S
   asking: false,
   refusal: null,
   joined: null,
+  withDj: null,
   withdraw: vi.fn(),
   withdrawing: null,
   queue: null,

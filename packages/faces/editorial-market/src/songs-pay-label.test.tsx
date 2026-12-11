@@ -91,6 +91,7 @@ function labelOf(mine: Mine): string {
     asking: false,
     refusal: null,
     joined: null,
+    withDj: null,
     withdraw: vi.fn(),
     withdrawing: null,
     queue: null,

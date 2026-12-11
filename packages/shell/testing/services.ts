@@ -61,6 +61,7 @@ export function stubSongs(): SongsBinding {
     asking: false,
     refusal: null,
     joined: null,
+    withDj: null,
     withdraw: noop,
     withdrawing: null,
     queue: null,

@@ -146,6 +146,7 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     asking: false,
     refusal: null,
     joined: null,
+    withDj: null,
     withdraw: vi.fn(),
     withdrawing: null,
     queue: null,

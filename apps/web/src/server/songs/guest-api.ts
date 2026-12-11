@@ -257,6 +257,9 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
           ok: true,
           songRequestId: id,
           supported: result.details.supported === true,
+          // The command says so only where the DJ already has the song (D200): nothing was taken
+          // for it, and the screen offers a greeting in its place.
+          withDj: result.details.withDj === true,
           payment: result.paymentHandle === undefined ? null : { handle: result.paymentHandle },
         }),
         200,

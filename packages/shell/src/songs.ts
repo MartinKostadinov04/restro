@@ -265,6 +265,13 @@ export const SongAskReplySchema = z.discriminatedUnion('ok', [
     songRequestId: idSchema('sq'),
     /** They joined a request that was already made, at the venue's current price (row 1.5, D166, D197). */
     supported: z.boolean(),
+    /**
+     * The DJ already has this song, so nothing was taken for it and a greeting is what is offered
+     * in its place (D200). It is the one thing the screen cannot work out for itself: a published
+     * queue row carries no song id, so a guest's page cannot tell that the song it opened is one
+     * the DJ holds until the command answers.
+     */
+    withDj: z.boolean(),
     /** The handle of the card form's payment, which the page keeps in its tab. Null on a free one. */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
@@ -692,6 +699,14 @@ export interface SongsBinding {
    * whether the note still explains anything (#784); it is held in state, not kept across a reload.
    */
   readonly joined: string | null
+  /**
+   * The provider's ref of the song the last tap found already in the DJ's set (D200), or null.
+   * Nothing was taken for it, and what the screen offers on it instead is a greeting. It is the
+   * command's answer and not a local success (D72): the page cannot know it before the tap, a
+   * published queue row carrying no song id, and the chosen song stays on the screen while it
+   * stands so the offer can be made on that song.
+   */
+  readonly withDj: string | null
   readonly withdraw: (songRequestId: string) => void
   /** The id of the request being withdrawn, or null. */
   readonly withdrawing: string | null
