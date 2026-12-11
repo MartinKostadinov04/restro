@@ -3337,7 +3337,10 @@ export const paymentRefunds = restro.table(
      * How the refund came to be (the 11-18 refund decision, 148): `provider`, the venue made it in
      * its own dashboard and Restro read it back; `line`, staff marked a paid line "Not served" and
      * Restro sent it. A `line` row is written first, with the staff's actor, and is the worker's job:
-     * it has no provider id until `refundLine` answers.
+     * it has no provider id until `refundLine` answers. `share_ended` (D202, #1068): a group
+     * payment ended before its close (its time ran out, or staff cancelled it, while one guest's
+     * card was being replaced), and the whole of one card's capture goes back; no receipt printed,
+     * so no storno is due. Written first like a `line` row, through the same worker step.
      */
     origin: text('origin').notNull().default('provider'),
     /** The payment line (`payment_lines.position`) a `line` refund is for; null otherwise. */
@@ -3372,7 +3375,16 @@ export const paymentRefunds = restro.table(
       columns: [t.tenantId, t.paymentId, t.holdId],
       foreignColumns: [paymentHolds.tenantId, paymentHolds.paymentId, paymentHolds.id],
     }),
-    check('payment_refunds_origin', sql`${t.origin} in ('provider', 'line')`),
+    // A card's capture given back whole when its group payment ended before the close (D202,
+    // #1068): once per card while it stands, and only on a card of a group payment.
+    uniqueIndex('payment_refunds_share_ended_unique')
+      .on(t.paymentId, t.holdId)
+      .where(sql`${t.origin} = 'share_ended' and ${t.failedAt} is null`),
+    check('payment_refunds_origin', sql`${t.origin} in ('provider', 'line', 'share_ended')`),
+    check(
+      'payment_refunds_share_ended',
+      sql`${t.origin} <> 'share_ended' or ${t.holdId} is not null`,
+    ),
     check(
       'payment_refunds_line',
       sql`(${t.origin} = 'line') = (${t.linePosition} is not null) and (${t.linePosition} is null or ${t.linePosition} >= 1) and (${t.confirmedAt} is null or ${t.origin} = 'line')`,
