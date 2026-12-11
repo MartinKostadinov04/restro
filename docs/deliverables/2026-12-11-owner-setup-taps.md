@@ -2,7 +2,7 @@
 
 Made by the Menu design lead (Opus), 12-11, for #61, at the branching manager's ask: measure the current path on staging, count the taps, propose the cuts. A Sonnet reader counted from staging's code at `53215473` (nothing run). The lead checked every finding that changes a recommendation against the code. Two of the reader's claims did not hold and are corrected in place: the Telegram count, and the size of the "open on Ordering" cut.
 
-**What #61 asked, and what this answers.** #61 (10-26) asked for screen plans for settings that had none. Nearly all of them have been built since, so this file measures what exists. It does not write the screen plans: Martin confirms the stories and their target taps, and build tickets follow from his picks.
+**What #61 asked, and what this answers.** #61 (10-26) asked for screen plans for settings that had none. Nearly all of them have been built since, so this file measures what exists. It does not write the screen plans: Martin confirms the stories and their target taps, and build tickets follow from Martin's picks.
 
 ## The answer in short
 
@@ -31,7 +31,7 @@ Not recommended:
 - "Guest for all the rest" after a payment table: one tap per bar, once per venue ever.
 - Moving the Modules card: it saves a scroll, not a tap.
 
-**One question for Martin, not a cut.** The first-time path crosses four screens, in an order with two traps. A "Set up ordering" checklist would remove the wandering, though not taps: each step a link, ticked as it passes, as Settings › Paying's "What is still needed" already does for paying. It is a new feature, so it is his call. The lead's recommendation: wait until the first venue has set up without help, and decide on what they got stuck on.
+**One question for Martin, not a cut.** The first-time path crosses four screens, in an order with two traps. A "Set up ordering" checklist would remove the wandering, though not taps: each step a link, ticked as it passes, as Settings › Paying's "What is still needed" already does for paying. It is a new feature, so it is Martin's call. The lead's recommendation: wait until the first venue has set up without help, and decide on what they got stuck on.
 
 `docs/guides/admin-map.md` is corrected in the same change:
 - the settings files' paths;
