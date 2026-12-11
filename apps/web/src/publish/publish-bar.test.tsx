@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Publish bar (brief S4, D96): when it is off and why, the change count, the confirmation that
 // lists the changes, the dropdown of a venue with several menus, and "Open the guest page".
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,6 +18,7 @@ const actions = vi.hoisted(() => ({
   previewDraftAction: vi.fn(),
 }))
 vi.mock('@/server/publish/actions', () => actions)
+vi.mock('@/server/venues-actions', () => ({ unpublishVenueAction: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
 beforeEach(() => {
@@ -505,5 +506,48 @@ describe('"Version N is live" after a publish (S5)', () => {
     // Then the live menu itself: the note goes.
     rerender(page(barView({ menus: [main(1), brunch(2)] }), run))
     expect(screen.queryByTestId('publish-outcome')).toBeNull()
+  })
+})
+
+describe('the "…" with Unpublish (#1041)', () => {
+  const more = () => screen.queryByRole('button', { name: 'More actions' })
+
+  it('shows for a Live venue and a role that may publish, and opens the unchanged dialog', async () => {
+    const user = userEvent.setup()
+    render(barView({ venueName: 'Club Biad' }))
+    await user.click(more() as HTMLElement)
+    await user.click(screen.getByRole('menuitem', { name: 'Unpublish…' }))
+    const dialog = screen.getByTestId('unpublish-venue-dialog')
+    expect(within(dialog).getByText('Unpublish Club Biad?')).toBeTruthy()
+  })
+
+  it('is not there for a Draft venue, nor for a role that may not unpublish', () => {
+    render(barView({ venueLive: false }))
+    expect(more()).toBeNull()
+  })
+
+  it('is not there for a role that may not publish', () => {
+    render(barView({ canPublish: false }))
+    expect(more()).toBeNull()
+  })
+
+  it('has the item off while a publish is running', async () => {
+    const user = userEvent.setup()
+    render(barView(), { busy: 'publish' })
+    await user.click(more() as HTMLElement)
+    expect(screen.getByRole('menuitem', { name: 'Unpublish…' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
+  })
+
+  it('gives focus back to the "…" when Escape closes the dialog', async () => {
+    const user = userEvent.setup()
+    render(barView())
+    await user.click(more() as HTMLElement)
+    await user.click(screen.getByRole('menuitem', { name: 'Unpublish…' }))
+    expect(screen.getByTestId('unpublish-venue-dialog')).toBeTruthy()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByTestId('unpublish-venue-dialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(more()))
   })
 })

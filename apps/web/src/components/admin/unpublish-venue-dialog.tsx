@@ -54,7 +54,7 @@ export function UnpublishVenueButton({ venueId, venueName }: UnpublishVenueProps
   )
 }
 
-function UnpublishVenueForm({
+export function UnpublishVenueForm({
   venueId,
   venueName,
   onClose,
