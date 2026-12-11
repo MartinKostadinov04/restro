@@ -1717,7 +1717,7 @@
       "moveUp": "Move area up",
       "moveDown": "Move area down",
       "delete": "Delete area",
-      "addTable": "Add table",
+      "addTable": "New table",
       "noTables": "No tables in this area yet.",
       "hiddenDone": "Area hidden. Its codes are paused.",
       "shownDone": "Area shown.",
@@ -1733,7 +1733,8 @@
       "title": "Add area",
       "label": "Name of the new area",
       "placeholder": "For example Terrace",
-      "button": "Add area",
+      "button": "New area",
+      "submit": "Add area",
       "done": "Area added."
     },
     "addTable": {

@@ -1005,7 +1005,7 @@ describe('a venue made by hand', () => {
     const empty = within(areaOf(AREA_TABLES)).getByTestId('hall-empty')
     expect(empty.getAttribute('data-slot')).toBe('empty')
     expect(within(empty).getByText('No tables in this area yet.')).toBeTruthy()
-    const button = within(empty).getByRole('button', { name: 'Add table' })
+    const button = within(empty).getByRole('button', { name: 'New table' })
     await user.click(button)
     expect(await screen.findByTestId('add-table-dialog')).toBeTruthy()
   })

@@ -91,7 +91,7 @@ export function AddAreaDialog({ venueId }: { venueId: string }) {
                 disabled={pending || name.trim() === ''}
                 data-testid="new-area-submit"
               >
-                {t('button')}
+                {t('submit')}
               </Button>
             </DialogFooter>
           </form>
