@@ -47,7 +47,7 @@ vi.mock('@/server/tables/actions', () => ({
   revealCodesAction: vi.fn(),
 }))
 vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn(), dismiss: vi.fn() },
 }))
 
 const ACTIONS = [
@@ -98,8 +98,7 @@ const byHand = (overrides: Partial<TablesView> = {}) =>
 async function open(user: ReturnType<typeof userEvent.setup>, scope: HTMLElement, testId: string) {
   await user.click(within(scope).getByTestId(testId))
 }
-const hallNames = () =>
-  screen.getAllByTestId('hall-name').map((element) => (element as HTMLInputElement).value)
+const hallNames = () => screen.getAllByTestId('hall-name').map((element) => element.textContent)
 
 beforeEach(() => {
   for (const action of ACTIONS) {
@@ -110,6 +109,7 @@ beforeEach(() => {
   vi.mocked(toast.error).mockReset()
   vi.mocked(toast.warning).mockReset()
   vi.mocked(toast.message).mockReset()
+  vi.mocked(toast.dismiss).mockReset()
   vi.mocked(revealCodesAction).mockReset()
   vi.mocked(revealCodesAction).mockResolvedValue({ ok: true, codes: [] })
 })
@@ -235,11 +235,13 @@ describe('the Table manager at a venue made by hand', () => {
     expect(within(cardOf(NAMELESS)).getByText('from barsy: no number')).toBeTruthy()
   })
 
-  it('labels the name field as the name guests see, naming the till’s number only once (S14)', () => {
+  it('labels the name field as the name guests see, naming the till’s number only once (S14)', async () => {
+    const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
     const card = cardOf(CODED)
+    await user.click(within(card).getByTestId('table-rename-open'))
     const box = within(card).getByLabelText('Name guests see') as HTMLInputElement
-    expect(box).toBe(within(card).getByTestId('table-name'))
+    expect(box).toBe(within(card).getByTestId('table-rename-input'))
     // Not renamed: the empty box says what guests see, and no line repeats the number.
     expect(box.placeholder).toBe('Same as in barsy (2)')
     expect(within(card).queryByTestId('table-number')).toBeNull()
@@ -364,7 +366,10 @@ describe('the Table manager at a venue made by hand', () => {
       }
     }
     const LINE = "The codes can't be shown right now."
-    const failureLine = () => screen.queryByText(LINE)
+    /** The failure is said once, as the error toast that stays (#1037): never text on the card. */
+    const failureLine = () =>
+      vi.mocked(toast.error).mock.calls.filter(([text]) => text === LINE).length > 0 ? LINE : null
+    const failureToasts = () => vi.mocked(toast.error).mock.calls.filter(([text]) => text === LINE)
 
     it.each([
       ['fails', { ok: false, error: 'failed' } as const],
@@ -376,6 +381,11 @@ describe('the Table manager at a venue made by hand', () => {
       expect(screen.getByText('Loading the codes…')).toBeTruthy()
       expect(failureLine()).toBeNull()
       await waitFor(() => expect(failureLine()).toBeTruthy())
+      expect(failureToasts()[0]?.[1]).toMatchObject({
+        duration: Number.POSITIVE_INFINITY,
+        closeButton: true,
+      })
+      expect(screen.queryByText(LINE)).toBeNull()
       expect(screen.queryByText('Loading the codes…')).toBeNull()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
       expect((screen.getByTestId('open-test-link') as HTMLButtonElement).disabled).toBe(true)
@@ -406,7 +416,7 @@ describe('the Table manager at a venue made by hand', () => {
       )
       expect(revealCodesAction).toHaveBeenCalledTimes(2)
       expect(revealCodesAction).toHaveBeenLastCalledWith({ venueId: VENUE_ID, tableIds: [CODED] })
-      expect(failureLine()).toBeNull()
+      expect(toast.dismiss).toHaveBeenCalled()
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     })
 
@@ -417,7 +427,7 @@ describe('the Table manager at a venue made by hand', () => {
       await waitFor(() => expect(failureLine()).toBeTruthy())
       await user.click(screen.getByRole('button', { name: 'Try again' }))
       await waitFor(() => expect(revealCodesAction).toHaveBeenCalledTimes(2))
-      await waitFor(() => expect(failureLine()).toBeTruthy())
+      await waitFor(() => expect(failureToasts()).toHaveLength(2))
       expect(revealCodesAction).toHaveBeenCalledTimes(2)
     })
 
@@ -432,7 +442,10 @@ describe('the Table manager at a venue made by hand', () => {
       vi.mocked(revealCodesAction).mockResolvedValue({ ok: false, error: 'failed' })
       renderWithIntl(<TablesPanel view={unrevealed()} />, { locale: 'bg' })
       await waitFor(() =>
-        expect(screen.getByText('Кодовете не се показват в момента.')).toBeTruthy(),
+        expect(toast.error).toHaveBeenCalledWith(
+          'Кодовете не се показват в момента.',
+          expect.anything(),
+        ),
       )
       expect(screen.getByRole('button', { name: 'Опитай пак' })).toBeTruthy()
     })
@@ -528,36 +541,72 @@ describe('the Table manager at a venue made by hand', () => {
     expect(toast.success).toHaveBeenCalledWith('Code turned off.')
   })
 
-  it('renames a table when the name box is left, and clears the name with an empty box', async () => {
+  it('renames a table with the pencil: Enter saves, an empty name clears it', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
-    const box = within(cardOf(PLAIN)).getByTestId('table-name') as HTMLInputElement
+    const card = cardOf(PLAIN)
+    // The name is text until the pencil opens it.
+    expect(within(card).queryByTestId('table-rename')).toBeNull()
+    await user.click(within(card).getByTestId('table-rename-open'))
+    const box = within(card).getByTestId('table-rename-input') as HTMLInputElement
     expect(box.placeholder).toBe('Same as in barsy (10)')
-    await user.type(box, 'VIP corner')
-    await user.tab()
+    await user.type(box, 'VIP corner{Enter}')
     await waitFor(() =>
       expect(renameTableAction).toHaveBeenCalledWith({ tableId: PLAIN, label: 'VIP corner' }),
     )
     expect(toast.success).toHaveBeenCalledWith('Name saved.')
+    expect(within(card).queryByTestId('table-rename')).toBeNull()
 
-    // Leaving a box that was not changed saves nothing.
+    // A name that is not changed saves nothing.
     vi.mocked(renameTableAction).mockClear()
-    await user.click(within(cardOf(CODED)).getByTestId('table-name'))
-    await user.tab()
+    await user.click(within(cardOf(CODED)).getByTestId('table-rename-open'))
+    await user.keyboard('{Enter}')
     expect(renameTableAction).not.toHaveBeenCalled()
   })
 
-  it('shows why an action failed, and puts the old name back', async () => {
+  it('cancels a table’s rename with Escape and saves nothing', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={view()} />)
+    const card = cardOf(PLAIN)
+    await user.click(within(card).getByTestId('table-rename-open'))
+    await user.type(within(card).getByTestId('table-rename-input'), 'VIP corner{Escape}')
+    expect(within(card).queryByTestId('table-rename')).toBeNull()
+    expect(renameTableAction).not.toHaveBeenCalled()
+    expect(within(card).getByTestId('table-name-text').textContent).toBe('10')
+  })
+
+  it('clears a table’s own name when it is emptied', async () => {
+    const base = view()
+    const named = view({
+      halls: base.halls.map((hall) => ({
+        ...hall,
+        tables: hall.tables.map((row) =>
+          row.id === CODED ? { ...row, label: 'Window', shownAs: 'Window' } : row,
+        ),
+      })),
+    })
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={named} />)
+    const card = cardOf(CODED)
+    await user.click(within(card).getByTestId('table-rename-open'))
+    await user.clear(within(card).getByTestId('table-rename-input'))
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(renameTableAction).toHaveBeenCalledWith({ tableId: CODED, label: null }),
+    )
+  })
+
+  it('shows why an action failed as the error toast, and keeps the old name', async () => {
     vi.mocked(renameTableAction).mockResolvedValue({ ok: false, error: 'no_label' })
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
-    const box = within(cardOf(NAMELESS)).getByTestId('table-name') as HTMLInputElement
-    await user.type(box, 'x')
-    await user.tab()
+    const card = cardOf(NAMELESS)
+    await user.click(within(card).getByTestId('table-rename-open'))
+    await user.type(within(card).getByTestId('table-rename-input'), 'x{Enter}')
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith('A table needs a name or a number.'),
     )
-    expect(box.value).toBe('')
+    expect(within(card).getByTestId('table-name-text').textContent).toBe('no number')
   })
 
   it('links to the print sheet in a new tab once there is a code, and shows nothing before (R2)', () => {
@@ -637,7 +686,7 @@ describe('an area at a POS venue', () => {
     renderWithIntl(<TablesPanel view={view()} />)
     const terrace = areaOf(AREA_TERRACE)
     expect(within(terrace).queryByTestId('add-table')).toBeNull()
-    expect(screen.queryByTestId('add-area-form')).toBeNull()
+    expect(screen.queryByTestId('add-area')).toBeNull()
 
     await open(user, terrace, 'hall-menu')
     expect(await screen.findByTestId('toggle-hall-hidden')).toBeTruthy()
@@ -646,16 +695,19 @@ describe('an area at a POS venue', () => {
     expect(screen.queryByTestId('delete-hall')).toBeNull()
   })
 
-  it('is renamed in place; an unchanged name saves nothing', async () => {
+  it('is renamed with the pencil: Enter saves, an unchanged name saves nothing', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={view()} />)
-    const box = within(areaOf(AREA_TERRACE)).getByTestId('hall-name') as HTMLInputElement
-    await user.click(box)
-    await user.tab()
+    const terrace = areaOf(AREA_TERRACE)
+    expect(within(terrace).queryByTestId('hall-rename')).toBeNull()
+    await user.click(within(terrace).getByTestId('hall-rename-open'))
+    await user.keyboard('{Enter}')
     expect(renameAreaAction).not.toHaveBeenCalled()
+    await user.click(within(terrace).getByTestId('hall-rename-open'))
+    const box = within(terrace).getByTestId('hall-rename-input') as HTMLInputElement
+    expect(box.value).toBe('Terrace')
     await user.clear(box)
-    await user.type(box, 'Roof')
-    await user.tab()
+    await user.type(box, 'Roof{Enter}')
     await waitFor(() =>
       expect(renameAreaAction).toHaveBeenCalledWith({
         venueId: VENUE_ID,
@@ -664,6 +716,20 @@ describe('an area at a POS venue', () => {
       }),
     )
     expect(toast.success).toHaveBeenCalledWith('Area name saved.')
+  })
+
+  it('cancels an area’s rename with Escape, and never saves an empty name', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={view()} />)
+    const terrace = areaOf(AREA_TERRACE)
+    await user.click(within(terrace).getByTestId('hall-rename-open'))
+    await user.type(within(terrace).getByTestId('hall-rename-input'), 'Roof{Escape}')
+    expect(within(terrace).queryByTestId('hall-rename')).toBeNull()
+    expect(within(terrace).getByTestId('hall-name').textContent).toBe('Terrace')
+    await user.click(within(terrace).getByTestId('hall-rename-open'))
+    await user.clear(within(terrace).getByTestId('hall-rename-input'))
+    await user.keyboard('{Enter}')
+    expect(renameAreaAction).not.toHaveBeenCalled()
   })
 
   it('is hidden or shown, and moved up or down by its place in the list', async () => {
@@ -726,7 +792,7 @@ describe('a Guest table at a POS venue', () => {
       'mark-payment-table',
       'move-up',
       'move-down',
-      'move-to-area',
+      'move-to',
       'delete-table',
     ]) {
       expect(screen.queryByTestId(gone)).toBeNull()
@@ -773,7 +839,7 @@ describe('a venue made by hand', () => {
   it('adds and removes areas and tables, and says that the owner makes them', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={hand()} />)
-    expect(screen.getByTestId('add-area-form')).toBeTruthy()
+    expect(screen.getByTestId('add-area')).toBeTruthy()
     expect(within(areaOf(AREA_TERRACE)).getByTestId('add-table')).toBeTruthy()
 
     await open(user, areaOf(AREA_TERRACE), 'hall-menu')
@@ -781,10 +847,13 @@ describe('a venue made by hand', () => {
     await user.keyboard('{Escape}')
     await open(user, cardOf(CODED), 'table-menu')
     expect(await screen.findByTestId('delete-table')).toBeTruthy()
-    // It can move to each of the other areas.
-    expect(screen.getAllByTestId('move-to-area').map((item) => item.textContent)).toEqual([
-      'Move to Main hall',
-      'Move to Tables',
+    // One "Move to…" item lists only the other areas.
+    expect(screen.getAllByTestId('move-to').map((item) => item.textContent)).toEqual(['Move to…'])
+    expect(screen.queryByTestId('move-to-area')).toBeNull()
+    await user.click(screen.getByTestId('move-to'))
+    expect((await screen.findAllByTestId('move-to-area')).map((item) => item.textContent)).toEqual([
+      'Main hall',
+      'Tables',
     ])
   })
 
@@ -808,25 +877,42 @@ describe('a venue made by hand', () => {
     expect(toast.success).toHaveBeenCalledWith('Number saved.')
   })
 
-  it('adds an area by its name, and clears the box', async () => {
+  it('adds an area by its name in a dialog, and closes it', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={hand()} />)
-    const form = screen.getByTestId('add-area-form')
-    const button = within(form).getByTestId('add-area') as HTMLButtonElement
-    expect(button.disabled).toBe(true)
-    const box = within(form).getByTestId('new-area-name') as HTMLInputElement
-    await user.type(box, 'Garden')
-    await user.click(button)
+    // No inline form: a button opens the dialog.
+    expect(screen.queryByTestId('add-area-form')).toBeNull()
+    await user.click(screen.getByTestId('add-area'))
+    const dialog = await screen.findByTestId('add-area-dialog')
+    expect(
+      within(dialog).getByText('Add area', { selector: '[data-slot="dialog-title"]' }),
+    ).toBeTruthy()
+    const submit = within(dialog).getByTestId('new-area-submit') as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    await user.type(within(dialog).getByTestId('new-area-name'), 'Garden')
+    await user.click(submit)
     await waitFor(() =>
       expect(createAreaAction).toHaveBeenCalledWith({ venueId: VENUE_ID, name: 'Garden' }),
     )
     expect(toast.success).toHaveBeenCalledWith('Area added.')
-    await waitFor(() => expect(box.value).toBe(''))
+    await waitFor(() => expect(screen.queryByTestId('add-area-dialog')).toBeNull())
   })
 
-  it('adds a table with a number and a name to an area', async () => {
+  it('cancels the add-area dialog without adding anything', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={hand()} />)
+    await user.click(screen.getByTestId('add-area'))
+    const dialog = await screen.findByTestId('add-area-dialog')
+    await user.type(within(dialog).getByTestId('new-area-name'), 'Garden')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('add-area-dialog')).toBeNull())
+    expect(createAreaAction).not.toHaveBeenCalled()
+  })
+
+  it('adds a table with a number and a name to an area, in a dialog', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={hand()} />)
+    expect(screen.queryByTestId('add-table-form')).toBeNull()
     await user.click(within(areaOf(AREA_TERRACE)).getByTestId('add-table'))
     const form = await screen.findByTestId('add-table-form')
     const submit = within(form).getByTestId('new-table-submit') as HTMLButtonElement
@@ -843,6 +929,7 @@ describe('a venue made by hand', () => {
       }),
     )
     expect(toast.success).toHaveBeenCalledWith('Table added.')
+    await waitFor(() => expect(screen.queryByTestId('add-table-dialog')).toBeNull())
   })
 
   it('asks before deleting a table, and before deleting an area', async () => {
@@ -881,8 +968,10 @@ describe('a venue made by hand', () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={hand()} />)
     await open(user, cardOf(SOLE), 'table-menu')
+    await user.click(await screen.findByTestId('move-to'))
     const items = await screen.findAllByTestId('move-to-area')
-    await user.click(items.find((item) => item.textContent === 'Move to Terrace') as HTMLElement)
+    // The submenu's pointer handling wants real delays between events.
+    await userEvent.click(items.find((item) => item.textContent === 'Terrace') as HTMLElement)
     await waitFor(() =>
       expect(moveTableAction).toHaveBeenCalledWith({
         venueId: VENUE_ID,
@@ -896,12 +985,13 @@ describe('a venue made by hand', () => {
   it('has an empty state with only the add-area form while there is no area', () => {
     renderWithIntl(<TablesPanel view={hand({ halls: [], total: 0, coded: 0, sample: null })} />)
     expect(screen.getByTestId('areas-empty').textContent).toContain('No areas yet')
-    expect(screen.getByTestId('add-area-form')).toBeTruthy()
+    expect(screen.getByTestId('add-area')).toBeTruthy()
     expect(screen.queryByTestId('tables-empty')).toBeNull()
     expect(screen.queryByTestId('create-all')).toBeNull()
   })
 
-  it('shows an area with no table as such', () => {
+  it('shows an area with no table as the empty block, with one button that adds a table', async () => {
+    const user = userEvent.setup({ delay: null })
     const base = hand()
     renderWithIntl(
       <TablesPanel
@@ -912,9 +1002,26 @@ describe('a venue made by hand', () => {
         })}
       />,
     )
-    expect(within(areaOf(AREA_TABLES)).getByTestId('hall-empty').textContent).toBe(
-      'No tables in this area yet.',
+    const empty = within(areaOf(AREA_TABLES)).getByTestId('hall-empty')
+    expect(empty.getAttribute('data-slot')).toBe('empty')
+    expect(within(empty).getByText('No tables in this area yet.')).toBeTruthy()
+    const button = within(empty).getByRole('button', { name: 'Add table' })
+    await user.click(button)
+    expect(await screen.findByTestId('add-table-dialog')).toBeTruthy()
+  })
+
+  it('gives a member no button in the empty block', () => {
+    const base = hand()
+    renderWithIntl(
+      <TablesPanel
+        view={hand({
+          canManage: false,
+          halls: base.halls.map((h) => (h.id === AREA_TABLES ? { ...h, tables: [] } : h)),
+        })}
+      />,
     )
+    const empty = within(areaOf(AREA_TABLES)).getByTestId('hall-empty')
+    expect(within(empty).queryByRole('button')).toBeNull()
   })
 })
 
@@ -934,10 +1041,11 @@ describe('a member who may not manage codes', () => {
       'qr-thumb',
       'table-menu',
       'hall-menu',
-      'table-name',
+      'table-rename-open',
+      'hall-rename-open',
       'route-select',
       'add-table',
-      'add-area-form',
+      'add-area',
     ]) {
       expect(screen.queryByTestId(id)).toBeNull()
     }
@@ -962,13 +1070,16 @@ describe('a member who may not manage codes', () => {
 })
 
 describe('in Bulgarian', () => {
-  it('reads in Bulgarian, naming the POS', () => {
+  it('reads in Bulgarian, naming the POS', async () => {
     renderWithIntl(<TablesPanel view={view()} />, { locale: 'bg' })
     expect(screen.getByText('Управление на масите')).toBeTruthy()
     expect(screen.getByTestId('tables-summary').textContent).toBe('5 маси, 1 с код')
     // The tag gives a table its code: no "create the missing codes" at a POS venue.
     expect(screen.queryByTestId('create-all')).toBeNull()
-    const box = within(cardOf(CODED)).getByTestId('table-name') as HTMLInputElement
+    await userEvent
+      .setup({ delay: null })
+      .click(within(cardOf(CODED)).getByTestId('table-rename-open'))
+    const box = within(cardOf(CODED)).getByTestId('table-rename-input') as HTMLInputElement
     expect(box.placeholder).toBe('Като в barsy (2)')
     expect(within(areaOf(AREA_TERRACE)).getByTestId('route-select').textContent).toBe(
       'Менюто на заведението',
@@ -978,8 +1089,11 @@ describe('in Bulgarian', () => {
     expect(hallNames().at(-1)).toBe('Tables')
   })
 
-  it('reads the hand-made venue in Bulgarian, with its area index', () => {
+  it('reads the hand-made venue in Bulgarian, with its area index and Move to…', async () => {
     renderWithIntl(<TablesPanel view={byHand()} />, { locale: 'bg' })
+    await userEvent.setup({ delay: null }).click(within(cardOf(CODED)).getByTestId('table-menu'))
+    expect((await screen.findByTestId('move-to')).textContent).toBe('Премести в…')
+    await userEvent.setup({ delay: null }).keyboard('{Escape}')
     expect(screen.getByTestId('create-all').textContent).toBe('Създай липсващите 3 кода')
     expect(screen.getByRole('navigation', { name: 'Зони' })).toBeTruthy()
   })

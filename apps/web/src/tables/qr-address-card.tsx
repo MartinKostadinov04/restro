@@ -78,26 +78,18 @@ export function QrAddressCard({
               </Button>
             )}
             {view.sample === null && view.coded > 0 && codesUnavailable ? (
-              <>
-                <span
-                  className="text-xs text-destructive"
-                  role="alert"
-                  data-testid="codes-unavailable"
+              // The words of the failure are the panel's error toast; the button stays here.
+              onRetry === undefined ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onRetry}
+                  data-testid="codes-retry"
                 >
-                  {tTables('codesUnavailable')}
-                </span>
-                {onRetry === undefined ? null : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={onRetry}
-                    data-testid="codes-retry"
-                  >
-                    {tTables('codesRetry')}
-                  </Button>
-                )}
-              </>
+                  {tTables('codesRetry')}
+                </Button>
+              )
             ) : (
               <span className="text-xs text-muted-foreground">
                 {view.sample !== null

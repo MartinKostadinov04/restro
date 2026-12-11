@@ -1764,7 +1764,6 @@
       "show": "Show table",
       "moveUp": "Move table up",
       "moveDown": "Move table down",
-      "moveTo": "Move to {area}",
       "delete": "Delete table",
       "downloadPng": "Download PNG",
       "downloadSvg": "Download SVG",
@@ -1816,6 +1815,7 @@
       "table": "table {table}"
     },
     "cancel": "Cancel",
+    "moveTo": "Move to…",
     "qrDialog": {
       "title": "QR code of table {table}",
       "description": "A guest who scans this code opens the menu with the table's name at the top.",

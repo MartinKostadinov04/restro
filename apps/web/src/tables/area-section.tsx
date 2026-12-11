@@ -12,13 +12,21 @@ import {
   EyeOffIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  TableIcon,
   Trash2Icon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { type FormEvent, useEffect, useId, useState } from 'react'
+import { type FormEvent, useId, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,8 +34,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RenameField } from '@/composer/rename-field'
 import {
   createTableAction,
   deleteAreaAction,
@@ -39,6 +49,7 @@ import type { HallView, MenuChoice, PayFirstTabView } from '@/server/tables/view
 
 import { ConfirmDialog } from './confirm-dialog'
 import { PayFirstPicker } from './pay-first-picker'
+import { RenamePencil } from './rename-pencil'
 import { RoutePicker } from './route-picker'
 import { type PaymentTableAccess, TableCard } from './table-card'
 import { useRun } from './use-run'
@@ -82,29 +93,17 @@ export function AreaSection({
   const t = useTranslations('tables')
   const { pending, run, dialog: passwordAgain } = useRun()
   const nameId = useId()
-  const [name, setName] = useState(hall.name)
+  const [renaming, setRenaming] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [adding, setAdding] = useState(false)
   const [newNumber, setNewNumber] = useState('')
   const [newName, setNewName] = useState('')
 
-  // After a change the page brings the saved name back; show it.
-  useEffect(() => setName(hall.name), [hall.name])
-
-  function saveName() {
-    const next = name.trim().replace(/\s+/g, ' ')
+  function saveName(typed: string) {
+    setRenaming(false)
+    const next = typed.replace(/\s+/g, ' ')
     if (next === hall.name) return
-    if (next === '') {
-      setName(hall.name)
-      return
-    }
-    run(
-      () => renameAreaAction({ venueId, areaId: hall.id, name: next }),
-      t('area.nameSaved'),
-      (ok) => {
-        if (!ok) setName(hall.name)
-      },
-    )
+    run(() => renameAreaAction({ venueId, areaId: hall.id, name: next }), t('area.nameSaved'))
   }
 
   function addTable(event: FormEvent) {
@@ -127,6 +126,14 @@ export function AreaSection({
     )
   }
 
+  function closeAdding(open: boolean) {
+    setAdding(open)
+    if (!open) {
+      setNewNumber('')
+      setNewName('')
+    }
+  }
+
   const otherAreas = areas.filter((area) => area.id !== hall.id)
 
   return (
@@ -143,31 +150,31 @@ export function AreaSection({
       <div className="grid gap-1.5">
         <div className="flex items-start justify-between gap-x-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            {canManage ? (
-              <>
-                <Label htmlFor={nameId} className="sr-only">
-                  {t('area.nameLabel')}
-                </Label>
-                <Input
-                  id={nameId}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  onBlur={saveName}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') event.currentTarget.blur()
-                    if (event.key === 'Escape') setName(hall.name)
-                  }}
-                  maxLength={60}
-                  disabled={pending}
-                  autoComplete="off"
-                  className="h-9 w-56 max-w-full font-semibold"
-                  data-testid="hall-name"
-                />
-              </>
+            {renaming ? (
+              <RenameField
+                initial={hall.name}
+                label={t('area.nameLabel')}
+                maxLength={60}
+                testId="hall-rename"
+                className="w-72 max-w-full"
+                onCancel={() => setRenaming(false)}
+                onSave={saveName}
+              />
             ) : (
-              <h3 className="text-sm font-semibold" data-testid="hall-name">
-                {hall.name}
-              </h3>
+              <>
+                <h3 className="text-sm font-semibold" data-testid="hall-name">
+                  {hall.name}
+                </h3>
+                {canManage ? (
+                  <RenamePencil
+                    name={hall.name}
+                    editing={renaming}
+                    disabled={pending}
+                    onClick={() => setRenaming(true)}
+                    testId="hall-rename-open"
+                  />
+                ) : null}
+              </>
             )}
             {hall.isPublic ? null : (
               <Badge variant="outline" title={t('area.hiddenHelp')} data-testid="hall-hidden">
@@ -186,7 +193,7 @@ export function AreaSection({
                   variant="outline"
                   size="sm"
                   disabled={pending}
-                  onClick={() => setAdding((open) => !open)}
+                  onClick={() => setAdding(true)}
                   data-testid="add-table"
                 >
                   <PlusIcon aria-hidden />
@@ -290,59 +297,80 @@ export function AreaSection({
         ) : null}
       </div>
 
-      {adding && canManage && !fromTill ? (
-        <form
-          onSubmit={addTable}
-          className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/40 p-3"
-          aria-label={t('addTable.title', { area: hall.name })}
-          data-testid="add-table-form"
-        >
-          <div className="grid gap-1">
-            <Label htmlFor={`${nameId}-number`} className="text-xs">
-              {t('addTable.number')}
-            </Label>
-            <Input
-              id={`${nameId}-number`}
-              value={newNumber}
-              onChange={(event) => setNewNumber(event.target.value)}
-              maxLength={40}
-              autoComplete="off"
-              className="h-9 w-28"
-              data-testid="new-table-number"
-            />
-          </div>
-          <div className="grid gap-1">
-            <Label htmlFor={`${nameId}-name`} className="text-xs">
-              {t('addTable.name')}
-            </Label>
-            <Input
-              id={`${nameId}-name`}
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              maxLength={40}
-              autoComplete="off"
-              className="h-9 w-56 max-w-full"
-              data-testid="new-table-name"
-            />
-          </div>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={pending || (newNumber.trim() === '' && newName.trim() === '')}
-            data-testid="new-table-submit"
-          >
-            {t('addTable.button')}
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>
-            {t('cancel')}
-          </Button>
-        </form>
+      {canManage && !fromTill ? (
+        <Dialog open={adding} onOpenChange={closeAdding}>
+          <DialogContent aria-describedby={undefined} data-testid="add-table-dialog">
+            <form
+              onSubmit={addTable}
+              className="grid grid-cols-1 gap-4"
+              data-testid="add-table-form"
+            >
+              <DialogHeader>
+                <DialogTitle>{t('addTable.title', { area: hall.name })}</DialogTitle>
+              </DialogHeader>
+              <div className="grid grid-cols-1 gap-1.5">
+                <Label htmlFor={`${nameId}-number`}>{t('addTable.number')}</Label>
+                <Input
+                  id={`${nameId}-number`}
+                  value={newNumber}
+                  onChange={(event) => setNewNumber(event.target.value)}
+                  maxLength={40}
+                  autoComplete="off"
+                  autoFocus
+                  data-testid="new-table-number"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                <Label htmlFor={`${nameId}-name`}>{t('addTable.name')}</Label>
+                <Input
+                  id={`${nameId}-name`}
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  maxLength={40}
+                  autoComplete="off"
+                  data-testid="new-table-name"
+                />
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => closeAdding(false)}>
+                  {t('cancel')}
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={pending || (newNumber.trim() === '' && newName.trim() === '')}
+                  data-testid="new-table-submit"
+                >
+                  {t('addTable.button')}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       ) : null}
 
       {!withTables ? null : hall.tables.length === 0 ? (
-        <p className="text-sm text-muted-foreground" data-testid="hall-empty">
-          {t('area.noTables')}
-        </p>
+        <Empty className="p-6 md:p-6" data-testid="hall-empty">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <TableIcon aria-hidden />
+            </EmptyMedia>
+            <EmptyTitle>{t('area.noTables')}</EmptyTitle>
+          </EmptyHeader>
+          {canManage && !fromTill ? (
+            <EmptyContent>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setAdding(true)}
+                data-testid="add-table-empty"
+              >
+                <PlusIcon aria-hidden />
+                {t('area.addTable')}
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {hall.tables.map((row, position) => (
