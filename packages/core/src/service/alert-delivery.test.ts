@@ -486,9 +486,8 @@ describe('resolved by itself (#1060)', () => {
     const once = { ...told(1800), resolvedAt: iso(3) }
     expect(plan([recovery({ delivery: { team: once } })]).steps).toEqual([])
     expect(
-      plan([
-        accountLost({ delivery: { push: once, venueTelegram: once, team: told(1800) } }),
-      ]).steps,
+      plan([accountLost({ delivery: { push: once, venueTelegram: once, team: told(1800) } })])
+        .steps,
     ).toEqual([{ receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false }])
   })
 
