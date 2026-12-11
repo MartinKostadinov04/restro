@@ -2467,7 +2467,7 @@
     "sh_ref": "Sent order {ref}",
     "sh_table": "{table} · {time}",
     "sh_total": "Total: {amt}",
-    "sh_bill": "Bill {bill} in {source}",
+    "sh_bill": "On the bill of {table} in {source}",
     "sh_note": "Note: {note}",
     "sh_steps": "Steps",
     "lg_search": "Search by reference or table",

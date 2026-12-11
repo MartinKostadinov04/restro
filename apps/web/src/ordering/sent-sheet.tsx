@@ -107,9 +107,9 @@ function Body({
       <p className="font-medium tabular-nums">
         {t('sh_total', { amt: money(row.totalMinor, frame.currency) })}
       </p>
-      {detail.billRef === null ? null : (
+      {!detail.onBill ? null : (
         <p className="text-muted-foreground [overflow-wrap:anywhere]" data-testid="sent-bill">
-          {t('sh_bill', { bill: detail.billRef, source: frame.source })}
+          {t('sh_bill', { table: name, source: frame.source })}
         </p>
       )}
       {detail.steps.length === 0 ? null : (

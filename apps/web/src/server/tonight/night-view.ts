@@ -307,8 +307,12 @@ export interface SentDetailView {
     /** Off sale elsewhere (the POS's flag or another layer): words only, no tap (rule 5). */
     readonly offSale: 'till' | 'other' | null
   }[]
-  /** The POS bill it joined, as staff know it there; null until it has joined one. */
-  readonly billRef: string | null
+  /**
+   * It has joined a POS bill. Neither POS gives staff a bill number we store (sim-pos ids are
+   * internal, barsy's account_id is not the number shown at the till), so the sheet names the
+   * table of `row` and never the POS's own reference.
+   */
+  readonly onBill: boolean
   readonly steps: readonly StepView[]
 }
 
@@ -325,7 +329,7 @@ export function sentDetailView(detail: SentOrderDetail, timezone: string): SentD
       soldOut: line.soldOut,
       offSale: line.offSale,
     })),
-    billRef: detail.posBillRef,
+    onBill: detail.posBillRef !== null,
     steps: detail.steps.map((step) => ({
       time: clock(step.at) ?? '',
       landedLate: step.kind === 'sent_order.landed_late',
