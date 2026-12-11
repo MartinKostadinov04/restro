@@ -53,3 +53,15 @@ export function providerOf(
   const real = [...BY_KIND.values()].filter((info) => !info.simulated)
   return real.length === 1 ? (real[0] ?? null) : null
 }
+
+/**
+ * The names of the real payment providers, sorted: the pages that name who processes a payment
+ * (Restro’s privacy notice and terms) take the name from here and never type it. The simulator is
+ * never named.
+ */
+export function realProviderLabels(): readonly string[] {
+  return [...BY_KIND.values()]
+    .filter((info) => !info.simulated)
+    .map((info) => info.label)
+    .sort()
+}

@@ -43,6 +43,19 @@ export const BOOKING_CSS = `
   line-height: var(--rm-title-leading);
   overflow-wrap: anywhere;
 }
+.bk-legal {
+  margin: 24px 0 0;
+  color: var(--rm-muted);
+  font-size: calc(14px * var(--rm-type));
+}
+.bk-legal a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .bk-intro {
   margin: 12px 0 0;
   color: var(--rm-muted);

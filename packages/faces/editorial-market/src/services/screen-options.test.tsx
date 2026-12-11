@@ -568,7 +568,11 @@ describe('the consent text ends with a link you can see (D121, RR-O44)', () => {
           .join('\n'),
       )
       const paragraph = container.querySelector('[data-slot="location.consent"] p')
-      expect(paragraph?.textContent?.endsWith(WORDS.paying.legalPrivacyLink), style.id).toBe(true)
+      // Restro's Privacy link (#812), then the venue's own notice, the text's last words.
+      expect(
+        paragraph?.textContent?.endsWith(stringsFor('en_US').legal.venuePrivacy),
+        style.id,
+      ).toBe(true)
       const link = withAttribute(dom, 'href').find((one) => one.attrs.href === PRIVACY)
       expect(link, style.id).toBeDefined()
       const value = (property: string) => valuesOf(link as HtmlElement, property, rules, false)[0]
