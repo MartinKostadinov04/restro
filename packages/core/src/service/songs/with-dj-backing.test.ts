@@ -488,38 +488,44 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
     })
   })
 
-  // **The greeting sold in the song's place** (D199, D200): the venue's tied price, on this guest's
-  // own row, which is not marked free — they pay nothing for the song and the greeting's price for
-  // the greeting, and their screen reads their own row to know they have a hold (D199).
-  it("holds the tied greeting's price on a backer's own row, which is not free", async () => {
-    const { id, songId } = await withDj('gabi', true)
+  /**
+   * **A tap never charges for words** (D200: "Nothing is held and no card step opens. The tap is a
+   * refusal carrying an offer, so a guest with a saved card is not charged on one tap"; #1065
+   * point 1).
+   *
+   * The scene: this venue prices songs and prices a greeting tied to one, the song is in the DJ's
+   * set, and a guest with a saved card types a greeting and asks. The form they typed into quoted
+   * the song's price and the greeting's; nothing on it said the song was free. So the one thing the
+   * tap may not do is take an amount that was never quoted — which is what the greeting's price
+   * alone is. The backing is recorded, the words are left unsold, and the answer says the DJ has
+   * the song so the screen can offer them again with their price in front of the guest.
+   */
+  it('takes nothing on a tap that carries words, and leaves the words unsold', async () => {
+    const { id, songId } = await withDj('wanda', true)
 
-    const details = await tapAccepted('hris', songId, { greetingText: WORDS })
-    expect(details).toMatchObject({ supported: true, free: false, withDj: true })
+    const details = await tapAccepted('xenia', songId, { greetingText: WORDS })
+    // `free` is what decides whether the door above hands this guest a payment handle, which is
+    // what opens a card step: on this path there is none to hand out.
+    expect(details).toMatchObject({ supported: true, free: true, withDj: true })
 
-    expect(await supportRow(id, 'hris')).toMatchObject({
-      is_free: false,
-      amount_minor: GREETING_MINOR,
-      greeting_minor: GREETING_MINOR,
-      greeting_text: WORDS,
-      // Nothing of a greeting reaches the room before the DJ has seen the words (D167).
-      greeting_state: 'waiting',
-      greeting_by: null,
-      greeting_resent: false,
+    expect(await supportRow(id, 'xenia')).toMatchObject({
+      is_free: true,
+      amount_minor: 0,
+      greeting_minor: 0,
+      // Unsold: not stored either, so nothing of them reaches the DJ until the guest sends them
+      // from the offer at a price they have seen.
+      greeting_text: null,
+      greeting_state: null,
+      payment_id: null,
     })
-    expect(await paymentOf(id, 'hris')).toMatchObject({
-      amount_minor: GREETING_MINOR,
-      currency: 'EUR',
-      state: 'priced',
-    })
-    // The song is not touched by it: the money is a greeting's, so the request stays the free one
-    // it was asked as and is not moved to the paid block (D200).
+    // Nothing is held: no payment row exists on this song at all, the asker's ask being free too.
+    expect(await paymentCount(id)).toBe(0)
+    // The song itself is untouched, as every tap on the DJ's set leaves it (D164, D200).
     expect(await requestRow(id)).toMatchObject({
       is_free: true,
       amount_minor: 0,
       price_id: null,
       status: 'with_dj',
-      // The asker's own greeting state, which this guest's words never became.
       greeting_state: null,
     })
   })
@@ -775,28 +781,32 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
   })
 
   // **Where the venue has set no price for a tied greeting there is nothing to offer** (D200): the
-  // song is still backed for nothing, and a tap that asks for words anyway is refused.
+  // song is still backed for nothing. A tap that carries words is taken like any other and sells
+  // none of them (#1065 point 1), so what the venue's prices say is now read where the words are
+  // sold and not here — the tap stores none of them whatever the venue charges.
   it('offers no greeting where the venue has set no price for one, and still records the backing', async () => {
     await setPrice(null)
     try {
       const { id, songId } = await withDj('olga', true)
 
-      expect(await tap('petar', songId, { greetingText: WORDS })).toMatchObject({
-        status: 'refused',
-        code: 'free_greeting_not_allowed',
+      const details = await tapAccepted('petar', songId, { greetingText: WORDS })
+      expect(details).toMatchObject({ free: true, withDj: true })
+      expect(await supportRow(id, 'petar')).toMatchObject({
+        is_free: true,
+        greeting_text: null,
+        greeting_state: null,
+        payment_id: null,
       })
-      // The tap without words is the ordinary one and is taken: the message applies on its own.
-      await tapAccepted('petar', songId)
-      expect(await supportRow(id, 'petar')).toMatchObject({ is_free: true, payment_id: null })
       expect(await paymentCount(id)).toBe(0)
     } finally {
       await setPrice(GREETING_MINOR)
     }
   })
 
-  // The venue that gives tied greetings away instead (D196's free option on D169): the words are
-  // taken, the row stays free and no payment is opened for them.
-  it('takes a greeting free where the venue gives that kind away', async () => {
+  // The venue that gives tied greetings away instead (D196's free option on D169): the tap sells
+  // nothing there either, and the words wait for the offer's own send as they do at any other
+  // venue (#1065 point 1) — one rule for the tap, so no screen has to tell the two apart.
+  it('stores no words on the tap where the venue gives that kind away', async () => {
     await setPrice(null)
     await accepted({ type: 'song_settings.set', freeTiedGreetingsOn: true }, person(ownerId))
     try {
@@ -808,8 +818,8 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
         is_free: true,
         amount_minor: 0,
         greeting_minor: 0,
-        greeting_text: WORDS,
-        greeting_state: 'waiting',
+        greeting_text: null,
+        greeting_state: null,
         payment_id: null,
       })
       expect(await paymentCount(id)).toBe(0)

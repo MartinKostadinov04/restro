@@ -173,9 +173,17 @@ export async function askSongRequest(
         // screen offered both on a song with a live free request, and the paid one sends no flag;
         // taking that as the row's kind is what joined them free and took nothing (#1013).
         freeDoor: command.free === true,
-        // The greeting bought in the song's place, where the DJ has the song (D200); refused above
-        // on a song still waiting, so nothing else can carry words in here.
-        ...(command.greetingText === undefined ? {} : { greetingText: command.greetingText }),
+        // **A tap carries words, and sells none of them** (D200: "Nothing is held and no card step
+        // opens. The tap is a refusal carrying an offer, so a guest with a saved card is not
+        // charged on one tap"). The guest's screen cannot know the DJ has this song until this
+        // answer — a published queue row carries no song id — so the words it had travel with the
+        // tap. Pricing them here takes an amount no form ever quoted: what the guest was shown was
+        // the song's price and the greeting's, and the greeting's alone is what would be taken. So
+        // the words are not passed on: the backing is recorded free, nothing is held, and the
+        // answer's `withDj` is what tells the screen to offer them again with their price in front
+        // of the guest. The guard above lets them arrive rather than refusing the tap, because the
+        // tap itself is one a guest may make; what sells the words is the offer's own send, which
+        // is its own command and does not exist yet.
       })
     }
     const cooldownRefusal = await sameSongTooSoon(stx, settings, command.songId)
