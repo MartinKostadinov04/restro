@@ -100,7 +100,9 @@ describe('an instance panel', () => {
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       const dialog = await screen.findByTestId('remove-dialog')
       expect(within(dialog).getByRole('heading', { name: 'Remove “barsy – Sofia”?' })).toBeTruthy()
-      expect(dialog.textContent).toContain('Its credentials and history are kept.')
+      expect(dialog.textContent).toContain(
+        'After 30 days, what it brought in is erased, except items a menu still shows.',
+      )
       expect(actions.removeInstanceAction).not.toHaveBeenCalled()
 
       await user.click(within(dialog).getByRole('button', { name: 'Remove connection' }))
@@ -126,7 +128,7 @@ describe('an instance panel', () => {
       panel()
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       const dialog = await screen.findByTestId('remove-dialog')
-      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await user.click(within(dialog).getByRole('button', { name: 'Keep connection' }))
       await waitFor(() => expect(screen.queryByTestId('remove-dialog')).toBeNull())
       expect(actions.removeInstanceAction).not.toHaveBeenCalled()
     })

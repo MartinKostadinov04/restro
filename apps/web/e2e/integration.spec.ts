@@ -377,12 +377,12 @@ test('removing the connection, and unselecting barsy, are refused while a venue 
   const e2e = instance(page, 'barsy – E2E')
   await e2e.getByRole('button', { name: 'Премахни' }).click()
   const dialog = page.getByTestId('remove-dialog')
-  await expect(dialog).toContainText('Данните ѝ за достъп и историята се пазят')
+  await expect(dialog).toContainText('След 30 дни внесеното от нея се изтрива')
   await dialog.getByRole('button', { name: 'Премахни връзката' }).click()
   await expect(dialog.getByRole('alert')).toHaveText(
     'Заведения още ползват тази връзка. Първо изтрийте тези заведения, после премахнете връзката.',
   )
-  await dialog.getByRole('button', { name: 'Отказ' }).click()
+  await dialog.getByRole('button', { name: 'Остави връзката' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(e2e).toBeVisible()
 

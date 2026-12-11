@@ -7,12 +7,14 @@
 // the role again. After a restore the toast says what is left to do: link its till again in
 // Integrations if it had one, then publish.
 import { VENUE_BIN_DAYS } from '@restro/core'
+import { ArchiveRestoreIcon } from 'lucide-react'
 import { useFormatter, useTranslations } from 'next-intl'
 import { useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { restoreVenueAction } from '@/server/venues-actions'
 import type { RestoreVenueError, RestoreVenueResult } from '@/server/venues-result'
 
@@ -39,9 +41,15 @@ export function DeletedVenuesList({ venues }: { readonly venues: readonly Delete
 
   if (shown.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground" data-testid="deleted-venues-empty">
-        {t('empty.title')}
-      </p>
+      <Empty data-testid="deleted-venues-empty">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <ArchiveRestoreIcon aria-hidden />
+          </EmptyMedia>
+          <EmptyTitle>{t('empty.title')}</EmptyTitle>
+          <EmptyDescription>{t('empty.description')}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     )
   }
 
@@ -79,8 +87,13 @@ function DeletedVenueItem({
 
   const deletedAt = new Date(venue.deletedAt)
   const when = format.dateTime(deletedAt, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    // 24-hour with two-digit hours in both languages (the short time style gives "4:49" in Bulgarian).
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
     timeZone: DISPLAY_TIME_ZONE,
   })
   // The day the daily purge erases it (it runs once a day, so within that day).

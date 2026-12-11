@@ -1367,8 +1367,8 @@
       "remove": {
         "button": "Remove",
         "title": "Remove “{name}”?",
-        "description": "It leaves this list and is never synced again. Its credentials and history are kept. A connection that venues still use cannot be removed.",
-        "cancel": "Cancel",
+        "description": "It leaves this list and is never synced again. After 30 days, what it brought in is erased, except items a menu still shows. A connection that venues still use cannot be removed.",
+        "cancel": "Keep connection",
         "confirm": "Remove connection",
         "removing": "Removing…"
       }
