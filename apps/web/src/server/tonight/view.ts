@@ -112,6 +112,15 @@ export interface ActionRow {
     /** The receipt's day and time in the venue's zone, `YYYY-MM-DD HH:mm`. */
     readonly receiptTime: string | null
     readonly fiscalMemoryNumber: string | null
+    /**
+     * A group payment's line (#1068): each card by its place, what it gets back, and whether its
+     * refund did not go through. Absent or empty for a payment with one card.
+     */
+    readonly cards?: readonly {
+      readonly card: number
+      readonly amountMinor: number
+      readonly failed: boolean
+    }[]
   }
   /** A card dispute still open (#222). */
   readonly dispute?: {
@@ -822,6 +831,7 @@ export function buildTonightView(input: {
         receiptNumber: refund.receiptNumber,
         receiptTime: stamp,
         fiscalMemoryNumber: refund.fiscalMemoryNumber,
+        cards: refund.cards,
       },
     })
   }

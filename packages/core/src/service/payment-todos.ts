@@ -11,10 +11,15 @@
 // naming the song request (`PaymentSong`): a song payment has no table and no booking. A song
 // payment's refund makes no storno to-do (#869): it has no POS bill and no receipt to storno
 // (Martin 12-04: song requests are handled through the provider, our dashboard and the DJ pool).
+//
+// A line refunded on a group payment (#546) is one refund row per card; it is still one storno at
+// the till, so it is one to-do (#1068): the line's cards listed with what each gets back, a card
+// whose refund did not go through kept in the list, and one "Storno done" answers every row of it.
 
 import {
   guests,
   logEntries,
+  paymentHolds,
   paymentRefunds,
   payments,
   type ReadTx,
@@ -23,8 +28,9 @@ import {
   songs,
   venueTables,
 } from '@restro/db'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 
+import { addMinor } from '../money'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
 import { withoutTipMinor } from './staff-amount'
@@ -45,8 +51,22 @@ export function refundShownMinor(
 /** The most rows one read returns: a night's refunds are far below it. */
 export const MAX_TODOS = 2000
 
+/** One card of a group payment's refunded line, in its to-do (#1068). */
+export interface RefundToDoCard {
+  /** The card's place among the payment's cards, from 1, in the order they were taken. */
+  readonly card: number
+  /** What the line gives back to this card. */
+  readonly amountMinor: number
+  /** The card's refund did not go through (it is tried again, or its tries ran out). */
+  readonly failed: boolean
+}
+
 /** One refund still waiting for a storno, as the row needs it (decision log 5.6). */
 export interface RefundToDo {
+  /**
+   * The refund the storno answers. For a group payment's line, the first of its cards' rows: one
+   * "Storno done" with it answers every card of that line (`payment.storno_done`, #1068).
+   */
   readonly refundId: string
   readonly paymentId: string
   readonly paymentNumber: string
@@ -74,6 +94,12 @@ export interface RefundToDo {
   readonly receiptAt: Date | null
   readonly fiscalMemoryNumber: string | null
   readonly seenAt: Date
+  /**
+   * A group payment's line (#1068): each of its cards and what it gets back, a card whose refund
+   * did not go through included. Empty for a payment with one card. Only that payment's cards: a
+   * line is refunded only to the cards that paid the bill it was on.
+   */
+  readonly cards: readonly RefundToDoCard[]
 }
 
 /** The booking a prepayment's refund is of: its id and the party's name, as the night lists it. */
@@ -157,6 +183,10 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
     .select({
       refundId: paymentRefunds.id,
       paymentId: paymentRefunds.paymentId,
+      origin: paymentRefunds.origin,
+      holdId: paymentRefunds.holdId,
+      linePosition: paymentRefunds.linePosition,
+      failed: sql<boolean>`${paymentRefunds.failedAt} is not null`,
       tableId: payments.tableId,
       name: venueTables.name,
       number: venueTables.number,
@@ -181,7 +211,12 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
       and(
         eq(paymentRefunds.venueId, venueId),
         isNull(paymentRefunds.stornoAt),
-        isNull(paymentRefunds.failedAt),
+        // A refund that did not go through moved no money: no storno. A card's of a group line
+        // stays listed in its line's to-do (#1068), while another card's is waiting.
+        or(
+          isNull(paymentRefunds.failedAt),
+          and(eq(paymentRefunds.origin, 'line'), isNotNull(paymentRefunds.holdId)),
+        ),
         // A song request's payment has no receipt to storno (#869).
         isNull(payments.songRequestId),
         // A card's whole refund of a group payment that ended before its close (D202, #1068):
@@ -192,14 +227,104 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(MAX_TODOS)
   const times = await receiptTimes(tx, venueId, [...new Set(rows.map((row) => row.paymentId))])
-  return rows.map(({ settledAt, capturedMinor, reservationId, partyLabel, ...row }) => ({
-    ...row,
-    booking: bookingOf(reservationId, partyLabel),
-    chargeMinor: row.amountMinor,
-    capturedMinor: capturedMinor ?? 0,
-    paymentNumber: paymentNumberOf(row.paymentId),
-    receiptAt: times.get(row.paymentId) ?? settledAt,
-  }))
+  // A group payment's line: its cards' rows together, one to-do (#1068).
+  const lineOf = (row: (typeof rows)[number]) =>
+    row.origin === 'line' && row.holdId !== null && row.linePosition !== null
+      ? `${row.paymentId}:${row.linePosition}`
+      : row.refundId
+  const groups = new Map<string, (typeof rows)[number][]>()
+  for (const row of rows) {
+    const key = lineOf(row)
+    groups.set(key, [...(groups.get(key) ?? []), row])
+  }
+  const cardOrder = await cardsInOrder(tx, [
+    ...new Set(rows.flatMap((row) => (row.holdId === null ? [] : [row.paymentId]))),
+  ])
+  const todos: RefundToDo[] = []
+  for (const group of groups.values()) {
+    // A group line's rows share one moment: the first card's answers for the line.
+    const place = (row: (typeof rows)[number]) =>
+      row.holdId === null ? 0 : (cardOrder.get(row.holdId) ?? 0)
+    const live = group.filter((row) => !row.failed).sort((a, b) => place(a) - place(b))
+    const [lead] = live
+    // Every card's refund failed: no money moved, so there is no storno to make.
+    if (lead === undefined) continue
+    const { settledAt, capturedMinor, reservationId, partyLabel } = lead
+    const amountMinor = live.reduce((sum, row) => addMinor(sum, row.amountMinor), 0)
+    todos.push({
+      refundId: lead.refundId,
+      paymentId: lead.paymentId,
+      tableId: lead.tableId,
+      name: lead.name,
+      number: lead.number,
+      amountMinor,
+      chargeMinor: amountMinor,
+      tipMinor: lead.tipMinor,
+      currency: lead.currency,
+      serviceDate: lead.serviceDate,
+      receiptNumber: lead.receiptNumber,
+      fiscalMemoryNumber: lead.fiscalMemoryNumber,
+      seenAt: lead.seenAt,
+      booking: bookingOf(reservationId, partyLabel),
+      capturedMinor: capturedMinor ?? 0,
+      paymentNumber: paymentNumberOf(lead.paymentId),
+      receiptAt: times.get(lead.paymentId) ?? settledAt,
+      cards: lineCards(group, cardOrder),
+    })
+  }
+  return todos.sort(
+    (a, b) => a.seenAt.getTime() - b.seenAt.getTime() || a.refundId.localeCompare(b.refundId),
+  )
+}
+
+/** Each card's place among its payment's cards, from 1, in the order they were taken. */
+async function cardsInOrder(
+  tx: ReadTx,
+  paymentIds: readonly string[],
+): Promise<ReadonlyMap<string, number>> {
+  if (paymentIds.length === 0) return new Map()
+  const holds = await tx
+    .select({ id: paymentHolds.id, paymentId: paymentHolds.paymentId })
+    .from(paymentHolds)
+    .where(inArray(paymentHolds.paymentId, [...paymentIds]))
+    .orderBy(asc(paymentHolds.paymentId), asc(paymentHolds.createdAt), asc(paymentHolds.id))
+  const order = new Map<string, number>()
+  const counted = new Map<string, number>()
+  for (const hold of holds) {
+    const place = (counted.get(hold.paymentId) ?? 0) + 1
+    counted.set(hold.paymentId, place)
+    order.set(hold.id, place)
+  }
+  return order
+}
+
+/**
+ * A group line's cards, in their order (#1068): what each gets back, or, where its refund failed
+ * and no other of its rows is waiting, what failed. Empty for a payment with one card.
+ */
+function lineCards(
+  group: readonly {
+    readonly holdId: string | null
+    readonly amountMinor: number
+    readonly failed: boolean
+  }[],
+  order: ReadonlyMap<string, number>,
+): readonly RefundToDoCard[] {
+  const cards = new Map<string, { live: number; failed: number | null }>()
+  for (const row of group) {
+    if (row.holdId === null) continue
+    const card = cards.get(row.holdId) ?? { live: 0, failed: null }
+    if (row.failed) card.failed = row.amountMinor
+    else card.live = addMinor(card.live, row.amountMinor)
+    cards.set(row.holdId, card)
+  }
+  return [...cards.entries()]
+    .map(([holdId, card]) => ({
+      card: order.get(holdId) ?? 0,
+      amountMinor: card.live > 0 ? card.live : (card.failed ?? 0),
+      failed: card.live === 0,
+    }))
+    .sort((a, b) => a.card - b.card)
 }
 
 /**

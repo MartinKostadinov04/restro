@@ -20,7 +20,7 @@
 // none either (#796) and is locked the same way.
 
 import { alerts, logEntries, paymentRefunds, payments, TABLE_PAYMENT_KINDS } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -688,7 +688,11 @@ export async function insertRefundAlert(
 const StornoSchema = (type: 'payment.storno_done' | 'payment.storno_undo') =>
   z.strictObject({ type: z.literal(type), refundId })
 
-/** Records or takes back the storno of one refund row. */
+/**
+ * Records or takes back the storno of one refund, or of one line of a group payment: its cards'
+ * rows are one storno at the till (#1068), so the answer given with the first row's id is every
+ * card's of that line. A card whose refund did not go through is not answered: no money moved.
+ */
 async function markStorno(
   stx: ServiceTx,
   command: { readonly refundId: string },
@@ -717,6 +721,29 @@ async function markStorno(
   } else if (refund.stornoAt === null) {
     return accepted(null, { details: { refundId: refund.id, done, changed: false } })
   }
+  // A group payment's line: every card's row of it answered by now in the same way (#1068).
+  const ids =
+    refund.origin === 'line' && refund.holdId !== null && refund.linePosition !== null
+      ? (
+          await stx.tx
+            .select({ id: paymentRefunds.id })
+            .from(paymentRefunds)
+            .where(
+              and(
+                eq(paymentRefunds.paymentId, payment.id),
+                eq(paymentRefunds.origin, 'line'),
+                eq(paymentRefunds.linePosition, refund.linePosition),
+                isNotNull(paymentRefunds.holdId),
+                isNull(paymentRefunds.failedAt),
+                done
+                  ? isNull(paymentRefunds.stornoAt)
+                  : // Taken back: the rows this very answer marked, at its one moment.
+                    eq(paymentRefunds.stornoAt, refund.stornoAt ?? new Date(0)),
+              ),
+            )
+            .for('update')
+        ).map((row) => row.id)
+      : [refund.id]
   await stx.tx
     .update(paymentRefunds)
     .set({
@@ -725,18 +752,22 @@ async function markStorno(
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
-    .where(eq(paymentRefunds.id, refund.id))
+    .where(inArray(paymentRefunds.id, ids))
   if (done) {
-    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, refund.id))
+    for (const id of ids) {
+      await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, id))
+    }
   }
   await stx.log({
     kind: 'payment.storno',
     paymentId: payment.id,
     ...refundPlaceOf(payment),
     toState: done ? 'done' : 'open',
-    details: { refundId: refund.id },
+    details: { refundId: refund.id, ...(ids.length > 1 ? { cards: ids.length } : {}) },
   })
-  return accepted(null, { details: { refundId: refund.id, done, changed: true } })
+  return accepted(null, {
+    details: { refundId: refund.id, done, changed: true, ...(ids.length > 1 ? { cards: ids.length } : {}) },
+  })
 }
 
 /**
