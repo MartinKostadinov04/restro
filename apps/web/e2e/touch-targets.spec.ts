@@ -183,29 +183,34 @@ async function floorMisses(
  * view mid-fade, Chromium skips that item's rendering, the fade is never updated again, and its
  * `finished` never settles until the item is on screen again. A wait on it hung for ever (staging run
  * 48703784538). What is skipped is not painted and cannot be hit, so there is nothing to measure
- * there: the wait leaves out an animation whose target `checkVisibility` finds skipped. Two frames
+ * there: the wait leaves out an animation whose target `checkVisibility` finds skipped. An item can
+ * leave the view while the wait is under way, so the set is looked at again on every frame, not chosen
+ * once: the wait ends on the first frame at which no drawn animation is still to finish. Two frames
  * first, so the skipped state is the one of the present layout (an item that has just left the view is
- * marked skipped on the next frame).
+ * marked skipped on the next frame). No deadline: a drawn animation that never ends still fails the test.
  */
 async function animationsDrawn(page: Page | Frame): Promise<void> {
   await (page as Frame).evaluate(async () => {
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-    await frame()
-    await frame()
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+    // Still to finish and drawn: a finished animation stays listed while it fills, so it is left out.
+    const pending = () =>
+      document.getAnimations().filter((animation) => {
+        if (animation.playState === 'finished' || animation.playState === 'idle') return false
+        if (animation.effect?.getTiming().iterations === Number.POSITIVE_INFINITY) return false
+        const target = (animation.effect as KeyframeEffect | null)?.target
+        return (
+          !(target instanceof Element) || target.checkVisibility({ contentVisibilityAuto: true })
         )
-        .filter((animation) => {
-          const target = (animation.effect as KeyframeEffect | null)?.target
-          return (
-            !(target instanceof Element) || target.checkVisibility({ contentVisibilityAuto: true })
-          )
-        })
-        .map((animation) => animation.finished.catch(() => undefined)),
-    )
+      })
+    await frame()
+    await frame()
+    for (let now = pending(); now.length > 0; now = pending()) {
+      // Whichever comes first: they all finish, or a frame passes and the set is looked at again.
+      await Promise.race([
+        Promise.all(now.map((animation) => animation.finished.catch(() => undefined))),
+        frame(),
+      ])
+    }
   })
 }
 
