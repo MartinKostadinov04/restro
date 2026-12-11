@@ -8,7 +8,7 @@ import { newId } from '@restro/core'
 import type { DbPool } from '@restro/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BAD_CODE_LIMITS, BadCodeLimiter, type BadCodeLimits } from './guard/bad-codes'
+import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 
 const core = vi.hoisted(() => ({
   readGuestBooking: vi.fn(),
@@ -63,13 +63,8 @@ const WIRE_BOOKING = {
   prepayment: null,
 }
 
-function deps(limits: Partial<BadCodeLimits> = {}) {
-  const limiter = new BadCodeLimiter({
-    ...BAD_CODE_LIMITS,
-    turnstileAfter: Number.MAX_SAFE_INTEGER,
-    blockAfter: 100,
-    ...limits,
-  })
+function deps(limits: Partial<VolumeLimits> = {}) {
+  const limiter = new VolumeLimiter({ ...VOLUME_WINDOW, blockAfter: 100, ...limits })
   return { pool, humanCheck, limiter, queueJobs, guestLinkKey: LINK_KEY }
 }
 
@@ -156,6 +151,10 @@ describe('GET /api/booking/link/<token>', () => {
     expect((await handleGuestLinkRead(read(), TOKEN, limited)).status).toBe(200)
     expect((await handleGuestLinkRead(read(), TOKEN, limited)).status).toBe(429)
     expect(core.readGuestBooking).toHaveBeenCalledTimes(1)
+    // The block names the venue, which is what the head of the file says the logs do (#975), and
+    // nothing of the guest's: not the token, not the address the request came from.
+    expect(log.logInfo).toHaveBeenCalledWith('booking_link_limit_reached', { venueId: VENUE })
+    for (const value of [TOKEN, '203.0.113.7']) expect(logged()).not.toContain(value)
   })
 })
 

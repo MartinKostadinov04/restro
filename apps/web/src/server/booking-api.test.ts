@@ -7,7 +7,7 @@ import { newId } from '@restro/core'
 import type { DbPool } from '@restro/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BAD_CODE_LIMITS, BadCodeLimiter, type BadCodeLimits } from './guard/bad-codes'
+import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 
 const core = vi.hoisted(() => ({
   readBookingNight: vi.fn(),
@@ -37,14 +37,8 @@ const ACTION = '7d1f2c3a-4b5e-4f60-8a71-92b3c4d5e6f7'
 const pool = { sentinel: 'pool' } as unknown as DbPool
 const humanCheck = vi.fn(async () => 'passed' as const)
 
-function deps(limits: Partial<BadCodeLimits> = {}) {
-  const limiter = () =>
-    new BadCodeLimiter({
-      ...BAD_CODE_LIMITS,
-      turnstileAfter: Number.MAX_SAFE_INTEGER,
-      blockAfter: 100,
-      ...limits,
-    })
+function deps(limits: Partial<VolumeLimits> = {}) {
+  const limiter = () => new VolumeLimiter({ ...VOLUME_WINDOW, blockAfter: 100, ...limits })
   return { pool, humanCheck, requests: limiter(), nights: limiter(), payments: limiter() }
 }
 
@@ -316,6 +310,13 @@ describe('POST /api/booking', () => {
     const second = await handleBookingRequest(post(FORM), limited)
     expect(second.status).toBe(429)
     expect(await second.json()).toEqual({ ok: false, refusal: 'rate_limited' })
+    // The block names the venue, so a room that has gone dark can be found (#975), and nothing of
+    // the guest's: not the address the request came from, not a word they typed.
+    expect(log.logInfo).toHaveBeenCalledWith('booking_limit_reached', { venueId: VENUE })
+    const text = logged()
+    for (const value of [FORM.name, FORM.phone, FORM.email, FORM.note, '203.0.113.7']) {
+      expect(text).not.toContain(value)
+    }
   })
 
   it('logs nothing the guest typed', async () => {
@@ -356,5 +357,7 @@ describe('GET /api/booking/payment', () => {
     const second = await ask()
     expect(second.status).toBe(429)
     expect(await second.json()).toEqual({ code: 'rate_limited' })
+    expect(log.logInfo).toHaveBeenCalledWith('booking_limit_reached', { venueId: VENUE })
+    expect(logged()).not.toContain('203.0.113.9')
   })
 })
