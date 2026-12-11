@@ -68,7 +68,7 @@ interface FacePage {
 
 const SONGS = stringsFor('bg_BG').songs
 
-/** The song page, in Bulgarian (the longer lines): closed, search with results, decide, waiting. */
+/** The song page, in Bulgarian (the longer lines): closed, search with results, decide, and a request with the DJ. */
 async function songPage(page: Page, style: string): Promise<string[]> {
   const { path } = lastLine<{ path: string }>(
     runScriptWith({ E2E_SEED_STYLE: style }, './scripts/seed-songs-guest-e2e.ts', 'seed', SIM),
@@ -106,15 +106,16 @@ async function songPage(page: Page, style: string): Promise<string[]> {
   await expect(page.getByTestId('hold-rule')).toBeVisible()
   problems.push(...(await measureState(page, 'decide')))
 
-  // A free night: sent at once with no card, so the waiting request is reached with no payment.
+  // A free night: sent at once with no card, so the request reaches the DJ with no payment (a
+  // priced one waits for its hold first; a free one is with the DJ at once).
   runScript('./scripts/e2e/songs-guest.ts', 'free')
   await open()
   await (await search()).getByRole('button', { name: /Midnight Drive/ }).click()
   await page.getByRole('button', { name: SONGS.decide.sendFree, exact: true }).click()
-  await expect(page.getByTestId('song-request')).toHaveAttribute('data-stage', 'waiting', {
+  await expect(page.getByTestId('song-request')).toHaveAttribute('data-stage', 'with_dj', {
     timeout: ROUND_TRIP,
   })
-  problems.push(...(await measureState(page, 'waiting')))
+  problems.push(...(await measureState(page, 'with the DJ')))
   return problems
 }
 

@@ -13,6 +13,10 @@
 // many small spots would shrink them below a finger (booking-plan.tsx sets the box's least width),
 // so the page itself never scrolls sideways. A spot's state is never colour alone: a taken spot is
 // hatched and dimmed, a picked one filled and ticked, and the legend says each in words.
+//
+// The Send button is ".bk-page .bk-send", not ".bk-send" alone: the menu's ".rm button" gives every
+// button its parent's text colour and outranks one class, so the text took the page's colour over
+// the button's fill, unreadable on an ink button (#730).
 
 export const BOOKING_CSS = `
 .bk-page {
@@ -112,7 +116,7 @@ export const BOOKING_CSS = `
 .bk-prepayment p {
   margin: 6px 0 0;
 }
-.bk-send {
+.bk-page .bk-send {
   box-sizing: border-box;
   width: 100%;
   min-height: 52px;
