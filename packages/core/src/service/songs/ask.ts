@@ -1003,10 +1003,17 @@ export async function buyBackingSongGreeting(
     return refuse(backing.greetingState === 'waiting' ? 'greeting_unanswered' : 'greeting_answered')
   }
   // Only on a song the DJ has. A song back in the queue has one greeting and it is the asker's
-  // (D169), so there is nothing of this guest's to buy on it — which is what the ask path tells a
-  // tap that carries words on a waiting song, under this same code. No screen offers it: the song
-  // leaving the DJ's set while the guest typed is a race.
-  if (request.status !== 'with_dj') return refuse('already_supporting')
+  // (D169), so there is nothing of this guest's to buy on it. No screen offers this: the song
+  // leaving the DJ's set while the guest had the offer open is a race — the DJ's undo, or a
+  // not-played mark.
+  //
+  // **Its own code, because no other one's words are true here.** The ask path refuses words on a
+  // waiting song with `already_supporting`, which the screen words as "You already asked for this
+  // song. Choose another one" — false twice over for a guest who backed a song the DJ had and was
+  // buying words for it. The wording owner's sentence for this race says what happened, and that
+  // the song is untouched and nothing was taken; it is true because this refusal returns above
+  // every payment write below, and the tap that made the backing held nothing either.
+  if (request.status !== 'with_dj') return refuse('song_left_dj')
   if (!settings.tiedGreetingsOn) return refuse('greetings_off')
   const price = await currentSongPrice(stx)
   const greetingMinor = tiedGreetingMinorOf(price, settings)

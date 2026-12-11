@@ -16,6 +16,7 @@ export const GUEST_SONG_REFUSALS = [
   'unknown_song',
   'already_with_dj',
   'greeting_with_dj',
+  'song_left_dj',
   'greeting_resend_used',
   'request_settled',
   'rate_limited',

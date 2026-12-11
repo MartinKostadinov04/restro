@@ -1010,15 +1010,28 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
       status: 'refused',
       code: 'already_supporting',
     })
-    // And the send is refused there too, under the same code: a backer of a song still in the
-    // queue has no words of their own to buy, whether they carried them in on the tap or sent
-    // them after it. The song leaving the DJ's set while a guest typed is the race this covers.
+    // And the send is refused there too: a backer of a song still in the queue has no words of
+    // their own to buy, whether they carried them in on the tap or sent them after it. The song
+    // leaving the DJ's set while a guest had the offer open is the race this covers — the DJ's
+    // undo, or a not-played mark.
+    //
+    // **Pinned on the code, not only the refusal**, so nobody reasons their way back to the ask
+    // path's `already_supporting` here: that one is worded "You already asked for this song.
+    // Choose another one", which is false twice over for a guest who backed a song the DJ had and
+    // was buying words for it. This race has its own code and its own sentence.
     await tapAccepted('zina', songId)
+    const payments = await paymentCount(id)
     expect(await buyGreeting('zina', id)).toMatchObject({
       status: 'refused',
-      code: 'already_supporting',
+      code: 'song_left_dj',
     })
-    expect(await supportRow(id, 'zina')).toMatchObject({ greeting_text: null })
+    expect(await supportRow(id, 'zina')).toMatchObject({ greeting_text: null, greeting_minor: 0 })
+    // **"Nothing was taken for it" is the words' third sentence**, so it is asserted and not
+    // trusted: the refused send opens no payment of its own, and the one this guest already has is
+    // their own join at the song's price, untouched. Move a payment write above that guard and
+    // this fails.
+    expect(await paymentCount(id)).toBe(payments)
+    expect(await paymentOf(id, 'zina')).toMatchObject({ amount_minor: SONG_MINOR })
   })
 
   // **The release window** (D200's branching-manager call, #1024): a greeting paid for on a song

@@ -1743,6 +1743,8 @@ const EN: Strings = {
       unknown_song: 'We couldn’t find that song. Search again.',
       already_with_dj: 'It is with the DJ now, so it can’t be taken back.',
       greeting_with_dj: 'Your song is with the DJ now, so the greeting can’t be sent again.',
+      song_left_dj:
+        'This song isn’t with the DJ any more, so the greeting can’t be added to it. Your song stays as it is. Nothing was taken for it.',
       greeting_resend_used:
         'This greeting was already sent again once, so it can’t be sent a third time.',
       request_settled: 'That request is already over.',
@@ -2495,6 +2497,8 @@ const BG: Strings = {
       already_with_dj: 'Вече е при диджея, затова не може да се оттегли.',
       greeting_with_dj:
         'Песента ви вече е при диджея, затова поздравът не може да се изпрати отново.',
+      song_left_dj:
+        'Тази песен вече не е при диджея, затова поздравът не може да се добави към нея. Песента ви остава както е. Нищо не е взето за него.',
       greeting_resend_used:
         'Този поздрав вече беше изпратен отново веднъж и не може да се изпрати трети път.',
       request_settled: 'Тази заявка вече приключи.',
