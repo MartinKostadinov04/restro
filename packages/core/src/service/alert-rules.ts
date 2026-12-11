@@ -256,6 +256,12 @@ export interface KindRule {
    */
   readonly resolvedNotice?: boolean
   /**
+   * Only Restro's team can close it, and its close is the trouble ending, not someone having read
+   * it (#1081): an operator's close is announced resolved, as Restro's own close is (`closedByItself`).
+   * A venue person's close still never is.
+   */
+  readonly resolvedByRestro?: boolean
+  /**
    * Only a staff answer closes it, never the end of the night: a card hold still waits on the
    * answer (up to 7 days), so the day's close leaves it open (#162), and nobody presses Done on
    * it (#112).
@@ -498,6 +504,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   [PAYMENT_REFUND_ROUTE_OFF_KIND]: {
     ...NOBODY,
     closesItself: true,
+    // Switched back on by Restro's team only: the owners told "off" are told "back on" (#1081).
+    resolvedByRestro: true,
     outsideServiceHours: true,
     push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },

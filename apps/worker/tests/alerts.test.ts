@@ -884,6 +884,40 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect([pushed.length, sent.length, edits.length]).toEqual([0, 0, 0])
     })
 
+    it('tells each receiver told refunds were off, once, that Restro’s team switched them back on (#1081)', async () => {
+      const id = await seedAlert('payment_refund_route_off', { permission: 'money.follow_up' })
+      await pass()
+      const told = pushed.map((p) => p.device.endpoint)
+      expect(told.length).toBeGreaterThan(0)
+      expect(sent.map((m) => m.chatId)).toEqual([TEAM_CHAT])
+      pushed.length = 0
+      sent.length = 0
+
+      // `payment_account.refund_route_on`, which only an operator may run, closed it.
+      await closeAs(id, 'operator:us_team')
+      expect(await pass()).toBe(2)
+      expect(pushed.map((p) => p.device.endpoint)).toEqual(told)
+      expect(pushed[0]?.payload).toMatchObject({
+        title: 'Club Nova: refunds from Restro are back on',
+        body: '',
+      })
+      expect(sent.map((m) => [m.chatId, m.text, m.doneFor])).toEqual([
+        [TEAM_CHAT, 'Club Nova: refunds from Restro are back on', undefined],
+      ])
+      expect(await pass()).toBe(0)
+    })
+
+    it('tells nothing new when a venue person, not Restro’s team, closed the refunds stop', async () => {
+      const id = await seedAlert('payment_refund_route_off', { permission: 'money.follow_up' })
+      await pass()
+      pushed.length = 0
+      sent.length = 0
+      // Not Restro's team: never counted as the trouble ending.
+      await closeAs(id, `user:${ownerId}`)
+      expect(await pass()).toBe(0)
+      expect([pushed.length, sent.length]).toEqual([0, 0])
+    })
+
     it('tells nothing new when a person closed it: the group’s message says who', async () => {
       const id = await seedAlert('payment_account_lost', {
         permission: 'money.follow_up',

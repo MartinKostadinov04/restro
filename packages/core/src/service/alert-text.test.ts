@@ -962,15 +962,25 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
   })
 
   // Every kind the planner may announce resolved has words of its own for it, never its alarm's
-  // words again. A pause says "back". The stray-refund stop is left out: only Restro's team closes
-  // it, by hand, and a person's close is never announced.
+  // words again. A pause says "back". The stray-refund stop is announced when Restro's team
+  // switches refunds back on (#1081).
   const resolving = Object.entries(ALERT_RULES)
-    .filter(
-      ([kind, rule]) =>
-        (rule.closesItself || rule.resolvedNotice === true) &&
-        kind !== PAYMENT_REFUND_ROUTE_OFF_KIND,
-    )
+    .filter(([, rule]) => rule.closesItself || rule.resolvedNotice === true)
     .map(([kind]) => kind)
+
+  it('says refunds from Restro are back on, in both languages (#1081)', () => {
+    const words = (locale: 'en' | 'bg') =>
+      alertMessage(
+        { kind: PAYMENT_REFUND_ROUTE_OFF_KIND, details: {} },
+        context(locale),
+        'resolved',
+      )
+    expect(words('en')).toEqual({ title: 'Club Nova: refunds from Restro are back on', body: '' })
+    expect(words('bg')).toEqual({
+      title: 'Club Nova: връщанията от Restro са пуснати отново',
+      body: '',
+    })
+  })
 
   it('counts the kinds that may be announced resolved', () => {
     expect([...resolving].sort()).toEqual([
@@ -978,6 +988,7 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
       'paying_paused',
       'payment_account_lost',
       'payment_recovery_failing',
+      'payment_refund_route_off',
       'payment_release_refused',
     ])
   })
