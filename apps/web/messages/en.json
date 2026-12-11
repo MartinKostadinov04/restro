@@ -3550,6 +3550,7 @@
     "gf_forbidden": "Only owners and admins can change what guests can use.",
     "gf_ordering_off": "Switch Ordering on in Settings › General › Modules first.",
     "err": {
+      "account_missing": "Connect a payment provider first.",
       "failed": "Couldn't save. Check the connection and try again.",
       "invalid": "That didn't work. Check what you entered.",
       "permission_denied": "You can't change that.",
@@ -3832,6 +3833,7 @@
     "pa_m_tables_go": "Go to the Table manager",
     "pa_m_emails": "I turned off {provider}'s emails to guests about successful payments",
     "pa_m_emails_d": "Song requests are the exception: a guest who leaves an email when paying for one still gets an email from {provider} confirming the payment.",
+    "pa_m_after_connect": "You can tick this once {provider} is connected.",
     "pa_m_public": "I completed the venue's public details in {provider}",
     "pa_m_public_d": "All four are needed: legal business name, support address, support email and a privacy policy link. If any is missing, a guest who leaves an email when paying for a song request gets no email confirming the payment.",
     "pa_song_t": "Song request emails",

@@ -85,6 +85,7 @@ const KNOWN = new Set([
   'no_price',
   'owner_only',
   'too_many_codes',
+  'account_missing',
 ])
 
 /**

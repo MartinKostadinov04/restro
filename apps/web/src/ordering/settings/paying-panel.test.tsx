@@ -169,6 +169,62 @@ describe('Settings › Paying', () => {
     )
   })
 
+  describe('the owner ticks wait for an account (#1129)', () => {
+    const TILL = 'I chose the card payment type in Testtill'
+    const EMAILS = "I turned off Testpay's emails to guests about successful payments"
+    const AFTER = 'You can tick this once Testpay is connected.'
+
+    it('shows both ticks disabled, each read with the connect hint, while there is no account', () => {
+      renderWithIntl(
+        <PayingPanel view={view({ state: null, accountName: null })} connection={undefined} />,
+      )
+      for (const name of [TILL, EMAILS]) {
+        const box = screen.getByRole('checkbox', { name })
+        expect(box.hasAttribute('disabled')).toBe(true)
+        const hint = document.getElementById(box.getAttribute('aria-describedby') ?? '')
+        expect(hint?.textContent).toBe(AFTER)
+      }
+    })
+
+    it('says only the connect hint under the emails tick while there is no account, song requests or not', () => {
+      renderWithIntl(
+        <PayingPanel
+          view={view({ state: null, accountName: null, songRequests: true })}
+          connection={undefined}
+        />,
+      )
+      const item = screen.getByTestId('paying-missing-receiptEmailsOff')
+      expect(item.textContent).toContain(AFTER)
+      expect(item.textContent).not.toContain('Song requests are the exception')
+    })
+
+    it.each(['connecting', 'connected', 'lost_access', 'disconnected'] as const)(
+      'makes both ticks ordinary once an account row exists (%s)',
+      (state) => {
+        renderWithIntl(<PayingPanel view={view({ state })} connection={undefined} />)
+        for (const name of [TILL, EMAILS]) {
+          const box = screen.getByRole('checkbox', { name })
+          expect(box.hasAttribute('disabled')).toBe(false)
+          expect(box.getAttribute('aria-describedby')).toBeNull()
+        }
+        expect(screen.queryByText(AFTER)).toBeNull()
+      },
+    )
+
+    it('words a refusal for a missing account with its own sentence, not the generic one', async () => {
+      vi.mocked(tickPayingCheckAction).mockResolvedValue({ ok: false, error: 'account_missing' })
+      const user = userEvent.setup()
+      renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+      await user.click(screen.getByRole('checkbox', { name: TILL }))
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          'Connect a payment provider first.',
+          expect.anything(),
+        ),
+      )
+    })
+  })
+
   it('says, per bar, that it has no payment table yet, with the same words as the Table manager', () => {
     renderWithIntl(
       <PayingPanel
