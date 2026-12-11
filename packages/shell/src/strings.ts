@@ -1440,7 +1440,8 @@ const EN: Strings = {
         billChanged: 'The bill changed. Nothing was charged.',
         refunded:
           'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
-        shortOfCard: 'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
+        shortOfCard:
+          'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
         startAgain: 'Start again',
         aboveShare: (left) => `Only ${left} is left to pay.`,
         smallestCard: (min) => `The smallest card payment is ${min}.`,
