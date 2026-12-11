@@ -1,12 +1,11 @@
 // The guest's song endpoints (#524; D162, D165, D170, D182):
 //
 //   GET  /api/songs?organization=<tn_>&venue=<vn_>           what the venue takes, its one price, and his own requests
-//   POST /api/songs/ask                                      one song, his optional name, his optional greeting
+//   POST /api/songs/ask                                      one song and their optional name
 //   POST /api/songs/support                                  a request somebody else asked for, at the same one price
 //   POST /api/songs/withdraw                                 his own request, while it is still waiting
 //   POST /api/songs/report                                   one reason against his own request, one tap (#530)
-//   POST /api/songs/resend-greeting                         new words on his refused tied greeting, once, on its standing hold (D185)
-//   POST /api/songs/buy-greeting                             the words to go with a song the DJ already has (D200)
+//   POST /api/songs/order-greeting                           a greeting of its own, with at most one song of theirs (D203)
 //   GET  /api/songs/payment?organization=&venue=             (handle in X-Restro-Payment) how his hold stands
 //   POST /api/songs/payment?organization=&venue=             (the guest is back from the card form)
 //
@@ -23,11 +22,10 @@ import { randomUUID } from 'node:crypto'
 import { JOB_NAMES, PaymentJobSchema } from '@restro/core'
 import {
   askForSong,
-  buyBackingGreeting,
+  orderGreeting,
   readGuestSongs,
   readSongPayment,
   reportSong,
-  resendGreeting,
   supportSong,
   withdrawSong,
 } from '@restro/core/service'
@@ -38,14 +36,12 @@ import {
   SONG_API_MAX_BYTES,
   SongAskReplySchema,
   SongAskRequestSchema,
-  SongBuyGreetingReplySchema,
-  SongBuyGreetingRequestSchema,
+  SongOrderGreetingReplySchema,
+  SongOrderGreetingRequestSchema,
   SongPaymentReplySchema,
   type SongReportRefusal,
   SongReportReplySchema,
   SongReportRequestSchema,
-  SongResendGreetingReplySchema,
-  SongResendGreetingRequestSchema,
   SongSupportReplySchema,
   SongSupportRequestSchema,
   SongsStateSchema,
@@ -161,12 +157,13 @@ function queueSteps(
 }
 
 /**
- * What a greeting bought on a backing owes the worker: the first step of its hold, and nothing of
- * the room's queue file. The file carries a request's own fields and its `supporters` count (D166)
- * and no greeting of anybody's (rule 3), and this send moves none of them: the song keeps its
- * block, its place and its count, so there is nothing for five hundred phones to re-read.
+ * What a greeting order owes the worker: the first step of its hold, and nothing of the room's
+ * queue file. That file carries songs alone — a request's own fields and its `supporters` count
+ * (D166), no greeting of anybody's (rule 3, D203) — and a greeting order moves none of them: the
+ * song it is read with keeps its block, its place and its count, so there is nothing for five
+ * hundred phones to re-read.
  */
-function holdSteps(): NonNullable<Parameters<typeof buyBackingGreeting>[1]['queueJobs']> {
+function holdSteps(): NonNullable<Parameters<typeof orderGreeting>[1]['queueJobs']> {
   return async (_result, queue, owed) => {
     for (const step of owed.paymentSteps) {
       await enqueueJobIn(queue as never, JOB_NAMES.paymentPrepare, PaymentJobSchema.parse(step))
@@ -215,15 +212,11 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       sessionHash: null,
     })
     if (read === null || read.door !== 'open') return refusal('not_taking', 409)
-    // A greeting on its own names no song (D169), so the music service is not called for it.
-    const chosen =
-      form.providerRef === undefined
-        ? null
-        : await (deps.chooseSong ?? rememberChosenSong)(deps.pool, {
-            providerRef: form.providerRef,
-            jobId: `songs-choose-${randomUUID()}`,
-          })
-    if (chosen !== null && !chosen.ok) return refusal('unknown_song', 409)
+    const chosen = await (deps.chooseSong ?? rememberChosenSong)(deps.pool, {
+      providerRef: form.providerRef,
+      jobId: `songs-choose-${randomUUID()}`,
+    })
+    if (!chosen.ok) return refusal('unknown_song', 409)
 
     const session = songSessionOf(request, form.venue)
     const cookie =
@@ -233,13 +226,12 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       venueId: form.venue,
       actionId: form.actionId,
       sessionHash: session.hash,
-      ...(chosen === null ? {} : { songId: chosen.songId }),
+      songId: chosen.songId,
       ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
       // The address the payment provider sends its own confirmation of the payment to (D189 point
       // 1). The schema trimmed and checked it; an unreadable one was refused above with the step's
       // own `invalid_request`, so it is never dropped quietly and never stored unchecked.
       ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
-      ...(form.greetingText === undefined ? {} : { greetingText: form.greetingText }),
       // The second door (D162, #992): the command checks the venue has opened it.
       ...(form.free === true ? { free: true } : {}),
       queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
@@ -247,11 +239,7 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
     })
     if (result.status === 'accepted') {
       const id = result.details.songRequestId
-      logInfo('song_asked', {
-        venueId: form.venue,
-        known: String(chosen?.known ?? false),
-        greetingOnly: String(chosen === null),
-      })
+      logInfo('song_asked', { venueId: form.venue, known: String(chosen.known) })
       return json(
         SongAskReplySchema.parse({
           ok: true,
@@ -356,93 +344,61 @@ export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): 
 }
 
 /**
- * `POST /api/songs/resend-greeting` (D185): his own refused tied greeting, with new words. It opens
- * no payment and takes no hold, so no payment handle is made and none comes back. The words are
- * never logged.
- */
-export async function handleSongResendGreeting(
-  request: Request,
-  deps: SongsApiDeps,
-): Promise<Response> {
-  const parsed = SongResendGreetingRequestSchema.safeParse(await bodyOf(request))
-  if (!parsed.success) return refusal('invalid_request', 400)
-  if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
-    return refusal('rate_limited', 429)
-  const form = parsed.data
-  const session = readSongSession(request, form.venue)
-  // No cookie means no request of his: the same answer as one that is not his.
-  if (session === null) return refusal('request_settled', 409)
-  try {
-    const result = await resendGreeting(deps.pool, {
-      tenantId: form.organization,
-      venueId: form.venue,
-      sessionHash: session.hash,
-      songRequestId: form.songRequestId,
-      greetingText: form.greetingText,
-      ...(deps.now === undefined ? {} : { now: deps.now() }),
-    })
-    if (result.status === 'accepted') {
-      return json(SongResendGreetingReplySchema.parse({ ok: true }))
-    }
-    return refusal(guestSongRefusalOf(result.code), 409)
-  } catch (error) {
-    logError('song_resend_greeting_failed', error)
-    return refusal('unavailable', 500)
-  }
-}
-
-/**
- * `POST /api/songs/buy-greeting` (D200, #1065 point 2): the words this guest sends from the offer
- * the tap's answer carried, to go with a song the DJ already has.
+ * `POST /api/songs/order-greeting` (D203): a greeting of its own — the words, and at most one of
+ * the guest's own songs tonight to be read with. One route for every road a guest reaches it by,
+ * the offer the tap's answer carried on a song the DJ already has included (D200).
  *
  * **The same door as every other guest write**: the body is parsed before anything else, the
- * network's own write budget is counted (`songAsks`, the limiter the ask, the second ask, the
- * withdrawal and the re-send all share), and the guest is the server's own cookie and never a field
- * of the request (D165, D170).
+ * network's own write budget is counted (`songAsks`, the limiter the ask, the second ask and the
+ * withdrawal all share), and the guest is the server's own cookie and never a field of the request
+ * (D165, D170).
  *
- * **No amount is sent or answered.** What the greeting costs is the command's own read of the
- * venue's price when it runs (D197), so there is nothing here for a page to get wrong or to lie
- * about; what comes back is the handle of the card step those words opened, or null where the venue
- * gives this kind of greeting away and nothing is held.
+ * **No amount is sent or answered.** What a greeting costs is the command's own read of the venue's
+ * price when it runs (D197), so there is nothing here for a page to get wrong or to lie about; what
+ * comes back is the handle of the card step the order opened, or null where the venue gives
+ * greetings away and nothing is held. The words are never logged.
  */
-export async function handleSongBuyGreeting(
+export async function handleSongOrderGreeting(
   request: Request,
   deps: SongsApiDeps,
 ): Promise<Response> {
-  const parsed = SongBuyGreetingRequestSchema.safeParse(await bodyOf(request))
+  const parsed = SongOrderGreetingRequestSchema.safeParse(await bodyOf(request))
   if (!parsed.success) return refusal('invalid_request', 400)
   if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
     return refusal('rate_limited', 429)
   const form = parsed.data
-  const session = readSongSession(request, form.venue)
-  // No cookie means no backing of theirs to put words on: the same answer as a request that is
-  // not theirs.
-  if (session === null) return refusal('request_settled', 409)
+  const session = songSessionOf(request, form.venue)
+  const cookie =
+    session.issued === null ? undefined : songSessionCookie(request, form.venue, session.issued)
   try {
-    const result = await buyBackingGreeting(deps.pool, {
+    const result = await orderGreeting(deps.pool, {
       tenantId: form.organization,
       venueId: form.venue,
       actionId: form.actionId,
       sessionHash: session.hash,
-      songRequestId: form.songRequestId,
       greetingText: form.greetingText,
+      ...(form.attachedToId === undefined ? {} : { attachedToId: form.attachedToId }),
       ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       queueJobs: holdSteps(),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
     if (result.status === 'accepted') {
-      // Never the words and never the amount: the venue and that a greeting was bought (D111).
-      logInfo('song_backing_greeting_bought', { venueId: form.venue })
+      // Never the words, never the amount and never the song: the venue, and that a greeting was
+      // ordered (D111).
+      logInfo('song_greeting_ordered', { venueId: form.venue })
       return json(
-        SongBuyGreetingReplySchema.parse({
+        SongOrderGreetingReplySchema.parse({
           ok: true,
+          songRequestId: result.details.songRequestId,
           payment: result.paymentHandle === undefined ? null : { handle: result.paymentHandle },
         }),
+        200,
+        cookie,
       )
     }
-    return refusal(guestSongRefusalOf(result.code), 409)
+    return refusal(guestSongRefusalOf(result.code), 409, cookie)
   } catch (error) {
-    logError('song_buy_greeting_failed', error)
+    logError('song_order_greeting_failed', error)
     return refusal('unavailable', 500)
   }
 }

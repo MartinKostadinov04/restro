@@ -1,15 +1,21 @@
-// Greetings on a real Postgres (ticket #527; D169, decision log rows 1.4 and 1.23): the two kinds,
-// what each does to the DJ's set and queue, what a refusal releases, and what a guest and the Log
-// are shown. Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this
+// Greetings on a real Postgres (ticket #1086; D203): a greeting is its own order, so this file is
+// about one order's row, its own hold, its own mark and the song it names — never about a field on
+// a song. Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this
 // folder is.
 //
 // The ticket's acceptance, one test each:
-// 1. a refused greeting on a played song: the song captured, the greeting released, both in the
-//    Log, the guest told which;
-// 2. a free-standing greeting never enters the song queue or the awaiting-play set;
-// 3. no greeting text reaches any screen in the room before the DJ's.
-// And the money the guest is shown equals the money held (#735), and a second ask on a greeting is
-// refused by name and holds nobody's money (#748).
+// 1. a greeting ordered alone is its own row and never enters the song queue or the awaiting set;
+// 2. the fourth greeting still waiting for the DJ is refused by name, and the cap counts what
+//    waits and not what the guest has bought;
+// 3. each attachment refusal by name: not theirs, not a song, already settled;
+// 4. a greeting is captured by its own said-mark and by nothing else;
+// 5. a song played with its greeting unsaid takes the song's money alone;
+// 6. a greeting the DJ will not read is released at once;
+// 7. the window is counted from the greeting's own payment, and from its ask where the venue gives
+//    greetings away.
+// And no greeting text reaches any screen in the room before the DJ's, the money a guest is shown
+// equals the money held (#735), and a second ask on a greeting is refused by name and holds
+// nobody's money (#748).
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -22,7 +28,11 @@ import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { readSongQueue } from './read'
-import { MARK_UNDO_MS, songCaptureMinor, songPaymentStep } from './rows'
+import { MARK_UNDO_MS, songPaymentStep } from './rows'
+
+/** The two halves of `songPaymentStep`'s input, read off the stored rows rather than retyped. */
+type StepRequest = Parameters<typeof songPaymentStep>[0]
+type StepSupport = Parameters<typeof songPaymentStep>[1]
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -30,6 +40,8 @@ const handleOf = (name: string) =>
 
 const TITLES = ['Alpha', 'Bravo', 'Charlie'] as const
 const WORDS = 'Happy birthday Ana, love from the third floor'
+/** The venue's release window for this file, long enough that nothing here is swept mid-test. */
+const RELEASE_MINUTES = 90
 
 describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -82,7 +94,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     return read
   }
 
-  async function askSong(who: string, title: string, greeting?: string): Promise<string> {
+  async function askSong(who: string, title: string): Promise<string> {
     const details = await accepted(
       {
         type: 'song_request.ask',
@@ -90,25 +102,47 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
         sessionHash: sessionOf(who),
         songId: songs.get(title),
         handleHash: handleOf(who),
-        ...(greeting === undefined ? {} : { greetingText: greeting }),
       },
       guest(),
     )
     return details.songRequestId as string
   }
-  async function askGreeting(who: string, text: string): Promise<string> {
-    const details = await accepted(
-      {
-        type: 'song_request.ask',
-        actionId: randomUUID(),
-        sessionHash: sessionOf(who),
-        greetingText: text,
-        handleHash: handleOf(who),
-      },
-      guest(),
-    )
+  const greetingOrder = (who: string, text: string, attachedToId?: string) => ({
+    type: 'song_request.order_greeting',
+    actionId: randomUUID(),
+    sessionHash: sessionOf(who),
+    greetingText: text,
+    handleHash: handleOf(who),
+    ...(attachedToId === undefined ? {} : { attachedToId }),
+  })
+  async function orderGreeting(who: string, text: string, attachedToId?: string): Promise<string> {
+    const details = await accepted(greetingOrder(who, text, attachedToId), guest())
     return details.songRequestId as string
   }
+
+  /**
+   * What the worker would do with this guest's hold on this request at the given moment, read off
+   * the stored rows: the asker's `song_supports` row is the one that carries their money.
+   */
+  const paymentStepOf = async (requestId: string, at: Date) => {
+    const [row] = await rows(
+      `select r.status, r.marked_at, s.withdrawn_at, s.amount_minor::int as amount
+         from restro.song_requests r
+         join restro.song_supports s
+           on s.song_request_id = r.id and s.guest_session_hash = r.guest_session_hash
+        where r.id = $1`,
+      [requestId],
+    )
+    if (row === undefined) throw new Error('no row')
+    const request = { status: row.status, markedAt: row.marked_at } as StepRequest
+    const support = {
+      withdrawnAt: row.withdrawn_at,
+      amountMinor: Number(row.amount),
+    } as StepSupport
+    return { step: songPaymentStep(request, support, at), amountMinor: support.amountMinor }
+  }
+  /** Long enough after a mark that the guest's undo has run out. */
+  const afterUndo = () => new Date(Date.now() + MARK_UNDO_MS + 60_000)
 
   beforeAll(async () => {
     world = await openServiceWorld('songs-greetings')
@@ -136,7 +170,10 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       )
       songs.set(title, id)
     }
-    // Three different prices, so that a figure counted twice can never match by coincidence.
+    // A song and a greeting cost different amounts, so a figure counted twice can never match by
+    // coincidence. Both greeting prices are set, and the one a greeting is written at is the tied
+    // one (D204, and `greeting-one-price.test.ts` for the pair of them): 300 here, while the 400
+    // beside it is the standalone price #1089's migration leaves behind.
     await accepted(
       {
         type: 'song_prices.set',
@@ -150,9 +187,9 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
         freeStandingGreetingsOn: true,
         sameSongMinutes: 0,
+        releaseMinutes: RELEASE_MINUTES,
       },
       person(ownerId),
     )
@@ -179,21 +216,21 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     }
   })
 
-  it('a greeting on its own never enters the awaiting-play set or the song queue', async () => {
-    const id = await askGreeting('solo', WORDS)
-    // It waits for the DJ's eyes on its own list; nothing of the songs' numbers moved.
+  it('a greeting ordered alone is its own row, and never in the song queue or the awaiting set', async () => {
+    const id = await orderGreeting('solo', WORDS)
+    // It waits in the greetings the DJ has to read, which is not the set and not the queue, and
+    // none of the songs' numbers moved for it.
     let read = await readQueue()
-    expect(read.toAnswer.map((row) => row.id)).toContain(id)
-    expect(read.greetings).toEqual([])
+    expect(read.greetings.map((row) => row.id)).toEqual([id])
+    expect(read.set).toEqual([])
+    expect(read.queue).toEqual([])
     expect(read.waiting).toBe(0)
 
-    await accepted({ type: 'songs.approve_greeting', songRequestId: id }, person(djId))
-    // A song asked afterwards fills the set; the greeting still does not.
+    // A song ordered afterwards fills the set; the greeting still does not.
     const songId = await askSong('amy', 'Alpha')
     read = await readQueue()
     expect(read.greetings.map((row) => row.id)).toEqual([id])
     expect(read.set.map((row) => row.id)).toEqual([songId])
-    expect(read.queue).toEqual([])
     expect(read.waiting).toBe(1)
     expect(read.set.some((row) => row.kind === 'greeting')).toBe(false)
 
@@ -202,177 +239,176 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       [id],
     )
     expect(inSet?.n).toBe(0)
-    const [request] = await rows('select status from restro.song_requests where id = $1', [id])
-    expect(request?.status).toBe('waiting')
+    const [request] = await rows(
+      'select status, kind, song_id, attached_to_id, amount_minor::int as amount' +
+        ' from restro.song_requests where id = $1',
+      [id],
+    )
+    // Its own row: a greeting's kind, no song of its own, nothing attached, its own price.
+    expect(request).toMatchObject({
+      status: 'waiting',
+      kind: 'greeting',
+      song_id: null,
+      attached_to_id: null,
+      amount: 300,
+    })
 
-    // The guest is told how many greetings are ahead of his, and he has no place in a queue.
+    // The guest has no place in a queue, and the money they are shown is the money held (#735).
     const mine = (await guestRead('solo')).mine.find((row) => row.id === id)
-    expect(mine).toMatchObject({ kind: 'greeting', place: null, ahead: 0, greeting: 'approved' })
+    expect(mine).toMatchObject({ kind: 'greeting', place: null, attachedToId: null })
+    const [payment] = await rows(
+      'select amount_minor::int as amount from restro.payments where song_request_id = $1',
+      [id],
+    )
+    expect(mine?.amountMinor).toBe(300)
+    expect(mine?.amountMinor).toBe(payment?.amount)
 
-    // Reading it out is the DJ's one tap, and it ends the request without an awaiting-play row.
+    // Reading it out is the DJ's one tap, and it ends the order without an awaiting-play row.
     await accepted({ type: 'songs.mark_played', songRequestId: id }, person(djId))
     read = await readQueue()
     expect(read.greetings).toEqual([])
+    // The songs' own counts never saw it: the one song in the set is still the only one waiting.
     expect(read.played).toBe(0)
   })
 
-  it('refuses a play-mark while the greeting has not been through the DJ’s eyes', async () => {
-    const id = await askGreeting('early', 'Hello from the bar')
-    const result = await run({ type: 'songs.mark_played', songRequestId: id }, person(djId))
-    expect(result).toMatchObject({ status: 'refused', code: 'greeting_unanswered' })
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: id }, person(djId))
+  it('refuses the fourth greeting a guest has waiting, by name, and holds nothing for it', async () => {
+    const first = await orderGreeting('lim', 'One')
+    await orderGreeting('lim', 'Two')
+    await orderGreeting('lim', 'Three')
+    const refused = await run(greetingOrder('lim', 'Four'), guest())
+    expect(refused).toMatchObject({ status: 'refused', code: 'greeting_limit_reached' })
+
+    // Three holds, not four: nothing was opened for the order that was refused.
+    const held = await rows(
+      `select p.id from restro.payments p
+         join restro.song_requests r on r.id = p.song_request_id
+        where r.guest_session_hash = $1`,
+      [sessionOf('lim')],
+    )
+    expect(held).toHaveLength(3)
+
+    // The cap counts what is waiting for the DJ and not what the guest has bought tonight: once
+    // the DJ has read one out, there is room for another (D203).
+    await accepted({ type: 'songs.mark_played', songRequestId: first }, person(djId))
+    const fourth = await orderGreeting('lim', 'Four, after the first was read')
+    expect(fourth).toMatch(/^sq_/)
   })
 
-  it('a refused greeting on a played song: the song captured, the greeting released, both told', async () => {
-    const id = await askSong('bea', 'Bravo', WORDS)
-    // The song waits out of the set while its greeting does; the DJ's eyes come first.
-    expect((await readQueue()).toAnswer.map((row) => row.id)).toContain(id)
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: id }, person(djId))
-    await accepted({ type: 'songs.mark_played', songRequestId: id }, person(djId))
+  it('refuses an attachment that is not theirs, is not a song, or has already settled — each by name', async () => {
+    const theirs = await askSong('bea', 'Bravo')
+    // Another guest's request is not a song this guest may name, and the refusal says nothing
+    // about whose it is.
+    expect(await run(greetingOrder('cal', WORDS, theirs), guest())).toMatchObject({
+      status: 'refused',
+      code: 'attachment_not_yours',
+    })
+    // Nor is a request this venue does not hold at all.
+    expect(await run(greetingOrder('cal', WORDS, newId('sq')), guest())).toMatchObject({
+      status: 'refused',
+      code: 'attachment_not_yours',
+    })
 
-    const [request] = await rows(
-      `select status, greeting_state, marked_at, settled_at from restro.song_requests where id = $1`,
-      [id],
-    )
-    expect(request).toMatchObject({ status: 'played', greeting_state: 'refused' })
-    const [support] = await rows(
-      `select amount_minor::int as amount, greeting_minor::int as greeting, withdrawn_at
-         from restro.song_supports where song_request_id = $1`,
-      [id],
-    )
-    // 500 for the song and 300 for the greeting are held together.
-    expect(support).toMatchObject({ amount: 800, greeting: 300 })
+    // A greeting is not a song, so one greeting may not hang off another.
+    const words = await orderGreeting('cal', 'Words of their own')
+    expect(await run(greetingOrder('cal', WORDS, words), guest())).toMatchObject({
+      status: 'refused',
+      code: 'attachment_not_a_song',
+    })
 
-    const asRow = {
-      status: 'played' as const,
-      markedAt: new Date(Date.now() - MARK_UNDO_MS - 1000),
-      greetingState: 'refused' as const,
-    }
-    const heldSupport = {
-      withdrawnAt: null,
-      amountMinor: 800,
-      greetingMinor: 300,
-      greetingState: null,
-    }
-    // Once the undo has run out, the worker takes the song's price and nothing of the greeting's:
-    // the rest of the hold is let go at the provider.
-    expect(songCaptureMinor(asRow, heldSupport)).toBe(500)
-    expect(songPaymentStep(asRow, heldSupport, new Date())).toBe('capture')
+    // A song that has already played has no reading left to join: the order is refused rather
+    // than quietly read on its own (D203).
+    const gone = await askSong('cal', 'Charlie')
+    await accepted({ type: 'songs.mark_played', songRequestId: gone }, person(djId))
+    expect(await run(greetingOrder('cal', WORDS, gone), guest())).toMatchObject({
+      status: 'refused',
+      code: 'attachment_settled',
+    })
 
-    // Both are in the Log, as two lines, and the greeting's words are in neither.
-    const log = await rows(
-      `select kind, to_state, details::text as details from restro.log_entries
-        where song_request_id = $1`,
-      [id],
-    )
-    expect(
-      log.some((row) => row.kind === 'song_request.greeting' && row.to_state === 'refused'),
-    ).toBe(true)
-    expect(log.some((row) => row.kind === 'song_request.status' && row.to_state === 'played')).toBe(
-      true,
-    )
-    expect(JSON.stringify(log)).not.toContain('Ana')
-
-    // The guest is told which: his song played, his greeting was refused.
-    const mine = (await guestRead('bea')).mine.find((row) => row.id === id)
-    expect(mine).toMatchObject({ status: 'played', greeting: 'refused' })
+    // The attachment that is their own waiting song is taken, and the DJ sees what it names.
+    const mine = await askSong('cal', 'Alpha')
+    const greeting = await orderGreeting('cal', 'With this one, please', mine)
+    const tray = (await readQueue()).greetings.find((row) => row.id === greeting)
+    expect(tray?.attachedTo).toMatchObject({ songRequestId: mine, title: 'Alpha' })
   })
 
-  it('a song the DJ will not play releases the greeting with it', async () => {
-    const id = await askSong('cal', 'Charlie', WORDS)
-    await accepted({ type: 'songs.approve_greeting', songRequestId: id }, person(djId))
+  it('takes a greeting’s money on its own said-mark and on nothing else', async () => {
+    const song = await askSong('eve', 'Bravo')
+    const greeting = await orderGreeting('eve', 'Words for Eve', song)
+
+    // Before the mark, both holds wait: the greeting's own tap is the only thing that can take it.
+    expect(await paymentStepOf(greeting, afterUndo())).toMatchObject({ step: 'wait' })
+    expect(await paymentStepOf(song, afterUndo())).toMatchObject({ step: 'wait' })
+
+    await accepted({ type: 'songs.mark_played', songRequestId: greeting }, person(djId))
+    // The greeting's whole hold is taken once the guest's undo has run out, and no part of it is
+    // kept back for anything else: a greeting is one order, whole.
+    expect(await paymentStepOf(greeting, afterUndo())).toEqual({
+      step: 'capture',
+      amountMinor: 300,
+    })
+    // The song it named is untouched by that tap: still unsettled with the DJ, waiting to be
+    // played, and still holding its own money.
+    const [songRow] = await rows(
+      'select status, settled_at from restro.song_requests where id = $1',
+      [song],
+    )
+    expect(songRow).toMatchObject({ status: 'with_dj', settled_at: null })
+    expect(await paymentStepOf(song, afterUndo())).toMatchObject({ step: 'wait' })
+
+    // And the greeting's own row is ended by it, with the attachment it was ordered with intact.
+    const [row] = await rows(
+      'select status, attached_to_id, settled_at from restro.song_requests where id = $1',
+      [greeting],
+    )
+    expect(row).toMatchObject({ status: 'played', attached_to_id: song })
+    expect(row?.settled_at).not.toBeNull()
+  })
+
+  it('plays a song whose greeting is still unsaid and takes the song’s money alone', async () => {
+    const song = await askSong('fay', 'Charlie')
+    const greeting = await orderGreeting('fay', 'Words for Fay', song)
+    await accepted({ type: 'songs.mark_played', songRequestId: song }, person(djId))
+
+    // The song's price, and only the song's price: there is no greeting riding on this hold.
+    expect(await paymentStepOf(song, afterUndo())).toEqual({ step: 'capture', amountMinor: 500 })
+    // The greeting is where it was — waiting for the DJ, holding its own money, due its own mark.
+    const [row] = await rows('select status, settled_at from restro.song_requests where id = $1', [
+      greeting,
+    ])
+    expect(row).toMatchObject({ status: 'waiting', settled_at: null })
+    expect(await paymentStepOf(greeting, afterUndo())).toMatchObject({ step: 'wait' })
+    expect((await readQueue()).greetings.map((r) => r.id)).toContain(greeting)
+  })
+
+  it('releases a greeting the DJ will not read at once, with its reason', async () => {
+    const id = await orderGreeting('gus', 'Words from Gus')
     await accepted(
-      { type: 'songs.mark_not_played', songRequestId: id, reason: 'not_my_set' },
+      { type: 'songs.mark_not_played', songRequestId: id, reason: 'not_for_tonight' },
       person(djId),
     )
-    const [request] = await rows(
-      'select status, greeting_state, marked_at from restro.song_requests where id = $1',
+    const [row] = await rows(
+      'select status, reason, settled_at from restro.song_requests where id = $1',
       [id],
     )
-    expect(request?.status).toBe('not_played')
-    const step = songPaymentStep(
-      { status: 'not_played', markedAt: null, greetingState: 'approved' },
-      { withdrawnAt: null, amountMinor: 800, greetingMinor: 300, greetingState: null },
-      new Date(),
-    )
-    expect(step).toBe('release')
-  })
-
-  it('a free-standing greeting refused is released whole and ends', async () => {
-    const id = await askGreeting('dee', WORDS)
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: id }, person(djId))
-    const [request] = await rows('select status, reason from restro.song_requests where id = $1', [
-      id,
-    ])
-    expect(request).toMatchObject({ status: 'refused', reason: 'greeting_refused' })
-    const read = await readQueue()
-    expect(read.toAnswer.map((row) => row.id)).not.toContain(id)
-    const mine = (await guestRead('dee')).mine.find((row) => row.id === id)
-    expect(mine).toMatchObject({ kind: 'greeting', greeting: 'refused', status: 'refused' })
-  })
-
-  it('shows a guest the amount held, once, for a song with a greeting and for one on its own', async () => {
-    const tied = await askSong('eve', 'Bravo', 'Hi from Eve')
-    const alone = await askGreeting('eve', 'Another from Eve')
-    const read = await guestRead('eve')
-    for (const [id, held] of [
-      [tied, 800],
-      [alone, 400],
-    ] as const) {
-      const shown = read.mine.find((row) => row.id === id)?.amountMinor
-      const [payment] = await rows(
-        'select amount_minor::int as amount from restro.payments where song_request_id = $1',
-        [id],
-      )
-      expect(shown).toBe(held)
-      expect(shown).toBe(payment?.amount)
-    }
-  })
-
-  it('refuses a second ask on a free-standing greeting and opens no payment row for it (#748)', async () => {
-    const id = await askGreeting('gus', 'Words from Gus')
-    const supporterAction = randomUUID()
-    const result = await run(
-      {
-        type: 'song_request.support',
-        actionId: supporterAction,
-        sessionHash: sessionOf('hugo'),
-        songRequestId: id,
-        handleHash: handleOf('hugo'),
-      },
-      guest(),
-    )
-    expect(result).toMatchObject({ status: 'refused', code: 'not_supportable' })
-
-    // The point of the ticket: nothing of the second guest's money is held for a place that does
-    // not exist. The asker's own hold is the only payment row this greeting ever had, and nothing
-    // carries the refused `song_supports` row's action id.
-    const held = await rows(
-      'select id, action_id from restro.payments where song_request_id = $1',
-      [id],
-    )
-    expect(held).toHaveLength(1)
-    expect(held.map((row) => row.action_id)).not.toContain(supporterAction)
-    // No `song_supports` row for them either, and the count the DJ orders by never moved.
-    const supports = await rows(
-      'select guest_session_hash from restro.song_supports where song_request_id = $1',
-      [id],
-    )
-    expect(supports.map((row) => row.guest_session_hash)).toEqual([sessionOf('gus')])
-    const [request] = await rows('select supporters from restro.song_requests where id = $1', [id])
-    expect(request?.supporters).toBe(1)
-
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: id }, person(djId))
+    expect(row).toMatchObject({ status: 'not_played', reason: 'not_for_tonight' })
+    expect(row?.settled_at).not.toBeNull()
+    // At once: a refusal has no undo window to wait out, so the money goes back on this tick.
+    expect(await paymentStepOf(id, new Date())).toMatchObject({ step: 'release' })
+    expect((await readQueue()).greetings.map((r) => r.id)).not.toContain(id)
+    // Ordering another is the whole of the guest's side of it (D203): no re-send, no second try.
+    const again = await orderGreeting('gus', 'Words from Gus, again')
+    expect(again).not.toBe(id)
   })
 
   it('shows no greeting text to anyone but the DJ: not to the guest, not in the Log, not to a role without the queue', async () => {
-    const id = await askGreeting('fay', 'Secret words for Fay')
-    // The guest's own read carries a state and no words at all.
-    expect(JSON.stringify(await guestRead('fay'))).not.toContain('Secret words')
+    const id = await orderGreeting('hil', 'Secret words for Hil')
+    // The guest's own read carries their order and never the words back.
+    expect(JSON.stringify(await guestRead('hil'))).not.toContain('Secret words')
     // The DJ's screen is the one place the words show.
-    const read = await readQueue()
-    expect(read.toAnswer.find((row) => row.id === id)?.greetingText).toBe('Secret words for Fay')
-    // The Log, the venue's other screen, holds the request's id and state and never the words.
+    expect((await readQueue()).greetings.find((row) => row.id === id)?.greetingText).toBe(
+      'Secret words for Hil',
+    )
+    // The Log, the venue's other screen, holds the order's id and state and never the words.
     const log = await rows(`select * from restro.log_entries where song_request_id = $1`, [id])
     expect(JSON.stringify(log)).not.toContain('Secret words')
     // A waiter's account reads nothing of the queue.
@@ -384,5 +420,76 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       actor: { kind: 'user', userId: waiterId, sessionId: 'sess-waiter' },
     })
     expect(refused).toEqual({ ok: false, code: 'permission_denied' })
+  })
+
+  it('refuses a second ask on a greeting and opens no payment row for it (#748)', async () => {
+    const id = await orderGreeting('gus', 'More words from Gus')
+    const supporterAction = randomUUID()
+    const result = await run(
+      {
+        type: 'song_request.support',
+        actionId: supporterAction,
+        sessionHash: sessionOf('ivo'),
+        songRequestId: id,
+        handleHash: handleOf('ivo'),
+      },
+      guest(),
+    )
+    expect(result).toMatchObject({ status: 'refused', code: 'not_supportable' })
+
+    // The point of that ticket: nothing of the second guest's money is held for a place that does
+    // not exist. The order's own hold is the only payment row it ever had, and nothing carries the
+    // refused action's id.
+    const held = await rows(
+      'select id, action_id from restro.payments where song_request_id = $1',
+      [id],
+    )
+    expect(held).toHaveLength(1)
+    expect(held.map((row) => row.action_id)).not.toContain(supporterAction)
+    const supports = await rows(
+      'select guest_session_hash from restro.song_supports where song_request_id = $1',
+      [id],
+    )
+    expect(supports.map((row) => row.guest_session_hash)).toEqual([sessionOf('gus')])
+    const [request] = await rows('select supporters from restro.song_requests where id = $1', [id])
+    expect(request?.supporters).toBe(1)
+  })
+
+  // Last, because it changes what the venue charges for a greeting and leaves it given away.
+  it('counts the window from the greeting’s own payment, and from its ask where it is given away', async () => {
+    const paid = await orderGreeting('jan', 'Words from Jan')
+    const [window] = await rows(
+      `select r.release_by - p.created_at = make_interval(mins => $2) as from_payment,
+              r.release_by - r.asked_at = make_interval(mins => $2) as from_ask
+         from restro.song_requests r
+         join restro.payments p on p.song_request_id = r.id
+        where r.id = $1`,
+      [paid, RELEASE_MINUTES],
+    )
+    // One clock (D200, D203): the venue's window from this greeting's own payment. The order and
+    // its hold are written in one transaction, so that is the same moment as the ask — and it is
+    // the payment that the window is counted from, which is what the sweep then reads.
+    expect(window).toMatchObject({ from_payment: true, from_ask: true })
+
+    // Where the venue gives greetings away there is no payment at all, and the ask is the clock.
+    await accepted(
+      {
+        type: 'song_prices.set',
+        requestMinor: 500,
+        tiedGreetingMinor: null,
+        freeGreetingMinor: null,
+      },
+      person(ownerId),
+    )
+    await accepted({ type: 'song_settings.set', freeStandaloneGreetingsOn: true }, person(ownerId))
+    const free = await orderGreeting('jan', 'Free words from Jan')
+    const [given] = await rows(
+      `select r.is_free, r.amount_minor::int as amount,
+              r.release_by - r.asked_at = make_interval(mins => $2) as from_ask,
+              (select count(*)::int from restro.payments where song_request_id = r.id) as payments
+         from restro.song_requests r where r.id = $1`,
+      [free, RELEASE_MINUTES],
+    )
+    expect(given).toMatchObject({ is_free: true, amount: 0, from_ask: true, payments: 0 })
   })
 })

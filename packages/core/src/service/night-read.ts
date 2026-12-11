@@ -29,6 +29,7 @@ import {
   sentOrders,
   serviceDays,
   sharedDevices,
+  songRequests,
   staffMembers,
   venueRoles,
   venues,
@@ -618,6 +619,11 @@ export interface LogLine {
   readonly paymentId: string | null
   /** The song request a song payment's line is about (#796): such a payment has no table. */
   readonly songRequestId?: string | null
+  /**
+   * What the request this line is about is: a song, or a greeting of its own (D203). Null for every
+   * line that names no request, and for one whose request has since been erased.
+   */
+  readonly songKind?: string | null
   readonly fromState: string | null
   readonly toState: string | null
   readonly reason: string | null
@@ -799,6 +805,10 @@ export async function readLog(
         reference: sentOrders.reference,
         paymentId: logEntries.paymentId,
         songRequestId: logEntries.songRequestId,
+        // A greeting is its own order (D203), and its lines are its own words: the Log reads the
+        // kind off the request the entry names rather than off the entry, so every line of it —
+        // the oldest included — is told apart by the same fact.
+        songKind: songRequests.kind,
         fromState: logEntries.fromState,
         toState: logEntries.toState,
         reason: logEntries.reason,
@@ -812,6 +822,7 @@ export async function readLog(
       .leftJoin(venueTables, eq(venueTables.id, logEntries.tableId))
       .leftJoin(sentOrders, eq(sentOrders.id, logEntries.sentOrderId))
       .leftJoin(payments, eq(payments.id, logEntries.paymentId))
+      .leftJoin(songRequests, eq(songRequests.id, logEntries.songRequestId))
       .where(
         and(
           eq(logEntries.venueId, reader.venue.id),
@@ -956,6 +967,7 @@ export async function readLog(
             reference: row.reference ?? null,
             paymentId: row.paymentId,
             songRequestId: row.songRequestId,
+            songKind: row.songKind,
             fromState: row.fromState,
             toState: row.toState,
             reason: row.reason,

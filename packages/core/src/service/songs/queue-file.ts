@@ -21,9 +21,9 @@
 //
 // **One definition of the queue.** The places here are counted over the same order the DJ's screen
 // and the guest's own slice are read in (`queueOrder`), over every waiting *song* of the night. A
-// free-standing greeting is not one: it has its own list beside the songs (D169), its words wait
-// for the DJ's eyes (D167) and its title is nobody's, so it is neither counted nor published. So
-// the number this file gives a guest is the same number his own endpoint gives him, and the two
+// greeting is not one: it is its own order with its own tray beside the songs (D203), it is read
+// out rather than played and it has no title to publish, so it is neither counted nor published. So
+// the number this file gives a guest is the same number their own endpoint gives them, and the two
 // surfaces can never disagree.
 
 import {
@@ -56,7 +56,7 @@ import { queueOrder } from './rows'
 export interface SongQueueFileRow {
   readonly id: string
   readonly kind: string
-  /** Our own record of the song (D173); null on a free-standing greeting, which names none. */
+  /** Our own record of the song (D173); null on a greeting, which names none. */
   readonly title: string | null
   readonly artist: string | null
   readonly supporters: number
@@ -79,7 +79,7 @@ export interface SongQueueFileInput {
   readonly showNames: boolean
 }
 
-/** A row we hold a song for: a free-standing greeting is not one, and neither is a row with no title. */
+/** A row we hold a song for: a greeting order is not one, and neither is a row with no title. */
 type PublishableRow = SongQueueFileRow & { readonly title: string; readonly artist: string }
 
 /** A row is publishable when it is a song we hold a title and an artist for (D173). */
@@ -113,8 +113,8 @@ function entryOf(row: PublishableRow, place: number | null, showNames: boolean):
  * The file from the rows: pure, and the only place that decides what the room may read. The places
  * are the positions among the waiting *songs*, counted over every one of them and not only the
  * published ones (a song we hold no title for still has its place), so this file and D121's
- * endpoint always say the same number (see this file's head). A free-standing greeting is no song
- * and costs no place, whatever this is handed: the rule does not rest on the read having filtered.
+ * endpoint always say the same number (see this file's head). A greeting is no song and costs no
+ * place, whatever this is handed: the rule does not rest on the read having filtered.
  */
 export function songQueueFileOf(input: SongQueueFileInput): SongQueueFile {
   const waiting: SongQueueEntry[] = []
@@ -201,7 +201,7 @@ export async function readSongQueueFile(
       eq(songRequests.serviceDate, night),
       isNull(songRequests.settledAt),
       eq(songRequests.status, 'waiting'),
-      // A free-standing greeting is no place in the song queue (D169): it runs on its own list, so
+      // A greeting is no place in the song queue (D203): it is its own order in its own tray, so
       // it is neither counted here nor in the guest's own endpoint, and the two still agree.
       eq(songRequests.kind, 'song'),
     )

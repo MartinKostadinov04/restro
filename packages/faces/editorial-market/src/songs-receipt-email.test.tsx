@@ -31,10 +31,8 @@ const LANGUAGES: readonly (readonly [string, Locale])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: false,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: false,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -63,16 +61,9 @@ const binding = (over: Partial<SongsBinding> = {}, state: SongsState = STATE): S
   setName: vi.fn(),
   email: '',
   setEmail: vi.fn(),
-  greeting: '',
-  setGreeting: vi.fn(),
-  standaloneGreeting: '',
-  setStandaloneGreeting: vi.fn(),
-  askGreeting: vi.fn(),
-  resendGreeting: vi.fn(),
-  sentGreetingWords: () => undefined,
-  resendTiedGreeting: vi.fn(),
-  resendingTied: null,
-  buyGreeting: vi.fn(),
+  greetingWords: '',
+  setGreetingWords: vi.fn(),
+  orderGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
   refusal: null,
@@ -176,18 +167,14 @@ describe.each(LANGUAGES)('the optional email on the pay step, in %s', (_name, lo
     expect(document.activeElement).toBe(field())
   })
 
-  it('is the last field of the step, with only the standing hints after it', () => {
-    draw(locale, {}, { ...STATE, tiedGreetings: true })
-    const greeting = screen.getByLabelText(words.greetingLabel)
-    const order = [...document.querySelectorAll('input, textarea, button')]
-    expect(order.indexOf(field())).toBeGreaterThan(order.indexOf(greeting))
-    expect(order.indexOf(field())).toBeLessThan(order.indexOf(sendButton()))
-  })
-
-  it('falls straight after the name where the venue takes no greetings', () => {
+  // A greeting is its own order with its own step (D203), so the name is the only field before
+  // this one and only the standing hints stand between it and the send.
+  it('is the last field of the step, straight after the name', () => {
     draw(locale)
-    const order = [...document.querySelectorAll('input, textarea')]
-    expect(order.indexOf(field())).toBe(order.indexOf(screen.getByLabelText(words.nameLabel)) + 1)
+    const order = [...document.querySelectorAll('input, textarea, button')]
+    expect(order.indexOf(field())).toBeLessThan(order.indexOf(sendButton()))
+    const fields = [...document.querySelectorAll('input, textarea')]
+    expect(fields.indexOf(field())).toBe(fields.indexOf(screen.getByLabelText(words.nameLabel)) + 1)
   })
 
   it('asks as before with the field empty, and with an address in it', () => {

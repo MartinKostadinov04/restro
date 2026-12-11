@@ -8,18 +8,12 @@ import { getPool } from '../db'
 
 /** One request on the DJ's screen. */
 export interface DjRequest {
-  /**
-   * What a tap on this item names: the request's `sq_` id, or — on a greeting a backer bought
-   * (D200) — that backing's own `sb_` id, which is the only handle the screen has on that row
-   * (rule 3). `backingId` says which, and the action routes on it.
-   */
+  /** What a tap on this item names: the request's own `sq_` id, a greeting's as much as a song's. */
   readonly id: string
-  /** The backing this greeting belongs to (`sb_`), or null where the greeting is the asker's. */
-  readonly backingId: string | null
   /** Whether the song is with the DJ: which refusal the toast says turns on it, not on tied/free. */
   readonly withDj: boolean
-  /** The words of the greetings backers bought on this song and the DJ approved, oldest first. */
-  readonly backingGreetings: readonly string[]
+  /** A song or a greeting, each its own order with its own two taps (D203). */
+  readonly kind: 'song' | 'greeting'
   readonly title: string | null
   readonly artist: string | null
   readonly supporters: number
@@ -27,6 +21,15 @@ export interface DjRequest {
   readonly guestName: string | null
   /** The greeting's words: the DJ sees them before they are read (D167's condition). */
   readonly greetingText: string | null
+  /**
+   * The song this greeting asks to be read with (D203), where the guest named one. A request to
+   * the DJ and nothing more: it holds no song back and carries no money rule of its own.
+   */
+  readonly attachedTo: {
+    readonly songRequestId: string
+    readonly title: string | null
+    readonly artist: string | null
+  } | null
 }
 
 /** The DJ's screen, as the client draws it. */
@@ -38,11 +41,9 @@ export interface DjView {
   readonly requestsOpen: boolean
   readonly autoStopped: boolean
   readonly awaitingSetSize: number
-  /** Greetings waiting for his answer; their songs are not in the set until he approves. */
-  readonly toAnswer: readonly DjRequest[]
-  /** The songs with him now, in no order (row 1.7). */
+  /** The songs with them now, in no order (row 1.7). */
   readonly set: readonly DjRequest[]
-  /** Free-standing greetings with him, oldest first (D169). */
+  /** The greetings waiting for them, oldest first: a tray and not a ranked queue (D203). */
   readonly greetings: readonly DjRequest[]
   /** The requests behind the set, in place order. */
   readonly queue: readonly DjRequest[]
@@ -54,15 +55,15 @@ export interface DjView {
 
 const requestOf = (request: SongQueueRead['set'][number]): DjRequest => ({
   id: request.id,
-  backingId: request.backingId,
   withDj: request.withDj,
-  backingGreetings: request.backingGreetings,
+  kind: request.kind,
   title: request.title,
   artist: request.artist,
   supporters: request.supporters,
   isFree: request.isFree,
   guestName: request.guestName,
   greetingText: request.greetingText,
+  attachedTo: request.attachedTo,
 })
 
 /** The shape the screen draws, from the service read. */
@@ -73,7 +74,6 @@ export function djViewOf(read: SongQueueRead): DjView {
     requestsOpen: read.requestsOpen,
     autoStopped: read.autoStopped,
     awaitingSetSize: read.awaitingSetSize,
-    toAnswer: read.toAnswer.map(requestOf),
     set: read.set.map(requestOf),
     greetings: read.greetings.map(requestOf),
     queue: read.queue.map(requestOf),

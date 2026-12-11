@@ -21,8 +21,6 @@ const actions = vi.hoisted(() => ({
   markPlayedAction: vi.fn(),
   markNotPlayedAction: vi.fn(),
   undoMarkAction: vi.fn(),
-  answerGreetingAction: vi.fn(),
-  answerBackingGreetingAction: vi.fn(),
   setDoorAction: vi.fn(),
   songQueueAction: vi.fn(),
 }))
@@ -30,24 +28,31 @@ vi.mock('@/server/songs/actions', () => actions)
 
 const request = (id: string, title: string | null, over: Partial<DjRequest> = {}): DjRequest => ({
   id,
-  backingId: null,
   withDj: false,
-  backingGreetings: [],
+  kind: 'song',
   title,
   artist: title === null ? null : 'An Artist',
   supporters: 1,
   isFree: false,
   guestName: null,
   greetingText: null,
+  attachedTo: null,
   ...over,
 })
 
 /**
- * A greeting a backer bought on a song the DJ already has (D200, #1028): its own item, named by its
- * own `sb_` id, standing on a song in the DJ's set.
+ * A greeting order of its own (D203): its own `sq_` id, its own words, no title of a song's, and
+ * at most one song of this guest's own it asks to be read with.
  */
-const backing = (id: string, title: string, over: Partial<DjRequest> = {}): DjRequest =>
-  request(id, title, { backingId: id, withDj: true, ...over })
+const greeting = (id: string, words: string, over: Partial<DjRequest> = {}): DjRequest =>
+  request(id, null, { kind: 'greeting', greetingText: words, ...over })
+
+/** The song a greeting names, as the tray card reads it: a request to the DJ and nothing more. */
+const withSong = (songRequestId: string, title: string) => ({
+  songRequestId,
+  title,
+  artist: 'An Artist',
+})
 
 const VIEW: DjView = {
   requestsOn: true,
@@ -55,15 +60,11 @@ const VIEW: DjView = {
   requestsOpen: true,
   autoStopped: false,
   awaitingSetSize: 3,
-  toAnswer: [
-    request('sq_g1', 'Gift song', { greetingText: 'For Maria' }),
-    request('sq_g2', null, { greetingText: 'Cheers' }),
+  set: [request('sq_a', 'Alpha', { supporters: 3 }), request('sq_b', 'Bravo')],
+  greetings: [
+    greeting('sq_r', 'Hello window table'),
+    greeting('sq_g1', 'For Maria', { attachedTo: withSong('sq_b', 'Bravo') }),
   ],
-  set: [
-    request('sq_a', 'Alpha', { supporters: 3 }),
-    request('sq_b', 'Bravo', { greetingText: 'Happy birthday' }),
-  ],
-  greetings: [request('sq_r', null, { greetingText: 'Hello window table' })],
   queue: [request('sq_q1', 'Queue one'), request('sq_q2', 'Queue two')],
   waiting: 7,
   played: 48,
@@ -85,8 +86,6 @@ beforeEach(() => {
   actions.markPlayedAction.mockResolvedValue(ok)
   actions.markNotPlayedAction.mockResolvedValue(ok)
   actions.undoMarkAction.mockResolvedValue(ok)
-  actions.answerGreetingAction.mockResolvedValue(ok)
-  actions.answerBackingGreetingAction.mockResolvedValue(ok)
   actions.setDoorAction.mockResolvedValue(ok)
   actions.songQueueAction.mockResolvedValue({ ok: true, view: VIEW })
 })
@@ -99,18 +98,41 @@ describe('the DJ’s screen', () => {
     expect(screen.queryByTestId('closed-banner')).toBeNull()
   })
 
-  it('shows the greetings waiting, the set, the greetings to read and the queue by place', () => {
+  it('shows the set, the tray of greetings and the queue by place', () => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
-    expect(screen.getAllByTestId('to-answer-row')).toHaveLength(2)
     expect(screen.getAllByTestId('set-card')).toHaveLength(2)
-    expect(screen.getByTestId('greeting-card').textContent).toContain('Hello window table')
+    const cards = screen.getAllByTestId('greeting-card')
+    expect(cards).toHaveLength(2)
+    // The tray is oldest first and not a ranked queue (D203), so no card carries a place number.
+    expect((cards[0] as HTMLElement).textContent).toContain('Hello window table')
     const first = screen.getAllByTestId('queue-row')[0] as HTMLElement
     expect(first.textContent).toContain('1')
     expect(first.textContent).toContain('Queue one')
-    // A greeting's words are on the card before they are read.
-    const bravo = screen.getAllByTestId('set-card')[1] as HTMLElement
-    expect(within(bravo).getByTestId('greeting-text').textContent).toContain('Happy birthday')
     expect((screen.getAllByTestId('set-card')[0] as HTMLElement).textContent).toContain('3 guests')
+  })
+
+  // A greeting is its own order (D203), so its words are on its own card and never on the card of
+  // the song it names: the DJ answers each on the card it belongs to, and the song's two taps are
+  // about the song alone.
+  it('keeps every greeting’s words off the cards of the songs in the set', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    for (const card of screen.getAllByTestId('set-card')) {
+      expect(within(card).queryByTestId('greeting-text')).toBeNull()
+      expect(card.textContent).not.toContain('For Maria')
+    }
+    const named = screen.getAllByTestId('greeting-card')[1] as HTMLElement
+    expect(within(named).getByTestId('greeting-text').textContent).toContain('For Maria')
+  })
+
+  // The song a greeting asks to be read with, where the guest named one: on the greeting's own
+  // card, as a note to the DJ (D203). A greeting read on its own names nothing.
+  it('names the song a greeting asks to be read with, and nothing on one of its own', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const cards = screen.getAllByTestId('greeting-card')
+    expect(within(cards[1] as HTMLElement).getByTestId('greeting-with').textContent).toBe(
+      'Greeting with Bravo',
+    )
+    expect(within(cards[0] as HTMLElement).queryByTestId('greeting-with')).toBeNull()
   })
 
   it('marks a song played in one tap, and the toast offers the Undo for the whole minute', async () => {
@@ -160,131 +182,38 @@ describe('the DJ’s screen', () => {
     expect(toast.success.mock.calls[0]?.[1]).not.toHaveProperty('action')
   })
 
-  it('refuses a greeting and keeps the song in two taps, approves it in one', async () => {
+  // The same two taps as a song's (D203): "Read out" is the greeting's said-mark, which is what
+  // takes its money, and "Won't read" is its refusal. There is no approve-and-refuse pair of its
+  // own any more, and no third command: the greeting's own `sq_` id goes to the song's marks.
+  it('marks a greeting read out in one tap, by its own id', async () => {
     const user = userEvent.setup()
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
-    const row = screen.getAllByTestId('to-answer-row')[0] as HTMLElement
+    const card = screen.getAllByTestId('greeting-card')[0] as HTMLElement
     const count = countTaps()
-    await user.click(within(row).getByTestId('greeting-refuse'))
-    await user.click(await screen.findByTestId('greeting-refuse-confirm'))
-    expect(count.taps).toBe(2)
-    expect(actions.answerGreetingAction).toHaveBeenCalledWith({
-      venueId: VENUE,
-      songRequestId: 'sq_g1',
-      approve: false,
-    })
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Greeting refused. The song stays in the queue.',
-        expect.anything(),
-      ),
-    )
-
-    count.taps = 0
-    await user.click(within(row).getByTestId('greeting-approve'))
+    await user.click(within(card).getByTestId('card-played'))
     expect(count.taps).toBe(1)
-    expect(actions.answerGreetingAction).toHaveBeenLastCalledWith({
+    expect(actions.markPlayedAction).toHaveBeenCalledWith({
       venueId: VENUE,
-      songRequestId: 'sq_g1',
-      approve: true,
+      songRequestId: 'sq_r',
     })
   })
 
-  it('a refused free-standing greeting says the request is closed and its money released', async () => {
+  it('takes "won’t read" in two taps, with one of the two reasons that mean something for words', async () => {
     const user = userEvent.setup()
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
-    const row = screen.getAllByTestId('to-answer-row')[1] as HTMLElement
-    await user.click(within(row).getByTestId('greeting-refuse'))
-    await user.click(await screen.findByTestId('greeting-refuse-confirm'))
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Greeting refused. The request is closed and its money released.',
-        expect.anything(),
-      ),
-    )
-  })
-
-  // A greeting a backer bought (D200, #1028): its own item, its own target, and a refusal that says
-  // what is true of a song already in the set — never "stays in the queue", where it is not.
-  it("answers a backer's greeting by its own id, and its refusal keeps the song in the set", async () => {
-    const user = userEvent.setup()
-    const theirs = backing('sb_one', 'Bravo', { greetingText: 'For Nadia', guestName: 'Jana' })
-    const view = { ...VIEW, toAnswer: [...VIEW.toAnswer, theirs] }
-    // The screen reads the night again after every write, so the read has to hold this item too:
-    // otherwise the row would leave the screen between the two taps below.
-    actions.songQueueAction.mockResolvedValue({ ok: true, view })
-    renderWithIntl(<DjScreen venueId={VENUE} initial={view} />)
-    const rows = screen.getAllByTestId('to-answer-row')
-    expect(rows).toHaveLength(3)
-    const row = rows[2] as HTMLElement
-    // Its own item, with its own words and the name this guest chose (D171).
-    expect(row.getAttribute('data-request-id')).toBe('sb_one')
-    expect(within(row).getByTestId('greeting-text').textContent).toContain('For Nadia')
-    expect(row.textContent).toContain('Greeting with Bravo')
-    expect(row.textContent).toContain('From Jana')
-
+    const card = screen.getAllByTestId('greeting-card')[0] as HTMLElement
     const count = countTaps()
-    await user.click(within(row).getByTestId('greeting-refuse'))
-    await user.click(await screen.findByTestId('greeting-refuse-confirm'))
+    await user.click(within(card).getByTestId('card-not-played'))
+    // A greeting is not in anybody's library and cannot have played a moment ago, so its menu
+    // offers the two reasons that are about words.
+    expect(screen.queryByTestId('reason-not_in_library')).toBeNull()
+    await user.click(await screen.findByTestId('reason-not_for_tonight'))
     expect(count.taps).toBe(2)
-    // The backing's own command, and never the request's: the two are never read for each other.
-    expect(actions.answerBackingGreetingAction).toHaveBeenCalledWith({
+    expect(actions.markNotPlayedAction).toHaveBeenCalledWith({
       venueId: VENUE,
-      songBackingId: 'sb_one',
-      approve: false,
+      songRequestId: 'sq_r',
+      reason: 'not_for_tonight',
     })
-    expect(actions.answerGreetingAction).not.toHaveBeenCalled()
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Greeting refused. The song stays in your set.',
-        expect.anything(),
-      ),
-    )
-
-    await user.click(within(row).getByTestId('greeting-approve'))
-    expect(actions.answerBackingGreetingAction).toHaveBeenLastCalledWith({
-      venueId: VENUE,
-      songBackingId: 'sb_one',
-      approve: true,
-    })
-  })
-
-  // Two greetings on one song read as two items under the same heading, so each item's buttons are
-  // described by that item's own words: "Approve greeting" twice would tell them apart for nobody.
-  it("tells two greetings on one song apart for a screen reader, by each item's own words", () => {
-    const askers = request('sq_b', 'Bravo', { greetingText: 'Happy birthday' })
-    const theirs = backing('sb_one', 'Bravo', { greetingText: 'For Nadia' })
-    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, toAnswer: [askers, theirs] }} />)
-    const described = screen.getAllByTestId('to-answer-row').map((row) => {
-      const approve = within(row).getByTestId('greeting-approve')
-      const words = document.getElementById(approve.getAttribute('aria-describedby') ?? '')
-      return words?.textContent
-    })
-    expect(described[0]).toContain('Happy birthday')
-    expect(described[1]).toContain('For Nadia')
-    expect(
-      within(screen.getAllByTestId('to-answer-row')[1] as HTMLElement)
-        .getByTestId('greeting-refuse')
-        .getAttribute('aria-describedby'),
-    ).toBe('sb_one:words')
-  })
-
-  // "Your set" lists each greeting on a song with its own line: the asker's, and every one a backer
-  // bought that the DJ has approved (D200).
-  it('lists every greeting on a song in the set with its own line', () => {
-    const card = request('sq_b', 'Bravo', {
-      greetingText: 'Happy birthday',
-      withDj: true,
-      backingGreetings: ['For Nadia', 'And from Kiril'],
-    })
-    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, set: [card] }} />)
-    const lines = within(screen.getByTestId('set-card'))
-      .getAllByTestId('greeting-text')
-      .map((line) => line.textContent)
-    expect(lines).toHaveLength(3)
-    expect(lines[0]).toContain('Happy birthday')
-    expect(lines[1]).toContain('For Nadia')
-    expect(lines[2]).toContain('And from Kiril')
   })
 
   it('marks played a request further down the queue in two taps', async () => {
@@ -350,7 +279,6 @@ describe('the DJ’s screen', () => {
         initial={{
           ...VIEW,
           requestsOpen: false,
-          toAnswer: [],
           set: [],
           greetings: [],
           queue: [],
@@ -363,8 +291,25 @@ describe('the DJ’s screen', () => {
     expect(screen.getByTestId('dj-empty').textContent).toContain('Open requests')
   })
 
+  // The night's figure is songs alone (D203), so what the queue does not show is counted against
+  // the songs on the screen — the set and the queue — and never against the tray of greetings.
   it('says how many more are waiting than the queue lists', () => {
-    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, waiting: 7 + 20 }} />)
+    const songs = VIEW.set.length + VIEW.queue.length
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, waiting: songs + 20 }} />)
+    expect(screen.getByTestId('queue-more').textContent).toContain(
+      '20 more requests are not shown.',
+    )
+  })
+
+  it('counts no greeting against that figure, however full the tray is', () => {
+    const songs = VIEW.set.length + VIEW.queue.length
+    const tray = Array.from({ length: 5 }, (_, index) =>
+      greeting('sq_t' + String(index), 'Words ' + String(index)),
+    )
+    renderWithIntl(
+      <DjScreen venueId={VENUE} initial={{ ...VIEW, greetings: tray, waiting: songs + 20 }} />,
+    )
+    expect(screen.getAllByTestId('greeting-card')).toHaveLength(5)
     expect(screen.getByTestId('queue-more').textContent).toContain(
       '20 more requests are not shown.',
     )
@@ -380,7 +325,7 @@ describe('the DJ’s screen', () => {
 
 describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
   const MARK = 'song-source-mark'
-  const SECTIONS = ['to-answer', 'set', 'greetings', 'queue']
+  const SECTIONS = ['set', 'greetings', 'queue']
   const mark = () => screen.getAllByTestId(MARK)
 
   it('shows the mark exactly once, linked out, with the shell’s own file for each scheme', () => {
@@ -402,24 +347,21 @@ describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
     expect(light?.getAttribute('alt')).toBe('developed with YouTube')
   })
 
-  const NONE = { toAnswer: [], set: [], greetings: [], queue: [] }
-  const tied = request('sq_t', 'Tied song', { greetingText: 'Hi' })
-  const untied = request('sq_u', null, { greetingText: 'Cheers' })
+  const NONE = { set: [], greetings: [], queue: [] }
+  const named = greeting('sq_t', 'Hi', { attachedTo: withSong('sq_s', 'Tango') })
+  const alone = greeting('sq_u', 'Cheers')
 
   it.each([
     ['only the set', { set: [request('sq_a', 'Alpha')] }],
     ['only the queue', { queue: [request('sq_q', 'Queue one')] }],
-    ['only a greeting with a song tied to it, waiting to be answered', { toAnswer: [tied] }],
+    ['only a greeting that names the song it asks to be read with', { greetings: [named] }],
     ['the set and the greetings with an empty queue', { set: VIEW.set, greetings: VIEW.greetings }],
   ] as const)('shows the mark on a night of %s', (_name, over) => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...VIEW, ...NONE, ...over, waiting: 1 }} />)
     expect(mark()).toHaveLength(1)
   })
 
-  it.each([
-    ['only free-standing greetings', { greetings: [untied] }],
-    ['only an untied greeting waiting to be answered', { toAnswer: [untied] }],
-  ] as const)(
+  it.each([['only greetings read on their own', { greetings: [alone] }]] as const)(
     'shows no mark on a night of %s: no title of the provider is on it',
     (_name, over) => {
       renderWithIntl(
@@ -449,7 +391,7 @@ describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
       expect(within(screen.getByTestId(id)).queryAllByTestId(MARK), id).toHaveLength(0)
       expect(screen.getByTestId(id).querySelector('img'), id).toBeNull()
     }
-    for (const id of ['to-answer-row', 'set-card', 'greeting-card', 'queue-row']) {
+    for (const id of ['set-card', 'greeting-card', 'queue-row']) {
       for (const row of screen.getAllByTestId(id)) expect(row.querySelector('img'), id).toBeNull()
     }
     for (const item of document.querySelectorAll('li')) {
@@ -462,7 +404,7 @@ describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
     renderWithIntl(
       <DjScreen
         venueId={VENUE}
-        initial={{ ...VIEW, toAnswer: [], set: [], greetings: [], queue: [], waiting: 0 }}
+        initial={{ ...VIEW, set: [], greetings: [], queue: [], waiting: 0 }}
       />,
     )
     expect(screen.getByTestId('dj-empty')).toBeTruthy()

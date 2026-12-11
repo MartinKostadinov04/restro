@@ -23,10 +23,8 @@ const LANGUAGES: readonly (readonly [string, Locale, string, string])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: true,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -49,8 +47,7 @@ const song = (over: Partial<Mine> = {}): Mine => ({
   ownFree: over.isFree ?? false,
   status: 'played',
   place: null,
-  greeting: null,
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: 'captured',
   reason: null,
@@ -68,7 +65,6 @@ const alone = (over: Partial<Mine> = {}): Mine =>
     kind: 'greeting',
     title: null,
     artist: null,
-    greeting: 'approved',
     amountMinor: 400,
     ...over,
   })
@@ -95,16 +91,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   setName: vi.fn(),
   email: '',
   setEmail: vi.fn(),
-  greeting: '',
-  setGreeting: vi.fn(),
-  standaloneGreeting: '',
-  setStandaloneGreeting: vi.fn(),
-  askGreeting: vi.fn(),
-  resendGreeting: vi.fn(),
-  sentGreetingWords: () => undefined,
-  resendTiedGreeting: vi.fn(),
-  resendingTied: null,
-  buyGreeting: vi.fn(),
+  greetingWords: '',
+  setGreetingWords: vi.fn(),
+  orderGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
   refusal: null,
@@ -178,7 +167,7 @@ describe.each(LANGUAGES)('in %s', (_name, locale, greetingLabel, songLabel) => {
       expect(document.querySelector('[data-song-greeting]')).toBeNull()
     })
 
-    it('on its own, with the venue taking no free-standing price: no button at all', () => {
+    it('on its own, with the venue pricing no greeting: no button at all', () => {
       draw(locale, alone(stage), { price: { ...STATE.price!, freeGreetingMinor: null } })
       expect(anotherButtons(greetingLabel, songLabel)).toEqual([])
     })
@@ -205,18 +194,6 @@ describe.each(LANGUAGES)('in %s', (_name, locale, greetingLabel, songLabel) => {
       }
     })
 
-    it('a song row with a greeting tied to it: the song button and the search, never the greeting one', () => {
-      for (const freeStandingGreetings of [true, false]) {
-        const { unmount } = draw(locale, song({ ...stage, greeting: 'approved' }), {
-          freeStandingGreetings,
-        })
-        expect(anotherButtons(greetingLabel, songLabel)).toEqual([songLabel])
-        fireEvent.click(screen.getByRole('button', { name: songLabel }))
-        expect(document.activeElement?.getAttribute('data-song-search')).not.toBeNull()
-        unmount()
-      }
-    })
-
     it('a song row offers no button once songs cannot be asked for', () => {
       draw(locale, song(stage), { door: 'closed' })
       expect(anotherButtons(greetingLabel, songLabel)).toEqual([])
@@ -228,38 +205,16 @@ describe.each(LANGUAGES)('in %s', (_name, locale, greetingLabel, songLabel) => {
     expect(anotherButtons(greetingLabel, songLabel)).toEqual([])
   })
 
-  describe('an ended greeting on its own, panel drawn', () => {
-    const resend = stringsFor(locale).songs.mine.greetingResend
-    const refused = alone({ status: 'refused', moneyState: 'released', greeting: 'refused' })
-
-    it('refused: the re-send is there and the generic button gives way (D169)', () => {
-      draw(locale, refused, {})
-      // Two facts, not a count: a count would fail for the wrong reason once the row gains a control.
-      expect(screen.queryByRole('button', { name: resend })).not.toBeNull()
-      expect(screen.queryByRole('button', { name: greetingLabel })).toBeNull()
-      expect(screen.queryByRole('button', { name: songLabel })).toBeNull()
-    })
-
-    it('refused: the re-send and the generic button are never drawn together', () => {
-      // Guards only that pair being one; the facts above are the real assertions.
-      draw(locale, refused, {})
-      const both = screen
-        .getAllByRole('button')
-        .filter((button) => [resend, greetingLabel].includes(button.textContent ?? ''))
-      expect(both).toHaveLength(1)
-    })
-
+  describe('an ended greeting of its own, panel drawn', () => {
     it.each([
-      ['swept, greeting waiting', { status: 'swept', greeting: 'waiting' }],
-      [
-        'withdrawn, greeting approved',
-        { status: 'withdrawn', greeting: 'approved', withdrawn: true },
-      ],
-      ['released, greeting approved', { status: 'released', greeting: 'approved' }],
-    ] as const)('not refused (%s): still offers another greeting', (_what, over) => {
+      ['not read out', { status: 'not_played' }],
+      ['withdrawn', { status: 'withdrawn', withdrawn: true }],
+      ['released', { status: 'released' }],
+      ['swept', { status: 'swept' }],
+    ] as const)('%s: offers another greeting and never a song', (_what, over) => {
       draw(locale, alone({ moneyState: 'released', ...over }), {})
       expect(screen.queryByRole('button', { name: greetingLabel })).not.toBeNull()
-      expect(screen.queryByRole('button', { name: resend })).toBeNull()
+      expect(screen.queryByRole('button', { name: songLabel })).toBeNull()
     })
   })
 })

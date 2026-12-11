@@ -79,10 +79,8 @@ export interface AskForSongInput extends Scope {
   readonly actionId: string
   /** The sha-256 of the session cookie (D165): the caller hashes it, the cookie is never stored. */
   readonly sessionHash: string
-  /** Left out for a greeting on its own (D169), which has no song under it. */
-  readonly songId?: string
+  readonly songId: string
   readonly guestName?: string | null
-  readonly greetingText?: string
   /**
    * The address the payment provider sends its own confirmation of the payment to, where this guest
    * left one (D189 points 1 and 2); null or left out for none. Restro sends no payment email of its
@@ -152,9 +150,8 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
       type: 'song_request.ask',
       actionId: input.actionId,
       sessionHash: input.sessionHash,
-      ...(input.songId === undefined ? {} : { songId: input.songId }),
+      songId: input.songId,
       ...(input.guestName == null ? {} : { guestName: input.guestName }),
-      ...(input.greetingText === undefined ? {} : { greetingText: input.greetingText }),
       ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
       handleHash: hashPaymentHandle(handle),
     },
@@ -233,41 +230,16 @@ export async function withdrawSong(pool: DbPool, input: WithdrawSongInput): Prom
   return result
 }
 
-/** What a guest's phone sends to put new words on his own refused tied greeting (D185). */
-export interface ResendGreetingInput extends Scope {
-  readonly sessionHash: string
-  readonly songRequestId: string
-  readonly greetingText: string
-}
-
-/**
- * Sends his refused tied greeting again with new words, once, while its song still waits (D185).
- * It makes no payment handle: the re-send opens no payment and takes no hold.
- */
-export async function resendGreeting(
-  pool: DbPool,
-  input: ResendGreetingInput,
-): Promise<ServiceResult> {
-  const { result } = await applyService(
-    pool,
-    {
-      type: 'song_request.resend_greeting',
-      sessionHash: input.sessionHash,
-      songRequestId: input.songRequestId,
-      greetingText: input.greetingText,
-    },
-    guestContext(input),
-    optionsOf(input),
-  )
-  return result
-}
-
-/** What a guest's phone sends to buy the words to go with a song the DJ already has (D200). */
-export interface BuyBackingGreetingInput extends Scope {
+/** What a guest's phone sends to order a greeting (D203). */
+export interface OrderGreetingInput extends Scope {
   readonly actionId: string
   readonly sessionHash: string
-  readonly songRequestId: string
   readonly greetingText: string
+  /**
+   * One of their own songs tonight, to be read with (D203), or left out for a greeting read on its
+   * own. It changes nothing about the money: the attachment is a request to the DJ.
+   */
+  readonly attachedToId?: string
   /**
    * The address the payment provider sends its own confirmation of the payment to, where this
    * guest left one (D189 points 1 and 2); null or left out for none. The command keeps it only
@@ -277,25 +249,24 @@ export interface BuyBackingGreetingInput extends Scope {
 }
 
 /**
- * Buys the words to go with a song the DJ already has, on this guest's own backing of it (D200,
- * #1065 point 2): the send from the offer the tap's answer carried. A handle is minted as the ask
- * mints one, because the words are the venue's to charge for — and where the venue gives this kind
- * away the command opens no payment, so none is handed out (`madeAPayment`). The command reads
- * what the greeting costs itself: nothing of the price is sent from the page.
+ * Orders a greeting (D203): its own order, with its own price and its own hold, taken when the DJ
+ * marks it said. A handle is minted as the ask mints one — and where the venue gives greetings away
+ * the command opens no payment, so none is handed out (`madeAPayment`). The command reads what a
+ * greeting costs itself: nothing of the price is sent from the page.
  */
-export async function buyBackingGreeting(
+export async function orderGreeting(
   pool: DbPool,
-  input: BuyBackingGreetingInput,
+  input: OrderGreetingInput,
 ): Promise<GuestSongResult> {
   const handle = randomBytes(16).toString('base64url')
   const { result } = await applyService(
     pool,
     {
-      type: 'song_request.buy_backing_greeting',
+      type: 'song_request.order_greeting',
       actionId: input.actionId,
       sessionHash: input.sessionHash,
-      songRequestId: input.songRequestId,
       greetingText: input.greetingText,
+      ...(input.attachedToId === undefined ? {} : { attachedToId: input.attachedToId }),
       ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
       handleHash: hashPaymentHandle(handle),
     },
@@ -336,21 +307,16 @@ export interface GuestSongRequest {
   /** Where it stands among the waiting; null with the DJ now, on a free request, or once settled. */
   readonly place: number | null
   /**
-   * Where **this guest's own** greeting stands, and null where they have none. A guest who backed a
-   * song the DJ already had and bought a greeting for it carries theirs on their own backing row
-   * (D200), the asker carries theirs on the request, and a backer who bought none has none — the
-   * asker's words are not theirs to be told about.
+   * On a greeting of their own: the song they asked it to be read with (D203), named by that
+   * request's own `sq_` id, which is a row of this list too — they asked for that song or joined
+   * it. Null on a greeting ordered on its own and on every song. **A request to the DJ and not a
+   * promise**: the greeting's own state is what this row says, and the song's is on its own row.
    */
-  readonly greeting: 'waiting' | 'approved' | 'refused' | null
+  readonly attachedToId: string | null
   /**
-   * Their own refused greeting was already sent again once (D185): the second refusal is final.
-   * Follows the same ownership as `greeting`.
-   */
-  readonly greetingResent: boolean
-  /**
-   * A free-standing greeting's standing in its own list: how many greetings the DJ approved before
-   * it still wait to be read. Null on a song, on a greeting nobody has approved, and once it is
-   * over (D169: it shows "waiting to be read" and how many are ahead, never a place in the queue).
+   * A greeting's standing in the DJ's tray: how many greetings ordered before it are still waiting
+   * to be read (D203). Null on a song and once the greeting is over — a greeting has no place in
+   * the queue, so what it shows is how many are ahead and never a number of its own.
    */
   readonly ahead: number | null
   /** This guest's own payment state (`held`, `captured`, `released`, …); null on a free request. */
@@ -393,14 +359,23 @@ export interface GuestSongsRead {
   /** The one price; null while the venue has set none (a free-only venue). */
   readonly price: {
     readonly requestMinor: number
-    readonly tiedGreetingMinor: number | null
     readonly freeGreetingMinor: number | null
     readonly currency: string
   } | null
-  readonly tiedGreetings: boolean
+  /**
+   * The venue takes greetings at all (D169's switch). A greeting is one order whether a song of
+   * theirs is named with it or not (D203), so there is one switch and one price on this screen —
+   * and one of each in the venue's record once #1089 has collapsed what D169's two kinds left
+   * (D204). Until then either of the two switches offers greetings and either price may hold the
+   * one value, read here exactly as the order command reads them, so what the phone quotes is what
+   * the order is written at.
+   */
   readonly freeStandingGreetings: boolean
-  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
-  readonly freeTiedGreetings: boolean
+  /**
+   * Whether a greeting may be given at no charge where no price is set (D196); off by default.
+   * Either of the venue's two switches says so until #1089 collapses them: each carried the rule
+   * for one of D169's kinds, and D203 merged the kinds (D204).
+   */
   readonly freeStandaloneGreetings: boolean
   /** The venue has opened the second door: a guest may choose a free request beside a price (D162). */
   readonly freeRequests: boolean
@@ -436,8 +411,8 @@ export interface GuestSongsRead {
 
 /**
  * What one of their requests is shown as holding, in minor units (rule 8). The `song_supports`
- * row's amount already holds the greeting's share (`song_supports_greeting_minor`), so it is the
- * whole of the hold and nothing is added to it (#735); a free request holds nothing.
+ * row's amount is the whole of one order's hold — a song's price, or a greeting's (D203) — so
+ * nothing is added to it (#735); a free request holds nothing.
  */
 export function shownMinorOf(row: {
   readonly isFree: boolean
@@ -445,10 +420,6 @@ export function shownMinorOf(row: {
 }): number {
   return row.isFree ? 0 : row.supportAmount
 }
-
-/** True when `value` is one of a statuses list's words. */
-const greetingOf = (state: string | null): GuestSongRequest['greeting'] =>
-  state === 'waiting' || state === 'approved' || state === 'refused' ? state : null
 
 /**
  * One report alert's `details` as his phone reads it. `details` is jsonb, so every field is checked
@@ -562,14 +533,10 @@ export async function readGuestSongs(
               // page.
               ownAsk: sql<boolean>`${songRequests.guestSessionHash} = ${input.sessionHash}`,
               settledAt: songRequests.settledAt,
-              greetingState: songRequests.greetingState,
-              greetingResent: songRequests.greetingResent,
-              // A greeting of this guest's own, which only a backer has: bought for a song the DJ
-              // already had, it lives on their own backing row and not on the request (D200). The
-              // state is null exactly while the words are (`song_supports_greeting_state`), so it
-              // is also the answer to whether they have one at all.
-              ownGreetingState: songSupports.greetingState,
-              ownGreetingResent: songSupports.greetingResent,
+              // The song a greeting of theirs asks to be read with (D203). The words themselves are
+              // not selected: this list says what each of their orders is doing, and a guest who
+              // typed the words has them.
+              attachedToId: songRequests.attachedToId,
               supportAmount: songSupports.amountMinor,
               currency: songRequests.currency,
               withdrawnAt: songSupports.withdrawnAt,
@@ -658,8 +625,8 @@ export async function readGuestSongs(
           )
           .orderBy(...queueOrder(), asc(songRequests.id))
       : []
-    // The venue's free-standing greetings the DJ approved and has not read, oldest first (D169),
-    // read only when one of his is among them: he is told how many are ahead of his, and no more.
+    // The venue's greetings the DJ has not marked yet, oldest first (D203), read only when one of
+    // this guest's own is among them: they are told how many are ahead of theirs, and no more.
     const reading = mine.some(
       (row) => row.kind === 'greeting' && row.status === 'waiting' && row.withdrawnAt === null,
     )
@@ -673,7 +640,6 @@ export async function readGuestSongs(
               eq(songRequests.serviceDate, night),
               eq(songRequests.kind, 'greeting'),
               eq(songRequests.status, 'waiting'),
-              eq(songRequests.greetingState, 'approved'),
             ),
           )
           .orderBy(asc(songRequests.askedAt), asc(songRequests.id))
@@ -695,14 +661,16 @@ export async function readGuestSongs(
           ? null
           : {
               requestMinor: price.requestMinor,
-              tiedGreetingMinor: price.tiedGreetingMinor,
-              freeGreetingMinor: price.freeGreetingMinor,
+              // The tied price is the one that stands (D204): what a guest attaching a greeting to
+              // a song is quoted today, and so the value #1089 keeps. The order command prices from
+              // the same pair in the same order, which is what makes this a quote and not a guess.
+              freeGreetingMinor: price.tiedGreetingMinor ?? price.freeGreetingMinor,
               currency: price.currency,
             },
-      tiedGreetings: settings?.tiedGreetingsOn === true,
-      freeStandingGreetings: settings?.freeStandingGreetingsOn === true,
-      freeTiedGreetings: settings?.freeTiedGreetingsOn === true,
-      freeStandaloneGreetings: settings?.freeStandaloneGreetingsOn === true,
+      freeStandingGreetings:
+        settings?.tiedGreetingsOn === true || settings?.freeStandingGreetingsOn === true,
+      freeStandaloneGreetings:
+        settings?.freeTiedGreetingsOn === true || settings?.freeStandaloneGreetingsOn === true,
       freeRequests: freeDoorOpen,
       livePaid,
       showNames: settings?.showGuestNames !== false,
@@ -714,17 +682,6 @@ export async function readGuestSongs(
         const waitingNow = row.status === 'waiting' && !withdrawn
         // Their own ask only, so a guest reads neither the asker's report nor the venue's reply.
         const report = row.ownAsk ? (reportBySubject.get(row.id) ?? null) : null
-        // Whose greeting this row has, if anybody's: the backing row's where this guest bought one
-        // of their own (D200), the request's where they are the guest who asked, and none at all
-        // for a backer who bought none — being told "your greeting is waiting" about the asker's
-        // words would be a report of somebody else's greeting as theirs.
-        const ownGreeting = row.ownGreetingState !== null
-        const greetingState = ownGreeting
-          ? row.ownGreetingState
-          : row.ownAsk
-            ? row.greetingState
-            : null
-        const greetingResent = ownGreeting ? row.ownGreetingResent : row.greetingResent
         return {
           id: row.id,
           kind: row.kind === 'greeting' ? 'greeting' : 'song',
@@ -736,8 +693,10 @@ export async function readGuestSongs(
           // A free request shows no place at all (D165), and a request with the DJ has none: the
           // set has no order inside it, so none is invented (D164).
           place: waitingNow && !row.isFree && row.kind === 'song' ? placeOf(row.id) : null,
-          greeting: greetingOf(greetingState),
-          greetingResent: greetingState === null ? false : greetingResent,
+          // Their own greeting's attachment, and only on a row they ordered: a request they merely
+          // joined is in this list too, and its attachment, if it had one, would be another
+          // guest's (D165).
+          attachedToId: row.ownAsk ? row.attachedToId : null,
           ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
           moneyWasHeld: row.moneyWasHeld,

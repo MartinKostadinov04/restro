@@ -9,7 +9,7 @@ import { payments, songRequests, songs } from '@restro/db'
 /** The song request of a song payment. */
 export interface PaymentSong {
   readonly songRequestId: string
-  /** A free-standing greeting has no song (D169): it is named as a greeting. */
+  /** A greeting order has no song (D203): it is named as a greeting. */
   readonly greeting: boolean
   /** Null for a greeting, and for a song whose row has expired. */
   readonly title: string | null

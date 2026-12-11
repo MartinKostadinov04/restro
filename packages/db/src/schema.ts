@@ -4800,11 +4800,16 @@ export const musicVenueSearches = restro.table(
  * and a venue that has taken its price away has none at all: every request it takes is then free
  * (D196), which is why clearing ends the current row and writes no successor.
  *
- * Three prices, because D169 gives greetings their own: a plain request, a greeting tied to one, and
- * a free-standing greeting. A greeting price is independent of that kind's switch: nothing nulls it
- * when the kind goes off, and nothing needs to, because `ask` refuses a greeting at the switch
- * before it ever reads a price. So a price left behind a closed switch is inert, and #999 relies on
- * exactly that when it hands a remembered price back.
+ * Three prices, from the days D169 priced two kinds of greeting: a plain request, a greeting tied
+ * to one, and a greeting on its own. Since D203 a greeting is one order at one price, and the owner
+ * has had the question: it is the tied price that stands (D204, "Yes, one price"), because it is
+ * what a guest attaching a greeting to a song is quoted today. Until #1089 renames the surviving
+ * column, every reader of a greeting's price takes `tied_greeting_minor` and falls back to
+ * `free_greeting_minor`, so one venue's two values can never quote and charge differently.
+ * A greeting price is independent of the switch: nothing
+ * nulls it when greetings go off, and nothing needs to, because the greeting order is refused at
+ * the switch before it ever reads a price. So a price left behind a closed switch is inert, and
+ * #999 relies on exactly that when it hands a remembered price back.
  */
 export const songPrices = restro.table(
   'song_prices',
@@ -4887,21 +4892,32 @@ export const songSettings = restro.table(
     sameSongMinutes: integer('same_song_minutes').notNull().default(30),
     /** How long a held request may sit unplayed before it is released (D163; D171: 90). */
     releaseMinutes: integer('release_minutes').notNull().default(90),
-    /** Whether a greeting may be tied to a song request (D169; D171: off). */
+    /**
+     * The two switches D169's two kinds of greeting left, one each (D171: both off). A greeting is
+     * one order now (D203) and a venue has one switch for it (D204), so until #1089 collapses the
+     * pair every reader takes greetings on either: a venue that has only this one on takes
+     * greetings, and so does one with only the other.
+     */
     tiedGreetingsOn: boolean('tied_greetings_on').notNull().default(false),
-    /** Whether a greeting may be asked on its own (D169; D171: off). */
+    /** The other of the pair above: whether a greeting may be asked on its own (D169; D171: off). */
     freeStandingGreetingsOn: boolean('free_standing_greetings_on').notNull().default(false),
     /**
-     * Whether a greeting tied to a song may be given at no charge, which is what lets one ride on a
-     * free request (D196, built on D169's two switches). Off by default: the venue decides whether
-     * it gives a greeting away, and saying nothing is saying no.
+     * Whether a greeting tied to a song may be given at no charge where the venue has set no
+     * greeting price (D196, one switch for each of D169's two kinds). Off by default: the venue
+     * decides whether it gives a greeting away, and saying nothing is saying no. The column below
+     * it carried the same rule for the kind that stood on its own, and D203 merged the kinds, so
+     * until #1089 collapses the pair every reader gives a greeting away on either: a venue that
+     * gave either kind away has said yes to giving greetings away. The screen writes both to the
+     * same value, so that #1089's rename carries no stale choice.
      */
     freeTiedGreetingsOn: boolean('free_tied_greetings_on').notNull().default(false),
     /**
-     * The same for a greeting asked on its own (D196). **`free_` here means "at no charge"**, while
-     * the older `free_standing_greetings_on` beside it and `song_prices.free_greeting_minor` use
-     * "free-standing"/"free" for the *kind* — a greeting with no song under it. This column is that
-     * kind's no-charge switch, which is why it says `standalone` for the kind instead.
+     * The same for a greeting (D196). **`free_` here means "at no charge"**, while the older
+     * `free_standing_greetings_on` beside it and `song_prices.free_greeting_minor` took their
+     * "free" from the days a greeting could instead be tied to a song. This column is the no-charge
+     * switch, which is why it says `standalone` instead. Since D203 a greeting is one order, and
+     * since D204 one switch and one price: the four columns are read in pairs until #1089 makes
+     * them two, and the value that survives of the two prices is the tied one.
      */
     freeStandaloneGreetingsOn: boolean('free_standalone_greetings_on').notNull().default(false),
     /** Whether a guest's name may show at all; each guest still chooses his own (D162; D171: on). */
@@ -5013,9 +5029,6 @@ export const SONG_REQUEST_FINAL_STATUSES = [
   'swept',
 ] as const
 
-/** Where a greeting stands (D169): approve or refuse, and no revision loop. */
-export const SONG_GREETING_STATES = ['waiting', 'approved', 'refused'] as const
-
 /**
  * One song request (`sq_`, D162 to D170): what was asked for, what it costs, where it stands and
  * what the DJ did with it. One live request per song per night at a venue; a second guest asking
@@ -5046,25 +5059,31 @@ export const songRequests = restro.table(
     venueId: text('venue_id').notNull(),
     serviceDate: date('service_date', { mode: 'string' }).notNull(),
     kind: text('kind').notNull(),
-    /** The song asked for; null on a free-standing greeting, which has none (D169). */
+    /** The song asked for; null on a greeting order, which has none (D203). */
     songId: text('song_id'),
     /** The sha-256 of the asking guest's session cookie; the cookie is never stored (D165). */
     guestSessionHash: text('guest_session_hash').notNull(),
     /** The name that guest chose to show, or null for none (D162). Never a name he didn't give. */
     guestName: text('guest_name'),
-    /** The greeting to read out, tied or free-standing; null when there is none (D169). */
-    greetingText: text('greeting_text'),
-    /** `SONG_GREETING_STATES` while there is a greeting; null when there is none. */
-    greetingState: text('greeting_state'),
-    /** Who approved or refused the greeting (the service actor's text). */
-    greetingBy: text('greeting_by'),
-    greetingAt: timestamp('greeting_at', { withTimezone: true }),
     /**
-     * True once the guest has sent a refused greeting again (D185 part 3): one re-send per request,
-     * and the second refusal is final. It has to be stored because nothing else tells it: after the
-     * re-send the greeting reads `waiting` again, and after the second refusal `refused` again.
+     * The words of a greeting order; null on a song, which carries none (D203). A greeting is its
+     * own order with its own row, its own hold and its own mark, so these words are the order's own
+     * subject and not a field riding on a song: the row's `status`, `marked_at` and `marked_by`
+     * carry where the greeting stands, exactly as they do for a song.
      */
-    greetingResent: boolean('greeting_resent').notNull().default(false),
+    greetingText: text('greeting_text'),
+    /**
+     * The guest's own song request this greeting is to be read with, or null for one read on its
+     * own (D203). It is a request **to the DJ and not a promise**: nothing enforces that the
+     * greeting is read before, with or after its song, and a greeting never holds its song back.
+     *
+     * Not `song_id`: a greeting row may name no song (`song_requests_song_or_greeting`) and one
+     * live request per song per night is unique on that column
+     * (`song_requests_live_song_unique`), so the greeting would collide with the song request
+     * itself. The command checks that the song is this guest's own and still unplayed, and refuses
+     * the order rather than quietly reading the greeting alone (D203).
+     */
+    attachedToId: text('attached_to_id'),
     status: text('status').notNull().default('waiting'),
     /** The phone's action id (idempotency); cleared by the night's sweep (`song_night.sweep`). */
     actionId: text('action_id'),
@@ -5107,6 +5126,13 @@ export const songRequests = restro.table(
       columns: [t.tenantId, t.priceId],
       foreignColumns: [songPrices.tenantId, songPrices.id],
     }),
+    // The song a greeting is to be read with, within the tenant as every reference of this table
+    // is: `song_requests_tenant_id_id_unique` is the pair it points at.
+    foreignKey({
+      name: 'song_requests_attached_to_fk',
+      columns: [t.tenantId, t.attachedToId],
+      foreignColumns: [t.tenantId, t.id],
+    }),
     // One live request per song per night: a later ask for the same song is added to it (D166).
     // Once it is settled and the cooldown has passed, the song may be asked for again.
     uniqueIndex('song_requests_live_song_unique')
@@ -5119,6 +5145,10 @@ export const songRequests = restro.table(
     // The release sweep: the requests whose time is running out (D163). Since D193 a free request
     // carries a release time too, and it held nothing to release.
     index('song_requests_release_by_idx').on(t.releaseBy).where(sql`${t.releaseBy} is not null`),
+    // The greetings asked to be read with one song: the DJ's card reads them by this column.
+    index('song_requests_attached_to_idx')
+      .on(t.tenantId, t.attachedToId)
+      .where(sql`${t.attachedToId} is not null`),
     check('song_requests_id_format', sql`${t.id} ~ '^sq_[0-9A-Za-z]+$'`),
     check(
       'song_requests_song_id_format',
@@ -5130,33 +5160,28 @@ export const songRequests = restro.table(
     ),
     check('song_requests_kind', sql`${t.kind} in ${sqlWords(SONG_REQUEST_KINDS)}`),
     check('song_requests_status', sql`${t.status} in ${sqlWords(SONG_REQUEST_STATUSES)}`),
-    // A song request names its song; a free-standing greeting has no song and does have a text.
+    // A song request names its song and carries no words; a greeting order is words and no song.
+    // The words belong to the kind, which is what replaced the greeting's own state columns
+    // (`song_requests_greeting_state` and `song_requests_greeting_answered`, migration 0086): a
+    // song row with a greeting's words on it would be a greeting nothing can mark (D203).
     check(
       'song_requests_song_or_greeting',
-      sql`case when ${t.kind} = 'song' then ${t.songId} is not null else ${t.songId} is null and ${t.greetingText} is not null end`,
-    ),
-    // A greeting has a state exactly while it has a text, and an answered one says who and when.
-    check(
-      'song_requests_greeting_state',
-      sql`(${t.greetingText} is null) = (${t.greetingState} is null) and (${t.greetingState} is null or ${t.greetingState} in ${sqlWords(SONG_GREETING_STATES)})`,
+      sql`case when ${t.kind} = 'song' then ${t.songId} is not null and ${t.greetingText} is null else ${t.songId} is null and ${t.greetingText} is not null end`,
     ),
     check(
       'song_requests_greeting_text',
       sql`${t.greetingText} is null or length(btrim(${t.greetingText})) between 1 and 200`,
     ),
     check(
-      'song_requests_greeting_answered',
-      sql`(${t.greetingAt} is null) = (${t.greetingBy} is null) and (${t.greetingState} is null or ${t.greetingState} = 'waiting' or ${t.greetingAt} is not null)`,
+      'song_requests_attached_to_id_format',
+      sql`${t.attachedToId} is null or ${t.attachedToId} ~ '^sq_[0-9A-Za-z]+$'`,
     ),
-    // A greeting is sent again only while it has words to send again.
+    // Only a greeting is read with a song, and never with itself.
     check(
-      'song_requests_greeting_resent',
-      sql`not ${t.greetingResent} or ${t.greetingText} is not null`,
+      'song_requests_attached_to_greeting',
+      sql`${t.attachedToId} is null or ${t.kind} = 'greeting'`,
     ),
-    check(
-      'song_requests_greeting_by',
-      sql`${t.greetingBy} is null or ${t.greetingBy} ~ ${SERVICE_ACTOR_PATTERN}`,
-    ),
+    check('song_requests_attached_to_not_self', sql`${t.attachedToId} is distinct from ${t.id}`),
     check(
       'song_requests_guest_name',
       sql`${t.guestName} is null or length(btrim(${t.guestName})) between 1 and 40`,
@@ -5203,9 +5228,10 @@ export const songRequests = restro.table(
  * rows have no payment. Each guest chooses for themselves whether their name shows (D162), so the
  * name is here and not only on the request.
  *
- * One kind of row also carries **a greeting of its own** (D200): a guest who backs a song the DJ
- * already has pays nothing for the song and may buy a greeting to go with it, and that greeting's
- * words, state and money are all here. The request's greeting is the asker's and stays there.
+ * **No row carries a greeting** (D203): a greeting is its own order, on its own `song_requests`
+ * row, with its own hold and its own mark. The five greeting columns this table held for the one
+ * guest whose greeting was not the asker's went with migration 0086, and so did the care D200 asked
+ * for in reading two greeting states apart.
  *
  * This is the one row a guest's own phone reads: their session's sha-256 is the whole of their
  * identity, and nothing joins one session to another, to a table or to a person. The one address a
@@ -5291,49 +5317,15 @@ export const songSupports = restro.table(
     paymentId: text('payment_id'),
     /** Whether this `song_supports` row was free: the switch that says whether it has a payment. */
     isFree: boolean('is_free').notNull().default(false),
-    /**
-     * What this guest pays, in minor units; 0 when free (rule 8). The request's one price, plus the
-     * tied greeting's own price where this guest is the one who added a greeting (D169).
-     */
+    /** What this guest pays, in minor units; 0 when free (rule 8): the request's one price. */
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
     /**
-     * The part of `amount_minor` that pays for a tied greeting (D169: a greeting has its own price,
-     * separate from the request's). 0 on every other `song_supports` row. "Refusing a greeting
-     * keeps the song. Only the greeting's money is released" — so a refused greeting is not a
-     * release of this whole hold: the capture takes `amount_minor - greeting_minor` and the rest of
-     * the hold goes back. Keeping the two parts apart on the row is what makes that a fact rather
-     * than a recomputation.
+     * The part of `amount_minor` that pays for a greeting, which on a greeting order is the whole
+     * of it and on a song is 0 (rule 8). Nothing reads it to decide money any more: a greeting is
+     * its own order, so a hold is captured or let go whole (`songPaymentStep`) and there is no
+     * share to keep back (D203). It is written and kept as the record of what a hold was for.
      */
     greetingMinor: bigint('greeting_minor', { mode: 'number' }).notNull().default(0),
-    /**
-     * The words of a greeting of **this guest's own**, on a song the DJ already has (D200); null on
-     * every other `song_supports` row, the asker's included — their greeting is the request's
-     * (`song_requests.greeting_text`), because a request is one guest's ask and carries theirs.
-     *
-     * A guest who backs a song already in the DJ's set is charged nothing for the song and offered a
-     * greeting to go with it instead (D199, D200). That greeting has nowhere else to live: a
-     * greeting row may not name a song (`song_requests_song_or_greeting`), only one live request per
-     * song per night exists (`song_requests_live_song_unique`), and the asker's own row is theirs.
-     * So the five columns the request carries for a greeting are mirrored here, with the same
-     * constraints, for the one guest whose greeting is not the request's.
-     *
-     * **The two are never read for each other.** `songCaptureMinor` reads this row's own state
-     * where it has one and the request's where it has none, so the asker's greeting being refused
-     * cannot reduce this guest's hold, nor the reverse (D200).
-     */
-    greetingText: text('greeting_text'),
-    /** `SONG_GREETING_STATES` while this row has a greeting of its own; null when it has none. */
-    greetingState: text('greeting_state'),
-    /** Who approved or refused this row's greeting (the service actor's text). */
-    greetingBy: text('greeting_by'),
-    greetingAt: timestamp('greeting_at', { withTimezone: true }),
-    /**
-     * True once the guest has sent this row's refused greeting again (D185 part 3): one re-send per
-     * row, and the second refusal is final. It has to be stored because nothing else tells it —
-     * after the re-send the greeting reads `waiting` again, and after the second refusal `refused`
-     * again — exactly as on the request (`song_requests.greeting_resent`).
-     */
-    greetingResent: boolean('greeting_resent').notNull().default(false),
     supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
     /** When this guest took their own ask back (D166), leaving the others' standing. */
     withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
@@ -5411,29 +5403,6 @@ export const songSupports = restro.table(
     check(
       'song_supports_greeting_minor',
       sql`${t.greetingMinor} >= 0 and ${t.greetingMinor} <= ${t.amountMinor}`,
-    ),
-    // The request's own five greeting checks, on the one row that may carry a greeting of its own
-    // (D200). A greeting has a state exactly while it has words, and an answered one says who and
-    // when; a greeting is sent again only while it has words to send again.
-    check(
-      'song_supports_greeting_state',
-      sql`(${t.greetingText} is null) = (${t.greetingState} is null) and (${t.greetingState} is null or ${t.greetingState} in ${sqlWords(SONG_GREETING_STATES)})`,
-    ),
-    check(
-      'song_supports_greeting_text',
-      sql`${t.greetingText} is null or length(btrim(${t.greetingText})) between 1 and 200`,
-    ),
-    check(
-      'song_supports_greeting_answered',
-      sql`(${t.greetingAt} is null) = (${t.greetingBy} is null) and (${t.greetingState} is null or ${t.greetingState} = 'waiting' or ${t.greetingAt} is not null)`,
-    ),
-    check(
-      'song_supports_greeting_resent',
-      sql`not ${t.greetingResent} or ${t.greetingText} is not null`,
-    ),
-    check(
-      'song_supports_greeting_by',
-      sql`${t.greetingBy} is null or ${t.greetingBy} ~ ${SERVICE_ACTOR_PATTERN}`,
     ),
     check(
       'song_supports_withdrawn_after_supported',

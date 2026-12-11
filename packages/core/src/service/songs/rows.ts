@@ -36,7 +36,6 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
 
-import { subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
 import { refused, type ServiceResult } from '../results'
 
@@ -70,16 +69,12 @@ export const SONG_REFUSALS = [
   'free_not_allowed',
   /** This guest already has as many free requests waiting as the venue allows (D193). */
   'free_limit_reached',
-  /** The venue takes no greeting of this kind (D169: each is switchable on its own). */
+  /** The venue takes no greetings (D203: a greeting is one thing, and one switch turns it on). */
   'greetings_off',
-  /** The venue has set no price for a greeting of this kind, so none can be taken (D169). */
-  'no_greeting_price',
   /**
-   * The greeting would be free, and the venue has not given this kind away: each kind has its own
-   * no-charge switch, off by default (D196 on D169). Not `no_greeting_price`, because no price is
-   * what is missing — the request itself is free, so there is no price for the greeting to ride on.
-   * It carries its own words on the guest's screen, which hold for either kind: a greeting sent on
-   * its own has no song to be told to ask for instead.
+   * The greeting would be free, and the venue has not given greetings away: the venue has set no
+   * greeting price, and its no-charge switch is off, which is the default because giving one away
+   * is the venue's to choose and saying nothing is saying no (D196, D203).
    */
   'free_greeting_not_allowed',
   /** Restro holds no such song: the search records it before a request may name it (D173). */
@@ -104,37 +99,31 @@ export const SONG_REFUSALS = [
   'not_supporting',
   /** The request has reached the DJ, so the guest can no longer take it back (D163, row 1.15). */
   'already_with_dj',
-  /** The request carries no greeting, so there is nothing to approve or refuse. */
-  'no_greeting',
   /** This venue has no such backing of a request tonight (#1028). */
   'backing_missing',
   /**
-   * The backing carries no greeting of its own, so there is nothing of this guest's to answer
-   * (#1028). Its own code and never `no_greeting`, which is the request's: the two greeting states
-   * are never read for each other (D200), and that holds for a refusal as much as for a capture.
-   * No tap reaches it — the screen gives a backing no button without words — so it is a race, and
-   * the screen has no words of its own for it yet (the wording owner's, asked on #1028).
+   * The song a greeting asks to be read with is not one of this guest's own, or this venue does not
+   * hold it tonight (D203): the two are one code, because a guest is told the same thing by both
+   * and neither says anything about somebody else's request.
+   *
+   * The four `attachment_` codes have no words on the guest's screen yet — Menu design writes them
+   * from D203, on the greeting screen's own ticket — so they read as `unavailable` until it does.
    */
-  'backing_no_greeting',
-  /** The greeting has already been answered (D169: approve or refuse, and no revision loop). */
-  'greeting_answered',
-  /** The greeting's words have not been through the DJ's eyes, so nothing of it can be read (D167). */
-  'greeting_unanswered',
+  'attachment_not_yours',
+  /** What the greeting asks to be read with is a greeting of this guest's, not a song (D203). */
+  'attachment_not_a_song',
   /**
-   * A refused tied greeting is sent again only while its song waits in the queue: once it is with the
-   * DJ, a re-send would pull it out of his set and keep it unplayable (D185 part 1).
+   * The song has already played, or ended some other way, so there is nothing left to read the
+   * greeting with (D203: an attachment no longer attachable refuses the order rather than quietly
+   * dropping, because the guest asked for words with that song).
    */
-  'greeting_with_dj',
+  'attachment_settled',
   /**
-   * The song left the DJ's set while this guest had the offer of a greeting open (D200, #1065): the
-   * DJ's undo, or a not-played mark. Back in the queue a song has one greeting and it is the
-   * asker's (D169), so there is nothing of this guest's to buy on it. Its own code because the
-   * screen says what happened in its own words: no code that already had words could, every one of
-   * them being about a request of this guest's own.
+   * This guest already has as many greetings waiting for the DJ as the platform allows
+   * (`GREETINGS_WAITING_PER_GUEST`, D203). It caps what is waiting and not what they may buy: a
+   * greeting the DJ has marked leaves room for the next one.
    */
-  'song_left_dj',
-  /** The one re-send of a refused greeting is already taken; the second refusal is final (D185 part 3). */
-  'greeting_resend_used',
+  'greeting_limit_reached',
   /** The request has no play-mark to undo. */
   'not_marked',
   /** The sixty seconds to undo the play-mark have passed (D164, row 1.20). */
@@ -186,6 +175,17 @@ export function refuse(code: SongRefusal | (string & {})): ServiceResult {
 export const MARK_UNDO_MS = 60_000
 
 /**
+ * How many greetings one guest may have waiting for the DJ at once (D203, the lead's call on it).
+ * A platform constant and not a venue switch, as the undo window above is: it is the length of
+ * what a DJ can read, the same everywhere.
+ *
+ * **It caps what is waiting, not what a guest may buy.** A greeting the DJ has marked — said or
+ * won't read — is no longer waiting and leaves room for the next one, so a guest may order as many
+ * through the night as they like.
+ */
+export const GREETINGS_WAITING_PER_GUEST = 3
+
+/**
  * Why a request did not play, as the short fixed list the DJ taps from (D167: "a short fixed reason
  * list, one tap"), plus the four the platform writes itself. Never free text, and never anything a
  * guest typed.
@@ -199,7 +199,11 @@ export const SONG_REASONS = [
   'not_for_tonight',
   /** The DJ could not find it in his own library. */
   'not_in_library',
-  /** The greeting's wording was refused (D169: "change the wording and send it again"). */
+  /**
+   * The greeting's wording was refused. Nothing writes it since D203: the DJ's "won't read" mark is
+   * the refusal now and carries one of `SONG_DJ_REASONS`. It stays because the rows of past nights
+   * hold it.
+   */
   'greeting_refused',
   /** The guest took his own request back while it was still waiting (D163, row 1.15). */
   'guest_withdrew',
@@ -539,64 +543,30 @@ export async function supportOf(
  * guest's own row alone. **This is the whole of the "a hold can only be captured by a
  * play-mark" rule** (#521's acceptance): `capture` is returned for a request marked played and for
  * nothing else, and not even for that while the sixty seconds to undo the mark are still running.
- * Every other outcome — not played, withdrawn, a free-standing greeting refused, the ninety-minute
- * release, the night's sweep — is `release`, which is a release and never a refund (decision log
- * row 1.18): nothing was taken, so there is nothing to give back.
+ * Every other outcome — not played, withdrawn, the ninety-minute release, the night's sweep — is
+ * `release`, which is a release and never a refund (decision log row 1.18): nothing was taken, so
+ * there is nothing to give back.
  *
  * A guest who took their own ask back is let go whatever the request does afterwards, so one
  * guest leaving never costs the others their place (D166).
+ *
+ * **A hold is taken whole or let go whole** (D203). It held one order's price — a song's, or a
+ * greeting's — and the mark on that order decides the whole of it: a greeting is its own order with
+ * its own mark now, so no part of one order's hold is ever kept back for another's words.
  */
 export function songPaymentStep(
-  request: Pick<SongRequest, 'status' | 'markedAt' | 'greetingState'>,
-  support: Pick<SongSupport, 'withdrawnAt' | 'amountMinor' | 'greetingMinor' | 'greetingState'>,
+  request: Pick<SongRequest, 'status' | 'markedAt'>,
+  support: Pick<SongSupport, 'withdrawnAt' | 'amountMinor'>,
   now: Date,
 ): 'capture' | 'release' | 'wait' {
   if (support.withdrawnAt !== null) return 'release'
   if (request.status === 'played') {
     if (request.markedAt === null) return 'wait'
     if (now.getTime() - request.markedAt.getTime() < MARK_UNDO_MS) return 'wait'
-    return songCaptureMinor(request, support) > 0 ? 'capture' : 'release'
+    return support.amountMinor > 0 ? 'capture' : 'release'
   }
   if (request.status === 'waiting' || request.status === 'with_dj') return 'wait'
   return 'release'
-}
-
-/**
- * How much of one guest's hold is taken when the song plays. The whole of it, except where the
- * DJ refused a greeting tied to the song (D169: "Refusing a greeting keeps the song. Only the
- * greeting's money is released"): then the greeting's own share stays behind and the song's price
- * alone is taken. A free-standing greeting refused has no song under it, so nothing is left to take
- * and the hold goes back whole.
- *
- * **Two greetings may stand on one song, and each decides its own hold alone** (D200). A guest who
- * backs a song the DJ already has pays nothing for the song and may buy a greeting of their own,
- * which lives on their `song_supports` row (`greeting_state` there) and not on the request. So this
- * reads **that** row's state where it has one, and the request's — the asker's — where it has none.
- * The asker's greeting being refused cannot reduce a backer's hold, nor the reverse.
- *
- * The two kinds are read with different tests, and the difference is a fact about each:
- *
- * - **The asker's greeting** gates its own song, so it is answered before the song can be played at
- *   all (`markSongPlayed` refuses `greeting_unanswered`). `refused` is therefore the only state
- *   that can reach a capture, and the whole hold is taken for every other.
- * - **A backer's greeting** gates nothing: the song was already with the DJ when the words arrived,
- *   and it may be played with them still unread. So the greeting's share is taken only where the DJ
- *   **approved** those words — words nobody heard are never sold (D199's lead call, D163's release
- *   path). On that row the greeting is the whole hold, so the whole of it goes back.
- */
-export function songCaptureMinor(
-  request: Pick<SongRequest, 'greetingState'>,
-  support: Pick<SongSupport, 'amountMinor' | 'greetingMinor' | 'greetingState'>,
-): number {
-  const taken =
-    support.greetingState === null
-      ? request.greetingState !== 'refused'
-      : support.greetingState === 'approved'
-  if (taken) return support.amountMinor
-  // Rule 8: minor units are subtracted through the money module, which refuses a difference that
-  // would be negative. The table's own check already keeps a greeting inside its hold
-  // (`song_supports_greeting_minor`), so this throws only where that check was bypassed.
-  return subtractMinor(support.amountMinor, support.greetingMinor)
 }
 
 /** Owes the worker a step on every payment of this request that is not settled yet. */
@@ -986,8 +956,8 @@ export async function restateStandingMoney(
 }
 
 /**
- * The songs still waiting below the awaiting-play set, in queue order. A free-standing greeting is
- * never one of them: it runs on its own list, oldest first, and is not a place in a queue (D169).
+ * The songs still waiting below the awaiting-play set, in queue order. A greeting is never one of
+ * them: it is its own order in its own tray, oldest first, and no place in a queue (D203).
  */
 export async function waitingRequests(stx: ServiceTx, serviceDate: string): Promise<SongRequest[]> {
   return await stx.tx
@@ -1031,11 +1001,12 @@ export async function leaveAwaitingSet(stx: ServiceTx, requestId: string): Promi
  * Fills the awaiting-play set from the queue until it is as big as the venue allows (decision log
  * row 1.7: the working set fills itself, with no accept step for the DJ to tap). Called at the end
  * of every command that can change either side of it — a new request, a `song_supports` row, a
- * withdrawal, a mark, a greeting answered, a release, the sweep, a change to the set's size.
+ * withdrawal, a mark, a release, the sweep, a change to the set's size.
  *
- * A greeting nobody has approved yet never enters the set: nothing a guest typed is shown in the
- * room before the DJ has seen it (D167's condition, decision log rows 1.13 and 1.23). A tied
- * greeting's song waits with it, because one mark covers both (D169).
+ * Only songs are in it: a greeting is its own order and the DJ reads it from the greetings waiting
+ * for them, never out of this set (D203). Nothing a guest typed reaches the room before the DJ has
+ * seen it either way (D167's condition, decision log rows 1.13 and 1.23) — their own mark on the
+ * greeting is what carries that seeing now.
  *
  * The requests it promotes are written without a lock of their own, which is safe for one reason
  * only: the caller holds this night's row (see this file's head), so no second song transaction of
@@ -1050,11 +1021,9 @@ export async function fillAwaitingSet(
   const held = await awaitingCount(stx, night.serviceDate)
   const room = settings.awaitingSetSize - held
   if (room <= 0) return 0
-  const waiting = (await waitingRequests(stx, night.serviceDate)).filter(
-    // Only a greeting still waiting for his eyes keeps a request out: a refused one leaves its song
-    // standing (D169: "refusing a greeting keeps the song"), and the song takes its place.
-    (request) => request.greetingState !== 'waiting',
-  )
+  // `waitingRequests` is songs alone, so nothing a guest typed can enter the set (D203): a
+  // greeting never waits here and a song never waits for one.
+  const waiting = await waitingRequests(stx, night.serviceDate)
   const entering = waiting.slice(0, room)
   if (entering.length === 0) return 0
   let enteredNo = night.awaitingEntered
