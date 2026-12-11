@@ -17,7 +17,7 @@ import { svgFromDataUri } from '../src/tables/svg-uri'
 import { runScript, startScript } from './global-setup'
 import { addressOfVenue, type VenueAddress } from './menu-path'
 import { signInAs } from './sign-in'
-import { ADMIN_EMAIL, expectHydrated, GUEST_SLUG } from './support'
+import { ADMIN_EMAIL, expectHydrated, expectLayersClosed, GUEST_SLUG } from './support'
 
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
 const MEMBER_EMAIL = 'tables-member@demo-club.test'
@@ -138,10 +138,12 @@ async function addressOf(row: Locator): Promise<string> {
   const thumb = row.getByTestId('qr-thumb')
   // A click before React has hydrated the thumbnail opens nothing.
   await expectHydrated(thumb)
+  // A menu still closing (an area's or a table's "…") would take the Escape below.
+  await expectLayersClosed(page)
   await thumb.click()
   await expect(dialog).toBeVisible()
   const address = (await dialog.getByTestId('qr-dialog-address').textContent()) ?? ''
-  // Escape is heard once the dialog's layer has mounted, which is when focus moves into it.
+  // With no other layer on the page, Escape is the dialog's by the time focus moves into it.
   await expect(page.locator('[data-testid="qr-dialog"]:focus-within')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
