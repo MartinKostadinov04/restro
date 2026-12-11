@@ -487,6 +487,8 @@ const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
   item_unavailable: { end: 'item_unavailable', again: false },
   bill_changed: { end: 'check_failed', again: true },
   check_failed: { end: 'check_failed', again: true },
+  // D202: the card was refused before the close; the bill did not change. Another card may pay.
+  capture_refused: { end: 'no_receipt', again: true },
   isolate_refused: { end: 'isolate_refused', again: false },
   // The sent order is certainly not on the till, its lines back in the bag (D116): it can go again.
   not_on_till: { end: 'no_receipt', again: true },
@@ -497,7 +499,9 @@ const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
 
 /**
  * The screen for this phone's payment. Everything between the hold and the capture is one waiting
- * state with no step of the till named; only `captured` is ever drawn as paid. A release reason the
+ * state with no step of the till named; only money taken is ever drawn as paid: `captured`, or
+ * `unconfirmed` with the money taken before a close the POS did not confirm (D202), whose Paid
+ * screen says the waiter brings the receipt. A release reason the
  * guide has no words for is `other` (worded calmly with "Nothing was charged").
  */
 export function payScreen(payment: PaymentView): PayScreen {
@@ -518,6 +522,7 @@ export function payScreen(payment: PaymentView): PayScreen {
     case 'captured':
       return { kind: 'paid' }
     case 'unconfirmed':
+      return payment.taken ? { kind: 'paid' } : { kind: 'checking' }
     case 'stranded':
     case 'capture_failed':
       return { kind: 'checking' }

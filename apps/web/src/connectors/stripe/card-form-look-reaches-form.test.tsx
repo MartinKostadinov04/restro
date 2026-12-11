@@ -132,6 +132,7 @@ const paymentAnswer = (): GuestPaymentAnswer => ({
   tipMinor: 0,
   lines: [{ name: { en_US: 'House wine' }, quantity: '1', amountMinor: 2250 }],
   paidAt: null,
+  taken: false,
   receiptEmailed: null,
   timeZone: 'Europe/Sofia',
   form: { provider: 'sim-pay', values: { clientSecret: 'cs_test' }, confirmSeconds: 120 },

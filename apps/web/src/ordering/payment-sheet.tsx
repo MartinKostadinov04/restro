@@ -49,7 +49,8 @@ import { useTableName } from './table-name'
  * What the sheet needs of the screen: `can` and `device` decide whether "Not served" is offered and
  * whether the person's PIN is asked (a shared device); a caller that gives neither shows none.
  */
-type SheetFrame = Pick<Frame, 'venueId' | 'currency'> & Partial<Pick<Frame, 'can' | 'device'>>
+type SheetFrame = Pick<Frame, 'venueId' | 'currency' | 'source'> &
+  Partial<Pick<Frame, 'can' | 'device'>>
 
 /**
  * "Not served" on a paid line (the 11-18 refund decision, 148): the line's refund is asked once and
@@ -307,7 +308,7 @@ function Body({
                 step.kind === 'payment.answered'
                   ? answerKey === undefined
                     ? null
-                    : t(answerKey)
+                    : t(answerKey, { source: frame.source })
                   : stateWord === undefined
                     ? null
                     : `${t(stateWord)}${reasonWord === null ? '' : ` (${reasonWord})`}`

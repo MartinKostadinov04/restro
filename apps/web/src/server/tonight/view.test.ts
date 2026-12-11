@@ -1044,6 +1044,15 @@ describe('the money rows of "Needs you" (#115)', () => {
     expect(money('al_c')?.question).toBe('close')
   })
 
+  // D202: the card was charged before the close; the close not confirmed asks its own question.
+  it('words a payment taken before a close not confirmed as "Paid by card, bill not closed"', () => {
+    const v = view(
+      tonight({ alerts: [payAlert('al_p', 'payment_unconfirmed', { question: 'paid' })] }),
+    )
+    const money = v.rows.find((row) => row.id === 'al_p')?.money
+    expect(money).toMatchObject({ variant: 'question', question: 'paid' })
+  })
+
   it("names the hold's end in the venue's zone and a question from an earlier night", () => {
     const v = view(
       tonight({

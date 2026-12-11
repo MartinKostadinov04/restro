@@ -112,7 +112,12 @@ class Harness {
   }
 }
 
-type Bill = { state: string; rows: { article: string; note: string | null }[] }
+type Bill = {
+  state: string
+  rows: { article: string; note: string | null }[]
+  /** What was paid on the bill, in minor units: 0 when no close with a payment was sent. */
+  paidMinor: number
+}
 
 test.describe('the guest API', () => {
   let harness: Harness

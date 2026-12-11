@@ -326,21 +326,28 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
 }
 
 /** The word of the answer to a money alert: a payment answer, "Seen" for an acknowledgement. */
-function useAnswerWord() {
+function useAnswerWord(source: string) {
   const t = useTranslations('tonight')
   return (alert: MoneyAlertView, code: string) => {
     const key = PAYMENT_ANSWER_WORDS[code]
-    if (key !== undefined) return t(key)
+    if (key !== undefined) return t(key, { source })
     return t(alert.variant === 'stuck' ? 'ms_ok' : alert.variant === 'stopped' ? 'mc_ok' : 'mf_ok')
   }
 }
 
 /** Section 4: who answered what, and when. */
-export function NightMoneyAlerts({ alerts }: { alerts: readonly MoneyAlertView[] }) {
+export function NightMoneyAlerts({
+  alerts,
+  source,
+}: {
+  alerts: readonly MoneyAlertView[]
+  /** The POS' name for `{source}` in an answer's words. */
+  source: string
+}) {
   const t = useTranslations('tonight')
   const who = useWho()
   const tableName = useTableName()
-  const answerWord = useAnswerWord()
+  const answerWord = useAnswerWord(source)
   return (
     <ul className="divide-y rounded-lg border" data-testid="night-malerts-list">
       {alerts.map((alert) => {

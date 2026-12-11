@@ -15,6 +15,7 @@ import {
   type RecoveryRow,
   recoveryActions,
 } from '../src/jobs/payment-recovery'
+import { hasNextStep } from '../src/jobs/payments'
 
 const row = (partial: Partial<RecoveryRow>): RecoveryRow => ({
   kind: 'on_bill',
@@ -93,6 +94,39 @@ describe('one pass of the payment recovery', () => {
       expect(recoveryActions(row({ state: 'unconfirmed', reason, captureDue: true }))).toEqual([
         'check',
       ])
+    }
+  })
+
+  // D202: the money is taken before the close. Nothing is held any more, so no deadline is read
+  // back; the close still to send is taken on again like any step; asked, it waits for a person.
+  it('reads no deadline back once the money is taken, and sends the close still due', () => {
+    const taken = { capturedMinor: 2_200, captureDue: true }
+    for (const reason of ['close_unknown', 'close_refused']) {
+      expect(
+        recoveryActions(row({ state: 'unconfirmed', reason, ...taken, idleMs: 86_400_000 })),
+      ).toEqual([])
+    }
+    expect(recoveryActions(row({ state: 'checked', ...taken, idleMs: PAYMENT_STALE_MS }))).toEqual([
+      'prepare',
+    ])
+    // Not taken yet: the hold is read back as before.
+    for (const state of ['held', 'queued']) {
+      expect(recoveryActions(row({ state, captureDue: true, capturedMinor: null }))).toEqual([
+        'check',
+      ])
+    }
+  })
+
+  // D202 changes the bill's route only: a booking's prepayment and a song request's hold keep their
+  // own routes (#582, #523), whatever state or amount taken they show.
+  it('never routes a prepayment or a song payment through the bill route', () => {
+    for (const kind of ['prepayment', 'song_request']) {
+      for (const state of ['held', 'queued', 'isolated', 'checked', 'closed', 'unconfirmed']) {
+        for (const capturedMinor of [null, 2_200]) {
+          const payment = { kind, state, reason: null, paymentTableId: 'tb_x', capturedMinor }
+          expect(hasNextStep(payment), `${kind} ${state}`).toBe(false)
+        }
+      }
     }
   })
 

@@ -536,7 +536,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       )
     ).result
 
-  it('pays a sent order at Send: entered on a payment table, checked, closed and captured', async () => {
+  it('pays a sent order at Send: entered on a payment table, checked, captured, then closed', async () => {
     const id = await held()
     // The pay-first lines wait on the order, held for the payment, until the sent order is entered.
     expect(await orderLines()).toEqual([[2, id]])
@@ -552,10 +552,11 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       'createHold:done',
       'addLines:attempting',
       'addLines:done',
-      'payAndClose:attempting',
-      'payAndClose:done',
+      // D202: the money is taken before the close.
       'capture:attempting',
       'capture:done',
+      'payAndClose:attempting',
+      'payAndClose:done',
     ])
     // One sent order on one payment table, its first line naming the guest's table; the bill closed.
     const bills = paymentBills()
@@ -765,19 +766,30 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     it.each([
       ['before it lands', { on: 'closeBill', fault: { kind: 'hang' } }],
       ['after it landed', { on: 'closeBill', fault: { kind: 'landsThenHangs' } }],
-    ] as const)('the close, %s: unconfirmed with the hold kept', async (_, rule) => {
-      const id = await held()
-      fault(rule as FaultRule)
-      const row = await drive(id)
-      expect(row).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
-      await drive(id, 3)
-      expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
-      expect(calls('closeBill')).toBe(1)
-      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
-      // "Receipt printed": the sent order was closed at the till, so the hold is captured.
-      expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
-      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
-    })
+    ] as const)(
+      'the close, %s: unconfirmed with the money taken, never refunded',
+      async (_, rule) => {
+        const id = await held()
+        fault(rule as FaultRule)
+        const row = await drive(id)
+        // D202: the capture came before the close, so the question is "Paid by card, not closed".
+        expect(row).toMatchObject({
+          state: 'unconfirmed',
+          reason: 'close_unknown',
+          captured_minor: '2200',
+        })
+        await drive(id, 3)
+        expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
+        expect(calls('closeBill')).toBe(1)
+        expect(holdOf(id)).toEqual([
+          expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
+        ])
+        // "Receipt printed": the sent order was closed at the till; nothing more is taken.
+        expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+        expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+        expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      },
+    )
   })
 
   it('is not offered where the POS cannot open a bill that names itself', async () => {

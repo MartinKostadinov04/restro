@@ -46,7 +46,7 @@ const detail = (over: Partial<PaymentDetailView> = {}): PaymentDetailView => ({
   ...over,
 })
 
-const frame = { venueId: 'vn_0123456789ABCDEFGHIJKL', currency: 'EUR' }
+const frame = { venueId: 'vn_0123456789ABCDEFGHIJKL', currency: 'EUR', source: 'Till' }
 
 async function open(view: PaymentDetailView) {
   paymentDetailAction.mockResolvedValue({ ok: true, detail: view })

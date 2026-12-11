@@ -298,6 +298,7 @@ describe('the guest API wire shapes (#75)', () => {
         { name: { en_US: 'Gin tonic', bg_BG: 'Джин тоник' }, quantity: '2', amountMinor: 1_000 },
       ],
       paidAt: null,
+      taken: false,
       receiptEmailed: null,
       timeZone: 'Europe/Sofia',
       form: { provider: 'stripe', values: { clientSecret: 'pi_x_secret_y' }, confirmSeconds: 120 },

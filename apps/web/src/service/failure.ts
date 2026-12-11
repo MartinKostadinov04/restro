@@ -9,7 +9,7 @@ import { useCallback } from 'react'
 
 import { PAYMENT_ANSWER_WORDS } from './payment-state-words'
 
-export function useFailureText() {
+export function useFailureText(source?: string) {
   const t = useTranslations('tonight')
   return useCallback(
     (error: string, retryAfterSeconds?: number, details?: Readonly<Record<string, unknown>>) => {
@@ -18,13 +18,17 @@ export function useFailureText() {
       if (error === 'payment_answered') {
         const code = details?.answer
         const word = typeof code === 'string' ? PAYMENT_ANSWER_WORDS[code] : undefined
-        return word === undefined ? t('errors.failed') : t('m_err_answered', { answer: t(word) })
+        // An answer's words may name the POS (`lg_pay_close_on_till`): the venue's, or "the POS".
+        const pos = source === undefined || source === '' ? t('source_none') : source
+        return word === undefined
+          ? t('errors.failed')
+          : t('m_err_answered', { answer: t(word, { source: pos }) })
       }
       if (error === 'payment_not_unconfirmed') return t('m_err_moved')
       // The storno was answered first (#222): the second answer is refused, in the same words.
       if (error === 'storno_answered') return t('m_err_answered', { answer: t('st_ok') })
       return t.has(key) ? t(key) : t('errors.failed')
     },
-    [t],
+    [t, source],
   )
 }

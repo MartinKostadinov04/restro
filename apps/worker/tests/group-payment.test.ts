@@ -927,6 +927,49 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(await steps(id)).toContain('findByPaymentId:done')
   })
 
+  // A group payment keeps D127's order until D202's part for groups (#1033): the close comes before
+  // any capture, so a close the POS never confirmed asks "Receipt printed" or "No receipt", and
+  // "No receipt" lets every hold go and puts the lines back, as before D202.
+  it('a close not confirmed, answered "No receipt": every hold let go, the lines back', async () => {
+    const before = rowsOn(POS_TABLE)
+    const id = await shared()
+    await holding(id, 6_000)
+    await holding(id, 'rest')
+    sim.host.engine.faults.add({ on: 'closeBill', fault: { kind: 'hang' } })
+    let row = await stored(id)
+    // Runs with time passing between them, until the close's read-back window is over.
+    for (let run = 0; run < 60 && row?.state !== 'unconfirmed'; run += 1) {
+      await pass(id, BETWEEN_RUNS_MS)
+      row = await drive(id, 1)
+    }
+    expect(row).toMatchObject({
+      state: 'unconfirmed',
+      reason: 'close_unknown',
+      captured_minor: null,
+    })
+    expect(await steps(id)).not.toContain('capture:attempting')
+    expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['held', 'held'])
+    for (const made of atProvider(id)) expect(made.status).toBe('held')
+    const { result } = await applyService(
+      pool,
+      { type: 'payment.answer', paymentId: id, answering: 'close', answer: 'no_receipt' },
+      { ...staff(), via: 'tonight' },
+    )
+    expect(result.status).toBe('accepted')
+    const end = await drive(id)
+    expect(end).toMatchObject({
+      state: 'released',
+      reason: 'no_receipt',
+      payment_table_id: null,
+      settled: true,
+    })
+    expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['released', 'released'])
+    for (const made of atProvider(id)) expect(made.status).toBe('released')
+    expect(calls('closeBill')).toBe(1)
+    expect(rowsOn(POS_TABLE)).toEqual(before)
+    expect(PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)).toBe(true)
+  })
+
   it("tries a refused capture again, then alerts the owners with that hold's amount", async () => {
     const id = await shared()
     const first = await holding(id, 6_000)

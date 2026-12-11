@@ -704,6 +704,11 @@ export interface PaymentView {
   readonly amountMinor: number | null
   readonly tipMinor: number
   readonly lines: readonly PaymentLineView[]
+  /**
+   * The money is the venue's: `captured`, or taken before a close the POS did not confirm (D202),
+   * `unconfirmed` while staff close it on the till. Either is drawn as paid.
+   */
+  readonly taken: boolean
   /** When it reached its final state (an ISO instant), or null: the confirmation's time. */
   readonly paidAt: string | null
   /**

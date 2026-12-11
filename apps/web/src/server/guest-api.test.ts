@@ -517,6 +517,7 @@ describe('the payment handle', () => {
       tipMinor: 130,
       lines: [{ name: { en_US: 'Gin tonic' }, quantity: '2', amountMinor: 1_000 }],
       paidAt: null,
+      taken: false,
       receiptEmailed: null,
       timeZone: 'Europe/Sofia',
       form: { provider: 'sim', values: { clientSecret: 'secret' }, confirmSeconds: 120 },

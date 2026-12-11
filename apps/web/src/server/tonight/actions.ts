@@ -718,7 +718,7 @@ const OnPayment = z.strictObject({
   venueId,
   paymentId: idSchema('py'),
   answering: z.enum(['close', 'lines_not_back']),
-  answer: z.enum(['receipt_printed', 'no_receipt', 'on_till', 'not_on_till']),
+  answer: z.enum(['receipt_printed', 'no_receipt', 'on_till', 'not_on_till', 'close_on_till']),
   pin,
 })
 

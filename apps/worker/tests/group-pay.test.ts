@@ -584,21 +584,6 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
   const paymentTablesEmpty = () => PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)
   const fault = (...rules: FaultRule[]) => sim.host.engine.faults.add(...rules)
   const sum = (lines: readonly Line[]) => lines.reduce((total, line) => total + line.amountMinor, 0)
-  const managerAnswer = async (id: string, value: 'receipt_printed' | 'no_receipt') =>
-    (
-      await applyService(
-        pool,
-        { type: 'payment.answer', paymentId: id, answering: 'close', answer: value },
-        {
-          tenantId,
-          venueId: demo.venueId,
-          origin: 'staff',
-          actor: { kind: 'user', userId: managerId, sessionId: 'session-manager' },
-          jobId: `answer-${randomUUID()}`,
-          via: 'tonight',
-        },
-      )
-    ).result
 
   it("pays the whole group's bill from table 2: one payment table, one close, one capture", async () => {
     const group = (await stateAt('2')).group
@@ -769,14 +754,19 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     }
   })
 
-  it('"No receipt" after a close the POS did not confirm: every line back on its own table', async () => {
+  // D202: the money is taken before the close, so a capture refused puts every line back unpaid.
+  it('a capture refused before the close: nothing charged, every line back on its own table', async () => {
     const before = everyTableRows()
     const id = await held('2', await everyLine(), true)
-    fault({ on: 'closeBill', fault: { kind: 'hang' } })
-    expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
-    expect(await managerAnswer(id, 'no_receipt')).toMatchObject({ status: 'accepted' })
+    engine.fault('capture', { kind: 'refuse', code: 'capture_refused' })
     const row = await drive(id)
-    expect(row).toMatchObject({ state: 'released', reason: 'no_receipt', payment_table_id: null })
+    expect(row).toMatchObject({
+      state: 'released',
+      reason: 'capture_refused',
+      payment_table_id: null,
+      captured_minor: null,
+    })
+    expect(calls('closeBill')).toBe(0)
     expect(everyTableRows()).toEqual(before)
     expect(paymentTablesEmpty()).toBe(true)
   })

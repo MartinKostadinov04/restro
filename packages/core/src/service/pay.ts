@@ -1328,6 +1328,8 @@ export function paymentSettle() {
       if (locked === null) return refused(null, 'payment_missing')
       const { payment } = locked
       if (payment.state !== command.from) return at(command, payment, payment.state, false)
+      // Money taken is never released (D202): only a manager's refund gives it back (D148).
+      if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
       const reason = payment.reason ?? command.reason
       // `stranded` comes only from `payment.undone`, which keeps the same rule itself;
       // `not_on_till` is a manager's answer that a pay-first sent order is not on the till (#113).
@@ -1437,6 +1439,37 @@ export async function closeAttempted(stx: ServiceTx, id: string): Promise<boolea
     .select({ seq: paymentSteps.seq })
     .from(paymentSteps)
     .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'payAndClose')))
+    .limit(1)
+  return step !== undefined
+}
+
+/**
+ * True once the payment's money is the venue's: `captured`, or taken before a close that is not
+ * proven (D202: `unconfirmed` with what was taken), which a manager may refund (D148) as any other.
+ */
+export function moneyTaken(payment: {
+  readonly state: string
+  readonly capturedMinor: number | null
+}): boolean {
+  return (
+    payment.state === 'captured' ||
+    (payment.state === 'unconfirmed' && payment.capturedMinor !== null)
+  )
+}
+
+/** `moneyTaken` as a condition on `payments` rows. */
+export const moneyTakenSql = () =>
+  sql`(${payments.state} = 'captured' or (${payments.state} = 'unconfirmed' and ${payments.capturedMinor} is not null))`
+
+/**
+ * True once a capture of the payment, or of one of its holds (#543), was attempted: from then on the
+ * last check is never run again (D202: the money is taken between the check and the close).
+ */
+export async function captureAttempted(stx: ServiceTx, id: string): Promise<boolean> {
+  const [step] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'capture')))
     .limit(1)
   return step !== undefined
 }

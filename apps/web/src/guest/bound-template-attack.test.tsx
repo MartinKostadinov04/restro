@@ -130,6 +130,7 @@ function hostileState(payload: string, view: ReturnType<typeof hostileView>): Se
     tipMinor: 0,
     lines: [{ name: both(payload), quantity: '1', amountMinor: 700 }],
     paidAt: '2026-10-07T20:30:00+03:00',
+    taken: false,
     receiptEmailed: null,
     receiptEmail: null,
     timeZone: 'Europe/Sofia',

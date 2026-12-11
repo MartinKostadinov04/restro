@@ -97,6 +97,7 @@ function payment(changes: Partial<PaymentView>): PaymentView {
     tipMinor: 250,
     lines: [],
     paidAt: null,
+    taken: false,
     receiptEmailed: null,
     receiptEmail: null,
     timeZone: 'Europe/Sofia',
@@ -575,10 +576,24 @@ describe("the payment's screens (#110, D127)", () => {
     }
   })
 
+  // D202: the money is taken before the close; a close the POS did not confirm is no reason to
+  // tell the guest anything but paid, with the waiter bringing the receipt.
+  it('shows Paid for money taken before a close not confirmed, and never before the capture', () => {
+    expect(payScreen(payment({ state: 'unconfirmed', taken: true }))).toEqual({ kind: 'paid' })
+    expect(payScreen(payment({ state: 'unconfirmed', taken: false }))).toEqual({
+      kind: 'checking',
+    })
+    for (const state of ['checked', 'closed'] as const) {
+      expect(payScreen(payment({ state, taken: false })), state).toEqual({ kind: 'waiting' })
+    }
+  })
+
   it('words each release reason, offering Pay again where the guide does', () => {
     const ended = (reason: string | null) => payScreen(payment({ state: 'released', reason }))
     expect(ended('busy')).toEqual({ kind: 'ended', end: 'busy', again: true })
     expect(ended('check_failed')).toEqual({ kind: 'ended', end: 'check_failed', again: true })
+    // D202: a capture refused before the close: the card, not the bill. Another card may pay.
+    expect(ended('capture_refused')).toEqual({ kind: 'ended', end: 'no_receipt', again: true })
     expect(ended('bill_changed')).toEqual({ kind: 'ended', end: 'check_failed', again: true })
     expect(ended('expired')).toEqual({ kind: 'ended', end: 'expired', again: true })
     expect(ended('paying_paused')).toEqual({ kind: 'ended', end: 'paying_paused', again: false })

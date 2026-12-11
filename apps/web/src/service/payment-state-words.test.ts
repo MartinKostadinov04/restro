@@ -30,6 +30,8 @@ const CORE_RELEASE_REASONS = [
   'not_on_till',
   'expired',
   'hold_refused',
+  // D202: a capture refused before the close.
+  'capture_refused',
   'below_minimum',
   // The lead's words, awaiting Martin 10-30.
   'item_unavailable',
@@ -89,5 +91,15 @@ describe('the words of an answer', () => {
     expect(en[PAYMENT_ANSWER_WORDS.no_receipt ?? '']).toBe('No receipt')
     expect(en[PAYMENT_ANSWER_WORDS.on_till ?? '']).toBe('On the till')
     expect(en[PAYMENT_ANSWER_WORDS.not_on_till ?? '']).toBe('Not on the till')
+  })
+
+  it('records an answer in words that read right to someone else: no "I" from the button', () => {
+    const en = messages('en')
+    const bg = messages('bg')
+    expect(en[PAYMENT_ANSWER_WORDS.close_on_till ?? '']).toBe('To be closed in {source} by hand')
+    expect(bg[PAYMENT_ANSWER_WORDS.close_on_till ?? '']).toBe('Ще бъде затворена ръчно в {source}')
+    for (const key of Object.values(PAYMENT_ANSWER_WORDS)) {
+      expect(en[key] ?? '').not.toMatch(/\bI(['’]ll|['’]m)?\b/)
+    }
   })
 })

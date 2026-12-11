@@ -35,6 +35,8 @@ export const PAYMENT_RELEASE_REASONS: Readonly<Record<string, string>> = {
   not_on_till: 'pr_not_on_till',
   expired: 'pr_expired',
   hold_refused: 'pr_hold_refused',
+  // D202: the capture refused before the close: the card was not approved.
+  capture_refused: 'pr_hold_refused',
   below_minimum: 'pr_below_minimum',
   // The lead's words, awaiting Martin 10-30 (paying plan, "Release reasons").
   bill_changed: 'pr_bill_changed',
@@ -58,11 +60,16 @@ export function releaseReasonWord(say: Say, reason: string | null): string | nul
   return key === undefined ? null : say(key)
 }
 
-/** The answers a manager gives, by code: their words (`m_ok`, `m_no`, `m_till_*`). */
+/**
+ * The answers a manager gave, by code: their words as a record (`m_ok`, `m_no`, `m_till_*`), read
+ * after the fact by someone else, so never a first-person button label: `close_on_till`'s button
+ * is `m_paid_till` ("I'll close it in …"), its record the neutral Log words.
+ */
 export const PAYMENT_ANSWER_WORDS: Readonly<Record<string, string>> = {
   receipt_printed: 'm_ok',
   no_receipt: 'm_no',
   on_till: 'm_till_ok',
   not_on_till: 'm_till_no',
+  close_on_till: 'lg_pay_close_on_till',
   expired: 'pr_expired',
 }

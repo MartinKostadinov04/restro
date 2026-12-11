@@ -202,7 +202,7 @@ export interface MoneyRow {
   readonly alertId: string
   readonly paymentId: string
   /** Which question a `question` variant asks (a pay-first sent order asks about the till). */
-  readonly question: 'close' | 'till' | 'lines_not_back' | null
+  readonly question: 'close' | 'till' | 'lines_not_back' | 'paid' | null
   /** The amount the row shows: without the tip for staff (decision log 3.4). */
   readonly amountMinor: number | null
   /**
@@ -514,7 +514,10 @@ function moneyRowOf(
           ? 'lines_not_back'
           : details.question === 'till'
             ? 'till'
-            : 'close',
+            : // Paid by card before the close, the close not confirmed (D202).
+              details.question === 'paid'
+              ? 'paid'
+              : 'close',
     amountMinor: typeof amount === 'number' ? amount : null,
     chargeMinor: typeof details.chargeMinor === 'number' ? details.chargeMinor : null,
     reference: text(details.reference) || null,

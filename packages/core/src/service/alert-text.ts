@@ -303,7 +303,7 @@ const EN: Strings = {
     `The bill may have closed after all. Check again in ${source} whether its receipt printed, then answer in Restro.`,
   paymentCheckFailed: (table) => `${table}: a card payment was stopped before closing`,
   paymentCheckFailedBody:
-    'The bill or the card’s hold changed before it closed. The card was not charged.',
+    'The bill changed, its payment table was busy or the card was refused, so it stopped before it closed. The card was not charged.',
   paymentStranded: (table) => `${table}: items are stuck on a payment table`,
   paymentStrandedBody: (source) => `Move them back to the table in ${source}.`,
   paymentCaptureFailed: (venue, table) =>
@@ -495,7 +495,7 @@ const BG: Strings = {
     `Сметката може все пак да е приключена. Проверете отново в ${source} дали бележката е отпечатана и отговорете в Restro.`,
   paymentCheckFailed: (table) => `${table}: плащане с карта е спряно преди приключване`,
   paymentCheckFailedBody:
-    'Сметката или блокираната сума по картата се промени преди приключване. Картата не е таксувана.',
+    'Сметката се промени, масата ѝ за плащане беше заета или картата беше отказана, затова плащането спря преди приключване. Картата не е таксувана.',
   paymentStranded: (table) => `${table}: артикули останаха на маса за плащане`,
   paymentStrandedBody: (source) => `Върнете ги на масата в ${source}.`,
   paymentCaptureFailed: (venue, table) =>

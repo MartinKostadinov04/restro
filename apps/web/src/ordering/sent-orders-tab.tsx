@@ -165,7 +165,7 @@ function Content({ initial, frame }: { initial: SentListView; frame: Frame }) {
 /** Tonight's sent orders for one venue. */
 export function SentOrdersTab({ initial, frame }: { initial: SentListView; frame: Frame }) {
   return (
-    <RunProvider asks={frame.asks}>
+    <RunProvider asks={frame.asks} source={frame.source}>
       <Content initial={initial} frame={frame} />
     </RunProvider>
   )

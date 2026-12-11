@@ -752,6 +752,7 @@ function paymentOf(bill: TableBillView): PaymentView {
       })),
     ),
     paidAt: PAID_AT,
+    taken: false,
     receiptEmailed: null,
     receiptEmail: null,
     timeZone: 'Europe/Sofia',

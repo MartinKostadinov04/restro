@@ -103,6 +103,7 @@ export function useOptionalTonightRun() {
 export function RunProvider({
   children,
   asks = true,
+  source,
 }: {
   children: ReactNode
   /**
@@ -112,9 +113,11 @@ export function RunProvider({
    * the session ran out, or this one needs someone with more rights.
    */
   asks?: boolean
+  /** The POS' name for `{source}` in a refusal's words. */
+  source?: string
 }) {
   const t = useTranslations('tonight')
-  const failureText = useFailureText()
+  const failureText = useFailureText(source)
   const [asking, setAsking] = useState<RunSpec | null>(null)
   const [busy, setBusy] = useState(false)
 

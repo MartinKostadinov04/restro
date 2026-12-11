@@ -12,7 +12,7 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor } from './context'
-import { readNightPayments, readNightPaymentsReport } from './night-payments'
+import { problemOf, readNightPayments, readNightPaymentsReport } from './night-payments'
 import { readNight } from './night-read'
 
 describe.skipIf(!hasDatabase)(
@@ -303,5 +303,53 @@ describe.skipIf(!hasDatabase)(
       if (!after.ok) throw new Error(after.code)
       expect(after.payments.fix.some((fix) => fix.payment.id === asked)).toBe(false)
     })
+
+    // D202: paid by card before the close, the close not confirmed: listed until a manager answers
+    // or refunds it in full, never dropped on its own.
+    it('lists a payment taken before a close not confirmed until it is refunded in full', async () => {
+      const taken = await addPayment('takenAsked', {
+        tableIndex: 3,
+        state: 'unconfirmed',
+        reason: 'close_unknown',
+        capturedMinor: 3800,
+      })
+      const refunded = await addPayment('takenRefunded', {
+        tableIndex: 3,
+        state: 'unconfirmed',
+        reason: 'close_unknown',
+        capturedMinor: 3800,
+      })
+      await world.owner.query(
+        'update restro.payments set refunded_minor = captured_minor where id = $1',
+        [refunded],
+      )
+      const read = await readNightPayments(world.app, input(user(managerUser)))
+      if (!read.ok) throw new Error(read.code)
+      expect(read.payments.fix.find((fix) => fix.payment.id === taken)?.problem).toBe('unconfirmed')
+      expect(read.payments.fix.some((fix) => fix.payment.id === refunded)).toBe(false)
+    })
   },
 )
+
+// D202: paid by card and not closed on the till, a payment stays on the end-of-night list until a
+// manager answers or refunds it in full; never on its own.
+describe('a payment taken before a close not proven', () => {
+  const row = {
+    state: 'unconfirmed',
+    reason: 'close_unknown',
+    receiptNumber: null,
+    capturedMinor: 2_200,
+    refundedMinor: 0,
+  }
+  it('is listed until answered', () => {
+    expect(problemOf(row)).toBe('unconfirmed')
+    expect(problemOf({ ...row, refundedMinor: 1_000 })).toBe('unconfirmed')
+    expect(problemOf({ ...row, state: 'captured', reason: 'close_on_till' })).toBe('no_receipt')
+    expect(
+      problemOf({ ...row, state: 'captured', reason: 'close_on_till', receiptNumber: '42' }),
+    ).toBeNull()
+  })
+  it('leaves the list once refunded in full', () => {
+    expect(problemOf({ ...row, refundedMinor: 2_200 })).toBeNull()
+  })
+})

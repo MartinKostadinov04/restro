@@ -74,7 +74,7 @@ import {
   type Who,
   whoOf,
 } from './night-read'
-import { PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
+import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { payingPausedAt } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
@@ -195,7 +195,7 @@ export interface NightMoneyAlert {
   /** Null while open. */
   readonly answer: {
     /** A payment answer's code, `seen` (an acknowledgement) or `expired` (the hold ran out). */
-    readonly code: 'receipt_printed' | 'no_receipt' | 'on_till' | 'not_on_till' | 'seen' | 'expired'
+    readonly code: (typeof PAYMENT_ANSWERS)[number] | 'seen' | 'expired'
     readonly who: Who
     readonly via: string | null
     readonly at: Date
@@ -431,9 +431,14 @@ export function problemOf(row: {
   readonly state: string
   readonly reason: string | null
   readonly receiptNumber: string | null
+  readonly capturedMinor?: number | null
+  readonly refundedMinor?: number
 }): NightPayProblem | null {
   // Answered ("Receipt printed", "No receipt") it waits for the worker, no longer for a person.
   if (row.state === 'unconfirmed') {
+    // Paid by card and not closed on the till (D202): it stays until a manager answers, or
+    // refunds it in full (Martin 12-11).
+    if (refundedInFull(row)) return null
     return (PAYMENT_UNCONFIRMED_REASONS as readonly (string | null)[]).includes(row.reason)
       ? 'unconfirmed'
       : null
@@ -443,6 +448,15 @@ export function problemOf(row: {
   if (row.state === 'released' && row.reason === 'expired') return 'expired'
   if (row.state === 'captured' && row.receiptNumber === null) return 'no_receipt'
   return null
+}
+
+/** Money taken before a close not proven, and all of it given back since (D202, D148). */
+function refundedInFull(row: {
+  readonly capturedMinor?: number | null
+  readonly refundedMinor?: number
+}): boolean {
+  const captured = row.capturedMinor ?? null
+  return captured !== null && captured > 0 && (row.refundedMinor ?? 0) >= captured
 }
 
 /** A person pressed Done on the payment's alert of that kind (a day's close clearing it is not). */
@@ -464,6 +478,8 @@ export const FIX_CONDITION = or(
   and(
     eq(payments.state, 'unconfirmed'),
     inArray(payments.reason, [...PAYMENT_UNCONFIRMED_REASONS]),
+    // Paid by card, not closed on the till, then refunded in full by a manager (D202): dealt with.
+    sql`not (coalesce(${payments.capturedMinor}, 0) > 0 and ${payments.refundedMinor} >= ${payments.capturedMinor})`,
   ),
   and(eq(payments.state, 'capture_failed'), sql`not ${doneByPerson(PAYMENT_CAPTURE_FAILED_KIND)}`),
   and(eq(payments.state, 'stranded'), sql`not ${doneByPerson(PAYMENT_STRANDED_KIND)}`),
@@ -486,7 +502,7 @@ const ALERT_OF_PROBLEM: Readonly<Record<NightPayProblem, readonly string[]>> = {
 }
 
 /** The answers a manager gave about a payment, as the Log keeps them. */
-const ANSWER_CODES = ['receipt_printed', 'no_receipt', 'on_till', 'not_on_till'] as const
+const ANSWER_CODES = PAYMENT_ANSWERS
 
 export interface NightPaymentsInput extends ReadInput {
   readonly day?: string

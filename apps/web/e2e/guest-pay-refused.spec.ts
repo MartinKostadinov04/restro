@@ -53,7 +53,12 @@ const TURNSTILE_STUB = `window.turnstile = {
   remove() {},
 }`
 
-type Bill = { state: string; rows: { article: string; note: string | null }[] }
+type Bill = {
+  state: string
+  rows: { article: string; note: string | null }[]
+  /** What was paid on the bill, in minor units: 0 when no close with a payment was sent. */
+  paidMinor: number
+}
 
 /** A running pay harness with the simulated provider on in its process, and what it said. */
 class Harness {
@@ -305,7 +310,7 @@ test.describe('a capture the provider refuses, on the screen', () => {
   // The wording is the shell's, the same in every Style: one Style is enough here.
   const run = pageRun('basic')
 
-  test('the card is held, the capture refused: "The venue is checking the payment", never Paid', async ({
+  test('the card is held, the capture refused before the close: "Nothing was charged", and Back offers Pay again', async ({
     page,
     request,
   }) => {
@@ -318,14 +323,30 @@ test.describe('a capture the provider refuses, on the screen', () => {
     expect(await harness.pay(paymentId)).toBe('held')
     await page.locator('[data-slot="pay.form.submit"]').click()
 
-    // The bill was closed on the POS with the card's payment; the provider refused to take it, so
-    // the venue follows it up (D127 3.14). The guest is told so, calmly, and never "Paid".
-    const checking = page.locator('[data-pay-screen="checking"]')
-    await expect(checking).toBeVisible({ timeout: 120_000 })
-    await expect(checking).toContainText('The venue is checking the payment')
+    // D202: the money is taken before the POS closes the bill. The provider refused it, so no
+    // close was sent, the lines went back and the hold was let go. The guest is told nothing was
+    // charged (not that the bill changed), never "Paid".
+    const ended = page.locator('[data-pay-screen="ended"]')
+    await expect(ended).toBeVisible({ timeout: 120_000 })
+    await expect(ended).toContainText(
+      /The payment wasn.t completed. Nothing was charged. Any amount your bank reserved will be released./,
+    )
     await expect(page.locator('[data-pay-screen="paid"]')).toHaveCount(0)
-    expect((await run.paymentOf(page, request)).state).toBe('capture_failed')
-    await expect(page.locator('[data-slot="pay.back"]')).toBeVisible()
+    expect((await run.paymentOf(page, request)).state).toBe('released')
+    // The lines were isolated, then moved back: the payment table's bill is left with no rows, and
+    // the simulator closes a bill emptied that way (`emptiedBill: 'closes'`, as the POS does). No
+    // close with a payment was sent: nothing is paid on it, so no receipt.
+    const bills = await harness.paymentTableBills()
+    expect(bills).toHaveLength(1)
+    expect(bills[0]?.rows).toEqual([])
+    expect(bills[0]?.paidMinor).toBe(0)
+
+    // Back to the bill: every line is owed again, none being paid, and Pay is offered.
+    await page.locator('[data-slot="pay.back"]').click()
+    await expect(page.locator('[data-slot="pay.choose"]')).toBeVisible(SETTLED)
+    await expect(page.locator('[data-being-paid]')).toHaveCount(0, SETTLED)
+    await page.locator('[data-slot="pay.whole"]').click()
+    await expect(page.locator('[data-slot="pay.start"]')).toBeEnabled()
   })
 })
 

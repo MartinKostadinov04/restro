@@ -1,12 +1,18 @@
-// The payment route after the hold (#111; D122 §8, D124 §1, D127 §The route; design §5.1 steps
-// 5–9, §5.3, §6): the worker's compare-and-sets from `held` to captured, released, unconfirmed,
-// stranded or capture failed, and the staff's answer to an unconfirmed close.
+// The payment route after the hold (#111; D122 §8, D124 §1, D127 §The route, D202; design §5.1
+// steps 5–9, §5.3, §6): the worker's compare-and-sets from `held` to captured, released,
+// unconfirmed, stranded or capture failed, and the staff's answer to an unconfirmed close.
 //
-//   held ─claim_table─▶ queued ─(a table)─isolated─▶ isolated ─checked─▶ checked ─closed─▶ closed ─captured─▶ captured
-//    │                    │                              │                      │                   └──▶ capture_failed
-//    └──── busy / paused ─┴─▶ cancelling ◀─ undone ◀─────┘ check_failed          └─▶ unconfirmed ─answer─▶ (receipt printed: capture)
-//                                  │                                                              (no receipt: undone → cancelling,
-//                                  └──▶ released (or stranded)                                     or lines not back → unconfirmed)
+// One card (D202: the money is taken before the POS closes the bill):
+//
+//   held ─claim_table─▶ queued ─isolated─▶ isolated ─checked─▶ checked ─captured─▶ checked (taken) ─closed─▶ closed ─captured─▶ captured
+//    │                    │                    │                   └ refused: capture_refused ┐                └─▶ unconfirmed (paid, not closed)
+//    └── busy / paused ───┴─▶ cancelling ◀─ undone ◀──────────────────────────────────────────┘                     └─answer─▶ captured
+//                                  └──▶ released (or stranded)
+//
+// A group payment (#543) keeps D127's order until D202's whole-card refund lands: checked ─closed─▶
+// closed, then every hold captured (`group-payment.ts`); an unknown close asks "Receipt printed" or
+// "No receipt" as before. A payment closed before its capture under D127 (in flight at the change)
+// is captured the old way too.
 //
 // - The queue (D124 §1): a held payment joins its bar's queue, or the venue's where its table has
 //   no bar (then the payment tables with no bar serve it). First come, first served: it takes the
@@ -21,11 +27,21 @@
 // - The last check (`payment.checked`): the isolated bill shows exactly the confirmed lines and
 //   amounts, still open; anything else stops the payment (`check_failed`), which the worker undoes.
 //   A lower amount only when a fresh read of the real table shows the missing line was voided.
-// - Once a close was attempted (a `payAndClose` step), the payment is never undone or released:
-//   an unknown or refused close is `unconfirmed` until a manager or owner answers "Receipt
-//   printed" (capture) or "No receipt" (put the lines back, release). A close may still land
-//   after the read-back window (C52): after "No receipt" the hold is released only once the lines
-//   are proven back on the real table. Otherwise the payment is `unconfirmed` again
+// - The capture (D202): right after the last check, before any close. Captured, the payment stays
+//   `checked` with what was taken (`captured_minor`). Refused for good, nothing was charged: an
+//   on-bill payment's lines go back (`capture_refused`: the guest told nothing was charged); a
+//   pay-first sent order, already on the till, is `capture_failed` for the owners.
+// - Once the money is taken it is never released, undone or refunded on its own: only a manager's
+//   refund (D148) gives it back. The close is sent once and read back; proven, the payment is
+//   `closed`, then `captured`. Unknown or refused, it is `unconfirmed` and a manager is asked
+//   "Paid by card, not closed" (the alert's `question: 'paid'`): "Receipt printed" or "I'll close
+//   it in the POS" (`close_on_till`) both end it `captured` with a paper receipt to bring. It stays
+//   on the end-of-night list until answered or refunded in full.
+// - A close attempted before the capture (D127's order: groups, payments in flight at the change)
+//   is never undone either: an unknown or refused close is `unconfirmed` until a manager or owner
+//   answers "Receipt printed" (capture) or "No receipt" (put the lines back, release). A close may
+//   still land after the read-back window (C52): after "No receipt" the hold is released only once
+//   the lines are proven back on the real table. Otherwise the payment is `unconfirmed` again
 //   (`lines_not_back`) and a manager answers once more: "Receipt printed" captures, "No receipt"
 //   releases and settles it `stranded`, with no move back tried (#153).
 // - Money alerts go through #83's alert kinds (`alert-rules.ts`); every step is a `payment.state`
@@ -78,6 +94,7 @@ import {
 import { recordRetainUntil } from './log'
 import { orderingPaused } from './pause-scope'
 import {
+  captureAttempted,
   closeAttempted,
   isFinalPaymentState,
   lockSentOrder,
@@ -127,13 +144,29 @@ export const PAYMENT_LONG_WAIT_MS = 10_000
  * captured as usual) or it is not (`not_on_till`: the hold is released). Staff words come with the
  * Tonight screen (#115).
  */
-export const PAYMENT_ANSWERS = ['receipt_printed', 'no_receipt', 'on_till', 'not_on_till'] as const
+export const PAYMENT_ANSWERS = [
+  'receipt_printed',
+  'no_receipt',
+  'on_till',
+  'not_on_till',
+  // D202: the money was taken and the till did not close the bill; the manager closes it there.
+  'close_on_till',
+] as const
 /** The answers a manager gives about a pay-first sent order, before any close (#113). */
 const ENTRY_ANSWERS: readonly string[] = ['on_till', 'not_on_till']
 /** The unconfirmed reasons of a pay-first sent order before any close (#113). */
 const ENTRY_REASONS: readonly (string | null)[] = ['enter_unknown', 'entered_check_failed']
 /** The questions a manager answers: the close, then whether the items are back (#153). */
 export const PAYMENT_QUESTIONS = ['close', 'lines_not_back'] as const
+
+/**
+ * The close question's `question` detail when the money was taken before it (D202): "Paid by card,
+ * not closed on the till". Its answers are "Receipt printed" and "I'll close it on the till"
+ * (`CLOSE_ANSWERS_TAKEN`); "No receipt" releases nothing, since no hold is left.
+ */
+export const PAID_NOT_CLOSED = 'paid'
+/** The answers to a close question whose money was taken (D202). */
+const CLOSE_ANSWERS_TAKEN: readonly string[] = ['receipt_printed', 'close_on_till']
 
 /**
  * Why a close is unconfirmed, waiting for an answer: the POS didn't answer, or refused after the
@@ -542,10 +575,16 @@ export function paymentTableFreed() {
 // ---------------------------------------------------------------------------------------------
 // The real table's write turn
 
+/**
+ * Why an isolated payment's lines go back: a failed last check, or a capture refused before the
+ * close (D202: the card was refused, the bill did not change, and the guest is told so).
+ */
+export const UNDONE_REASONS: readonly string[] = ['check_failed', 'capture_refused']
+
 /** True when the payment's next POS write is moving lines back (an undo). */
 function undoDue(payment: PaymentRow): boolean {
   return (
-    (payment.state === 'isolated' && payment.reason === 'check_failed') ||
+    (payment.state === 'isolated' && UNDONE_REASONS.includes(payment.reason ?? '')) ||
     (payment.state === 'unconfirmed' && payment.reason === 'no_receipt')
   )
 }
@@ -846,9 +885,13 @@ export function paymentChecked() {
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
-      // Again from `checked` while no close was attempted: a run that died between the check and
-      // the close checks once more before it closes.
-      const again = payment.state === 'checked' && !(await closeAttempted(stx, payment.id))
+      // Again from `checked` while neither a capture nor a close was attempted: a run that died
+      // between the check and the capture checks once more before it takes the money (D202).
+      const again =
+        payment.state === 'checked' &&
+        payment.capturedMinor === null &&
+        !(await captureAttempted(stx, payment.id)) &&
+        !(await closeAttempted(stx, payment.id))
       if (!again && (payment.state !== 'isolated' || payment.reason !== null)) {
         return at(payment, payment.state, false)
       }
@@ -998,15 +1041,33 @@ export function paymentClosed() {
       const reason = command.outcome === 'unknown' ? 'close_unknown' : 'close_refused'
       await move(stx, locked, 'unconfirmed', { reason }, { code: command.code })
       // Asked again where an earlier question was answered: a pay-first sent order's entry (#113).
-      await raise(stx, locked, PAYMENT_UNCONFIRMED_KIND, 'money.follow_up', {}, true)
+      // The money taken before the close (D202): the question is "Paid by card, not closed on the
+      // till", and it is never refunded on its own.
+      const taken = payment.capturedMinor !== null
+      await raise(
+        stx,
+        locked,
+        PAYMENT_UNCONFIRMED_KIND,
+        'money.follow_up',
+        taken ? { question: PAID_NOT_CLOSED } : {},
+        true,
+      )
       return at(payment, 'unconfirmed', true)
     },
   })
 }
 
 /**
- * `payment.captured`: the capture's outcome, after a proven close or a manager's "Receipt
- * printed". A refused capture is `capture_failed`, and the owners are told.
+ * `payment.captured`: the capture's outcome (D202: the money is taken before the close).
+ * - From `checked` (the last check passed, nothing taken yet, no close attempted): captured, the
+ *   payment stays `checked` with what was taken, for the close. Refused for good, nothing was
+ *   charged and no receipt printed: an on-bill payment's lines go back to the real table, undone as
+ *   after a failed check (`isolated`, `capture_refused`, why the provider's code); a pay-first sent order is on
+ *   the payment table already, so it is `capture_failed` and the owners are told.
+ * - From `closed` with the money already taken: the close is proven, and the payment is
+ *   `captured`, with the receipt to bring unless the guest's electronic one went out (#200).
+ * - A payment closed under D127's earlier order (close, then capture), still `closed` or answered
+ *   "Receipt printed" with nothing taken: captured as before; refused, `capture_failed`.
  */
 export function paymentCaptured() {
   return defineCommand({
@@ -1025,19 +1086,71 @@ export function paymentCaptured() {
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_CAPTURE_FAILED_KIND],
+        alertKinds: [PAYMENT_CAPTURE_FAILED_KIND, PAYMENT_CHECK_FAILED_KIND],
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
+      const captured = command.capturedMinor
+      // The close proven after the money was taken: the payment is done. A group payment's too,
+      // whose holds were each taken (`share.hold_captured`); it sends no emailed receipt (2.19).
+      if (payment.state === 'closed' && payment.capturedMinor !== null) {
+        if (command.outcome !== 'captured' || captured !== payment.capturedMinor) {
+          return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+        }
+        const toBring = payment.sharedMinor !== null || !command.electronicReceipt
+        await move(
+          stx,
+          locked,
+          'captured',
+          toBring ? { receiptToBringAt: await stx.dbNow() } : {},
+          toBring ? { receiptToBring: true } : undefined,
+        )
+        return at(payment, 'captured', true)
+      }
       // A group payment is captured hold by hold (`share.hold_captured`, #543).
       if (payment.sharedMinor !== null) return refused(null, 'group_payment')
+      const fits =
+        captured !== null && payment.amountMinor !== null && captured <= payment.amountMinor
+      // D202: the money is taken from `checked`, before any close.
+      if (
+        payment.state === 'checked' &&
+        payment.capturedMinor === null &&
+        !(await closeAttempted(stx, payment.id))
+      ) {
+        if (command.outcome === 'captured') {
+          if (captured === null || !fits) {
+            return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
+          }
+          await move(
+            stx,
+            locked,
+            'checked',
+            { capturedMinor: captured },
+            { capturedMinor: captured },
+          )
+          return at(payment, 'checked', true, { capturedMinor: captured })
+        }
+        const why = command.code ?? 'capture_refused'
+        if (payment.kind === 'on_bill') {
+          // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its
+          // own reason: the card was refused, the bill did not change. Staff's alert is the one for
+          // every stop before the close (a changed bill, a busy payment table, a refused card).
+          await move(stx, locked, 'isolated', { reason: 'capture_refused' }, { why })
+          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+          return at(payment, 'isolated', true, { reason: 'capture_refused', why })
+        }
+        await move(stx, locked, 'capture_failed', { reason: why })
+        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up')
+        return at(payment, 'capture_failed', true)
+      }
+      // D127's earlier order: a bill closed before its capture (a payment in flight at the change).
       const capturable =
-        payment.state === 'closed' ||
-        (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed')
+        payment.capturedMinor === null &&
+        (payment.state === 'closed' ||
+          (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
       if (!capturable) return at(payment, payment.state, false)
       if (command.outcome === 'captured') {
-        const captured = command.capturedMinor
-        if (captured === null || payment.amountMinor === null || captured > payment.amountMinor) {
+        if (captured === null || !fits) {
           return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
         }
         // A paper receipt is to be brought on every capture unless an electronic one was sent
@@ -1085,6 +1198,8 @@ export function paymentUndone() {
       if (refusedLock(locked)) return locked
       const { payment } = locked
       if (!undoDue(payment)) return at(payment, payment.state, false)
+      // Money taken is never undone (D202): its bill closes, or a manager refunds it.
+      if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
       if (payment.reason !== 'no_receipt' && (await closeAttempted(stx, payment.id))) {
         return refused(null, 'close_attempted')
       }
@@ -1155,6 +1270,11 @@ export function paymentAnswer() {
         if (command.answer === 'no_receipt') return at(payment, payment.state, false)
         return refused(null, 'payment_answered', { answer: 'no_receipt' })
       }
+      // The money was taken before the close (D202): "Paid by card, not closed on the till".
+      if (payment.capturedMinor !== null) return answerTaken(stx, locked, command)
+      if (command.answer === 'close_on_till') {
+        return refused(null, 'payment_answer_not_asked', { reason: payment.reason })
+      }
       if (payment.state !== 'unconfirmed') {
         // Stranded after a close was attempted: a second "No receipt" settled it (it is the only
         // way there). The same answer again changes nothing; a different one is refused.
@@ -1221,34 +1341,87 @@ export function paymentAnswer() {
           .set({ reason: command.answer, ...stx.provenance, updatedAt: sql`now()` })
           .where(eq(payments.id, payment.id))
       }
-      for (const kind of [PAYMENT_UNCONFIRMED_KIND, PAYMENT_LINES_NOT_BACK_KIND]) {
-        const alert = locked.alerts.get(kind)
-        if (alert === undefined || alert.doneAt !== null) continue
-        await stx.tx
-          .update(alerts)
-          .set({
-            doneAt: sql`now()`,
-            doneBy: stx.provenance.actor,
-            via: stx.via,
-            nextRepeatAt: null,
-            ...stx.provenance,
-            updatedAt: sql`now()`,
-          })
-          .where(eq(alerts.id, alert.id))
-      }
-      await stx.log({
-        kind: 'payment.answered',
-        paymentId: payment.id,
-        tableId: payment.tableId,
-        sittingId: payment.sittingId,
-        fromState: payment.reason ?? undefined,
-        toState: command.answer,
-        reason: command.answer,
-        details: { answering: command.answering },
-      })
+      await recordAnswer(stx, locked, command)
       return at(payment, state, true, { answer: command.answer })
     },
   })
+}
+
+/** A manager's answer as `payment.answer` takes it. */
+interface Answer {
+  readonly answering: (typeof PAYMENT_QUESTIONS)[number]
+  readonly answer: (typeof PAYMENT_ANSWERS)[number]
+}
+
+/** Closes the payment's open questions with the answer, and logs it (`payment.answered`). */
+async function recordAnswer(stx: ServiceTx, locked: Locked, command: Answer): Promise<void> {
+  const { payment } = locked
+  for (const kind of [PAYMENT_UNCONFIRMED_KIND, PAYMENT_LINES_NOT_BACK_KIND]) {
+    const alert = locked.alerts.get(kind)
+    if (alert === undefined || alert.doneAt !== null) continue
+    await stx.tx
+      .update(alerts)
+      .set({
+        doneAt: sql`now()`,
+        doneBy: stx.provenance.actor,
+        via: stx.via,
+        nextRepeatAt: null,
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(alerts.id, alert.id))
+  }
+  await stx.log({
+    kind: 'payment.answered',
+    paymentId: payment.id,
+    tableId: payment.tableId,
+    sittingId: payment.sittingId,
+    fromState: payment.reason ?? undefined,
+    toState: command.answer,
+    reason: command.answer,
+    details: { answering: command.answering },
+  })
+}
+
+/**
+ * The answer to "Paid by card, not closed on the till" (D202): the money was taken and the close is
+ * not proven. "Receipt printed" (the till closed it) and "I'll close it on the till" both end it
+ * `captured`, the reason the answer, with the paper receipt to bring; nothing is released, since no
+ * hold is left. Never refunded here: a refund is a manager's own choice (D148). The same answer
+ * again changes nothing; another is refused.
+ */
+async function answerTaken(
+  stx: ServiceTx,
+  locked: Locked,
+  command: Answer,
+): Promise<ServiceResult> {
+  const { payment } = locked
+  if (payment.state === 'captured') {
+    if (payment.reason === command.answer) return at(payment, payment.state, false)
+    if (payment.reason !== null && CLOSE_ANSWERS_TAKEN.includes(payment.reason)) {
+      return refused(null, 'payment_answered', { answer: payment.reason })
+    }
+    return refused(null, 'payment_not_unconfirmed', { state: payment.state })
+  }
+  if (payment.state !== 'unconfirmed') {
+    return refused(null, 'payment_not_unconfirmed', { state: payment.state })
+  }
+  if (
+    command.answering !== 'close' ||
+    !CLOSE_ANSWERS_TAKEN.includes(command.answer) ||
+    (payment.reason !== 'close_unknown' && payment.reason !== 'close_refused')
+  ) {
+    return refused(null, 'payment_answer_not_asked', { reason: payment.reason })
+  }
+  await move(
+    stx,
+    locked,
+    'captured',
+    { reason: command.answer, receiptToBringAt: await stx.dbNow() },
+    { receiptToBring: true },
+  )
+  await recordAnswer(stx, locked, command)
+  return at(payment, 'captured', true, { answer: command.answer })
 }
 
 /** The last answer a manager gave about a payment, as the Log keeps it; null when none. */
@@ -1333,8 +1506,10 @@ export function paymentExpired() {
       const { payment } = locked
       const waiting =
         (payment.state === 'held' || payment.state === 'queued') && payment.paymentTableId === null
+      // A payment whose money was taken holds nothing to run out (D202): never settled here.
       const asking =
         payment.state === 'unconfirmed' &&
+        payment.capturedMinor === null &&
         (UNCONFIRMED_REASONS as readonly (string | null)[]).includes(payment.reason)
       const cancelling = payment.state === 'cancelling'
       // A group payment's hold gone is `share.hold_gone` (#543): the other guests' cards still hold.

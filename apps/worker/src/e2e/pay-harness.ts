@@ -357,6 +357,8 @@ async function main(): Promise<void> {
         .map((bill) => ({
           state: bill.state,
           rows: bill.rows.map((row) => ({ article: row.article, note: row.note })),
+          // What was paid on the bill (a close with a payment), in minor units: 0 for none.
+          paidMinor: bill.payments.reduce((sum, payment) => sum + payment.amountMinor, 0),
         }))
       print({ event: 'pay_harness_bills', bills })
       return

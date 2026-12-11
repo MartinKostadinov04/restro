@@ -1031,6 +1031,7 @@ describe('paying (#110, #114, D127)', () => {
     tipMinor: 0,
     lines: [{ name: { en_US: 'House wine' }, quantity: '1', amountMinor: 2250 }],
     paidAt: null,
+    taken: false,
     receiptEmailed: null,
     timeZone: 'Europe/Sofia',
     form: {

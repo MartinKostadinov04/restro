@@ -30,6 +30,7 @@ import {
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { addDaysToDay, serviceDate, serviceDayStartsAt } from '../service-day'
+import { moneyTakenSql } from './pay'
 
 /** The read comes this long after the venue's service day ended. */
 export const NIGHTLY_READ_AFTER_MS = 2 * 3_600_000
@@ -100,7 +101,8 @@ export async function nightlyRefundReads(
             and(
               eq(payments.venueId, venue.id),
               eq(payments.serviceDate, day),
-              eq(payments.state, 'captured'),
+              // Its close not proven counts too (D202): the money was taken all the same.
+              moneyTakenSql(),
               isNull(payments.sharedMinor),
               isNotNull(payments.providerPaymentRef),
             ),

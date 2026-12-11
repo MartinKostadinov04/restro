@@ -69,7 +69,7 @@ export async function nightSlots(
       'money_alerts',
       t('nt_malerts'),
       money.alerts.length,
-      <NightMoneyAlerts alerts={money.alerts} />,
+      <NightMoneyAlerts alerts={money.alerts} source={frame.source} />,
     )
     add(
       'refunds',

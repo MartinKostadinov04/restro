@@ -577,6 +577,7 @@ export function useDemoServices(view: ViewModel): ServiceBinding {
               amountMinor: line.totalMinor,
             })),
             paidAt: null,
+            taken: false,
             receiptEmailed: null,
             receiptEmail: null,
             timeZone: 'Europe/Sofia',
