@@ -1133,7 +1133,8 @@ export function paymentCaptured() {
         const why = command.code ?? 'capture_refused'
         if (payment.kind === 'on_bill') {
           // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its
-          // own reason: the card was refused, the bill did not change (staff's alert says so).
+          // own reason: the card was refused, the bill did not change. Staff's alert is the one for
+          // every stop before the close (a changed bill, a busy payment table, a refused card).
           await move(stx, locked, 'isolated', { reason: 'capture_refused' }, { why })
           await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
           return at(payment, 'isolated', true, { reason: 'capture_refused', why })
