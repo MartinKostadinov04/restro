@@ -392,8 +392,8 @@ jobs:
         env:
           E2E_SHARD: ${{ matrix.shard }}
         run: |
-          node scripts/e2e-shards.mjs list "$E2E_SHARD" 4 > "$RUNNER_TEMP/e2e-shard.txt"
-          pnpm --filter @restro/web exec playwright test --test-list "$RUNNER_TEMP/e2e-shard.txt"
+          # Throwaway proof for #1121 (do not merge): every shard repeats the three specs 8 times.
+          pnpm --filter @restro/web exec playwright test e2e/tables.spec.ts e2e/publish.spec.ts e2e/sold-out.spec.ts --repeat-each=8
 
       - name: Upload the shard's report
         if: ${{ !cancelled() }}
