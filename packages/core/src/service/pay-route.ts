@@ -1,12 +1,18 @@
-// The payment route after the hold (#111; D122 §8, D124 §1, D127 §The route; design §5.1 steps
-// 5–9, §5.3, §6): the worker's compare-and-sets from `held` to captured, released, unconfirmed,
-// stranded or capture failed, and the staff's answer to an unconfirmed close.
+// The payment route after the hold (#111; D122 §8, D124 §1, D127 §The route, D202; design §5.1
+// steps 5–9, §5.3, §6): the worker's compare-and-sets from `held` to captured, released,
+// unconfirmed, stranded or capture failed, and the staff's answer to an unconfirmed close.
 //
-//   held ─claim_table─▶ queued ─(a table)─isolated─▶ isolated ─checked─▶ checked ─closed─▶ closed ─captured─▶ captured
-//    │                    │                              │                      │                   └──▶ capture_failed
-//    └──── busy / paused ─┴─▶ cancelling ◀─ undone ◀─────┘ check_failed          └─▶ unconfirmed ─answer─▶ (receipt printed: capture)
-//                                  │                                                              (no receipt: undone → cancelling,
-//                                  └──▶ released (or stranded)                                     or lines not back → unconfirmed)
+// One card (D202: the money is taken before the POS closes the bill):
+//
+//   held ─claim_table─▶ queued ─isolated─▶ isolated ─checked─▶ checked ─captured─▶ checked (taken) ─closed─▶ closed ─captured─▶ captured
+//    │                    │                    │                   └─ refused: check_failed ─┐                └─▶ unconfirmed (paid, not closed)
+//    └── busy / paused ───┴─▶ cancelling ◀─ undone ◀──────────────────────────────────────────┘                     └─answer─▶ captured
+//                                  └──▶ released (or stranded)
+//
+// A group payment (#543) keeps D127's order until D202's whole-card refund lands: checked ─closed─▶
+// closed, then every hold captured (`group-payment.ts`); an unknown close asks "Receipt printed" or
+// "No receipt" as before. A payment closed before its capture under D127 (in flight at the change)
+// is captured the old way too.
 //
 // - The queue (D124 §1): a held payment joins its bar's queue, or the venue's where its table has
 //   no bar (then the payment tables with no bar serve it). First come, first served: it takes the
@@ -21,11 +27,21 @@
 // - The last check (`payment.checked`): the isolated bill shows exactly the confirmed lines and
 //   amounts, still open; anything else stops the payment (`check_failed`), which the worker undoes.
 //   A lower amount only when a fresh read of the real table shows the missing line was voided.
-// - Once a close was attempted (a `payAndClose` step), the payment is never undone or released:
-//   an unknown or refused close is `unconfirmed` until a manager or owner answers "Receipt
-//   printed" (capture) or "No receipt" (put the lines back, release). A close may still land
-//   after the read-back window (C52): after "No receipt" the hold is released only once the lines
-//   are proven back on the real table. Otherwise the payment is `unconfirmed` again
+// - The capture (D202): right after the last check, before any close. Captured, the payment stays
+//   `checked` with what was taken (`captured_minor`). Refused for good, nothing was charged: an
+//   on-bill payment's lines go back (`check_failed`, the guest told as after a failed check); a
+//   pay-first sent order, already on the till, is `capture_failed` for the owners.
+// - Once the money is taken it is never released, undone or refunded on its own: only a manager's
+//   refund (D148) gives it back. The close is sent once and read back; proven, the payment is
+//   `closed`, then `captured`. Unknown or refused, it is `unconfirmed` and a manager is asked
+//   "Paid by card, not closed" (the alert's `question: 'paid'`): "Receipt printed" or "I'll close
+//   it in the POS" (`close_on_till`) both end it `captured` with a paper receipt to bring. It stays
+//   on the end-of-night list until answered or refunded in full.
+// - A close attempted before the capture (D127's order: groups, payments in flight at the change)
+//   is never undone either: an unknown or refused close is `unconfirmed` until a manager or owner
+//   answers "Receipt printed" (capture) or "No receipt" (put the lines back, release). A close may
+//   still land after the read-back window (C52): after "No receipt" the hold is released only once
+//   the lines are proven back on the real table. Otherwise the payment is `unconfirmed` again
 //   (`lines_not_back`) and a manager answers once more: "Receipt printed" captures, "No receipt"
 //   releases and settles it `stranded`, with no move back tried (#153).
 // - Money alerts go through #83's alert kinds (`alert-rules.ts`); every step is a `payment.state`

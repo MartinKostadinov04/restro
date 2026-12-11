@@ -74,9 +74,7 @@ describe('the bounds, in one place', () => {
     expect(
       problem({ payment: { ...base.payment, state: 'unconfirmed', capturedMinor: null } }),
     ).toBe('payment_not_captured')
-    expect(problem({ payment: { ...base.payment, state: 'checked' } })).toBe(
-      'payment_not_captured',
-    )
+    expect(problem({ payment: { ...base.payment, state: 'checked' } })).toBe('payment_not_captured')
   })
 })
 

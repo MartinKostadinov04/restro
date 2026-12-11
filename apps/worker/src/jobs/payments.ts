@@ -1,9 +1,10 @@
-// The payment jobs (#110, #111; D127 §Where things run, §The route, 3.1, 3.9; design §4, §5, §6).
+// The payment jobs (#110, #111; D127 §Where things run, §The route, 3.1, 3.9; D202; design §4–§6).
 //
 //   payment-prepare  move one payment on: price it from a fresh reading of its table (`requested`),
 //                    make the provider's hold (`priced`), then the route once it is held: wait for a
 //                    payment table, move the lines onto it under the real table's turn, the last
-//                    check, the close, the capture; or put the lines back and cancel it
+//                    check, the capture, the close (D202; a group payment: the close, then its
+//                    holds' captures, D127's order for now); or put the lines back and cancel it
 //   payment-check    read the provider's payment while the guest is at the card form
 //                    (`awaiting_guest`): held, still waiting, or past its deadline
 //
@@ -34,18 +35,22 @@
 //   D115's read-back window (a later landing is not ruled out, C52), unless, where the connector
 //   declares `readClosedBills`, the bill it was sent for reads closed carrying Restro's reference
 //   or a receipt number (D127's third proof; an empty payment table is no proof). A close is sent
-//   once. After a manager's "No
-//   receipt" the hold is released only once a fresh read shows the lines back on the real table;
-//   otherwise a manager is asked again (#153).
+//   once. The money is taken before it (D202): a close not proven asks a manager "Paid by card,
+//   not closed", and nothing is released or refunded on its own. Where the close came first (a
+//   group payment, or one in flight at D202's change), after a manager's "No receipt" the hold is
+//   released only once a fresh read shows the lines back on the real table; otherwise a manager is
+//   asked again (#153).
 //   An unknown capture is read back from the provider: captured is done; still held is tried
 //   again with a new key (`not_landed`); a read that tells nothing, again with the same key; a
-//   hold the read shows gone fails the capture (`capture_failed`, the owners are told).
+//   hold the read shows gone, or a refusal, takes nothing: before the close an on-bill payment's
+//   lines go back (`check_failed`), a pay-first one is `capture_failed`; after a D127 close it is
+//   `capture_failed` and the owners are told.
 // - Pay-first (#113): a `pay_first` payment's lines are not on the POS. It is priced from what the
 //   guest saw at Send, and once queued its sent order is entered on the free payment table
 //   (`addLines`, a note naming the guest's table where notes reach the ticket). An entry whose
 //   outcome stays unknown after the read-back window is `unconfirmed`, never sent again. After
 //   it is entered, the check reads the payment table's bill only (`payment.pay_first_checked`),
-//   then the close and the capture are the route's own: nothing after the entry releases the hold.
+//   then the capture and the close are the route's own: nothing after the entry releases the hold.
 // - Recovery (#112): a hold is asked for once (D127 3.15): one whose outcome is unknown, or that
 //   an earlier run left without its state, is cancelled, and the cancel finds and releases it; never
 //   asked for again with its key. A release the provider refused is read back until the provider
