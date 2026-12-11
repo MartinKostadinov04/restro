@@ -549,9 +549,10 @@ async function openTableRoute(card: Locator) {
   await page.getByTestId('pick-menu').click()
   return page.getByTestId('picker-dialog').getByTestId('route-select')
 }
-async function closePicker() {
-  await page.keyboard.press('Escape')
+/** A pick closes the dialog by itself, with focus back on the card's "…". */
+async function pickedAndClosed(card: Locator) {
   await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
+  await expect(card.getByTestId('table-menu')).toBeFocused()
 }
 
 test('a menu chosen for an area or a table reaches the files of the codes after the job', async () => {
@@ -578,15 +579,19 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   expect(offered[0]).toBe('Като зоната')
   expect(offered).toContain('Late night')
   expect(offered.some((text) => text.endsWith('(на живо)'))).toBe(true)
-  await page.keyboard.press('Escape') // the list
-  await closePicker() // the dialog
+  // No pick: the first Escape closes only the open list, the second the dialog.
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('option').first()).toBeHidden()
+  await expect(page.getByTestId('picker-dialog')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
+  await expect(three.getByTestId('table-menu')).toBeFocused()
 
   // A table's own choice: the card says it overrides, and only its file changes.
   await (await openTableRoute(three)).click()
   await act(() => page.getByRole('option', { name: 'Late night' }).click())
   await toast('Менюто е записано.')
-  await expect(page.getByTestId('picker-dialog').getByTestId('menu-overrides')).toHaveText('Заменя')
-  await closePicker()
+  await pickedAndClosed(three)
   await expect(three.getByTestId('table-own-menu')).toContainText('Late night')
   await runWorker()
   expect((await fileOf(tokens.three)).menu_id).toBe(late)
@@ -603,6 +608,7 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   // The table's choice beats the area's: back to the venue's live menu for table 3 alone.
   await (await openTableRoute(three)).click()
   await act(() => page.getByRole('option', { name: /\(на живо\)$/ }).click())
+  await pickedAndClosed(three)
   await runWorker()
   expect((await fileOf(tokens.three)).menu_id).toBe(live)
   expect((await fileOf(tokens.one)).menu_id).toBe(late)
@@ -611,7 +617,7 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   // Taking the choices away: every code goes back to the venue's live menu.
   await (await openTableRoute(three)).click()
   await act(() => page.getByRole('option', { name: 'Като зоната', exact: true }).click())
-  await closePicker()
+  await pickedAndClosed(three)
   await hall.getByTestId('route-select').first().click()
   await act(() => page.getByRole('option', { name: 'Менюто на заведението', exact: true }).click())
   await expect(page.getByTestId('menu-overrides')).toHaveCount(0)

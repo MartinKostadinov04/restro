@@ -34,6 +34,7 @@ export function RoutePicker({
   value,
   effective,
   canManage,
+  onSaved,
 }: {
   venueId: string
   target: RouteTarget
@@ -45,6 +46,8 @@ export function RoutePicker({
   /** The menu a guest gets from the target, or null when nothing is published. */
   effective: MenuShown | null
   canManage: boolean
+  /** Called once a pick has saved (the table's dialog closes on it). */
+  onSaved?: () => void
 }) {
   const t = useTranslations('tables.route')
   const { pending, run } = useRun()
@@ -79,6 +82,9 @@ export function RoutePicker({
     run(
       () => setMenuRouteAction({ venueId, target, menuId }),
       menuId === null ? t('cleared') : t('saved'),
+      (ok) => {
+        if (ok) onSaved?.()
+      },
     )
   }
 

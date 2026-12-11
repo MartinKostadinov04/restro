@@ -186,9 +186,9 @@ test('PF5: a table that differs from its area in 3 taps, with Undo', async ({ br
   const toast = toastOf(page, `Предварително плащане за маса`)
   await expect(toast).toBeVisible()
   await expect(toast).toContainText(OFF)
-  await expect(row.getByTestId('pay-first-overrides')).toHaveText('Заменя')
-  await expect(row.getByTestId('pay-first-select')).toHaveText(`Предварително плащане: ${OFF}`)
-  await closeDialog(page)
+  // A pick is the action: the dialog closes by itself and the card says the choice.
+  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
+  await expect(card.getByTestId('table-menu')).toBeFocused()
   await expect(card.getByTestId('table-own-pay-first')).toHaveText(`Предварително плащане: ${OFF}`)
   // Undo, from its own toast.
   await saved(page, () => toast.getByRole('button', { name: 'Отмяна' }).click())

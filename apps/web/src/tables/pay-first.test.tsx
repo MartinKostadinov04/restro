@@ -234,6 +234,26 @@ describe('pay first in the Table manager', () => {
     )
   })
 
+  it('closes the dialog by itself once a pick has saved, focus back on the "…"', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={payFirstView()} />)
+    const button = within(cardOf(TABLE)).getByTestId('table-menu')
+    const row = await openRow(user, cardOf(TABLE))
+    await choose(user, row, 'Off, everything on the bill')
+    await waitFor(() => expect(screen.queryByTestId('picker-dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(button))
+  })
+
+  it('keeps the dialog open when a save is refused', async () => {
+    vi.mocked(savePayFirstAction).mockResolvedValue({ ok: false, error: 'failed' })
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={payFirstView()} />)
+    const row = await openRow(user, cardOf(TABLE))
+    await choose(user, row, 'Off, everything on the bill')
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(screen.getByTestId('picker-dialog')).toBeTruthy()
+  })
+
   it('saves an area’s choice as a group, and Undo puts the previous choice back', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(

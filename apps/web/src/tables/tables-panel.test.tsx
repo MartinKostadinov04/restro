@@ -1062,9 +1062,24 @@ describe('the pickers behind a card’s "…" (#1036)', () => {
         menuId: COCKTAILS,
       }),
     )
+    // A pick is the action: once it has saved, the dialog closes by itself.
+    await waitFor(() => expect(screen.queryByTestId('picker-dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(menuButton))
+  })
+
+  it('closes with Escape and no pick, focus back on the "…", and saves nothing', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithIntl(<TablesPanel view={ownChoices()} />)
+    const menuButton = within(cardOf(CODED)).getByTestId('table-menu')
+    await user.click(menuButton)
+    await user.click(await screen.findByTestId('pick-menu'))
+    await user.click(within(await screen.findByTestId('picker-dialog')).getByTestId('route-select'))
+    await screen.findByRole('option', { name: 'Cocktails' })
+    await user.keyboard('{Escape}')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('picker-dialog')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(menuButton))
+    expect(setMenuRouteAction).not.toHaveBeenCalled()
   })
 
   it('offers no picker items on a payment table', async () => {

@@ -507,6 +507,7 @@ export function TableCard({
               value={row.routeMenuId}
               effective={row.menu}
               canManage={canManage}
+              onSaved={() => setPicking(null)}
             />
           ) : null}
           {picking === 'payFirst' && payFirst !== null && row.payFirst !== null ? (
@@ -517,6 +518,7 @@ export function TableCard({
               payFirst={row.payFirst}
               canSet={payFirst.canSet}
               email={payFirst.email}
+              onSaved={() => setPicking(null)}
             />
           ) : null}
         </DialogContent>
