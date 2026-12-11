@@ -12,8 +12,9 @@
 // saves the whole design through `saveDesignAction` (D129, rule 1) from the revision the page loaded.
 // Someone else's save in between refuses it: the page says so and takes the saved design. The design
 // reaches guests on the next publish; nothing here writes a published file. The header carries the
-// venue header's Publish bar (#1039, `publishBar`), reading the same publish state: Done is the
-// page's one primary action while the draft has changes, Publish once it is saved.
+// venue header's Publish bar (#1039, `publishBar`), reading the same publish state: while the draft
+// has changes it shows where the venue stands with no Publish, so Done is the only action; Publish
+// appears once the draft is saved.
 //
 // A POS venue and a hand-made venue both get this page: the design is Restro's own.
 import type {
@@ -64,7 +65,7 @@ import { resolveAdminLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
 import { WRAPS } from '@/lib/wrapping'
 import type { PreviewScheme } from '@/publish/draft-face'
-import { PublishSecondary } from '@/publish/publish-bar'
+import { PublishHeldBack } from '@/publish/publish-bar'
 import { PublisherProvider, PublishOutcome } from '@/publish/publisher-context'
 import { saveDesignAction } from '@/server/design/actions'
 import type { DesignView } from '@/server/design/service'
@@ -750,8 +751,9 @@ export function DesignPage({
         </h1>
         {publishBar === undefined ? null : (
           <div className="ml-auto max-w-full" data-testid="design-publish">
-            {/* Done is the primary action while the draft has changes; Publish once it is saved. */}
-            <PublishSecondary value={canEdit && dirty}>{publishBar}</PublishSecondary>
+            {/* While the draft has changes Done is the only action: Publish would put live the saved
+                design, not the one on screen. It appears once the draft is saved. */}
+            <PublishHeldBack value={canEdit && dirty}>{publishBar}</PublishHeldBack>
           </div>
         )}
       </header>

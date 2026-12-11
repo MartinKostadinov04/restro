@@ -642,18 +642,19 @@ describe('the Design page', () => {
 describe('Publish from the Design page (#1039)', () => {
   const publish = () => screen.getByTestId('publish-button') as HTMLButtonElement
 
-  it("shows the venue header's Publish bar: Done is the primary action while the draft has changes, Publish once saved", async () => {
+  it("shows the venue header's Publish bar; while the draft has changes only its state line, so Done is the only action", async () => {
     setup({}, barView())
     expect(within(screen.getByTestId('design-publish')).getByTestId('publish-bar')).toBeTruthy()
-    expect(publish().getAttribute('data-variant')).toBe('default')
+    expect(publish().disabled).toBe(false)
 
     await userEvent.click(radio('editorial'))
-    expect(publish().getAttribute('data-variant')).toBe('outline')
-    expect(done().getAttribute('data-variant')).toBe('default')
+    expect(screen.queryByTestId('publish-button')).toBeNull()
+    expect(screen.getByTestId('publish-block-reason').textContent).toBe('1 change waiting')
+    expect(done().disabled).toBe(false)
 
     await userEvent.click(done())
     await waitFor(() => expect(screen.queryByTestId('design-unsaved')).toBeNull())
-    expect(publish().getAttribute('data-variant')).toBe('default')
+    expect(publish().disabled).toBe(false)
   })
 
   it("says the bar's own state: up to date, or why the menu cannot be published", () => {

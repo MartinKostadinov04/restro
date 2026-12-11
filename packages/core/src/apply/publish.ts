@@ -38,6 +38,8 @@ import { z } from 'zod'
 import { parseAssetVariants } from '../asset-variants'
 import type { DesignValues } from '../design/contract'
 import { designThemeOf, hasInvalidDesign, readDesign } from '../design/record'
+import { mergeDocumentParts } from '../document/merge'
+import type { MenuDocument } from '../document/types'
 import { FIELD_VALUE_SCHEMAS } from '../field-types/catalog'
 import { type AssetId, idSchema, type NodeId, newId, type SnapshotId, type VenueId } from '../ids'
 import { venueLanguages } from '../languages'
@@ -74,6 +76,7 @@ import {
 } from '../theme'
 import { readMenuDocument } from './load-document'
 import { loadTagVocabulary } from './tags'
+import { readUnplacedItems } from './unplaced'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a publish happens: a person pressed Publish, or a sync published on its own. */
@@ -151,8 +154,10 @@ export type PublishErrorCode =
   | 'menu_blocked'
   /** The venue's stored design is not a valid record (D129): saving the design again repairs it. */
   | 'invalid_design'
-  /** V10: no item would be visible. */
+  /** V10: no item would be visible, and no shown item sits outside every section. */
   | 'no_visible_items'
+  /** V10: no item would be visible, but shown items sit outside every section (#25, #1039). */
+  | 'no_items_in_sections'
   /** The snapshot failed the strict schema or the leak guard (rule 3). */
   | 'unsafe_snapshot'
   /** `approveHold` / `rejectHeld`: no held snapshot with that id for this menu + venue. */
@@ -467,6 +472,8 @@ interface Resolution {
    * only `resolved`.
    */
   readonly resolveTonight: () => ResolvedMenu
+  /** Another document (this one with more parts) resolved as `resolved` is. */
+  readonly resolveDocument: (doc: MenuDocument) => ResolvedMenu
   readonly defaultLocale: Locale
   readonly locales: Locale[]
   readonly currency: Currency
@@ -524,8 +531,8 @@ async function resolveForVenue(
   const day = serviceDate(now, venue.timezone, venue.serviceDayEndsAt)
   const nowIso = isoInTimeZone(now, venue.timezone)
 
-  const resolveWith = (edition: readonly string[]) =>
-    resolve(TEMPLATE, doc, {
+  const resolveWith = (edition: readonly string[], document: MenuDocument = doc) =>
+    resolve(TEMPLATE, document, {
       venueScope: `venue:${venueId}`,
       edition,
       locales,
@@ -535,6 +542,7 @@ async function resolveForVenue(
     doc,
     resolved: resolveWith(snapshotEditions(venueId)),
     resolveTonight: () => resolveWith(liveEditions(venueId, day)),
+    resolveDocument: (document) => resolveWith(snapshotEditions(venueId), document),
     defaultLocale,
     locales,
     currency,
@@ -546,6 +554,34 @@ async function resolveForVenue(
     menuName: menu.name,
     venueName: venue.name,
   }
+}
+
+/**
+ * V10's refusal, named by its cause (#25, #1039). The document reaches items only through the
+ * menu's sections, so an item that sits in none is not in it: the menu's unplaced items (the
+ * Studio's Unsorted list, `readUnplacedItems`) are read in the same transaction and resolved with
+ * the document. When one of them is shown (`unplaced_item`), the shown items sit outside every
+ * section; otherwise nothing is shown at all.
+ */
+async function noVisibleItems(
+  tx: ReadTx,
+  menuId: NodeId,
+  doc: MenuDocument,
+  resolveDocument: (doc: MenuDocument) => ResolvedMenu,
+): Promise<PublishError> {
+  const unplaced = await readUnplacedItems(tx, menuId)
+  const shownOutside =
+    unplaced.itemIds.length > 0 &&
+    resolveDocument(mergeDocumentParts(doc, unplaced)).issues.some(
+      (issue) => issue.code === 'unplaced_item',
+    )
+  return shownOutside
+    ? new PublishError('no_items_in_sections', 'V10: the shown items sit in no section', {
+        issues: ['V10'],
+      })
+    : new PublishError('no_visible_items', 'V10: the menu has no visible item', {
+        issues: ['V10'],
+      })
 }
 
 /**
@@ -566,6 +602,7 @@ async function prepareSnapshot(
     doc,
     resolved,
     resolveTonight,
+    resolveDocument,
     defaultLocale,
     locales,
     currency,
@@ -587,9 +624,7 @@ async function prepareSnapshot(
     })
   }
   if (blocking.includes('V10')) {
-    throw new PublishError('no_visible_items', 'V10: the menu has no visible item', {
-      issues: ['V10'],
-    })
+    throw await noVisibleItems(tx, menuId, doc, resolveDocument)
   }
 
   // Images: the stored assets the document's public image fields name.

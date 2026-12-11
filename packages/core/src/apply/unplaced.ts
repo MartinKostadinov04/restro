@@ -20,7 +20,7 @@
 //     others' Unsorted. A POS venue never lists it: its items come from its POS only (D87, D89),
 //     so a hand-made item must not reach its menu through Unsorted (screen review 11-18, S14).
 
-import { type DbPool, withTenant } from '@restro/db'
+import { type DbPool, type ReadTx, withTenant } from '@restro/db'
 import { sql } from 'drizzle-orm'
 import { tillVenueLinks } from '../connectors/till-venues'
 import type { DocumentParts } from '../document/merge'
@@ -51,8 +51,18 @@ export async function loadUnplacedItems(
   if (!isId('nd', menuId)) {
     throw new ApplyError('menu_not_found', 'a menu id is the nd_ id of its root node')
   }
-  const result = await withTenant(pool, tenantId, (tx) =>
-    tx.execute<Record<keyof UnplacedRow, unknown>>(sql`
+  return withTenant(pool, tenantId, (tx) => readUnplacedItems(tx, menuId))
+}
+
+/**
+ * `loadUnplacedItems` inside a transaction the caller holds (the publisher reads them in its own
+ * transaction when V10 refuses, to name the cause: #1039). Same errors.
+ */
+export async function readUnplacedItems(tx: ReadTx, menuId: string): Promise<UnplacedItems> {
+  if (!isId('nd', menuId)) {
+    throw new ApplyError('menu_not_found', 'a menu id is the nd_ id of its root node')
+  }
+  const result = await tx.execute<Record<keyof UnplacedRow, unknown>>(sql`
       with recursive
       menu as (
         select id, venue_id, root_node_id from restro.menus where id = ${menuId}
@@ -120,8 +130,7 @@ export async function loadUnplacedItems(
           from restro.source_links l
           join restro.integrations i on i.id = l.integration_id
           where l.node_id in (select id from reach)
-        ), '[]'::json) as links`),
-  )
+        ), '[]'::json) as links`)
   const row = result.rows[0] as UnplacedRow | undefined
   if (!row?.menu) throw new ApplyError('menu_not_found', `this tenant has no menu ${menuId}`)
   return { itemIds: row.itemIds as NodeId[], ...documentPartsFromRows(row) }

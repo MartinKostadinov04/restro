@@ -342,7 +342,10 @@ export async function previewDraft(
     return { ok: true, snapshot: draft.snapshot, overlay: draft.overlay }
   } catch (error) {
     if (error instanceof PublishError) {
-      if (error.code === 'no_visible_items') return { ok: false, error: 'nothing_visible' }
+      // The preview says nothing is visible, whichever of V10's two causes it is.
+      if (error.code === 'no_visible_items' || error.code === 'no_items_in_sections') {
+        return { ok: false, error: 'nothing_visible' }
+      }
       if (error.code === 'menu_blocked') return { ok: false, error: 'blocked' }
     }
     logError('preview_failed', error)
