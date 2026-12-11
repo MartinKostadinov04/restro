@@ -8,10 +8,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import {
+  bookingPath,
   currentPath,
   LocalPublishStore,
+  publishPutOptions,
   readOrganizationFile,
   snapshotPath,
+  songQueuePath,
   tableTokenPath,
   venueIndexPath,
 } from '@restro/assets'
@@ -245,6 +248,16 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     })
     expect(await store.get(venueIndexPath(world.venuePublicId))).not.toBeNull()
     expect(await store.get(tableTokenPath(tokens[0] ?? ''))).not.toBeNull()
+    // The booking file and the song queue file as their writers left them (#1101); the queue
+    // file holds the names guests chose to show.
+    const venueFiles = [
+      bookingPath(world.venueId as VenueId),
+      songQueuePath(world.venueId as VenueId),
+    ]
+    for (const file of venueFiles) {
+      await store.put(file, new TextEncoder().encode('{}'), publishPutOptions(file))
+      expect(await store.get(file)).not.toBeNull()
+    }
     const [snapshot] = await world.query<{ id: string }>(
       'select id from restro.snapshots where venue_id = $1',
       [world.venueId],
@@ -306,6 +319,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       await store.get(currentPath(world.menuId as NodeId, world.venueId as VenueId)),
     ).toBeNull()
     expect(await store.get(snapshotPath((snapshot?.id ?? '') as never))).toBeNull()
+    for (const file of venueFiles) expect(await store.get(file), file).toBeNull()
     const [organization] = await world.query<{ slug: string }>(
       'select slug from restro.auth_organization where id = $1',
       [world.tenantId],
