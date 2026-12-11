@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { devices, expect, type Page, test } from '@playwright/test'
+import { stringsFor } from '@restro/shell'
 
 import { runScript } from './global-setup'
 
@@ -9,16 +10,16 @@ import { runScript } from './global-setup'
 // phone: Songs Guest Club (scripts/seed-songs-guest-e2e.ts, scripts/e2e/songs-guest.ts). A guest at
 // the venue's song address searches, picks, gives a name and a greeting, finishes the card step
 // against the simulated provider (whose bank accepts the card as the hold is made, see the worker's
-// settings in playwright.config.ts), and is shown his place.
+// settings in playwright.config.ts), and is shown their place.
 //
 // What it holds, beside the walk:
 //   - the provider's mark, its link and its terms' link stand with the results (D182 point 6);
-//   - the hold wording is on the screen where he decides and on the waiting screen, and in the
-//     release message once he takes the request back;
+//   - the hold wording is on the screen where the guest decides and on the waiting screen, and in
+//     the release message once they take the request back;
 //   - nothing on any screen of the walk is a time estimate (rows 1.11, 1.14);
 //   - the request carries no table: the song tables have no column for one, and the payment the
 //     request opened names no table and no sitting (D170, row 1.8);
-//   - a refresh keeps his request (D121's session, D165), with no account;
+//   - a refresh keeps their request (D121's session, D165), with no account;
 //   - a venue that has set no price takes the same walk free (D196, #982): no amount on the step,
 //     no card, no hold and no payment row;
 //   - a closed door shows no search.
@@ -98,6 +99,57 @@ async function expectNoTimeEstimate(page: Page): Promise<void> {
   expect(text).not.toMatch(PROMISE)
 }
 
+/**
+ * How long an assertion that waits for a server round-trip is given here. `expect`'s own default is
+ * 5 s — a third of this config's `actionTimeout`, which is why a `fill` on a control that is not
+ * there yet survives a loaded runner and an `expect` on the same control does not (#1071). The
+ * figure is the one this file already used for the card form and the waiting stage, so there is one
+ * number in it rather than a new one per line.
+ */
+const ROUND_TRIP = 60_000
+
+const LOADING_EN = stringsFor('en_US').guest.loading
+const LOADING_BG = stringsFor('bg_BG').guest.loading
+const LOAD_FAILED_EN = stringsFor('en_US').songs.loadFailed
+const LOAD_FAILED_BG = stringsFor('bg_BG').songs.loadFailed
+
+/**
+ * The song page, loaded: waited for before anything a navigation's own fetch has to deliver.
+ *
+ * Two reads stand between the address and the page. The host answers the first with a skeleton
+ * (`apps/web/src/faces/notices.tsx`, `data-testid="menu-skeleton"`), which is what the navigation
+ * actually lands on; the face answers its own with a `role="status"` note
+ * (`packages/faces/editorial-market/src/songs.tsx`). The searchbox, the door's words and the
+ * request card are all inside the branch below both.
+ *
+ * **The failed branch is asserted and not assumed.** The same component answers a fetch that failed
+ * with a `role="alert"` and a retry button — and with no searchbox either. So a page that genuinely
+ * did not load used to fail the next assertion with "element(s) not found", which reads exactly like
+ * a slow one and was retried away. Waiting for the note to go first is what makes that line
+ * meaningful: by then the fetch has settled one way or the other, and a broken load says so in its
+ * own words instead of hiding behind a missing element.
+ *
+ * The note and the failure line are found by the words the shell holds for them, read here from the
+ * strings rather than copied into this file, for two reasons. The framework mounts a hidden
+ * `role="alert"` of its own on every page — the App Router's route announcer — so a count of every
+ * alert on this page cannot reach zero once it has hydrated, and an assertion that it does passes
+ * only in the moment before hydration: that was this helper's first mistake. And a sentence quoted
+ * into a test rots in silence, where a value read from the string moves with it. Either language
+ * may be on the screen, so each is asked for by name.
+ *
+ * The skeleton is the one of the three that is certainly on the screen when the navigation lands,
+ * so it is the wait that cannot pass on nothing.
+ */
+async function songPageLoaded(page: Page): Promise<void> {
+  await expect(page.getByTestId('menu-skeleton')).toHaveCount(0, { timeout: ROUND_TRIP })
+  const note = page.getByRole('status')
+  await expect(note.filter({ hasText: LOADING_EN })).toHaveCount(0, { timeout: ROUND_TRIP })
+  await expect(note.filter({ hasText: LOADING_BG })).toHaveCount(0, { timeout: ROUND_TRIP })
+  const failed = page.getByRole('alert')
+  await expect(failed.filter({ hasText: LOAD_FAILED_EN })).toHaveCount(0)
+  await expect(failed.filter({ hasText: LOAD_FAILED_BG })).toHaveCount(0)
+}
+
 let harness: ChildProcessWithoutNullStreams | undefined
 
 // The e2e worker runs with the POS sync off, which leaves it no payment jobs: this spec runs its own
@@ -168,20 +220,24 @@ test('the menu carries the entry with a table code and without one, and never wr
   }
 })
 
-test('a guest searches, picks, names himself, adds a greeting, finishes the card, sees his place, keeps it over a refresh and takes it back', async ({
+test('a guest searches, picks, gives their name, adds a greeting, finishes the card, sees their place, keeps it over a refresh and takes it back', async ({
   page,
 }) => {
   // From the menu, with the table's code in the address: one tap on the entry opens the song page.
   await page.goto(`${menuPath}?lang=en&t=${tableCode}`)
   await page.getByRole('link', { name: 'Ask for a song' }).click()
   await expect(page).toHaveURL(new RegExp(`${path}$`))
+  // The address lands the instant the navigation does, so everything the page's own fetch brings is
+  // still in flight here.
+  await songPageLoaded(page)
   const search = page.getByRole('searchbox')
-  await expect(search).toBeVisible()
+  await expect(search).toBeVisible({ timeout: ROUND_TRIP })
 
   // Three letters: the results, one tap to choose, and the provider's mark beside them.
   await search.fill('Mid')
   const results = page.getByRole('list', { name: /songs found|намерени песни/i })
-  await expect(results.getByRole('listitem')).toHaveCount(2)
+  // The search itself is a round-trip, so this one waits like one.
+  await expect(results.getByRole('listitem')).toHaveCount(2, { timeout: ROUND_TRIP })
   const source = page.getByTestId('song-source')
   const markBlock = page.getByTestId('song-mark-block')
   await expect(markBlock).toHaveCount(1)
@@ -197,7 +253,8 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
 
   await results.getByRole('button', { name: /Midnight Drive/ }).click()
 
-  // The decision: one price before he commits, the hold wording in the flow, a name and a greeting.
+  // The decision: one price before the guest commits, the hold wording in the flow, a name and a
+  // greeting.
   await expect(page.getByTestId('hold-rule')).toBeVisible()
   await expect(page.getByTestId('hold-rule')).toContainText('90')
   await page.getByLabel(/your name|вашето име/i).fill('Ana')
@@ -208,15 +265,17 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
   await expectNoTimeEstimate(page)
   await button.click()
 
-  // The card step: the simulated provider's form is a single button.
+  // The card step: the simulated provider's form is a single button. The tap above is an ask the
+  // server takes and a payment row it opens, so the card stage arrives on the same boundary as the
+  // form on the next line, and waits as long for it.
   const request = page.getByTestId('song-request')
-  await expect(request).toHaveAttribute('data-stage', 'card')
+  await expect(request).toHaveAttribute('data-stage', 'card', { timeout: ROUND_TRIP })
   const pay = page.locator('[data-slot="pay.form.submit"]')
-  await expect(pay).toBeVisible({ timeout: 60_000 })
+  await expect(pay).toBeVisible({ timeout: ROUND_TRIP })
   await pay.click()
 
-  // Waiting: his place, a fact; the hold wording again; no time estimate; a way to take it back.
-  await expect(request).toHaveAttribute('data-stage', 'waiting', { timeout: 60_000 })
+  // Waiting: their place, a fact; the hold wording again; no time estimate; a way to take it back.
+  await expect(request).toHaveAttribute('data-stage', 'waiting', { timeout: ROUND_TRIP })
   await expect(page.getByTestId('song-place')).toHaveText(/number 1|място 1/i)
   await expect(request.getByTestId('hold-rule')).toBeVisible()
   await expect(request.getByRole('button', { name: /withdraw|оттегли/i })).toBeVisible()
@@ -228,7 +287,8 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
   )
   expect(overflow).toBeLessThanOrEqual(0)
 
-  // What was written: his request, his name and greeting, his one price plus the greeting's.
+  // What was written: the guest's request, their name and greeting, their one price plus the
+  // greeting's.
   const written = read()
   expect(written.requests).toHaveLength(1)
   expect(written.requests[0]).toMatchObject({
@@ -249,16 +309,19 @@ test('a guest searches, picks, names himself, adds a greeting, finishes the card
     amount_minor: 800,
   })
 
-  // A refresh keeps his request (D121's session, D165), with no account: the same browser context,
-  // as a guest's own phone is one.
+  // A refresh keeps their request (D121's session, D165), with no account: the same browser
+  // context, as a guest's own phone is one.
   await page.reload()
   const again = page.getByTestId('song-request')
-  await expect(again).toHaveAttribute('data-stage', 'waiting')
+  // The reload runs the page's fetch again, and the card is inside what it brings.
+  await expect(again).toHaveAttribute('data-stage', 'waiting', { timeout: ROUND_TRIP })
   await expect(page.getByTestId('song-place')).toHaveText(/number 1|място 1/i)
 
   // Taking it back releases the money in plain words.
   await again.getByRole('button', { name: /withdraw|оттегли/i }).click()
-  await expect(again).toHaveAttribute('data-stage', 'ended')
+  // The withdrawal is the server's, and the screen reads the answer back (D72), so this waits for
+  // a round-trip too.
+  await expect(again).toHaveAttribute('data-stage', 'ended', { timeout: ROUND_TRIP })
   // The release message carries the rule; it is a release and never a refund.
   await expect(again.getByTestId('hold-released')).toBeVisible()
   await expect(again).not.toContainText(/refund|връщ|върна/i)
@@ -274,14 +337,15 @@ test('a guest in a venue with no price searches, picks, sends free, and sees the
 }) => {
   runScript('./scripts/e2e/songs-guest.ts', 'free')
   await page.goto(`${path}?lang=en`)
+  await songPageLoaded(page)
   const search = page.getByRole('searchbox')
-  await expect(search).toBeVisible()
+  await expect(search).toBeVisible({ timeout: ROUND_TRIP })
   // The old notice is gone: this venue is open for business, not waiting for a price.
   await expect(page.getByText(/hasn’t set a price|не е задало цена/i)).toHaveCount(0)
 
   await search.fill('Mid')
   const results = page.getByRole('list', { name: /songs found|намерени песни/i })
-  await expect(results.getByRole('listitem')).toHaveCount(2)
+  await expect(results.getByRole('listitem')).toHaveCount(2, { timeout: ROUND_TRIP })
   await results.getByRole('button', { name: /Midnight Drive/ }).click()
 
   // The confirm step, with no money on it: the free line, no hold wording, no address field.
@@ -415,6 +479,9 @@ test('a free venue that has not given greetings away offers none with a song', a
 test('a closed door shows no search, and says so', async ({ page }) => {
   runScript('./scripts/e2e/songs-guest.ts', 'closed')
   await page.goto(`${path}?lang=en`)
+  // Before the fetch resolves there is no heading and no searchbox either, so the absence asserted
+  // below would pass on a page that had not loaded at all.
+  await songPageLoaded(page)
   await expect(
     page.getByRole('heading', { name: /requests are closed|заявките са спрени/i }),
   ).toBeVisible()
