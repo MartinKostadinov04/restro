@@ -34,6 +34,10 @@ services:
       BARSY_ENV: staging
       PAYMENTS_ENV: staging
       PAYMENTS_PROVIDER: stripe
+      # Opens the platform's prepayment gate here, on staging only (packages/core/src/prepayment-gate.ts,
+      # Martin 2026-12-11: test prepayments on staging, keep production shut). The gate stays shut
+      # wherever PAYMENTS_ENV is production, whatever this says; the worker carries the same line.
+      PREPAYMENTS_ALLOWED: 'true'
       ASSET_STORE: local
       PUBLISH_STORE: local
       LOCAL_ASSET_DIR: /data/assets
@@ -106,6 +110,9 @@ services:
       # No NODE_ENV=production: it would refuse the simulated POS. BARSY_ENV=staging is the label.
       BARSY_ENV: staging
       PAYMENTS_ENV: staging
+      # The prepayment gate, open on staging only, as on web: the worker asks for no hold and
+      # publishes no prepayment in the booking file while it is shut.
+      PREPAYMENTS_ALLOWED: 'true'
       ASSET_STORE: local
       PUBLISH_STORE: local
       LOCAL_ASSET_DIR: /data/assets
