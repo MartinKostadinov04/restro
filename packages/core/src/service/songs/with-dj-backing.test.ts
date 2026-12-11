@@ -197,6 +197,16 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
           withdrawn_at: Date | null
         }
       | undefined
+  /** One request as a guest's own page reads it, or undefined where that guest has no row on it. */
+  const mineRow = async (id: string, who: string) => {
+    const read = await readGuestSongs(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      sessionHash: sessionOf(who),
+    })
+    return read?.mine.find((row) => row.id === id)
+  }
+
   /** The payment row opened for one guest's tap, reached through their own `song_supports` row. */
   const paymentOf = async (id: string, who: string) =>
     (
@@ -1126,5 +1136,68 @@ describe.skipIf(!hasDatabase)('backing a song the DJ already has (as the restro_
       status: 'with_dj',
       settled_at: null,
     })
+  })
+
+  // ─────────────── what each guest's own page reads of a greeting (#1065 point 3) ───────────────
+  //
+  // One request, two guests, and at most one greeting each. The read has two places to look — the
+  // request carries the asker's words and the backing row carries a backer's own (D200) — and the
+  // whole of this is that it never hands one guest the other's.
+
+  it('reads a backer their own greeting, and the asker theirs, on one request', async () => {
+    const { id, songId } = await withDj('rada', false, { text: 'For Rada', answer: 'approved' })
+    await tapAccepted('simeon', songId)
+    await boughtGreeting('simeon', id, 'For Simeon')
+
+    // Each reads the state of the words they sent, and neither reads the other's.
+    expect(await mineRow(id, 'simeon')).toMatchObject({
+      greeting: 'waiting',
+      greetingResent: false,
+    })
+    expect(await mineRow(id, 'rada')).toMatchObject({ greeting: 'approved' })
+
+    // The DJ answers the backer's words alone, by the backing's own id, and only their row moves.
+    await answerBackersGreeting(id, 'simeon', 'refused')
+    expect(await mineRow(id, 'simeon')).toMatchObject({
+      greeting: 'refused',
+      greetingResent: false,
+    })
+    expect(await mineRow(id, 'rada')).toMatchObject({ greeting: 'approved' })
+  })
+
+  it('reads a backer who bought no greeting none of the asker’s', async () => {
+    const { id, songId } = await withDj('teodora', false, {
+      text: 'For Teodora',
+      answer: 'approved',
+    })
+    await tapAccepted('urban', songId)
+
+    // Their backing row carries no words at all, so there is nothing of theirs to stand.
+    expect(await supportRow(id, 'urban')).toMatchObject({
+      greeting_text: null,
+      greeting_state: null,
+    })
+    expect(await mineRow(id, 'urban')).toMatchObject({ greeting: null, greetingResent: false })
+    expect(await mineRow(id, 'teodora')).toMatchObject({ greeting: 'approved' })
+  })
+
+  it('reads nothing of the asker’s greeting to a guest who joined a song still waiting', async () => {
+    // The pre-existing half of this: a paid join on a waiting song read the request's greeting, so a
+    // guest who had typed nothing was told their greeting was waiting for the DJ.
+    await clearNight()
+    await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 20 }, person(ownerId))
+    const songId = await freshSong()
+    const details = await tapAccepted('vera', songId, { greetingText: 'For Vera' })
+    const id = details.songRequestId as string
+    // Unanswered words keep the song out of the DJ's set (D167), so it is still waiting here.
+    expect(await requestRow(id)).toMatchObject({ status: 'waiting', greeting_state: 'waiting' })
+
+    await tapAccepted('yordan', songId)
+    expect(await supportRow(id, 'yordan')).toMatchObject({
+      greeting_text: null,
+      greeting_state: null,
+    })
+    expect(await mineRow(id, 'yordan')).toMatchObject({ greeting: null })
+    expect(await mineRow(id, 'vera')).toMatchObject({ greeting: 'waiting' })
   })
 })
