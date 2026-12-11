@@ -30,6 +30,8 @@ export type FieldAccess =
   | { readonly kind: 'edit' }
   /** On the Media tab (the image field). */
   | { readonly kind: 'media' }
+  /** Its editor is not built: the value is shown, with no pencil and no note. */
+  | { readonly kind: 'display' }
   | { readonly kind: 'readonly'; readonly reason: ReadOnlyReason }
 
 /** One field of the item as the Details tab shows it, in template order. */

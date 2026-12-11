@@ -10,16 +10,16 @@ import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { MESSAGES, renderWithIntl } from '../test-utils'
+import { EDITORLESS_FIELD_TYPES } from './editorless-types'
 import { FIELD_REGISTRY, FieldValueView, isFieldEditable } from './registry'
 import { EXTRA_TYPE_SAMPLES, ITEM_SAMPLE_VALUES, itemDefinitions } from './samples'
 import type { FieldRegistry } from './types'
 
 describe('the field-type registry (UI side)', () => {
-  it('has an entry with a Display and an Editor for every FieldType of @restro/core', () => {
+  it('has an entry with a Display for every FieldType of @restro/core', () => {
     expect(Object.keys(FIELD_REGISTRY).sort()).toEqual([...FIELD_TYPE_NAMES].sort())
     for (const type of FIELD_TYPE_NAMES) {
       expect(typeof FIELD_REGISTRY[type].Display, `${type}.Display`).toBe('function')
-      expect(typeof FIELD_REGISTRY[type].Editor, `${type}.Editor`).toBe('function')
     }
   })
 
@@ -92,20 +92,11 @@ describe('the field-type registry (UI side)', () => {
 })
 
 describe('isFieldEditable', () => {
-  it('is false for Stage 2 placeholder editors and true for real ones', () => {
-    for (const type of [
-      'date',
-      'datetime',
-      'range',
-      'image',
-      'file',
-      'availability',
-      'reference',
-    ] as const) {
-      expect(isFieldEditable(type)).toBe(false)
-    }
-    for (const type of ['short_text', 'money', 'enum_set', 'localized_text'] as const) {
-      expect(isFieldEditable(type)).toBe(true)
+  it('is false exactly for the types without an Editor, which the item-sheet plan lists', () => {
+    for (const type of FIELD_TYPE_NAMES) {
+      const hasNoEditor = (FIELD_REGISTRY[type] as { Editor?: unknown }).Editor === undefined
+      expect(isFieldEditable(type)).toBe(!hasNoEditor)
+      expect(EDITORLESS_FIELD_TYPES.has(type)).toBe(hasNoEditor)
     }
   })
 })

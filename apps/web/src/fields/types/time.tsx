@@ -1,11 +1,10 @@
 'use client'
 
-// date, datetime and availability: shown here, edited in Stage 2.
+// date, datetime and availability: shown here; no editor is built yet.
 import { useTranslations } from 'next-intl'
 
 import { Badge } from '@/components/ui/badge'
 
-import { ComingSoonEditor } from '../coming-soon'
 import { bcp47, useFieldEnvironment } from '../environment'
 import type { DisplayProps, FieldUi } from '../types'
 
@@ -25,7 +24,7 @@ function DateDisplay({ value }: DisplayProps<'date'>) {
   )
 }
 
-export const date = { Display: DateDisplay, Editor: ComingSoonEditor } satisfies FieldUi<'date'>
+export const date = { Display: DateDisplay } satisfies FieldUi<'date'>
 
 // --- datetime -------------------------------------------------------------------------------
 
@@ -44,10 +43,7 @@ function DatetimeDisplay({ value }: DisplayProps<'datetime'>) {
   )
 }
 
-export const datetime = {
-  Display: DatetimeDisplay,
-  Editor: ComingSoonEditor,
-} satisfies FieldUi<'datetime'>
+export const datetime = { Display: DatetimeDisplay } satisfies FieldUi<'datetime'>
 
 // --- availability ---------------------------------------------------------------------------
 
@@ -80,7 +76,4 @@ function AvailabilityDisplay({ value }: DisplayProps<'availability'>) {
   )
 }
 
-export const availability = {
-  Display: AvailabilityDisplay,
-  Editor: ComingSoonEditor,
-} satisfies FieldUi<'availability'>
+export const availability = { Display: AvailabilityDisplay } satisfies FieldUi<'availability'>

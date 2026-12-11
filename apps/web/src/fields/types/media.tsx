@@ -7,7 +7,6 @@
 import { FileIcon, ImageIcon, LinkIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 
-import { ComingSoonEditor } from '../coming-soon'
 import { useFieldEnvironment } from '../environment'
 import { pickLocalized } from '../localized'
 import type { DisplayProps, FieldUi } from '../types'
@@ -35,7 +34,7 @@ function ImageDisplay({ value }: DisplayProps<'image'>) {
   )
 }
 
-export const image = { Display: ImageDisplay, Editor: ComingSoonEditor } satisfies FieldUi<'image'>
+export const image = { Display: ImageDisplay } satisfies FieldUi<'image'>
 
 /** Exact bytes below 1 KiB, otherwise KiB/MiB rounded to one decimal (zero-byte files show 0 B). */
 export function formatFileSize(bytes: number, locale: string): string {
@@ -76,7 +75,7 @@ function FileDisplay({ value }: DisplayProps<'file'>) {
   )
 }
 
-export const file = { Display: FileDisplay, Editor: ComingSoonEditor } satisfies FieldUi<'file'>
+export const file = { Display: FileDisplay } satisfies FieldUi<'file'>
 
 function ReferenceDisplay({ value }: DisplayProps<'reference'>) {
   return (
@@ -87,7 +86,4 @@ function ReferenceDisplay({ value }: DisplayProps<'reference'>) {
   )
 }
 
-export const reference = {
-  Display: ReferenceDisplay,
-  Editor: ComingSoonEditor,
-} satisfies FieldUi<'reference'>
+export const reference = { Display: ReferenceDisplay } satisfies FieldUi<'reference'>

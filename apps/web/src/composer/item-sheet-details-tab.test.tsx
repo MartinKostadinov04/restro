@@ -149,6 +149,24 @@ describe('the Details tab', () => {
     expect(notice.textContent).not.toContain('type a name here')
   })
 
+  it('shows the availability value with no pencil and no note: its editor is not built', () => {
+    setup(
+      sheetData({
+        fields: {
+          availability: {
+            value: { timezone: 'Europe/Sofia', rules: [] },
+            provenance: 'owned',
+            access: { kind: 'display' },
+          },
+        },
+      }),
+    )
+    const availability = within(row('availability'))
+    expect(availability.getByText('Always available')).toBeTruthy()
+    expect(availability.queryByRole('button', { name: /^(edit|set) /i })).toBeNull()
+    expect(availability.queryByTestId('read-only-note')).toBeNull()
+  })
+
   it('shows read-only reasons for the flags and sends the image to the Media tab', async () => {
     const { onOpenMedia } = setup(
       sheetData({
