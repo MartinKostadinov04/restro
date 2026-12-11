@@ -156,8 +156,6 @@ interface Strings {
    * One phase of the payment recovery failed for an organisation on 3 passes in a row (#1050).
    * Restro's team alone reads it. The venue is the one its row sits on, named so the reader can
    * find the organisation; `failure` is the error types and SQLSTATE codes, never a message.
-   *
-   * PLACEHOLDER: Menu design words it (the title, the body and the six phases, in both languages).
    */
   readonly recoveryFailing: (venue: string, phase: string | null) => string
   readonly recoveryFailingBody: (failure: string) => string
@@ -338,18 +336,17 @@ const EN: Strings = {
     `${venue}: a song request was lost because the payment provider refused the guest’s email`,
   songHoldEmailRefusedBody:
     'Nothing retries it. Restro’s own check accepted the address, so this refusal should not happen. Only a change in Restro can fix it; don’t contact the venue about it.',
-  // PLACEHOLDER: Menu design words it (#1050).
   recoveryFailing: (venue, phase) =>
-    `Payment recovery is failing for ${venue}’s organisation${phase === null ? '' : `: ${phase}`}`,
+    `Card holds are not being taken or released for ${venue}’s organisation${phase === null ? '' : `: ${phase}`}`,
   recoveryFailingBody: (failure) =>
-    `Holds may stay on guests’ cards with nothing taking or releasing them. The failure: ${failure}. This closes by itself when the next pass succeeds.`,
+    `Holds may stay on guests’ cards with nothing taking or releasing them. The failure: ${failure}. This alert closes by itself when the next pass succeeds.`,
   recoveryPhases: {
     table_payments: 'card payments on table bills',
-    prepayments: 'booking prepayments',
-    song_payments: 'song request holds',
+    prepayments: 'reservation prepayments',
+    song_payments: 'paid song requests',
     orphan_tables: 'the payment tables check',
     probes: 'the payment provider probes',
-    warnings: 'the prepayments’ 48-hour warnings',
+    warnings: 'the 48-hour warnings on prepayments',
   },
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
@@ -531,17 +528,16 @@ const BG: Strings = {
     `${venue}: музикална заявка се загуби, защото доставчикът на плащания отказа имейла на госта`,
   songHoldEmailRefusedBody:
     'Заявката не се опитва повторно. Проверката на Restro прие адреса, затова този отказ не би трябвало да се случва. Само промяна в Restro може да го поправи; не се свързвайте със заведението за това.',
-  // PLACEHOLDER: Menu design words it (#1050).
   recoveryFailing: (venue, phase) =>
-    `Възстановяването на плащанията не работи за организацията на ${venue}${phase === null ? '' : `: ${phase}`}`,
+    `Задържаните суми по картите не се вземат и не се освобождават за организацията на ${venue}${phase === null ? '' : `: ${phase}`}`,
   recoveryFailingBody: (failure) =>
-    `Блокирани суми може да останат по картите на гостите, без нищо да ги взема или освобождава. Грешката: ${failure}. Затваря се само, когато следващата проверка мине успешно.`,
+    `Задържани суми може да останат по картите на гостите, без нищо да ги взема или освобождава. Грешката: ${failure}. Сигналът се затваря сам, когато следващият опит мине успешно.`,
   recoveryPhases: {
-    table_payments: 'плащания с карта по сметки на маси',
+    table_payments: 'плащания с карта по сметките на маси',
     prepayments: 'предплащания по резервации',
-    song_payments: 'блокирани суми за музикални заявки',
+    song_payments: 'платени заявки за песни',
     orphan_tables: 'проверката на масите за плащане',
-    probes: 'проверките на доставчика на плащания',
+    probes: 'проверките към доставчика на плащания',
     warnings: '48-часовите предупреждения за предплащания',
   },
   refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
