@@ -78,7 +78,7 @@ function TagsEditor({ value, onChange, inputId }: EditorProps<'tags'>) {
           {createTag ? t('empty') : t('emptyElsewhere')}
         </p>
       ) : (
-        <fieldset id={inputId} className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0">
+        <fieldset id={inputId} className="m-0 flex min-w-0 flex-wrap gap-x-2 gap-y-5 border-0 p-0">
           <legend className="sr-only">{t('pick')}</legend>
           {tags.map((tag) => {
             const on = selected.includes(tag.id)
@@ -91,7 +91,7 @@ function TagsEditor({ value, onChange, inputId }: EditorProps<'tags'>) {
                 data-testid="tag-toggle"
                 data-tag-id={tag.id}
                 className={cn(
-                  'rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
+                  'tap-area rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
                   on
                     ? 'ring-2 ring-ring ring-offset-2 ring-offset-background'
                     : 'opacity-60 hover:opacity-100',

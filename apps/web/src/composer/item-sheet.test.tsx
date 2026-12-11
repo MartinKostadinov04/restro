@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { toast } from 'sonner'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as actions from '@/server/item-sheet/actions'
 import { renderWithIntl } from '@/test-utils'
@@ -31,6 +32,77 @@ const ITEM = 'nd_0123456789ABCDEFGHIJKL'
 beforeEach(() => {
   vi.clearAllMocks()
   A.loadItemHistoryAction.mockResolvedValue({ entries: [], nextBefore: null })
+})
+
+describe('ItemSheet on a phone', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('is a bottom drawer below the phone breakpoint, with every tab in it', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    )
+    A.loadItemSheetAction.mockResolvedValue(sheetData({ title: 'Негрони' }))
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    expect((await screen.findByTestId('item-sheet-title')).textContent).toBe('Негрони')
+    const sheet = screen.getByTestId('item-sheet')
+    expect(sheet.getAttribute('data-slot')).toBe('drawer-content')
+    expect(
+      within(sheet)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual(['Details', 'Translations', 'Media', 'History'])
+  })
+
+  it('has a close button that closes it and returns focus to where it was opened from', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    )
+    A.loadItemSheetAction.mockResolvedValue(sheetData({ title: 'Негрони' }))
+    function Host() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Opener
+          </button>
+          <ItemSheet itemId={ITEM} venueId="vn_x" open={open} onOpenChange={setOpen} />
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    renderWithIntl(<Host />)
+    const opener = screen.getByRole('button', { name: 'Opener' })
+    opener.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('item-sheet-title')
+    await user.click(
+      within(screen.getByTestId('item-sheet')).getByRole('button', { name: 'Close' }),
+    )
+    await waitFor(() => expect(screen.queryByTestId('item-sheet')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+  })
 })
 
 describe('ItemSheet', () => {

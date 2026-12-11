@@ -108,7 +108,7 @@ function EnumSetEditor({ definition, value, onChange, inputId }: EditorProps<'en
 
   return (
     <div className="grid gap-2">
-      <fieldset id={inputId} className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0">
+      <fieldset id={inputId} className="m-0 flex min-w-0 flex-wrap gap-x-2 gap-y-4 border-0 p-0">
         <legend className="sr-only">{t('chooseMany')}</legend>
         {optionsOf(definition).map((option) => {
           const pressed = selected.includes(option)
@@ -119,7 +119,7 @@ function EnumSetEditor({ definition, value, onChange, inputId }: EditorProps<'en
               aria-pressed={pressed}
               onClick={() => toggle(option)}
               className={cn(
-                'rounded-full border px-3 py-1 text-sm transition-colors focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
+                'tap-area rounded-full border px-3 py-1 text-sm transition-colors focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
                 pressed
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-input bg-background text-foreground hover:bg-accent',

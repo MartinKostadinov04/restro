@@ -9,7 +9,7 @@ import { AlertTriangleIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 
 import { Badge } from '@/components/ui/badge'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useTillLabel } from '@/fields/till-label'
 
 import type { ComposerIssue, ComposerOrigin, ItemHiddenBy, ItemOffSale } from './view-model'
@@ -97,7 +97,7 @@ const helpKey = (target: 'item' | 'section', readOnly: boolean) =>
 
 /**
  * The name shown is the till's own, because the till has no public name for it (D75): "Menu name
- * missing in {source}: its own name is shown", with the way out as a help line on hover or focus.
+ * missing in {source}: its own name is shown", with the way out as a help line a tap, a click or Enter opens.
  * A warning only; it never keeps anything off the menu.
  */
 export function NameFromTillBadge({
@@ -110,8 +110,8 @@ export function NameFromTillBadge({
   const t = useTranslations('composer.badges')
   const source = useTillLabel()
   return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         {/* The sentence is long: it wraps inside the screen rather than widen it (WCAG 1.4.10). */}
         <button
           type="button"
@@ -125,11 +125,11 @@ export function NameFromTillBadge({
             {t('nameFromTill', { source })}
           </Badge>
         </button>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-72 text-sm">
+      </PopoverTrigger>
+      <PopoverContent className="w-72 text-sm">
         <p data-testid="name-from-till-help">{t(helpKey(target, readOnly), { source })}</p>
-      </HoverCardContent>
-    </HoverCard>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -154,15 +154,15 @@ export function NameFromTillNotice({ readOnly = false }: { readOnly?: boolean })
 
 /**
  * "Overrides to review" (V12): the till changed a value we wrote over since we wrote it, and a
- * person should keep ours or take the till's (in the item's sheet). Hover or focus says so; to a
+ * person should keep ours or take the till's (in the item's sheet). A tap, a click or Enter says so; to a
  * member (`readOnly`, RR-70), who has neither button, it says who decides.
  */
 export function ReviewBadge({ count, readOnly = false }: { count: number; readOnly?: boolean }) {
   const t = useTranslations('composer.badges')
   const source = useTillLabel()
   return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         <button
           type="button"
           className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
@@ -171,13 +171,13 @@ export function ReviewBadge({ count, readOnly = false }: { count: number; readOn
         >
           <Badge variant="warning">{t('review', { count })}</Badge>
         </button>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-72 text-sm">
+      </PopoverTrigger>
+      <PopoverContent className="w-72 text-sm">
         <p data-testid="review-help">
           {t(readOnly ? 'reviewHelpReadOnly' : 'reviewHelp', { source })}
         </p>
-      </HoverCardContent>
-    </HoverCard>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -218,7 +218,7 @@ export function useIssueText(): (issue: ComposerIssue) => string {
 }
 
 /**
- * The number of problems on a row; hover or focus lists them. Warnings are amber, a problem that
+ * The number of problems on a row; a tap, a click or Enter lists them. Warnings are amber, a problem that
  * keeps the item off the guest menu is red. Renders nothing when there are none.
  */
 export function IssuesBadge({ issues }: { issues: readonly ComposerIssue[] }) {
@@ -227,8 +227,8 @@ export function IssuesBadge({ issues }: { issues: readonly ComposerIssue[] }) {
   if (issues.length === 0) return null
   const blocking = issues.some((issue) => issue.severity === 'block_node')
   return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         {/* The 18 px keeps its 44 px square clear of the name above it in an item row (D123). */}
         <button
           type="button"
@@ -240,14 +240,14 @@ export function IssuesBadge({ issues }: { issues: readonly ComposerIssue[] }) {
             {t('issues', { count: issues.length })}
           </Badge>
         </button>
-      </HoverCardTrigger>
-      <HoverCardContent className="grid w-72 gap-1.5 text-sm">
+      </PopoverTrigger>
+      <PopoverContent className="grid w-72 gap-1.5 text-sm">
         {issues.map((issue) => (
           <p key={`${issue.code}:${issue.fieldKey ?? ''}:${issue.locale ?? ''}`}>
             {issueText(issue)}
           </p>
         ))}
-      </HoverCardContent>
-    </HoverCard>
+      </PopoverContent>
+    </Popover>
   )
 }
