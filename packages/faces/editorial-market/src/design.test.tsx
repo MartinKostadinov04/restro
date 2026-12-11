@@ -466,6 +466,11 @@ const WIDENED: readonly (readonly [string, string])[] = [
 
 /** Each departure of `packages/shell/src/design/styles/editorial.ts`, as the lines it may touch. */
 const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
+  // Amounts on the service screens take tabular numerals (T88): one new rule, service lines only.
+  (line, added) =>
+    added &&
+    line ===
+      '.rm .ro-sum > b, .rm .ro-line-head > b, .rm .ro-sent-order li > b { font-variant-numeric: tabular-nums }',
   // Martin 11-24, widened steps: Heavy is 900 (it stood too close to Bold at 850 and 880), and
   // Spacious is 1.15 of the spacing step, not 1. These exact lines, each old value for its new one.
   (line, added) => WIDENED.some(([was, now]) => line === (added ? now : was)),

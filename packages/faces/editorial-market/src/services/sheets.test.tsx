@@ -108,6 +108,19 @@ describe('the "Preview" marker (test 7)', () => {
   })
 })
 
+describe("the sheet's title is its heading (T88)", () => {
+  it.each(SHEETS)(
+    'names the $name sheet with a level-2 heading, above its own level-3 ones',
+    (sheet) => {
+      drawFace(fakeHost(withBill))
+      sheet.open()
+      const dialog = screen.getByRole('dialog', { name: sheet.title })
+      expect(within(dialog).getByRole('heading', { level: 2, name: sheet.title })).toBeTruthy()
+      expect(within(dialog).queryAllByRole('heading', { level: 1 })).toHaveLength(0)
+    },
+  )
+})
+
 describe('Escape, the back button and focus (test 8)', () => {
   it.each(SHEETS)(
     'moves the focus into the $name sheet, and Escape closes it and returns the focus',

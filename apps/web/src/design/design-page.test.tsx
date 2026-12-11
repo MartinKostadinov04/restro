@@ -578,8 +578,17 @@ describe('the Design page', () => {
 
   it('warns of a strong page colour when guests can get a light screen, whatever the preview shows (R2)', async () => {
     setup()
-    type(pageColour(), '#e11d48')
-    expect(screen.getByTestId('design-saturation-warning')).toBeTruthy()
+    const field = pageColour()
+    // The status region is there before the warning, so a screen reader announces it (T88).
+    const status = screen.getByTestId('design-saturation-status')
+    expect(status.getAttribute('role')).toBe('status')
+    expect(status.textContent).toBe('')
+    type(field, '#e11d48')
+    expect(
+      within(screen.getByTestId('design-saturation-status')).getByTestId(
+        'design-saturation-warning',
+      ),
+    ).toBeTruthy()
     // The preview's own switch is for looking; guests still get the design's screen.
     await userEvent.click(
       within(screen.getByRole('group', { name: 'Screen colours' })).getByRole('button', {

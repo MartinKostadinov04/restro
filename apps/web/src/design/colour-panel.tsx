@@ -108,14 +108,19 @@ export function ColourPanel({
               >
                 {invalid ? t('invalid') : t(`${key}.help`)}
               </p>
-              {warn ? (
-                <p
-                  role="note"
-                  className="text-xs font-medium text-warning"
-                  data-testid="design-saturation-warning"
-                >
-                  {t('saturated')}
-                </p>
+              {key === 'primary' ? (
+                // A live region that is there before the warning, so a screen reader hears the
+                // warning when a typed colour brings it, not only the sighted owner (T88).
+                <div role="status" data-testid="design-saturation-status">
+                  {warn ? (
+                    <p
+                      className="text-xs font-medium text-warning"
+                      data-testid="design-saturation-warning"
+                    >
+                      {t('saturated')}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           )

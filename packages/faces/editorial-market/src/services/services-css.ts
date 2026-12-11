@@ -1524,4 +1524,11 @@ export const SERVICES_CSS = `
     transform: none;
   }
 }
+
+/* Amounts line up in their columns: every digit the same width (T88). */
+.rm .ro-sum > b,
+.rm .ro-line-head > b,
+.rm .ro-sent-order li > b {
+  font-variant-numeric: tabular-nums;
+}
 `
