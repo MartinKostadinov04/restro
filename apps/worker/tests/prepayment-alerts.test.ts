@@ -330,6 +330,21 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
 
   it("tells Restro's team once when a held prepayment's capture is overdue", async () => {
     const { reservationId, paymentId } = await confirmedBooking()
+    // Another venue's entry carrying the same payment id, due 11 minutes ago, is not this payment's
+    // (#1050): the sub-select names the payment's own venue in full. Read as a bare name, it bound
+    // to the entry's own venue and matched any.
+    const other = await provisionVenue(pool, tenantId, {
+      name: 'Друг клуб',
+      slug: testSlug('pp-alerts-other'),
+    })
+    await query(
+      `insert into restro.log_entries
+         (tenant_id, venue_id, at, service_date, kind, payment_id, to_state, details, retention,
+          source, actor, job_id)
+       values ($1, $2, now() - interval '11 minutes', current_date, 'reservation.prepayment', $3,
+               'due', '{}'::jsonb, 'night', 'worker', 'system', 'test-seed')`,
+      [tenantId, other.id, paymentId],
+    )
     await recover()
     expect(await alertsOf(paymentId, 'payment_stuck')).toHaveLength(0)
 

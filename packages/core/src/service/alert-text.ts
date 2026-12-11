@@ -19,6 +19,7 @@ import { CURRENCIES, type Currency, formatMoney } from '../money'
 import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
+import { RECOVERY_PHASES, type RecoveryPhase } from './alert-rules'
 import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
@@ -151,6 +152,14 @@ interface Strings {
    */
   readonly songHoldEmailRefused: (venue: string) => string
   readonly songHoldEmailRefusedBody: string
+  /**
+   * One phase of the payment recovery failed for an organisation on 3 passes in a row (#1050).
+   * Restro's team alone reads it. The venue is the one its row sits on, named so the reader can
+   * find the organisation; `failure` is the error types and SQLSTATE codes, never a message.
+   */
+  readonly recoveryFailing: (venue: string, phase: string | null) => string
+  readonly recoveryFailingBody: (failure: string) => string
+  readonly recoveryPhases: Readonly<Record<RecoveryPhase, string>>
   /**
    * Restro's own refunds were stopped at the venue (148): a refund with Restro's mark and no row of
    * ours was made. Restro's team switches them back on after checking (#503); staff refund in the
@@ -327,6 +336,18 @@ const EN: Strings = {
     `${venue}: a song request was lost because the payment provider refused the guest’s email`,
   songHoldEmailRefusedBody:
     'Nothing retries it. Restro’s own check accepted the address, so this refusal should not happen. Only a change in Restro can fix it; don’t contact the venue about it.',
+  recoveryFailing: (venue, phase) =>
+    `Card holds are not being taken or released for ${venue}’s organisation${phase === null ? '' : `: ${phase}`}`,
+  recoveryFailingBody: (failure) =>
+    `Holds may stay on guests’ cards with nothing taking or releasing them. The failure: ${failure}. This alert closes by itself when the next pass succeeds.`,
+  recoveryPhases: {
+    table_payments: 'card payments on table bills',
+    prepayments: 'reservation prepayments',
+    song_payments: 'paid song requests',
+    orphan_tables: 'the payment tables check',
+    probes: 'the payment provider probes',
+    warnings: 'the 48-hour warnings on prepayments',
+  },
   refundAlarm: (venue) => `${venue}: many refunds sent tonight`,
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
@@ -507,6 +528,18 @@ const BG: Strings = {
     `${venue}: музикална заявка се загуби, защото доставчикът на плащания отказа имейла на госта`,
   songHoldEmailRefusedBody:
     'Заявката не се опитва повторно. Проверката на Restro прие адреса, затова този отказ не би трябвало да се случва. Само промяна в Restro може да го поправи; не се свързвайте със заведението за това.',
+  recoveryFailing: (venue, phase) =>
+    `Задържаните суми по картите не се вземат и не се освобождават за организацията на ${venue}${phase === null ? '' : `: ${phase}`}`,
+  recoveryFailingBody: (failure) =>
+    `Задържани суми може да останат по картите на гостите, без нищо да ги взема или освобождава. Грешката: ${failure}. Сигналът се затваря сам, когато следващият опит мине успешно.`,
+  recoveryPhases: {
+    table_payments: 'плащания с карта по сметките на маси',
+    prepayments: 'предплащания по резервации',
+    song_payments: 'платени заявки за песни',
+    orphan_tables: 'проверката на масите за плащане',
+    probes: 'проверките към доставчика на плащания',
+    warnings: '48-часовите предупреждения за предплащания',
+  },
   refundAlarm: (venue) => `${venue}: много връщания тази вечер`,
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
@@ -659,6 +692,28 @@ function refundWordsOf(
 /** A count from an alert's details (D191's menu change): a whole number, or 0. */
 function countIn(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+/** The recovery phase an alert's details name (#1050), or null for any other value. */
+function recoveryPhaseOf(value: unknown): RecoveryPhase | null {
+  return (RECOVERY_PHASES as readonly unknown[]).includes(value) ? (value as RecoveryPhase) : null
+}
+
+/** The strings of a details list that match a code's own pattern; anything else is left out. */
+function codesIn(value: unknown, pattern: RegExp): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((one): one is string => typeof one === 'string' && pattern.test(one))
+}
+
+/**
+ * A recovery failure as its error types and SQLSTATE codes (#1050), e.g.
+ * `DrizzleQueryError, DatabaseError (42702)`: codes only, never a message.
+ */
+function failureWordsOf(details: Readonly<Record<string, unknown>>): string {
+  const types = codesIn(details.types, /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/)
+  const codes = codesIn(details.codes, /^[A-Za-z0-9_]{1,40}$/)
+  const named = types.length === 0 ? '?' : types.join(', ')
+  return codes.length === 0 ? named : `${named} (${codes.join(', ')})`
 }
 
 /** True where the alert is about a song request's payment, which has no table (#796). */
@@ -890,6 +945,18 @@ export function alertMessage(
         title: words.songHoldEmailRefused(venueName),
         body: words.songHoldEmailRefusedBody,
       }
+    // The phase and the failure's codes only, each read back through a fixed list or a code's own
+    // pattern: nothing else of the details can reach the words (D189 point 8).
+    case 'payment_recovery_failing': {
+      const phase = recoveryPhaseOf(alert.details.phase)
+      return {
+        title: words.recoveryFailing(
+          venueName,
+          phase === null ? null : words.recoveryPhases[phase],
+        ),
+        body: words.recoveryFailingBody(failureWordsOf(alert.details)),
+      }
+    }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }
     case 'payment_refund_route_off':

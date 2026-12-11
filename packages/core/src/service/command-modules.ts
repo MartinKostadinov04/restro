@@ -126,6 +126,9 @@ export const COMMAND_MODULES = {
   // the same refused call, and a venue that switched song requests off mid-night must not hide a
   // defect of ours from Restro.
   'songs.hold_email_refused': null,
+  // The payment recovery's own alarm (#1050): money in flight at every module, so never refused.
+  'payment_recovery.failing': null,
+  'payment_recovery.recovered': null,
 
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),

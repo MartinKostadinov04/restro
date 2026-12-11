@@ -109,6 +109,7 @@ import {
   tickCheck,
 } from './payment-connection'
 import { paymentObserve } from './payment-observe'
+import { PAYMENT_RECOVERY_ALERT_COMMANDS } from './payment-recovery-alert'
 import {
   paymentRefundFailedSeen,
   paymentRefundFailedSeenUndo,
@@ -864,6 +865,8 @@ export const SERVICE_COMMANDS = {
   'menu.changed_a_lot': menuChangedALot(),
   // #920: venues on one POS that paused together: one alert to Restro's team.
   'connections.paused_together': connectionsPausedTogether(),
+  // #1050: a phase of the payment recovery failing for an organisation, and its first good pass.
+  ...PAYMENT_RECOVERY_ALERT_COMMANDS,
   // #84: an ended service day's retention, its cleared action ids and its totals.
   'service_day.close': defineCommand({
     schema: z.strictObject({ type: z.literal('service_day.close'), serviceDate: z.iso.date() }),

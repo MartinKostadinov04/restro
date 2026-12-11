@@ -34,6 +34,13 @@
 //   once its request is settled or its play-mark's undo window has passed (`songStepDue`: the
 //   command's own step was lost), and **read back before the provider's authorisation deadline**
 //   (`songReconcileDue`), which is the one deadline no tap of the DJ's can wait for.
+// Each organisation is read in phases (#1050, `RECOVERY_PHASES`: table payments, prepayments, song
+// payments, orphan tables, probes, warnings), each in its own `try`: a phase that fails is logged at
+// error level and counted in the pass's `failed`, and the other phases and organisations run all the
+// same (#166), so one failing read never silences another phase's stuck alarm. A phase whose own
+// read fails has no rows to call stuck: after `RECOVERY_FAILURES_TO_ALERT` failed passes in a row
+// Restro's team is told (`payment_recovery_failing`, one open per organisation and phase), and the
+// alert closes by itself on the phase's first good pass.
 // The queues hold one waiting job per payment, so a payment already queued is not queued twice.
 // One worker runs for the pilot: "a close is sent once" holds within one process (the close's
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
@@ -44,22 +51,28 @@ import {
   applyService,
   isFinalPaymentState,
   MARK_UNDO_MS,
+  PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_UNCONFIRMED_REASONS,
   PREPAYMENT_RECEIPT_REACH_MS,
   PREPAYMENT_WARN_BEFORE_MS,
   RECEIPT_EMAIL_KEPT_MS,
+  RECOVERY_PHASES,
+  type RecoveryPhase,
   SONG_RECONCILE_BEFORE_MS,
 } from '@restro/core/service'
 import {
+  alerts,
   authOrganization,
   type DbPool,
   locks,
   paymentAccounts,
   payments,
+  TABLE_PAYMENT_KINDS,
+  venues,
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, eq, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
 
 import { describeError, type SafeError } from '../errors'
 import type { Logger } from '../logger'
@@ -215,13 +228,50 @@ export interface RecoverySummary {
   readonly probed: number
   /** Holds whose 48-hour warning this pass raised (#583). */
   readonly warned: number
+  /**
+   * The phases that failed this pass, one per organisation and phase (#1050): a run that fails for
+   * one organisation shows it in its own numbers, not only in a log line.
+   */
+  readonly failed: number
+}
+
+/**
+ * How many failed passes in a row of one organisation's phase raise its alert (#1050). The
+ * recovery passes every `RECOVERY_EVERY_MS` (30 s), so about 90 seconds: one passing blip tells
+ * nobody, and a failure that stays is told within two minutes.
+ */
+export const RECOVERY_FAILURES_TO_ALERT = 3
+
+/**
+ * What the recovery remembers of its failures between passes (#1050). It lives in the worker's
+ * memory only, so a restart forgets it: the failures in a row count again from zero (a failure
+ * that stays is told 90 seconds later than it would have been), and the alerts still open are read
+ * again from the database on an organisation's first pass, so one is still closed by the next
+ * good pass and never raised twice.
+ */
+export interface RecoveryFailures {
+  /** Failed passes in a row, by `tenantId:phase`; a good pass deletes its key. */
+  readonly streaks: Map<string, number>
+  /** Each organisation's phases whose alert is open; absent until read once from the database. */
+  readonly alerted: Map<string, Set<RecoveryPhase>>
+}
+
+/** An empty memory, as a worker starts with. */
+export function newRecoveryFailures(): RecoveryFailures {
+  return { streaks: new Map(), alerted: new Map() }
 }
 
 /**
  * What a failure says about itself without its message, which Postgres can fill with a value: the
  * types and SQLSTATE codes down its cause chain (Drizzle wraps the Postgres error).
  */
-function failureKind(error: unknown): { types: string[]; codes: string[] } {
+interface FailureKind {
+  readonly types: string[]
+  readonly codes: string[]
+}
+
+/** The {@link FailureKind} of a thrown value. */
+function failureKind(error: unknown): FailureKind {
   const types: string[] = []
   const codes: string[] = []
   for (let link: SafeError | undefined = describeError(error); link; link = link.cause) {
@@ -233,299 +283,550 @@ function failureKind(error: unknown): { types: string[]; codes: string[] } {
 
 const ms = (value: string | null) => Number(value ?? 0)
 
-/** One pass over every organisation's open payments. A payment that fails is logged and skipped. */
+/** The counts one pass adds to as it goes; a phase that fails half-way keeps what it did. */
+interface Tally {
+  prepared: number
+  checked: number
+  stuck: number
+  orphanTables: number
+  probed: number
+  warned: number
+}
+
+/** What every phase of one organisation's pass is given. */
+interface PhaseInput {
+  readonly env: RecoveryEnvironment
+  readonly deps: PaymentJobDeps
+  readonly tenantId: string
+  readonly tally: Tally
+}
+
+/** The payments a pass reads, by the rule each phase owns: not settled, unconfirmed, or on a table. */
+const stillOpen = () =>
+  or(
+    isNull(payments.settledAt),
+    eq(payments.state, 'unconfirmed'),
+    isNotNull(payments.paymentTableId),
+  )
+
+/**
+ * What every payment phase reads of a payment, whatever its kind.
+ *
+ * **The outer payment is written out in full, schema and table** (`restro.payments.id`) inside
+ * every sub-select over another table. Each select reads one table, so drizzle renders
+ * `payments.id` as a bare "id" and `payments.venueId` as a bare "venue_id" - and a bare name inside
+ * a sub-select is resolved against the sub-select's own tables first. `log_entries` carries its own
+ * `venue_id`, so a bare one there compared the entry's venue with itself (always true: #1050), and
+ * once a joined table carried `id` too Postgres called it ambiguous (42702) and the pass failed
+ * (#1030). Qualified, each one means the payment's own column.
+ */
+const paymentFields = () => ({
+  id: payments.id,
+  venueId: payments.venueId,
+  kind: payments.kind,
+  state: payments.state,
+  reason: payments.reason,
+  paymentTableId: payments.paymentTableId,
+  idleMs: sql<string>`(extract(epoch from now() - greatest(${payments.updatedAt},
+  (select max(s.at) from restro.payment_steps s where s.payment_id = restro.payments.id)))
+  * 1000)::text`,
+  changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
+  captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,
+  // The guest's email, kept past any payment's time (#186): erased below.
+  emailKept: sql<boolean>`(${payments.receiptEmail} is not null
+    and ${payments.createdAt} < now() - make_interval(secs => ${RECEIPT_EMAIL_KEPT_MS / 1000}))`,
+  releaseRefused: sql<boolean>`coalesce((select s.outcome = 'refused'
+    and s.answer is distinct from 'not_found'
+  from restro.payment_steps s
+  where s.payment_id = restro.payments.id and s.step = 'release'
+  order by s.seq desc limit 1), false)`,
+  holdUnread: sql<boolean>`${payments.state} = 'cancelling' and exists (select 1
+  from restro.log_entries l
+  where l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
+    and l.kind = 'payment.hold_unread')`,
+})
+
+/** One payment as a payment phase read it. */
+interface PaymentRead {
+  readonly id: string
+  readonly venueId: string
+  readonly kind: string
+  readonly state: string
+  readonly reason: string | null
+  readonly paymentTableId: string | null
+  readonly idleMs: string
+  readonly changedMs: string
+  readonly captureDue: boolean | null
+  readonly emailKept: boolean | null
+  readonly releaseRefused: boolean | null
+  readonly holdUnread: boolean | null
+  readonly prepaymentAnswered?: boolean | null
+  readonly overdueMs?: string | null
+  readonly songStepDue?: boolean | null
+  readonly songReconcileDue?: boolean | null
+}
+
+/** The worker's own provenance for a write about one payment. */
+const workerContext = (tenantId: string, venueId: string, jobId: string) =>
+  ({ tenantId, venueId, origin: 'worker', actor: { kind: 'system' }, jobId }) as const
+
+/** What a pass does about one payment it read. A payment that fails is logged and skipped. */
+async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
+  const { env, tenantId, tally } = input
+  const target = { tenantId, venueId: row.venueId, paymentId: row.id } as const
+  const context = workerContext(tenantId, row.venueId, `payment-recovery-${row.id}`)
+  try {
+    if (row.emailKept === true) {
+      // Its own try: an erase that fails must never block this payment's recovery.
+      try {
+        await applyService(
+          env.pool,
+          { type: 'payment.erase_receipt_email', paymentId: row.id },
+          context,
+        )
+      } catch (error) {
+        env.log.warn(
+          { paymentId: row.id, error: error instanceof Error ? error.name : 'error' },
+          'the guest’s receipt email could not be erased',
+        )
+      }
+    }
+    const actions = recoveryActions({
+      kind: row.kind,
+      state: row.state,
+      reason: row.reason,
+      paymentTableId: row.paymentTableId,
+      idleMs: ms(row.idleMs),
+      changedMs: ms(row.changedMs),
+      captureDue: row.captureDue === true,
+      releaseRefused: row.releaseRefused === true,
+      holdUnread: row.holdUnread === true,
+      prepaymentAnswered: row.prepaymentAnswered === true,
+      overdueMs: row.overdueMs == null ? null : ms(row.overdueMs),
+      songStepDue: row.songStepDue === true,
+      songReconcileDue: row.songReconcileDue === true,
+    })
+    for (const action of actions) {
+      if (action === 'check') {
+        await send(env, JOB_NAMES.paymentCheck, target, 0)
+        tally.checked += 1
+      } else if (action === 'stuck') {
+        // A prepayment has no table: the bill's route refuses it, so it has its own (#661).
+        const { result } = await applyService(
+          env.pool,
+          {
+            type: row.kind === 'prepayment' ? 'prepayment.stuck' : 'payment.stuck',
+            paymentId: row.id,
+          },
+          context,
+        )
+        if (result.status === 'accepted' && result.details.changed === true) tally.stuck += 1
+      } else {
+        const queued = await send(
+          env,
+          JOB_NAMES.paymentPrepare,
+          target,
+          action === 'read_back_later'
+            ? RELEASE_READ_BACK_SECONDS
+            : action === 'free_later'
+              ? FINAL_TABLE_READ_SECONDS
+              : 0,
+        )
+        // A payment already queued answers no job id: nothing new was queued.
+        if (queued) tally.prepared += 1
+      }
+    }
+  } catch (error) {
+    env.log.warn({ paymentId: row.id, err: error }, 'a payment could not be recovered')
+  }
+}
+
+/** `table_payments`: the payments on a table's bill, on-bill and pay-first, and their stuck alarm. */
+async function recoverTablePayments(input: PhaseInput): Promise<void> {
+  const rows = await withTenant(input.env.pool, input.tenantId, (tx) =>
+    tx
+      .select(paymentFields())
+      .from(payments)
+      .where(and(inArray(payments.kind, [...TABLE_PAYMENT_KINDS]), stillOpen()))
+      .orderBy(payments.id),
+  )
+  for (const row of rows) await recoverOne(input, row)
+}
+
+/** `prepayments`: a booking's prepayments and their stuck alarm (#582, #661), then their receipts. */
+async function recoverPrepayments(input: PhaseInput): Promise<void> {
+  const { env, tenantId, tally } = input
+  const rows = await withTenant(env.pool, tenantId, (tx) =>
+    tx
+      .select({
+        ...paymentFields(),
+        // A prepayment whose booking has its answer (#582): no longer waiting for the club.
+        prepaymentAnswered: sql<boolean>`exists (select 1
+        from restro.reservations r
+        where r.id = restro.payments.reservation_id
+          and (r.status <> 'requested' or r.deleted_at is not null))`,
+        // A held prepayment's capture overdue since it fell due (#661): its `due` entry or its
+        // hold's deadline, whichever came first (`least` skips a null).
+        overdueMs: sql<string | null>`case when ${payments.state} = 'held' then (extract(epoch
+          from now() - least(
+            (select min(l.at) from restro.log_entries l
+              where l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
+                and l.kind = 'reservation.prepayment' and l.to_state = 'due'),
+            ${payments.captureBefore})) * 1000)::text end`,
+      })
+      .from(payments)
+      .where(and(eq(payments.kind, 'prepayment'), stillOpen()))
+      .orderBy(payments.id),
+  )
+  for (const row of rows) await recoverOne(input, row)
+
+  // The prepayments' receipts nothing took on (#585): captured, no number, no to-do, past the
+  // limit. A settled payment is not in the read above, so they are found here.
+  const receipts = await withTenant(env.pool, tenantId, (tx) =>
+    tx
+      .select({ id: payments.id, venueId: payments.venueId })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.kind, 'prepayment'),
+          eq(payments.state, 'captured'),
+          isNull(payments.receiptNumber),
+          isNull(payments.receiptToBringAt),
+          sql`${payments.settledAt} < now() - make_interval(secs => ${PREPAYMENT_RECEIPT_REACH_MS / 1000})`,
+        ),
+      )
+      .orderBy(payments.id),
+  )
+  for (const row of receipts) {
+    const target = { tenantId, venueId: row.venueId, paymentId: row.id } as const
+    try {
+      if (await send(env, JOB_NAMES.paymentPrepare, target, 0)) tally.prepared += 1
+    } catch (error) {
+      env.log.warn({ paymentId: row.id, err: error }, 'a prepayment receipt could not be queued')
+    }
+  }
+}
+
+/** `song_payments`: one guest's song-request hold (#523); never reported stuck. */
+async function recoverSongPayments(input: PhaseInput): Promise<void> {
+  const rows = await withTenant(input.env.pool, input.tenantId, (tx) =>
+    tx
+      .select({
+        ...paymentFields(),
+        // A song request's hold with a step to take (#523): its guest took their `song_supports`
+        // row back, or the request is settled - a play-mark past the DJ's undo window included.
+        // `songPaymentStep` decides again under the locks; this only says "look at it". Both
+        // `song_requests` and `song_supports` carry `id` (`sb_`, #1028), so the payment's own
+        // columns are written out in full (see `paymentFields`).
+        songStepDue: sql<boolean>`exists (select 1
+        from restro.song_requests r
+        left join restro.song_supports s
+          on s.song_request_id = r.id and s.payment_id = restro.payments.id
+        where r.id = restro.payments.song_request_id
+          and (s.withdrawn_at is not null
+            or (r.status = 'played'
+              and r.marked_at <= now() - make_interval(secs => ${MARK_UNDO_MS / 1000}))
+            or r.status not in ('waiting', 'with_dj', 'played')))`,
+        // The same hold within `SONG_RECONCILE_BEFORE_MS` of the provider's own authorisation
+        // deadline: read back before it runs out (#523).
+        songReconcileDue: sql<boolean>`${payments.captureBefore} is not null
+        and ${payments.captureBefore} - make_interval(secs => ${SONG_RECONCILE_BEFORE_MS / 1000}) <= now()`,
+      })
+      .from(payments)
+      .where(and(eq(payments.kind, 'song_request'), stillOpen()))
+      .orderBy(payments.id),
+  )
+  for (const row of rows) await recoverOne(input, row)
+}
+
+/**
+ * `orphan_tables`: a payment table's lease has no deadline, so one held by a payment that no longer
+ * owns it is found through its holder and that payment's state, and reported.
+ */
+async function findOrphanTables(input: PhaseInput): Promise<void> {
+  const { env, tenantId, tally } = input
+  const orphans = await withTenant(env.pool, tenantId, (tx) =>
+    tx
+      .select({ key: locks.key, holder: locks.holder, owns: payments.paymentTableId })
+      .from(locks)
+      .leftJoin(payments, eq(payments.id, locks.holder))
+      .where(and(eq(locks.scope, 'payment_table'), like(locks.holder, 'py\\_%'))),
+  )
+  for (const lease of orphans) {
+    if (lease.owns === lease.key) continue
+    tally.orphanTables += 1
+    env.log.error(
+      { paymentTableId: lease.key, paymentId: lease.holder },
+      'a payment table is held by a payment that does not own it',
+    )
+  }
+}
+
+/** `probes`: the paused payment providers' probes. */
+async function probeProviders(input: PhaseInput): Promise<void> {
+  const { env, deps, tenantId, tally } = input
+  const accounts = await withTenant(env.pool, tenantId, (tx) =>
+    tx
+      .select({
+        venueId: paymentAccounts.venueId,
+        providerKind: paymentAccounts.providerKind,
+        accountRef: paymentAccounts.accountRef,
+      })
+      .from(paymentAccounts)
+      .where(
+        and(
+          isNotNull(paymentAccounts.accountRef),
+          or(isNotNull(paymentAccounts.payingPausedAt), isNotNull(paymentAccounts.breaker)),
+        ),
+      ),
+  )
+  for (const account of accounts) {
+    const provider = deps.providers.get(account.providerKind)
+    if (provider === undefined || account.accountRef === null) continue
+    try {
+      const breakers = deps.breakers ?? SHARED_PAYMENT_BREAKERS
+      const ref = { tenantId, venueId: account.venueId }
+      if (await breakers.probeIfDue(env, ref, provider, providerRef(account.accountRef))) {
+        tally.probed += 1
+      }
+    } catch (error) {
+      env.log.warn({ venueId: account.venueId, err: error }, 'the paying probe failed')
+    }
+  }
+}
+
+/**
+ * `warnings`: a held prepayment within 48 hours of its own deadline, its request unanswered and no
+ * warning raised yet (#583). `prepayment.warn` decides again under its locks, and writes nothing
+ * where a warning was raised already.
+ */
+async function warnPrepayments(input: PhaseInput): Promise<void> {
+  const { env, tenantId, tally } = input
+  const rows = await withTenant(env.pool, tenantId, (tx) =>
+    tx
+      .select({
+        id: payments.id,
+        venueId: payments.venueId,
+        warnDue: sql<boolean>`${payments.captureBefore} > now()
+        and ${payments.captureBefore} - make_interval(secs => ${PREPAYMENT_WARN_BEFORE_MS / 1000}) <= now()
+        and exists (select 1 from restro.reservations r
+          where r.id = restro.payments.reservation_id and r.status = 'requested'
+            and r.deleted_at is null)
+        and not exists (select 1 from restro.log_entries l
+          where l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
+            and l.kind = 'reservation.prepayment' and l.to_state = 'warned')`,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.kind, 'prepayment'),
+          eq(payments.state, 'held'),
+          isNotNull(payments.captureBefore),
+        ),
+      )
+      .orderBy(payments.id),
+  )
+  for (const row of rows) {
+    if (row.warnDue !== true) continue
+    // Its own try: one warning that fails never stops the next.
+    try {
+      const { result } = await applyService(
+        env.pool,
+        { type: 'prepayment.warn', paymentId: row.id },
+        workerContext(tenantId, row.venueId, `payment-recovery-${row.id}`),
+      )
+      if (result.status === 'accepted' && result.details.changed === true) tally.warned += 1
+    } catch (error) {
+      env.log.warn(
+        { paymentId: row.id, error: error instanceof Error ? error.name : 'error' },
+        'a prepayment’s 48-hour warning could not be raised',
+      )
+    }
+  }
+}
+
+/** Each phase's work, in the order a pass runs them (`RECOVERY_PHASES`). */
+const PHASES: Readonly<Record<RecoveryPhase, (input: PhaseInput) => Promise<void>>> = {
+  table_payments: recoverTablePayments,
+  prepayments: recoverPrepayments,
+  song_payments: recoverSongPayments,
+  orphan_tables: findOrphanTables,
+  probes: probeProviders,
+  warnings: warnPrepayments,
+}
+
+/** An error's class name and a code as the alert's command accepts them; anything else is left out. */
+const ALERT_TYPE = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
+const ALERT_CODE = /^[A-Za-z0-9_]{1,40}$/
+
+/**
+ * One pass over every organisation's open payments (#112), in phases (#1050). Each phase of each
+ * organisation has its own `try`: a phase that fails is logged at error level, counted in the
+ * summary's `failed`, and leaves the organisation's other phases and the organisations after it to
+ * run (#166) - so a failure in one phase never silences another phase's stuck alarm. A payment that
+ * fails inside a phase is logged and skipped.
+ *
+ * `failures` is the worker's memory between passes: the job keeps one for its life. Left out, the
+ * pass starts with an empty one.
+ */
 export async function recoverPayments(
   env: RecoveryEnvironment,
   deps: PaymentJobDeps,
+  failures: RecoveryFailures = newRecoveryFailures(),
 ): Promise<RecoverySummary> {
   const organisations = await withSystem(env.pool, (tx) =>
     tx.select({ id: authOrganization.id }).from(authOrganization),
   )
-  let prepared = 0
-  let checked = 0
-  let stuck = 0
-  let orphanTables = 0
-  let probed = 0
-  let warned = 0
+  const tally: Tally = { prepared: 0, checked: 0, stuck: 0, orphanTables: 0, probed: 0, warned: 0 }
+  let failed = 0
   for (const { id: tenantId } of organisations) {
-    try {
-      const rows = await withTenant(env.pool, tenantId, (tx) =>
-        tx
-          .select({
-            id: payments.id,
-            venueId: payments.venueId,
-            kind: payments.kind,
-            state: payments.state,
-            reason: payments.reason,
-            paymentTableId: payments.paymentTableId,
-            idleMs: sql<string>`(extract(epoch from now() - greatest(${payments.updatedAt},
-            (select max(s.at) from restro.payment_steps s where s.payment_id = ${payments.id})))
-            * 1000)::text`,
-            changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
-            captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,
-            // The guest's email, kept past any payment's time (#186): erased below.
-            emailKept: sql<boolean>`(${payments.receiptEmail} is not null
-              and ${payments.createdAt} < now() - make_interval(secs => ${RECEIPT_EMAIL_KEPT_MS / 1000}))`,
-            releaseRefused: sql<boolean>`coalesce((select s.outcome = 'refused'
-              and s.answer is distinct from 'not_found'
-            from restro.payment_steps s
-            where s.payment_id = ${payments.id} and s.step = 'release'
-            order by s.seq desc limit 1), false)`,
-            holdUnread: sql<boolean>`${payments.state} = 'cancelling' and exists (select 1
-            from restro.log_entries l
-            where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
-              and l.kind = 'payment.hold_unread')`,
-            // A prepayment whose booking has its answer (#582): no longer waiting for the club.
-            prepaymentAnswered: sql<boolean>`${payments.kind} = 'prepayment' and exists (select 1
-            from restro.reservations r
-            where r.id = ${payments.reservationId}
-              and (r.status <> 'requested' or r.deleted_at is not null))`,
-            // A held prepayment's capture overdue since it fell due (#661): its `due` entry or its
-            // hold's deadline, whichever came first (`least` skips a null).
-            overdueMs: sql<string | null>`case when ${payments.kind} = 'prepayment'
-              and ${payments.state} = 'held' then (extract(epoch from now() - least(
-                (select min(l.at) from restro.log_entries l
-                  where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
-                    and l.kind = 'reservation.prepayment' and l.to_state = 'due'),
-                ${payments.captureBefore})) * 1000)::text end`,
-            // A song request's hold with a step to take (#523): its guest took their
-            // `song_supports` row back, or the request is settled - a play-mark past the DJ's undo
-            // window included. `songPaymentStep` decides again under the locks; this only says
-            // "look at it".
-            //
-            // **The two outer columns are written out in full, schema and table.** This select
-            // reads one table, so drizzle renders `payments.id` as a bare "id" - and a bare name
-            // inside the sub-select is resolved against the sub-select's own tables first. Both
-            // `song_requests` and `song_supports` carry `id` (`sb_`, #1028) and `song_supports`
-            // carries `song_request_id`, so the short names bound to the joined rows instead of
-            // to the payment, and once both tables had an `id` Postgres called it ambiguous
-            // (42702) and the whole pass failed. Qualified, each one means the payment's own
-            // column, which is what the sentence above describes.
-            songStepDue: sql<boolean>`${payments.kind} = 'song_request' and exists (select 1
-            from restro.song_requests r
-            left join restro.song_supports s
-              on s.song_request_id = r.id and s.payment_id = restro.payments.id
-            where r.id = restro.payments.song_request_id
-              and (s.withdrawn_at is not null
-                or (r.status = 'played'
-                  and r.marked_at <= now() - make_interval(secs => ${MARK_UNDO_MS / 1000}))
-                or r.status not in ('waiting', 'with_dj', 'played')))`,
-            // The same hold within `SONG_RECONCILE_BEFORE_MS` of the provider's own authorisation
-            // deadline: read back before it runs out (#523).
-            songReconcileDue: sql<boolean>`${payments.kind} = 'song_request'
-            and ${payments.captureBefore} is not null
-            and ${payments.captureBefore} - make_interval(secs => ${SONG_RECONCILE_BEFORE_MS / 1000}) <= now()`,
-            // A held prepayment within 48 hours of its own deadline, its request unanswered and no
-            // warning raised yet (#583): `prepayment.warn` decides again under its locks.
-            warnDue: sql<boolean>`${payments.kind} = 'prepayment' and ${payments.state} = 'held'
-            and ${payments.captureBefore} is not null
-            and ${payments.captureBefore} > now()
-            and ${payments.captureBefore} - make_interval(secs => ${PREPAYMENT_WARN_BEFORE_MS / 1000}) <= now()
-            and exists (select 1 from restro.reservations r
-              where r.id = ${payments.reservationId} and r.status = 'requested'
-                and r.deleted_at is null)
-            and not exists (select 1 from restro.log_entries l
-              where l.venue_id = ${payments.venueId} and l.payment_id = ${payments.id}
-                and l.kind = 'reservation.prepayment' and l.to_state = 'warned')`,
-          })
-          .from(payments)
-          .where(
-            or(
-              isNull(payments.settledAt),
-              eq(payments.state, 'unconfirmed'),
-              isNotNull(payments.paymentTableId),
-            ),
-          )
-          .orderBy(payments.id),
-      )
-      for (const row of rows) {
-        const target = { tenantId, venueId: row.venueId, paymentId: row.id } as const
-        try {
-          if (row.emailKept === true) {
-            // Its own try: an erase that fails must never block this payment's recovery.
-            try {
-              await applyService(
-                env.pool,
-                { type: 'payment.erase_receipt_email', paymentId: row.id },
-                {
-                  tenantId,
-                  venueId: row.venueId,
-                  origin: 'worker',
-                  actor: { kind: 'system' },
-                  jobId: `payment-recovery-${row.id}`,
-                },
-              )
-            } catch (error) {
-              env.log.warn(
-                { paymentId: row.id, error: error instanceof Error ? error.name : 'error' },
-                'the guest’s receipt email could not be erased',
-              )
-            }
-          }
-          if (row.warnDue === true) {
-            // Its own try, like the erase: a warning that fails never blocks the hold's recovery.
-            try {
-              const { result } = await applyService(
-                env.pool,
-                { type: 'prepayment.warn', paymentId: row.id },
-                {
-                  tenantId,
-                  venueId: row.venueId,
-                  origin: 'worker',
-                  actor: { kind: 'system' },
-                  jobId: `payment-recovery-${row.id}`,
-                },
-              )
-              if (result.status === 'accepted' && result.details.changed === true) warned += 1
-            } catch (error) {
-              env.log.warn(
-                { paymentId: row.id, error: error instanceof Error ? error.name : 'error' },
-                'a prepayment’s 48-hour warning could not be raised',
-              )
-            }
-          }
-          const actions = recoveryActions({
-            kind: row.kind,
-            state: row.state,
-            reason: row.reason,
-            paymentTableId: row.paymentTableId,
-            idleMs: ms(row.idleMs),
-            changedMs: ms(row.changedMs),
-            captureDue: row.captureDue === true,
-            releaseRefused: row.releaseRefused === true,
-            holdUnread: row.holdUnread === true,
-            prepaymentAnswered: row.prepaymentAnswered === true,
-            overdueMs: row.overdueMs === null ? null : ms(row.overdueMs),
-            songStepDue: row.songStepDue === true,
-            songReconcileDue: row.songReconcileDue === true,
-          })
-          for (const action of actions) {
-            if (action === 'check') {
-              await send(env, JOB_NAMES.paymentCheck, target, 0)
-              checked += 1
-            } else if (action === 'stuck') {
-              // A prepayment has no table: the bill's route refuses it, so it has its own (#661).
-              const { result } = await applyService(
-                env.pool,
-                {
-                  type: row.kind === 'prepayment' ? 'prepayment.stuck' : 'payment.stuck',
-                  paymentId: row.id,
-                },
-                {
-                  tenantId,
-                  venueId: row.venueId,
-                  origin: 'worker',
-                  actor: { kind: 'system' },
-                  jobId: `payment-recovery-${row.id}`,
-                },
-              )
-              if (result.status === 'accepted' && result.details.changed === true) stuck += 1
-            } else {
-              const queued = await send(
-                env,
-                JOB_NAMES.paymentPrepare,
-                target,
-                action === 'read_back_later'
-                  ? RELEASE_READ_BACK_SECONDS
-                  : action === 'free_later'
-                    ? FINAL_TABLE_READ_SECONDS
-                    : 0,
-              )
-              // A payment already queued answers no job id: nothing new was queued.
-              if (queued) prepared += 1
-            }
-          }
-        } catch (error) {
-          env.log.warn({ paymentId: row.id, err: error }, 'a payment could not be recovered')
-        }
-      }
-
-      // The prepayments' receipts nothing took on (#585): captured, no number, no to-do, past the
-      // limit. A settled payment is not in the pass above, so they are found here.
-      const receipts = await withTenant(env.pool, tenantId, (tx) =>
-        tx
-          .select({ id: payments.id, venueId: payments.venueId })
-          .from(payments)
-          .where(
-            and(
-              eq(payments.kind, 'prepayment'),
-              eq(payments.state, 'captured'),
-              isNull(payments.receiptNumber),
-              isNull(payments.receiptToBringAt),
-              sql`${payments.settledAt} < now() - make_interval(secs => ${PREPAYMENT_RECEIPT_REACH_MS / 1000})`,
-            ),
-          )
-          .orderBy(payments.id),
-      )
-      for (const row of receipts) {
-        const target = { tenantId, venueId: row.venueId, paymentId: row.id } as const
-        try {
-          if (await send(env, JOB_NAMES.paymentPrepare, target, 0)) prepared += 1
-        } catch (error) {
-          env.log.warn(
-            { paymentId: row.id, err: error },
-            'a prepayment receipt could not be queued',
-          )
-        }
-      }
-
-      // A payment table's lease has no deadline: one held by a payment that no longer owns it is
-      // found through its holder and that payment's state, and reported.
-      const orphans = await withTenant(env.pool, tenantId, (tx) =>
-        tx
-          .select({ key: locks.key, holder: locks.holder, owns: payments.paymentTableId })
-          .from(locks)
-          .leftJoin(payments, eq(payments.id, locks.holder))
-          .where(and(eq(locks.scope, 'payment_table'), like(locks.holder, 'py\\_%'))),
-      )
-      for (const lease of orphans) {
-        if (lease.owns === lease.key) continue
-        orphanTables += 1
+    const outcomes = new Map<RecoveryPhase, FailureKind | null>()
+    for (const phase of RECOVERY_PHASES) {
+      try {
+        await PHASES[phase]({ env, deps, tenantId, tally })
+        outcomes.set(phase, null)
+      } catch (error) {
+        // Only the organisation's id, the phase and the failure's types and SQLSTATE codes are
+        // logged: no message, no row (D189 point 8).
+        const failure = failureKind(error)
+        failed += 1
+        outcomes.set(phase, failure)
         env.log.error(
-          { paymentTableId: lease.key, paymentId: lease.holder },
-          'a payment table is held by a payment that does not own it',
+          { tenantId, phase, failure },
+          'a phase of the payment recovery of an organisation failed',
         )
       }
-
-      // The paused providers' probes.
-      const accounts = await withTenant(env.pool, tenantId, (tx) =>
-        tx
-          .select({
-            venueId: paymentAccounts.venueId,
-            providerKind: paymentAccounts.providerKind,
-            accountRef: paymentAccounts.accountRef,
-          })
-          .from(paymentAccounts)
-          .where(
-            and(
-              isNotNull(paymentAccounts.accountRef),
-              or(isNotNull(paymentAccounts.payingPausedAt), isNotNull(paymentAccounts.breaker)),
-            ),
-          ),
-      )
-      for (const account of accounts) {
-        const provider = deps.providers.get(account.providerKind)
-        if (provider === undefined || account.accountRef === null) continue
-        try {
-          const breakers = deps.breakers ?? SHARED_PAYMENT_BREAKERS
-          const ref = { tenantId, venueId: account.venueId }
-          if (await breakers.probeIfDue(env, ref, provider, providerRef(account.accountRef))) {
-            probed += 1
-          }
-        } catch (error) {
-          env.log.warn({ venueId: account.venueId, err: error }, 'the paying probe failed')
-        }
-      }
+    }
+    // Each call in it has its own try; this one only makes sure nothing escapes to the next
+    // organisation's pass.
+    try {
+      await settleAlerts(env, failures, tenantId, outcomes)
     } catch (error) {
-      // One organisation's failed query never stops the run for the ones after it (#166). Only the
-      // organisation's id and the failure's types and SQLSTATE codes are logged: no message, no row.
-      env.log.warn(
+      env.log.error(
         { tenantId, failure: failureKind(error) },
-        'the payment recovery of an organisation failed',
+        'the payment recovery’s alert of an organisation could not be settled',
       )
     }
   }
-  return { prepared, checked, stuck, orphanTables, probed, warned }
+  return { ...tally, failed }
+}
+
+/**
+ * Raises the alert of a phase that failed `RECOVERY_FAILURES_TO_ALERT` passes in a row, and closes
+ * the open one of a phase that passed (#1050). Every database call here has its own `try` and logs
+ * at error level: an alert that cannot be raised or read never stops the pass for the organisations
+ * after this one.
+ */
+async function settleAlerts(
+  env: RecoveryEnvironment,
+  failures: RecoveryFailures,
+  tenantId: string,
+  outcomes: ReadonlyMap<RecoveryPhase, FailureKind | null>,
+): Promise<void> {
+  for (const [phase, failure] of outcomes) {
+    const key = `${tenantId}:${phase}`
+    if (failure === null) failures.streaks.delete(key)
+    else failures.streaks.set(key, (failures.streaks.get(key) ?? 0) + 1)
+  }
+  const due = (alerted: ReadonlySet<RecoveryPhase> | undefined) => {
+    const raise: RecoveryPhase[] = []
+    const close: RecoveryPhase[] = []
+    for (const [phase, failure] of outcomes) {
+      if (failure === null) {
+        // Unknown until read: a worker that restarted may have left one open.
+        if (alerted === undefined || alerted.has(phase)) close.push(phase)
+      } else if (
+        (failures.streaks.get(`${tenantId}:${phase}`) ?? 0) >= RECOVERY_FAILURES_TO_ALERT &&
+        alerted?.has(phase) !== true
+      ) {
+        raise.push(phase)
+      }
+    }
+    return { raise, close }
+  }
+  if (Object.values(due(failures.alerted.get(tenantId))).every((list) => list.length === 0)) return
+
+  // The venue the alert's row sits on (the organisation's first live one), and, once, the phases
+  // whose alert is open.
+  let read: { venueId: string | undefined; open: string[] | null }
+  try {
+    const known = failures.alerted.has(tenantId)
+    read = await withTenant(env.pool, tenantId, async (tx) => {
+      const [venue] = await tx
+        .select({ id: venues.id })
+        .from(venues)
+        .where(isNull(venues.archivedAt))
+        .orderBy(venues.id)
+        .limit(1)
+      const open = known
+        ? null
+        : await tx
+            .select({ phase: sql<string>`${alerts.details} ->> 'phase'` })
+            .from(alerts)
+            .where(and(eq(alerts.kind, PAYMENT_RECOVERY_FAILING_KIND), isNull(alerts.doneAt)))
+      return { venueId: venue?.id, open: open?.map((row) => row.phase) ?? null }
+    })
+  } catch (error) {
+    env.log.error(
+      { tenantId, failure: failureKind(error) },
+      'the payment recovery’s alert of an organisation could not be read',
+    )
+    return
+  }
+  if (read.open !== null) {
+    const open = read.open.filter((phase): phase is RecoveryPhase =>
+      (RECOVERY_PHASES as readonly string[]).includes(phase),
+    )
+    failures.alerted.set(tenantId, new Set(open))
+  }
+  const alerted = failures.alerted.get(tenantId) ?? new Set<RecoveryPhase>()
+  const { raise, close } = due(alerted)
+  if (raise.length === 0 && close.length === 0) return
+  const venueId = read.venueId
+  if (venueId === undefined) {
+    // No live venue to hold the row: the error-level line above is all there is.
+    env.log.error({ tenantId }, 'the payment recovery’s alert has no venue to sit on')
+    return
+  }
+  const context = workerContext(tenantId, venueId, `payment-recovery-${tenantId}`)
+  for (const phase of raise) {
+    const failure = outcomes.get(phase) ?? { types: [], codes: [] }
+    try {
+      const { result } = await applyService(
+        env.pool,
+        {
+          type: 'payment_recovery.failing',
+          phase,
+          types: failure.types.filter((type) => ALERT_TYPE.test(type)).slice(0, 6),
+          codes: failure.codes.filter((code) => ALERT_CODE.test(code)).slice(0, 6),
+        },
+        context,
+      )
+      if (result.status === 'accepted') alerted.add(phase)
+      else env.log.error({ tenantId, phase, code: result.code }, 'the recovery alert was refused')
+    } catch (error) {
+      env.log.error(
+        { tenantId, phase, failure: failureKind(error) },
+        'the payment recovery’s alert could not be raised',
+      )
+    }
+  }
+  for (const phase of close) {
+    try {
+      const { result } = await applyService(
+        env.pool,
+        { type: 'payment_recovery.recovered', phase },
+        context,
+      )
+      if (result.status === 'accepted') alerted.delete(phase)
+      else env.log.error({ tenantId, phase, code: result.code }, 'the recovery alert was refused')
+    } catch (error) {
+      env.log.error(
+        { tenantId, phase, failure: failureKind(error) },
+        'the payment recovery’s alert could not be closed',
+      )
+    }
+  }
 }
 
 async function send(
@@ -554,6 +855,8 @@ const sleepFor = (ms: number, signal?: AbortSignal) =>
 
 /** `payment-recovery-tick`: two passes a minute. */
 export function createPaymentRecoveryJob(deps: PaymentJobDeps): JobDefinition {
+  // The failures in a row and the open alerts, for the worker's life (#1050): see RecoveryFailures.
+  const failures = newRecoveryFailures()
   return defineJob({
     name: JOB_NAMES.paymentRecoveryTick,
     schedule: { cron: '* * * * *', tz: 'Europe/Sofia' },
@@ -568,11 +871,11 @@ export function createPaymentRecoveryJob(deps: PaymentJobDeps): JobDefinition {
     async handler(jobs, context) {
       const signal = jobs[0]?.signal
       const env = { pool: context.pool, log: context.log, now: context.now, queue: context.queue }
-      const first = await recoverPayments(env, deps)
+      const first = await recoverPayments(env, deps, failures)
       context.log.debug({ ...first }, JOB_NAMES.paymentRecoveryTick)
       await sleepFor(RECOVERY_EVERY_MS, signal)
       if (signal?.aborted === true) return
-      const second = await recoverPayments(env, deps)
+      const second = await recoverPayments(env, deps, failures)
       context.log.debug({ ...second }, JOB_NAMES.paymentRecoveryTick)
     },
   })

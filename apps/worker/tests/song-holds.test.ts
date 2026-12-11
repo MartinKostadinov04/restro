@@ -48,6 +48,7 @@ import {
 } from '@restro/sim-pay'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import { releaseExpiredSongs, unsweptSongNights } from '../src/jobs/song-nights'
 import type { JobQueue } from '../src/jobs/types'
@@ -718,6 +719,132 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     const again = await asked('Email refused again', { receiptEmail: REFUSED_ADDRESS })
     await preparePayment(env(), target(again.paymentId), refusingHold('request_invalid'))
     expect(await emailAlerts()).toHaveLength(1)
+  })
+
+  /** Moves a payment's last change and its steps back, past the triggers, as the clock would. */
+  const untouchedFor = (paymentId: string, minutes: number) =>
+    withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `update restro.payments set updated_at = now() - make_interval(mins => $2) where id = $1`,
+        [paymentId, minutes],
+      )
+      await client.query(
+        `update restro.payment_steps set at = now() - make_interval(mins => $2)
+          where payment_id = $1`,
+        [paymentId, minutes],
+      )
+      await client.query('commit')
+    })
+  /** The payments one recovery pass queued a prepare for, with when. */
+  const preparedBy = async () => {
+    sent.length = 0
+    await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+    return sent
+      .filter((job) => job.name === 'payment-prepare')
+      .map((job) => ({
+        paymentId: (job.data as { paymentId: string }).paymentId,
+        after: job.options.startAfter ?? 0,
+      }))
+  }
+
+  // #523's own recovery, live since #1030 made its query legal (#1050): a guest who takes back
+  // their backing of a request still waiting leaves their hold with a step to take, and when that
+  // step's job is lost the recovery queues it again. The guest who asked first keeps theirs.
+  it('queues a prepare for a withdrawn backing’s hold on a recovery pass, and none for a standing one', async () => {
+    // A request ahead fills the DJ's set of one, so the backed one stays waiting.
+    await held('Parked ahead')
+    const asker = await held('Backed, then taken back')
+    expect(await request(asker.requestId)).toMatchObject({ status: 'waiting' })
+    const sessionHash = randomUUID().replaceAll('-', '').padEnd(64, 'b')
+    await apply(
+      {
+        type: 'song_request.support',
+        actionId: randomUUID(),
+        sessionHash,
+        songRequestId: asker.requestId,
+        handleHash: randomUUID().replaceAll('-', '').padEnd(64, 'c'),
+      } as unknown as ServiceCommand,
+      guest(),
+    )
+    const [backing] = await query<{ id: string }>(
+      'select id from restro.payments where song_request_id = $1 and id <> $2',
+      [asker.requestId, asker.paymentId],
+    )
+    const backingId = backing?.id as string
+    expect(await preparePayment(env(), target(backingId), deps())).toEqual({
+      kind: 'at',
+      state: 'awaiting_guest',
+    })
+    engine.guest.pay(providerRef((await stored(backingId))?.provider_payment_ref ?? ''))
+    expect(await checkPayment(env(), target(backingId), deps())).toEqual({
+      kind: 'at',
+      state: 'held',
+    })
+
+    // The backer takes it back; the job that would release their hold is lost (never run here).
+    await apply(
+      {
+        type: 'song_request.withdraw',
+        sessionHash,
+        songRequestId: asker.requestId,
+      } as unknown as ServiceCommand,
+      guest(),
+    )
+    expect(await request(asker.requestId)).toMatchObject({ status: 'waiting' })
+    expect(await stored(backingId)).toMatchObject({ state: 'held' })
+    // Nobody touched either hold for two minutes.
+    await untouchedFor(backingId, 2)
+    await untouchedFor(asker.paymentId, 2)
+
+    const prepared = await preparedBy()
+    expect(prepared).toContainEqual({ paymentId: backingId, after: 0 })
+    expect(prepared.map((job) => job.paymentId)).not.toContain(asker.paymentId)
+
+    // Let go, so the cases after this one start without it.
+    expect(await preparePayment(env(), target(backingId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+  })
+
+  // The hold-unread mark is the payment's own venue's (#1050): the sub-select names the payment's
+  // `venue_id` in full, so an entry of another venue that carries the same payment id is not
+  // counted. Read as a bare name, it bound to the entry's own venue and matched any.
+  it('reads the hold-unread mark of the payment’s own venue only', async () => {
+    const { paymentId } = await held('Unread elsewhere')
+    const other = await provisionVenue(pool, tenantId, {
+      name: 'Друг клуб',
+      slug: testSlug('songs-other'),
+    })
+    await withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      // Giving the hold up, with nothing refused: the recovery takes it on again at once.
+      await client.query(`update restro.payments set state = 'cancelling' where id = $1`, [
+        paymentId,
+      ])
+      await client.query(
+        `insert into restro.log_entries
+           (tenant_id, venue_id, service_date, kind, payment_id, details, retention, source, actor, job_id)
+         values ($1, $2, current_date, 'payment.hold_unread', $3, '{}'::jsonb, 'night', 'worker', 'system', 'test-seed')`,
+        [tenantId, other.id, paymentId],
+      )
+      await client.query('commit')
+    })
+    await untouchedFor(paymentId, 2)
+
+    // Unread at its own venue, it would be read back in 10 minutes; here it is prepared now.
+    expect(await preparedBy()).toContainEqual({ paymentId, after: 0 })
+
+    // Put back as it was, so the cases after this one see an ordinary hold.
+    await withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(`update restro.payments set state = 'held' where id = $1`, [paymentId])
+      await client.query('commit')
+    })
   })
 
   it("leaves tonight's night alone: only a night whose service day has passed is swept", async () => {
