@@ -1,8 +1,19 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
+import { toast } from 'sonner'
 
 import type { IntegrationErrorCode } from '@/server/integration/view'
+import { STAYS } from '@/service/use-settings-run'
+
+/**
+ * A refused action as the error toast that stays (a form saved as a whole shows its refusal there,
+ * not as red text under the field). `source` is as for `ErrorNote`.
+ */
+export function useErrorToast() {
+  const t = useTranslations('integration.errors')
+  return (code: IntegrationErrorCode, source = '') => toast.error(t(code, { source }), STAYS)
+}
 
 /**
  * The words for a refused action (messages `integration.errors`), as an alert under the field.

@@ -25,7 +25,7 @@ import { authClient } from '@/lib/auth-client'
 import { returnToOrganization } from '@/server/actions'
 
 /** An error toast stays until it is closed. */
-const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true }
+export const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true }
 
 /** What every action answers, as far as the runner reads it. */
 export interface Answer {

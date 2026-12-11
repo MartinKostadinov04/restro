@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { WRAPS_FORM } from '@/lib/wrapping'
 import { savePayingAction } from '@/server/settings/paying-actions'
 
@@ -92,12 +93,7 @@ export function LegalDetailsCard({
   const dirty = JSON.stringify(trimmed) !== savedKey
   const problems = tried ? legalProblems(draft) : {}
 
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  useLeaveWarning(dirty)
 
   function save() {
     setTried(true)

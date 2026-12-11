@@ -9,7 +9,9 @@
 // Both are the venue's own. Until it saves them the venue follows what its connection said before
 // the settings moved here ("inherited"), so nothing changed for it; a save writes both as its own.
 // The "new items from the till" rule is gone (D96). Owners and admins change them; everyone else
-// sees what is set.
+// sees what is set. The form is saved as a whole: Save waits for a change (a venue still following
+// its connection can save as it is, to make the values its own), "Unsaved" shows while there are
+// edits, the browser warns on leaving, and a refusal is the error toast that stays.
 import {
   AFTER_SYNC_MODES,
   type AfterSyncMode,
@@ -21,7 +23,9 @@ import {
 } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { type FormEvent, useId, useState, useTransition } from 'react'
+import { toast } from 'sonner'
 
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Button } from '@/components/ui/button'
 import { FormSection } from '@/components/ui/form-section'
 import { Label } from '@/components/ui/label'
@@ -34,9 +38,10 @@ import {
 } from '@/components/ui/select'
 import { TimeField } from '@/components/ui/time-field'
 import { useFieldValidity } from '@/lib/use-field-validity'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { saveAutomationAction } from '@/server/publish/actions'
-import type { PublishActionError } from '@/server/publish/service'
 import type { AutomationView } from '@/server/publish/view'
+import { STAYS } from '@/service/use-settings-run'
 
 /** One choice of a radio group, with a line of help. */
 function Choice<T extends string>({
@@ -96,41 +101,54 @@ export function AutomationSettings({
   const [minutes, setMinutes] = useState<IncrementalMinutes>(view.sync.incremental_minutes)
   const [time, setTime] = useState(view.sync.full_pull_time)
   const [afterSync, setAfterSync] = useState<AfterSyncMode>(view.afterSync)
-  const [error, setError] = useState<PublishActionError | null>(null)
-  const [saved, setSaved] = useState(false)
   const [pending, startTransition] = useTransition()
+  // The time field commits what is typed only when it is left, so text still being typed (or left
+  // half typed) is an edit too: Save must be pressable then, as the first press counts (#428).
+  const [typing, setTyping] = useState(false)
+  const [halfTyped, setHalfTyped] = useState(false)
+  // What is saved now: the edits are measured against it, and it moves when a save goes through.
+  const [base, setBase] = useState({
+    mode,
+    minutes,
+    time,
+    afterSync,
+    inherited: view.syncInherited || view.afterSyncInherited,
+  })
 
-  const inherited = view.syncInherited || view.afterSyncInherited
+  const inherited = base.inherited
   const timeValid = CLOCK_TIME_PATTERN.test(time)
-  // `inherited`: saving makes the connection's values the venue's own.
-  const edit =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      set(value)
-      setSaved(false)
-    }
+  const dirty =
+    mode !== base.mode ||
+    minutes !== base.minutes ||
+    time !== base.time ||
+    afterSync !== base.afterSync ||
+    typing ||
+    halfTyped
+  useLeaveWarning(canManage && dirty)
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    // A refused Save must not keep saying the last one went through.
-    setSaved(false)
-    if (validity.blocked()) return
-    // Save stays pressable while the time is empty: say so by moving to the field. A hidden
-    // schedule (manual mode) keeps the time it had.
-    if (!timeValid && mode === 'auto') {
-      document.getElementById(`${formId}-time`)?.focus()
+    // Save stays pressable while the time is empty or half typed: say so, and move to the field.
+    // A hidden schedule (manual mode) keeps the time it had.
+    const typing = validity.blocked()
+    if (typing || (!timeValid && mode === 'auto')) {
+      toast.error(t('sync.timeInvalid'), STAYS)
+      if (!typing) document.getElementById(`${formId}-time`)?.focus()
       return
     }
     const fullPullTime = timeValid ? time : view.sync.full_pull_time
-    setError(null)
     startTransition(async () => {
       const result = await saveAutomationAction({
         venueId,
         sync: { mode, incremental_minutes: minutes, full_pull_time: fullPullTime },
         afterSync,
       })
-      if (result.ok) setSaved(true)
-      else setError(result.error)
+      if (result.ok) {
+        setBase({ mode, minutes, time, afterSync, inherited: false })
+        toast.success(t('saved'))
+      } else {
+        toast.error(errors(result.error), STAYS)
+      }
     })
   }
 
@@ -151,7 +169,7 @@ export function AutomationSettings({
               name={`${formId}-sync`}
               value={value}
               current={mode}
-              onSelect={edit(setMode)}
+              onSelect={setMode}
               label={t(`sync.${value}`)}
               help={t(`sync.${value}Help`, { source })}
               disabled={!canManage}
@@ -164,7 +182,7 @@ export function AutomationSettings({
                 <Label htmlFor={`${formId}-minutes`}>{t('sync.interval')}</Label>
                 <Select
                   value={String(minutes)}
-                  onValueChange={(value) => edit(setMinutes)(Number(value) as IncrementalMinutes)}
+                  onValueChange={(value) => setMinutes(Number(value) as IncrementalMinutes)}
                   disabled={!canManage}
                 >
                   <SelectTrigger id={`${formId}-minutes`} data-testid="automation-interval">
@@ -186,8 +204,13 @@ export function AutomationSettings({
                     id={`${formId}-time`}
                     className="w-32"
                     value={time}
-                    onChange={edit(setTime)}
-                    onValidityChange={validity.onValidityChange}
+                    onChange={setTime}
+                    onInput={() => setTyping(true)}
+                    onBlur={() => setTyping(false)}
+                    onValidityChange={(invalid, id) => {
+                      validity.onValidityChange(invalid, id)
+                      setHalfTyped(invalid)
+                    }}
                     aria-invalid={!timeValid}
                     disabled={!canManage}
                     data-testid="automation-time"
@@ -196,11 +219,6 @@ export function AutomationSettings({
                     {view.timeZone}
                   </span>
                 </div>
-                {timeValid ? null : (
-                  <p role="alert" className="text-xs text-destructive">
-                    {t('sync.timeInvalid')}
-                  </p>
-                )}
               </div>
             </div>
           ) : null}
@@ -214,7 +232,7 @@ export function AutomationSettings({
               name={`${formId}-after-sync`}
               value={value}
               current={afterSync}
-              onSelect={edit(setAfterSync)}
+              onSelect={setAfterSync}
               label={t(`afterSync.${value}`)}
               help={t(`afterSync.${value}Help`, { source })}
               disabled={!canManage}
@@ -228,19 +246,14 @@ export function AutomationSettings({
             {t('inherited')}
           </p>
         ) : null}
-        {error !== null ? (
-          <p role="alert" className="text-sm text-destructive" data-testid="automation-error">
-            {errors(error)}
-          </p>
-        ) : null}
-        {saved ? (
-          <p role="status" className="text-sm text-muted-foreground" data-testid="automation-saved">
-            {t('saved')}
-          </p>
-        ) : null}
         {canManage ? (
-          <div className="flex justify-end">
-            <Button type="submit" disabled={pending} data-testid="automation-save">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {dirty ? <UnsavedBadge /> : null}
+            <Button
+              type="submit"
+              disabled={pending || !(dirty || inherited)}
+              data-testid="automation-save"
+            >
               {pending ? t('saving') : t('save')}
             </Button>
           </div>

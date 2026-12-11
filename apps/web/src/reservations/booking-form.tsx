@@ -62,6 +62,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { TimeField } from '@/components/ui/time-field'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useFieldValidity } from '@/lib/use-field-validity'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { cn } from '@/lib/utils'
 import { WRAPS } from '@/lib/wrapping'
 import { reservationDetailAction, saveBookingAction } from '@/server/reservations/actions'
@@ -195,12 +196,7 @@ export function BookingForm({
     tried && errors[field] !== undefined ? text[errors[field]] : null
 
   // Leaving a tab with changes in it asks first (T88).
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  useLeaveWarning(dirty)
 
   const partySize = Number.isInteger(Number(values.partySize)) ? Number(values.partySize) : null
   const checks = useBookingChecks({

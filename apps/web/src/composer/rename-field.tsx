@@ -39,6 +39,7 @@ export function RenameField({
   allowEmpty = false,
   placeholder,
   description,
+  maxLength = MAX_NAME_LENGTH,
 }: {
   /** The name shown now: the field starts with it. */
   initial: string
@@ -54,6 +55,8 @@ export function RenameField({
   placeholder?: string
   /** A line of help under the field, tied to it with aria-describedby. */
   description?: string
+  /** Most characters the name may have; the default is the composer's own limit. */
+  maxLength?: number
 }) {
   const descriptionId = useId()
   const t = useTranslations('composer.rename')
@@ -89,7 +92,7 @@ export function RenameField({
       <Input
         ref={input}
         value={value}
-        maxLength={MAX_NAME_LENGTH}
+        maxLength={maxLength}
         aria-label={label}
         aria-describedby={description === undefined ? undefined : descriptionId}
         placeholder={placeholder}

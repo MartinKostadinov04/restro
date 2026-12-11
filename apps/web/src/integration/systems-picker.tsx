@@ -6,15 +6,18 @@
 // still has instances is refused by the server (`has_instances`) with a sentence that names it.
 import { useTranslations } from 'next-intl'
 import { useId, useState, useTransition } from 'react'
+import { toast } from 'sonner'
 
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FormSection } from '@/components/ui/form-section'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { saveSystemsAction } from '@/server/integration/actions'
-import type { IntegrationErrorCode, SystemOption } from '@/server/integration/view'
+import type { SystemOption } from '@/server/integration/view'
 import { useSignInAgain } from '@/service/use-settings-run'
 
-import { ErrorNote, Notice } from './error-note'
+import { useErrorToast } from './error-note'
 
 export function SystemsPicker({
   systems,
@@ -31,13 +34,13 @@ export function SystemsPicker({
   // the choice: when the page catches up with a save the edits simply agree with `chosen`, and the
   // picker (with its "saved" notice) is never rebuilt.
   const [edits, setEdits] = useState<Readonly<Record<string, boolean>>>({})
-  const [error, setError] = useState<IntegrationErrorCode | null>(null)
-  const [saved, setSaved] = useState(false)
+  const refuse = useErrorToast()
   const again = useSignInAgain()
   const [pending, startTransition] = useTransition()
 
   const isSelected = (kind: string) => edits[kind] ?? chosen.includes(kind)
   const dirty = systems.some((system) => isSelected(system.kind) !== chosen.includes(system.kind))
+  useLeaveWarning(canManage && dirty)
   // The systems being left out that still have instances: the server will refuse, and the
   // sentence names them.
   const blocking = systems
@@ -46,23 +49,25 @@ export function SystemsPicker({
     .map((system) => system.label)
     .join(', ')
 
+  // The names of the systems with instances, for the refusals that name them.
+  const kept = systems
+    .filter((system) => system.instances > 0)
+    .map((system) => system.label)
+    .join(', ')
+
   function toggle(kind: string, on: boolean) {
     setEdits({ ...edits, [kind]: on })
-    setSaved(false)
-    setError(null)
   }
 
   function submit() {
-    setError(null)
-    setSaved(false)
     startTransition(async () => {
       // In the picker's own order, whatever the order of the clicks.
       const result = await saveSystemsAction({
         systems: systems.filter((system) => isSelected(system.kind)).map((system) => system.kind),
       })
-      if (result.ok) setSaved(true)
+      if (result.ok) toast.success(t('saved'))
       else if (result.error === 'sign_in_again') again.ask(submit)
-      else setError(result.error)
+      else refuse(result.error, blocking !== '' ? blocking : kept)
     })
   }
 
@@ -99,25 +104,14 @@ export function SystemsPicker({
           )
         })}
       </fieldset>
-      {blocking !== '' && error === null ? (
+      {blocking !== '' ? (
         <p className="text-xs text-muted-foreground" data-testid="systems-blocking">
           {t('keepHint', { source: blocking })}
         </p>
       ) : null}
-      <ErrorNote
-        code={error}
-        source={
-          blocking !== ''
-            ? blocking
-            : systems
-                .filter((system) => system.instances > 0)
-                .map((system) => system.label)
-                .join(', ')
-        }
-      />
-      {saved ? <Notice>{t('saved')}</Notice> : null}
       {canManage ? (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {dirty ? <UnsavedBadge /> : null}
           <Button type="button" onClick={submit} disabled={pending || !dirty}>
             {pending ? t('saving') : t('save')}
           </Button>

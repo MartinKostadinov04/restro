@@ -11,11 +11,14 @@ import { AlertTriangleIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type FormEvent, useId, useState, useTransition } from 'react'
 
+import { toast } from 'sonner'
+
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { ErrorNote, Notice } from '@/integration/error-note'
+import { useErrorToast } from '@/integration/error-note'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { saveVenueSourceAction } from '@/server/integration/actions'
-import type { IntegrationErrorCode } from '@/server/integration/view'
 
 import type { BarsyPriceSource, BarsyVenueSource } from '../data'
 
@@ -36,18 +39,22 @@ export function BarsyVenuePart({
   const t = useTranslations('connectors.barsy.price')
   const formId = useId()
   const [priceSource, setPriceSource] = useState<BarsyPriceSource>(data.priceSource)
-  const [error, setError] = useState<IntegrationErrorCode | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [base, setBase] = useState<BarsyPriceSource>(data.priceSource)
   const [pending, startTransition] = useTransition()
+  const refuse = useErrorToast()
+  const dirty = priceSource !== base
+  useLeaveWarning(canManage && dirty)
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setError(null)
-    setSaved(false)
     startTransition(async () => {
       const result = await saveVenueSourceAction({ venueId, settings: { priceSource } })
-      if (result.ok) setSaved(true)
-      else setError(result.error)
+      if (result.ok) {
+        setBase(priceSource)
+        toast.success(t('saved'))
+      } else {
+        refuse(result.error, 'barsy')
+      }
     })
   }
 
@@ -65,10 +72,7 @@ export function BarsyVenuePart({
               name={`${formId}-price`}
               className="mt-0.5 size-4 accent-primary"
               checked={priceSource === value}
-              onChange={() => {
-                setPriceSource(value)
-                setSaved(false)
-              }}
+              onChange={() => setPriceSource(value)}
             />
             <span className="grid gap-0.5">
               <span className="font-medium">
@@ -88,11 +92,10 @@ export function BarsyVenuePart({
           <AlertDescription>{t('warning')}</AlertDescription>
         </Alert>
       ) : null}
-      <ErrorNote code={error} source="barsy" />
-      {saved ? <Notice>{t('saved')}</Notice> : null}
       {canManage ? (
-        <div className="flex justify-end">
-          <Button type="submit" disabled={pending || priceSource === data.priceSource}>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {dirty ? <UnsavedBadge /> : null}
+          <Button type="submit" disabled={pending || !dirty}>
             {pending ? t('saving') : t('save')}
           </Button>
         </div>

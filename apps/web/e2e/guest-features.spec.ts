@@ -34,14 +34,13 @@ async function guestFilterControls(browser: Browser): Promise<number> {
   }
 }
 
-/** Sets the filters switch in the Menu filters card (the Studio, under Structure) and saves it. */
+/** Sets the filters switch in the Menu filters card (the Studio, under Structure): it saves at once. */
 async function saveFiltersSwitch(on: boolean) {
   await page.goto(`/venues/${venueId}/studio`)
   const panel = page.getByTestId('menu-filters-card')
   await expect(panel).toBeVisible()
   const filters = panel.getByRole('switch', { name: FILTERS })
   if ((await filters.getAttribute('aria-checked')) !== String(on)) await filters.click()
-  await panel.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText(SAVED)).toBeVisible()
   await expect(filters).toHaveAttribute('aria-checked', String(on))
 }

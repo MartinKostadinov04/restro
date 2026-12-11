@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The Studio's "Menu filters" card (brief SH-05b, D71; #462): the filters switch, the allergen line
-// that has no switch (R6), the one Save button, the refusal that keeps the change, the read-only view
+// that has no switch (R6), the switch that saves at once with Undo and no Save button, the refusal
+// that puts the switch back and shows the error toast that stays, the read-only view
 // for a person who may not change the venue, and that the services at the table are no longer here
 // (they are Settings › Ordering's "For guests" card).
 
@@ -45,7 +46,6 @@ function setup({
   })
 }
 
-const save = () => screen.getByRole('button', { name: 'Save' })
 const filters = () => screen.getByRole('switch', { name: 'Filters (diet and tags)' })
 
 beforeEach(() => {
@@ -73,46 +73,64 @@ describe('the menu filters card', () => {
     }
   })
 
-  it('has nothing to save at first, something once the switch moves, and nothing when it moves back', async () => {
+  it('has no Save button and writes nothing until the switch moves', () => {
     setup()
-    expect(save().hasAttribute('disabled')).toBe(true)
-    await userEvent.click(filters())
-    expect(filters().getAttribute('aria-checked')).toBe('false')
-    expect(save().hasAttribute('disabled')).toBe(false)
-    await userEvent.click(filters())
-    expect(save().hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(saveGuestFeaturesAction).not.toHaveBeenCalled()
   })
 
-  it('saves the filters and sends the services as they are', async () => {
+  it('saves the filters at once, sends the services as they are, and the toast says so with Undo', async () => {
     setup()
     await userEvent.click(filters())
-    await userEvent.click(save())
+    expect(filters().getAttribute('aria-checked')).toBe('false')
     await waitFor(() => expect(saveGuestFeaturesAction).toHaveBeenCalledTimes(1))
     expect(saveGuestFeaturesAction).toHaveBeenCalledWith({
       venueId: VENUE,
       features: { ...FEATURES, filters: false },
     })
-    expect(toast.success).toHaveBeenCalledWith('Saved. Guests see it after the next publish')
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    const [words, options] = vi.mocked(toast.success).mock.calls[0] ?? []
+    expect(words).toBe('Saved. Guests see it after the next publish')
+    expect(options?.action).toMatchObject({ label: 'Undo' })
   })
 
-  it('says why a save was refused and keeps the change to try again', async () => {
+  it('puts the filters back, without a new Undo, when Undo is pressed', async () => {
+    setup()
+    await userEvent.click(filters())
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    const action = vi.mocked(toast.success).mock.calls[0]?.[1]?.action as unknown as {
+      onClick: () => void
+    }
+    action.onClick()
+    await waitFor(() => expect(saveGuestFeaturesAction).toHaveBeenCalledTimes(2))
+    expect(saveGuestFeaturesAction).toHaveBeenLastCalledWith({
+      venueId: VENUE,
+      features: { ...FEATURES, filters: true },
+    })
+    await waitFor(() => expect(filters().getAttribute('aria-checked')).toBe('true'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(toast.success).mock.calls[1]?.[1]).toBeUndefined()
+  })
+
+  it('says why a save was refused in the error toast that stays, and puts the switch back', async () => {
     vi.mocked(saveGuestFeaturesAction).mockResolvedValue({ ok: false, error: 'forbidden' } as const)
     setup()
     await userEvent.click(filters())
-    await userEvent.click(save())
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Only owners and admins can change guest features.'),
+      expect(toast.error).toHaveBeenCalledWith(
+        'Only owners and admins can change guest features.',
+        { duration: Number.POSITIVE_INFINITY, closeButton: true },
+      ),
     )
     expect(toast.success).not.toHaveBeenCalled()
-    expect(filters().getAttribute('aria-checked')).toBe('false')
-    await waitFor(() => expect(save().hasAttribute('disabled')).toBe(false))
+    await waitFor(() => expect(filters().getAttribute('aria-checked')).toBe('true'))
   })
 
   it('is read-only for a person who may not change the venue', () => {
     setup({ canEdit: false })
     expect(screen.getByText('Only owners and admins can change these.')).toBeTruthy()
     expect(filters().hasAttribute('disabled')).toBe(true)
-    expect(save().hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   it('reads in Bulgarian', () => {

@@ -6,20 +6,22 @@
 // redirecting. An owner or admin gets the field with a suggestion from the venue's name; everyone
 // else sees the address. The rules are the server action's (`renameVenueSlugAction`): this only
 // collects the name, checks its shape with core's `isVenueSlug` while it is typed, previews the
-// address with core's `guestMenuPath`, and shows the answer.
+// address with core's `guestMenuPath`, and shows the answer. It is saved as a whole: "Unsaved" while
+// it holds an edit, the browser's warning on leaving, and a refusal is the error toast that stays.
 import { guestMenuPath, isOrganizationSlug, isVenueSlug, MAX_VENUE_SLUG_LENGTH } from '@restro/core'
 import { ExternalLinkIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type FormEvent, useId, useState, useTransition } from 'react'
 import { toast } from 'sonner'
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { suggestSlug } from '@/lib/slug'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { WRAPS_FORM } from '@/lib/wrapping'
 import { renameVenueSlugAction } from '@/server/venues-actions'
-import type { RenameVenueSlugError } from '@/server/venues-result'
-import { useSignInAgain } from '@/service/use-settings-run'
+import { STAYS, useSignInAgain } from '@/service/use-settings-run'
 
 interface VenueAddressProps {
   readonly venueId: string
@@ -51,12 +53,12 @@ export function VenueAddress({
   const formId = useId()
   const [saved, setSaved] = useState(slug)
   const [value, setValue] = useState(slug)
-  const [error, setError] = useState<RenameVenueSlugError | null>(null)
   const [pending, startTransition] = useTransition()
   const again = useSignInAgain(() => submit())
 
   const valid = isVenueSlug(value)
   const dirty = value !== saved
+  useLeaveWarning(canEdit && dirty)
   const suggestion = suggestSlug(venueName)
   const prefix = `/m/${organizationSlug ?? '…'}/`
   // The address as it will be once saved: it follows what is typed. Only a saved address can be
@@ -66,8 +68,11 @@ export function VenueAddress({
 
   function submit(event?: FormEvent) {
     event?.preventDefault()
-    if (!canEdit || !valid || !dirty || pending) return
-    setError(null)
+    if (!canEdit || !dirty || pending) return
+    if (!valid) {
+      toast.error(t('slug.invalid'), STAYS)
+      return
+    }
     startTransition(async () => {
       const result = await renameVenueSlugAction({ venueId, slug: value }).catch(
         () => ({ ok: false, error: 'failed' }) as const,
@@ -82,7 +87,7 @@ export function VenueAddress({
           again.ask()
           return
         }
-        setError(result.error)
+        toast.error(t(`slug.errors.${result.error}`), STAYS)
       }
     })
   }
@@ -135,14 +140,13 @@ export function VenueAddress({
                 onChange={(event) => {
                   // Lower-case as typed, and a space becomes a hyphen.
                   setValue(event.target.value.toLowerCase().replace(/\s+/g, '-'))
-                  setError(null)
                 }}
                 maxLength={MAX_VENUE_SLUG_LENGTH}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 className="min-w-0 flex-1 font-mono"
-                aria-invalid={!valid || error !== null || undefined}
+                aria-invalid={!valid || undefined}
                 aria-describedby={`${formId}-slug-help`}
                 data-testid="venue-slug-input"
               />
@@ -152,33 +156,21 @@ export function VenueAddress({
               variant="outline"
               className={WRAPS_FORM}
               disabled={pending || suggestion === '' || suggestion === value}
-              onClick={() => {
-                setValue(suggestion)
-                setError(null)
-              }}
+              onClick={() => setValue(suggestion)}
               data-testid="venue-slug-suggest"
             >
               {t('slug.suggest')}
             </Button>
+            {dirty ? <UnsavedBadge /> : null}
             <Button
               type="submit"
               className={WRAPS_FORM}
-              disabled={pending || !valid || !dirty}
+              disabled={pending || !dirty}
               data-testid="venue-slug-save"
             >
               {pending ? t('slug.saving') : t('slug.save')}
             </Button>
           </div>
-          {!valid ? (
-            <p className="text-sm text-destructive" role="alert" data-testid="venue-slug-invalid">
-              {t('slug.invalid')}
-            </p>
-          ) : null}
-          {error !== null ? (
-            <p className="text-sm text-destructive" role="alert" data-testid="venue-slug-error">
-              {t(`slug.errors.${error}`)}
-            </p>
-          ) : null}
           <p id={`${formId}-slug-help`} className="text-xs text-muted-foreground">
             {t('slug.help')}
           </p>

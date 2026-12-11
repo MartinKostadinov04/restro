@@ -10,9 +10,13 @@ import { BarsySettingsCard } from './settings-card'
 
 const actions = vi.hoisted(() => ({ saveInstanceSettingsAction: vi.fn() }))
 vi.mock('@/server/integration/actions', () => actions)
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('sonner', () => ({ toast: toasts }))
 
 beforeEach(() => {
   actions.saveInstanceSettingsAction.mockReset()
+  toasts.success.mockReset()
+  toasts.error.mockReset()
 })
 
 function card(data = barsySettings(), canManage = true) {
@@ -81,7 +85,28 @@ describe('the barsy system settings card (an instance, the whole installation)',
       integrationId: INSTANCE_ID,
       settings: { allergenKey: null, defaultLocale: 'en_US' },
     })
-    expect(await screen.findByText(/Settings saved/)).toBeTruthy()
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith(expect.stringMatching(/Settings saved/)),
+    )
+    // Saved: nothing left to save.
+    await waitFor(() => expect(save.disabled).toBe(true))
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+  })
+
+  it('shows "Unsaved" and warns before leaving only while an edit is not saved', async () => {
+    const user = userEvent.setup()
+    card()
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+    await user.click(screen.getByRole('combobox', { name: 'Language of untagged text' }))
+    await user.click(await screen.findByRole('option', { name: /English/ }))
+    expect(screen.getByTestId('unsaved').textContent).toBe('Unsaved')
+    expect(leave()).toBe(true)
   })
 
   it('sends the characteristic the manager picks', async () => {
@@ -106,9 +131,13 @@ describe('the barsy system settings card (an instance, the whole installation)',
     await user.click(screen.getByRole('combobox', { name: 'Allergen characteristic' }))
     await user.click(await screen.findByRole('option', { name: 'Годност в дни' }))
     await user.click(screen.getByRole('button', { name: 'Save settings' }))
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'Only owners and admins can do this.',
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith('Only owners and admins can do this.', {
+        duration: Number.POSITIVE_INFINITY,
+        closeButton: true,
+      }),
     )
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('is read-only for someone who cannot manage', () => {

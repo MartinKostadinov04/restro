@@ -294,11 +294,13 @@ test('Settings: the readable part of the address is renamed, and the old link st
     await context.close()
   }
 
-  // A slug that is not one is refused in the field, before anything is sent.
+  // A slug that is not one is marked in the field and refused with the error toast, before
+  // anything is sent.
   await page.goto(`${venueUrl}/settings`)
   await page.getByTestId('venue-slug-input').fill('Not a slug!')
-  await expect(page.getByTestId('venue-slug-invalid')).toBeVisible()
-  await expect(page.getByTestId('venue-slug-save')).toBeDisabled()
+  await expect(page.getByTestId('venue-slug-input')).toHaveAttribute('aria-invalid', 'true')
+  await page.getByTestId('venue-slug-save').click()
+  await expect(page.getByText(/Use lower-case Latin letters/).first()).toBeVisible()
   guestPath = newPath
 })
 
