@@ -102,7 +102,7 @@ import {
   passHolds,
   sealLocationPass,
 } from './location-pass'
-import { isFinalPaymentState, type PAY_REFUSALS } from './pay'
+import { isFinalPaymentState, moneyTaken, type PAY_REFUSALS } from './pay'
 import { type PayFirstState, type PayingState, payingStateOf } from './pay-first'
 import { loadPayingConnection } from './payment-connection'
 import { tablePaymentOnly } from './payment-kind'
@@ -2035,6 +2035,11 @@ export interface GuestPaymentView {
     readonly quantity: string
     readonly amountMinor: number
   }[]
+  /**
+   * The money is the venue's: captured, or taken before a close the POS did not confirm (D202),
+   * which the phone shows as paid while staff close it on the till.
+   */
+  readonly taken: boolean
   /** When it was captured (an ISO instant), or null: the Payment confirmation's time. */
   readonly paidAt: string | null
   /**
@@ -2227,7 +2232,8 @@ export async function guestPayment(
             },
           ]
     }),
-    paidAt: payment.state === 'captured' ? (payment.settledAt?.toISOString() ?? null) : null,
+    taken: moneyTaken(payment),
+    paidAt: moneyTaken(payment) ? (payment.settledAt?.toISOString() ?? null) : null,
     // A captured payment whose paper receipt is not to be brought had its electronic one go out
     // (the worker passes that at the capture, #186, #200).
     receiptEmailed:

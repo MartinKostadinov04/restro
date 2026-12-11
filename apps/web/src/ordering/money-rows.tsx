@@ -39,6 +39,8 @@ export const MONEY_ICONS = {
 export function moneyTitleKey(money: MoneyRow): string {
   // A booking's prepayment not taken (#657): no bill, no table, its own words.
   if (money.booking !== undefined && money.variant === 'capture_failed') return 'mf_pp_t'
+  // Paid by card, the close not confirmed (D202): its own question.
+  if (money.variant === 'question' && money.question === 'paid') return 'm_paid_t'
   return variantTitleKey(money.variant, money.question === 'lines_not_back')
 }
 
@@ -83,6 +85,18 @@ const QUESTION_WORDS = {
     noBody: 'm_lnb_no_b',
     okToast: 'm_ok_toast',
     noToast: 'm_no_toast',
+  },
+  // D202: the card was charged before the close; nothing is released or refunded on its own.
+  // PLACEHOLDER: Menu design words it (#1033): every m_paid_* key, in both languages.
+  paid: {
+    ok: 'receipt_printed',
+    no: 'close_on_till',
+    okLabel: 'm_ok',
+    noLabel: 'm_paid_till',
+    okBody: 'm_paid_ok_b',
+    noBody: 'm_paid_till_b',
+    okToast: 'm_paid_ok_toast',
+    noToast: 'm_paid_till_toast',
   },
   till: {
     ok: 'on_till',
@@ -132,8 +146,9 @@ export function useMoneyRowParts(
     const meta = [
       name,
       m.question === 'till' && m.reference !== null ? t('m_pf_meta', { ref: m.reference }) : null,
-      t('m_tag', { amt }),
-      m.holdUntil === null
+      t(m.question === 'paid' ? 'm_paid_tag' : 'm_tag', { amt }),
+      // Money taken holds nothing on the card any more.
+      m.holdUntil === null || m.question === 'paid'
         ? null
         : t('m_hold_until', { date: dateText(m.holdUntil.date), time: m.holdUntil.time }),
       earlier,
@@ -143,7 +158,9 @@ export function useMoneyRowParts(
         ? t('m_q_till', { source: view.source })
         : m.question === 'lines_not_back'
           ? t('m_lnb_q')
-          : t('m_q')
+          : m.question === 'paid'
+            ? t('m_paid_q', { source: view.source })
+            : t('m_q')
     const body = (
       <div className="space-y-1 text-sm">
         <p className="text-muted-foreground">{meta.join(' · ')}</p>

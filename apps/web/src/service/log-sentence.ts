@@ -85,6 +85,7 @@ const PAYMENT_ANSWER_LOG_WORDS = {
   no_receipt: 'lg_pay_no',
   on_till: 'lg_pay_till',
   not_on_till: 'lg_pay_notill',
+  close_on_till: 'lg_pay_close_on_till',
 } as const
 
 /**

@@ -64,5 +64,6 @@ export const PAYMENT_ANSWER_WORDS: Readonly<Record<string, string>> = {
   no_receipt: 'm_no',
   on_till: 'm_till_ok',
   not_on_till: 'm_till_no',
+  close_on_till: 'm_paid_till',
   expired: 'pr_expired',
 }

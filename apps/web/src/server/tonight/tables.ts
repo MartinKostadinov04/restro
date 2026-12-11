@@ -88,7 +88,12 @@ export type TableCommand =
       readonly type: 'payment.answer'
       readonly paymentId: string
       readonly answering: 'close' | 'lines_not_back'
-      readonly answer: 'receipt_printed' | 'no_receipt' | 'on_till' | 'not_on_till'
+      readonly answer:
+        | 'receipt_printed'
+        | 'no_receipt'
+        | 'on_till'
+        | 'not_on_till'
+        | 'close_on_till'
     }
   | { readonly type: 'ordering.pause'; readonly barId: string | null; readonly undo?: UndoToken }
   | { readonly type: 'ordering.lift'; readonly pauseId: string }

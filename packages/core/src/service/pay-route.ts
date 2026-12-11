@@ -1099,7 +1099,13 @@ export function paymentCaptured() {
           if (captured === null || !fits) {
             return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
           }
-          await move(stx, locked, 'checked', { capturedMinor: captured }, { capturedMinor: captured })
+          await move(
+            stx,
+            locked,
+            'checked',
+            { capturedMinor: captured },
+            { capturedMinor: captured },
+          )
           return at(payment, 'checked', true, { capturedMinor: captured })
         }
         const why = command.code ?? 'capture_refused'
@@ -1360,7 +1366,11 @@ async function recordAnswer(stx: ServiceTx, locked: Locked, command: Answer): Pr
  * hold is left. Never refunded here: a refund is a manager's own choice (D148). The same answer
  * again changes nothing; another is refused.
  */
-async function answerTaken(stx: ServiceTx, locked: Locked, command: Answer): Promise<ServiceResult> {
+async function answerTaken(
+  stx: ServiceTx,
+  locked: Locked,
+  command: Answer,
+): Promise<ServiceResult> {
   const { payment } = locked
   if (payment.state === 'captured') {
     if (payment.reason === command.answer) return at(payment, payment.state, false)

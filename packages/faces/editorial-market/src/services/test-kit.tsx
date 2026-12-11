@@ -258,6 +258,7 @@ export function paymentOf(changes: Partial<PaymentView> = {}): PaymentView {
       { name: { en_US: 'Mojito', bg_BG: 'Мохито' }, quantity: '1', amountMinor: 1000 },
     ],
     paidAt: null,
+    taken: false,
     receiptEmailed: null,
     receiptEmail: null,
     timeZone: 'Europe/Sofia',

@@ -136,6 +136,7 @@ export const PAYMENT_ANSWER_CODES = [
   'no_receipt',
   'on_till',
   'not_on_till',
+  'close_on_till',
 ] as const
 
 /** One answer a manager gave about a payment. */

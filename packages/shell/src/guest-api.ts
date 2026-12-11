@@ -628,6 +628,8 @@ export const GuestPaymentAnswerSchema = z.strictObject({
       }),
     )
     .max(SERVICE_LIMITS.payLines),
+  /** The money is the venue's: captured, or taken before a close not confirmed (D202). */
+  taken: z.boolean(),
   /** When the payment reached its final state (an ISO instant), or null: the confirmation's time. */
   paidAt: z.iso.datetime().nullable(),
   /**

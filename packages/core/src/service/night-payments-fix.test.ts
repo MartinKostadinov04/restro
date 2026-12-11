@@ -12,7 +12,7 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor } from './context'
-import { readNightPayments, readNightPaymentsReport } from './night-payments'
+import { problemOf, readNightPayments, readNightPaymentsReport } from './night-payments'
 import { readNight } from './night-read'
 
 describe.skipIf(!hasDatabase)(
@@ -305,3 +305,26 @@ describe.skipIf(!hasDatabase)(
     })
   },
 )
+
+// D202: paid by card and not closed on the till, a payment stays on the end-of-night list until a
+// manager answers or refunds it in full; never on its own.
+describe('a payment taken before a close not proven', () => {
+  const row = {
+    state: 'unconfirmed',
+    reason: 'close_unknown',
+    receiptNumber: null,
+    capturedMinor: 2_200,
+    refundedMinor: 0,
+  }
+  it('is listed until answered', () => {
+    expect(problemOf(row)).toBe('unconfirmed')
+    expect(problemOf({ ...row, refundedMinor: 1_000 })).toBe('unconfirmed')
+    expect(problemOf({ ...row, state: 'captured', reason: 'close_on_till' })).toBe('no_receipt')
+    expect(
+      problemOf({ ...row, state: 'captured', reason: 'close_on_till', receiptNumber: '42' }),
+    ).toBeNull()
+  })
+  it('leaves the list once refunded in full', () => {
+    expect(problemOf({ ...row, refundedMinor: 2_200 })).toBeNull()
+  })
+})

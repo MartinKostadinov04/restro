@@ -1977,11 +1977,12 @@ const settleStep: RouteStep = async (env, target, payment, deps) => {
   const close = await callsOf(env, target, 'payAndClose')
   // A close attempted: under D202 after the capture, or under D127's earlier order before it.
   if (close !== null) return closeOutcome(env, target, payment, deps, close)
+  // A group payment keeps D127's order for now (close, then every hold's capture): its money first
+  // needs the whole-card refund of D202 item 2, which waits on a schema change (#1033 report).
+  if (payment.sharedMinor !== null) return checkAndCapture(env, target, payment, deps)
   if (payment.capturedMinor !== null) return closeStep(env, target, payment, deps)
   if ((await latestStep(env, target, 'capture')) !== null) {
-    return payment.sharedMinor === null
-      ? captureStep(env, target, payment, deps)
-      : captureShare(env, target, payment, deps)
+    return captureStep(env, target, payment, deps)
   }
   return checkAndCapture(env, target, payment, deps)
 }
@@ -1994,13 +1995,13 @@ const settleStep: RouteStep = async (env, target, payment, deps) => {
  */
 const checkAndCapture: RouteStep = async (env, target, payment, deps) => {
   if (!(await lastCheck(env, target, payment, deps))) return 'next'
+  // A group payment closes first, its holds captured after (D127, for now: see `settleStep`).
+  if (payment.sharedMinor !== null) return closeStep(env, target, payment, deps)
   // What follows is the provider: the POS's other tables go on.
   deps.posTurn?.release()
   const now = await paymentOf(env, target)
   if (now === null || now.state !== 'checked' || now.capturedMinor !== null) return 'next'
-  return now.sharedMinor === null
-    ? captureStep(env, target, now, deps)
-    : captureShare(env, target, now, deps)
+  return captureStep(env, target, now, deps)
 }
 
 /**
@@ -2234,7 +2235,8 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
     now === null ||
     now.state !== 'checked' ||
     now.amountMinor === null ||
-    now.capturedMinor === null
+    // One card's money is taken before its close (D202); a group's holds after it (D127, for now).
+    (now.sharedMinor === null && now.capturedMinor === null)
   ) {
     return 'next'
   }
@@ -2253,13 +2255,12 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
       : null
   const ref = `${payment.id}-close`
   // One card payment per hold on the one close (#543, `closeWithSeveralPayments`): each its part and
-  // its tip, named by the hold's id, so the till shows each guest's card on the one receipt. Every
-  // one was captured before the close (D202).
+  // its tip, named by the hold's id, so the till shows each guest's card on the one receipt.
   const closePayments =
     now.sharedMinor === null
       ? null
       : (await holdsOf(env, target))
-          .filter((row) => row.state === 'captured')
+          .filter((row) => row.state === 'held')
           .map((row) => ({ amountMinor: row.amountMinor, tipMinor: row.tipMinor, ref: row.id }))
   const outcome = await writePos(
     env,

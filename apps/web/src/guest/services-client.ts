@@ -381,6 +381,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
     tipMinor: answer.tipMinor,
     lines: answer.lines,
     paidAt: answer.paidAt,
+    taken: answer.taken,
     receiptEmailed: answer.receiptEmailed,
     receiptEmail,
     timeZone: answer.timeZone,

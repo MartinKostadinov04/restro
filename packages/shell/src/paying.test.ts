@@ -97,6 +97,7 @@ function payment(changes: Partial<PaymentView>): PaymentView {
     tipMinor: 250,
     lines: [],
     paidAt: null,
+    taken: false,
     receiptEmailed: null,
     receiptEmail: null,
     timeZone: 'Europe/Sofia',
@@ -572,6 +573,18 @@ describe("the payment's screens (#110, D127)", () => {
   it('shows the venue-is-checking screen for unconfirmed, stranded and capture_failed', () => {
     for (const state of ['unconfirmed', 'stranded', 'capture_failed'] as const) {
       expect(payScreen(payment({ state })), state).toEqual({ kind: 'checking' })
+    }
+  })
+
+  // D202: the money is taken before the close; a close the POS did not confirm is no reason to
+  // tell the guest anything but paid, with the waiter bringing the receipt.
+  it('shows Paid for money taken before a close not confirmed, and never before the capture', () => {
+    expect(payScreen(payment({ state: 'unconfirmed', taken: true }))).toEqual({ kind: 'paid' })
+    expect(payScreen(payment({ state: 'unconfirmed', taken: false }))).toEqual({
+      kind: 'checking',
+    })
+    for (const state of ['checked', 'closed'] as const) {
+      expect(payScreen(payment({ state, taken: false })), state).toEqual({ kind: 'waiting' })
     }
   })
 

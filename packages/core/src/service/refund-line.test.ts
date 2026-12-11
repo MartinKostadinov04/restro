@@ -34,7 +34,7 @@ describe('the bounds, in one place', () => {
     payment: {
       state: 'captured',
       providerPaymentRef: 'pi_1' as string | null,
-      capturedMinor: 2_000,
+      capturedMinor: 2_000 as number | null,
       refundedMinor: 0,
       serviceDate: '2026-11-18',
     },
@@ -65,6 +65,18 @@ describe('the bounds, in one place', () => {
       problem({ payment: { ...base.payment, refundedMinor: 1_000 }, amountMinor: 1_200 }),
     ).toBe('refund_above_payment')
     expect(problem({ unsentMinor: 900 })).toBe('refund_above_payment')
+  })
+  // D202: the money is taken before the close; a close not proven leaves it `unconfirmed` with
+  // what was taken, and a manager may refund it as any captured payment.
+  it('lets a payment taken before a close not proven through, and none taken', () => {
+    const problem = (change: Partial<typeof base>) => refundBoundsProblem({ ...base, ...change })
+    expect(problem({ payment: { ...base.payment, state: 'unconfirmed' } })).toBeNull()
+    expect(
+      problem({ payment: { ...base.payment, state: 'unconfirmed', capturedMinor: null } }),
+    ).toBe('payment_not_captured')
+    expect(problem({ payment: { ...base.payment, state: 'checked' } })).toBe(
+      'payment_not_captured',
+    )
   })
 })
 
