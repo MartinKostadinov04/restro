@@ -303,6 +303,31 @@ describe.skipIf(!hasDatabase)(
       if (!after.ok) throw new Error(after.code)
       expect(after.payments.fix.some((fix) => fix.payment.id === asked)).toBe(false)
     })
+
+    // D202: paid by card before the close, the close not confirmed: listed until a manager answers
+    // or refunds it in full, never dropped on its own.
+    it('lists a payment taken before a close not confirmed until it is refunded in full', async () => {
+      const taken = await addPayment('takenAsked', {
+        tableIndex: 3,
+        state: 'unconfirmed',
+        reason: 'close_unknown',
+        capturedMinor: 3800,
+      })
+      const refunded = await addPayment('takenRefunded', {
+        tableIndex: 3,
+        state: 'unconfirmed',
+        reason: 'close_unknown',
+        capturedMinor: 3800,
+      })
+      await world.owner.query(
+        'update restro.payments set refunded_minor = captured_minor where id = $1',
+        [refunded],
+      )
+      const read = await readNightPayments(world.app, input(user(managerUser)))
+      if (!read.ok) throw new Error(read.code)
+      expect(read.payments.fix.find((fix) => fix.payment.id === taken)?.problem).toBe('unconfirmed')
+      expect(read.payments.fix.some((fix) => fix.payment.id === refunded)).toBe(false)
+    })
   },
 )
 

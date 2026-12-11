@@ -479,7 +479,7 @@ export const FIX_CONDITION = or(
     eq(payments.state, 'unconfirmed'),
     inArray(payments.reason, [...PAYMENT_UNCONFIRMED_REASONS]),
     // Paid by card, not closed on the till, then refunded in full by a manager (D202): dealt with.
-    sql`not (${payments.capturedMinor} > 0 and ${payments.refundedMinor} >= ${payments.capturedMinor})`,
+    sql`not (coalesce(${payments.capturedMinor}, 0) > 0 and ${payments.refundedMinor} >= ${payments.capturedMinor})`,
   ),
   and(eq(payments.state, 'capture_failed'), sql`not ${doneByPerson(PAYMENT_CAPTURE_FAILED_KIND)}`),
   and(eq(payments.state, 'stranded'), sql`not ${doneByPerson(PAYMENT_STRANDED_KIND)}`),
