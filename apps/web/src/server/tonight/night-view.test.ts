@@ -24,6 +24,7 @@ import {
   nightView,
   REASON_WORD_CODES,
   reasonWordOf,
+  sentDetailView,
   sentRowView,
   settingWordsOf,
   stateWord,
@@ -651,5 +652,16 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(step('table_freed')).toBe('table_freed')
     expect(step('release_refused')).toBe('release_refused')
     expect(step(null)).toBeNull()
+  })
+})
+
+describe('a sent order detail (#1043)', () => {
+  const detail = (posBillRef: string | null) =>
+    sentDetailView({ order: row(), lines: [], sentAt: null, posBillRef, steps: [] }, 'Europe/Sofia')
+
+  it('says only that it joined a bill, never the POS reference', () => {
+    expect(detail('acc 1 #2').onBill).toBe(true)
+    expect(detail(null).onBill).toBe(false)
+    expect(JSON.stringify(detail('acc 1 #2'))).not.toContain('acc 1')
   })
 })

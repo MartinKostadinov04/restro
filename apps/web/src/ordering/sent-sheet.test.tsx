@@ -31,7 +31,7 @@ const frame = {
   can: { soldOut: true },
 } as unknown as Frame
 
-const detail = (billRef: string | null): SentDetailView => ({
+const detail = (onBill: boolean): SentDetailView => ({
   row: {
     id: 'so_1',
     reference: 'K7Q',
@@ -47,12 +47,12 @@ const detail = (billRef: string | null): SentDetailView => ({
     answer: null,
   },
   lines: [],
-  billRef,
+  onBill,
   steps: [],
 })
 
-async function open(billRef: string | null) {
-  sentOrderDetailAction.mockResolvedValue({ ok: true, detail: detail(billRef) })
+async function open(onBill: boolean) {
+  sentOrderDetailAction.mockResolvedValue({ ok: true, detail: detail(onBill) })
   renderWithIntl(
     <RunProvider>
       <SentOrderSheet frame={frame} sentOrderId="so_1" onClose={vi.fn()} onChanged={vi.fn()} />
@@ -62,13 +62,13 @@ async function open(billRef: string | null) {
 }
 
 describe('the bill on the sent-order sheet', () => {
-  it('names the bill in the POS', async () => {
-    await open('1042')
-    expect(screen.getByTestId('sent-bill').textContent).toBe('Bill 1042 in Mistral')
+  it('names the bill by its table and the connection, never a POS reference', async () => {
+    await open(true)
+    expect(screen.getByTestId('sent-bill').textContent).toBe('On the bill of Table 7 in Mistral')
   })
 
   it('says nothing before the order has joined a bill', async () => {
-    await open(null)
+    await open(false)
     expect(screen.queryByTestId('sent-bill')).toBeNull()
   })
 })
@@ -76,7 +76,7 @@ describe('the bill on the sent-order sheet', () => {
 describe('a sheet whose read never got an answer (RR-O32)', () => {
   it('says so and reads again on the button, instead of loading for ever', async () => {
     sentOrderDetailAction.mockRejectedValueOnce(new Error('no connection'))
-    sentOrderDetailAction.mockResolvedValueOnce({ ok: true, detail: detail('1042') })
+    sentOrderDetailAction.mockResolvedValueOnce({ ok: true, detail: detail(true) })
     renderWithIntl(
       <RunProvider>
         <SentOrderSheet frame={frame} sentOrderId="so_1" onClose={vi.fn()} onChanged={vi.fn()} />
@@ -100,7 +100,7 @@ async function openWithLine(
   sentOrderDetailAction.mockResolvedValue({
     ok: true,
     detail: {
-      ...detail('1042'),
+      ...detail(true),
       lines: [{ itemId: ITEM, qty: 2, name: 'Mojito', options: [], note: null, soldOut, offSale }],
     },
   })
@@ -162,7 +162,7 @@ describe('the sold-out tap on a line of the sheet', () => {
     sentOrderDetailAction.mockResolvedValue({
       ok: true,
       detail: {
-        ...detail('1042'),
+        ...detail(true),
         lines: [{ itemId: ITEM, qty: 2, name: 'Mojito', options: [], note: null, soldOut: false }],
       },
     })

@@ -2472,7 +2472,7 @@
     "sh_ref": "Поръчка {ref}",
     "sh_table": "{table} · {time}",
     "sh_total": "Общо: {amt}",
-    "sh_bill": "Сметка {bill} в {source}",
+    "sh_bill": "По сметката на {table} в {source}",
     "sh_note": "Бележка: {note}",
     "sh_steps": "Стъпки",
     "lg_search": "Търси по номер или маса",
