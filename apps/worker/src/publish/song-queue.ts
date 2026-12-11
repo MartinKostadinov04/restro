@@ -59,7 +59,7 @@ export async function writeSongQueueFile(
   scope: { readonly tenantId: string; readonly venueId: string },
 ): Promise<SongQueueFileResult> {
   const file = await readSongQueueFile(deps.pool, scope.tenantId, scope.venueId, deps.now())
-  if (file === null) return withdrawIfDeleted(deps, scope)
+  if (file === null) return withdrawSongQueueOf(deps, scope)
   const leaks = forbiddenPaths(file, await songQueueBackendValues(deps.pool, file, scope))
   if (leaks.length > 0) {
     throw new Error(`the song queue file holds a backend value at ${leaks.join(', ')}`)
@@ -74,9 +74,12 @@ export async function writeSongQueueFile(
   return { status: 'done', written: true, ...counts }
 }
 
-/** Removes `q/<venue id>.json` of a venue the tenant has deleted; see the header. */
-async function withdrawIfDeleted(
-  deps: SongQueueFileDeps,
+/**
+ * Removes `q/<venue id>.json` of a venue the tenant has deleted; see the header. Also run by the
+ * hourly withdraw sweep (#819), for a deletion whose job the queue could not take.
+ */
+export async function withdrawSongQueueOf(
+  deps: Pick<SongQueueFileDeps, 'pool' | 'store'>,
   scope: { readonly tenantId: string; readonly venueId: string },
 ): Promise<SongQueueFileResult> {
   const [venue] = await withTenant(deps.pool, scope.tenantId, (tx) =>

@@ -632,7 +632,13 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
       )
       // Every hour: say so only when something was removed or went wrong.
       const level =
-        report.indexesRemoved + report.tableFilesRemoved + report.failed > 0 ? 'info' : 'debug'
+        report.indexesRemoved +
+          report.tableFilesRemoved +
+          report.songQueuesRemoved +
+          report.failed >
+        0
+          ? 'info'
+          : 'debug'
       context.log[level](report, 'deleted venues: guest files withdrawn')
     },
   })

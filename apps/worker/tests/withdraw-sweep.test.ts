@@ -1,7 +1,7 @@
 // The guest files of a deleted venue whose own jobs were never queued (#819, D76): Postgres as
 // restro_app, a local publish store in a temporary folder and the tick's real handler. The
-// deletion here queues nothing, as when the queue was down; the tick withdraws the venue index and
-// the table files, leaves the codes on the tables, and a second run finds the work done.
+// deletion here queues nothing, as when the queue was down; the tick withdraws the venue index,
+// the table files and the song queue file (#1111), leaves the codes on the tables, and a second run finds the work done.
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,6 +11,7 @@ import {
   publishPutOptions,
   readTableTokenFile,
   readVenueIndex,
+  songQueuePath,
   venueIndexBytes,
   venueIndexPath,
 } from '@restro/assets'
@@ -50,11 +51,14 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
       world.context,
     )
   const indexNow = () => readVenueIndex(store, world.venuePublicId)
+  const queueNow = () => store.get(songQueuePath(world.venueId as VenueId))
   const files = (tokens: readonly string[]) =>
     Promise.all(tokens.map((token) => readTableTokenFile(store, token)))
 
-  /** The venue as a guest finds it: its index and two tables with codes and files. */
+  /** The venue as a guest finds it: its index, its song queue file and two tables with codes and files. */
   async function publishedVenue(): Promise<string[]> {
+    const queueFile = songQueuePath(world.venueId as VenueId)
+    await store.put(queueFile, new TextEncoder().encode('{}'), publishPutOptions(queueFile))
     const indexFile = venueIndexPath(world.venuePublicId)
     await store.put(
       indexFile,
@@ -132,6 +136,7 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
     await runTick()
     expect(await indexNow()).toMatchObject({ venue_id: world.venueId })
     expect((await files(tokens)).every((file) => file !== null)).toBe(true)
+    expect(await queueNow()).not.toBeNull()
     expect(await deletedVenuesOf(world.pool, world.tenantId)).toEqual([])
   })
 
@@ -148,9 +153,12 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
     expect(await deletedVenuesOf(world.pool, world.tenantId)).toEqual([
       { venueId: world.venueId, tableTokens: tokens },
     ])
+    expect(await queueNow()).not.toBeNull()
     await runTick()
     expect(await indexNow()).toBeNull()
     expect(await files(tokens)).toEqual([null, null])
+    // The song queue file holds guests' names: it goes too (#1111).
+    expect(await queueNow()).toBeNull()
     // The codes were not retired: a restore brings the same files back (D76).
     const stored = await world.query<{ qr_code_hash: string }>(
       'select qr_code_hash from restro.tables where venue_id = $1',
@@ -164,7 +172,13 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
         ...report,
         venues: report.venues > 0,
       })),
-    ).toEqual({ venues: true, indexesRemoved: 0, tableFilesRemoved: 0, failed: 0 })
+    ).toEqual({
+      venues: true,
+      indexesRemoved: 0,
+      tableFilesRemoved: 0,
+      songQueuesRemoved: 0,
+      failed: 0,
+    })
   })
 
   it('leaves alone an index that names another venue', async () => {
