@@ -13,7 +13,7 @@ import { renderWithIntl } from '@/test-utils'
 import { VenueAddress } from './venue-address'
 
 vi.mock('@/server/venues-actions', () => ({ renameVenueSlugAction: vi.fn() }))
-const toasts = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toasts }))
 
 const VENUE_ID = 'vn_abcdefghijklmnopqrstuv'
@@ -41,7 +41,10 @@ beforeEach(() => {
   vi.mocked(renameVenueSlugAction).mockReset()
   toasts.success.mockReset()
   toasts.warning.mockReset()
+  toasts.error.mockReset()
 })
+
+const REFUSED = { duration: Number.POSITIVE_INFINITY, closeButton: true }
 
 describe('the venue address', () => {
   it('shows the organisation’s name as the fixed start, the venue’s as the field, and the whole address', () => {
@@ -115,13 +118,15 @@ describe('the venue address', () => {
 
     await user.clear(input())
     await user.type(input(), 'Not_a_slug!')
-    expect(await screen.findByTestId('venue-slug-invalid')).toBeTruthy()
-    expect(save().disabled).toBe(true)
+    // No red text under the field: the field is marked, and Save says what is wrong in the toast.
+    expect(input().getAttribute('aria-invalid')).toBe('true')
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(openLink()).toBeNull()
-
-    await user.clear(input())
-    expect(save().disabled).toBe(true)
-    expect(screen.getByTestId('venue-slug-invalid')).toBeTruthy()
+    await user.click(save())
+    expect(toasts.error).toHaveBeenCalledWith(
+      'Use lower-case Latin letters, digits and single hyphens, for example demo-club.',
+      REFUSED,
+    )
     expect(renameVenueSlugAction).not.toHaveBeenCalled()
   })
 
@@ -178,12 +183,11 @@ describe('the venue address', () => {
       await user.clear(input())
       await user.type(input(), 'sea-bar')
       await user.click(save())
-      expect((await screen.findByTestId('venue-slug-error')).textContent, error).toBe(text)
+      await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(text, REFUSED))
       // The field still holds what was typed; the saved address was not changed.
       expect(input().value).toBe('sea-bar')
-      // Typing again clears the message.
-      await user.type(input(), '2')
-      expect(screen.queryByTestId('venue-slug-error')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      toasts.error.mockReset()
       cleanup()
     }
   })
@@ -194,9 +198,36 @@ describe('the venue address', () => {
     await user.clear(input())
     await user.type(input(), 'sea-bar')
     await user.click(save())
-    expect((await screen.findByTestId('venue-slug-error')).textContent).toBe(
-      "Restro couldn't change the address. Nothing changed; try again.",
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Restro couldn't change the address. Nothing changed; try again.",
+        REFUSED,
+      ),
     )
+  })
+
+  it('shows "Unsaved" and warns before leaving only while the address holds an edit', async () => {
+    const user = address()
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+    await user.type(input(), '2')
+    expect(screen.getByTestId('unsaved').textContent).toBe('Unsaved')
+    expect(leave()).toBe(true)
+    await user.type(input(), '{Backspace}')
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+  })
+
+  it('has no warning for someone who may not rename it', () => {
+    address({ canEdit: false })
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
   })
 
   it('is in Bulgarian when the interface is', () => {

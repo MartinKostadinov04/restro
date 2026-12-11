@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { barsyVenueSource, linkedMenuSource, run, VENUE_ID } from '@/connectors/test-view'
@@ -13,9 +13,13 @@ const actions = vi.hoisted(() => ({
 }))
 vi.mock('@/server/integration/actions', () => actions)
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('sonner', () => ({ toast: toasts }))
 
 beforeEach(() => {
   for (const action of Object.values(actions)) action.mockReset()
+  toasts.success.mockReset()
+  toasts.error.mockReset()
 })
 
 const card = (view: MenuSourceView, locale: 'en' | 'bg' = 'en') =>
@@ -254,7 +258,27 @@ describe('the Menu source card of a POS venue: the connector’s part (barsy: th
       venueId: VENUE_ID,
       settings: { priceSource: 'current_price' },
     })
-    expect(await screen.findByText('Saved. It applies from the next sync.')).toBeTruthy()
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith('Saved. It applies from the next sync.'),
+    )
+    await waitFor(() => expect(save.disabled).toBe(true))
+  })
+
+  it('shows "Unsaved" and warns before leaving only while the price is not saved', async () => {
+    const user = userEvent.setup()
+    card(linkedMenuSource())
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+    await user.click(screen.getByRole('radio', { name: /Current price/ }))
+    expect(screen.getByTestId('unsaved').textContent).toBe('Unsaved')
+    expect(leave()).toBe(true)
+    await user.click(screen.getByRole('radio', { name: /Base price/ }))
+    expect(leave()).toBe(false)
   })
 
   it('shows a refusal from the server', async () => {
@@ -263,8 +287,11 @@ describe('the Menu source card of a POS venue: the connector’s part (barsy: th
     card(linkedMenuSource())
     await user.click(screen.getByRole('radio', { name: /Current price/ }))
     await user.click(screen.getByRole('button', { name: 'Save price' }))
-    expect((await screen.findByTestId('integration-error')).textContent).toBe(
-      'Only owners and admins can do this.',
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith('Only owners and admins can do this.', {
+        duration: Number.POSITIVE_INFINITY,
+        closeButton: true,
+      }),
     )
   })
 

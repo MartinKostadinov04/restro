@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-// Settings › General (S3, D84, D91): the organisation's name and address name. An owner gets a
-// field with Save for each; anyone else sees the values as text. The preview of the address, the
-// shape check while typed, the suggestion from the name, and what happens with the server's
-// answers (the rules are the action's, tested in server/organization-actions.test.ts).
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+// Settings › General (S3, D84, D91): the organisation's name and address name. An owner renames
+// the organisation with the pencil (Enter saves, Escape cancels) and edits the address name in a
+// field with its own Save; anyone else sees the values as text. The preview of the address, the
+// shape check while typed, the suggestion from the name, the leave-page warning with "Unsaved",
+// and what happens with the server's answers (the rules are the action's, tested in
+// server/organization-actions.test.ts).
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +15,7 @@ import { renderWithIntl } from '@/test-utils'
 import { OrganizationGeneral } from './organization-general'
 
 vi.mock('@/server/organization-actions', () => ({ updateOrganizationAction: vi.fn() }))
-const toasts = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toasts }))
 
 function general(
@@ -27,16 +29,27 @@ function general(
   return userEvent.setup({ delay: null })
 }
 
-const nameInput = () => screen.getByTestId('general-name-input') as HTMLInputElement
-const nameSave = () => screen.getByTestId('general-name-save') as HTMLButtonElement
+const nameEdit = () => screen.getByTestId('general-name-edit')
+const nameInput = () => screen.getByTestId('general-name-field-input') as HTMLInputElement
+const nameText = () => screen.getByTestId('general-name-text').textContent
 const slugInput = () => screen.getByTestId('general-slug-input') as HTMLInputElement
 const slugSave = () => screen.getByTestId('general-slug-save') as HTMLButtonElement
 const preview = () => screen.getByTestId('general-slug-preview').textContent
+
+/** Opens the pencil, replaces the name with `next` and presses Enter. */
+async function rename(user: ReturnType<typeof userEvent.setup>, next: string) {
+  await user.click(nameEdit())
+  await user.clear(nameInput())
+  await user.type(nameInput(), `${next}{Enter}`)
+}
+
+const REFUSED = { duration: Number.POSITIVE_INFINITY, closeButton: true }
 
 beforeEach(() => {
   vi.mocked(updateOrganizationAction).mockReset()
   toasts.success.mockReset()
   toasts.warning.mockReset()
+  toasts.error.mockReset()
 })
 
 describe('Settings › General for an owner', () => {
@@ -54,12 +67,15 @@ describe('Settings › General for an owner', () => {
     }
   })
 
-  it('shows the name and the address name in a field each, with a Save that waits for a change', () => {
+  it('shows the name with a pencil and the address name in a field whose Save waits for a change', () => {
     general()
-    expect(nameInput().value).toBe('Нощна група')
+    expect(nameText()).toBe('Нощна група')
+    expect(nameEdit().getAttribute('aria-label')).toBe('Rename Нощна група')
+    expect(screen.queryByTestId('general-name-field-input')).toBeNull()
+    expect(screen.queryByTestId('general-name-save')).toBeNull()
     expect(slugInput().value).toBe('night-group')
-    expect(nameSave().disabled).toBe(true)
     expect(slugSave().disabled).toBe(true)
+    expect(screen.queryByTestId('unsaved')).toBeNull()
     expect(screen.queryByTestId('general-read-only')).toBeNull()
   })
 
@@ -80,22 +96,24 @@ describe('Settings › General for an owner', () => {
     await user.type(slugInput(), 'My Own')
     expect(slugInput().value).toBe('my-own')
     expect(slugSave().disabled).toBe(false)
-    expect(screen.queryByTestId('general-slug-invalid')).toBeNull()
+    expect(slugInput().getAttribute('aria-invalid')).toBeNull()
 
     await user.clear(slugInput())
     await user.type(slugInput(), 'Not_a_slug!')
-    expect(await screen.findByTestId('general-slug-invalid')).toBeTruthy()
-    expect(slugSave().disabled).toBe(true)
+    // No red text under the field: the field is marked, and Save says what is wrong in the toast.
+    expect(slugInput().getAttribute('aria-invalid')).toBe('true')
+    expect(screen.queryByRole('alert')).toBeNull()
     // The preview does not show an address nobody could use.
     expect(preview()).toBe('/m/night-group/your-venue')
-
-    await user.clear(slugInput())
-    expect(screen.getByTestId('general-slug-invalid')).toBeTruthy()
-    expect(slugSave().disabled).toBe(true)
+    await user.click(slugSave())
+    expect(toasts.error).toHaveBeenCalledWith(
+      'Use lower-case Latin letters, digits and single hyphens, for example night-group.',
+      REFUSED,
+    )
     expect(updateOrganizationAction).not.toHaveBeenCalled()
   })
 
-  it('suggests an address name from the typed name, in Latin letters', async () => {
+  it('suggests an address name from the saved name, in Latin letters', async () => {
     const user = general()
     const suggest = screen.getByTestId('general-slug-suggest') as HTMLButtonElement
     // "Нощна група" is transliterated.
@@ -104,25 +122,33 @@ describe('Settings › General for an owner', () => {
     expect(slugInput().value).toBe('noshtna-grupa')
     expect(slugSave().disabled).toBe(false)
     expect(suggest.disabled).toBe(true)
-
-    await user.clear(nameInput())
-    await user.type(nameInput(), 'Day Group')
-    expect(suggest.disabled).toBe(false)
-    await user.click(suggest)
-    expect(slugInput().value).toBe('day-group')
   })
 
-  it('refuses an empty or blank name before anything is sent', async () => {
+  it('opens the name in place; Escape closes it and saves nothing', async () => {
     const user = general()
-    await user.clear(nameInput())
-    expect(await screen.findByTestId('general-name-invalid')).toBeTruthy()
-    expect(nameSave().disabled).toBe(true)
-    await user.type(nameInput(), '   ')
-    expect(nameSave().disabled).toBe(true)
+    await user.click(nameEdit())
+    expect(nameInput().value).toBe('Нощна група')
+    expect(nameInput().maxLength).toBe(200)
+    await user.type(nameInput(), '2{Escape}')
+    expect(screen.queryByTestId('general-name-field-input')).toBeNull()
+    expect(nameText()).toBe('Нощна група')
+    expect(document.activeElement).toBe(nameEdit())
     expect(updateOrganizationAction).not.toHaveBeenCalled()
   })
 
-  it('saves the name alone, trimmed, and says so', async () => {
+  it('does not save an empty name or the same one', async () => {
+    const user = general()
+    await user.click(nameEdit())
+    await user.clear(nameInput())
+    await user.keyboard('{Enter}')
+    expect(nameInput().value).toBe('')
+    await user.type(nameInput(), '  Нощна група ')
+    await user.keyboard('{Enter}')
+    expect(updateOrganizationAction).not.toHaveBeenCalled()
+    expect(nameText()).toBe('Нощна група')
+  })
+
+  it('saves the name alone, trimmed, on Enter, and says so', async () => {
     vi.mocked(updateOrganizationAction).mockResolvedValue({
       ok: true,
       name: 'Day Group',
@@ -130,15 +156,12 @@ describe('Settings › General for an owner', () => {
       filesQueued: true,
     })
     const user = general()
-    await user.clear(nameInput())
-    await user.type(nameInput(), '  Day Group  ')
-    await user.click(nameSave())
+    await rename(user, '  Day Group  ')
 
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Name saved.'))
     expect(updateOrganizationAction).toHaveBeenCalledWith({ name: 'Day Group' })
-    expect(nameInput().value).toBe('Day Group')
-    // Saved: nothing left to save; the address name was not touched.
-    expect(nameSave().disabled).toBe(true)
+    await waitFor(() => expect(nameText()).toBe('Day Group'))
+    // The address name was not touched.
     expect(slugInput().value).toBe('night-group')
   })
 
@@ -161,8 +184,9 @@ describe('Settings › General for an owner', () => {
     )
     expect(toasts.warning).not.toHaveBeenCalled()
     expect(preview()).toBe('/m/day-group/your-venue')
-    expect(slugSave().disabled).toBe(true)
-    expect(nameInput().value).toBe('Нощна група')
+    await waitFor(() => expect(slugSave().disabled).toBe(true))
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(nameText()).toBe('Нощна група')
   })
 
   it('warns when the saved address name could not be carried to the guest files yet', async () => {
@@ -184,7 +208,7 @@ describe('Settings › General for an owner', () => {
     expect(preview()).toBe('/m/day-group/your-venue')
   })
 
-  it('says what went wrong for each refusal of the address name, and keeps what was typed', async () => {
+  it('says what went wrong for each refusal of the address name in the toast that stays, and keeps what was typed', async () => {
     for (const [error, text] of [
       ['not_allowed', "Only an owner can change the organisation's name or address name."],
       ['invalid', 'This cannot be used. Check it and try again.'],
@@ -194,29 +218,31 @@ describe('Settings › General for an owner', () => {
       ],
       ['failed', "Restro couldn't save this. Nothing changed; try again."],
     ] as const) {
+      toasts.error.mockReset()
       vi.mocked(updateOrganizationAction).mockResolvedValue({ ok: false, error })
       const user = general()
       await user.clear(slugInput())
       await user.type(slugInput(), 'day-group')
       await user.click(slugSave())
-      expect((await screen.findByTestId('general-slug-error')).textContent, error).toBe(text)
+      await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(text, REFUSED))
       expect(slugInput().value).toBe('day-group')
-      // The address shown is still the saved one's; typing clears the message.
-      await user.type(slugInput(), '2')
-      expect(screen.queryByTestId('general-slug-error')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
       cleanup()
     }
   })
 
-  it('says what went wrong when the name is refused', async () => {
+  it('says what went wrong when the name is refused, and leaves the field open with what was typed', async () => {
     vi.mocked(updateOrganizationAction).mockResolvedValue({ ok: false, error: 'not_allowed' })
     const user = general()
-    await user.type(nameInput(), '2')
-    await user.click(nameSave())
-    expect((await screen.findByTestId('general-name-error')).textContent).toContain('Only an owner')
+    await rename(user, 'Нощна група 2')
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Only an owner can change the organisation's name or address name.",
+        REFUSED,
+      ),
+    )
     expect(toasts.success).not.toHaveBeenCalled()
-    // The other field has no message of its own.
-    expect(screen.queryByTestId('general-slug-error')).toBeNull()
+    expect(nameInput().value).toBe('Нощна група 2')
   })
 
   it('treats a failing call like a failed save', async () => {
@@ -225,25 +251,51 @@ describe('Settings › General for an owner', () => {
     await user.clear(slugInput())
     await user.type(slugInput(), 'day-group')
     await user.click(slugSave())
-    expect((await screen.findByTestId('general-slug-error')).textContent).toBe(
-      "Restro couldn't save this. Nothing changed; try again.",
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Restro couldn't save this. Nothing changed; try again.",
+        REFUSED,
+      ),
     )
+  })
+
+  it('shows "Unsaved" and warns before leaving only while the address name holds an edit', async () => {
+    const user = general()
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(leave()).toBe(false)
+    // Opening the name's pencil is not an unsaved edit of a form.
+    await user.click(nameEdit())
+    expect(leave()).toBe(false)
+    await user.keyboard('{Escape}')
+
+    await user.type(slugInput(), '2')
+    expect(screen.getByTestId('unsaved').textContent).toBe('Unsaved')
+    expect(leave()).toBe(true)
+    await user.type(slugInput(), '{Backspace}')
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+    fireEvent.change(slugInput(), { target: { value: 'other' } })
+    expect(leave()).toBe(true)
   })
 })
 
 describe('Settings › General for an admin or a member', () => {
-  it('shows the name and the address name as text, with no field and no Save', () => {
+  it('shows the name and the address name as text, with no pencil, no field and no Save', () => {
     general({ canEdit: false })
-    expect(screen.getByTestId('general-name-text').textContent).toBe('Нощна група')
+    expect(nameText()).toBe('Нощна група')
     expect(screen.getByTestId('general-slug-text').textContent).toBe('night-group')
     expect(preview()).toBe('/m/night-group/your-venue')
     expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByTestId('general-name-save')).toBeNull()
+    expect(screen.queryByTestId('general-name-edit')).toBeNull()
     expect(screen.queryByTestId('general-slug-save')).toBeNull()
     expect(screen.queryByTestId('general-slug-suggest')).toBeNull()
-    expect(
-      within(screen.getByTestId('general-name-form')).getByText('Only an owner can change this.'),
-    ).toBeTruthy()
+    expect(screen.getByTestId('general-read-only').textContent).toBe(
+      'Only an owner can change this.',
+    )
     expect(updateOrganizationAction).not.toHaveBeenCalled()
   })
 })
@@ -251,9 +303,7 @@ describe('Settings › General for an admin or a member', () => {
 describe('Settings › General in Bulgarian', () => {
   it('is in Bulgarian when the interface is', () => {
     general({}, 'bg')
-    expect(screen.getByLabelText('Име')).toBe(nameInput())
     expect(screen.getByLabelText('Име в адреса')).toBe(slugInput())
-    expect(nameSave().textContent).toBe('Запази името')
     expect(slugSave().textContent).toBe('Запази името в адреса')
   })
 })

@@ -187,9 +187,9 @@ test('Settings opens General; the breadcrumb reads "Settings > General"', async 
   await expect(page).toHaveURL(/\/settings\/general$/)
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible()
-  // The organisation's name and address name, each in a field (the owner edits).
+  // The organisation's name (with a pencil) and address name (a field), the owner edits.
   await expect(page.getByTestId('organization-general')).toBeVisible()
-  await expect(page.getByTestId('general-name-input')).toHaveValue('Navigation Club')
+  await expect(page.getByTestId('general-name-text')).toHaveText('Navigation Club')
   await expect(page.getByTestId('general-slug-input')).toHaveValue('navigation-club')
   await expect(page.getByTestId('general-slug-preview')).toHaveText('/m/navigation-club/your-venue')
   // The sub-navigation lights its section, with General first; the sidebar lights Settings and
@@ -238,36 +238,47 @@ test('Settings opens General; the breadcrumb reads "Settings > General"', async 
 
 test('General: the owner renames the organisation; an address name another organisation has is refused', async () => {
   await page.goto('/settings/general')
-  const nameInput = page.getByTestId('general-name-input')
-  const nameSave = page.getByTestId('general-name-save')
-  await expect(nameSave).toBeDisabled()
+  const nameInput = page.getByTestId('general-name-field-input')
 
-  // The name: saved, and the sidebar, which shows it, follows without a reload.
+  // The name: the pencil opens it, Enter saves, and the sidebar, which shows it, follows.
+  await page.getByTestId('general-name-edit').click()
   await nameInput.fill('Navigation Club Group')
-  await nameSave.click()
+  await nameInput.press('Enter')
   await expect(page.getByText('Name saved.')).toBeVisible()
   await expect(page.getByTestId('organization-name')).toHaveText(/Navigation Club Group/)
-  await expect(nameSave).toBeDisabled()
+  await expect(nameInput).toHaveCount(0)
+  // Escape cancels.
+  await page.getByTestId('general-name-edit').click()
+  await nameInput.fill('Nothing saved')
+  await nameInput.press('Escape')
+  await expect(page.getByTestId('general-name-text')).toHaveText('Navigation Club Group')
   // Put back, so the other tests (and the next run) find the organisation as it was.
+  await page.getByTestId('general-name-edit').click()
   await nameInput.fill('Navigation Club')
-  await nameSave.click()
+  await nameInput.press('Enter')
   await expect(page.getByTestId('organization-name')).not.toHaveText(/Group/)
   await expect(page.getByTestId('organization-name')).toHaveText(/Navigation Club/)
 
-  // The address name: a shape that cannot be one is stopped in the field.
+  // The address name: a shape that cannot be one is marked in the field, and Save says why in the
+  // error toast that stays.
   const slugInput = page.getByTestId('general-slug-input')
   const slugSave = page.getByTestId('general-slug-save')
-  await slugInput.fill('Not a slug!')
-  await expect(page.getByTestId('general-slug-invalid')).toBeVisible()
   await expect(slugSave).toBeDisabled()
+  await slugInput.fill('Not a slug!')
+  await expect(slugInput).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByTestId('unsaved')).toBeVisible()
+  await slugSave.click()
+  await expect(page.getByText(/Use lower-case Latin letters/).first()).toBeVisible()
 
   // A name another organisation has (the demo organisation's) is refused by the server.
   await slugInput.fill('demo-club')
   await expect(page.getByTestId('general-slug-preview')).toHaveText('/m/demo-club/your-venue')
   await slugSave.click()
-  await expect(page.getByTestId('general-slug-error')).toHaveText(
-    'Another organisation has this address name, or had it before. Choose another one.',
-  )
+  await expect(
+    page.getByText(
+      'Another organisation has this address name, or had it before. Choose another one.',
+    ),
+  ).toBeVisible()
   await snapshot('s3-general-desktop.png')
   // Nothing was changed.
   await page.reload()
@@ -369,9 +380,8 @@ test('a plain member sees the venues and Settings, but is not offered New venue'
     await expect(target.getByRole('heading', { name: 'General', level: 2 })).toBeVisible()
     await expect(target.getByTestId('general-name-text')).toHaveText('Navigation Club')
     await expect(target.getByTestId('general-slug-text')).toHaveText('navigation-club')
-    await expect(target.getByTestId('general-name-input')).toHaveCount(0)
+    await expect(target.getByTestId('general-name-edit')).toHaveCount(0)
     await expect(target.getByTestId('general-slug-input')).toHaveCount(0)
-    await expect(target.getByTestId('general-name-save')).toHaveCount(0)
     await expect(target.getByTestId('general-slug-save')).toHaveCount(0)
     // Integrations is one click away, and Deleted venues is not offered.
     await expect(target.getByTestId('settings-nav-deleted-venues')).toHaveCount(0)

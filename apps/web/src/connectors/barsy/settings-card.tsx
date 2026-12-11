@@ -13,6 +13,9 @@ import { LOCALES } from '@restro/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { type FormEvent, useId, useState, useTransition } from 'react'
 
+import { toast } from 'sonner'
+
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Button } from '@/components/ui/button'
 import { FormSection } from '@/components/ui/form-section'
 import { Label } from '@/components/ui/label'
@@ -23,9 +26,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { ErrorNote, Notice } from '@/integration/error-note'
+import { useErrorToast } from '@/integration/error-note'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { saveInstanceSettingsAction } from '@/server/integration/actions'
-import type { IntegrationErrorCode } from '@/server/integration/view'
 
 import type { BarsyInstanceSettings } from '../data'
 
@@ -46,15 +49,19 @@ export function BarsySettingsCard({
   const formId = useId()
   const [allergenKey, setAllergenKey] = useState<string>(data.allergenKey ?? AUTO)
   const [defaultLocale, setDefaultLocale] = useState(data.defaultLocale)
-  const [error, setError] = useState<IntegrationErrorCode | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [base, setBase] = useState({
+    allergenKey: data.allergenKey ?? AUTO,
+    defaultLocale: data.defaultLocale,
+  })
   const [pending, startTransition] = useTransition()
+  const refuse = useErrorToast()
 
   const languageNames = new Intl.DisplayNames([uiLocale], { type: 'language' })
   const languageName = (locale: string) =>
     languageNames.of(locale.split('_')[0] ?? locale) ?? locale
 
-  const dirty = allergenKey !== (data.allergenKey ?? AUTO) || defaultLocale !== data.defaultLocale
+  const dirty = allergenKey !== base.allergenKey || defaultLocale !== base.defaultLocale
+  useLeaveWarning(canManage && dirty)
 
   const autoLabel = data.allergenDetected
     ? t('allergen.autoFound', { name: data.allergenDetected.name })
@@ -62,15 +69,17 @@ export function BarsySettingsCard({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setError(null)
-    setSaved(false)
     startTransition(async () => {
       const result = await saveInstanceSettingsAction({
         integrationId,
         settings: { allergenKey: allergenKey === AUTO ? null : allergenKey, defaultLocale },
       })
-      if (result.ok) setSaved(true)
-      else setError(result.error)
+      if (result.ok) {
+        setBase({ allergenKey, defaultLocale })
+        toast.success(t('saved'))
+      } else {
+        refuse(result.error, 'barsy')
+      }
     })
   }
 
@@ -79,14 +88,7 @@ export function BarsySettingsCard({
       <form onSubmit={submit} className="grid gap-5" data-testid="settings-form">
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${formId}-allergen`}>{t('allergen.label')}</Label>
-          <Select
-            value={allergenKey}
-            onValueChange={(value) => {
-              setAllergenKey(value)
-              setSaved(false)
-            }}
-            disabled={!canManage}
-          >
+          <Select value={allergenKey} onValueChange={setAllergenKey} disabled={!canManage}>
             <SelectTrigger id={`${formId}-allergen`} className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -106,14 +108,7 @@ export function BarsySettingsCard({
 
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${formId}-locale`}>{t('locale.label')}</Label>
-          <Select
-            value={defaultLocale}
-            onValueChange={(value) => {
-              setDefaultLocale(value)
-              setSaved(false)
-            }}
-            disabled={!canManage}
-          >
+          <Select value={defaultLocale} onValueChange={setDefaultLocale} disabled={!canManage}>
             <SelectTrigger id={`${formId}-locale`} className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -128,10 +123,9 @@ export function BarsySettingsCard({
           <p className="text-xs text-muted-foreground">{t('locale.help')}</p>
         </div>
 
-        <ErrorNote code={error} source="barsy" />
-        {saved ? <Notice>{t('saved')}</Notice> : null}
         {canManage ? (
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {dirty ? <UnsavedBadge /> : null}
             <Button type="submit" disabled={pending || !dirty}>
               {pending ? t('saving') : t('save')}
             </Button>

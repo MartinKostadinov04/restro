@@ -62,6 +62,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { studioPath } from '@/composer/design-path'
 import { resolveAdminLocale } from '@/i18n/locales'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { cn } from '@/lib/utils'
 import { WRAPS } from '@/lib/wrapping'
 import type { PreviewScheme } from '@/publish/draft-face'
@@ -406,12 +407,7 @@ export function DesignPage({
   const backHref = studioPath(venueId, menuId)
 
   // Leaving the page with edits that are not saved: the browser's own warning.
-  useEffect(() => {
-    if (!canEdit || !edited) return undefined
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [canEdit, edited])
+  useLeaveWarning(canEdit && edited)
 
   /**
    * A new draft. A function is given the draft as it is when the change lands, for a change that

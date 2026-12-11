@@ -215,7 +215,7 @@ test('the system settings card holds the allergen characteristic and the languag
   await page.getByRole('option', { name: /английски/i }).click()
   await e2e.getByRole('button', { name: 'Запази настройките' }).click()
   await expect(
-    e2e.getByText('Настройките са запазени. Важат от следващата синхронизация.'),
+    page.getByText('Настройките са запазени. Важат от следващата синхронизация.').first(),
   ).toBeVisible()
   await page.reload()
   await expect(
@@ -392,9 +392,10 @@ test('removing the connection, and unselecting barsy, are refused while a venue 
     'barsy още има връзки. Премахнете ги, преди да я махнете от избора.',
   )
   await page.getByRole('button', { name: 'Запази системите' }).click()
-  await expect(systemsPicker(page).locator('xpath=..').getByRole('alert')).toHaveText(
-    'barsy още има връзки. Премахнете ги, преди да я махнете от избора.',
-  )
+  // The refusal is the error toast that stays, and the picker keeps the edit it was refused for.
+  await expect(
+    page.getByText('barsy още има връзки. Премахнете ги, преди да я махнете от избора.').first(),
+  ).toBeVisible()
   await page.reload()
   await expect(barsyBox(page)).toHaveAttribute('aria-checked', 'true')
 })

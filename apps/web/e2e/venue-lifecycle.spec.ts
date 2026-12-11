@@ -142,12 +142,13 @@ test.afterAll(async () => {
 test('an owner renames the venue; the sidebar and the page follow', async () => {
   await page.goto(venueSettings(seed.barId))
   await expect(switcherName(page)).toHaveText(BAR)
-  const input = page.getByTestId('venue-name-input')
+  await expect(page.getByTestId('venue-name')).toHaveText(BAR)
+  // The pencil opens the name in place; Enter saves.
+  await page.getByTestId('venue-name-edit').click()
+  const input = page.getByTestId('venue-name-field-input')
   await expect(input).toHaveValue(BAR)
-  await expect(page.getByTestId('venue-name-save')).toBeDisabled()
-
   await input.fill(RENAMED)
-  await page.getByTestId('venue-name-save').click()
+  await input.press('Enter')
   await expect(
     page.getByText('Saved. Guests see the new name after the next publish.'),
   ).toBeVisible()
@@ -291,7 +292,7 @@ test('an admin renames but cannot delete; a member sees the name as text only', 
   const admin = await person(browser, ADMIN_EMAIL)
   try {
     await admin.target.goto(venueSettings(seed.barId))
-    await expect(admin.target.getByTestId('venue-name-input')).toBeVisible()
+    await expect(admin.target.getByTestId('venue-name-edit')).toBeVisible()
     await expect(admin.target.getByTestId('venue-danger-zone')).toHaveCount(0)
     await expect(admin.target.getByTestId('delete-venue-open')).toHaveCount(0)
     // Settings has no "Deleted venues" for an admin, and its address lands on General (S26).
@@ -299,7 +300,7 @@ test('an admin renames but cannot delete; a member sees the name as text only', 
     // It opens General, where an admin sees the organisation's values as text (owners change them).
     await expect(admin.target).toHaveURL(/\/settings\/general$/)
     await expect(admin.target.getByTestId('general-name-text')).toHaveText('Lifecycle Club')
-    await expect(admin.target.getByTestId('general-name-input')).toHaveCount(0)
+    await expect(admin.target.getByTestId('general-name-edit')).toHaveCount(0)
     await expect(admin.target.getByTestId('general-slug-input')).toHaveCount(0)
     await expect(admin.target.getByTestId('settings-nav-integrations')).toBeVisible()
     await expect(admin.target.getByTestId('settings-nav-deleted-venues')).toHaveCount(0)
@@ -315,7 +316,7 @@ test('an admin renames but cannot delete; a member sees the name as text only', 
   try {
     await member.target.goto(venueSettings(seed.barId))
     await expect(member.target.getByTestId('venue-name')).toHaveText(RENAMED)
-    await expect(member.target.getByTestId('venue-name-input')).toHaveCount(0)
+    await expect(member.target.getByTestId('venue-name-edit')).toHaveCount(0)
     await expect(member.target.getByTestId('venue-danger-zone')).toHaveCount(0)
   } finally {
     await member.context.close()
@@ -409,7 +410,7 @@ test('Settings > Deleted venues lists it with the day it was deleted, and Restor
 
   const back = await page.goto(venueSettings(seed.barId))
   expect(back?.status()).toBe(200)
-  await expect(page.getByTestId('venue-name-input')).toHaveValue(RENAMED)
+  await expect(page.getByTestId('venue-name')).toHaveText(RENAMED)
 })
 
 test('the restored venue stays off for guests until it is published, then the same address works', async ({

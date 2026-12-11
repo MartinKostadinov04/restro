@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Settings › Publish = the Automation settings (D82, D96): the sync mode with its schedule in the
-// venue's time zone, publish after a sync, inherited values, saving, and who may change them.
-import { screen } from '@testing-library/react'
+// venue's time zone, publish after a sync, inherited values, saving (Save waits for a change,
+// "Unsaved", the leave-page warning, the toast for the answer), and who may change them.
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,10 +13,16 @@ import { VENUE_ID } from './test-view'
 
 const actions = vi.hoisted(() => ({ saveAutomationAction: vi.fn() }))
 vi.mock('@/server/publish/actions', () => actions)
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('sonner', () => ({ toast: toasts }))
+
+const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true }
 
 beforeEach(() => {
   actions.saveAutomationAction.mockReset()
   actions.saveAutomationAction.mockResolvedValue({ ok: true, queued: true })
+  toasts.success.mockReset()
+  toasts.error.mockReset()
 })
 
 const own: AutomationView = {
@@ -53,7 +60,7 @@ describe('the Automation settings', () => {
   it('sends the mode, the schedule and the rule, and a click on Save straight after typing counts', async () => {
     const user = userEvent.setup()
     render()
-    expect(save().disabled).toBe(false)
+    expect(save().disabled).toBe(true)
     await user.clear(screen.getByTestId('automation-time'))
     await user.type(screen.getByTestId('automation-time'), '06:30')
     await user.click(radio('automation-after-manual'))
@@ -65,19 +72,56 @@ describe('the Automation settings', () => {
       sync: { mode: 'auto', incremental_minutes: 5, full_pull_time: '06:45' },
       afterSync: 'manual',
     })
-    expect((await screen.findByTestId('automation-saved')).textContent).toBe(
-      'Saved. The settings apply from the next sync of this venue.',
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith(
+        'Saved. The settings apply from the next sync of this venue.',
+      ),
     )
+    // Saved: nothing left to save, nothing to warn about.
+    await waitFor(() => expect(save().disabled).toBe(true))
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+  })
+
+  it('shows "Unsaved" and warns before leaving only while there are edits', async () => {
+    const user = userEvent.setup()
+    render()
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+    await user.click(radio('automation-after-manual'))
+    expect(screen.getByTestId('unsaved').textContent).toBe('Unsaved')
+    expect(save().disabled).toBe(false)
+    expect(leave()).toBe(true)
+    // Put back as it was: nothing to save any more.
+    await user.click(radio('automation-after-auto'))
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(save().disabled).toBe(true)
+    expect(leave()).toBe(false)
+  })
+
+  it('has no warning for a role that may only read', () => {
+    render(own, false)
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
   })
 
   it('refuses a time that is not a time and takes the focus to it', async () => {
     const user = userEvent.setup()
     render()
     const field = screen.getByTestId('automation-time')
+    // A time that is half typed is not an edit; with another edit made, Save is pressable.
+    await user.click(radio('automation-after-manual'))
     await user.clear(field)
     await user.type(field, '99:99')
     await user.click(save())
     expect(actions.saveAutomationAction).not.toHaveBeenCalled()
+    // Said in the toast that stays (the time field's own mark is the shared field's).
+    expect(toasts.error).toHaveBeenCalledWith('Enter a time as HH:MM, for example 12:00.', STAYS)
     expect(document.activeElement).toBe(field)
   })
 
@@ -100,9 +144,13 @@ describe('the Automation settings', () => {
     expect(screen.getByTestId('automation-inherited').textContent).toContain(
       'Saving makes these settings this venue’s own.',
     )
+    // Nothing is edited, yet it can be saved as it is: that makes the values the venue's own.
+    expect(screen.queryByTestId('unsaved')).toBeNull()
     expect(save().disabled).toBe(false)
     await user.click(save())
     expect(actions.saveAutomationAction).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(save().disabled).toBe(true))
+    expect(screen.queryByTestId('automation-inherited')).toBeNull()
   })
 
   it('says why a save did not work', async () => {
@@ -110,9 +158,10 @@ describe('the Automation settings', () => {
     actions.saveAutomationAction.mockResolvedValue({ ok: false, error: 'not_allowed' })
     render({ ...own, afterSyncInherited: true })
     await user.click(save())
-    expect((await screen.findByTestId('automation-error')).textContent).toBe(
-      'Only an owner or admin can do that.',
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith('Only an owner or admin can do that.', STAYS),
     )
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('shows what is set but no Save to anyone who may not change it', () => {

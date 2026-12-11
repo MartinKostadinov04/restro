@@ -503,10 +503,7 @@
         "title": "Organisation name",
         "description": "Shown in the admin, in the sidebar and wherever the organisation is named.",
         "label": "Name",
-        "save": "Save name",
-        "saving": "Saving…",
-        "saved": "Name saved.",
-        "invalid": "Enter a name of 1 to 200 characters."
+        "saved": "Name saved."
       },
       "address": {
         "title": "Address name",
@@ -883,7 +880,6 @@
       "description": "Whether guests can filter the menu on their phone. Changes reach guests with the next publish.",
       "filters": "Filters (diet and tags)",
       "allergensAlways": "Allergen information is always shown",
-      "save": "Save",
       "saved": "Saved. Guests see it after the next publish",
       "readOnly": "Only owners and admins can change these.",
       "errors": {
@@ -983,10 +979,7 @@
       "rename": {
         "label": "Venue name",
         "help": "Shown in the admin and on the guest menu. Guests see a new name after the next publish.",
-        "save": "Save name",
-        "saving": "Saving…",
         "saved": "Saved. Guests see the new name after the next publish.",
-        "invalid": "Enter a name of 1 to 120 characters.",
         "errors": {
           "not_allowed": "Only an owner or admin can rename a venue.",
           "invalid": "This name cannot be used. Check it and try again.",

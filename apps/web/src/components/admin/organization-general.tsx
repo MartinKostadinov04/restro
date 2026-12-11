@@ -1,7 +1,9 @@
 'use client'
 
 // Settings › General (brief S3, D84, D91): the organisation's name and its address name, the first
-// part of every guest address `/m/<organisation>/<venue>`. Each is a field with its own Save. An
+// part of every guest address `/m/<organisation>/<venue>`. The name is edited in place with a pencil
+// (Enter saves, Escape cancels); the address name is a field with its own Save, "Unsaved" while it
+// holds an edit and the browser's warning on leaving. A refusal is the error toast that stays. An
 // owner edits; an admin or member sees the values as text. The rules are the server action's
 // (`updateOrganizationAction`, owners only, the name taken-check, the redirect from the old name
 // and the guest-file jobs): this collects the two values, checks the shape of the address name
@@ -9,18 +11,21 @@
 // Synex Platform's settings pages (`FormSection`: title and description in a left column, the
 // fields in a card), already ported as `components/ui/form-section.tsx`.
 import { guestMenuPath, isOrganizationSlug, MAX_ORGANIZATION_SLUG_LENGTH } from '@restro/core'
+import { PencilIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type FormEvent, useId, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Button } from '@/components/ui/button'
 import { FormSection } from '@/components/ui/form-section'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RenameField, useFocusAfterRename } from '@/composer/rename-field'
 import { suggestSlug } from '@/lib/slug'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { updateOrganizationAction } from '@/server/organization-actions'
-import type { UpdateOrganizationError } from '@/server/organization-actions-result'
-import { useSignInAgain } from '@/service/use-settings-run'
+import { STAYS, useSignInAgain } from '@/service/use-settings-run'
 
 /** The same limit as the action (core's `MAX_ORGANIZATION_NAME_LENGTH`; core's writers are server-only). */
 const MAX_NAME_LENGTH = 200
@@ -39,24 +44,22 @@ interface OrganizationGeneralProps {
 
 export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneralProps) {
   const t = useTranslations('settings.general')
+  const rename = useTranslations('composer.rename')
   const formId = useId()
   const [saved, setSaved] = useState({ name, slug })
-  const [nameValue, setNameValue] = useState(name)
+  const [editingName, setEditingName] = useState(false)
   const [slugValue, setSlugValue] = useState(slug)
-  const [nameError, setNameError] = useState<UpdateOrganizationError | null>(null)
-  const [slugError, setSlugError] = useState<UpdateOrganizationError | null>(null)
   const [namePending, startName] = useTransition()
   const [slugPending, startSlug] = useTransition()
-  // One per form: a pending name change and a pending address change are retried apart.
-  const againName = useSignInAgain(() => submitName())
+  const pencil = useFocusAfterRename(editingName)
+  // One per write: a pending name change and a pending address change are retried apart.
+  const againName = useSignInAgain()
   const againSlug = useSignInAgain(() => submitSlug())
 
-  const trimmedName = nameValue.trim()
-  const nameValid = trimmedName !== '' && [...trimmedName].length <= MAX_NAME_LENGTH
-  const nameDirty = trimmedName !== saved.name
   const slugValid = isOrganizationSlug(slugValue)
   const slugDirty = slugValue !== saved.slug
-  const suggestion = suggestSlug(trimmedName)
+  const suggestion = suggestSlug(saved.name)
+  useLeaveWarning(canEdit && slugDirty)
 
   // The address as a guest will see it: what is typed while it is a valid address name.
   const shownSlug = slugValid ? slugValue : saved.slug
@@ -64,32 +67,34 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
     ? guestMenuPath({ organization: shownSlug, venue: EXAMPLE_VENUE })
     : `/m/${shownSlug}/${EXAMPLE_VENUE}`
 
-  function submitName(event?: FormEvent) {
-    event?.preventDefault()
-    if (!canEdit || !nameValid || !nameDirty || namePending) return
-    setNameError(null)
+  function saveName(next: string) {
+    if (!canEdit || namePending) return
     startName(async () => {
-      const result = await updateOrganizationAction({ name: trimmedName }).catch(
+      const result = await updateOrganizationAction({ name: next }).catch(
         () => ({ ok: false, error: 'failed' }) as const,
       )
       if (result.ok) {
         setSaved((previous) => ({ ...previous, name: result.name }))
-        setNameValue(result.name)
+        setEditingName(false)
         toast.success(t('name.saved'))
-      } else {
-        if (result.error === 'sign_in_again') {
-          againName.ask()
-          return
-        }
-        setNameError(result.error)
+        return
       }
+      if (result.error === 'sign_in_again') {
+        againName.ask(() => saveName(next))
+        return
+      }
+      // The field stays open with what was typed.
+      toast.error(t(`errors.${result.error}`), STAYS)
     })
   }
 
   function submitSlug(event?: FormEvent) {
     event?.preventDefault()
-    if (!canEdit || !slugValid || !slugDirty || slugPending) return
-    setSlugError(null)
+    if (!canEdit || !slugDirty || slugPending) return
+    if (!slugValid) {
+      toast.error(t('address.invalid'), STAYS)
+      return
+    }
     startSlug(async () => {
       const result = await updateOrganizationAction({ slug: slugValue }).catch(
         () => ({ ok: false, error: 'failed' }) as const,
@@ -104,7 +109,7 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
           againSlug.ask()
           return
         }
-        setSlugError(result.error)
+        toast.error(t(`errors.${result.error}`), STAYS)
       }
     })
   }
@@ -113,68 +118,51 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
     <div className="grid gap-8" data-testid="organization-general">
       {againName.dialog}
       {againSlug.dialog}
-      <form onSubmit={submitName} noValidate data-testid="general-name-form">
-        <FormSection
-          title={t('name.title')}
-          description={t('name.description')}
-          actions={
-            canEdit ? (
-              <Button
-                type="submit"
-                disabled={namePending || !nameValid || !nameDirty}
-                data-testid="general-name-save"
-              >
-                {namePending ? t('name.saving') : t('name.save')}
-              </Button>
-            ) : null
-          }
-        >
-          {canEdit ? (
-            <div className="grid gap-2">
-              <Label htmlFor={`${formId}-name`}>{t('name.label')}</Label>
-              <Input
-                id={`${formId}-name`}
-                value={nameValue}
-                onChange={(event) => {
-                  setNameValue(event.target.value)
-                  setNameError(null)
-                }}
-                maxLength={MAX_NAME_LENGTH}
-                autoComplete="organization"
-                aria-invalid={!nameValid || nameError !== null || undefined}
-                data-testid="general-name-input"
-              />
-              {!nameValid ? (
-                <p
-                  className="text-sm text-destructive"
-                  role="alert"
-                  data-testid="general-name-invalid"
-                >
-                  {t('name.invalid')}
-                </p>
-              ) : null}
-              {nameError !== null ? (
-                <p
-                  className="text-sm text-destructive"
-                  role="alert"
-                  data-testid="general-name-error"
-                >
-                  {t(`errors.${nameError}`)}
-                </p>
-              ) : null}
-            </div>
+      <FormSection title={t('name.title')} description={t('name.description')}>
+        {canEdit ? (
+          editingName ? (
+            <RenameField
+              initial={saved.name}
+              label={t('name.label')}
+              maxLength={MAX_NAME_LENGTH}
+              onSave={saveName}
+              onCancel={() => setEditingName(false)}
+              className="max-w-sm"
+              testId="general-name-field"
+            />
           ) : (
-            <div className="grid gap-1">
-              <p className="text-sm font-medium" data-testid="general-name-text">
+            <div className="flex min-w-0 items-center gap-1">
+              <p
+                className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]"
+                data-testid="general-name-text"
+              >
                 {saved.name}
               </p>
-              <p className="text-xs text-muted-foreground" data-testid="general-read-only">
-                {t('readOnly')}
-              </p>
+              <Button
+                ref={pencil}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                aria-label={rename('item', { name: saved.name })}
+                onClick={() => setEditingName(true)}
+                data-testid="general-name-edit"
+              >
+                <PencilIcon aria-hidden />
+              </Button>
             </div>
-          )}
-        </FormSection>
-      </form>
+          )
+        ) : (
+          <div className="grid gap-1">
+            <p className="text-sm font-medium" data-testid="general-name-text">
+              {saved.name}
+            </p>
+            <p className="text-xs text-muted-foreground" data-testid="general-read-only">
+              {t('readOnly')}
+            </p>
+          </div>
+        )}
+      </FormSection>
 
       <form onSubmit={submitSlug} noValidate data-testid="general-slug-form">
         <FormSection
@@ -182,13 +170,16 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
           description={t('address.description')}
           actions={
             canEdit ? (
-              <Button
-                type="submit"
-                disabled={slugPending || !slugValid || !slugDirty}
-                data-testid="general-slug-save"
-              >
-                {slugPending ? t('address.saving') : t('address.save')}
-              </Button>
+              <>
+                {slugDirty ? <UnsavedBadge /> : null}
+                <Button
+                  type="submit"
+                  disabled={slugPending || !slugDirty}
+                  data-testid="general-slug-save"
+                >
+                  {slugPending ? t('address.saving') : t('address.save')}
+                </Button>
+              </>
             ) : null
           }
         >
@@ -206,14 +197,13 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
                     onChange={(event) => {
                       // Lower-case as typed, and a space becomes a hyphen.
                       setSlugValue(event.target.value.toLowerCase().replace(/\s+/g, '-'))
-                      setSlugError(null)
                     }}
                     maxLength={MAX_ORGANIZATION_SLUG_LENGTH}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                     className="min-w-0 flex-1 font-mono"
-                    aria-invalid={!slugValid || slugError !== null || undefined}
+                    aria-invalid={!slugValid || undefined}
                     aria-describedby={`${formId}-slug-help`}
                     data-testid="general-slug-input"
                   />
@@ -222,33 +212,12 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
                   type="button"
                   variant="outline"
                   disabled={slugPending || suggestion === '' || suggestion === slugValue}
-                  onClick={() => {
-                    setSlugValue(suggestion)
-                    setSlugError(null)
-                  }}
+                  onClick={() => setSlugValue(suggestion)}
                   data-testid="general-slug-suggest"
                 >
                   {t('address.suggest')}
                 </Button>
               </div>
-              {!slugValid ? (
-                <p
-                  className="text-sm text-destructive"
-                  role="alert"
-                  data-testid="general-slug-invalid"
-                >
-                  {t('address.invalid')}
-                </p>
-              ) : null}
-              {slugError !== null ? (
-                <p
-                  className="text-sm text-destructive"
-                  role="alert"
-                  data-testid="general-slug-error"
-                >
-                  {t(`errors.${slugError}`)}
-                </p>
-              ) : null}
               <p id={`${formId}-slug-help`} className="text-xs text-muted-foreground">
                 {t('address.help')}
               </p>

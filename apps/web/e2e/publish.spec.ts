@@ -469,6 +469,8 @@ test('"Resume automatic publishing" lifts the pause after a return without publi
   await expect(bar.button()).toBeEnabled()
 })
 
+const AUTOMATION_SAVED = 'Saved. The settings apply from the next sync of this venue.'
+
 test('Settings › Publish: the Automation settings save the sync mode and "publish after a sync"', async ({
   browser,
 }) => {
@@ -495,7 +497,7 @@ test('Settings › Publish: the Automation settings save the sync mode and "publ
   await page.getByTestId('automation-sync-manual').check()
   await page.getByTestId('automation-after-manual').check()
   await page.getByTestId('automation-save').click()
-  await expect(page.getByTestId('automation-saved')).toBeVisible()
+  await expect(page.getByText(AUTOMATION_SAVED).first()).toBeVisible()
   const settings = async () =>
     (
       await db.query<{ sync: { mode: string }; after: string }>(
@@ -514,7 +516,7 @@ test('Settings › Publish: the Automation settings save the sync mode and "publ
   await page.getByTestId('automation-sync-auto').check()
   await page.getByTestId('automation-after-auto').check()
   await page.getByTestId('automation-save').click()
-  await expect(page.getByTestId('automation-saved')).toBeVisible()
+  await expect(page.getByText(AUTOMATION_SAVED).first()).toBeVisible()
   expect(await settings()).toMatchObject({ sync: { mode: 'auto' }, after: 'auto' })
 })
 
@@ -535,17 +537,17 @@ test('Settings › Publish: Save is pressable while the time is still being type
   await time.fill(typed)
   await expect(page.getByTestId('automation-save')).toBeEnabled()
   await page.getByTestId('automation-save').click()
-  await expect(page.getByTestId('automation-saved')).toBeVisible()
+  await expect(page.getByText(AUTOMATION_SAVED).first()).toBeVisible()
   expect(await stored()).toBe(typed)
 
-  // A value that is not a time blocks the save and takes the focus. The first press counts (#450):
-  // pressing Save leaves the field, whose error line appears between mouse-down and mouse-up, and
-  // it must not move Save out from under the pointer, or the press lands on nothing and the field
-  // is never given the focus back.
+  // A value that is not a time blocks the save and takes the focus; the toast that stays says why.
+  // The first press counts (#450): pressing Save leaves the field, whose error line appears between
+  // mouse-down and mouse-up, and it must not move Save out from under the pointer, or the press
+  // lands on nothing and the field is never given the focus back.
   await time.fill('99:99')
   const save = page.getByTestId('automation-save')
-  // The save just before can still read "Saving…" (a different width) when its "Saved" line shows:
-  // measure the button once it is settled.
+  // The save just before can still read "Saving…" (a different width): measure the button once it
+  // is settled.
   await expect(save).toHaveText('Save')
   await expect(save).toBeEnabled()
   const where = await save.boundingBox()
@@ -556,14 +558,14 @@ test('Settings › Publish: Save is pressable while the time is still being type
   expect(await save.boundingBox(), 'the error line moved Save').toEqual(where)
   await page.mouse.up()
   await expect(time).toBeFocused()
-  await expect(page.getByTestId('automation-saved')).toHaveCount(0)
+  await expect(page.getByText('Enter a time as HH:MM, for example 12:00.').first()).toBeVisible()
   expect(await stored()).toBe(typed)
 
   // Back as it was, for the steps below and the next run.
   await time.fill(before)
   await page.getByTestId('automation-save').click()
-  await expect(page.getByTestId('automation-saved')).toBeVisible()
-  expect(await stored()).toBe(before)
+  await expect(page.getByTestId('automation-save')).toBeDisabled()
+  await expect.poll(stored).toBe(before)
 })
 
 // D191 (Martin's yes, D67): V11 no longer holds an automatic publish. Three of the five drinks

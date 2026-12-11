@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,9 +10,15 @@ import { SystemsPicker } from './systems-picker'
 
 const actions = vi.hoisted(() => ({ saveSystemsAction: vi.fn() }))
 vi.mock('@/server/integration/actions', () => actions)
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('sonner', () => ({ toast: toasts }))
+
+const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true }
 
 beforeEach(() => {
   actions.saveSystemsAction.mockReset()
+  toasts.success.mockReset()
+  toasts.error.mockReset()
 })
 
 const SYSTEMS: SystemOption[] = [
@@ -67,19 +73,36 @@ describe('the systems picker', () => {
     await user.click(save)
     // The systems in the picker's order, whatever the order of the clicks.
     expect(actions.saveSystemsAction).toHaveBeenCalledWith({ systems: ['barsy', 'other_pos'] })
-    expect(await screen.findByText('Systems saved.')).toBeTruthy()
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Systems saved.'))
   })
 
-  it('keeps its "saved" notice when the page catches up with the save (it is not rebuilt)', async () => {
+  it('shows "Unsaved" and warns before leaving only while a choice is not saved', async () => {
+    const user = userEvent.setup()
+    picker({ chosen: ['barsy'] })
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+    await user.click(screen.getByRole('checkbox', { name: /Other POS/ }))
+    expect(screen.getByTestId('unsaved').textContent).toBe('Unsaved')
+    expect(leave()).toBe(true)
+    await user.click(screen.getByRole('checkbox', { name: /Other POS/ }))
+    expect(screen.queryByTestId('unsaved')).toBeNull()
+    expect(leave()).toBe(false)
+  })
+
+  it('stays as it is when the page catches up with the save (it is not rebuilt)', async () => {
     const user = userEvent.setup()
     actions.saveSystemsAction.mockResolvedValue({ ok: true })
     const { rerender } = picker()
     await user.click(screen.getByRole('checkbox', { name: /barsy/ }))
     await user.click(screen.getByRole('button', { name: 'Save systems' }))
-    expect(await screen.findByText('Systems saved.')).toBeTruthy()
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Systems saved.'))
     // The server's fresh data arrives: barsy is chosen now.
     rerender(<SystemsPicker systems={SYSTEMS} chosen={['barsy']} canManage />)
-    expect(screen.getByText('Systems saved.')).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: /barsy/ }).getAttribute('aria-checked')).toBe(
       'true',
     )
@@ -110,10 +133,13 @@ describe('the systems picker', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Save systems' }))
     expect(actions.saveSystemsAction).toHaveBeenCalledWith({ systems: ['barsy'] })
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'Other POS still has connections. Remove them before you unselect it.',
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        'Other POS still has connections. Remove them before you unselect it.',
+        STAYS,
+      ),
     )
-    expect(screen.queryByText('Systems saved.')).toBeNull()
+    expect(toasts.success).not.toHaveBeenCalled()
   })
 
   it('lets a system without connections be unselected without a hint', async () => {
@@ -132,8 +158,8 @@ describe('the systems picker', () => {
     picker()
     await user.click(screen.getByRole('checkbox', { name: /barsy/ }))
     await user.click(screen.getByRole('button', { name: 'Save systems' }))
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'Only owners and admins can do this.',
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith('Only owners and admins can do this.', STAYS),
     )
   })
 
