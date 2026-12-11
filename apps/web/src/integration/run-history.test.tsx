@@ -621,6 +621,13 @@ describe('the run history of a floor read (#942)', () => {
       bg: 'Restro не можа да запази 2 бара от test POS, затова масите им са без бар.',
     },
     {
+      // A run a stopped or hung worker left running, failed by the worker's sweep (#821).
+      code: 'run_interrupted',
+      status: 'failed',
+      en: 'This run never finished, so Restro marked it as failed. The next one runs as usual.',
+      bg: 'Това изпълнение така и не завърши, затова Restro го отбеляза като неуспешно. Следващото ще се изпълни както обикновено.',
+    },
+    {
       code: 'some_future_code',
       status: 'completed',
       en: "One more note that this screen can't show in words yet.",

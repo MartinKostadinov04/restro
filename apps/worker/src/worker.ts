@@ -193,6 +193,10 @@ export async function startWorker(
     if (jobs.some((job) => job.name === JOB_NAMES.publishWithdrawTick)) {
       await boss.send(JOB_NAMES.publishWithdrawTick, {})
     }
+    // Runs a dead worker left `running` (#821) are failed now, not within the hour.
+    if (jobs.some((job) => job.name === JOB_NAMES.jobRunsSweep)) {
+      await boss.send(JOB_NAMES.jobRunsSweep, {})
+    }
     // The payment recovery (#112) runs at once: a payment a dead worker left goes on now.
     if (jobs.some((job) => job.name === JOB_NAMES.paymentRecoveryTick)) {
       await boss.send(JOB_NAMES.paymentRecoveryTick, {})

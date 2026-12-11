@@ -10,7 +10,7 @@
 
 import { type DbPool, type JobRun, type JobRunDetails, jobRuns, type RunNoteCode } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, lte, sql } from 'drizzle-orm'
 
 import { isId, newId } from '../ids'
 import type { AbsenceHeld } from '../sync/absence-hold'
@@ -251,5 +251,46 @@ export async function finishJobRun(
       .where(and(eq(jobRuns.id, jobRunId), eq(jobRuns.status, 'running')))
       .returning()
     return row ?? null
+  })
+}
+
+/**
+ * How long after its start a run still `running` counts as stuck (#821). Longer than any queue job
+ * may hold a run (the worker's test pins it against every job's expiry): by then the job that
+ * opened it has expired, or its worker is gone, and nothing will finish the row.
+ */
+export const JOB_RUN_STUCK_AFTER_MS = 2 * 60 * 60_000
+
+/** The note a stuck run is failed with (`details.note_codes`); the run history words it. */
+export const RUN_INTERRUPTED_NOTE = 'run_interrupted'
+
+/**
+ * Fails the tenant's runs left `running` since `JOB_RUN_STUCK_AFTER_MS` before `now` (#821, T58):
+ * a worker that stopped mid-run, or a handler that hung, leaves its row `running` for ever. Each
+ * gets `failed`, its finish time, and the note `run_interrupted` beside the details it had. A run
+ * that does come back later cannot overwrite this (`finishJobRun` changes only a `running` row).
+ * Answers how many it failed.
+ */
+export async function failStuckJobRuns(
+  pool: DbPool,
+  tenantId: string,
+  now: Date = new Date(),
+): Promise<number> {
+  if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
+  const startedBefore = new Date(now.getTime() - JOB_RUN_STUCK_AFTER_MS)
+  const note = JSON.stringify([{ code: RUN_INTERRUPTED_NOTE }])
+  return withTenantWrite(pool, tenantId, async (tx) => {
+    const rows = await tx
+      .update(jobRuns)
+      .set({
+        status: 'failed',
+        finishedAt: now,
+        details: sql`coalesce(${jobRuns.details}, '{"notes":[],"refused":[]}'::jsonb)
+          || jsonb_build_object('note_codes',
+               coalesce(${jobRuns.details} -> 'note_codes', '[]'::jsonb) || ${note}::jsonb)`,
+      })
+      .where(and(eq(jobRuns.status, 'running'), lte(jobRuns.startedAt, startedBefore)))
+      .returning({ id: jobRuns.id })
+    return rows.length
   })
 }

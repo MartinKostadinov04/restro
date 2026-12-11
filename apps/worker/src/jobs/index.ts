@@ -38,6 +38,7 @@ import { createDbBackupJob, pgDump } from './db-backup'
 import { createFloorJobs } from './floor'
 import { createGuestEmailJob } from './guest-email'
 import { createIdleCheckJobs } from './idle-check'
+import { jobRunsSweep } from './job-runs-sweep'
 import { createSendJobs } from './order-send'
 import { orderTidyTick } from './order-tidy'
 import { pairingPointerSweep } from './pairing-pointer-sweep'
@@ -68,6 +69,7 @@ export const jobs: readonly JobDefinition[] = [
   songNightTick,
   songDoorTick,
   pairingPointerSweep,
+  jobRunsSweep,
 ]
 
 /** Every job this worker runs: the fixed ones, the publish jobs, and the sync jobs when the keys are set. */

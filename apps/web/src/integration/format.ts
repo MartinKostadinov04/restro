@@ -101,6 +101,7 @@ export const KNOWN_NOTE_CODES = [
   'floor_failed',
   'floor_claimed_elsewhere',
   'floor_bars_unkeyed',
+  'run_interrupted',
 ] as const
 
 export function isKnownNoteCode(code: string): code is (typeof KNOWN_NOTE_CODES)[number] {

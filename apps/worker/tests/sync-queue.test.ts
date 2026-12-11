@@ -357,6 +357,8 @@ describe('buildJobs', () => {
       JOB_NAMES.songDoorTick,
       // The daily sweep of expired pairing pointers (#873), database only.
       JOB_NAMES.pairingPointerSweep,
+      // The hourly sweep of stuck job runs (#821), database only.
+      JOB_NAMES.jobRunsSweep,
       // The floor reading (#71) needs no sealing keys: the simulated POS has no credentials.
       JOB_NAMES.floorRead,
       JOB_NAMES.floorReadTick,
@@ -432,6 +434,8 @@ describe('buildJobs', () => {
       JOB_NAMES.songDoorTick,
       // The daily sweep of expired pairing pointers (#873), database only.
       JOB_NAMES.pairingPointerSweep,
+      // The hourly sweep of stuck job runs (#821), database only.
+      JOB_NAMES.jobRunsSweep,
       JOB_NAMES.barsyConnect,
       JOB_NAMES.barsyFullPull,
       JOB_NAMES.barsyIncremental,
