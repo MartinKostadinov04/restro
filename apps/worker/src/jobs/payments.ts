@@ -1968,15 +1968,55 @@ async function closedBillOf(
 }
 
 /**
- * `isolated` (or `checked` with no close attempted): the last check on a reading of the isolated
- * bill and a fresh one of the real table (`payment.checked`), then the close (`payAndClose`) with
- * the amount, the tip and the card payment type, then `payment.closed`. Once a close was
- * attempted, nothing but its proof closes it: an unknown is `unconfirmed` after D115's read-back
- * window (a later landing is not ruled out, C52) unless a closed bill proves it (`closeProofOf`).
+ * `checked` (D202: the money is taken before the close): a close attempted goes on from its
+ * outcome (`closeOutcome`); the money taken, the close is sent (`closeStep`); a capture attempted
+ * is tried again (`captureStep`, `captureShare`); nothing taken nor tried, the last check runs once
+ * more before the capture (`checkAndCapture`: a run that died between them).
  */
-const checkAndClose: RouteStep = async (env, target, payment, deps) => {
-  const close = payment.state === 'checked' ? await callsOf(env, target, 'payAndClose') : null
-  if (close !== null && (close.outcome === 'done' || close.outcome === 'refused')) {
+const settleStep: RouteStep = async (env, target, payment, deps) => {
+  const close = await callsOf(env, target, 'payAndClose')
+  // A close attempted: under D202 after the capture, or under D127's earlier order before it.
+  if (close !== null) return closeOutcome(env, target, payment, deps, close)
+  if (payment.capturedMinor !== null) return closeStep(env, target, payment, deps)
+  if ((await latestStep(env, target, 'capture')) !== null) {
+    return payment.sharedMinor === null
+      ? captureStep(env, target, payment, deps)
+      : captureShare(env, target, payment, deps)
+  }
+  return checkAndCapture(env, target, payment, deps)
+}
+
+/**
+ * `isolated` or `entered` (or `checked` with nothing taken or tried): the last check on a reading
+ * of the isolated bill and a fresh one of the real table (`payment.checked`), then, the check
+ * passed, the money is taken at once (D202): the capture of the card, or of every guest's hold.
+ * The close follows on the next step, never before the capture.
+ */
+const checkAndCapture: RouteStep = async (env, target, payment, deps) => {
+  if (!(await lastCheck(env, target, payment, deps))) return 'next'
+  // What follows is the provider: the POS's other tables go on.
+  deps.posTurn?.release()
+  const now = await paymentOf(env, target)
+  if (now === null || now.state !== 'checked' || now.capturedMinor !== null) return 'next'
+  return now.sharedMinor === null
+    ? captureStep(env, target, now, deps)
+    : captureShare(env, target, now, deps)
+}
+
+/**
+ * A close was attempted (`payAndClose`). Once it was, nothing but its proof closes it: an unknown
+ * is `unconfirmed` after D115's read-back window (a later landing is not ruled out, C52) unless a
+ * closed bill proves it (`closeProofOf`). Under D202 the money was taken already, so the manager's
+ * question is "Paid by card, not closed on the till", and nothing is refunded on its own.
+ */
+async function closeOutcome(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  close: StepCalls,
+): Promise<StepDone> {
+  if (close.outcome === 'done' || close.outcome === 'refused') {
     // The close's answer is recorded but its state is not (a run that died between them, or a
     // route that was refused): the answer is the outcome (#112, F4). `done`, or the POS's "already
     // done", is proof; any other refusal is unconfirmed for a manager.
@@ -1992,52 +2032,61 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
     })
     return 'next'
   }
-  if (close !== null) {
-    // A close was attempted. Another run may still be inside it, its answer on the way (one
-    // write's longest time), and a close with no answer may land late, inside the read-back
-    // window (D115). Until both have passed the till may still change, so a manager is not asked
-    // yet: one who sees no receipt and answers "No receipt" before a late close lands would
-    // release the hold of a bill Restro closed. Past them, the outcome is unknown whatever the
-    // tables show now; a manager is asked after D115's read-back window (a later landing is not
-    // ruled out, C52).
-    const timings = deps.timings ?? SERVICE_TIMINGS
-    const inFlight = BUDGET_WAIT_MS + timings.writeTimeoutMs + LEASE_MARGIN_MS
-    // Looked at often only while a run may still be inside the call (F5); otherwise once more
-    // when the window ends.
-    if (close.outcome === 'attempting' && close.lastAgeMs < inFlight) {
-      await queuePrepare(env, target, WAIT_SECONDS)
-      return 'wait'
-    }
-    const proof = await closeProofOf(env, target, payment, deps)
-    if (proof !== null) {
-      const { receiptNumber } = proof
-      await route(env, target, {
-        type: 'payment.closed',
-        outcome: 'done',
-        code: null,
-        // A receipt number longer than Restro keeps is left out rather than cut.
-        receiptNumber: receiptNumber !== null && receiptNumber.length <= 64 ? receiptNumber : null,
-        fiscalMemoryNumber: null,
-        // The same closed bill shows the prepayment discount, where the payment took one (D181).
-        advanceMinor: payment.advanceMinor === 0 ? null : proof.advanceMinor,
-        step: { outcome: 'done', answer: null, idempotencyKey: `${payment.id}-close` },
-      })
-      return 'next'
-    }
-    const window = Math.max(inFlight, timings.readBackWindowMs)
-    if (close.lastAgeMs < window) {
-      await queuePrepare(env, target, Math.max(1, Math.ceil((window - close.lastAgeMs) / 1000)))
-      return 'wait'
-    }
+  // Another run may still be inside the close, its answer on the way (one write's longest time),
+  // and a close with no answer may land late, inside the read-back window (D115). Until both have
+  // passed the till may still change, so a manager is not asked yet. Past them, the outcome is
+  // unknown whatever the tables show now; a manager is asked after D115's read-back window (a
+  // later landing is not ruled out, C52).
+  const timings = deps.timings ?? SERVICE_TIMINGS
+  const inFlight = BUDGET_WAIT_MS + timings.writeTimeoutMs + LEASE_MARGIN_MS
+  // Looked at often only while a run may still be inside the call (F5); otherwise once more when
+  // the window ends.
+  if (close.outcome === 'attempting' && close.lastAgeMs < inFlight) {
+    await queuePrepare(env, target, WAIT_SECONDS)
+    return 'wait'
+  }
+  const proof = await closeProofOf(env, target, payment, deps)
+  if (proof !== null) {
+    const { receiptNumber } = proof
     await route(env, target, {
       type: 'payment.closed',
-      outcome: 'unknown',
+      outcome: 'done',
       code: null,
-      receiptNumber: null,
+      // A receipt number longer than Restro keeps is left out rather than cut.
+      receiptNumber: receiptNumber !== null && receiptNumber.length <= 64 ? receiptNumber : null,
       fiscalMemoryNumber: null,
+      // The same closed bill shows the prepayment discount, where the payment took one (D181).
+      advanceMinor: payment.advanceMinor === 0 ? null : proof.advanceMinor,
+      step: { outcome: 'done', answer: null, idempotencyKey: `${payment.id}-close` },
     })
     return 'next'
   }
+  const window = Math.max(inFlight, timings.readBackWindowMs)
+  if (close.lastAgeMs < window) {
+    await queuePrepare(env, target, Math.max(1, Math.ceil((window - close.lastAgeMs) / 1000)))
+    return 'wait'
+  }
+  await route(env, target, {
+    type: 'payment.closed',
+    outcome: 'unknown',
+    code: null,
+    receiptNumber: null,
+    fiscalMemoryNumber: null,
+  })
+  return 'next'
+}
+
+/**
+ * The last check on a reading of the isolated bill and a fresh one of the real table
+ * (`payment.checked`, `payment.pay_first_checked`), every hold read again right before the money
+ * is taken. True when the payment is `checked` after it.
+ */
+async function lastCheck(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<boolean> {
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) throw new PaymentStepRetry('the payment table has no POS any more')
   const paymentTable = await paymentTableOf(env, target, payment)
@@ -2154,10 +2203,41 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
         partialCapture,
         heldMinor,
       })
-  if (checked.state !== 'checked' || isolated === null) return 'next'
+  return checked.state === 'checked' && isolated !== null
+}
 
+/**
+ * `checked` with the money taken (D202): the close (`payAndClose`) of the payment table's bill,
+ * with the amount, the tip and the card payment type, then `payment.closed`. A bill the close can't
+ * be sent to any more (gone from the payment table, or another beside it) is never guessed at: the
+ * close is refused, and a manager is asked as for any close not proven.
+ */
+const closeStep: RouteStep = async (env, target, payment, deps) => {
+  const pos = await posOf(env, target, payment, deps)
+  if (pos === null) throw new PaymentStepRetry('the payment table has no POS any more')
+  const paymentTable = await paymentTableOf(env, target, payment)
+  const onTable = await readPos(pos, paymentTable)
+  const [first] = onTable.bills
+  if (first === undefined || onTable.bills.length > 1) {
+    await route(env, target, {
+      type: 'payment.closed',
+      outcome: 'refused',
+      code: first === undefined ? 'bill_missing' : 'several_bills',
+      receiptNumber: null,
+      fiscalMemoryNumber: null,
+    })
+    return 'next'
+  }
+  const isolated: IsolatedHandle = { ref: first.ref, table: paymentTable }
   const now = await paymentOf(env, target)
-  if (now === null || now.state !== 'checked' || now.amountMinor === null) return 'next'
+  if (
+    now === null ||
+    now.state !== 'checked' ||
+    now.amountMinor === null ||
+    now.capturedMinor === null
+  ) {
+    return 'next'
+  }
   const { amountMinor, tipMinor } = now
   // The guest's email goes into this one close, where the POS can issue an electronic receipt and
   // the receipt can reach the guest: the POS sends it itself, or it returns the file and Restro's
@@ -2173,12 +2253,13 @@ const checkAndClose: RouteStep = async (env, target, payment, deps) => {
       : null
   const ref = `${payment.id}-close`
   // One card payment per hold on the one close (#543, `closeWithSeveralPayments`): each its part and
-  // its tip, named by the hold's id, so the till shows each guest's card on the one receipt.
+  // its tip, named by the hold's id, so the till shows each guest's card on the one receipt. Every
+  // one was captured before the close (D202).
   const closePayments =
     now.sharedMinor === null
       ? null
       : (await holdsOf(env, target))
-          .filter((row) => row.state === 'held')
+          .filter((row) => row.state === 'captured')
           .map((row) => ({ amountMinor: row.amountMinor, tipMinor: row.tipMinor, ref: row.id }))
   const outcome = await writePos(
     env,
@@ -2329,10 +2410,12 @@ async function sendReceipt(
 }
 
 /**
- * `closed`, or `unconfirmed` with "Receipt printed": capture the closed amount with the payment's
- * key. An unknown capture is read back from the provider: captured is done; still held, it runs
- * again with a new key (`providerKey`, after `not_landed`); a read that tells nothing, again with
- * the same key; gone, the capture failed.
+ * `checked` (D202: after the last check, before the close), or, for a bill closed under D127's
+ * earlier order, `closed` or `unconfirmed` with "Receipt printed": capture the amount with the
+ * payment's key. An unknown capture is read back from the provider: captured is done; still held,
+ * it runs again with a new key (`providerKey`, after `not_landed`); a read that tells nothing, again
+ * with the same key; gone, the capture failed. A capture refused before the close stops the
+ * payment with nothing charged and no receipt (`payment.captured`).
  */
 const captureStep: RouteStep = async (env, target, payment, deps) => {
   if (payment.sharedMinor !== null) return captureShare(env, target, payment, deps)
@@ -2415,6 +2498,22 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
     return 'next'
   }
   throw new PaymentStepRetry('the capture has an unknown outcome')
+}
+
+/**
+ * `closed` with the money taken before the close (D202): the payment is done, `captured`, with the
+ * receipt to bring unless the guest's electronic receipt went out (#186, #200). No provider call.
+ */
+const finishStep: RouteStep = async (env, target, payment) => {
+  const electronicReceipt = (await latestStep(env, target, 'receiptEmail'))?.outcome === 'done'
+  await route(env, target, {
+    type: 'payment.captured',
+    outcome: 'captured',
+    capturedMinor: payment.capturedMinor,
+    code: null,
+    electronicReceipt,
+  })
+  return 'next'
 }
 
 /**
@@ -3411,6 +3510,11 @@ const stepOf =
 type RouteState = Pick<StoredPayment, 'state' | 'reason' | 'paymentTableId' | 'kind'> & {
   /** Set on a group payment (#543); the recovery's rows leave it out (their steps are the same). */
   readonly sharedMinor?: number | null
+  /**
+   * What was taken: set from the capture on (D202, before the close). Left out, a `closed` payment
+   * reads as one closed before its capture.
+   */
+  readonly capturedMinor?: number | null
 }
 
 /** True when the worker has a step to take for the payment (the recovery's question, #112). */
@@ -3435,9 +3539,14 @@ function routeStep(payment: RouteState): RouteStep | null {
   }
   if (state === 'queued') return payment.kind === 'pay_first' ? enterStep : isolateStep
   if (state === 'isolated' && reason === 'check_failed') return undoStep
-  if (state === 'isolated' || state === 'entered' || state === 'checked') return checkAndClose
-  if (state === 'closed') return captureStep
-  if (state === 'unconfirmed' && reason === 'receipt_printed') return captureStep
+  // D202: the last check, the capture, then the close.
+  if (state === 'isolated' || state === 'entered') return checkAndCapture
+  if (state === 'checked') return settleStep
+  const taken = payment.capturedMinor !== undefined && payment.capturedMinor !== null
+  // The close proven after the money was taken; or, under D127's earlier order, a bill closed
+  // before its capture (a payment in flight at the change), captured now.
+  if (state === 'closed') return taken ? finishStep : captureStep
+  if (state === 'unconfirmed' && reason === 'receipt_printed' && !taken) return captureStep
   // A pay-first sent order has no lines to put back: "No receipt" cancels it (`cancelling`).
   if (state === 'unconfirmed' && reason === 'no_receipt' && payment.kind === 'on_bill') {
     return undoStep
@@ -3540,7 +3649,8 @@ export async function preparePayment(
     const payment = await paymentOf(env, target)
     if (payment === null) return { kind: 'missing' }
     // A step that left the payment where it was is done for this run.
-    const where = `${payment.state}:${payment.reason}:${payment.paymentTableId}`
+    // The capture before the close leaves the state as it was and sets what was taken (D202).
+    const where = `${payment.state}:${payment.reason}:${payment.paymentTableId}:${payment.capturedMinor}`
     if (where === last) return { kind: 'at', state: payment.state }
     last = where
     const step = routeStep(payment)
@@ -3584,11 +3694,13 @@ export async function checkPayment(
     return { kind: 'at', state: payment.state }
   }
   if (payment.sharedMinor !== null) return checkShare(env, target, payment, deps)
-  // A held payment waiting for a table or a manager's answer: its hold may run out (#112, R4).
+  // A held payment waiting for a table or a manager's answer: its hold may run out (#112, R4). One
+  // whose money was taken before the close holds nothing that runs out (D202).
   const waiting =
     (payment.state === 'held' || payment.state === 'queued') && payment.paymentTableId === null
   const asking =
     payment.state === 'unconfirmed' &&
+    payment.capturedMinor === null &&
     (PAYMENT_UNCONFIRMED_REASONS as readonly (string | null)[]).includes(payment.reason)
   if ((waiting || asking) && payment.providerPaymentRef !== null) {
     return expiryCheck(env, target, payment, deps, payment.providerPaymentRef)

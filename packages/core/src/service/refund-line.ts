@@ -76,6 +76,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { standingRefundRows } from './line-refund-state'
+import { moneyTaken, moneyTakenSql } from './pay'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
 import {
@@ -140,7 +141,8 @@ export interface RefundBoundsInput {
  */
 export function refundBoundsProblem(input: RefundBoundsInput): string | null {
   const { payment, line } = input
-  if (payment.state !== 'captured' || payment.providerPaymentRef === null) {
+  // Captured, or taken before a close that is not proven (D202): a manager may refund either.
+  if (!moneyTaken(payment) || payment.providerPaymentRef === null) {
     return 'payment_not_captured'
   }
   if (payment.serviceDate !== input.serviceDate) return 'refund_not_tonight'
@@ -235,7 +237,7 @@ async function nightTotals(stx: ServiceTx) {
       and(
         eq(payments.venueId, stx.venueId),
         eq(payments.serviceDate, stx.serviceDate),
-        eq(payments.state, 'captured'),
+        moneyTakenSql(),
         // The night's table payments: a prepayment taken (#582) is the booking's, not the night's.
         isTablePaymentKind(),
       ),
@@ -492,11 +494,15 @@ export function paymentRefundLine() {
 
 /** What the bounds see of one card of a group payment: the card's charge and refunds (#546). */
 function cardBounds(
-  payment: { readonly state: string; readonly serviceDate: string },
+  payment: {
+    readonly state: string
+    readonly capturedMinor: number | null
+    readonly serviceDate: string
+  },
   hold: typeof paymentHolds.$inferSelect,
 ): RefundBoundsInput['payment'] {
   return {
-    state: payment.state === 'captured' && hold.state === 'captured' ? 'captured' : hold.state,
+    state: moneyTaken(payment) && hold.state === 'captured' ? 'captured' : hold.state,
     providerPaymentRef: hold.providerPaymentRef,
     capturedMinor: hold.capturedMinor,
     refundedMinor: hold.refundedMinor,
@@ -551,7 +557,7 @@ async function refundGroupLine(
       hold.capturedMinor !== null &&
       hold.capturedMinor > 0,
   )
-  if (payment.state !== 'captured' || cards.length === 0) {
+  if (!moneyTaken(payment) || cards.length === 0) {
     return refused(null, 'payment_not_captured')
   }
   if (payment.serviceDate !== stx.serviceDate) return refused(null, 'refund_not_tonight')
@@ -878,7 +884,7 @@ async function refundAdvanceLine(
   advance: AdvanceRows,
   refund: { readonly amountMinor: number },
 ) {
-  if (payment.state !== 'captured') return refused(null, 'payment_not_captured')
+  if (!moneyTaken(payment)) return refused(null, 'payment_not_captured')
   if (payment.serviceDate !== stx.serviceDate) return refused(null, 'refund_not_tonight')
   // The card(s) that paid the bill: its own, or each guest's of a group payment (#546).
   const cards: (Omit<AdvancePart, 'amountMinor'> & {
@@ -1267,7 +1273,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
           providerRefundRef: paymentRefunds.providerRefundRef,
           amountMinor: paymentRefunds.amountMinor,
           state: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.state}
-            when ${payments.state} = 'captured' and ${paymentHolds.state} = 'captured' then 'captured'
+            when ${moneyTakenSql()} and ${paymentHolds.state} = 'captured' then 'captured'
             else coalesce(${paymentHolds.state}, 'missing') end`,
           capturedMinor: sql<
             string | null

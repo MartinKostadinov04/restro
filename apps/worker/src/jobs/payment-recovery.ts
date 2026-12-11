@@ -11,7 +11,8 @@
 //   run can be left in for 10 minutes all the same (not one that waits for a table);
 // - queues `payment-check` for a payment at the card form nobody looked at for a minute, and for a
 //   hold past its capture deadline while it waits for a table or a manager's answer (it settles
-//   `released`, reason `expired`, when the provider shows the hold gone);
+//   `released`, reason `expired`, when the provider shows the hold gone); never for a payment
+//   whose money was taken before its close (D202): it holds nothing that runs out;
 // - reads the payment table of a final payment whose lines are still on it 5 minutes later, not at
 //   once (#166), so a table that stays busy spends the POS's call budget only every 5 minutes;
 // - reads a cancelled payment whose release the provider refused back every 10 minutes, never
@@ -108,6 +109,11 @@ export interface RecoveryRow {
   /** Its hold's capture deadline has passed. */
   readonly captureDue: boolean
   /**
+   * What was taken, from the capture on (D202: before the close). Left out, nothing was taken. An
+   * unconfirmed close whose money was taken holds nothing that runs out: no deadline applies.
+   */
+  readonly capturedMinor?: number | null
+  /**
    * Its latest release was refused (not `not_found`): it is read back. A table's payment is never
    * released again; a prepayment's hold that still stands is (#582).
    */
@@ -193,7 +199,10 @@ export function recoveryActions(row: RecoveryRow): readonly RecoveryAction[] {
   const asking =
     row.state === 'unconfirmed' &&
     (PAYMENT_UNCONFIRMED_REASONS as readonly (string | null)[]).includes(row.reason)
-  if (asking) return row.captureDue ? ['check'] : []
+  // Asked "Paid by card, not closed on the till" (D202): the money is taken, no hold is left to run
+  // out, and it waits on the end-of-night list for a manager's answer or refund.
+  const taken = row.capturedMinor !== undefined && row.capturedMinor !== null
+  if (asking) return row.captureDue && !taken ? ['check'] : []
   if (waiting && row.captureDue) return ['check']
   if (!hasNextStep(row) || row.idleMs < PAYMENT_STALE_MS) return []
   // A final payment whose lines are still on its payment table: that table is read again
@@ -332,6 +341,7 @@ const paymentFields = () => ({
   * 1000)::text`,
   changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
   captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,
+  capturedMinor: payments.capturedMinor,
   // The guest's email, kept past any payment's time (#186): erased below.
   emailKept: sql<boolean>`(${payments.receiptEmail} is not null
     and ${payments.createdAt} < now() - make_interval(secs => ${RECEIPT_EMAIL_KEPT_MS / 1000}))`,
@@ -357,6 +367,7 @@ interface PaymentRead {
   readonly idleMs: string
   readonly changedMs: string
   readonly captureDue: boolean | null
+  readonly capturedMinor: number | null
   readonly emailKept: boolean | null
   readonly releaseRefused: boolean | null
   readonly holdUnread: boolean | null
@@ -399,6 +410,7 @@ async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
       idleMs: ms(row.idleMs),
       changedMs: ms(row.changedMs),
       captureDue: row.captureDue === true,
+      capturedMinor: row.capturedMinor,
       releaseRefused: row.releaseRefused === true,
       holdUnread: row.holdUnread === true,
       prepaymentAnswered: row.prepaymentAnswered === true,
