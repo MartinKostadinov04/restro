@@ -364,7 +364,6 @@ const EN: Strings = {
   refundAlarmBody:
     'Refunds for lines marked Not served passed what an ordinary night holds. Open Tonight, Money, and check each one. Nothing is blocked.',
   refundRouteOff: (venue) => `${venue}: refunds from Restro are switched off`,
-  // PLACEHOLDER: Menu design words it (#1081).
   refundRouteBack: (venue) => `${venue}: refunds from Restro are back on`,
   refundRouteOffBody: (provider, refund) =>
     `${
@@ -563,7 +562,6 @@ const BG: Strings = {
   refundAlarmBody:
     'Връщанията за редове, отбелязани като Не е сервирано, надхвърлиха обичайното за вечер. Отворете Тази вечер, Пари, и проверете всяко. Нищо не е блокирано.',
   refundRouteOff: (venue) => `${venue}: връщанията от Restro са спрени`,
-  // PLACEHOLDER: Menu design words it (#1081).
   refundRouteBack: (venue) => `${venue}: връщанията от Restro са пуснати отново`,
   refundRouteOffBody: (provider, refund) =>
     `${
