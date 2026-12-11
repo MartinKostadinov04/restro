@@ -36,6 +36,8 @@ export function RenameField({
   onCancel,
   className,
   testId = 'rename-field',
+  allowEmpty = false,
+  placeholder,
 }: {
   /** The name shown now: the field starts with it. */
   initial: string
@@ -46,6 +48,9 @@ export function RenameField({
   onCancel: () => void
   className?: string
   testId?: string
+  /** An empty name is a valid answer (a menu with no name of its own shows the venue's): it saves an empty string. */
+  allowEmpty?: boolean
+  placeholder?: string
 }) {
   const t = useTranslations('composer.rename')
   const [value, setValue] = useState(initial)
@@ -60,7 +65,7 @@ export function RenameField({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (trimmed === '' || trimmed === initial.trim()) {
+    if ((trimmed === '' && !allowEmpty) || trimmed === initial.trim()) {
       onCancel()
       return
     }
@@ -78,7 +83,8 @@ export function RenameField({
         value={value}
         maxLength={MAX_NAME_LENGTH}
         aria-label={label}
-        aria-invalid={trimmed === '' || undefined}
+        placeholder={placeholder}
+        aria-invalid={(trimmed === '' && !allowEmpty) || undefined}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
@@ -96,7 +102,7 @@ export function RenameField({
         size="icon"
         className="size-8 shrink-0"
         aria-label={t('save')}
-        disabled={trimmed === ''}
+        disabled={trimmed === '' && !allowEmpty}
         data-testid={`${testId}-save`}
       >
         <CheckIcon aria-hidden />

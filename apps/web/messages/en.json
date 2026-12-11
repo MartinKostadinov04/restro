@@ -1262,9 +1262,7 @@
     "down": "Move down",
     "rename": {
       "open": "Rename",
-      "label": "Menu name",
-      "help": "Guests see this name at the top of the menu after the next publish.",
-      "save": "Save"
+      "label": "Menu name"
     },
     "delete": "Delete",
     "deleteLive": "The live menu cannot be deleted: make another menu live first.",
