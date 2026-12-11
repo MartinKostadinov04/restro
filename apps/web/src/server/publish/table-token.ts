@@ -153,14 +153,39 @@ function wrongCode(guard: CodeGuard | null): Response {
 }
 
 /**
+ * The guest parameters `/t/<code>` carries on to the menu (#818): those the menu page reads from its
+ * query. `lang` is the language the address asks for (`chooseLocale` in `src/guest/context.ts`). A
+ * new guest parameter is added here. A table code is never one of them: it goes in the fragment
+ * only (D122 §9), so a `?t=` in the request is dropped.
+ */
+export const GUEST_QUERY_PARAMS = ['lang'] as const
+
+/** A value worth carrying: short and plain. Anything else is dropped, not escaped. */
+const GUEST_VALUE = /^[A-Za-z0-9_-]{1,16}$/
+
+/** The query for the menu address: only the guest parameters, each once, or '' when none is left. */
+export function guestQuery(search: string): string {
+  const given = new URLSearchParams(search)
+  const kept = new URLSearchParams()
+  for (const name of GUEST_QUERY_PARAMS) {
+    const value = given.get(name)
+    if (value !== null && GUEST_VALUE.test(value)) kept.set(name, value)
+  }
+  const query = kept.toString()
+  return query === '' ? '' : `?${query}`
+}
+
+/**
  * The response for `/t/<code>`: a 302 to the venue's menu with the code in the fragment, or the
  * inactive page. The redirect is a relative address, so it keeps working behind any proxy.
- * `guard` counts wrong codes per network (null in tests that do not look at it).
+ * `guard` counts wrong codes per network (null in tests that do not look at it). `search` is the
+ * request's query; the menu gets its guest parameters (`guestQuery`, #818).
  */
 export async function tableTokenResponse(
   token: string,
   source: TokenSource | null,
   guard: CodeGuard | null = null,
+  search = '',
 ): Promise<Response> {
   const before = guard?.limiter.check(guard.network)
   if (before?.kind === 'blocked') return inactivePage(429, before.retryAfterSeconds)
@@ -186,6 +211,9 @@ export async function tableTokenResponse(
       : guestMenuPath({ organization: file.organization_slug, venue: file.venue_slug })
   return new Response(null, {
     status: 302,
-    headers: { ...HEADERS, Location: `${menu}#t=${encodeURIComponent(token)}` },
+    headers: {
+      ...HEADERS,
+      Location: `${menu}${guestQuery(search)}#t=${encodeURIComponent(token)}`,
+    },
   })
 }

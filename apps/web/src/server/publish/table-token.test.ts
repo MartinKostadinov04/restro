@@ -60,6 +60,39 @@ describe('/t/<code> (no database)', () => {
     expect(response.headers.get('location')).toBe(`/m/night-group/demo-club#t=${TOKEN}`)
   })
 
+  it('keeps the language the address asks for through the redirect, before the fragment (#818)', async () => {
+    await writeTableTokenFile(store, HASH, { ...FILE, organization_slug: 'night-group' })
+    const response = await tableTokenResponse(TOKEN, store, null, '?lang=en')
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(`/m/night-group/demo-club?lang=en#t=${TOKEN}`)
+    // The address of before keeps it too.
+    await writeTableTokenFile(store, HASH, FILE)
+    expect((await tableTokenResponse(TOKEN, store, null, 'lang=bg')).headers.get('location')).toBe(
+      `/m/demo-club-${CODE}?lang=bg#t=${TOKEN}`,
+    )
+  })
+
+  it('carries only the guest parameters: never a code in the query (D122), nothing else, nothing odd', async () => {
+    await writeTableTokenFile(store, HASH, { ...FILE, organization_slug: 'night-group' })
+    const location = async (search: string) =>
+      (await tableTokenResponse(TOKEN, store, null, search)).headers.get('location')
+    expect(await location(`?t=${TOKEN}&utm_source=flyer&lang=en&lang=bg`)).toBe(
+      `/m/night-group/demo-club?lang=en#t=${TOKEN}`,
+    )
+    expect(await location(`?t=${TOKEN}&utm_source=flyer`)).toBe(
+      `/m/night-group/demo-club#t=${TOKEN}`,
+    )
+    // A value that is not short and plain is dropped, never escaped into the address.
+    for (const odd of [
+      '?lang=',
+      '?lang=en%22%3E%3Cscript%3E',
+      `?lang=${'e'.repeat(17)}`,
+      '?lang=en%23x',
+    ]) {
+      expect(await location(odd), odd).toBe(`/m/night-group/demo-club#t=${TOKEN}`)
+    }
+  })
+
   it('redirects with the slug the file holds; a renamed venue is corrected by the guest page', async () => {
     await writeTableTokenFile(store, HASH, { ...FILE, venue_slug: 'old-name' })
     const response = await tableTokenResponse(TOKEN, store)
