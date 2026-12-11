@@ -94,6 +94,8 @@ export function PayingPanel({
   const [minText, setMinText] = useState('')
   const [minProblem, setMinProblem] = useState<'low' | 'high' | 'bad' | null>(null)
   const returned = useRef(false)
+  // Enter or Escape has answered: the blur of the field going away is no second answer.
+  const minAnswered = useRef(false)
   // The form's link timed out: shown once, then the address is cleaned like the return's.
   const [expiredSeen] = useState(connection === 'refresh')
 
@@ -157,7 +159,26 @@ export function PayingPanel({
   function startMin() {
     setMinText(minorToDecimal(view.minCardMinor ?? view.providerMinimumMinor))
     setMinProblem(null)
+    minAnswered.current = false
     setEditingMin(true)
+  }
+
+  function cancelMin() {
+    minAnswered.current = true
+    setEditingMin(false)
+  }
+
+  /**
+   * Leaving the field keeps what was typed, as the cap's field does (RR-58): a change saves as Enter
+   * does, and one that is no amount stays there with its problem shown. Only Escape discards it.
+   */
+  function leaveMin() {
+    if (minAnswered.current) return
+    if (minText.trim() === minorToDecimal(view.minCardMinor ?? view.providerMinimumMinor)) {
+      setEditingMin(false)
+      return
+    }
+    saveMin()
   }
 
   function saveMin() {
@@ -171,6 +192,7 @@ export function PayingPanel({
     }
     if (minor < view.providerMinimumMinor) return setMinProblem('low')
     if (minor > MIN_CARD_MAX_MINOR) return setMinProblem('high')
+    minAnswered.current = true
     setEditingMin(false)
     if (minor !== view.minCardMinor) setMin(minor)
   }
@@ -431,11 +453,9 @@ export function PayingPanel({
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') saveMin()
-                  if (event.key === 'Escape') setEditingMin(false)
+                  if (event.key === 'Escape') cancelMin()
                 }}
-                onBlur={() => {
-                  if (minProblem === null) setEditingMin(false)
-                }}
+                onBlur={leaveMin}
               />
             ) : (
               <div className="flex flex-wrap items-center gap-2">

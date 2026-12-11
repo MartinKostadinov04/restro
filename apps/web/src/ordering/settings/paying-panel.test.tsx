@@ -311,6 +311,80 @@ describe('Settings › Paying', () => {
     )
   })
 
+  it('saves a changed smallest card payment when the field is left, once, with Undo (#1128)', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+    await user.click(screen.getByTestId('paying-min-edit'))
+    const input = screen.getByRole('textbox', { name: 'Smallest card payment' })
+    await user.clear(input)
+    await user.type(input, '5')
+    await user.tab()
+    await waitFor(() => expect(savePayingAction).toHaveBeenCalledTimes(1))
+    expect(savePayingAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      changes: { minCardMinor: 500 },
+    })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    const options = vi.mocked(toast.success).mock.calls[0]?.[1] as
+      | { action: { onClick: () => void } }
+      | undefined
+    options?.action.onClick()
+    await waitFor(() =>
+      expect(savePayingAction).toHaveBeenLastCalledWith({
+        venueId: VENUE,
+        changes: { minCardMinor: view().minCardMinor },
+      }),
+    )
+  })
+
+  it('saves once when Enter answers: the blur of the closing field is no second save', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+    await user.click(screen.getByTestId('paying-min-edit'))
+    const input = screen.getByRole('textbox', { name: 'Smallest card payment' })
+    await user.clear(input)
+    await user.type(input, '5{Enter}')
+    await user.tab()
+    await waitFor(() => expect(savePayingAction).toHaveBeenCalledTimes(1))
+  })
+
+  it('closes an unchanged smallest card payment on leaving, saving nothing', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+    await user.click(screen.getByTestId('paying-min-edit'))
+    await user.tab()
+    expect(savePayingAction).not.toHaveBeenCalled()
+    expect(screen.queryByRole('textbox', { name: 'Smallest card payment' })).toBeNull()
+  })
+
+  it('cancels with Escape: the typed amount is dropped, never saved by the blur after it', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+    await user.click(screen.getByTestId('paying-min-edit'))
+    const input = screen.getByRole('textbox', { name: 'Smallest card payment' })
+    await user.clear(input)
+    await user.type(input, '9{Escape}')
+    await user.tab()
+    expect(savePayingAction).not.toHaveBeenCalled()
+    expect(screen.queryByRole('textbox', { name: 'Smallest card payment' })).toBeNull()
+    expect(screen.getByTestId('paying-min-value').textContent).toBe("€0.50 (Testpay's minimum)")
+  })
+
+  it('keeps what was typed, with its problem, when the field is left with a bad amount', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
+    await user.click(screen.getByTestId('paying-min-edit'))
+    const input = screen.getByRole('textbox', { name: 'Smallest card payment' })
+    await user.clear(input)
+    await user.type(input, '0.20')
+    await user.tab()
+    expect(savePayingAction).not.toHaveBeenCalled()
+    expect(
+      (screen.getByRole('textbox', { name: 'Smallest card payment' }) as HTMLInputElement).value,
+    ).toBe('0.20')
+    expect(screen.getByRole('alert').textContent).toBe("Can't be below €0.50, Testpay's minimum.")
+  })
+
   it('keeps the details form unsaved until all four are filled, then saves them with Undo', async () => {
     const user = userEvent.setup()
     renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
