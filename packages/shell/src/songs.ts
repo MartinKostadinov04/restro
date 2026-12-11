@@ -162,34 +162,30 @@ export const SongVenueQuerySchema = z.strictObject({
 export const SongProviderRefSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 
 /**
- * `POST /api/songs/ask`: one song, his optional name, his optional greeting; or, with no song, a
- * greeting on its own (D169). No table.
+ * `POST /api/songs/ask`: one song and their optional name. No table. A greeting is its own order
+ * and its own route (D203).
  */
-export const SongAskRequestSchema = z
-  .strictObject({
-    organization: idSchema('tn'),
-    venue: idSchema('vn'),
-    /** One per tap: the same tap again is the same request (the page keeps it until it is answered). */
-    actionId: z.uuid(),
-    /** Left out for a free-standing greeting, which has no song under it. */
-    providerRef: SongProviderRefSchema.optional(),
-    guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
-    greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting).optional(),
-    /**
-     * The address the payment provider sends its own confirmation of the payment to, where he left
-     * one (D189). Left out for none, which is the ordinary case; one that is not an address is
-     * refused with the step's own refusal and never stored (`invalid_request`).
-     */
-    receiptEmail: SongReceiptEmailSchema.optional(),
-    /**
-     * The guest chose a free request at a venue that has set a price (D162's second door, #992).
-     * Left out for the ordinary ask; the command refuses it where the venue has not opened the
-     * door, and a song only: a greeting on its own is never free by this door.
-     */
-    free: z.boolean().optional(),
-  })
-  .refine((ask) => ask.providerRef !== undefined || ask.greetingText !== undefined)
-  .refine((ask) => ask.free !== true || ask.providerRef !== undefined)
+export const SongAskRequestSchema = z.strictObject({
+  organization: idSchema('tn'),
+  venue: idSchema('vn'),
+  /** One per tap: the same tap again is the same request (the page keeps it until it is answered). */
+  actionId: z.uuid(),
+  providerRef: SongProviderRefSchema,
+  guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
+  /**
+   * The address the payment provider sends its own confirmation of the payment to, where he left
+   * one (D189). Left out for none, which is the ordinary case; one that is not an address is
+   * refused with the step's own refusal and never stored (`invalid_request`).
+   */
+  receiptEmail: SongReceiptEmailSchema.optional(),
+  /**
+   * The guest chose a free request at a venue that has set a price (D162's second door, #992).
+   * Left out for the ordinary ask; the command refuses it where the venue has not opened the
+   * door. A greeting has no second door of its own: where the venue has set no greeting price it
+   * gives greetings away or takes none (D196, D203).
+   */
+  free: z.boolean().optional(),
+})
 
 export type SongAskRequest = z.output<typeof SongAskRequestSchema>
 
@@ -242,8 +238,6 @@ export function guestSongRefusalOf(code: string): GuestSongRefusal {
     case 'requests_off':
     case 'requests_closed':
       return 'not_taking'
-    case 'no_greeting_price':
-      return 'no_price'
     case 'no_payment_handle':
       return 'paying_unavailable'
     case 'not_supporting':
@@ -289,65 +283,52 @@ export const SongWithdrawReplySchema = z.discriminatedUnion('ok', [
 export type SongWithdrawReply = z.output<typeof SongWithdrawReplySchema>
 
 /**
- * `POST /api/songs/resend-greeting` (D185): new words on his own refused tied greeting, once, while
- * its song still waits in the queue. It names the request and the words and nothing about money:
- * the re-send opens no payment and takes no hold. No table (D170).
+ * `POST /api/songs/order-greeting` (D203): a greeting of its own — the words, and at most one of
+ * the guest's own songs tonight to be read with. It says **nothing about money**: what a greeting
+ * costs is the command's own read of the venue's price when it runs (D197), so a page that sent an
+ * amount could not be believed anyway. No table (D170).
+ *
+ * One route for every way a guest reaches it, the offer carried back by a tap on a song the DJ
+ * already has included (D200): there is one greeting order, so there is one request shape.
  */
-export const SongResendGreetingRequestSchema = z.strictObject({
+export const SongOrderGreetingRequestSchema = z.strictObject({
   organization: idSchema('tn'),
   venue: idSchema('vn'),
-  songRequestId: idSchema('sq'),
-  greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting),
-})
-
-export type SongResendGreetingRequest = z.output<typeof SongResendGreetingRequestSchema>
-
-/** The answer of `POST /api/songs/resend-greeting`: sent again, or why not (D72: no local success). */
-export const SongResendGreetingReplySchema = z.discriminatedUnion('ok', [
-  z.strictObject({ ok: z.literal(true) }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
-])
-
-export type SongResendGreetingReply = z.output<typeof SongResendGreetingReplySchema>
-
-/**
- * `POST /api/songs/buy-greeting` (D200, #1065 point 2): the words a guest sends from the offer the
- * tap carried back, to go with a song the DJ already has. It names the request and the words and
- * **nothing about money**: what the greeting costs is the command's own read of the venue's price
- * when it runs (D197), so a page that sent an amount could not be believed anyway. No table (D170).
- */
-export const SongBuyGreetingRequestSchema = z.strictObject({
-  organization: idSchema('tn'),
-  venue: idSchema('vn'),
+  /** One per tap: the same tap again is the same greeting, and takes money once (D58). */
   actionId: z.uuid(),
-  songRequestId: idSchema('sq'),
   greetingText: z.string().trim().min(1).max(SONG_LIMITS.greeting),
   /**
+   * One of the guest's own song requests tonight, to be read with (D203). Left out for a greeting
+   * read on its own. It changes nothing about the price: the attachment is a request to the DJ.
+   */
+  attachedToId: idSchema('sq').optional(),
+  /**
    * The address the payment provider sends its own confirmation of the payment to, where they left
-   * one (D189 points 1 and 2) — the ask's own field, on this step too, because a guest who buys a
-   * greeting on a song the DJ already has pays real money and the receipt is the only record they
-   * get. Left out for none, which is the ordinary case; one that is not an address is refused with
-   * the step's own refusal and never stored. **Never sent on to the provider for a greeting the
-   * venue gives away**, which the command decides and not this page (D196, D189 point 8a).
+   * one (D189 points 1 and 2) — the ask's own field, on this step too, because a guest ordering a
+   * greeting pays real money and the receipt is the only record they get. Left out for none, which
+   * is the ordinary case; one that is not an address is refused with the step's own refusal and
+   * never stored. **Never sent on to the provider for a greeting the venue gives away**, which the
+   * command decides and not this page (D196, D189 point 8a).
    */
   receiptEmail: SongReceiptEmailSchema.optional(),
 })
 
-export type SongBuyGreetingRequest = z.output<typeof SongBuyGreetingRequestSchema>
+export type SongOrderGreetingRequest = z.output<typeof SongOrderGreetingRequestSchema>
 
 /**
- * The answer of `POST /api/songs/buy-greeting`: the handle of the card step the words opened, or
- * null where the venue gives this kind of greeting away and nothing is held (D196, D72).
+ * The answer of `POST /api/songs/order-greeting`: the greeting taken, with the handle of the card
+ * step it opened — or null where the venue gives greetings away and nothing is held (D196, D72).
  */
-export const SongBuyGreetingReplySchema = z.discriminatedUnion('ok', [
+export const SongOrderGreetingReplySchema = z.discriminatedUnion('ok', [
   z.strictObject({
     ok: z.literal(true),
+    songRequestId: idSchema('sq'),
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
   z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
 ])
 
-export type SongBuyGreetingReply = z.output<typeof SongBuyGreetingReplySchema>
+export type SongOrderGreetingReply = z.output<typeof SongOrderGreetingReplySchema>
 
 /** One request of his own, as the page reads it back. */
 export const SongGuestRequestSchema = z.strictObject({
@@ -370,10 +351,13 @@ export const SongGuestRequestSchema = z.strictObject({
   ownFree: z.boolean(),
   status: z.string(),
   place: z.int().min(1).nullable(),
-  greeting: z.enum(['waiting', 'approved', 'refused']).nullable(),
-  /** His refused greeting was already sent again once (D185): the second refusal is final. */
-  greetingResent: z.boolean(),
-  /** A free-standing greeting only: how many approved greetings are ahead of it (D169). */
+  /**
+   * On a greeting of their own: the song they asked it to be read with (D203), which is a row of
+   * this same list — they asked for that song or joined it. Null on a greeting read on its own and
+   * on every song.
+   */
+  attachedToId: idSchema('sq').nullable(),
+  /** A greeting only: how many greetings ordered before it still wait to be read (D203). */
   ahead: z.int().min(0).nullable(),
   moneyState: z.string().nullable(),
   /** The Log says this guest's own payment was held at some point: the proof that a release is a real one (#770). */
@@ -399,22 +383,24 @@ export type SongGuestRequest = z.output<typeof SongGuestRequestSchema>
 export const SongsStateSchema = z.strictObject({
   venueName: z.string(),
   door: z.enum(['open', 'closed', 'off']),
+  /**
+   * What one order costs: the song's price, and the greeting's own. **No second greeting price**
+   * (D203): a greeting is one order whether a song of theirs is named with it or not, so the phone
+   * is told one greeting price and the song it is read with changes nothing about the money.
+   */
   price: z
     .strictObject({
       requestMinor: z.int().min(1),
-      tiedGreetingMinor: z.int().min(1).nullable(),
       freeGreetingMinor: z.int().min(1).nullable(),
       currency: z.string().regex(/^[A-Z]{3}$/),
     })
     .nullable(),
-  tiedGreetings: z.boolean(),
+  /** Whether this venue takes greetings at all (D169's switch, one order's switch since D203). */
   freeStandingGreetings: z.boolean(),
   /**
-   * Whether a greeting of that kind may be given at no charge (D196), which is what lets one ride
-   * on a free request. Both off by default, and each only matters where that kind is switched on
-   * above. At a venue with a price these change nothing: there the price decides.
+   * Whether a greeting may be given at no charge where the venue has set no greeting price (D196).
+   * Off by default. At a venue with a price it changes nothing: there the price decides.
    */
-  freeTiedGreetings: z.boolean(),
   freeStandaloneGreetings: z.boolean(),
   /**
    * The venue has opened the second door (D162, #992): a guest may choose a free request although a
@@ -669,47 +655,22 @@ export interface SongsBinding {
    */
   readonly email: string
   readonly setEmail: (email: string) => void
-  readonly greeting: string
-  readonly setGreeting: (greeting: string) => void
-  /** The words of a greeting sent on its own, with no song (D169). */
-  readonly standaloneGreeting: string
-  readonly setStandaloneGreeting: (greeting: string) => void
-  /** Sends the greeting on its own; it shows only once the host reads it back as his. */
-  readonly askGreeting: () => void
+  /** The words of the greeting being ordered (D203): one field, one order. */
+  readonly greetingWords: string
+  readonly setGreetingWords: (words: string) => void
   /**
-   * For a greeting sent on its own only (a refused one is over, so sending again is an ordinary new
-   * ask at that price, D169); a refused greeting tied to a song is `resendTiedGreeting`'s (D185).
-   * Puts the words he sent back in the greeting field for editing, where this phone still has them
-   * (the server never returns them, D169, row 1.23); the normal send follows. Without them the
-   * field is left as it is, and the screen moves the focus to it all the same.
+   * Orders the greeting (D203), with at most one of the guest's own songs tonight to be read with:
+   * `attachedToId`, left out for one read on its own. The song is a request to the DJ and changes
+   * nothing about the price, so the same send covers the offer a tap on a song the DJ already has
+   * carried back (D200) — the request that tap recorded is the host's to remember.
+   *
+   * It opens the greeting's own card step, and nothing at all where the venue gives greetings away
+   * (D196). The greeting shows only once the host reads it back as theirs (D72).
    */
-  readonly resendGreeting: (songRequestId: string) => void
-  /**
-   * The words he sent with a tied greeting, where this phone still has them (the server never
-   * returns them, D169, row 1.23): they fill the edit field on the request's own row, never the
-   * free-standing box (D185). Undefined after a reload, and the field then opens empty.
-   */
-  readonly sentGreetingWords: (songRequestId: string) => string | undefined
-  /**
-   * Sends a refused tied greeting again with new words, on its standing hold (D185): no payment, no
-   * price. The row shows the change only once the host reads it back (D72). A refusal is named in
-   * `refusal`.
-   */
-  readonly resendTiedGreeting: (songRequestId: string, words: string) => void
-  /** The id of the request being sent again, or null. */
-  readonly resendingTied: string | null
-  /**
-   * Buys the greeting the tap's answer offered on a song the DJ already has (D200): the words, and
-   * nothing else — the request the tap recorded is the host's to remember, not the screen's. The
-   * song was not charged for, so what this opens is the greeting's own card step, and nothing at all
-   * where the venue gives that kind away (D196, D72: the screen moves on what the host reads back).
-   * It is not `ask`: the ask refuses a guest who already backs the request, which a tap on a song
-   * with the DJ has just made them.
-   */
-  readonly buyGreeting: (words: string) => void
-  /** Sends the request; the screen shows it only once the host reads it back as his. */
+  readonly orderGreeting: (attachedToId?: string) => void
+  /** Sends the request; the screen shows it only once the host reads it back as theirs. */
   readonly ask: (options?: { readonly free?: boolean }) => void
-  /** A send of this step is in flight: the ask, or the greeting bought from the with-DJ offer. */
+  /** A send of this step is in flight: the ask, or the greeting order. */
   readonly asking: boolean
   /** Why the last ask or withdrawal was refused, or null. */
   readonly refusal: GuestSongRefusal | null
@@ -804,10 +765,14 @@ export function songFormEndsText(endsAt: string, timeZone: string, locale: Local
   }
 }
 
-/** What he pays: the request, and the greeting's own price when he adds one. Integer minor units. */
+/**
+ * What one order costs, in integer minor units (rule 8): a song's price, or a greeting's. **One
+ * order, one amount** (D203) — a song's form never adds a greeting's price to its own, a greeting
+ * being its own order with its own card step.
+ */
 export function songTotalMinor(
-  price: { readonly requestMinor: number; readonly tiedGreetingMinor: number | null },
-  withGreeting: boolean,
+  price: { readonly requestMinor: number; readonly freeGreetingMinor: number | null },
+  of: 'song' | 'greeting',
 ): number {
-  return price.requestMinor + (withGreeting ? (price.tiedGreetingMinor ?? 0) : 0)
+  return of === 'song' ? price.requestMinor : (price.freeGreetingMinor ?? 0)
 }

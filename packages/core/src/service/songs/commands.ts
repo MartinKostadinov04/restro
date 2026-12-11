@@ -5,9 +5,10 @@
 // the build if anything tries.
 //
 // The permissions are D171's, and there are only two keys:
-// - `songs.queue` — the DJ's night: the play-marks and their undo, the one-tap refusals, answering
-//   a greeting, and how many requests sit with him at once ("adjustable from the DJ's own screen as
-//   well, because the person who knows the number is the DJ");
+// - `songs.queue` — the DJ's night: the play-marks and their undo, the one-tap refusals, and how
+//   many requests sit with him at once ("adjustable from the DJ's own screen as well, because the
+//   person who knows the number is the DJ"). A greeting needs no key of its own: marking one said
+//   is `songs.mark_played` and refusing it `songs.mark_not_played`, the same two taps (D203);
 // - `settings.songs` — the venue's settings and its prices; settings-class, so a PIN on a shared
 //   device never reaches the price of a request and a stale sign-in asks for the password again
 //   (D122 §7).
@@ -35,13 +36,7 @@ import { z } from 'zod'
 import { idSchema } from '../../ids'
 import { SONG_REPORT_REASONS, SONG_REPORT_REPLY_MAX } from '../../song-report'
 import { type CommandDefinition, defineCommand } from '../definition'
-import {
-  askSongRequest,
-  buyBackingSongGreeting,
-  resendSongGreeting,
-  supportSongRequest,
-  withdrawSongRequest,
-} from './ask'
+import { askSongRequest, orderSongGreeting, supportSongRequest, withdrawSongRequest } from './ask'
 import {
   autoStopSongRequests,
   releaseExpiredSongRequests,
@@ -58,13 +53,7 @@ import {
   songHoldEmailRefused,
   songHoldUnknown,
 } from './money'
-import {
-  answerBackersSongGreeting,
-  answerSongGreeting,
-  markSongNotPlayed,
-  markSongPlayed,
-  undoSongMark,
-} from './queue'
+import { markSongNotPlayed, markSongPlayed, undoSongMark } from './queue'
 import { replySongReport, reportSongRequest } from './reports'
 import { SONG_DJ_REASONS, SONG_MONEY_REASONS } from './rows'
 import { clearSongPrices, setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
@@ -153,8 +142,7 @@ export const SONG_COMMANDS = {
       type: z.literal('song_request.ask'),
       actionId: z.uuid(),
       sessionHash,
-      songId: songId.optional(),
-      greetingText: greetingText.optional(),
+      songId,
       guestName: guestName.optional(),
       receiptEmail: receiptEmail.optional(),
       /** Asked without paying, where the venue allows it (D171: off wherever a price is set). */
@@ -200,50 +188,41 @@ export const SONG_COMMANDS = {
     idempotency: 'by_nature',
     handle: withdrawSongRequest,
   }),
-  // **The words a guest buys on a song the DJ already has** (D200, #1065 point 2). Its own command
-  // and not a second ask: the tap sells nothing, so this is the send from the offer the tap's answer
-  // carried, with the greeting's price in front of the guest. Keyed by the request plus the session,
-  // as the re-send is, because the row it writes is this guest's own backing — one per guest per
-  // request. Its action id is the greeting payment's, so a lost answer opens no second one, and the
-  // repeat is recognised by the words already waiting on that backing.
-  'song_request.buy_backing_greeting': defineCommand({
+  // **A greeting is its own order** (D203), so it is its own command beside the ask and never a
+  // field on it: its own price, its own hold, and the DJ's mark on it is what takes the money. One
+  // command covers every way a guest reaches it — the greeting screen, and the offer the tap on a
+  // song the DJ already has carries back (D200) — because there is one order to make.
+  //
+  // One tap, one action id, as the ask: a phone back from a lost signal is answered with the
+  // greeting it already ordered and pays once. The attachment is a request to the DJ with no money
+  // rule of its own, so it never changes what this costs.
+  'song_request.order_greeting': defineCommand({
     schema: z.strictObject({
-      type: z.literal('song_request.buy_backing_greeting'),
+      type: z.literal('song_request.order_greeting'),
       actionId: z.uuid(),
       sessionHash,
-      songRequestId,
       greetingText,
       /**
-       * The hash of the payment handle the guest's page minted for its own card form (D127 2.2).
-       * Left out where the venue gives this kind of greeting away, which opens no payment.
+       * The guest's own song request this greeting is to be read with (D203), or left out for one
+       * read on its own. Their own: asked for by them, or joined by them.
+       */
+      attachedToId: songRequestId.optional(),
+      /**
+       * The hash of the payment handle the guest's page minted for its own card form (D127 2.2), as
+       * the ask sends one. Left out where the venue gives greetings away, which opens no payment.
        */
       handleHash: handleHash.optional(),
       /**
        * The address the provider sends its own confirmation of the payment to, where the guest left
        * one (D189 points 1 and 2), as the ask takes one. The handler keeps it only where the
-       * greeting is paid for.
+       * greeting is paid for (point 8a).
        */
       receiptEmail: receiptEmail.optional(),
     }),
     origins: ['guest'],
     permission: null,
     idempotency: 'by_nature',
-    handle: buyBackingSongGreeting,
-  }),
-  // A refused tied greeting sent again with new words, once, while its song still waits (D185).
-  // A state change: it opens no payment and takes no hold. The repeat of a lost answer finds the
-  // same words already waiting and says so, so no action id is needed.
-  'song_request.resend_greeting': defineCommand({
-    schema: z.strictObject({
-      type: z.literal('song_request.resend_greeting'),
-      sessionHash,
-      songRequestId,
-      greetingText,
-    }),
-    origins: ['guest'],
-    permission: null,
-    idempotency: 'by_nature',
-    handle: resendSongGreeting,
+    handle: orderSongGreeting,
   }),
   // A report on his own request, from a fixed list of reasons (#530, row 1.18). One tap, one action
   // id; the same tap again is the same report. It writes an alert and a Log line and moves nothing
@@ -317,48 +296,10 @@ export const SONG_COMMANDS = {
     idempotency: 'by_nature',
     handle: undoSongMark,
   }),
-  // Approve or refuse a greeting's wording, and nothing in between (D169). Two commands rather than
-  // one with a switch, because they are two different taps on his screen and read as two in the Log.
-  'songs.approve_greeting': defineCommand({
-    schema: z.strictObject({ type: z.literal('songs.approve_greeting'), songRequestId }),
-    origins: ['staff'],
-    permission: 'songs.queue',
-    quickOnSharedDevice: true,
-    idempotency: 'by_nature',
-    handle: (stx, command) =>
-      answerSongGreeting(stx, { songRequestId: command.songRequestId, approve: true }),
-  }),
-  'songs.refuse_greeting': defineCommand({
-    schema: z.strictObject({ type: z.literal('songs.refuse_greeting'), songRequestId }),
-    origins: ['staff'],
-    permission: 'songs.queue',
-    quickOnSharedDevice: true,
-    idempotency: 'by_nature',
-    handle: (stx, command) =>
-      answerSongGreeting(stx, { songRequestId: command.songRequestId, approve: false }),
-  }),
-  // The same two taps on a greeting a **backer** bought (D200, #1028), named by that backing's own
-  // `sb_` id. Their own commands and not the two above with a second id: the request's greeting and
-  // a backer's are never read for each other (D200), and the screen's own guard against that is
-  // that there is no id either command will take for the other.
-  'songs.approve_backing_greeting': defineCommand({
-    schema: z.strictObject({ type: z.literal('songs.approve_backing_greeting'), songBackingId }),
-    origins: ['staff'],
-    permission: 'songs.queue',
-    quickOnSharedDevice: true,
-    idempotency: 'by_nature',
-    handle: (stx, command) =>
-      answerBackersSongGreeting(stx, { songBackingId: command.songBackingId, approve: true }),
-  }),
-  'songs.refuse_backing_greeting': defineCommand({
-    schema: z.strictObject({ type: z.literal('songs.refuse_backing_greeting'), songBackingId }),
-    origins: ['staff'],
-    permission: 'songs.queue',
-    quickOnSharedDevice: true,
-    idempotency: 'by_nature',
-    handle: (stx, command) =>
-      answerBackersSongGreeting(stx, { songBackingId: command.songBackingId, approve: false }),
-  }),
+  // **A greeting is answered by the same two taps as a song** (D203): `songs.mark_played` above is
+  // the said-mark, which is what takes its money, and `songs.mark_not_played` is the refusal, which
+  // lets it go. So there is no `approve`/`refuse` pair of its own, and no mark that is a state and
+  // no money — which is what made a greeting hard to read in the Log.
   // How many requests sit with the DJ at once: his own control as well as the owner's setting
   // (D171). His key, and a tap like the rest of his night.
   'songs.set_awaiting_size': defineCommand({

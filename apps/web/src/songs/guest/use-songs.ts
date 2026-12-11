@@ -24,14 +24,13 @@ import {
   SONG_MIN_LETTERS,
   type SongAskReply,
   SongAskReplySchema,
-  SongBuyGreetingReplySchema,
   type SongChoice,
+  SongOrderGreetingReplySchema,
   type SongPaymentReply,
   SongPaymentReplySchema,
   type SongQueueView,
   type SongReportReason,
   SongReportReplySchema,
-  SongResendGreetingReplySchema,
   type SongSearchStatus,
   SongSupportReplySchema,
   type SongsBinding,
@@ -121,9 +120,9 @@ export function useSongs(
   // point 1). It lives beside the name and is sent the same way: left out of the body entirely when
   // he leaves it empty, never as null or an empty string.
   const [email, setEmail] = useState('')
-  const [greeting, setGreeting] = useState('')
-  const [standaloneGreeting, setStandaloneGreeting] = useState('')
-  const [sentGreetings, setSentGreetings] = useState<Readonly<Record<string, string>>>({})
+  // One field for one order (D203): a greeting is its own order wherever it is reached from, so
+  // there is one place its words live and one send that takes them.
+  const [greetingWords, setGreetingWords] = useState('')
   const [asking, setAsking] = useState(false)
   const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
   const [joined, setJoined] = useState<string | null>(null)
@@ -132,13 +131,13 @@ export function useSongs(
   // command's own answer and not a local success (D72): the tap was taken, and what it says is
   // that nothing was taken for the song.
   const [withDj, setWithDj] = useState<string | null>(null)
-  // The request that tap recorded, which is what the offer's send is about. It is kept beside
-  // `withDj` and not on it, because the face compares that one with the chosen song's own ref; and
-  // it is kept at all because `song_request.buy_backing_greeting` names the request, while the page
-  // has only the song until the tap answers.
+  // The request that tap recorded, which is the song the offer's greeting asks to be read with
+  // (D203): the shortcut opens the greeting order with that song already chosen, so the page holds
+  // its id until the order is sent. It is kept beside `withDj` and not on it, because the face
+  // compares that one with the chosen song's own ref, and the page has only the song until the tap
+  // answers.
   const [withDjRequest, setWithDjRequest] = useState<string | null>(null)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
-  const [resendingTied, setResendingTied] = useState<string | null>(null)
   const [queueFile, setQueueFile] = useState<SongQueueFile | null>(null)
   const [queueReads, setQueueReads] = useState(0)
   const [supporting, setSupporting] = useState<string | null>(null)
@@ -365,13 +364,9 @@ export function useSongs(
     actionId.current = null
   }, [])
 
-  // One send for both: a song (with its optional greeting) or a greeting on its own (D169).
+  // The ask of a song, and nothing else: a greeting is its own order with its own send (D203).
   const send = useCallback(
-    (what: {
-      readonly providerRef?: string
-      readonly greetingText?: string
-      readonly free?: boolean
-    }) => {
+    (what: { readonly providerRef: string; readonly free?: boolean }) => {
       if (organization === null || venue === null) return
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
@@ -385,11 +380,10 @@ export function useSongs(
               organization,
               venue,
               actionId: actionId.current,
-              ...(what.providerRef === undefined ? {} : { providerRef: what.providerRef }),
+              providerRef: what.providerRef,
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
               // A free request has no payment to confirm, so no address goes with it (D189 point 8a).
               ...(email.trim() === '' || what.free === true ? {} : { receiptEmail: email.trim() }),
-              ...(what.greetingText === undefined ? {} : { greetingText: what.greetingText }),
               ...(what.free === true ? { free: true } : {}),
             }),
             cache: 'no-store',
@@ -400,12 +394,11 @@ export function useSongs(
           if (answer.ok) {
             setJoined(answer.supported ? answer.songRequestId : null)
             // **The DJ already has this song** (D200): nothing was taken for it, and a greeting is
-            // what is offered in its place. The chosen song stays on the screen so the offer can be
-            // made on it, with anything they had typed still in the field, where they can see it
-            // before they send it. Only a tap that bought no words stays: the greeting's own send
-            // is an ask like any other and leaves the step when it is taken.
-            const offering = answer.withDj && what.greetingText === undefined
-            if (offering && what.providerRef !== undefined) {
+            // what is offered in its place — an ordinary greeting order with that song chosen to be
+            // read with (D203). The chosen song stays on the screen so the offer can be made on it,
+            // with anything they had typed still in the greeting's field, where they can see it
+            // before they send it.
+            if (answer.withDj) {
               setWithDj(what.providerRef)
               setWithDjRequest(answer.songRequestId)
             }
@@ -415,18 +408,9 @@ export function useSongs(
               setReply(null)
               setKept(next)
             }
-            // The words stay on this phone, by the request's id, so a refusal can offer them back
-            // for editing: the server never sends a greeting's text to the guest (D169, row 1.23).
-            if (what.greetingText !== undefined) {
-              const sent = what.greetingText
-              setSentGreetings((now) => ({ ...now, [answer.songRequestId]: sent }))
-            }
-            if (what.providerRef === undefined) {
-              setStandaloneGreeting('')
-            } else if (!offering) {
+            if (!answer.withDj) {
               setPicked(null)
               setQuery('')
-              setGreeting('')
             }
             actionId.current = null
             refresh()
@@ -455,144 +439,87 @@ export function useSongs(
       send({
         providerRef: picked.providerRef,
         ...(options?.free === true ? { free: true } : {}),
-        ...(greeting.trim() === '' ? {} : { greetingText: greeting.trim() }),
       })
     },
-    [picked, greeting, send],
+    [picked, send],
   )
 
   /**
-   * Buys the greeting the tap's answer offered on a song the DJ already has (D200):
-   * `song_request.buy_backing_greeting` on the request that tap recorded, through
-   * `/api/songs/buy-greeting`.
+   * Orders the greeting (D203): `POST /api/songs/order-greeting` with the words, and at most one of
+   * the guest's own songs tonight to be read with. One send for every road to a greeting, the offer
+   * a tap on a song the DJ already has carried back included (D200) — there is one greeting order,
+   * so there is one call.
    *
-   * **Not `ask`.** The tap wrote this guest's backing of the request, and the ask refuses a session
-   * that already holds one (`already_supporting`), so the offer's send had to be a command of its
-   * own — it is the one thing that sells a backer's words, and the tap itself sold none.
+   * **The attachment is the host's to remember.** The face sends none from the shortcut's panel, so
+   * the song the tap recorded is put on the order here; a song the guest picks for themselves is
+   * passed in and wins. Either way it says nothing about money: what a greeting costs is the
+   * command's own read of the venue's price (D197).
    *
-   * What comes back is a handle or nothing: nothing where the venue gives this kind of greeting
-   * away, and then no card step opens. The address the guest left goes with it where they left one;
-   * **whether it is kept is the command's decision**, which drops it for a greeting the venue gives
-   * away (D189 point 8a), so this does not depend on the screen having hidden the field.
+   * What comes back is a handle or nothing: nothing where the venue gives greetings away, and then
+   * no card step opens. The address the guest left goes with it where they left one; **whether it is
+   * kept is the command's decision**, which drops it for a greeting the venue gives away (D189
+   * point 8a), so this does not depend on the screen having hidden the field.
    */
-  const buyGreeting = useCallback(
-    (words: string) => {
+  const orderGreeting = useCallback(
+    (attachedToId?: string) => {
       if (organization === null || venue === null) return
-      const songRequestId = withDjRequest
-      if (songRequestId === null || words.trim() === '') return
+      const words = greetingWords.trim()
+      if (words === '') return
+      const attachment = attachedToId ?? withDjRequest
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
       setRefusal(null)
       void (async () => {
         try {
-          const response = await fetch('/api/songs/buy-greeting', {
+          const response = await fetch('/api/songs/order-greeting', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               organization,
               venue,
               actionId: actionId.current,
-              songRequestId,
-              greetingText: words.trim(),
+              greetingText: words,
+              ...(attachment === null ? {} : { attachedToId: attachment }),
               ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
             }),
             cache: 'no-store',
           })
-          const parsed = SongBuyGreetingReplySchema.safeParse(await response.json())
+          const parsed = SongOrderGreetingReplySchema.safeParse(await response.json())
           if (!parsed.success) throw new Error('unreadable answer')
           const answer = parsed.data
           if (answer.ok) {
             if (answer.payment !== null) {
-              const next = { requestId: songRequestId, handle: answer.payment.handle }
+              const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
               writeKept(tabStorage(), venue, next)
               setReply(null)
               setKept(next)
             }
-            // The words stay on this phone, by the request's id, as the ask keeps them: the server
-            // never sends a greeting's text back to the guest (D169, row 1.23).
-            const sent = words.trim()
-            setSentGreetings((now) => ({ ...now, [songRequestId]: sent }))
-            // The offer has been taken, so the step is left as the ask leaves it: the request shows
+            // The order has been taken, so the step is left as the ask leaves it: the greeting shows
             // itself from the host's own read of it and from nothing local (D72).
+            setGreetingWords('')
             setWithDj(null)
             setWithDjRequest(null)
             setPicked(null)
             setQuery('')
-            setGreeting('')
             actionId.current = null
             refresh()
           } else {
             setRefusal(answer.refusal)
             actionId.current = null
-            // The state again, so the offer the screen draws is the one that is true now: the DJ
-            // may have given the song back while these words were being typed (`song_left_dj`).
+            // The state again, so what the screen offers is true now: the song they chose to be
+            // read with may have been played or ended while these words were being typed. Their
+            // words stay in the field, which is the refusal's own promise (D203).
             refresh()
           }
         } catch {
-          // The answer was lost: the same send again is the same purchase (the action id stays).
+          // The answer was lost: the same send again is the same order (the action id stays).
           setRefusal('unavailable')
         }
         setAsking(false)
       })()
     },
-    [organization, venue, email, withDjRequest, refresh],
+    [organization, venue, email, greetingWords, withDjRequest, refresh],
   )
-
-  const resendGreeting = useCallback(
-    (songRequestId: string) => {
-      const words = sentGreetings[songRequestId]
-      if (words === undefined) return
-      setStandaloneGreeting(words)
-      setRefusal(null)
-      actionId.current = null
-    },
-    [sentGreetings],
-  )
-
-  const sentGreetingWords = useCallback(
-    (songRequestId: string) => sentGreetings[songRequestId],
-    [sentGreetings],
-  )
-
-  /**
-   * Sends a refused tied greeting again with new words, on the request's standing hold (D185). A
-   * call of its own: no ask, no payment handle, no card step. The words he now sent stay on this
-   * phone for a possible edit, and the row changes only once the server's read says so (D72).
-   */
-  const resendTiedGreeting = useCallback(
-    (songRequestId: string, words: string) => {
-      if (organization === null || venue === null) return
-      const greetingText = words.trim()
-      if (greetingText === '') return
-      setResendingTied(songRequestId)
-      setRefusal(null)
-      void (async () => {
-        try {
-          const response = await fetch('/api/songs/resend-greeting', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ organization, venue, songRequestId, greetingText }),
-            cache: 'no-store',
-          })
-          const parsed = SongResendGreetingReplySchema.safeParse(await response.json())
-          if (!parsed.success) throw new Error('unreadable answer')
-          if (parsed.data.ok) {
-            setSentGreetings((now) => ({ ...now, [songRequestId]: greetingText }))
-          } else setRefusal(parsed.data.refusal)
-          refresh()
-        } catch {
-          setRefusal('unavailable')
-        }
-        setResendingTied(null)
-      })()
-    },
-    [organization, venue, refresh],
-  )
-
-  const askGreeting = useCallback(() => {
-    if (standaloneGreeting.trim() === '') return
-    send({ greetingText: standaloneGreeting.trim() })
-  }, [standaloneGreeting, send])
 
   const withdraw = useCallback(
     (songRequestId: string) => {
@@ -762,21 +689,14 @@ export function useSongs(
     setName,
     email,
     setEmail,
-    greeting,
-    setGreeting,
-    standaloneGreeting,
-    setStandaloneGreeting,
-    askGreeting,
-    resendGreeting,
-    sentGreetingWords,
-    resendTiedGreeting,
-    resendingTied,
+    greetingWords,
+    setGreetingWords,
+    orderGreeting,
     ask,
     asking,
     refusal,
     joined,
     withDj,
-    buyGreeting,
     withdraw,
     withdrawing,
     queue,

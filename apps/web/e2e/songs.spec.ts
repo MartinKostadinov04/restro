@@ -8,8 +8,8 @@ import { signInAs } from './sign-in'
 // change that adds a tap breaks the build:
 //
 //   mark a song played: 1                     refuse a song with a reason: 2 (the menu, the pick)
-//   refuse a greeting, keep the song: 2       mark played a request further down: 2 ("…", the item)
-//   close the door: 1                         approve a greeting: 1
+//   read a greeting out: 1                    mark played a request further down: 2 ("…", the item)
+//   close the door: 1                         won't read a greeting: 2 (the menu, the pick)
 //
 // A tap is one trusted click on the page: a script on the page counts them, so a story is what the
 // person pressed and not what a test chose to press. Each story starts the night again, and is
@@ -34,8 +34,8 @@ const PHONE = { width: 390, height: 844 }
 const TAPS = {
   played: 1,
   notPlayed: 2,
-  refuseGreeting: 2,
-  approveGreeting: 1,
+  greetingRead: 1,
+  greetingNotRead: 2,
   playedFurtherDown: 2,
   closeDoor: 1,
 } as const
@@ -50,7 +50,9 @@ interface Row {
   readonly title: string | null
   readonly status: string
   readonly reason: string | null
-  readonly greeting_state: string | null
+  readonly kind: string
+  readonly greeting_text: string | null
+  readonly attached_to_id: string | null
   readonly settled: boolean
 }
 
@@ -63,6 +65,12 @@ function rowsOfNight(): Row[] {
 const rowOf = (title: string): Row => {
   const found = rowsOfNight().find((row) => row.title === title)
   if (found === undefined) throw new Error(`no request of ${title}`)
+  return found
+}
+/** A greeting order's own row, found by its own words: it has no title of a song's (D203). */
+const greetingOf = (words: string): Row => {
+  const found = rowsOfNight().find((row) => row.greeting_text === words)
+  if (found === undefined) throw new Error(`no greeting of ${words}`)
   return found
 }
 
@@ -103,6 +111,8 @@ async function open(
 
 const songsPath = () => `/venues/${venueId}/songs`
 const card = (page: Page, title: string) => page.getByTestId('set-card').filter({ hasText: title })
+const greetingCard = (page: Page, words: string) =>
+  page.getByTestId('greeting-card').filter({ hasText: words })
 const toast = (page: Page, text: string) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text })
 
@@ -147,20 +157,19 @@ test.describe('the owner works the night', () => {
     await expect(page.getByTestId('set-card')).toHaveCount(3)
     await expect(card(page, 'Set A')).toContainText('3 guests')
     await expect(card(page, 'Set A')).toContainText('From Ana')
-    // A greeting's words are on the card before they are read.
-    await expect(card(page, 'Set B').getByTestId('greeting-text')).toContainText(
-      'Happy birthday Boyan',
-    )
-    await expect(page.getByTestId('greeting-card')).toContainText(
-      'Hello to the table by the window',
-    )
-    // The greetings waiting for his eyes are not in the set, and show their words.
-    await expect(page.getByTestId('to-answer-row')).toHaveCount(2)
-    await expect(page.getByTestId('to-answer-row').first()).toContainText('For Maria, with love')
+    // The greeting orders are a tray of their own (D203): each with its own words, none in the set,
+    // and no song's card carrying any.
+    await expect(page.getByTestId('greeting-card')).toHaveCount(3)
+    await expect(greetingCard(page, 'Hello to the table by the window')).toHaveCount(1)
+    await expect(card(page, 'Set B').getByTestId('greeting-text')).toHaveCount(0)
+    // The song a greeting asks to be read with is a note on the greeting's own card.
+    await expect(
+      greetingCard(page, 'For Maria, with love').getByTestId('greeting-with'),
+    ).toContainText('Gift song')
     // The queue is read by place, and numbered.
-    await expect(page.getByTestId('queue-row')).toHaveCount(5)
+    await expect(page.getByTestId('queue-row')).toHaveCount(6)
     await expect(page.getByTestId('queue-row').first()).toContainText('1')
-    await expect(page.getByTestId('queue-row').first()).toContainText('Queue 001')
+    await expect(page.getByTestId('queue-row').first()).toContainText('Gift song')
     await noSidewaysScroll(page)
     await context.close()
   })
@@ -199,35 +208,47 @@ test.describe('the owner works the night', () => {
     await context.close()
   })
 
-  test('refuses a greeting and keeps the song, in two taps', async ({ browser }) => {
+  // A greeting's own two marks (D203): the same taps as a song's, on the greeting's own card and
+  // against the greeting's own id. The song it names is never marked with it.
+  test('won’t read a greeting in two taps: the menu, then the reason', async ({ browser }) => {
     night()
     const { context, page } = await open(browser, OWNER)
     await openScreen(page)
-    const row = page.getByTestId('to-answer-row').filter({ hasText: 'Gift song' })
-    await row.getByTestId('greeting-refuse').click()
-    await page.getByTestId('greeting-refuse-confirm').click()
-    expect(await taps(page)).toBeLessThanOrEqual(TAPS.refuseGreeting)
-    await expect(toast(page, 'Greeting refused. The song stays in the queue.')).toBeVisible()
-    await expect(page.getByTestId('to-answer-row')).toHaveCount(1)
-    // The song is not marked, and not refused with its greeting: it waits where it was.
-    expect(rowOf('Gift song')).toMatchObject({ greeting_state: 'refused', settled: false })
-    expect(rowOf('Gift song').status).not.toBe('refused')
+    const words = 'For Maria, with love'
+    await greetingCard(page, words).getByTestId('card-not-played').click()
+    await page.getByTestId('reason-not_my_set').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.greetingNotRead)
+    await expect(greetingCard(page, words)).toHaveCount(0)
+    expect(greetingOf(words)).toMatchObject({
+      kind: 'greeting',
+      status: 'not_played',
+      reason: 'not_my_set',
+      settled: true,
+    })
+    // The song it named is not marked and not refused with it: it waits in the queue where it was.
+    expect(rowOf('Gift song')).toMatchObject({ status: 'waiting', settled: false })
     await expect(page.getByTestId('queue-row').filter({ hasText: 'Gift song' })).toHaveCount(1)
     await context.close()
   })
 
-  test('approves a greeting in one tap', async ({ browser }) => {
+  test('reads a greeting out in one tap, and leaves the song it names alone', async ({
+    browser,
+  }) => {
     night()
     const { context, page } = await open(browser, OWNER)
     await openScreen(page)
-    await page
-      .getByTestId('to-answer-row')
-      .filter({ hasText: 'Gift song' })
-      .getByTestId('greeting-approve')
-      .click()
-    expect(await taps(page)).toBeLessThanOrEqual(TAPS.approveGreeting)
-    await expect(toast(page, 'Greeting approved')).toBeVisible()
-    expect(rowOf('Gift song')).toMatchObject({ greeting_state: 'approved', settled: false })
+    const words = 'For Maria, with love'
+    await greetingCard(page, words).getByTestId('card-played').click()
+    expect(await taps(page)).toBeLessThanOrEqual(TAPS.greetingRead)
+    await expect(greetingCard(page, words)).toHaveCount(0)
+    // Its own said-mark settles the greeting and nothing else (D203).
+    expect(greetingOf(words)).toMatchObject({
+      kind: 'greeting',
+      status: 'played',
+      settled: true,
+    })
+    expect(rowOf('Gift song')).toMatchObject({ status: 'waiting', settled: false })
+    await expect(page.getByTestId('greeting-card')).toHaveCount(2)
     await context.close()
   })
 

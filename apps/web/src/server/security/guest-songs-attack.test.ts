@@ -14,7 +14,7 @@
 // budget through `deps.asks ?? songAsks`, and `songAsks` is one instance for the whole module: a
 // test that spent it would leak into whatever ran next. Each call here gets a fresh limiter of the
 // real figures, so nothing below is ever refused for the budget and nothing above is spent. What
-// the budget itself does is `guest-limits.test.ts`'s and `buy-greeting.test.ts`'s.
+// the budget itself does is `guest-limits.test.ts`'s and `order-greeting.test.ts`'s.
 //
 // **What this file does not do.** It does not drive the music service: the chosen song is handed in
 // through the `chooseSong` seam the routes offer, so no attack spends a unit of the platform's key
@@ -32,10 +32,9 @@ import { getPool } from '../db'
 import { VolumeLimiter } from '../guard/network-volume'
 import {
   handleSongAsk,
-  handleSongBuyGreeting,
+  handleSongOrderGreeting,
   handleSongPayment,
   handleSongReport,
-  handleSongResendGreeting,
   handleSongSupport,
   handleSongWithdraw,
   SONG_ASK_LIMITS,
@@ -81,7 +80,7 @@ vi.mock('@/server/log', () => ({
 const SEED = ['restro', 'system', 'attack-seed'] as const
 /** The venue's figures here: a priced venue, so a write that is taken opens a real payment. */
 const REQUEST_MINOR = 500
-const TIED_GREETING_MINOR = 300
+const GREETING_MINOR = 300
 const WORDS = 'Happy birthday, Mira'
 /** The second guest's song: their own request, not a second ask on the first guest's. */
 const SECOND_REF = 'attackSongRefTwo'
@@ -205,10 +204,18 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
     ids({ actionId: randomUUID(), songRequestId: request, ...over })
   const withdrawBody = (over: Record<string, unknown> = {}) =>
     ids({ songRequestId: request, ...over })
-  const resendBody = (over: Record<string, unknown> = {}) =>
-    ids({ songRequestId: request, greetingText: WORDS, ...over })
-  const buyGreetingBody = (over: Record<string, unknown> = {}) =>
-    ids({ actionId: randomUUID(), songRequestId: request, greetingText: WORDS, ...over })
+  /**
+   * The greeting order (D203). Where the other doors name the request itself, this one names the
+   * song the greeting asks to be read with, so an attack that hands the table a `songRequestId`
+   * reaches this door in its own field and is not refused for the schema instead.
+   */
+  const orderGreetingBody = ({ songRequestId, ...over }: Record<string, unknown> = {}) =>
+    ids({
+      actionId: randomUUID(),
+      greetingText: WORDS,
+      attachedToId: songRequestId ?? request,
+      ...over,
+    })
   const reportBody = (over: Record<string, unknown> = {}) =>
     ids({ actionId: randomUUID(), songRequestId: request, reason: 'song', ...over })
 
@@ -218,13 +225,18 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       ['ask', handleSongAsk, 'ask', askBody] as const,
       ['support', handleSongSupport, 'support', supportBody] as const,
       ['withdraw', handleSongWithdraw, 'withdraw', withdrawBody] as const,
-      ['resend-greeting', handleSongResendGreeting, 'resend-greeting', resendBody] as const,
-      ['buy-greeting', handleSongBuyGreeting, 'buy-greeting', buyGreetingBody] as const,
+      ['order-greeting', handleSongOrderGreeting, 'order-greeting', orderGreetingBody] as const,
       ['report', handleSongReport, 'report', reportBody] as const,
     ] as const
 
-  /** The routes that need a session of their own: the ask and the second ask issue one. */
+  /**
+   * The routes that name a request of the guest's own, so a session that is not theirs is what
+   * refuses them. The greeting order is one of them through its attachment (D203), even though it
+   * mints a session of its own as the ask does — which is why the cookie test below leaves it out.
+   */
   const sessionWrites = () => writes().filter(([name]) => name !== 'ask' && name !== 'support')
+  /** The routes that issue a session of their own: a guest may arrive at any of them first. */
+  const ISSUES_SESSION: readonly string[] = ['ask', 'support', 'order-greeting']
 
   /** A song request route's answer, read as JSON with its text kept for the id walk. */
   async function answerOf(response: Response) {
@@ -243,17 +255,17 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
     )
     await owner.query(
       `insert into restro.song_settings
-         (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
-          release_minutes, awaiting_set_size, source, actor, job_id)
+         (tenant_id, venue_id, requests_on, free_requests_on, free_standing_greetings_on,
+          show_guest_names, release_minutes, awaiting_set_size, source, actor, job_id)
        values ($1, $2, true, false, true, true, 90, 1, $3, $4, $5)`,
       [org.tenantId, at.id, ...SEED],
     )
     await owner.query(
       `insert into restro.song_prices
-         (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor,
+         (id, tenant_id, venue_id, request_minor, free_greeting_minor,
           currency, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, null, 'EUR', $6, $7, $8)`,
-      [newId('pl'), org.tenantId, at.id, REQUEST_MINOR, TIED_GREETING_MINOR, ...SEED],
+       values ($1, $2, $3, $4, $5, 'EUR', $6, $7, $8)`,
+      [newId('pl'), org.tenantId, at.id, REQUEST_MINOR, GREETING_MINOR, ...SEED],
     )
     const { rows } = await owner.query<{ timezone: string; ends: string }>(
       `select timezone, service_day_ends_at::text as ends from restro.venues where id = $1`,
@@ -474,8 +486,11 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       ask: 'not_taking',
       support: 'unavailable',
       withdraw: 'request_settled',
-      'resend-greeting': 'request_settled',
-      'buy-greeting': 'request_settled',
+      // Like the second ask: the route reads no door of its own before the command (it calls no
+      // music service), so a venue the organisation does not hold is refused `venue_missing` by
+      // `applyService` itself, before the command's own code runs — and that has no word of the
+      // guest's, so it reaches them as the generic one.
+      'order-greeting': 'unavailable',
       report: 'request_missing',
     }
 
@@ -691,7 +706,9 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
     }, 60_000)
 
     it('a write route that takes nothing sets no cookie at all', async () => {
-      for (const [name, handler, route, body] of sessionWrites()) {
+      for (const [name, handler, route, body] of writes().filter(
+        ([which]) => !ISSUES_SESSION.includes(which),
+      )) {
         const response = await post(handler, route, body(), null)
         expect(response.headers.get('set-cookie'), name).toBeNull()
       }
@@ -700,7 +717,7 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
     it('what the routes log is the venue, and nothing of the guest (D111)', async () => {
       logged.length = 0
       await post(handleSongAsk, 'ask', askBody(), guest)
-      await post(handleSongBuyGreeting, 'buy-greeting', buyGreetingBody(), guest)
+      await post(handleSongOrderGreeting, 'order-greeting', orderGreetingBody(), guest)
       expect(logged.length).toBeGreaterThan(0)
       const text = JSON.stringify(logged)
       for (const value of [

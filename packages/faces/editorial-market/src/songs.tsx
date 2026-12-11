@@ -82,24 +82,25 @@ type State = NonNullable<Binding['state']>
 /**
  * The hold's wording (row 1.22): the same sentence where they decide and while they wait.
  *
- * **On a greeting bought on a song the DJ already has it is the other sentence** (D200): nothing is
- * taken for that song, so the hold is the greeting's alone and the song being played is one of the
- * things that ends it. One piece and one `hold-rule`, because the two are the same promise about
- * the same money.
+ * **On a greeting it is the other sentence** (D203): a greeting is its own order, so what takes its
+ * money is the DJ reading it out and nothing the song does — the song's sentence, which promises
+ * about a song being played, would say the wrong thing there. One piece and one `hold-rule`,
+ * because each is the same promise about the same money.
  */
 function HoldRule({
   words,
   minutes,
-  withDj = false,
+  greeting = false,
 }: {
   readonly words: Words
   readonly minutes: number
-  readonly withDj?: boolean
+  /** This hold is a greeting order's, the with-DJ shortcut's included (D203, D200). */
+  readonly greeting?: boolean
 }) {
   return (
     <div className="sg-hold">
       <p data-testid="hold-rule">
-        {withDj ? words.hold.ruleWithDj(minutes) : words.hold.rule(minutes)}
+        {greeting ? words.hold.ruleGreeting(minutes) : words.hold.rule(minutes)}
       </p>
     </div>
   )
@@ -407,17 +408,19 @@ function WithDj({
     note.current?.focus()
   }, [])
   const price = state.price
-  const tiedMinor = price === null ? null : price.tiedGreetingMinor
-  // **Two gates, and neither of them the song's price** (D169, D196, D200): the venue takes
-  // greetings tied to a song at all, and it either has a price for one or gives that kind away. A
-  // greeting does not ride along free because a song is free, so a venue that gives tied greetings
-  // away and has set no price for one offers this greeting too — which is the venue most willing
-  // to give it.
-  const offer = state.tiedGreetings && (tiedMinor !== null || state.freeTiedGreetings)
-  // Priced where the venue has a price for the tied kind, free where it has none and gives that
-  // kind away: one door either way, as every other greeting on this screen has.
+  const greetingMinor = price === null ? null : price.freeGreetingMinor
+  // **Two gates, and neither of them the song's price** (D169, D196, D200, D203): the venue takes
+  // greetings at all, and it either has a price for one or gives them away. A greeting does not
+  // ride along free because a song is free, and it is one order whichever road it is reached by, so
+  // this offer is the greeting order's own gate and its own price.
+  const offer =
+    state.freeStandingGreetings && (greetingMinor !== null || state.freeStandaloneGreetings)
+  // Priced where the venue has a greeting price, free where it has none and gives greetings away:
+  // one door either way, as every other greeting on this screen has.
   const priceText =
-    price === null || tiedMinor === null ? null : songAmountText(tiedMinor, price.currency, locale)
+    price === null || greetingMinor === null
+      ? null
+      : songAmountText(greetingMinor, price.currency, locale)
   return (
     <Panel label={words.decide.title}>
       <h2 className="sg-chosen">{picked.title}</h2>
@@ -445,8 +448,8 @@ function WithDj({
               className="sg-input sg-area"
               maxLength={SONG_LIMITS.greeting}
               rows={3}
-              value={songs.greeting}
-              onChange={(event) => songs.setGreeting(event.target.value)}
+              value={songs.greetingWords}
+              onChange={(event) => songs.setGreetingWords(event.target.value)}
               aria-describedby={`${id}-greeting-hint`}
             />
             <p id={`${id}-greeting-hint`} className="sg-hint">
@@ -460,22 +463,23 @@ function WithDj({
           )}
           {/* A greeting given away holds nothing, so the hold rule has nothing to say (D196). */}
           {priceText === null ? null : (
-            <HoldRule words={words} minutes={state.releaseMinutes} withDj />
+            <HoldRule words={words} minutes={state.releaseMinutes} greeting />
           )}
           <button
             type="button"
             className="sg-btn"
             data-testid="with-dj-send"
-            disabled={songs.asking || songs.greeting.trim() === ''}
+            disabled={songs.asking || songs.greetingWords.trim() === ''}
             aria-busy={songs.asking}
-            // `buyGreeting`, not `ask`: this guest's backing of the request is already written, by
-            // the tap that offered this, and the ask refuses a session that holds one. What is sold
-            // here is the greeting on that backing row (D200), which is its own command.
+            // `orderGreeting`, not `ask`: the request for this song is already written, by the tap
+            // that offered this, and the ask refuses a session that already holds one. What is
+            // ordered here is a greeting of its own, asking to be read with that song (D203, D200).
             onClick={() => {
               // A greeting the venue gives away has no field to look at and no payment to confirm,
               // so the send never waits on an address.
               if (priceText !== null && email.holdsTheSend()) return
-              songs.buyGreeting(songs.greeting)
+              // The request the tap recorded is the host's to remember, not the screen's.
+              songs.orderGreeting()
             }}
           >
             {songs.asking
@@ -528,8 +532,8 @@ function Decide({
   // hold rule has nothing to say, and the address field would collect one the command throws away
   // (D189 point 8a).
   //
-  // **A greeting does not ride along free because the song is.** The venue says whether the tied
-  // kind may be given away, and says it separately from taking that kind at all (D196 on D169).
+  // **A greeting is not on this step at all** (D203): it is its own order, with its own price and
+  // its own hold, so it is ordered from its own panel and never ridden along on a song's send.
   //
   // **Or the guest chose a free request** where the venue has opened that door (D162, #992): then
   // the ask is that same free ask, whatever the venue's price is, and nothing on the step names
@@ -540,19 +544,9 @@ function Decide({
     price !== null && state.freeRequests && !state.livePaid.includes(picked.providerRef)
   const chosenFree = offerChoice && freeFor === picked.providerRef
   const free = price === null || chosenFree
-  // A greeting rides on this song where the venue takes the tied kind at all (D169) **and** either
-  // has a price for it or gives that kind away (D196). Two gates, never one: a venue that takes no
-  // tied greeting still takes none when it is free, and a venue that has not given the kind away
-  // offers none on a free request. Where it is free the hint names no amount, because there is none.
-  const tiedMinor = price === null ? null : price.tiedGreetingMinor
-  const greetingOn = state.tiedGreetings && (free ? state.freeTiedGreetings : tiedMinor !== null)
-  const greetingPriceText =
-    greetingOn && !free && price !== null && tiedMinor !== null
-      ? songAmountText(tiedMinor, price.currency, locale)
-      : null
-  const withGreeting = greetingOn && songs.greeting.trim() !== ''
-  // Money is integer minor units (rule 8): the total is a sum of two of them, never a float.
-  const total = free ? 0 : songTotalMinor(price, withGreeting)
+  // Money is integer minor units (rule 8). The song is all this step asks for: a greeting is its
+  // own order at its own price (D203), so nothing is added to this one.
+  const total = free || price === null ? 0 : songTotalMinor(price, 'song')
   return (
     <Panel label={words.decide.title}>
       <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
@@ -571,11 +565,7 @@ function Decide({
               type="radio"
               name={`${id}-kind`}
               checked={!chosenFree}
-              onChange={() => {
-                setFreeFor(null)
-                // The same the other way: a greeting only the free request offered goes with it.
-                if (!state.tiedGreetings || price.tiedGreetingMinor === null) songs.setGreeting('')
-              }}
+              onChange={() => setFreeFor(null)}
               aria-describedby={`${id}-kind-paid-hint`}
             />
             <label htmlFor={`${id}-kind-paid`}>
@@ -591,12 +581,7 @@ function Decide({
               type="radio"
               name={`${id}-kind`}
               checked={chosenFree}
-              onChange={() => {
-                setFreeFor(picked.providerRef)
-                // A greeting the free request does not offer is not sent with it: the field goes
-                // away, so the words in it must not travel on the guest's behalf unseen.
-                if (!state.tiedGreetings || !state.freeTiedGreetings) songs.setGreeting('')
-              }}
+              onChange={() => setFreeFor(picked.providerRef)}
               aria-describedby={`${id}-kind-free-hint`}
             />
             <label htmlFor={`${id}-kind-free`}>{words.decide.kindFree}</label>
@@ -631,32 +616,10 @@ function Decide({
           </p>
         </div>
       ) : null}
-      {!greetingOn ? null : (
-        <div className="sg-field">
-          <label className="sg-label" htmlFor={`${id}-greeting`}>
-            {words.decide.greetingLabel}
-          </label>
-          <textarea
-            id={`${id}-greeting`}
-            className="sg-input sg-area"
-            maxLength={SONG_LIMITS.greeting}
-            rows={3}
-            value={songs.greeting}
-            onChange={(event) => songs.setGreeting(event.target.value)}
-            aria-describedby={`${id}-greeting-hint`}
-          />
-          <p id={`${id}-greeting-hint`} className="sg-hint">
-            {greetingPriceText === null
-              ? words.decide.greetingHintFree
-              : words.decide.greetingHint(greetingPriceText)}
-          </p>
-        </div>
-      )}
       {/* The address field is the last field of the step, with only the standing hints — the
           same-song line and the hold rule — between it and the send button, because it is about the
-          payment where the name and the greeting are about what the DJ sees; with greetings off it
-          falls straight after the name. It is not drawn where the request is free (D196), which is
-          `useReceiptEmail`'s own reason. */}
+          payment where the name is about what the DJ sees. It is not drawn where the request is
+          free (D196), which is `useReceiptEmail`'s own reason. */}
       {free ? null : <ReceiptEmail id={id} songs={songs} words={words.decide} email={email} />}
       <p className="sg-hint sg-top-14">
         {free ? words.decide.sameSongFree : words.decide.sameSong}
@@ -727,7 +690,7 @@ function GreetingOnly({
     price === null || price.freeGreetingMinor === null
       ? null
       : songAmountText(price.freeGreetingMinor, price.currency, locale)
-  const empty = songs.standaloneGreeting.trim() === ''
+  const empty = songs.greetingWords.trim() === ''
   return (
     <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
       <h2 id={`${id}-title`}>{words.greetingOnly.title}</h2>
@@ -741,8 +704,8 @@ function GreetingOnly({
           data-song-greeting=""
           maxLength={SONG_LIMITS.greeting}
           rows={3}
-          value={songs.standaloneGreeting}
-          onChange={(event) => songs.setStandaloneGreeting(event.target.value)}
+          value={songs.greetingWords}
+          onChange={(event) => songs.setGreetingWords(event.target.value)}
           aria-describedby={`${id}-greeting-hint`}
         />
         <p id={`${id}-greeting-hint`} className="sg-hint">
@@ -750,13 +713,17 @@ function GreetingOnly({
         </p>
       </div>
       {/* A greeting given away holds nothing, so the hold rule has nothing to say (D196). */}
-      {priceText === null ? null : <HoldRule words={words} minutes={state.releaseMinutes} />}
+      {priceText === null ? null : (
+        <HoldRule words={words} minutes={state.releaseMinutes} greeting />
+      )}
       <button
         type="button"
         className="sg-btn"
         disabled={songs.asking || empty}
         aria-busy={songs.asking}
-        onClick={songs.askGreeting}
+        // No song is named here, so the order carries no attachment: a greeting stands on its own
+        // (D203). Picking one of this phone's songs to send it with is the row's own step.
+        onClick={() => songs.orderGreeting()}
       >
         {songs.asking
           ? words.decide.sending
@@ -769,46 +736,27 @@ function GreetingOnly({
 }
 
 /**
- * What a greeting's own state says on its request's row (D169): the three refusals are one line
- * each, because what is true differs by stage. Null where the row says nothing of the greeting
- * (the money line says it all once a request has ended).
+ * What a greeting row says of itself (D203). A greeting is its own order, so its stage is the row's
+ * own stage and there is no second state to read: it waits, it was read out, or it is over and the
+ * headline says how. Null where the row says nothing of the greeting, and on a song row, which
+ * carries no greeting of its own any more.
  */
 function greetingLine(
   request: SongGuestRequest,
   stage: ReturnType<typeof songStage>,
   words: Words['mine'],
-  canResend: boolean,
-  /** A tied greeting may be sent again now: refused, in the queue, the one re-send unused (D185). */
-  canRetryTied: boolean,
 ): string | null {
-  if (request.greeting === null || stage.kind === 'card') return null
-  if (request.kind === 'greeting') {
-    // Over without a refusal (withdrawn, let go): the money line says it, and nothing was read.
-    if (stage.kind === 'ended' && request.greeting !== 'refused') return null
-    if (request.greeting === 'waiting') return words.greetingWaiting
-    if (request.greeting === 'refused') {
-      return canResend ? words.greetingRefusedAloneRetry : words.greetingRefusedAlone
-    }
-    if (stage.kind === 'played') {
-      // A paid greeting's money line replaces the headline (#762); a free one keeps it.
-      const { outcome } = stage
-      return outcome === 'settling' || outcome === 'taken' || outcome === 'playedNotTaken'
-        ? words.greetingMoney[outcome]
-        : words.greetingRead
-    }
-    if (request.ahead === null) return words.greetingApproved
-    return request.ahead === 0 ? words.greetingNext : words.greetingAhead(request.ahead)
-  }
+  if (request.kind !== 'greeting' || stage.kind === 'card') return null
+  // Over, however it ended: the money line says it, and nothing was read out.
   if (stage.kind === 'ended') return null
-  // After the one re-send the new words wait for the DJ and the song waits with them (D185 3.5).
-  if (request.greeting === 'waiting') {
-    return request.greetingResent ? words.greetingResentWaiting : words.greetingWaiting
+  if (stage.kind === 'played') {
+    // A paid greeting's money line replaces the headline (#762); a free one keeps it.
+    const { outcome } = stage
+    return outcome === 'settling' || outcome === 'taken' || outcome === 'playedNotTaken'
+      ? words.greetingMoney[outcome]
+      : words.greetingRead
   }
-  if (request.greeting === 'approved') return words.greetingApproved
-  if (stage.kind === 'played') return words.greetingRefusedPlayed
-  if (stage.kind === 'with_dj') return words.greetingRefusedWithDj
-  // Only the line that names a step is the one whose step he can take; every other says none.
-  return canRetryTied ? words.greetingRefusedQueuedRetry : words.greetingRefusedQueued
+  return words.greetingWaiting
 }
 
 /**
@@ -844,79 +792,6 @@ function endedMoneyWord(
 }
 
 /**
- * The re-send of a refused tied greeting (D185), on the request's own row: an edit field filled
- * with the words he sent, never the free-standing box, and a send with no price on it, because the
- * song's standing hold already covers the greeting. The hint says before he commits that the song
- * waits for the DJ to check the new words and that the re-send is once only.
- */
-function TiedResend({
-  request,
-  songs,
-  words,
-}: {
-  readonly request: SongGuestRequest
-  readonly songs: Binding
-  readonly words: Words
-}) {
-  const id = useId()
-  const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
-  const sending = songs.resendingTied === request.id
-  const field = useRef<HTMLTextAreaElement>(null)
-  // Opening the form removes the button that had focus from the document, so without this the
-  // focus falls to the page body: it follows him into the field he opened the form to type in.
-  useEffect(() => {
-    if (open) field.current?.focus()
-  }, [open])
-  if (!open) {
-    return (
-      <button
-        type="button"
-        className="sg-quiet"
-        data-testid="greeting-resend"
-        onClick={() => {
-          setText(songs.sentGreetingWords(request.id) ?? '')
-          setOpen(true)
-        }}
-      >
-        {words.mine.greetingResend}
-      </button>
-    )
-  }
-  return (
-    <div className="sg-field" data-testid="greeting-resend-form">
-      <label className="sg-label" htmlFor={`${id}-words`}>
-        {words.greetingOnly.label}
-      </label>
-      <textarea
-        id={`${id}-words`}
-        ref={field}
-        className="sg-input sg-area"
-        data-testid="greeting-resend-field"
-        maxLength={SONG_LIMITS.greeting}
-        rows={3}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        aria-describedby={`${id}-hint`}
-      />
-      <p id={`${id}-hint`} className="sg-hint">
-        {words.mine.resendHint}
-      </p>
-      <button
-        type="button"
-        className="sg-btn"
-        data-testid="greeting-resend-send"
-        disabled={sending || text.trim() === ''}
-        aria-busy={sending}
-        onClick={() => songs.resendTiedGreeting(request.id, text)}
-      >
-        {sending ? words.decide.sending : words.mine.resendSend}
-      </button>
-    </div>
-  )
-}
-
-/**
  * The note for a request he joined (#784), or null. It is drawn only while it explains something the
  * row beside it does not: a paid request's note while the card step is open, a free one's while the
  * request is waiting or with the DJ. Once that ends, however it ends, the row's own line is the only
@@ -937,10 +812,10 @@ function joinedNote(
     return kind === 'waiting' || kind === 'with_dj' ? words.mine.joinedFree : null
   }
   // **The note never names a price on a song the DJ already has** (D200): nothing is taken for that
-  // song, whatever this guest holds for a greeting bought with the tap, so the clause `joined` ends
-  // with is untrue there. `joinedFree` says the rest of the same sentence and no more. Which stages
-  // draw a note at all is #784's rule and is not touched: once the card step is over, the row's own
-  // lines are the only thing speaking.
+  // song, whatever the greeting order beside it holds (D203), so the clause `joined` ends with is
+  // untrue there. `joinedFree` says the rest of the same sentence and no more. Which stages draw a
+  // note at all is #784's rule and is not touched: once the card step is over, the row's own lines
+  // are the only thing speaking.
   if (request.status === 'with_dj') {
     return kind === 'card' ? words.mine.joinedFree : null
   }
@@ -949,9 +824,9 @@ function joinedNote(
 
 /**
  * The reasons this request's own report may name (#530, row 1.18), in Menu design's order. **The
- * list follows the request's kind and never its money state**: a song with no greeting offers
- * *song*, *money* and *other*; a tied greeting adds *greeting*; a greeting on its own has no song
- * that could have not played; a free request took no money, so none can have been taken wrongly.
+ * list follows the request's kind and never its money state**: a song offers *song*, *money* and
+ * *other*; a greeting offers *greeting* in place of *song*, having no song of its own that could
+ * have not played (D203); a free request took no money, so none can have been taken wrongly.
  * These are exactly the three facts the command checks (`reasonCannotApply`), so the screen never
  * offers a reason that would be refused.
  *
@@ -962,7 +837,7 @@ function joinedNote(
 function reportReasons(request: SongGuestRequest): readonly SongReportReason[] {
   return SONG_REPORT_REASONS.filter((reason) => {
     if (reason === 'song') return request.kind !== 'greeting'
-    if (reason === 'greeting') return request.greeting !== null
+    if (reason === 'greeting') return request.kind === 'greeting'
     if (reason === 'money') return !request.isFree
     return true
   })
@@ -1287,7 +1162,7 @@ function Mine({
   greetingsOn,
 }: {
   readonly canAskAgain: boolean
-  /** The venue still takes greetings on their own, at a price: a refused one may be sent again. */
+  /** The venue still takes greetings, at a price or free: another may be ordered (D203). */
   readonly greetingsOn: boolean
   readonly request: SongGuestRequest
   readonly songs: Binding
@@ -1304,35 +1179,11 @@ function Mine({
   const endsText = form === null ? null : songFormEndsText(form.endsAt, state.timeZone, locale)
   // A greeting with no song under it: its own heading and lines, and no song's place or "played".
   const onItsOwn = request.kind === 'greeting'
-  // Is the free-standing greeting panel on the screen right now, for a row that is one? Both of the
-  // row's greeting buttons follow it, so neither promises a step the screen cannot take. With a song
-  // open the panel is not drawn, so neither is a button.
+  // Is the greeting panel on the screen right now, for a row that is one? The row's own greeting
+  // button follows it, so it never promises a step the screen cannot take. With a song open the
+  // panel is not drawn, so neither is the button.
   const greetingPanelDrawn = onItsOwn && greetingsOn && songs.picked === null
-  // A tied greeting's one re-send (D185): refused, still in the queue, unused, and the venue still
-  // takes tied greetings. Nothing else is offered the step, and nothing else's line names it.
-  // Do not test `stage.place` here: a place is a paid-queue position and `songStage` nulls it for a
-  // free request by design, so testing it would deny a free guest his one re-send. `stage.kind ===
-  // 'waiting'` already means in the queue and not with the DJ, which is what the service checks.
-  const canRetryTied =
-    !onItsOwn &&
-    state.tiedGreetings &&
-    request.greeting === 'refused' &&
-    !request.greetingResent &&
-    stage.kind === 'waiting'
-  const line = greetingLine(request, stage, words.mine, greetingPanelDrawn, canRetryTied)
-  /**
-   * **This row is a greeting this phone bought on a song the DJ already had** (D200), as far as the
-   * screen can tell: the row the last ask joined, on a song that ask found in the DJ's set. Both
-   * lines it chooses are about this guest's own money, so all three tests are needed — a song with
-   * the DJ can have its asker still at their own card step, and a guest who joined a song still
-   * waiting can be at theirs when the DJ takes it, and for both of them the money is the song's.
-   *
-   * The read says nothing of **whose** greeting a row's money is: it carries the asker's greeting
-   * state for every row of the song. So this is the screen's own memory of the tap, and a guest who
-   * reloads the page reads the ordinary lines again until the read can say it.
-   */
-  const greetingWithDj =
-    request.status === 'with_dj' && songs.withDj !== null && songs.joined === request.id
+  const line = greetingLine(request, stage, words.mine)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
       <p className="sg-song">
@@ -1351,7 +1202,7 @@ function Mine({
               {/* The card step of a greeting bought on a song the DJ already has pays for the
                   greeting (D200), and the ordinary line's promise that the request now joins the
                   queue is untrue of it: the DJ has the song already. */}
-              <p>{greetingWithDj ? words.card.textGreeting : words.card.text}</p>
+              <p>{onItsOwn ? words.card.textGreeting : words.card.text}</p>
               {endsText === null ? null : <p className="sg-hint">{words.card.by(endsText)}</p>}
               {songs.payForm === undefined ? null : (
                 <div className="sg-form" data-testid="song-card-form">
@@ -1385,34 +1236,15 @@ function Mine({
         </p>
       ) : null}
       {line === null ? null : (
-        <p data-testid="greeting-line" data-greeting={request.greeting} role="status">
+        <p data-testid="greeting-line" role="status">
           {line}
         </p>
       )}
-      {greetingPanelDrawn && request.greeting === 'refused' ? (
-        <button
-          type="button"
-          className="sg-quiet"
-          data-testid="greeting-resend"
-          onClick={() => {
-            songs.resendGreeting(request.id)
-            // The words are back in the field: the focus follows them, so he can edit at once.
-            setTimeout(() => {
-              const field = document.querySelector<HTMLElement>('[data-song-greeting]')
-              field?.focus()
-              field?.scrollIntoView?.({ block: 'center' })
-            }, 0)
-          }}
-        >
-          {words.mine.greetingResend}
-        </button>
-      ) : null}
-      {canRetryTied ? <TiedResend request={request} songs={songs} words={words} /> : null}
       {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
       !request.ownFree ? (
-        <HoldRule words={words} minutes={state.releaseMinutes} withDj={greetingWithDj} />
+        <HoldRule words={words} minutes={state.releaseMinutes} greeting={onItsOwn} />
       ) : null}
-      {stage.kind === 'ended' && !(onItsOwn && request.greeting === 'refused') ? (
+      {stage.kind === 'ended' ? (
         <div>
           <p className="sg-place">
             {endedMoneyWord(
@@ -1444,9 +1276,7 @@ function Mine({
           ) : null}
         </div>
       ) : null}
-      {greetingPanelDrawn &&
-      request.greeting !== 'refused' &&
-      (stage.kind === 'played' || stage.kind === 'ended') ? (
+      {greetingPanelDrawn && (stage.kind === 'played' || stage.kind === 'ended') ? (
         <button
           type="button"
           className="sg-quiet"

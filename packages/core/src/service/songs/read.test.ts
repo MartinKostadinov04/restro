@@ -3,13 +3,14 @@
 // without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
 //
 // It proves four things the screen leans on:
-// 1. the set, the queue behind it and the greetings waiting for his eyes are told apart, and the
-//    set carries no place (its order is a neutral one, never the order it filled in);
+// 1. the set, the queue behind it and the tray of greetings waiting to be read are told apart, and
+//    the set carries no place (its order is a neutral one, never the order it filled in);
 // 2. the night's arithmetic (waiting against played) follows a play-mark, and an undone one;
 // 3. a role without `songs.queue` is refused, a waiter's included: a DJ account reads the queue and
 //    never a bill, and the door is shown only to the roles holding the ordering pause (D171);
-// 4. a refused greeting leaves its song in the set with its own money still held (the ticket's
-//    acceptance), and a mis-tap undone leaves no capture and no Log line claiming one.
+// 4. a greeting the DJ will not read lets the greeting's own money go and leaves the song it asked
+//    to be read with alone — its place and its own hold both (D203) — and a mis-tap undone leaves
+//    no capture and no Log line claiming one.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -36,6 +37,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
   let waiterId: string
   const songs = new Map<string, string>()
   const requests = new Map<string, string>()
+  let greetingId: string
 
   const guest = (): ServiceContext => ({
     tenantId: world.tenantId,
@@ -75,7 +77,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
   }
   const titlesOf = (list: readonly { title: string | null }[]) => list.map((row) => row.title)
 
-  async function ask(who: string, title: string, greeting?: string): Promise<string> {
+  async function ask(who: string, title: string): Promise<string> {
     const details = await accepted(
       {
         type: 'song_request.ask',
@@ -83,13 +85,28 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
         sessionHash: sessionOf(who),
         songId: songs.get(title),
         handleHash: handleOf(who),
-        ...(greeting === undefined ? {} : { greetingText: greeting }),
       },
       guest(),
     )
     const id = details.songRequestId as string
     requests.set(title, id)
     return id
+  }
+
+  /** A greeting of its own (D203), with one of this guest's own songs to be read with or none. */
+  async function orderGreeting(who: string, words: string, attachedToId?: string): Promise<string> {
+    const details = await accepted(
+      {
+        type: 'song_request.order_greeting',
+        actionId: randomUUID(),
+        sessionHash: sessionOf(who),
+        greetingText: words,
+        handleHash: handleOf(`greeting-${who}`),
+        ...(attachedToId === undefined ? {} : { attachedToId }),
+      },
+      guest(),
+    )
+    return details.songRequestId as string
   }
 
   beforeAll(async () => {
@@ -144,13 +161,15 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
     )
     await accepted({ type: 'songs.open_door' }, person(ownerId))
     await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 2 }, person(djId))
-    // Bravo then Alpha fill the set of two; Charlie and Echo wait behind it; Delta's greeting waits
-    // for his eyes (it stays out of the set until he answers).
+    // Bravo then Alpha fill the set of two; Charlie, Delta and Echo wait behind it. Delta's guest
+    // also orders a greeting to be read with their song: its own row, in its own tray, holding
+    // nothing back (D203).
     await ask('bravo', 'Bravo')
     await ask('alpha', 'Alpha')
     await ask('charlie', 'Charlie')
-    await ask('delta', 'Delta', 'Happy birthday Ana')
+    await ask('delta', 'Delta')
     await ask('echo', 'Echo')
+    greetingId = await orderGreeting('delta', 'Happy birthday Ana', requests.get('Delta'))
   }, 180_000)
 
   afterAll(async () => {
@@ -172,18 +191,26 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
     }
   })
 
-  it('tells the set, the queue behind it and the greeting waiting for his eyes apart', async () => {
+  it('tells the set, the queue behind it and the tray of greetings apart', async () => {
     const read = await readAs(djId)
     // The set is read in a neutral order (by title), never the order it filled in (Bravo came first).
     expect(titlesOf(read.set)).toEqual(['Alpha', 'Bravo'])
-    expect(titlesOf(read.queue)).toEqual(['Charlie', 'Echo'])
-    expect(titlesOf(read.toAnswer)).toEqual(['Delta'])
-    expect(read.toAnswer[0]?.greetingText).toBe('Happy birthday Ana')
-    expect(read.greetings).toEqual([])
+    // The song a greeting asks to be read with waits in the queue like any other (D203).
+    expect(titlesOf(read.queue)).toEqual(['Charlie', 'Delta', 'Echo'])
+    expect(read.queue.map((row) => row.kind)).toEqual(['song', 'song', 'song'])
+    // The greeting is its own row, in its own tray, with the song it asks to be read with on it.
+    expect(read.greetings).toHaveLength(1)
+    expect(read.greetings[0]).toMatchObject({
+      id: greetingId,
+      kind: 'greeting',
+      greetingText: 'Happy birthday Ana',
+      attachedTo: { songRequestId: requests.get('Delta'), title: 'Delta' },
+    })
     expect(read).toMatchObject({
       requestsOn: true,
       requestsOpen: true,
       awaitingSetSize: 2,
+      // The night's two numbers are the songs' (D203): a greeting is not a song waiting to play.
       waiting: 5,
       played: 0,
       mayDoor: true,
@@ -217,19 +244,22 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
     expect(dj).toMatchObject({ ok: true })
   })
 
-  it('a refused greeting leaves its song in the queue with its own money still held', async () => {
+  it('a greeting the DJ will not read ends it alone, and leaves its song untouched', async () => {
     const delta = requests.get('Delta') as string
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: delta }, person(djId))
-    const [after] = await rows(
-      'select status, greeting_state from restro.song_requests where id = $1',
-      [delta],
+    await accepted(
+      { type: 'songs.mark_not_played', songRequestId: greetingId, reason: 'not_for_tonight' },
+      person(djId),
     )
-    expect(after).toMatchObject({ greeting_state: 'refused' })
-    expect(after?.status).not.toBe('refused')
+    const [greeting] = await rows('select status, kind from restro.song_requests where id = $1', [
+      greetingId,
+    ])
+    expect(greeting).toMatchObject({ status: 'not_played', kind: 'greeting' })
     const read = await readAs(djId)
-    expect(read.toAnswer).toEqual([])
-    // The song stays: behind the full set, with the song's own hold still standing.
+    expect(read.greetings).toEqual([])
+    // The song is a request of its own: its place behind the full set and its own hold both stand.
     expect(titlesOf(read.queue)).toEqual(['Charlie', 'Delta', 'Echo'])
+    const [song] = await rows('select status from restro.song_requests where id = $1', [delta])
+    expect(song).toMatchObject({ status: 'waiting' })
     const [payment] = await rows(`select state from restro.payments where song_request_id = $1`, [
       delta,
     ])
@@ -277,7 +307,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
     expect(titlesOf(after.set)).toEqual(['Bravo', 'Charlie'])
   })
 
-  it('a song whose greeting was refused takes its place in the set when there is room', async () => {
+  it('a song a greeting asked to be read with takes its place in the set like any other', async () => {
     await accepted(
       { type: 'songs.mark_played', songRequestId: requests.get('Bravo') as string },
       person(djId),
@@ -285,6 +315,8 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
     const read = await readAs(djId)
     expect(titlesOf(read.set)).toEqual(['Charlie', 'Delta'])
     expect(titlesOf(read.queue)).toEqual(['Echo'])
+    // A greeting never enters the set or the queue, whatever its song does (D203).
+    expect([...read.set, ...read.queue].map((row) => row.kind)).not.toContain('greeting')
   })
 
   it('reads the closed door, and the night’s own count, after the door is shut', async () => {

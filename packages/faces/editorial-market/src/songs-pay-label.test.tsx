@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The pay button's own label is the figure a guest meets before the card (#735): it must be the
-// amount held, once. A song at 5.00 with a 2.00 greeting holds 7.00; a greeting on its own at 2.00
-// holds 2.00. The prices differ from each other, so a double count cannot pass by coincidence.
+// amount held, once: a song's request holds the song's price, and a greeting's order the
+// greeting's (D203). The two differ, so a double count cannot pass by coincidence.
 import { type SongsBinding, type SongsState, songAmountText } from '@restro/shell'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,10 +17,8 @@ const ID = 'sq_0123456789abcdefABCDEF' as Mine['id']
 const stateWith = (mine: Mine): SongsState => ({
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 200, freeGreetingMinor: 200, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 200, currency: 'EUR' },
   freeStandingGreetings: true,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -42,8 +40,7 @@ const row = (over: Partial<Mine>): Mine => ({
   ownFree: over.isFree ?? false,
   status: 'waiting',
   place: null,
-  greeting: 'waiting',
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: 'awaiting_guest',
   reason: null,
@@ -78,16 +75,9 @@ function labelOf(mine: Mine): string {
     setName: vi.fn(),
     email: '',
     setEmail: vi.fn(),
-    greeting: '',
-    setGreeting: vi.fn(),
-    standaloneGreeting: '',
-    setStandaloneGreeting: vi.fn(),
-    askGreeting: vi.fn(),
-    resendGreeting: vi.fn(),
-    sentGreetingWords: () => undefined,
-    resendTiedGreeting: vi.fn(),
-    resendingTied: null,
-    buyGreeting: vi.fn(),
+    greetingWords: '',
+    setGreetingWords: vi.fn(),
+    orderGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,
     refusal: null,
@@ -117,13 +107,13 @@ function labelOf(mine: Mine): string {
 }
 
 describe('the pay button’s label', () => {
-  it('is the whole hold for a song with a greeting: 7.00, not 9.00', () => {
+  it('is the request’s own hold, once: 7.00, not 14.00', () => {
     const label = labelOf(row({ amountMinor: 700 }))
     expect(label).toContain(songAmountText(700, 'EUR', 'en_US'))
-    expect(label).not.toContain(songAmountText(900, 'EUR', 'en_US'))
+    expect(label).not.toContain(songAmountText(1400, 'EUR', 'en_US'))
   })
 
-  it('is the greeting’s price once for a greeting on its own: 2.00, not 4.00', () => {
+  it('is the greeting’s price once for a greeting of its own: 2.00, not 4.00', () => {
     const label = labelOf(row({ kind: 'greeting', title: null, artist: null, amountMinor: 200 }))
     expect(label).toContain(songAmountText(200, 'EUR', 'en_US'))
     expect(label).not.toContain(songAmountText(400, 'EUR', 'en_US'))

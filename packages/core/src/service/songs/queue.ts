@@ -1,4 +1,4 @@
-// The DJ's taps on the queue (ticket #521; D164, D167, D169).
+// The DJ's taps on the queue (ticket #521, #1086; D164, D167, D203).
 //
 // D164 kept the DJ's free choice inside the awaiting-play set and paid for it openly: "the system
 // can no longer infer which song he just played, so each card carries *played* and *didn't play*,
@@ -15,24 +15,21 @@
 // refund (decision log row 1.18). It has no undo: the money is already going back, so there is
 // nothing for an undo to put back. D164's undo is of a start, and only a start.
 //
-// **A greeting is approved or refused, with nothing in between** (D169). Refusing the words of a
-// greeting tied to a song keeps the song: only the greeting's own share is left behind when the
-// song's money is taken (`songCaptureMinor`). Refusing a free-standing greeting ends it, because
-// the words were the whole of it.
+// **The same two taps answer a greeting** (D203, which supersedes D185 and the greeting parts of
+// D169, D199 and D200). A greeting is its own order, so the play-mark is its said-mark — the one
+// thing that takes its money — and "didn't play" is the refusal that lets the money go at once. A
+// refused greeting is simply ordered again, which the guest does from their own side: there is no
+// revision loop and no DJ typing to a stranger.
 //
-// **There are two kinds of greeting and two commands for them** (D200, #1028): the asker's, which
-// lives on the request, and one a backer bought on a song the DJ already has, which lives on their
-// own `song_supports` row. `answerSongGreeting` serves the first and `answerBackersSongGreeting`
-// the second, and neither reads the other's state — that separation is D200's rule, and one command
-// taking either id is how it would be broken.
+// So nothing here reads words at all. There is no answer that is a state and no money, no greeting
+// state on a request or on a backing, and no mark of one kind standing in for another's.
 
-import { songRequests, songSupports } from '@restro/db'
-import { and, eq, sql } from 'drizzle-orm'
+import { songRequests } from '@restro/db'
+import { eq, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import {
-  backingById,
   fillAwaitingSet,
   leaveAwaitingSet,
   lockRequestOnItsNight,
@@ -41,7 +38,6 @@ import {
   owePaymentStepsOf,
   recordSongPlayed,
   refuse,
-  requestOfBacking,
   restateStandingMoney,
   type SongReason,
 } from './rows'
@@ -56,23 +52,10 @@ export interface MarkNotPlayedRequest extends MarkSongRequest {
   readonly reason: SongReason
 }
 
-/** His answer to a greeting's wording (D169): approve or refuse, and nothing in between. */
-export interface AnswerGreetingRequest extends MarkSongRequest {
-  readonly approve: boolean
-}
-
 /**
- * The DJ's answer to a greeting a **backer** bought (D200), named by that backing's own `sb_`
- * id and never by the request's: the row is keyed by the guest's session hash, which is the whole of their
- * identity (D165) and may never reach the DJ's screen (rule 3), so this id is the only handle
- * there is.
+ * Marks a request played: the one command in the feature that can lead to money being taken. On a
+ * greeting it is the said-mark, and the whole of its hold is what it takes (D203).
  */
-export interface AnswerBackingGreetingRequest {
-  readonly songBackingId: string
-  readonly approve: boolean
-}
-
-/** Marks a request played: the one command in the feature that can lead to money being taken. */
 export async function markSongPlayed(
   stx: ServiceTx,
   command: MarkSongRequest,
@@ -85,9 +68,9 @@ export async function markSongPlayed(
     return accepted(null, { details: { songRequestId: request.id, status: 'played' } })
   }
   if (request.settledAt !== null) return refuse('request_settled')
-  // Nothing of a greeting is read before the DJ has seen its words and approved them (D167's
-  // condition): a mark cannot stand in for the answer, so a greeting still waiting is refused.
-  if (request.greetingState === 'waiting') return refuse('greeting_unanswered')
+  // Nothing a guest typed reaches the room before the DJ has seen it (D167's condition), and this
+  // mark **is** that seeing on a greeting: the DJ has the words in front of them and taps to say
+  // they read them out (D203). So there is nothing to check here beyond the row's own state.
   const settings = await lockSongSettingsOrCreate(stx)
 
   await stx.tx
@@ -213,150 +196,4 @@ export async function undoSongMark(
   // The set takes it back at once, which is what the DJ expects to see after a mis-tap.
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, { details: { songRequestId: request.id, status: 'waiting' } })
-}
-
-/**
- * Answers a greeting's wording (D169). Approving lets the request into the awaiting-play set; a
- * refusal says "change the wording and send it again", which the guest does from his own side —
- * there is no revision loop and no DJ typing to a stranger.
- */
-export async function answerSongGreeting(
-  stx: ServiceTx,
-  command: AnswerGreetingRequest,
-): Promise<ServiceResult> {
-  const locked = await lockRequestOnItsNight(stx, command.songRequestId)
-  if ('refusal' in locked) return refuse(locked.refusal)
-  const { night, request } = locked
-  if (request.greetingText === null || request.greetingState === null) return refuse('no_greeting')
-  if (request.greetingState !== 'waiting') {
-    if (request.greetingState === (command.approve ? 'approved' : 'refused')) {
-      return accepted(null, {
-        details: { songRequestId: request.id, greetingState: request.greetingState },
-      })
-    }
-    return refuse('greeting_answered')
-  }
-  if (request.settledAt !== null) return refuse('request_settled')
-  const settings = await lockSongSettingsOrCreate(stx)
-  const greetingState = command.approve ? 'approved' : 'refused'
-  // A free-standing greeting refused is the end of it: the words were the whole request. A tied one
-  // refused keeps its song, which still plays and still pays its own price (D169).
-  const endsTheRequest = !command.approve && request.kind === 'greeting'
-
-  await stx.tx
-    .update(songRequests)
-    .set({
-      greetingState,
-      greetingBy: stx.provenance.actor,
-      greetingAt: sql`now()`,
-      ...(endsTheRequest
-        ? {
-            status: 'refused',
-            reason: 'greeting_refused' satisfies SongReason,
-            settledAt: sql`now()`,
-            releaseBy: null,
-          }
-        : {}),
-      ...stx.provenance,
-      updatedAt: sql`now()`,
-    })
-    .where(eq(songRequests.id, request.id))
-  if (endsTheRequest) await leaveAwaitingSet(stx, request.id)
-  // The words themselves are never in the Log (rule 3, D111): the state and the id, nothing else.
-  await stx.log({
-    kind: 'song_request.greeting',
-    songRequestId: request.id,
-    fromState: 'waiting',
-    toState: greetingState,
-    details: { requestKind: request.kind },
-  })
-  if (endsTheRequest) {
-    await stx.log({
-      kind: 'song_request.status',
-      songRequestId: request.id,
-      fromState: request.status,
-      toState: 'refused',
-      reason: 'greeting_refused',
-      details: { supporters: request.supporters },
-    })
-  }
-  // A refused greeting on a song changes what the capture will take, so the worker is told either
-  // way: it holds the step until the song is marked (`songPaymentStep`).
-  if (!command.approve) await owePaymentStepsOf(stx, request.id)
-  await fillAwaitingSet(stx, night, settings)
-  return accepted(null, { details: { songRequestId: request.id, greetingState } })
-}
-
-/**
- * Answers a greeting of a **backer's own** (D200): a guest who taps to back a song the DJ already
- * has pays nothing for the song and may buy a greeting to go with it, and those words live on
- * their own `song_supports` row. Until this command there was nothing that could write that row's
- * state, so the offer D200 made sold nothing: the hold was always released and the words never
- * reached the room (#1028).
- *
- * **It is a command of its own, and `answerSongGreeting` is left exactly as it was.** D200's rule
- * is that the two greeting states are never read for each other — the asker's being refused must
- * not reduce a backer's hold, nor the reverse — and one command serving both ids is how that rule
- * gets broken. So this one writes `song_supports` and nothing else, and the request's own greeting
- * is not read here at all.
- *
- * **Nothing of the song moves.** A backer's greeting gates nothing: the song was already with the
- * DJ when the words arrived, it may be played with them still unread, and a refusal leaves it in
- * the DJ's set. So there is no fill of the awaiting-play set and no status to write — only the
- * answer,
- * and the worker told to look at this guest's own hold again.
- */
-export async function answerBackersSongGreeting(
-  stx: ServiceTx,
-  command: AnswerBackingGreetingRequest,
-): Promise<ServiceResult> {
-  // The request first, so the night's row and then the request are locked in the fixed order
-  // (`lock-order.ts`); the backing is read under them, as the capture path reads one.
-  const requestId = await requestOfBacking(stx, command.songBackingId)
-  if (requestId === null) return refuse('backing_missing')
-  const locked = await lockRequestOnItsNight(stx, requestId)
-  if ('refusal' in locked) return refuse('backing_missing')
-  const { request } = locked
-  const backing = await backingById(stx, command.songBackingId)
-  if (backing === null) return refuse('backing_missing')
-  if (backing.greetingText === null || backing.greetingState === null) {
-    return refuse('backing_no_greeting')
-  }
-  if (backing.greetingState !== 'waiting') {
-    // The same answer again finds it done and says so; the opposite one is refused, because a
-    // greeting is answered once and there is no revision loop (D169).
-    if (backing.greetingState === (command.approve ? 'approved' : 'refused')) {
-      return accepted(null, {
-        details: { songBackingId: backing.id, greetingState: backing.greetingState },
-      })
-    }
-    return refuse('greeting_answered')
-  }
-  if (request.settledAt !== null) return refuse('request_settled')
-  const greetingState = command.approve ? 'approved' : 'refused'
-
-  await stx.tx
-    .update(songSupports)
-    .set({
-      greetingState,
-      greetingBy: stx.provenance.actor,
-      greetingAt: sql`now()`,
-      ...stx.provenance,
-    })
-    .where(and(eq(songSupports.tenantId, stx.tenantId), eq(songSupports.id, backing.id)))
-  // The words themselves are never in the Log (rule 3, D111), and nor is the guest: the backing's
-  // own id, the request it is on and the state, and nothing else (D189 point 8).
-  await stx.log({
-    kind: 'song_support.greeting',
-    songRequestId: request.id,
-    ...(backing.paymentId === null ? {} : { paymentId: backing.paymentId }),
-    fromState: 'waiting',
-    toState: greetingState,
-    details: { backingId: backing.id },
-  })
-  // Only this guest's own hold is affected, so only their payment is handed back to the worker: a
-  // refusal of these words cannot change what anybody else's hold owes (D200). The worker holds the
-  // step until the song is marked, as it does for every other hold of a song with the DJ.
-  if (!command.approve && backing.paymentId !== null) stx.owePaymentStep(backing.paymentId)
-  return accepted(null, { details: { songBackingId: backing.id, greetingState } })
 }

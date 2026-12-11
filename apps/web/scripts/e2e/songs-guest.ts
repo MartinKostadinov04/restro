@@ -3,8 +3,9 @@
 // guard skips such folders; a fixture is not app code). Run by the test itself, as the database
 // owner, after `seed-songs-guest-e2e.ts seed`:
 //
-//   night   the venue takes requests: the door open, one price (5.00 EUR, a greeting 3.00 EUR), tied
-//           greetings on, names shown, a connected payment account of the simulated provider (the
+//   night   the venue takes requests: the door open, one price (5.00 EUR), names shown, and no
+//           greetings at all — its own switch for them is off, so a greeting order (D203) is not
+//           offered here; a connected payment account of the simulated provider (the
 //           e2e worker's engine knows it: `WORKER_PAYMENTS_SIM_ACCOUNT`), and three songs already
 //           in our own table, so the search needs no key and calls no service.
 //   closed  the same with the door closed.
@@ -65,7 +66,7 @@ try {
 
   if (state === 'read') {
     const requests = await owner.query(
-      `select s.title, r.status, r.reason, r.greeting_text, r.greeting_state, r.is_free,
+      `select s.title, r.status, r.reason, r.kind, r.greeting_text, r.attached_to_id, r.is_free,
               r.amount_minor::int as amount_minor, r.supporters, r.guest_name
          from restro.song_requests r left join restro.songs s on s.id = r.song_id
         where r.venue_id = $1 and r.service_date = $2 order by r.asked_at`,
@@ -143,7 +144,7 @@ async function write(
   open: boolean,
   /** D196's venue: no price row and no payment account, so every request it takes is free. */
   noPrice = false,
-  /** #994: the venue gives greetings away too, both kinds (the switches default to off). */
+  /** #994: the venue takes greetings and gives them away (the switches default to off). */
   freeGreetings = false,
 ) {
   await owner.query(

@@ -56,9 +56,9 @@ export interface SetAwaitingSetSizeRequest {
 /** The venue's prices, all three at once: a change writes one new current row (D162 point 4). */
 export interface SetSongPricesRequest {
   readonly requestMinor: number
-  /** The price of a greeting tied to a song, or null where the venue takes none (D169). */
+  /** What D169 priced a greeting tied to a song at; nothing prices a greeting from it (D203). */
   readonly tiedGreetingMinor: number | null
-  /** The price of a free-standing greeting, or null where the venue takes none (D169). */
+  /** The price of a greeting order, or null where the venue takes none (D203). */
   readonly freeGreetingMinor: number | null
 }
 
