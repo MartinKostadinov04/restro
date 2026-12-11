@@ -44,6 +44,7 @@ import {
 import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm'
 
 import { guestEventCountsOfDay } from '../events'
+import { CLEARED_AT_DAY_CLOSE } from './alert-delivery'
 import { ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { appendLogEntry, recordRetainUntil, tableOfAlert } from './log'
@@ -306,9 +307,6 @@ export async function funnelTotals(
     posAnswerSeconds: median === null || median === undefined ? null : Number(median),
   }
 }
-
-/** What an alert's `details.clearedAt` and its Log line's `at` say: the day's close cleared it. */
-export const CLEARED_AT_DAY_CLOSE = 'day_close'
 
 /**
  * Locks the day's open venue alerts the close clears: not a pause (it ends by itself), not a
