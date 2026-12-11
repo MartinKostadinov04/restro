@@ -1,7 +1,9 @@
 // What changed between two snapshots (brief S3-05, the Publish tab's "changes waiting"): items
 // added, hidden or removed, prices and names changed, any other change of an item, and the parts
-// of the menu outside the items (look, sections, texts, languages, tags, choices). Pure.
-// SH-01: the theme and the design (D129) count as the look, the guest services as the menu.
+// of the menu outside the items (look, sections, texts, guest features, languages, tags, choices).
+// Pure.
+// SH-01: the theme and the design (D129) count as the look; the guest services are their own
+// area (#1039), not the menu's title or introduction.
 //
 // A snapshot has no hidden items, so "hidden" and "removed" are the same thing here: an item the
 // live snapshot shows and the next one would not. That is exactly what V11 counts, so the list is
@@ -33,7 +35,7 @@ export interface DiffRename {
 }
 
 /** The parts of a snapshot outside the items that can differ. */
-export const DIFF_AREAS = ['look', 'sections', 'menu', 'languages', 'tags'] as const
+export const DIFF_AREAS = ['look', 'sections', 'menu', 'features', 'languages', 'tags'] as const
 export type DiffArea = (typeof DIFF_AREAS)[number]
 
 export interface SnapshotDiff {
@@ -191,12 +193,14 @@ export function diffSnapshots(live: MenuSnapshot | null, next: MenuSnapshot): Sn
       ),
     sections: () =>
       !same(sectionsView(live, common, commonSections), sectionsView(next, common, commonSections)),
-    // The menu's own texts and the guest services it offers (D71).
+    // The menu's own texts.
     menu: () =>
       !same(
-        [live.menu.title, live.menu.intro, live.menu.availability, live.features ?? null],
-        [next.menu.title, next.menu.intro, next.menu.availability, next.features ?? null],
+        [live.menu.title, live.menu.intro, live.menu.availability],
+        [next.menu.title, next.menu.intro, next.menu.availability],
       ),
+    // The guest services the menu offers (D71).
+    features: () => !same(live.features ?? null, next.features ?? null),
     languages: () =>
       !same(
         [live.locales, live.currency, live.field_types],

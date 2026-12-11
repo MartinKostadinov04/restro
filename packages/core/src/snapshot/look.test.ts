@@ -234,7 +234,7 @@ describe('menu-snapshot/1 stays readable (parser first)', () => {
   })
 })
 
-describe('diffSnapshots: the look and the menu areas', () => {
+describe('diffSnapshots: the look and the guest features areas', () => {
   const live = () => snapshotOf(context({ design: DESIGN, features: FEATURES }))
 
   it('counts a change of the design as the look, and the layout with it', () => {
@@ -247,9 +247,9 @@ describe('diffSnapshots: the look and the menu areas', () => {
     expect(diffSnapshots(live(), next).areas).toEqual(['look'])
   })
 
-  it('counts a guest service change as the menu', () => {
+  it('counts a guest service change as the guest features, not the menu', () => {
     const next = snapshotOf(context({ design: DESIGN, features: { ...FEATURES, pay: true } }))
-    expect(diffSnapshots(live(), next).areas).toEqual(['menu'])
+    expect(diffSnapshots(live(), next).areas).toEqual(['features'])
   })
 
   it('counts dropping a published template as the look', () => {
@@ -265,7 +265,7 @@ describe('diffSnapshots: the look and the menu areas', () => {
     delete before.theme.roles
     delete before.theme.scheme
     before.snapshot.hash = '0'.repeat(64)
-    expect(diffSnapshots(before as never, snapshotOf()).areas).toEqual(['look', 'menu'])
+    expect(diffSnapshots(before as never, snapshotOf()).areas).toEqual(['look', 'features'])
   })
 })
 

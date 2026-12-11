@@ -3,6 +3,7 @@
 // of the admin: the proxy sends a visitor without a session to /login, and this page checks the
 // session and the venue itself (`venuePageGuard`). A shared device has no Studio and is sent to
 // Tonight (D122). Any other member of the organisation may look; owners and admins may change it.
+// Its header carries the venue header's Publish bar (#1039): Done saves the design, Publish sends it.
 // The guard answers before anything streams, and the skeleton shows only after it (no `loading.tsx`,
 // which would send a 200 before a 404).
 import { getTranslations } from 'next-intl/server'
@@ -10,11 +11,14 @@ import { Suspense } from 'react'
 
 import { DesignPage } from '@/design/design-page'
 import { DesignSkeleton } from '@/design/design-skeleton'
+import { PagePublishBar } from '@/publish/venue-header'
 import { getAssetStore } from '@/server/assets'
 import { composerMenusOf } from '@/server/composer/menu'
 import { getPool } from '@/server/db'
 import { loadDesign } from '@/server/design/service'
 import { loadMyStyles } from '@/server/design/styles'
+import { guestPathOf } from '@/server/publish/summary'
+import { canPublishMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { type VenuePageContext, venuePageGuard } from '@/server/venue-page-guard'
 import { getVenue } from '@/server/venues'
@@ -48,10 +52,11 @@ async function LoadedDesignPage({
   context: VenuePageContext
   menu: string | string[] | undefined
 }) {
-  const [initial, myStyles, { current }] = await Promise.all([
+  const [initial, myStyles, { current }, guestPath] = await Promise.all([
     loadDesign(getPool(), organization.id, venue, getAssetStore, organization.role),
     loadMyStyles(getPool(), organization.id, venue.id),
     composerMenusOf(organization.id, venue.id, menu),
+    guestPathOf(getPool(), organization.id, venue.slug),
   ])
   return (
     <DesignPage
@@ -60,6 +65,15 @@ async function LoadedDesignPage({
       initial={initial}
       myStyles={myStyles}
       menuId={current?.id ?? null}
+      publishBar={
+        // The venue header's Publish bar (#1039), so a saved design is published from here.
+        <PagePublishBar
+          tenantId={organization.id}
+          venueId={venue.id}
+          guestPath={guestPath}
+          canPublish={canPublishMenu(organization.role)}
+        />
+      }
     />
   )
 }

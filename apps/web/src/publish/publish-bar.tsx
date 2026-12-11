@@ -6,10 +6,11 @@
 // areas it is routed to in brackets (the live menu says "venue address") and its change count;
 // a row that cannot be published is greyed with the reason. Either way a confirmation lists the
 // changes before anything is published. "Open the guest page" stands beside it, off while the
-// address is switched off.
+// address is switched off. A page with a primary action of its own (the Design page's Done while its
+// draft has changes, #1039) steps the Publish button back to an outline (`PublishSecondary`).
 import { ChevronDownIcon, ExternalLinkIcon, RocketIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useEffect, useId, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -33,6 +34,13 @@ interface Row {
   readonly block: PublishBlock | null
 }
 
+/**
+ * True while the page around the bar has its own primary action (the Design page's Done while its
+ * draft has changes): the Publish button is then an outline, so the page has one primary action.
+ */
+const SecondaryContext = createContext(false)
+export const PublishSecondary = SecondaryContext.Provider
+
 /** The change count a row shows: what differs, or everything for a first publish. */
 const countOf = (menu: PublishBarMenu): number => menu.changes ?? 0
 
@@ -55,6 +63,7 @@ export function PublishBar({
   const reasonOf = useBlockReason()
   const publisher = usePublisherContext()
   const reasonId = useId()
+  const variant = useContext(SecondaryContext) ? 'outline' : 'default'
   const [asking, setAsking] = useState<PublishBarMenu | null>(null)
 
   const busy = publisher.busy
@@ -195,6 +204,7 @@ export function PublishBar({
             <DropdownMenuTrigger asChild disabled={block !== null}>
               <Button
                 type="button"
+                variant={variant}
                 className={WRAPS}
                 aria-describedby={reasonId}
                 data-testid="publish-button"
@@ -247,6 +257,7 @@ export function PublishBar({
         ) : (
           <Button
             type="button"
+            variant={variant}
             disabled={block !== null || single === undefined}
             onClick={() => (single === undefined ? null : setAsking(single.menu))}
             className={WRAPS}

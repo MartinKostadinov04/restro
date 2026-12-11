@@ -450,7 +450,9 @@ describe('"Version N is live" after a publish (S5)', () => {
     expect((await screen.findByTestId('publish-outcome-title')).textContent).toBe(
       'Version 1 is live',
     )
-    expect(screen.getByTestId('publish-outcome').textContent).not.toContain('Guests see it now')
+    expect(screen.getByTestId('publish-outcome').textContent).not.toContain(
+      'Guests see it within a minute',
+    )
     expect(reason()).toBe('Up to date: guests see the latest version.')
 
     rerender(page(barView(), run))
