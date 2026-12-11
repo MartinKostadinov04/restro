@@ -57,6 +57,7 @@ What a guest can do in a menu. The `template-design` skill reads this file first
 - **Status:** supported
 - **Drawn means:** a language switch, marked `menu.language`, when the menu has two or more languages, calling `onLanguageChange`; text in another language than the page's carries `lang`.
 - **Where:** §5.2 R3, §7.5, §7.6; D69
+- **Kept on the phone:** the host remembers the pick in the cookie `restro_lang_<venue id>` (language code only, `/m` only, 180 days; `apps/web/src/guest/context.ts`). Everything the guest pages keep on a phone, and the text a venue pastes into its cookie notice: `docs/deliverables/2026-12-11-guest-cookies-and-storage.md` (#430).
 
 ### See the table code
 - **Shell key:** none (host prop `tableLabel`)
