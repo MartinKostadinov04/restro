@@ -18,6 +18,7 @@ import {
   readReservationSettings,
   readStaffSettings,
   type ServiceActor,
+  ServiceCommandSchema,
   type ServiceOptions,
   type ServiceResult,
 } from '@restro/core/service'
@@ -127,4 +128,13 @@ export async function countSeededNight(
   })
   if (!read.ok) throw new Error(`the night could not be read: ${read.code}`)
   return read.night.rows.length + read.night.waiting.length + read.night.deleted.length
+}
+
+/**
+ * Whether the service write path would read `command` at all: its schema only, with no permission,
+ * row or database checked. A script that sends several commands checks every one with this before
+ * it sends the first, so a batch it cannot finish writes nothing (`restore-club-biad-plan.ts`).
+ */
+export function readsAsServiceCommand(command: unknown): boolean {
+  return ServiceCommandSchema.safeParse(command).success
 }

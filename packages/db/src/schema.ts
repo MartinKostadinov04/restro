@@ -3912,6 +3912,8 @@ export const floorPlans = restro.table(
       .references(() => tenants.id, { onDelete: 'restrict' }),
     venueId: text('venue_id').notNull(),
     name: text('name').notNull(),
+    /** Bounded non-bookable geometry; validated by core before any write or draw. */
+    scenery: jsonb('scenery').notNull().default([]),
     /** The plan tonight's screens draw. Exactly one per venue among the plans not removed. */
     isCurrent: boolean('is_current').notNull().default(false),
     removedAt: timestamp('removed_at', { withTimezone: true }),
@@ -3928,6 +3930,10 @@ export const floorPlans = restro.table(
     index('floor_plans_venue_id_idx').on(t.venueId),
     check('floor_plans_id_format', sql`${t.id} ~ '^fp_[0-9A-Za-z]+$'`),
     check('floor_plans_name', sql`length(btrim(${t.name})) between 1 and 60`),
+    check(
+      'floor_plans_scenery',
+      sql`jsonb_typeof(${t.scenery}) = 'array' and jsonb_array_length(${t.scenery}) <= 1000`,
+    ),
     ...provenanceChecks('floor_plans', t),
   ],
 )

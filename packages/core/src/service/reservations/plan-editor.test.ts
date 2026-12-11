@@ -15,6 +15,7 @@ import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
 import { readPlanEditor } from './plan-editor-read'
+import { readFloorPlan } from './plan-read'
 
 /** A night well ahead, so the bookings below are always still to come. */
 const NIGHT = '2030-01-10'
@@ -70,6 +71,34 @@ describe.skipIf(!hasDatabase)('the plan editor (as the restro_app role)', () => 
     // The venue's Tables come with it (the world seeds some), each by our own id (rule 3).
     expect(empty.tables.length).toBeGreaterThan(0)
     for (const table of empty.tables) expect(table.id).toMatch(/^tb_/)
+  })
+
+  it('saves non-bookable scenery through the command and preserves it when renaming a plan', async () => {
+    const scenery = [{ kind: 'wall', x: 100, y: 200, width: 500, height: 12 }]
+    const planId = (await accept({ type: 'plan.save', name: 'Drawing', scenery })).planId
+    await accept({ type: 'plan.save', planId, name: 'Drawing renamed' })
+    const result = await readFloorPlan(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: staff(ownerId).actor,
+      planId: String(planId),
+    })
+    if (!result.ok) throw new Error(result.code)
+    expect(result.plan.scenery).toEqual(scenery)
+    expect((await read()).plans.find((plan) => plan.id === planId)?.scenery).toEqual(scenery)
+    expect(result.plan.spots).toEqual([])
+    expect(result.plan.extent.width).toBeGreaterThanOrEqual(500)
+    // Replacing scenery is explicit; an empty list removes only decoration, never spots.
+    await accept({ type: 'plan.save', planId, name: 'Drawing renamed', scenery: [] })
+    const cleared = await readFloorPlan(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: staff(ownerId).actor,
+      planId: String(planId),
+    })
+    if (!cleared.ok) throw new Error(cleared.code)
+    expect(cleared.plan.scenery).toEqual([])
+    await accept({ type: 'plan.remove', planId })
   })
 
   it('lays a plan out from nothing and reads back exactly what was saved', async () => {

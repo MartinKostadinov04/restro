@@ -44,6 +44,7 @@
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
+import { PlanScenerySchema } from '../../plan-scenery'
 import { SPOT_PLACE_FIELDS, SPOT_SYMBOLS, spotPlaceIssues } from '../../spot-shapes'
 import { WebsiteOriginSchema } from '../../website-origin'
 import { type CommandDefinition, defineCommand } from '../definition'
@@ -203,6 +204,7 @@ export const RESERVATION_COMMANDS = {
       planId: planId.optional(),
       name,
       makeCurrent: z.boolean().optional(),
+      scenery: PlanScenerySchema.optional(),
     }),
     origins: ['staff'],
     permission: 'settings.reservations',

@@ -6,7 +6,7 @@
 // carry every guest's number into the browser, and only the sheet's Call button needs one. The one
 // exception is a waiting party (`RvWaitingView`, #330): ringing the next one is the whole of what a
 // queue is for, and core keeps that read short whatever the night does.
-import type { PayRule, SpotPlace, SpotSymbol } from '@restro/core'
+import type { PayRule, PlanScenery, SpotPlace, SpotSymbol } from '@restro/core'
 import type {
   ArrivalChecks,
   BookingChecks,
@@ -492,8 +492,10 @@ export interface RvPlanView {
   readonly planName: string | null
   readonly kinds: readonly RvKindView[]
   readonly spots: readonly RvSpotView[]
-  /** The box the spots take up, as the drawing's own view box. */
+  /** The box the spots and the scenery take up, as the drawing's own view box. */
   readonly extent: PlanExtent
+  /** The plan's non-bookable walls, sofas, columns, fixtures and room names: drawn, never tapped. */
+  readonly scenery?: PlanScenery
   /** Spots whose stored numbers the folder refused: drawn nowhere, counted here. */
   readonly unreadable: number
   /**
@@ -581,6 +583,7 @@ export function rvPlanView(plan: FloorPlanRead, timezone: string): RvPlanView {
       leading: spot.leading === null ? null : rvHoldView(spot.leading, timezone),
     })),
     extent: plan.extent,
+    scenery: plan.scenery ?? [],
     unreadable: plan.unreadable,
     groups: plan.groups.map((group) => ({
       id: group.reservationId,

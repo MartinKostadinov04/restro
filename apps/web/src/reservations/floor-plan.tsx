@@ -40,6 +40,7 @@ import { type ChangeTablesParty, ChangeTablesSheet } from './change-tables'
 import { useDoorActions } from './door-actions'
 import { NoPlanYet } from './no-plan'
 import { GroupOutlines } from './plan-outline'
+import { PlanSceneryLayer, SceneryLegend } from './plan-scenery'
 import { drawnSize, KindSymbol, SpotTile, StateMark, stateTileClass } from './plan-shape'
 import { useSpotCalled, useSpotLine, useSpotStateWord } from './plan-words'
 import { planOpening, roomStyle, usePlanView } from './plan-zoom'
@@ -426,6 +427,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
             data-testid="rv-plan-room"
             data-scale={view.scale.toFixed(3)}
           >
+            <PlanSceneryLayer scenery={plan.scenery ?? []} box={plan.extent} />
             <GroupOutlines plan={plan} shown={shown} />
             {shown.map((one) => {
               const kind = kindOf(one)
@@ -462,6 +464,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
             })}
           </div>
         </div>
+        <SceneryLegend scenery={plan.scenery ?? []} />
         {plan.unreadable === 0 ? null : (
           <p className="text-sm text-muted-foreground" data-testid="rv-unreadable">
             {t('p_unreadable', { k: plan.unreadable })}

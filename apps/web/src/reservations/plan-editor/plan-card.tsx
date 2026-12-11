@@ -139,7 +139,10 @@ export function PlanCard({ view, runner }: { view: ReservationsView; runner: Run
   )
   const placeOf = (spot: EditorSpot) => moved[spot.id] ?? spot.place
   const kindOf = (key: string) => kinds.find((one) => one.key === key) ?? null
-  const room = editorRoom(spots.map(placeOf))
+  // The room holds the plan's scenery as well as its spots, so a wall drawn past the outermost spot
+  // is not cut off at the room's edge.
+  const scenery = plan?.scenery ?? []
+  const room = editorRoom([...spots.map(placeOf), ...scenery])
   const canvasSpots: CanvasSpot[] = spots.map((spot) => {
     const kind = kindOf(spot.kind)
     return {
@@ -390,6 +393,7 @@ export function PlanCard({ view, runner }: { view: ReservationsView; runner: Run
       <PlanCanvas
         key={plan.id}
         spots={canvasSpots}
+        scenery={scenery}
         room={room}
         selected={selected}
         can={can}

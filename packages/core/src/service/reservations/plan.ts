@@ -10,6 +10,7 @@ import { floorPlans, spots, venueSpotKinds } from '@restro/db'
 import { and, eq, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
+import type { PlanScenery } from '../../plan-scenery'
 import type { SpotSymbol } from '../../spot-shapes'
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
@@ -19,6 +20,7 @@ import { hasSpotKind, readPlan, readSpot, refuse, spotsOfReservation } from './r
 export interface PlanSaveCommand {
   readonly planId?: string
   readonly name: string
+  readonly scenery?: PlanScenery
   /** Make it the plan tonight's screens draw. The one it replaces stops being current. */
   readonly makeCurrent?: boolean
 }
@@ -53,19 +55,30 @@ export async function savePlan(stx: ServiceTx, command: PlanSaveCommand): Promis
       venueId: stx.venueId,
       name: command.name,
       isCurrent: makeCurrent,
+      scenery: command.scenery ?? [],
       ...stx.provenance,
     })
   } else {
     await stx.tx
       .update(floorPlans)
-      .set({ name: command.name, isCurrent: makeCurrent, ...stx.provenance, updatedAt: sql`now()` })
+      .set({
+        name: command.name,
+        isCurrent: makeCurrent,
+        ...(command.scenery === undefined ? {} : { scenery: command.scenery }),
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
       .where(eq(floorPlans.id, planId))
   }
   await stx.log({
     kind: 'plan.changed',
     toState: makeCurrent ? 'current' : 'kept',
-    reason: existing === null ? 'created' : 'renamed',
-    details: { planId, name: command.name },
+    reason: existing === null ? 'created' : command.scenery === undefined ? 'renamed' : 'redrawn',
+    details: {
+      planId,
+      name: command.name,
+      ...(command.scenery === undefined ? {} : { sceneryItems: command.scenery.length }),
+    },
   })
   return accepted(null, { details: { planId, current: makeCurrent } })
 }

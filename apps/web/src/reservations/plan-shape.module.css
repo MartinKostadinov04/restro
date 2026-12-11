@@ -1,0 +1,21 @@
+/* The chosen spot pulses (Martin 2026-12-11, "Yes, club colours"); with reduced motion asked for,
+   it holds still and its outline alone marks it. */
+@keyframes selectedPlace {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(0.7);
+  }
+}
+
+.selected {
+  animation: selectedPlace 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selected {
+    animation: none;
+  }
+}

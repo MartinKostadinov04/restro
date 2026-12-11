@@ -3,7 +3,7 @@
 // record (`docs/venue-plan-2026-10-27.md`, `docs/plan-calibration.md`): the numbers that are real
 // reservable places, the aliases the paper prints over the old data, and the three bars' seat
 // counts — so a re-port that quietly invents or loses a place fails here.
-import { checkSpotPlace, PLAN_GRID } from '@restro/core'
+import { checkSpotPlace, PLAN_GRID, PlanScenerySchema } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import { CLUB_BIAD_KINDS, clubBiadFloor } from './club-biad-plan'
@@ -18,6 +18,16 @@ describe('the Club Biad floor', () => {
     expect(floor.spots).toHaveLength(118)
     expect(floor.spots.filter((spot) => spot.takesOrders)).toHaveLength(76)
     expect(floor.spots.filter((spot) => spot.kind === 'stool')).toHaveLength(42)
+  })
+
+  it('restores architecture without inventing reservable spots', () => {
+    expect(PlanScenerySchema.safeParse(floor.scenery).success).toBe(true)
+    expect(floor.scenery.filter((item) => item.kind === 'wall').length).toBeGreaterThan(100)
+    expect(floor.scenery.filter((item) => item.kind === 'sofa')).toHaveLength(24)
+    expect(floor.scenery.filter((item) => item.kind === 'column')).toHaveLength(28)
+    expect(floor.scenery.some((item) => item.kind === 'label' && item.text === 'КУХНЯ')).toBe(true)
+    for (const name of ['45', '42', '29'])
+      expect(floor.spots.find((spot) => spot.name === name)?.shape).toBe('rect')
   })
 
   it('gives every spot its own name, short enough to store', () => {
@@ -70,7 +80,7 @@ describe('the Club Biad floor', () => {
       const booth = floor.spots.find((spot) => spot.name === String(number))
       expect(booth, `booth ${number}`).toBeDefined()
       expect(booth?.kind).toBe('booth')
-      expect(booth?.shape).toBe('booth')
+      expect(booth?.shape).toBe('circle')
       expect(booth?.takesOrders).toBe(true)
     }
   })
