@@ -24,7 +24,11 @@ import {
 // not import: `@restro/core/service` is the service write path, and dependency-cruiser's
 // `core-service-only-from-service-callers` keeps it to the worker and the web app's own server code.
 // `closingHourPassed` is the same question in `@restro/core` itself — that service day had a closing
-// time and it has gone by — so the hours are pinned through it instead.
+// time and it has gone by — where the service day has hours, so the hours are pinned through it
+// instead. On a closed day the two differ: both are false before the negation below, so
+// `endingNowIsEarly` would answer true where `endsEarly` answers false. Every clock here has hours
+// on all seven days, as the fixture does (apps/web/e2e/night-end-hours.ts), so no test reaches
+// that day.
 
 const SOFIA = 'Europe/Sofia'
 
@@ -48,7 +52,10 @@ const dayOf = (chosen: NightEndHours): ServiceHoursOfDay => ({
   closes: chosen.closes,
 })
 
-/** Whether ending the night at `now` would be ending it early: the closing hour is still ahead. */
+/**
+ * Whether ending the night at `now` would be ending it early, for a day with hours (all the fixture
+ * writes): the closing hour is still ahead. Not the server's answer on a closed day.
+ */
 function endingNowIsEarly(now: Date, hours: ServiceHoursOfDay, dayEndsAt: string): boolean {
   const clock = clockWith(hours, dayEndsAt)
   return !closingHourPassed(serviceDate(now, SOFIA, dayEndsAt), now, clock)
