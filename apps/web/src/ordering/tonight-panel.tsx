@@ -202,7 +202,8 @@ function Content({
                   : row.kind === 'dispute'
                     ? t('d_t')
                     : row.kind === 'refund_failed'
-                      ? t('rf_fail_t', {
+                      ? // A card's whole refund owed no storno (D202, #1068): as the row's own title.
+                        t(row.refundFailed?.wholeCard === true ? 'rf_card_t' : 'rf_fail_t', {
                           amt: money(row.refundFailed?.amountMinor ?? 0, view.currency),
                           provider: view.provider ?? t('pb_provider_none'),
                         })

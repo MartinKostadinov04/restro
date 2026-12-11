@@ -476,9 +476,9 @@ export function ActionRowItem({
     // the row early (#234; it leaves by itself after three days): a manager's PIN on the shared
     // tablet, one tap on a manager's own session; the Undo gets the same PIN.
     const { refundFailed } = row
-    // A card's whole refund whose tries ran out (D202, #1068) owed no storno: its row says only
-    // that the refund did not go through, the Log's words for it.
-    title = t(refundFailed.wholeCard ? 'lg_ref_failed' : 'rf_fail_t', {
+    // A card's whole refund whose tries ran out (D202, #1068) owed no storno: its row asks for the
+    // refund by hand instead. The PIN sheet's body is the same words.
+    title = t(refundFailed.wholeCard ? 'rf_card_t' : 'rf_fail_t', {
       amt: money(refundFailed.amountMinor, view.currency),
       provider,
     })

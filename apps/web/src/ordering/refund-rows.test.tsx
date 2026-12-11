@@ -403,23 +403,33 @@ describe('the refund that did not go through', () => {
     expect(button.getAttribute('data-variant')).toBe('outline')
   })
 
-  it('names no storno for a card’s whole refund whose tries ran out (D202, #1068)', () => {
-    draw(
-      {
-        ...failed,
-        refundFailed: {
-          refundId: 'rf_2',
-          paymentId: 'py_1',
-          amountMinor: 700,
-          wholeCard: true,
-          booking: null,
-        },
-      },
-      manager,
-    )
-    expect(screen.getByText(/^Refund of .*7\.00.* didn't go through at Stripe$/)).toBeTruthy()
+  const wholeCard: ActionRow = {
+    ...failed,
+    refundFailed: {
+      refundId: 'rf_2',
+      paymentId: 'py_1',
+      amountMinor: 700,
+      wholeCard: true,
+      booking: null,
+    },
+  }
+  const byHand =
+    /^A refund of .*7\.00.* didn't go through at Stripe\. Refund it by hand in Stripe's dashboard\.$/
+
+  it('asks for a card’s whole refund by hand once its tries ran out, naming no storno (D202, #1068)', () => {
+    draw(wholeCard, manager)
+    expect(screen.getByText(byHand)).toBeTruthy()
     expect(screen.queryByText(/storno/i)).toBeNull()
     expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy()
+  })
+
+  it('puts the same words in the PIN sheet on the tablet (D202, #1068)', async () => {
+    draw(wholeCard, tablet)
+    await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    // The row's title and the sheet's body.
+    expect(screen.getAllByText(byHand)).toHaveLength(2)
+    expect(screen.queryByText(/storno/i)).toBeNull()
   })
 
   it('draws no button for a staff member’s own phone', () => {
