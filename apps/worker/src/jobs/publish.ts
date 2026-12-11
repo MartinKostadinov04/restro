@@ -13,6 +13,8 @@
 //                    after every publish
 //   publish-song-queue  q/<venue id>.json, the song queue the whole room reads (#525); queued by
 //                    every write that moves the queue, merged per venue
+//   publish-withdraw-tick  at the worker's start and every hour: withdraws the guest files of every
+//                    deleted venue that still has some out (#819, ../publish/withdraw-sweep.ts)
 //
 // The publish queues keep one job waiting and one running per key, menu + venue for the three
 // publish queues (core/jobs.ts `ONE_RUN_PER_GROUP_JOBS`: pg-boss's `short` policy and a group per
@@ -54,6 +56,7 @@ import { writeSongQueueFile } from '../publish/song-queue'
 import { writeTableTokenFiles } from '../publish/table-tokens'
 import { runAssetVariants } from '../publish/variants'
 import { venueState } from '../publish/venue-state'
+import { withdrawDeletedVenues } from '../publish/withdraw-sweep'
 import { type RunReport, trackedRun } from '../sync/run'
 import { defineJob, type JobDefinition, type WorkerContext } from './types'
 
@@ -582,6 +585,36 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     },
   })
 
+  // --- publish-withdraw-tick -------------------------------------------------------------
+
+  // A deletion whose file jobs could not be queued leaves the venue's address and table codes
+  // answering (#819). The worker sends this at its start; the hourly run is the safety net.
+  const withdrawTick = defineJob({
+    name: JOB_NAMES.publishWithdrawTick,
+    schedule: { cron: '17 * * * *', tz: 'Europe/Sofia' },
+    options: {
+      // The next run comes within the hour; a missed one is not retried.
+      queue: {
+        retryLimit: 0,
+        expireInSeconds: 10 * 60,
+        retentionSeconds: 60 * 60,
+        deleteAfterSeconds: 24 * 60 * 60,
+      },
+      work: { pollingIntervalSeconds: 30 },
+    },
+    async handler(_jobs, context) {
+      const report = await withdrawDeletedVenues(
+        { pool: context.pool, store: deps.publishStore },
+        (error) =>
+          context.log.warn({ err: error }, "a deleted venue's guest files could not be withdrawn"),
+      )
+      // Every hour: say so only when something was removed or went wrong.
+      const level =
+        report.indexesRemoved + report.tableFilesRemoved + report.failed > 0 ? 'info' : 'debug'
+      context.log[level](report, 'deleted venues: guest files withdrawn')
+    },
+  })
+
   return [
     publish,
     files,
@@ -592,6 +625,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     organizationIndex,
     booking,
     songQueue,
+    withdrawTick,
   ] as JobDefinition[]
 }
 

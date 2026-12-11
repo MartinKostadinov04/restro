@@ -353,7 +353,8 @@ const DeleteVenueInput = z.strictObject({
  * commit the worker is asked to take the venue's guest files out: the venue index (publish-files)
  * and the table files (publish-table-tokens, with the codes the deletion reported, since the till
  * link that found them is gone). Failing to queue is logged and said (`filesQueued: false`): the
- * venue is deleted all the same.
+ * venue is deleted all the same, and the worker's withdraw run (publish-withdraw-tick, at its
+ * start and every hour) takes the files out instead (#819).
  */
 export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResult> {
   const parsed = DeleteVenueInput.safeParse(input)
