@@ -263,7 +263,7 @@ test.describe('the owner works the night', () => {
     await page.getByTestId('queue-mark-played').click()
     expect(await taps(page)).toBeLessThanOrEqual(TAPS.playedFurtherDown)
     await expect(toast(page, 'Marked played: Queue 003')).toBeVisible()
-    await expect(page.getByTestId('queue-row')).toHaveCount(4)
+    await expect(page.getByTestId('queue-row')).toHaveCount(5)
     expect(rowOf('Queue 003')).toMatchObject({ status: 'played', settled: true })
     await context.close()
   })

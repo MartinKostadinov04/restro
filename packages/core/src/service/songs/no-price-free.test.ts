@@ -339,23 +339,25 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   // **The seam from the two columns to the guest's phone.** Every test above sets the columns and
   // reads the command's answer; the face tests build the state by hand. So a read that handed the
   // same column to both flags would pass all of them, and the two reads are adjacent lines of
-  // near-identical shape. The cases below are asymmetric on purpose: a symmetric one passes on a
-  // column read twice.
-  it('hands the guest each kind’s no-charge switch apart from the other', async () => {
-    await settings({ freeTiedGreetingsOn: true, freeStandaloneGreetingsOn: false })
+  // near-identical shape — `free_standing_greetings_on`, whether the venue takes greetings at all,
+  // and `free_standalone_greetings_on`, whether one may be given away. Since D203 those are the
+  // two the guest's phone is told, and they are the pair a careless read crosses. The cases below
+  // are asymmetric on purpose: a symmetric one passes on a column read twice.
+  it('hands the guest the greeting switch and the no-charge switch apart from each other', async () => {
+    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
-      freeTiedGreetings: true,
+      freeStandingGreetings: true,
       freeStandaloneGreetings: false,
     })
-    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    await settings({ freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: true })
     expect(await guestRead('nina')).toMatchObject({
-      freeTiedGreetings: false,
+      freeStandingGreetings: false,
       freeStandaloneGreetings: true,
     })
     // And off is off, so neither reads the other way round.
-    await settings({ freeTiedGreetingsOn: false, freeStandaloneGreetingsOn: false })
+    await settings({ freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
-      freeTiedGreetings: false,
+      freeStandingGreetings: false,
       freeStandaloneGreetings: false,
     })
   })

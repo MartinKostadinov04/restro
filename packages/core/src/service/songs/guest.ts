@@ -359,19 +359,16 @@ export interface GuestSongsRead {
   /** The one price; null while the venue has set none (a free-only venue). */
   readonly price: {
     readonly requestMinor: number
-    readonly tiedGreetingMinor: number | null
     readonly freeGreetingMinor: number | null
     readonly currency: string
   } | null
   /**
-   * The venue takes greetings at all (D169's switch). **`freeStandingGreetings` is that switch**:
-   * a greeting is one order whether a song is named with it or not (D203), so the attachment never
-   * reads a switch or a price of its own, and nothing prices a greeting from `tiedGreetingMinor`.
+   * The venue takes greetings at all (D169's switch). A greeting is one order whether a song of
+   * theirs is named with it or not (D203), so there is one switch and one price here: the phone is
+   * told nothing of `tied_greeting_minor`, which prices nothing.
    */
-  readonly tiedGreetings: boolean
   readonly freeStandingGreetings: boolean
-  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
-  readonly freeTiedGreetings: boolean
+  /** Whether a greeting may be given at no charge where no price is set (D196); off by default. */
   readonly freeStandaloneGreetings: boolean
   /** The venue has opened the second door: a guest may choose a free request beside a price (D162). */
   readonly freeRequests: boolean
@@ -657,13 +654,10 @@ export async function readGuestSongs(
           ? null
           : {
               requestMinor: price.requestMinor,
-              tiedGreetingMinor: price.tiedGreetingMinor,
               freeGreetingMinor: price.freeGreetingMinor,
               currency: price.currency,
             },
-      tiedGreetings: settings?.tiedGreetingsOn === true,
       freeStandingGreetings: settings?.freeStandingGreetingsOn === true,
-      freeTiedGreetings: settings?.freeTiedGreetingsOn === true,
       freeStandaloneGreetings: settings?.freeStandaloneGreetingsOn === true,
       freeRequests: freeDoorOpen,
       livePaid,
