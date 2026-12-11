@@ -19,12 +19,12 @@
 // with `link_unknown`, after the same work (the token is hashed and looked up whatever it is), so
 // nobody can tell which it was. Every answer is `no-store` with no referrer.
 //
-// The limit (#975): a network may ask 1,200 times in 10 minutes, then waits 15 minutes (the volume
-// limiter, `guard/network-volume.ts`). A network is one address, and a venue's wi-fi or a mobile
-// carrier's NAT is one address for everybody behind it, so the budget is sized for a crowd and never
-// for one phone; the arithmetic is at the constant below. A token is 256 bits, so the limit is
-// against load, not guessing. The logic sits here, apart from the route file, so tests can call it
-// with their own pool.
+// The limit (#975): how many times a network may ask in 10 minutes before it waits 15 is at the
+// constant below, with the arithmetic behind it, over the volume limiter's window and block
+// (`guard/network-volume.ts`). A network is one address, and a venue's wi-fi or a mobile carrier's
+// NAT is one address for everybody behind it, so that budget is sized for a crowd and never for one
+// phone. A token is 256 bits, so the limit is against load, not guessing. The logic sits here, apart
+// from the route file, so tests can call it with their own pool.
 
 import { JOB_NAMES, prepaymentsAllowed } from '@restro/core'
 import {

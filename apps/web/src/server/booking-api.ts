@@ -21,12 +21,12 @@
 // one is simply unknown. Both answers are `no-store`. Nothing about the guest (the name, the phone,
 // the email, the note, the address) is logged: only the event and the venue.
 //
-// The limits (#975): a network may send 1,200 requests, ask about 4,000 nights and ask how a
-// prepayment stands 6,000 times in 10 minutes, then waits 15 minutes (the volume limiter,
-// `guard/network-volume.ts`). A network is one address, and a venue's wi-fi or a mobile carrier's
-// NAT is one address for everybody behind it, so each budget is sized for a crowd and never for one
-// phone; the arithmetic behind each figure is at the constants below. The handle is 128 random bits,
-// so the prepayment limit is against load, not guessing. Turnstile is the real gate on the write.
+// The limits (#975): what a network may send, ask about and poll in 10 minutes before it waits 15
+// is at the constants below, each with the arithmetic behind it, over the volume limiter's window
+// and block (`guard/network-volume.ts`). A network is one address, and a venue's wi-fi or a mobile
+// carrier's NAT is one address for everybody behind it, so every budget there is sized for a crowd
+// and never for one phone. The handle is 128 random bits, so the prepayment limit is against load,
+// not guessing. Turnstile is the real gate on the write.
 //
 // The logic sits here, apart from the route files, so tests can call it with their own pool.
 
