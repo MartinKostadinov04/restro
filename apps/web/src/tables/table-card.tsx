@@ -32,10 +32,14 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RenameField } from '@/composer/rename-field'
 import { useTillLabel } from '@/fields/till-label'
 import {
   deleteTableAction,
@@ -52,6 +56,7 @@ import { ConfirmDialog } from './confirm-dialog'
 import { PayFirstPicker } from './pay-first-picker'
 import { QrDialog } from './qr-dialog'
 import { QrPicture } from './qr-picture'
+import { RenamePencil } from './rename-pencil'
 import { RoutePicker } from './route-picker'
 import { usePaymentTable } from './use-payment-table'
 import { useRun } from './use-run'
@@ -114,9 +119,8 @@ export function TableCard({
   const tp = useTranslations('ownerSettings')
   const source = useTillLabel()
   const { pending: running, run, dialog: passwordAgain } = useRun()
-  const nameId = useId()
   const numberId = useId()
-  const [name, setName] = useState(row.label ?? '')
+  const [renaming, setRenaming] = useState(false)
   const [number, setNumber] = useState(row.number ?? '')
   const [confirm, setConfirm] = useState<'new' | 'off' | 'delete' | 'payment' | null>(null)
   const [enlarged, setEnlarged] = useState(false)
@@ -138,7 +142,6 @@ export function TableCard({
   const barName = row.bar?.name ?? tp('pt_no_bar_group')
 
   // After a change the page brings the saved values back; show them.
-  useEffect(() => setName(row.label ?? ''), [row.label])
   useEffect(() => setNumber(row.number ?? ''), [row.number])
 
   const hasCode = row.hasCode
@@ -167,14 +170,13 @@ export function TableCard({
   const ownPayFirst =
     payFirst !== null && row.payFirst !== null && !isPaymentTable ? row.payFirst.own : null
 
-  function saveName() {
-    if (name.trim().replace(/\s+/g, ' ') === (row.label ?? '')) return
+  function saveName(typed: string) {
+    setRenaming(false)
+    const next = typed.replace(/\s+/g, ' ')
+    if (next === (row.label ?? '')) return
     run(
-      () => renameTableAction({ tableId: row.id, label: name.trim() === '' ? null : name }),
+      () => renameTableAction({ tableId: row.id, label: next === '' ? null : next }),
       t('row.nameSaved'),
-      (ok) => {
-        if (!ok) setName(row.label ?? '')
-      },
     )
   }
 
@@ -239,29 +241,33 @@ export function TableCard({
         ) : null}
 
         <div className="grid min-w-0 flex-1 gap-1.5">
-          <Label htmlFor={nameId} className="text-xs text-muted-foreground">
-            {t('row.nameLabel')}
-          </Label>
-          {canManage ? (
-            <Input
-              id={nameId}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              onBlur={saveName}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-                if (event.key === 'Escape') setName(row.label ?? '')
-              }}
+          <span className="text-xs text-muted-foreground">{t('row.nameLabel')}</span>
+          {renaming ? (
+            <RenameField
+              initial={row.label ?? ''}
+              label={t('row.nameLabel')}
               placeholder={namePlaceholder}
               maxLength={40}
-              disabled={pending}
-              autoComplete="off"
-              data-testid="table-name"
+              allowEmpty
+              testId="table-rename"
+              onCancel={() => setRenaming(false)}
+              onSave={saveName}
             />
           ) : (
-            <p id={nameId} className="font-medium" data-testid="table-name-text">
-              {shown}
-            </p>
+            <div className="flex min-w-0 items-center gap-1">
+              <p className="min-w-0 font-medium break-words" data-testid="table-name-text">
+                {shown}
+              </p>
+              {canManage ? (
+                <RenamePencil
+                  name={shown}
+                  editing={renaming}
+                  disabled={pending}
+                  onClick={() => setRenaming(true)}
+                  testId="table-rename-open"
+                />
+              ) : null}
+            </div>
           )}
           {fromTill ? (
             renamed ? (
@@ -403,18 +409,25 @@ export function TableCard({
                     <ArrowDownIcon aria-hidden />
                     {t('row.moveDown')}
                   </DropdownMenuItem>
-                  {fromTill
-                    ? null
-                    : otherAreas.map((area) => (
-                        <DropdownMenuItem
-                          key={area.id}
-                          onSelect={() => move(area.id, area.tableCount, t('row.moved'))}
-                          data-testid="move-to-area"
-                        >
-                          <MoveRightIcon aria-hidden />
-                          {t('row.moveTo', { area: area.name })}
-                        </DropdownMenuItem>
-                      ))}
+                  {fromTill || otherAreas.length === 0 ? null : (
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger data-testid="move-to">
+                        <MoveRightIcon aria-hidden />
+                        {t('moveTo')}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="max-h-80 min-w-52 overflow-y-auto">
+                        {otherAreas.map((area) => (
+                          <DropdownMenuItem
+                            key={area.id}
+                            onSelect={() => move(area.id, area.tableCount, t('row.moved'))}
+                            data-testid="move-to-area"
+                          >
+                            {area.name}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  )}
                   {fromTill ? null : (
                     <>
                       <DropdownMenuSeparator />

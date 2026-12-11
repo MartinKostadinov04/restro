@@ -15,7 +15,7 @@ import { venuePath } from '@restro/core'
 import { LandmarkIcon, PrinterIcon, QrCodeIcon, TableIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { useTransition } from 'react'
+import { useEffect, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -33,7 +33,7 @@ import { createAllCodesAction } from '@/server/tables/actions'
 import { type TablesView, withRevealed } from '@/server/tables/view'
 import { useSignInAgain } from '@/service/use-settings-run'
 
-import { AddAreaForm } from './add-area-form'
+import { AddAreaDialog } from './add-area-dialog'
 import { AreaSection, areaAnchor } from './area-section'
 import { QrAddressCard } from './qr-address-card'
 import { TableManager } from './table-manager'
@@ -137,6 +137,19 @@ function Panel({ view: given }: { view: TablesView }) {
   const view = withRevealed(given, revealed)
   // A wait that ends without a single code says so (#441); once one code is drawn, there is none.
   const codesUnavailable = failed && view.coded > 0 && view.sample === null
+
+  // The failure is said once, as the error toast that stays, and goes when the codes come (#1037).
+  useEffect(() => {
+    if (!codesUnavailable) return
+    const id = toast.error(t('codesUnavailable'), {
+      id: 'codes-unavailable',
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+    })
+    return () => {
+      toast.dismiss(id)
+    }
+  }, [codesUnavailable, t])
 
   if (view.fromTill && view.total === 0) {
     return (
@@ -284,7 +297,7 @@ function Panel({ view: given }: { view: TablesView }) {
         </div>
       )}
 
-      {canAddAreas ? <AddAreaForm venueId={view.venueId} /> : null}
+      {canAddAreas ? <AddAreaDialog venueId={view.venueId} /> : null}
     </div>
   )
 }

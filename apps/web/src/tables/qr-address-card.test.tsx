@@ -51,13 +51,14 @@ describe('the address card (D94)', () => {
     expect(screen.queryByText('Create a code for a table first, then test the link.')).toBeNull()
   })
 
-  it('says the codes cannot be shown, with Try again, in place of the loading line (#441)', async () => {
+  it('offers Try again in place of the loading line when the codes cannot be shown; the words are the panel’s toast (#441, #1037)', async () => {
     const retry = vi.fn()
     const user = userEvent.setup({ delay: null })
     renderWithIntl(
       <QrAddressCard view={view({ sample: null, coded: 2 })} codesUnavailable onRetry={retry} />,
     )
-    expect(screen.getByText("The codes can't be shown right now.")).toBeTruthy()
+    expect(screen.queryByText("The codes can't be shown right now.")).toBeNull()
+    expect(screen.queryByTestId('codes-unavailable')).toBeNull()
     expect(screen.queryByText('Loading the codes…')).toBeNull()
     expect((screen.getByTestId('open-test-link') as HTMLButtonElement).disabled).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Try again' }))

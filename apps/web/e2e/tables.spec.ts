@@ -91,9 +91,7 @@ const rowOf = (number: string): Locator =>
 const areaOf = (number: string): Locator =>
   page.locator(`[data-testid="hall"][data-numbers*="|${number}|"]`)
 const hallNames = () =>
-  page
-    .getByTestId('hall-name')
-    .evaluateAll((all) => all.map((element) => (element as HTMLInputElement).value))
+  page.getByTestId('hall-name').evaluateAll((all) => all.map((element) => element.textContent))
 
 /** The compact row of a Not assigned table, by the POS's name for it; opens the group if it is closed. */
 async function posRowOf(name: string): Promise<Locator> {
@@ -348,10 +346,12 @@ test('lists the barsy tables Not assigned and New, and tagging them Guest gives 
   await expect(page.getByTestId('pos-row')).toHaveCount(1)
   // The name field says it is the name guests see; until one is given it shows the till's number,
   // which the card then does not repeat (S14).
+  await rowOf('5').getByTestId('table-rename-open').click()
   await expect(rowOf('5').getByLabel('Име, което виждат гостите')).toHaveAttribute(
     'placeholder',
     'Като в barsy (5)',
   )
+  await page.keyboard.press('Escape')
   await expect(rowOf('5').getByTestId('table-number')).toHaveCount(0)
   // Each table says which menu its code opens: the venue's live one, nobody chose another.
   await expect(page.getByTestId('venue-menu')).toHaveCount(0)
@@ -436,11 +436,12 @@ test('the worker publishes the codes; then /t/<token> leads to the menu with the
 
 test('a name given in the tab reaches the guest page, shown as it is', async () => {
   const row = rowOf('5')
-  const input = row.getByTestId('table-name')
+  await row.getByTestId('table-rename-open').click()
+  const input = row.getByTestId('table-rename-input')
   await expect(input).toHaveAttribute('placeholder', 'Като в barsy (5)')
   await input.fill('Тераса Е5')
   await act(() => input.press('Enter'))
-  await expect(input).toHaveValue('Тераса Е5')
+  await expect(row.getByTestId('table-name-text')).toHaveText('Тераса Е5')
   const token = await tokenOf(row)
 
   const jobs = await runWorker()
@@ -460,9 +461,10 @@ test('a name given in the tab reaches the guest page, shown as it is', async () 
   await expect(guest.getByText('Тераса Е5', { exact: true })).toBeVisible()
   await guest.context().close()
 
-  // An empty name goes back to the till's number.
-  await input.fill('')
-  await act(() => input.press('Enter'))
+  // An empty name goes back to the till's number (the field closed on save: the pencil opens it again).
+  await row.getByTestId('table-rename-open').click()
+  await row.getByTestId('table-rename-input').fill('')
+  await act(() => row.getByTestId('table-rename-input').press('Enter'))
   await runWorker()
   expect(await (await page.request.get(`/cdn/t/${hashOf(token)}.json`)).json()).toMatchObject({
     table_label: '5',
@@ -476,11 +478,12 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
   test.setTimeout(180_000)
   await page.goto(tabUrl)
   const terrace = areaOf('6')
-  const original = await terrace.getByTestId('hall-name').inputValue()
+  const original = await terrace.getByTestId('hall-name').textContent()
   expect(original).toBe('Тераса')
   try {
-    // The area's name is ours over the till's, saved when the box is left.
-    const name = terrace.getByTestId('hall-name')
+    // The area's name is ours over the till's, opened with the pencil and saved with Enter.
+    await terrace.getByTestId('hall-rename-open').click()
+    const name = terrace.getByTestId('hall-rename-input')
     await name.fill('Покрив')
     await act(() => name.press('Enter'))
     await toast('Името на зоната е записано.')
@@ -535,9 +538,10 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
     // Leave the demo venue as it was, whatever happened above.
     await page.goto(tabUrl)
     const roof = areaOf('6')
-    const field = roof.getByTestId('hall-name')
-    if ((await field.inputValue()) !== original) {
-      await field.fill(original)
+    if ((await roof.getByTestId('hall-name').textContent()) !== original) {
+      await roof.getByTestId('hall-rename-open').click()
+      const field = roof.getByTestId('hall-rename-input')
+      await field.fill(original ?? '')
       await act(() => field.press('Enter'))
     }
   }
@@ -877,10 +881,12 @@ test('screenshots: English, dark, and a phone', async () => {
   await page.goto(tabUrl)
   await expect(page.getByTestId('tables-summary')).toHaveText('7 tables, 7 with a code')
   await expect(page.getByText('Address in the codes')).toBeVisible()
-  await expect(rowOf('5').getByTestId('table-name')).toHaveAttribute(
+  await rowOf('5').getByTestId('table-rename-open').click()
+  await expect(rowOf('5').getByTestId('table-rename-input')).toHaveAttribute(
     'placeholder',
     'Same as in barsy (5)',
   )
+  await page.keyboard.press('Escape')
   await page.screenshot({ path: shot('tables-en-light'), fullPage: true })
 
   await page.emulateMedia({ colorScheme: 'dark' })
