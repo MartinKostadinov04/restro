@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { devices, expect, type Page, test } from '@playwright/test'
+import { stringsFor } from '@restro/shell'
 
 import { runScript } from './global-setup'
 
@@ -107,25 +108,46 @@ async function expectNoTimeEstimate(page: Page): Promise<void> {
  */
 const ROUND_TRIP = 60_000
 
+const LOADING_EN = stringsFor('en_US').guest.loading
+const LOADING_BG = stringsFor('bg_BG').guest.loading
+const LOAD_FAILED_EN = stringsFor('en_US').songs.loadFailed
+const LOAD_FAILED_BG = stringsFor('bg_BG').songs.loadFailed
+
 /**
  * The song page, loaded: waited for before anything a navigation's own fetch has to deliver.
  *
- * Nothing of the page exists until that fetch resolves — the face renders a `role="status"` note
- * while it is in flight (`packages/faces/editorial-market/src/songs.tsx`), and the searchbox, the
- * door's words and the request card are all inside the branch below it.
+ * Two reads stand between the address and the page. The host answers the first with a skeleton
+ * (`apps/web/src/faces/notices.tsx`, `data-testid="menu-skeleton"`), which is what the navigation
+ * actually lands on; the face answers its own with a `role="status"` note
+ * (`packages/faces/editorial-market/src/songs.tsx`). The searchbox, the door's words and the
+ * request card are all inside the branch below both.
  *
  * **The failed branch is asserted and not assumed.** The same component answers a fetch that failed
  * with a `role="alert"` and a retry button — and with no searchbox either. So a page that genuinely
  * did not load used to fail the next assertion with "element(s) not found", which reads exactly like
- * a slow one and was retried away. Waiting for the note to go first is what makes the alert
+ * a slow one and was retried away. Waiting for the note to go first is what makes that line
  * meaningful: by then the fetch has settled one way or the other, and a broken load says so in its
  * own words instead of hiding behind a missing element.
+ *
+ * The note and the failure line are found by the words the shell holds for them, read here from the
+ * strings rather than copied into this file, for two reasons. The framework mounts a hidden
+ * `role="alert"` of its own on every page — the App Router's route announcer — so a count of every
+ * alert on this page cannot reach zero once it has hydrated, and an assertion that it does passes
+ * only in the moment before hydration: that was this helper's first mistake. And a sentence quoted
+ * into a test rots in silence, where a value read from the string moves with it. Either language
+ * may be on the screen, so each is asked for by name.
+ *
+ * The skeleton is the one of the three that is certainly on the screen when the navigation lands,
+ * so it is the wait that cannot pass on nothing.
  */
 async function songPageLoaded(page: Page): Promise<void> {
-  await expect(page.getByRole('status').filter({ hasText: /loading|зарежда/i })).toHaveCount(0, {
-    timeout: ROUND_TRIP,
-  })
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('menu-skeleton')).toHaveCount(0, { timeout: ROUND_TRIP })
+  const note = page.getByRole('status')
+  await expect(note.filter({ hasText: LOADING_EN })).toHaveCount(0, { timeout: ROUND_TRIP })
+  await expect(note.filter({ hasText: LOADING_BG })).toHaveCount(0, { timeout: ROUND_TRIP })
+  const failed = page.getByRole('alert')
+  await expect(failed.filter({ hasText: LOAD_FAILED_EN })).toHaveCount(0)
+  await expect(failed.filter({ hasText: LOAD_FAILED_BG })).toHaveCount(0)
 }
 
 let harness: ChildProcessWithoutNullStreams | undefined
@@ -209,7 +231,7 @@ test('a guest searches, picks, gives their name, adds a greeting, finishes the c
   // still in flight here.
   await songPageLoaded(page)
   const search = page.getByRole('searchbox')
-  await expect(search).toBeVisible()
+  await expect(search).toBeVisible({ timeout: ROUND_TRIP })
 
   // Three letters: the results, one tap to choose, and the provider's mark beside them.
   await search.fill('Mid')
@@ -317,7 +339,7 @@ test('a guest in a venue with no price searches, picks, sends free, and sees the
   await page.goto(`${path}?lang=en`)
   await songPageLoaded(page)
   const search = page.getByRole('searchbox')
-  await expect(search).toBeVisible()
+  await expect(search).toBeVisible({ timeout: ROUND_TRIP })
   // The old notice is gone: this venue is open for business, not waiting for a price.
   await expect(page.getByText(/hasn’t set a price|не е задало цена/i)).toHaveCount(0)
 
