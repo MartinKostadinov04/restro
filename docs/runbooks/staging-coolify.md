@@ -108,7 +108,7 @@ worker and never the web app.
 | `SEAL_PUBLIC_KEY` | ✓ | ✓ | | the public half of a new pair (`pnpm keys:seal`) |
 | `SEAL_PRIVATE_KEY` | | ✓ | | the private half: the worker only |
 | `BILL_ID_KEY` | | ✓ | | a fresh random value |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | ✓ | | | from the Turnstile widget (§1) |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | ✓ | | | from the Turnstile widget (§1). Where `PAYMENTS_ENV=production`, one of Cloudflare's test secrets stops the web app at start-up, naming `TURNSTILE_SECRET_KEY` (#1029) |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | ✓ | | | the `pk_test_…` key |
 | `NEXT_PUBLIC_CDN_BASE_URL` | ✓ | | | `<staging address>/cdn` |
 | `GUEST_LINK_KEY` | ✓ | ✓ | | one fresh random value, the same in both: it signs a guest's own booking link (#579) |

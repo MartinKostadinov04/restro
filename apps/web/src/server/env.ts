@@ -191,13 +191,20 @@ export function isTurnstileTestSecret(secret: string): boolean {
  * The settings that may never reach the environment meaning real money: under a test secret
  * every Send and Pay passes the human check with any token. `PAYMENTS_ENV` is what says so, as for
  * the payment provider's key (`checkStripeKey`): `next start` alone means nothing, since local e2e
- * and CI run it with a test secret and `PAYMENTS_ENV=test`.
+ * and CI run it with a test secret and `PAYMENTS_ENV=test`. It reads only these two settings, not
+ * through `serverEnv`, so the start-up check (`register`, #1029) needs no other setting; and
+ * `serverEnv` calls it too, so the per-request check and the start-up one are the same rule.
+ * Throws naming the setting, never its value.
  */
-function refusedForEnvironment(env: ServerEnv, source: NodeJS.ProcessEnv): readonly string[] {
+export function refuseTestValuesInProduction(
+  source: Readonly<Record<string, string | undefined>> = process.env,
+): void {
   const environment = (source.PAYMENTS_ENV ?? '').trim().toLowerCase()
-  if (environment !== 'production') return []
-  const secret = env.TURNSTILE_SECRET_KEY
-  return secret !== undefined && isTurnstileTestSecret(secret) ? ['TURNSTILE_SECRET_KEY'] : []
+  if (environment !== 'production') return
+  const secret = source.TURNSTILE_SECRET_KEY?.trim()
+  if (secret !== undefined && isTurnstileTestSecret(secret)) {
+    throw new Error('A test value in production for setting(s): TURNSTILE_SECRET_KEY.')
+  }
 }
 
 export function serverEnv(): ServerEnv {
@@ -210,10 +217,7 @@ export function serverEnv(): ServerEnv {
         'fill them in (BETTER_AUTH_SECRET needs 32 or more characters).',
     )
   }
-  const refused = refusedForEnvironment(parsed.data, process.env)
-  if (refused.length > 0) {
-    throw new Error(`A test value in production for setting(s): ${refused.join(', ')}.`)
-  }
+  refuseTestValuesInProduction(process.env)
   cached = parsed.data
   return cached
 }
