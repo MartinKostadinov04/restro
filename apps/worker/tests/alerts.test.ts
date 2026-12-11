@@ -739,6 +739,123 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
   })
 
+  describe('an alert that closes by itself (#1060)', () => {
+    const worker = (): ServiceContext => ({
+      tenantId,
+      venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `payment-recovery-${randomUUID()}`,
+    })
+    const closeAs = (id: string, doneBy: string) =>
+      query(`update restro.alerts set done_at = now(), done_by = $2 where id = $1`, [id, doneBy])
+
+    it('tells Restro’s team once that the payment recovery works again', async () => {
+      const failing = {
+        type: 'payment_recovery.failing',
+        phase: 'song_payments',
+        types: ['DatabaseError'],
+        codes: ['42702'],
+      } as const
+      expect((await applyService(pool, failing, worker())).result.status).toBe('accepted')
+      await pass()
+      expect(sent.map((m) => m.chatId)).toEqual([TEAM_CHAT])
+      expect(sent[0]?.text).toMatch(/^Card holds are not being taken or released/)
+      sent.length = 0
+
+      const recovered = { type: 'payment_recovery.recovered', phase: 'song_payments' } as const
+      expect((await applyService(pool, recovered, worker())).result.status).toBe('accepted')
+      expect(await pass()).toBe(1)
+      expect(sent).toEqual([
+        {
+          chatId: TEAM_CHAT,
+          text: 'Card holds are being taken and released again for Club Nova’s organisation',
+          doneFor: undefined,
+          doneLabel: undefined,
+        },
+      ])
+      expect([pushed.length, edits.length]).toEqual([0, 0])
+      const [row] = (await query(
+        `select details from restro.alerts where venue_id = $1 and kind = 'payment_recovery_failing'`,
+        [venueId],
+      )) as { details: { delivery: { team: { resolvedAt?: string } } } }[]
+      expect(row?.details.delivery.team.resolvedAt).toEqual(expect.any(String))
+
+      // Once only.
+      expect(await pass()).toBe(0)
+      expect(sent).toHaveLength(1)
+    })
+
+    it('tells nobody of a recovery that closed before anyone was told it failed', async () => {
+      const failing = {
+        type: 'payment_recovery.failing',
+        phase: 'probes',
+        types: ['DatabaseError'],
+        codes: [],
+      } as const
+      await applyService(pool, failing, worker())
+      await applyService(pool, { type: 'payment_recovery.recovered', phase: 'probes' }, worker())
+      expect(await pass()).toBe(0)
+      expect(sent).toHaveLength(0)
+    })
+
+    it('tells the devices, the venue group and the team, as new messages, that paying is back', async () => {
+      const id = await seedAlert('payment_account_lost', {
+        permission: 'money.follow_up',
+        details: { reason: 'access_removed' },
+      })
+      await pass()
+      const opened = pushed.length
+      expect(opened).toBeGreaterThan(0)
+      expect(sent.map((m) => m.chatId)).toEqual([VENUE_CHAT, TEAM_CHAT])
+      pushed.length = 0
+      sent.length = 0
+
+      // A reading of the provider's account found it working (`payment_account.observed`).
+      await closeAs(id, 'system')
+      expect(await pass()).toBe(3)
+      expect(pushed).toHaveLength(opened)
+      expect(pushed[0]?.payload).toMatchObject({
+        title: 'Club Nova: card payments are back on',
+        body: '',
+      })
+      expect(sent).toEqual([
+        {
+          chatId: VENUE_CHAT,
+          text: 'Club Nova: card payments are back on',
+          doneFor: undefined,
+          doneLabel: undefined,
+        },
+        {
+          chatId: TEAM_CHAT,
+          text: 'Club Nova: card payments are back on',
+          doneFor: undefined,
+          doneLabel: undefined,
+        },
+      ])
+      // A new message, not an edit of the first.
+      expect(edits).toHaveLength(0)
+      expect(await pass()).toBe(0)
+    })
+
+    it('tells nothing new when a person closed it: the group’s message says who', async () => {
+      const id = await seedAlert('payment_account_lost', {
+        permission: 'money.follow_up',
+        details: { reason: 'access_removed' },
+      })
+      await pass()
+      pushed.length = 0
+      sent.length = 0
+
+      // The owner disconnected the account on purpose (`payment_account.disconnect`).
+      await closeAs(id, `user:${ownerId}`)
+      expect(await pass()).toBe(1)
+      expect([pushed.length, sent.length]).toEqual([0, 0])
+      expect(edits).toHaveLength(1)
+      expect(edits[0]?.text).toMatch(/\n\nDone by Olga Owner, \d{2}:\d{2}$/)
+    })
+  })
+
   describe('in Bulgarian, for a venue whose default language is bg_BG', () => {
     beforeEach(() => setLocale('bg_BG'))
 
