@@ -268,14 +268,27 @@ test('publishing puts the tags in the snapshot file: the vocabulary and the ids 
   const response = await request.get(`/cdn/snap/${published.snapshotId}.json`)
   expect(response.ok()).toBe(true)
   const snapshot = (await response.json()) as {
-    tags: Record<string, { label: Record<string, string>; color?: string }>
+    tags: Record<string, { label: Record<string, string>; color?: string; order?: number }>
     items: Record<string, { name: Record<string, string>; tags: string[] }>
   }
   const entries = Object.entries(snapshot.tags)
   const first = entries.find(([, tag]) => tag.label.bg_BG === TAG_BG)
   const second = entries.find(([, tag]) => tag.label.bg_BG === SECOND_BG)
-  expect(first?.[1]).toEqual({ label: { bg_BG: TAG_BG, en_US: TAG_EN }, color: 'accent' })
-  expect(second?.[1]).toEqual({ label: { bg_BG: SECOND_BG, en_US: SECOND_EN }, color: 'muted' })
+  expect(first?.[1]).toEqual({
+    label: { bg_BG: TAG_BG, en_US: TAG_EN },
+    color: 'accent',
+    order: expect.any(Number),
+  })
+  expect(second?.[1]).toEqual({
+    label: { bg_BG: SECOND_BG, en_US: SECOND_EN },
+    color: 'muted',
+    order: expect.any(Number),
+  })
+  // Each tag's place in the venue's order (#817): the second was made after the first, so it comes
+  // after it, and no two tags share a place.
+  expect(first?.[1].order ?? -1).toBeLessThan(second?.[1].order ?? -1)
+  const places = entries.map(([, tag]) => tag.order)
+  expect(new Set(places).size).toBe(places.length)
 
   // The first tag is on exactly the six items it was given; the second on one; no id is made up.
   const tagged = (id: string | undefined) =>
