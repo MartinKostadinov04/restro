@@ -79,6 +79,7 @@ import { payingPausedAt } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
+import { ownRefund } from './payment-refunds'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
 import { refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
@@ -251,6 +252,11 @@ export interface NightRefund {
   readonly requestedBy: Who | null
   /** Restro sent it and the provider's list does not show it yet. */
   readonly sending: boolean
+  /**
+   * A card's whole capture given back because its group payment ended before the bill was paid
+   * (`share_ended`, D202, #1068): no receipt was printed, so no storno is owed.
+   */
+  readonly wholeCard: boolean
   /** Who said the storno was made, and when; null while it waits. */
   readonly storno: { readonly who: Who; readonly via: string | null; readonly at: Date } | null
   /** Who saw a refund that did not go through ("Got it", #234), and when; null while unseen. */
@@ -1090,7 +1096,8 @@ async function moneySections(
           row.reservationId === null && row.songRequestId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
         requestedBy: row.origin === 'line' ? (stornoNames.get(row.actor) ?? RESTRO) : null,
-        sending: row.origin === 'line' && row.failedAt === null && row.confirmedAt === null,
+        sending: ownRefund(row) && row.failedAt === null && row.confirmedAt === null,
+        wholeCard: row.origin === 'share_ended',
         storno:
           row.stornoAt === null || row.stornoBy === null
             ? null
@@ -1209,8 +1216,12 @@ export interface PaymentRefundLine {
   readonly amountMinor: number
   readonly seenAt: Date
   readonly failed: boolean
-  /** Restro sent it for a line staff marked "Not served" (148), or the venue made it at the provider. */
-  readonly origin: 'provider' | 'line'
+  /**
+   * Restro sent it for a line staff marked "Not served" (148), or gave a card's whole capture back
+   * when its group payment ended before the bill was paid (`share_ended`, D202, #1068: no storno
+   * owed); or the venue made it at the provider.
+   */
+  readonly origin: 'provider' | 'line' | 'share_ended'
   /** For a refund Restro sent: who asked, and whether the provider's list shows it yet. */
   readonly requestedBy: Who | null
   readonly confirmed: boolean
@@ -1362,9 +1373,10 @@ export async function readPaymentDetail(
         amountMinor: refund.amountMinor,
         seenAt: refund.seenAt,
         failed: refund.failedAt !== null,
-        origin: refund.origin === 'line' ? 'line' : 'provider',
+        origin:
+          refund.origin === 'line' || refund.origin === 'share_ended' ? refund.origin : 'provider',
         requestedBy: refund.origin === 'line' ? (names.get(refund.actor) ?? RESTRO) : null,
-        confirmed: refund.origin !== 'line' || refund.confirmedAt !== null,
+        confirmed: !ownRefund(refund) || refund.confirmedAt !== null,
         storno:
           refund.stornoAt === null || refund.stornoBy === null
             ? null

@@ -98,8 +98,9 @@ export function moneyCsvRows(
           ? say('py_refund_sending')
           : refund.storno !== null
             ? say('st_ok')
-            : // A song payment's refund has no storno to wait for (#869).
-              refund.song != null
+            : // A song payment's refund has no storno to wait for (#869), nor a card's whole
+              // capture given back before any receipt (D202, #1068).
+              refund.song != null || refund.wholeCard === true
               ? ''
               : say('nt_fix_storno'),
       // A refund Restro sent for a line marked "Not served" names who asked (148), as the page does.

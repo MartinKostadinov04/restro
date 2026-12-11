@@ -172,6 +172,8 @@ export interface RefundRowView {
   readonly requestedBy?: WhoView | null
   /** Restro sent it and the provider's list does not show it yet. */
   readonly sending?: boolean
+  /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
+  readonly wholeCard?: boolean
 }
 
 /** The payments of one night as the page draws them. */
@@ -356,6 +358,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 failed: refund.failed,
                 requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
                 sending: refund.sending,
+                wholeCard: refund.wholeCard,
                 storno:
                   refund.storno === null
                     ? null
@@ -451,6 +454,8 @@ export interface PaymentDetailView {
     readonly requestedBy?: WhoView | null
     /** Restro sent it and the provider's list does not show it yet. */
     readonly sending?: boolean
+    /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
+    readonly wholeCard?: boolean
     readonly storno: { readonly by: WhoView; readonly time: string } | null
   }[]
   /** Where a dispute stands (#222); null for none. */
@@ -505,7 +510,8 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       time: clock(refund.seenAt) ?? '',
       failed: refund.failed,
       requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
-      sending: refund.origin === 'line' && !refund.failed && !refund.confirmed,
+      sending: refund.origin !== 'provider' && !refund.failed && !refund.confirmed,
+      wholeCard: refund.origin === 'share_ended',
       storno:
         refund.storno === null
           ? null
