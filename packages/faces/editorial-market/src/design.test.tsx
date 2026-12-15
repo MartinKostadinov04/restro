@@ -390,6 +390,13 @@ describe("Editorial against today's look (D128)", () => {
       added: [],
       removed: [],
     })
+    // #1038: the strip's background line is swapped, never doubled or kept beside the old one.
+    const strip = (css: readonly string[]) =>
+      css.filter((line) => line.startsWith('.rm-sections { background:'))
+    expect(strip(now)).toEqual(['.rm-sections { background: var(--rm-bg) }'])
+    expect(strip(then)).toEqual([
+      '.rm-sections { background: color-mix(in srgb, var(--rm-bg) 96%, transparent) }',
+    ])
   })
 })
 
