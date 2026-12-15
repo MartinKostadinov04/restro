@@ -194,7 +194,13 @@ describe('ItemSheet', () => {
     await userEvent.type(await screen.findByRole('textbox', { name: 'ABV' }), '30')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30))
+    // With what the sheet loaded for the field: the server refuses it if that changed since (#829).
+    await waitFor(() =>
+      expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30, {
+        manual: null,
+        override: null,
+      }),
+    )
     await waitFor(() => expect(within(row).getByText('Owned here')).toBeTruthy())
     expect(toast.success).toHaveBeenCalledWith('Saved')
   })
@@ -294,6 +300,48 @@ describe('ItemSheet', () => {
     )
     // The editor stays open for another try.
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+  })
+
+  it('on a stale save, says someone else changed it and shows the current version (#829)', async () => {
+    const abv = (value: number) =>
+      sheetData({
+        fields: {
+          abv: {
+            value,
+            provenance: 'owned',
+            layer: 'manual',
+            loaded: { manual: value, override: null },
+          },
+        },
+      })
+    A.loadItemSheetAction.mockResolvedValue(abv(12))
+    A.saveItemFieldAction.mockResolvedValue({ ok: false, error: 'stale_value' })
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    await screen.findByTestId('item-sheet-title')
+    const row = document.querySelector('[data-field-key="abv"]') as HTMLElement
+    expect(within(row).getByText('12 %')).toBeTruthy()
+    // Meanwhile someone else saves 14.
+    A.loadItemSheetAction.mockResolvedValue(abv(14))
+    await userEvent.click(within(row).getByRole('button', { name: /edit abv/i }))
+    const input = await screen.findByRole('textbox', { name: 'ABV' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '30')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30, {
+        manual: 12,
+        override: null,
+      }),
+    )
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Someone else changed this while you were editing. Showing the current version.',
+      ),
+    )
+    // The sheet loads the item again and shows the value someone else saved.
+    await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(within(row).getByText('14 %')).toBeTruthy())
   })
 
   it('reloads the item after a refused confirmation, so a flag already cleared loses its button (#828)', async () => {

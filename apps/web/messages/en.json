@@ -222,6 +222,7 @@
       "no_basis": "{source} no longer holds a value for this, so there is nothing to keep yours against. Revert it instead.",
       "invalid_value": "That value is not valid for this field.",
       "asset_not_found": "The uploaded photo could not be found. Upload it again.",
+      "stale_value": "Someone else changed this while you were editing. Showing the current version.",
       "refused": "The change was refused and nothing was saved.",
       "failed": "Saving failed. Try again."
     },

@@ -205,6 +205,11 @@ export function ItemSheet({
           return true
         }
         toast.error(words?.(result.error) ?? t(`errors.${result.error}`, { source }))
+        // Someone else saved this field since the sheet loaded: show what is stored now (#829).
+        if (result.error === 'stale_value' && target) {
+          const data = await loadItemSheetAction(target, itemId).catch(() => undefined)
+          if (data) setLoaded({ status: 'ready', data })
+        }
         return false
       } catch {
         toast.error(words?.('failed') ?? t('errors.failed'))
@@ -213,12 +218,18 @@ export function ItemSheet({
         setBusy(false)
       }
     },
-    [t, source],
+    [t, source, target, itemId],
   )
 
   const data = loaded.status === 'ready' ? loaded.data : null
+  /** A field's layers as the sheet loaded them: a save sends them back (#829). */
+  const loadedOf = (fieldKey: string) =>
+    data?.fields.find((field) => field.key === fieldKey)?.loaded
   const latestSoldOut = useRef<boolean | null>(null)
   latestSoldOut.current = data?.sale.soldOutTonight ?? null
+  // What the sheet shows now: an Undo is based on it, not on what it showed when it was offered.
+  const latestData = useRef<ItemSheetData | null>(null)
+  latestData.current = data
   const assetUrls = useMemo(
     () => (data?.image?.url ? { [data.image.assetId]: data.image.url } : {}),
     [data?.image?.assetId, data?.image?.url],
@@ -226,7 +237,7 @@ export function ItemSheet({
 
   const saveField = (fieldKey: string, value: unknown | null) =>
     target
-      ? run(saveItemFieldAction(target, itemId, fieldKey, value), t('saved'))
+      ? run(saveItemFieldAction(target, itemId, fieldKey, value, loadedOf(fieldKey)), t('saved'))
       : Promise.resolve(false)
   const revertField = (fieldKey: string) =>
     target
@@ -278,7 +289,7 @@ export function ItemSheet({
     const words = (error: string) =>
       error === 'failed' || error === 'refused' ? owner('pf_err_save') : undefined
     const saved = await run(
-      saveItemFieldAction(target, itemId, 'payment_mode', next),
+      saveItemFieldAction(target, itemId, 'payment_mode', next, loadedOf('payment_mode')),
       undefined,
       words,
     )
@@ -289,7 +300,13 @@ export function ItemSheet({
           label: owner('st_undo'),
           onClick: () =>
             void run(
-              saveItemFieldAction(target, itemId, 'payment_mode', previous),
+              saveItemFieldAction(
+                target,
+                itemId,
+                'payment_mode',
+                previous,
+                latestData.current?.fields.find((field) => field.key === 'payment_mode')?.loaded,
+              ),
               undefined,
               words,
             ),
@@ -300,7 +317,18 @@ export function ItemSheet({
   }
   const saveTranslation = (fieldKey: string, locale: Locale, text: string | null) =>
     target
-      ? run(saveItemTranslationAction(target, itemId, fieldKey, locale, text), t('saved'))
+      ? run(
+          saveItemTranslationAction(
+            target,
+            itemId,
+            fieldKey,
+            locale,
+            text,
+            'save',
+            loadedOf(fieldKey),
+          ),
+          t('saved'),
+        )
       : Promise.resolve(false)
   const confirmTranslation = async (fieldKey: string, locale: Locale, text: string) => {
     if (!target) return false

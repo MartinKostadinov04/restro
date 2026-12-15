@@ -641,6 +641,7 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.errors.no_basis` — {source} вече няма стойност за това поле, така че няма с какво да се сравни вашата. Върнете полето към {source}. — {source} no longer holds a value for this, so there is nothing to keep yours against. Revert it instead.
 - `itemSheet.errors.invalid_value` — Тази стойност не е валидна за полето. — That value is not valid for this field.
 - `itemSheet.errors.asset_not_found` — Качената снимка не е намерена. Качете я отново. — The uploaded photo could not be found. Upload it again.
+- `itemSheet.errors.stale_value` — Някой друг промени това, докато редактирахте. Показваме текущата версия. — Someone else changed this while you were editing. Showing the current version.
 - `itemSheet.errors.refused` — Промяната беше отказана и нищо не е записано. — The change was refused and nothing was saved.
 - `itemSheet.errors.failed` — Записът не успя. Опитайте отново. — Saving failed. Try again.
 - `itemSheet.tabs.details` — Детайли — Details

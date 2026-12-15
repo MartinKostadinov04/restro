@@ -175,6 +175,12 @@ export type ApplyRejectionCode =
    */
   | 'stale_revision'
   /**
+   * setField, clearField: the op's `expected` (the slot's value as the editor loaded it) is not
+   * what the slot holds now: someone changed it in between (#829). The rejection carries the
+   * stored value (`storedValue`) for the editor to reload. Other fields of the node still merge.
+   */
+  | 'stale_value'
+  /**
    * setDesign: a text-on-colour pair of the design would not read (an Advanced override). The
    * rejection carries the pairs (`issues`) for the editor to show.
    */
@@ -209,6 +215,8 @@ export interface ApplyRejection {
    * its own design and not Basic, and `repair` says whether the row has to be replaced.
    */
   readonly storedDesign?: DesignToShow
+  /** `stale_value` only: the slot's value as stored, null when it holds none. */
+  readonly storedValue?: unknown
   /** `unreadable` only: the text-on-colour pairs that do not read. */
   readonly issues?: readonly PairIssue[]
 }
@@ -360,6 +368,7 @@ type Outcome =
       readonly code: ApplyRejectionCode
       readonly reason: string
       readonly storedDesign?: DesignToShow
+      readonly storedValue?: unknown
       readonly issues?: readonly PairIssue[]
     }
 
@@ -1038,6 +1047,7 @@ class Run {
           reason: outcome.reason,
           ...this.rejectionTarget(op),
           ...(outcome.storedDesign === undefined ? {} : { storedDesign: outcome.storedDesign }),
+          ...(outcome.storedValue === undefined ? {} : { storedValue: outcome.storedValue }),
           ...(outcome.issues === undefined ? {} : { issues: outcome.issues }),
         })
       } else if (outcome.kind === 'applied') {
@@ -1192,6 +1202,8 @@ class Run {
 
     const key = slotKey(node.id, write.fieldKey, write.layer, write.scope)
     const current = this.state.values.get(key)
+    const stale = this.staleValue(node, write.fieldKey, current, write.expected)
+    if (stale) return stale
     const verdict = validateWrite(this.template, node.type, write, {
       linkedToTill: this.state.hasTillLink(node.id),
     })
@@ -1378,6 +1390,41 @@ class Run {
     return null
   }
 
+  /**
+   * The check behind `stale_value` (#829): an op that carries `expected`, the slot's value as the
+   * editor loaded it (null = none), is refused when the slot holds something else, compared by
+   * the field type's hash. An invalid stored row counts as none, as the editor never shows one.
+   * Only this one slot is compared, so saves to different fields of a node never block each other.
+   * An op without `expected`, or for a field the template lacks, is left to the usual checks.
+   */
+  private staleValue(
+    node: NodeState,
+    fieldKey: string,
+    current: ValueRow | undefined,
+    expected: unknown,
+  ): Outcome | null {
+    if (expected === undefined) return null
+    const definition = findField(this.template, node.type, fieldKey)
+    if (!definition) return null
+    const stored = current?.valid ? current : undefined
+    let same: boolean
+    if (expected === null || stored === undefined) {
+      same = expected === null && stored === undefined
+    } else {
+      const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
+      same =
+        spec.valueSchema.safeParse(expected).success &&
+        spec.hash(expected as never) === stored.valueHash
+    }
+    if (same) return null
+    return {
+      kind: 'rejected',
+      code: 'stale_value',
+      reason: `${fieldKey} was changed by someone else since it was loaded`,
+      storedValue: stored === undefined ? null : stored.value,
+    }
+  }
+
   private clearField(clear: ClearField): Outcome {
     const node = this.node(clear.node)
     if (isOutcome(node)) return node
@@ -1389,6 +1436,8 @@ class Run {
     }
     const key = slotKey(node.id, clear.fieldKey, clear.layer, clear.scope)
     const current = this.state.values.get(key)
+    const stale = this.staleValue(node, clear.fieldKey, current, clear.expected)
+    if (stale) return stale
     if (!current) return UNCHANGED
     this.state.deleteValue(key)
     if (current.valid) {

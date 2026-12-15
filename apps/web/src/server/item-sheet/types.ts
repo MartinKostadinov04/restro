@@ -54,6 +54,17 @@ export interface SheetField {
   readonly canKeep: boolean
   /** The till's current value, shown beside an override; null when the till holds none. */
   readonly tillValue: unknown | null
+  /**
+   * The values of our two layers as this sheet loaded them (null = none). A save sends them back
+   * as the values it was based on, so a save over someone else's change is refused (#829).
+   */
+  readonly loaded: SheetLoadedValues
+}
+
+/** Our layers of one field as the sheet loaded them: what a save from the sheet was based on. */
+export interface SheetLoadedValues {
+  readonly manual: unknown | null
+  readonly override: unknown | null
 }
 
 /** A finding of the resolver about this item (the sheet turns the code into a sentence). */
@@ -202,6 +213,8 @@ export type SheetErrorCode =
   | 'asset_not_found'
   /** Marking sold out is for owners and admins. */
   | 'not_allowed'
+  /** Someone else changed the field since the sheet loaded it: nothing was saved (#829). */
+  | 'stale_value'
   /** `apply()` refused the write (its own code is in `detail`). */
   | 'refused'
   | 'failed'

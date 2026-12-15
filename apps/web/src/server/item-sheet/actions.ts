@@ -58,6 +58,9 @@ const Focal = z
   .strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) })
   .nullable()
 
+// The field's layers as the sheet loaded them (`SheetField.loaded`): what a save was based on.
+const Loaded = z.strictObject({ manual: z.json(), override: z.json() }).optional()
+
 const BAD_REQUEST: SheetResult = { ok: false, error: 'failed', detail: 'bad_request' }
 
 interface Session {
@@ -173,12 +176,18 @@ export async function saveItemFieldAction(
   itemId: string,
   fieldKey: string,
   value: unknown,
+  loaded?: unknown,
 ): Promise<SheetResult> {
   const ids = idsOf(target, itemId)
   const key = FieldKey.safeParse(fieldKey)
-  if (!ids.success || !key.success) return BAD_REQUEST
+  const basedOn = Loaded.safeParse(loaded)
+  if (!ids.success || !key.success || !basedOn.success) return BAD_REQUEST
   return save(ids.data, ({ scope, services, actor }) =>
-    saveField(scope, services, actor, { fieldKey: key.data, value: value ?? null }),
+    saveField(scope, services, actor, {
+      fieldKey: key.data,
+      value: value ?? null,
+      ...(basedOn.data === undefined ? {} : { loaded: basedOn.data }),
+    }),
   )
 }
 
@@ -224,13 +233,22 @@ export async function saveItemTranslationAction(
   locale: string,
   text: string | null,
   intent: 'save' | 'confirm' = 'save',
+  loaded?: unknown,
 ): Promise<SheetResult> {
   const ids = idsOf(target, itemId)
   const key = FieldKey.safeParse(fieldKey)
   const language = LocaleKey.safeParse(locale)
   const value = z.string().max(5000).nullable().safeParse(text)
   const mode = TranslationIntent.safeParse(intent)
-  if (!ids.success || !key.success || !language.success || !value.success || !mode.success) {
+  const basedOn = Loaded.safeParse(loaded)
+  if (
+    !ids.success ||
+    !key.success ||
+    !language.success ||
+    !value.success ||
+    !mode.success ||
+    !basedOn.success
+  ) {
     return BAD_REQUEST
   }
   if (mode.data === 'confirm') {
@@ -249,6 +267,7 @@ export async function saveItemTranslationAction(
       fieldKey: key.data,
       locale: language.data,
       text: value.data,
+      ...(basedOn.data === undefined ? {} : { loaded: basedOn.data }),
     }),
   )
 }

@@ -344,7 +344,7 @@ People can add Sections with no Barsy counterpart, such as a curated "Signature 
 
 ### Concurrency, order and bulk edits
 
-- Every save carries the node revision it was based on. If a webhook changed the same field since, the save returns a conflict showing the new value; edits to different fields merge.
+- Every save from the item sheet carries the value it was based on (`expected`: the field's value in that layer as the sheet loaded it, or none). If someone changed the same field since, `apply()` refuses the write with `stale_value` and returns the stored value; the sheet says so and reloads (#829). The check is per field, so edits to different fields never block each other; till reads and jobs send no `expected` and are unchanged.
 - Sort order is builder-owned and stored as fractional `sort_key` strings, so moving one item writes one row. New items arriving from Barsy go to the end of the section their Barsy category maps to (decided 2026-10-08: our section map is generated from the Barsy tree as the default composition, then editable).
 - Multi-select edits ("mark these 12 items vegan") are one change set, applied atomically.
 - Saves land in the layers immediately but reach guests only on publish. The preview renders the draft resolved document through any face.
