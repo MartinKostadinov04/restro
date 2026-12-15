@@ -69,7 +69,14 @@ describe.skipIf(!hasDatabase)('GET /api/songs on a real venue (as the restro_app
 
   afterAll(async () => {
     if (owner) {
-      for (const table of ['song_nights', 'song_prices', 'song_settings', 'menus', 'nodes', 'venues']) {
+      for (const table of [
+        'song_nights',
+        'song_prices',
+        'song_settings',
+        'menus',
+        'nodes',
+        'venues',
+      ]) {
         await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
       }
       await owner.query('delete from restro.tenants where id = $1', [tenant])
