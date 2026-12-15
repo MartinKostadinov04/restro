@@ -43,11 +43,11 @@ const MONEY = /€|\$|EUR|BGN|лв|\d+[.,]\d\d/
 const PRICED: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: true,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: true,
   // The venue takes both kinds of greeting and has given neither away: off is the default (D196),
   // and the tests that are about giving a kind away turn on the one they mean.
-  freeStandaloneGreetings: false,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -188,7 +188,7 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
   // gives greetings away. `FREE` has the giving-away switch off, which is a venue that takes
   // greetings and has given none away, so none is offered anywhere.
   it('offers no greeting on the song step, whatever the venue gives away', () => {
-    draw(locale, { picked: PICKED, state: { ...FREE, freeStandaloneGreetings: true } })
+    draw(locale, { picked: PICKED, state: { ...FREE, freeGreetings: true } })
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
     // The step itself is untouched: one song, one send, and a button that names no amount.
     expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
@@ -203,7 +203,7 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
   // And the other way: the venue has given greetings away, so the panel is there and names no
   // amount.
   it('offers a greeting of its own once greetings are given away: its own words, no hold', () => {
-    draw(locale, { state: { ...FREE, freeStandaloneGreetings: true } })
+    draw(locale, { state: { ...FREE, freeGreetings: true } })
     const panel = screen.getByRole('region', { name: words.greetingOnly.title })
     expect(screen.getByLabelText(words.greetingOnly.label)).toBeTruthy()
     expect(panel.textContent).toContain(words.greetingOnly.hintFree)
@@ -216,7 +216,7 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
   // however freely it would have given one (D169 before D196).
   it('offers no greeting it does not take, even where it would have been free', () => {
     draw(locale, {
-      state: { ...FREE, freeStandingGreetings: false, freeStandaloneGreetings: true },
+      state: { ...FREE, greetings: false, freeGreetings: true },
     })
     expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
   })
@@ -234,7 +234,7 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
   // whatever the price does. Both halves hold here, so neither test alone would catch the other
   // being dropped.
   it('offers no greeting on its own where the venue has switched those off', () => {
-    draw(locale, { state: { ...FREE, freeStandingGreetings: false } })
+    draw(locale, { state: { ...FREE, greetings: false } })
     expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
   })

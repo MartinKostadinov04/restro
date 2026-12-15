@@ -40,9 +40,9 @@ const LANGUAGES: readonly (readonly [string, Locale])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: false,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: false,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,

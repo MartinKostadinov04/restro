@@ -529,11 +529,11 @@ describe('the card deadline', () => {
 
 describe('what the host binds', () => {
   it('prices one order at a time in integer minor units, never a float (D203)', () => {
-    const price = { requestMinor: 500, freeGreetingMinor: 250 }
+    const price = { requestMinor: 500, greetingMinor: 250 }
     expect(songTotalMinor(price, 'song')).toBe(500)
     expect(songTotalMinor(price, 'greeting')).toBe(250)
     // A greeting is its own order: a song's amount never carries a greeting's price with it.
-    expect(songTotalMinor({ requestMinor: 500, freeGreetingMinor: null }, 'greeting')).toBe(0)
+    expect(songTotalMinor({ requestMinor: 500, greetingMinor: null }, 'greeting')).toBe(0)
   })
 
   it('writes an amount in the guest’s language', () => {

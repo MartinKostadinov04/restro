@@ -44,9 +44,9 @@ const PICKED = { providerRef: 'abc', title: 'Song A', artist: 'Artist A' }
 const PRICED: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: true,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -63,12 +63,12 @@ const PRICED: SongsState = {
  */
 const GIVES_AWAY: SongsState = {
   ...PRICED,
-  price: { ...PRICED.price, freeGreetingMinor: null } as SongsState['price'],
-  freeStandaloneGreetings: true,
+  price: { ...PRICED.price, greetingMinor: null } as SongsState['price'],
+  freeGreetings: true,
 }
 
 /** A venue that takes no greeting at all: the message stands alone. */
-const NO_GREETING: SongsState = { ...PRICED, freeStandingGreetings: false }
+const NO_GREETING: SongsState = { ...PRICED, greetings: false }
 
 function bind(over: Partial<SongsBinding> = {}): SongsBinding {
   return {

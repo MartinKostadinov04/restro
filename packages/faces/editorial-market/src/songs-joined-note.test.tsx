@@ -23,9 +23,9 @@ const ID = 'sq_0123456789abcdefABCDEF'
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: true,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,

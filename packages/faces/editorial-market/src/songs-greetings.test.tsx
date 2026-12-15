@@ -25,9 +25,9 @@ const LANGUAGES: readonly (readonly [string, Locale])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: true,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -139,12 +139,12 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
 
   it('is not there when the venue takes none, has no price for one, or is closed', () => {
     for (const state of [
-      { ...STATE, freeStandingGreetings: false },
+      { ...STATE, greetings: false },
       {
         ...STATE,
         price: {
           requestMinor: 500,
-          freeGreetingMinor: null,
+          greetingMinor: null,
           currency: 'EUR',
         },
       },
@@ -167,8 +167,8 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
       { greetingWords: 'Happy birthday Ana' },
       {
         ...STATE,
-        price: { requestMinor: 500, freeGreetingMinor: null, currency: 'EUR' },
-        freeStandaloneGreetings: true,
+        price: { requestMinor: 500, greetingMinor: null, currency: 'EUR' },
+        freeGreetings: true,
       },
     )
     const panel = screen.getByRole('region', { name: words.greetingOnly.title })

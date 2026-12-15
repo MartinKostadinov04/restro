@@ -35,9 +35,9 @@ const FIVE = /5[.,]00/
 const DOOR_OPEN: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: false,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: false,
+  freeGreetings: false,
   freeRequests: true,
   livePaid: [],
   showNames: true,
@@ -177,7 +177,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
   // A greeting is its own order with its own price (D203), so neither kind of request carries one
   // and the choice between them changes nothing about greetings.
   it('offers no greeting field on either kind of request', () => {
-    draw(locale, { state: { ...DOOR_OPEN, freeStandingGreetings: true } })
+    draw(locale, { state: { ...DOOR_OPEN, greetings: true } })
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
     fireEvent.click(radios()[1] as HTMLElement)
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()

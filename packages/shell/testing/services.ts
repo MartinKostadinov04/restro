@@ -21,10 +21,10 @@ export function stubSongs(): SongsBinding {
     state: {
       venueName: 'Songs Club',
       door: 'open',
-      price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-      freeStandingGreetings: false,
+      price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+      greetings: false,
       // This venue has a price, so what it gives away for nothing never comes up (D196).
-      freeStandaloneGreetings: false,
+      freeGreetings: false,
       freeRequests: false,
       livePaid: [],
       showNames: true,

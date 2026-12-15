@@ -99,6 +99,6 @@ describe.skipIf(!hasDatabase)('GET /api/songs on a real venue (as the restro_app
     const state = SongsStateSchema.parse(await response.json())
     // The venue was set up open with a price, so the read is the full one and not the empty one.
     expect(state.door).toBe('open')
-    expect(state.price).toEqual({ requestMinor: 500, freeGreetingMinor: 300, currency: 'EUR' })
+    expect(state.price).toEqual({ requestMinor: 500, greetingMinor: 300, currency: 'EUR' })
   })
 })
