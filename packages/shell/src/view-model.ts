@@ -199,8 +199,9 @@ export interface HiddenItem {
 export interface ViewLayout {
   readonly default: SnapshotMenuLayout
   /**
-   * Draw the layout switch: the venue lets guests switch, on an interactive channel. A snapshot
-   * without a layout looks as it did before D92: two columns, with the switch.
+   * Draw the layout switch: the venue lets guests switch, on an interactive channel, and the menu has
+   * at least one photo. A snapshot without a layout looks as it did before D92: two
+   * columns, with the switch.
    */
   readonly guestSwitch: boolean
 }

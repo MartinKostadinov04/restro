@@ -253,6 +253,14 @@ describe('the layout', () => {
     expect(off.container.querySelector('[data-slot="menu.layout_switch"]')).toBeNull()
   })
 
+  it('draws the switch exactly when the view says guests may switch (the shell makes it false on a menu with no photo)', () => {
+    const off = draw({ view: { ...view, layout: { default: 'two', guestSwitch: false } } })
+    expect(off.container.querySelector('.rm-layout')).toBeNull()
+    cleanup()
+    const on = draw({ view: { ...view, layout: { default: 'two', guestSwitch: true } } })
+    expect(on.container.querySelectorAll('.rm-layout')).toHaveLength(1)
+  })
+
   it('keeps the switch reachable when a filter hides the section it sat in', () => {
     const { container } = draw()
     const sheet = openFilterSheet()

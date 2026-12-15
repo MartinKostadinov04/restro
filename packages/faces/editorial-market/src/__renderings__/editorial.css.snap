@@ -89,7 +89,7 @@
 .rm-sections { gap: 8px }
 .rm-sections { overflow-x: auto }
 .rm-sections { padding: 0 12px }
-.rm-sections { background: color-mix(in srgb, var(--rm-bg) 96%, transparent) }
+.rm-sections { background: var(--rm-bg) }
 .rm-sections { border-bottom: 1px solid var(--rm-border) }
 .rm-sections { scrollbar-width: none }
 .rm-sections { overscroll-behavior-x: contain }

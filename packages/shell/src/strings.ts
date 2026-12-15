@@ -1100,7 +1100,7 @@ const EN: Strings = {
     less: 'Less',
     allergens: 'Allergens',
     allergensTitle: 'Allergens',
-    allergensHint: 'Tap a code to see what it stands for.',
+    allergensHint: 'These codes mark the allergens in each item.',
     footerTitle: 'Allergen information',
     footerText:
       'The codes on each item stand for the allergens it contains. Ask the staff if you have an allergy or any doubt.',
@@ -1839,7 +1839,7 @@ const BG: Strings = {
     less: 'По-малко',
     allergens: 'Алергени',
     allergensTitle: 'Алергени',
-    allergensHint: 'Докоснете код, за да видите какво означава.',
+    allergensHint: 'Тези кодове отбелязват алергените във всяка позиция.',
     footerTitle: 'Информация за алергените',
     footerText:
       'Кодовете при всяка позиция обозначават алергените в нея. Попитайте персонала, ако имате алергия или съмнение.',
