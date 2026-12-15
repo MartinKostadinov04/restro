@@ -232,7 +232,6 @@ export async function askSongRequest(
     paymentId,
     isFree: free,
     amountMinor: free ? 0 : amountMinor,
-    greetingMinor: 0,
     // Only a paid request has a provider payment for the provider to send a confirmation of, so a
     // free one keeps no address at all (D189 point 8a: kept for that one purpose and no other).
     receiptEmail: free ? null : (command.receiptEmail ?? null),
@@ -477,8 +476,6 @@ async function addSupport(
       paymentId,
       isFree: free,
       amountMinor: free ? 0 : amountMinor,
-      // No part of this hold is a greeting's: a greeting is its own order, on its own row (D203).
-      greetingMinor: 0,
       // A free `song_supports` row has no provider payment, so it keeps no address (D189 point 8a).
       receiptEmail: free ? null : guest.receiptEmail,
       ...stx.provenance,
@@ -491,6 +488,12 @@ async function addSupport(
         paymentId,
         isFree: free,
         amountMinor: free ? 0 : amountMinor,
+        // The one write of `greeting_minor` left (#1119), and a repair rather than a record: a row
+        // written before D203 carries the greeting's share of what was then one hold, and this
+        // branch is where such a row meets a re-ask. The new amount can be lower than that figure
+        // — the free door's 0 is the worst of it — and the column's own check (`<= amount_minor`)
+        // would then refuse the write and the guest's tap with it. Zeroing it here is what has
+        // been keeping those rows whole. It goes with the column in step 2.
         greetingMinor: 0,
         // This tap's address, or none: a guest asking for it again after taking their
         // ask back is this tap's choice, never the one they gave the tap before it.
@@ -923,8 +926,6 @@ export async function orderSongGreeting(
     paymentId,
     isFree: free,
     amountMinor: free ? 0 : amountMinor,
-    // The whole of this hold is the greeting's, which is what the column records (D203).
-    greetingMinor: free ? 0 : amountMinor,
     // Only a paid greeting has a provider payment for the provider to send a confirmation of, so
     // one the venue gives away keeps no address at all (D189 point 8a: kept for that one purpose
     // and no other).

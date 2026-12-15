@@ -261,8 +261,8 @@ async function fillTheSet(tenantId: string, venueId: string, night: string, song
   await owner.query(
     `insert into restro.song_supports
        (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
-        amount_minor, greeting_minor, source, actor, job_id)
-     values ($1, $2, $3, $4, $5, 'Boyan', true, 0, 0, $6, $7, $8)`,
+        amount_minor, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'Boyan', true, 0, $6, $7, $8)`,
     [newId('sb'), tenantId, venueId, id, 'f'.repeat(64), ...SEED],
   )
   await owner.query(

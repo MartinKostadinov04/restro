@@ -545,7 +545,10 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     expect(await supportRow(greeting.id, 'hris')).toMatchObject({
       is_free: false,
       amount_minor: GREETING_MINOR,
-      greeting_minor: GREETING_MINOR,
+      // `amount_minor` alone says what this hold is for, now that a greeting is its own order:
+      // nothing records a share in `greeting_minor` any more, so the row keeps the column's
+      // default (#1119).
+      greeting_minor: 0,
     })
     expect(await paymentOf(greeting.id, 'hris')).toMatchObject({
       amount_minor: GREETING_MINOR,
@@ -601,7 +604,8 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     const paid = await orderedGreeting('plamen', id, WORDS, { receiptEmail: 'plamen@example.test' })
     expect(await supportRow(paid.id, 'plamen')).toMatchObject({
       is_free: false,
-      greeting_minor: GREETING_MINOR,
+      amount_minor: GREETING_MINOR,
+      greeting_minor: 0,
       receipt_email: 'plamen@example.test',
     })
     // The asker's own row on the song is not a party to this payment, so it keeps no address.
@@ -668,7 +672,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       expect(greeting).toMatchObject({ amountMinor: GREETING_MINOR * 2 })
       expect(await supportRow(greeting.id, 'niki')).toMatchObject({
         amount_minor: GREETING_MINOR * 2,
-        greeting_minor: GREETING_MINOR * 2,
+        greeting_minor: 0,
       })
       expect(await paymentOf(greeting.id, 'niki')).toMatchObject({
         amount_minor: GREETING_MINOR * 2,

@@ -300,6 +300,19 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     )
     expect(settled).toMatchObject({ state: 'captured', captured: 500 })
     expect(settled?.settled_at).not.toBeNull()
+
+    // What the capture tells the Log: what was taken and what was due, and no share of the hold
+    // besides. A greeting is its own order, so nothing is ever held back for one and `details`
+    // carries no `greetingMinor` (#1119, D203). The absence is read off the stored row rather
+    // than off the source, so writing the key again fails here.
+    const [line] = await rows(
+      `select details::text as details from restro.log_entries
+        where kind = 'song_request.money' and payment_id = $1 and to_state = 'captured'`,
+      [paymentId],
+    )
+    const details = JSON.parse(String(line?.details)) as Record<string, unknown>
+    expect(details).toMatchObject({ capturedMinor: 500, dueMinor: 500 })
+    expect(details).not.toHaveProperty('greetingMinor')
   })
 
   it('writes the Log line that proves a hold stood, and reads it back per payment (#770)', async () => {

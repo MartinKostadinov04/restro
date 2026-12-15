@@ -5310,10 +5310,21 @@ export const songSupports = restro.table(
     /** What this guest pays, in minor units; 0 when free (rule 8): the request's one price. */
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
     /**
-     * The part of `amount_minor` that pays for a greeting, which on a greeting order is the whole
-     * of it and on a song is 0 (rule 8). Nothing reads it to decide money any more: a greeting is
-     * its own order, so a hold is captured or let go whole (`songPaymentStep`) and there is no
-     * share to keep back (D203). It is written and kept as the record of what a hold was for.
+     * The part of `amount_minor` that paid for a greeting, back when a greeting rode on a song's
+     * row. **Nothing reads it, and the one write left is a reset to 0** (#1119): a greeting is its
+     * own order, so a hold is captured or let go whole (`songPaymentStep`), there is no share to
+     * keep back, and `amount_minor` already says what the hold was for (D203). Every row written
+     * since is left at the default 0, which is what the column's own check (`<= amount_minor`)
+     * asks of it.
+     *
+     * It is still here only for rows written before D203, whose hold mixed a song's money with a
+     * greeting's — and migration 0086 zeroed the share only where the greeting was part of a larger
+     * hold; where the whole hold was the greeting it withdrew the backing and left the figure. So
+     * what can be left is captured history and those withdrawn rows. Such a row meeting a re-ask at
+     * a lower amount would fail that check, which is why `addSupport`'s conflict branch — and only
+     * it — still writes a 0 here. The column goes in its own migration once a query on staging and
+     * production shows no captured row left with a figure in it (#1119 step 2); the reset and the
+     * check go with it. Do not start writing it on any other path.
      */
     greetingMinor: bigint('greeting_minor', { mode: 'number' }).notNull().default(0),
     supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
@@ -5389,7 +5400,9 @@ export const songSupports = restro.table(
       'song_supports_payment',
       sql`case when ${t.isFree} then ${t.paymentId} is null and ${t.amountMinor} = 0 else ${t.paymentId} is not null and ${t.amountMinor} > 0 end`,
     ),
-    // The greeting's share is a part of what this guest pays, never more than it and never negative.
+    // The greeting's share was a part of what this guest paid, never more than it and never
+    // negative. Nothing records a share any more (#1119), so this now holds the default 0 in place
+    // and guards the rows written before D203; it goes with the column itself.
     check(
       'song_supports_greeting_minor',
       sql`${t.greetingMinor} >= 0 and ${t.greetingMinor} <= ${t.amountMinor}`,
