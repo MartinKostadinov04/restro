@@ -177,8 +177,9 @@ jobs:
 
       # Nothing else compares packages/db/src/schema.ts with the checked-in drizzle snapshot
       # (migrations/meta), and some snapshots are written by hand: one that drifts passes its own
-      # pull request and hands the next `db:generate` a wrong diff (#1149). This runs the same
-      # generator and fails when it would write anything (a migration, a snapshot or the journal)
+      # pull request and hands the next `db:generate` a wrong diff (#1149). This runs the script a
+      # person runs, `pnpm db:generate` (not drizzle-kit directly, so a flag added to the script is
+      # tested too), and fails when it would write anything (a migration, a snapshot or the journal)
       # or does not say that nothing needs migrating. It needs no database (drizzle.config.ts has
       # no credentials).
       #
@@ -195,23 +196,23 @@ jobs:
         run: |
           out="$RUNNER_TEMP/drizzle-generate.txt"
           set +e
-          timeout 120 pnpm exec drizzle-kit generate < /dev/null > "$out" 2>&1
+          timeout 120 pnpm db:generate < /dev/null > "$out" 2>&1
           generate_status=$?
           set -e
           cat "$out"
           if [ "$generate_status" -ne 0 ]; then
-            echo "::error::drizzle-kit generate exited with $generate_status (124 means it did not finish in 120 seconds, most likely waiting at a prompt). Its output is above."
+            echo "::error::pnpm db:generate exited with $generate_status (124 means it did not finish in 120 seconds, most likely waiting at a prompt). Its output is above."
             exit 1
           fi
           written=$(git status --porcelain --untracked-files=all -- migrations)
           if [ -n "$written" ]; then
             echo "$written"
             git --no-pager diff -- migrations
-            echo "::error::src/schema.ts and the migration snapshot disagree: drizzle-kit generate would write the files listed above. Run pnpm db:generate, check what it writes, and commit it with the change."
+            echo "::error::src/schema.ts and the migration snapshot disagree: pnpm db:generate would write the files listed above. Run pnpm db:generate, check what it writes, and commit it with the change."
             exit 1
           fi
           if ! grep -q "No schema changes, nothing to migrate" "$out"; then
-            echo "::error::drizzle-kit generate wrote nothing but did not report 'No schema changes, nothing to migrate' (see its output above). A column change it cannot tell from a rename needs a person at a terminal: run pnpm db:generate locally, answer it, and commit what it writes."
+            echo "::error::pnpm db:generate wrote nothing but did not report 'No schema changes, nothing to migrate' (see its output above). A column change it cannot tell from a rename needs a person at a terminal: run pnpm db:generate locally, answer it, and commit what it writes."
             exit 1
           fi
           echo "src/schema.ts and the migration snapshot agree."
