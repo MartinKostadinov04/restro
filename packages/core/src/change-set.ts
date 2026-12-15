@@ -147,7 +147,8 @@ const JobIdSchema = z.string().regex(NAME_PATTERN, 'expected a job id')
  * `override` layer and nowhere else; `venue:` scope only on the `till` layer (per-venue till
  * values such as price and for-sale); till writes carry their source record and mapping version.
  * `expected` (optional) is the slot's value as the editor loaded it, null when it held none:
- * `apply()` then refuses the write with `stale_value` if the slot holds something else (#829).
+ * `apply()` then refuses the write with `stale_value` if the slot holds something else (#829),
+ * and an override also if its `basis` is no longer the till's value in that scope (#1165).
  *
  * `confirmLocale` (#828, D24) makes a manual write a confirmation: the person says our translation
  * in that locale, flagged for review because the till's text changed after it was written, is

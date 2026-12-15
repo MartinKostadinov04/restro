@@ -550,7 +550,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       const opened = await sheet(handMade)
       const abv = field(opened, 'abv').loaded
       const description = field(opened, 'description').loaded
-      expect(abv).toEqual({ manual: 12, override: null })
+      expect(abv).toEqual({ manual: 12, override: null, till: null })
       // Someone else saves both fields from their own sheet, opened at the same time.
       okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 14, loaded: abv }))
       okData(
@@ -581,6 +581,71 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       const again = field(await sheet(handMade), 'abv').loaded
       okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 30, loaded: again }))
       expect((await storedRow(handMade, 'abv', 'manual'))?.value).toBe(30)
+    })
+
+    it('refuses a save over a till value that moved since the sheet loaded, and stores nothing (#1165)', async () => {
+      const item = newId('nd')
+      const tillPortion = (value: number) => ({
+        op: 'setField',
+        node: { id: item },
+        fieldKey: 'portion',
+        layer: 'till',
+        scope: 'master',
+        value: { value, unit: 'ml' },
+        sourceRecordId: record,
+        mappingVersion: 1,
+      })
+      const sync = (value: number) =>
+        apply(app, tenant, changeSet(`till:${integration}`, [tillPortion(value)]))
+      await apply(
+        app,
+        tenant,
+        changeSet(`till:${integration}`, [
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          {
+            op: 'linkSource',
+            node: { id: item },
+            link: { integration, externalType: 'article', externalId: item },
+          },
+          tillPortion(80),
+        ]),
+      )
+      const scope = scopeOf(item)
+      const loaded = field(await sheet(item), 'portion').loaded
+      expect(loaded).toEqual({ manual: null, override: null, till: { value: 80, unit: 'ml' } })
+      // A sync moves the till's portion while the sheet is open on 80 ml.
+      await sync(100)
+      const ours = { value: 50, unit: 'ml' }
+      expect(
+        await saveField(scope, services, actor, { fieldKey: 'portion', value: ours, loaded }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect(await storedRow(item, 'portion', 'override')).toBeUndefined()
+
+      // Reloaded, the save goes in over the till's value the sheet now shows.
+      const again = field(await sheet(item), 'portion').loaded
+      okData(
+        await saveField(scope, services, actor, {
+          fieldKey: 'portion',
+          value: ours,
+          loaded: again,
+        }),
+      )
+      expect(await storedRow(item, 'portion', 'override')).toMatchObject({
+        value: ours,
+        basis: { value: 100, unit: 'ml' },
+      })
+
+      // Clearing our override from a sheet that showed an older till value is refused too.
+      const withOurs = field(await sheet(item), 'portion').loaded
+      await sync(110)
+      expect(
+        await saveField(scope, services, actor, {
+          fieldKey: 'portion',
+          value: null,
+          loaded: withOurs,
+        }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect((await storedRow(item, 'portion', 'override'))?.value).toEqual(ours)
     })
   })
 

@@ -262,4 +262,117 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
     ])
     expect((await stored(item, 'name', 'override'))?.value).toEqual(mine)
   })
+
+  // An override's basis is the till's value the editor showed (#1165). With `expected`, apply()
+  // also refuses it when the till has moved since, so no basis the person never saw is stored.
+  describe('an override based on a till value that has moved since (#1165)', () => {
+    const NAME = { bg_BG: 'Негрони', en_US: 'Negroni' }
+    const MOVED = { bg_BG: 'Негрони', en_US: 'Negroni Sbagliato' }
+    const OURS = { bg_BG: 'Негрони', en_US: 'Negroni, ours' }
+
+    const pull = (ops: unknown[]) => apply(app, tenant, changeSet(`till:${integration}`, ops))
+    const tillName = (item: NodeId, value: unknown) => ({
+      op: 'setField',
+      node: { id: item },
+      fieldKey: 'name',
+      layer: 'till',
+      scope: 'master',
+      value,
+      sourceRecordId: record,
+      mappingVersion: 1,
+    })
+    const override = (item: NodeId, fieldKey: string, value: unknown, extra: object) => ({
+      op: 'setField',
+      node: { id: item },
+      fieldKey,
+      layer: 'override',
+      scope: 'master',
+      value,
+      ...extra,
+    })
+
+    /** A fresh item linked to the till, whose till name is NAME. */
+    async function linkedItem(): Promise<NodeId> {
+      const id = newId('nd')
+      const result = await pull([
+        { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
+        {
+          op: 'linkSource',
+          node: { id },
+          link: { integration, externalType: 'article', externalId: id },
+        },
+        tillName(id, NAME),
+      ])
+      expect(result.rejected).toEqual([])
+      return id
+    }
+
+    it('refuses an override whose basis is no longer the till’s value and stores nothing', async () => {
+      const item = await linkedItem()
+      // The sheet loaded NAME; then a sync moved the till.
+      expect((await pull([tillName(item, MOVED)])).applied).toBe(1)
+      const eventsBefore = await eventsOf(item)
+
+      const result = await save([override(item, 'name', OURS, { basis: NAME, expected: null })])
+
+      expect(result).toMatchObject({ applied: 0, eventsWritten: 0 })
+      expect(result.rejected).toEqual([
+        expect.objectContaining({ code: 'stale_value', fieldKey: 'name', storedValue: null }),
+      ])
+      expect(await stored(item, 'name', 'override')).toBeUndefined()
+      expect(await eventsOf(item)).toEqual(eventsBefore)
+    })
+
+    it('applies the override when the till is unchanged and stores its basis', async () => {
+      const item = await linkedItem()
+      const result = await save([override(item, 'name', OURS, { basis: NAME, expected: null })])
+      expect(result).toMatchObject({ applied: 1, rejected: [] })
+      const row = await stored(item, 'name', 'override')
+      expect(row?.value).toEqual(OURS)
+      expect(row?.basis).toEqual(NAME)
+    })
+
+    it('leaves an override without expected as before: its basis is not checked', async () => {
+      const item = await linkedItem()
+      await pull([tillName(item, MOVED)])
+      const result = await save([override(item, 'name', OURS, { basis: NAME })])
+      expect(result).toMatchObject({ applied: 1, rejected: [] })
+      expect((await stored(item, 'name', 'override'))?.basis).toEqual(NAME)
+    })
+
+    it('stores no row for an override that is both stale and invalid, and says it is invalid', async () => {
+      const item = await linkedItem()
+      await pull([tillName(item, MOVED)])
+      // An invalid value is normally kept with its reason (V1) in an empty slot; not when stale.
+      const result = await save([override(item, 'name', 42, { basis: NAME, expected: null })])
+      expect(result.rejected).toEqual([expect.objectContaining({ code: 'V1' })])
+      expect(await stored(item, 'name', 'override')).toBeUndefined()
+    })
+
+    it('stores no row for a manual write that is both stale and invalid', async () => {
+      const item = await newItem()
+      // The editor loaded 12; someone cleared it; the editor now sends an out-of-range value.
+      const result = await save([set(item, 'abv', 150, { expected: 12 })])
+      expect(result.rejected).toEqual([expect.objectContaining({ code: 'V1' })])
+      expect(await stored(item, 'abv')).toBeUndefined()
+    })
+
+    it('shows the layer refusal, not stale_value, for a write the layer rules refuse', async () => {
+      const item = await linkedItem()
+      // The description is ours (builder-owned): no override, whatever the editor loaded.
+      const result = await save([
+        override(
+          item,
+          'description',
+          { en_US: 'Bitter' },
+          {
+            basis: { en_US: 'Old' },
+            expected: { en_US: 'Someone else’s' },
+          },
+        ),
+      ])
+      expect(result.rejected).toEqual([expect.objectContaining({ code: 'layer_not_allowed' })])
+      expect(await stored(item, 'description', 'override')).toBeUndefined()
+    })
+  })
 })

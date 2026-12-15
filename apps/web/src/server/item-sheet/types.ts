@@ -55,16 +55,19 @@ export interface SheetField {
   /** The till's current value, shown beside an override; null when the till holds none. */
   readonly tillValue: unknown | null
   /**
-   * The values of our two layers as this sheet loaded them (null = none). A save sends them back
-   * as the values it was based on, so a save over someone else's change is refused (#829).
+   * The values of our two layers and the till's as this sheet loaded them (null = none). A save
+   * sends them back as the values it was based on, so a save over someone else's change (#829),
+   * or an override over a till value that moved since (#1165), is refused.
    */
   readonly loaded: SheetLoadedValues
 }
 
-/** Our layers of one field as the sheet loaded them: what a save from the sheet was based on. */
+/** One field's layers as the sheet loaded them: what a save from the sheet was based on. */
 export interface SheetLoadedValues {
   readonly manual: unknown | null
   readonly override: unknown | null
+  /** The till's value the sheet showed: an override's basis (#1165). */
+  readonly till: unknown | null
 }
 
 /** A finding of the resolver about this item (the sheet turns the code into a sentence). */

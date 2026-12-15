@@ -59,7 +59,7 @@ const Focal = z
   .nullable()
 
 // The field's layers as the sheet loaded them (`SheetField.loaded`): what a save was based on.
-const Loaded = z.strictObject({ manual: z.json(), override: z.json() }).optional()
+const Loaded = z.strictObject({ manual: z.json(), override: z.json(), till: z.json() }).optional()
 
 const BAD_REQUEST: SheetResult = { ok: false, error: 'failed', detail: 'bad_request' }
 
