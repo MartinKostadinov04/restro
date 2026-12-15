@@ -99,6 +99,21 @@ function fill() {
 }
 
 describe('the booking page of the Editorial Market (#577)', () => {
+  it('links Restro’s privacy notice and terms at the foot, in the guest’s language (#812)', () => {
+    for (const [locale, suffix] of [
+      ['en_US', '?lang=en'],
+      ['bg_BG', ''],
+    ] as const) {
+      cleanup()
+      render(<EditorialMarketBooking view={view} booking={{ ...BOOKING, locale }} />)
+      const links = [...screen.getByTestId('booking-legal').querySelectorAll('a')]
+      expect(links.map((link) => link.getAttribute('href'))).toEqual([
+        `/legal/privacy${suffix}`,
+        `/legal/terms${suffix}`,
+      ])
+    }
+  })
+
   it("is drawn in the venue's Style, on the menu's own root", () => {
     const { container } = render(<EditorialMarketBooking view={view} booking={BOOKING} />)
     const root = container.firstElementChild as HTMLElement

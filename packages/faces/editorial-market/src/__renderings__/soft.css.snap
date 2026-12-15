@@ -1466,6 +1466,8 @@
 .rm [data-slot="location.consent"] a { text-decoration: underline }
 .rm [data-slot="location.consent"] a { text-decoration-thickness: 2px }
 .rm [data-slot="location.consent"] a { text-underline-offset: 3px }
+.rm [data-slot="pay.legal"] > a { justify-content: center }
+.rm [data-slot="pay.legal"] > a { min-width: 44px }
 .rm .ro-allergy summary { box-sizing: border-box }
 .rm .ro-allergy summary { min-height: 44px }
 .rm .ro-allergy summary { padding-block: 12px }

@@ -45,6 +45,7 @@ import { GuestLinkBody } from './booking-link'
 import { BOOKING_LINK_CSS } from './booking-link-css'
 import { BookingPlanPicker } from './booking-plan'
 import { EDITORIAL_CSS } from './css'
+import { LegalLinks } from './legal-links'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
 import { FormSlot } from './services/pay-sheet'
 
@@ -419,6 +420,11 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
             : stringsFor(booking.locale).bookingLink.title}
         </h1>
         {body}
+        {booking.on ? (
+          <p className="bk-legal" data-testid="booking-legal">
+            <LegalLinks locale={booking.locale} />
+          </p>
+        ) : null}
       </main>
     </div>
   )

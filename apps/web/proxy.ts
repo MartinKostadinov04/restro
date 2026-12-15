@@ -116,14 +116,14 @@ export function proxy(request: NextRequest): NextResponse | Promise<NextResponse
 }
 
 export const config = {
-  // Everything except: the sign-in page, the tablet's pairing page (#311), Better Auth's own API and the health check, Next.js
+  // Everything except: the sign-in page, the tablet's pairing page (#311), Restro's public legal pages (`/legal/privacy`, `/legal/terms`, #812), Better Auth's own API and the health check, Next.js
   // internals and static files, the development-only field preview (it 404s in production) and
   // `/cdn/`, the published menus and photos, which are public by design (src/server/publish/cdn.ts),
   // and the guest's own pages: `/m/<venue>` (the menu), `/t/<token>` (a table's QR code) and
   // `/book/<organisation>/<venue>` (the booking page, #577), which the second entry matches for its
   // framing header alone (#581).
   matcher: [
-    '/((?!login|pair|api/|_next/|dev/|cdn/|m/|t/|book/|favicon\\.ico|.*\\.[a-zA-Z0-9]+$).*)',
+    '/((?!login|pair|legal/|api/|_next/|dev/|cdn/|m/|t/|book/|favicon\\.ico|.*\\.[a-zA-Z0-9]+$).*)',
     '/book/:path+',
   ],
 }

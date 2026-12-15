@@ -226,9 +226,19 @@ describe('choosing', () => {
       expect(legal.textContent).toContain(PAYING_LEGAL.name)
       expect(legal.textContent).toContain(w.legalEik(PAYING_LEGAL.eik))
       expect(legal.textContent).toContain(PAYING_LEGAL.address)
-      const privacy = legal.querySelector('a') as HTMLAnchorElement
-      expect(privacy.textContent).toBe(w.legalPrivacyLink)
-      expect(privacy.getAttribute('href')).toBe(PAYING_LEGAL.privacyUrl)
+      // The venue's own notice, then Restro's notice and terms in the guest's language (#812).
+      const own = stringsFor(locale).legal
+      const [privacy, restroPrivacy, terms] = [
+        ...legal.querySelectorAll('a'),
+      ] as HTMLAnchorElement[]
+      expect(privacy?.textContent).toBe(own.venuePrivacy)
+      expect(privacy?.getAttribute('href')).toBe(PAYING_LEGAL.privacyUrl)
+      const suffix = locale === 'en_US' ? '?lang=en' : ''
+      expect(restroPrivacy?.textContent).toBe(own.privacy)
+      expect(restroPrivacy?.getAttribute('href')).toBe(`/legal/privacy${suffix}`)
+      expect(terms?.textContent).toBe(own.terms)
+      expect(terms?.getAttribute('href')).toBe(`/legal/terms${suffix}`)
+      expect(legal.querySelectorAll('a')).toHaveLength(3)
     }
   })
 

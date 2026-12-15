@@ -68,6 +68,7 @@ import {
 import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { EDITORIAL_CSS } from './css'
+import { LegalLinks } from './legal-links'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
 import { FormSlot } from './services/pay-sheet'
 import { SONGS_CSS } from './songs-css'
@@ -257,7 +258,13 @@ function SongMark({ words }: { readonly words: Words }) {
  * screen, in every state (D182 point 6: the terms link is owed once by the client, the mark once
  * per block). Never trimmed: the sentence is whole, with its link.
  */
-function SongTerms({ words }: { readonly words: Words }) {
+function SongTerms({
+  words,
+  locale,
+}: {
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+}) {
   const source = songSourceView()
   return (
     <div data-testid="song-source" className="sg-source sg-foot">
@@ -272,6 +279,9 @@ function SongTerms({ words }: { readonly words: Words }) {
           {words.source.terms}
         </a>
         {words.source.termsAfter}
+      </p>
+      <p className="sg-terms" data-testid="song-legal">
+        <LegalLinks locale={locale} />
       </p>
     </div>
   )
@@ -1624,7 +1634,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
         {state === null ? null : <p className="sg-venue">{state.venueName}</p>}
         <h1 className="sg-title">{words.title}</h1>
         {body}
-        <SongTerms words={words} />
+        <SongTerms words={words} locale={locale} />
       </main>
     </div>
   )

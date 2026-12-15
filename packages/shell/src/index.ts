@@ -208,6 +208,7 @@ export {
   TURNSTILE_SEND_ACTION,
 } from './guest-api'
 export { pickVariant } from './images'
+export { type LegalNotice, legalNoticePath } from './legal-links'
 export {
   ALLERGEN_MODES,
   COLOUR_NAMES,
@@ -464,6 +465,7 @@ export {
   type BookingLinkStrings,
   type BookingStrings,
   type GuestStrings,
+  type LegalLinkStrings,
   type PayingStrings,
   type ServiceStrings,
   type SongMoneyStrings,
