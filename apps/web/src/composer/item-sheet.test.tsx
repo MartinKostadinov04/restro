@@ -179,7 +179,9 @@ describe('ItemSheet', () => {
   })
 
   it('saves an edit through the action and shows the refreshed value and badge', async () => {
-    A.loadItemSheetAction.mockResolvedValue(sheetData())
+    A.loadItemSheetAction.mockResolvedValue(
+      sheetData({ fields: { abv: { loaded: { manual: null, override: null, till: 25 } } } }),
+    )
     A.saveItemFieldAction.mockResolvedValue({
       ok: true,
       data: sheetData({
@@ -194,11 +196,13 @@ describe('ItemSheet', () => {
     await userEvent.type(await screen.findByRole('textbox', { name: 'ABV' }), '30')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    // With what the sheet loaded for the field: the server refuses it if that changed since (#829).
+    // With what the sheet loaded for the field, the till's value included: the server refuses it
+    // if that changed since (#829, #1165).
     await waitFor(() =>
       expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30, {
         manual: null,
         override: null,
+        till: 25,
       }),
     )
     await waitFor(() => expect(within(row).getByText('Owned here')).toBeTruthy())
@@ -310,7 +314,7 @@ describe('ItemSheet', () => {
             value,
             provenance: 'owned',
             layer: 'manual',
-            loaded: { manual: value, override: null },
+            loaded: { manual: value, override: null, till: null },
           },
         },
       })
@@ -332,6 +336,7 @@ describe('ItemSheet', () => {
       expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30, {
         manual: 12,
         override: null,
+        till: null,
       }),
     )
     await waitFor(() =>

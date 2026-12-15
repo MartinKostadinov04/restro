@@ -178,6 +178,8 @@ export type ApplyRejectionCode =
    * setField, clearField: the op's `expected` (the slot's value as the editor loaded it) is not
    * what the slot holds now: someone changed it in between (#829). The rejection carries the
    * stored value (`storedValue`) for the editor to reload. Other fields of the node still merge.
+   * An override with `expected` is also refused when its `basis` is no longer the till's value
+   * (#1165). A write the layer rules refuse gets their code instead.
    */
   | 'stale_value'
   /**
@@ -1202,14 +1204,18 @@ class Run {
 
     const key = slotKey(node.id, write.fieldKey, write.layer, write.scope)
     const current = this.state.values.get(key)
-    const stale = this.staleValue(node, write.fieldKey, current, write.expected)
-    if (stale) return stale
+    // Asked before the layer rules but answered after them: a write they refuse shows that
+    // refusal, and a stale write never stores anything, not even an invalid value (#1165).
+    const stale =
+      this.staleValue(node, write.fieldKey, current, write.expected) ??
+      this.staleBasis(node, write, current)
     const verdict = validateWrite(this.template, node.type, write, {
       linkedToTill: this.state.hasTillLink(node.id),
     })
     if (!verdict.ok) {
       // Keep an invalid value (V1/V2) with its reason, unless it would replace a good value.
       const keep =
+        stale === null &&
         (verdict.code === 'V1' || verdict.code === 'V2') &&
         write.value !== null &&
         (current === undefined || !current.valid)
@@ -1222,6 +1228,7 @@ class Run {
       }
       return refused(verdict.code, verdict.reason)
     }
+    if (stale) return stale
 
     // validateWrite found the definition, so it exists.
     const definition = findField(this.template, node.type, write.fieldKey)
@@ -1422,6 +1429,37 @@ class Run {
       code: 'stale_value',
       reason: `${fieldKey} was changed by someone else since it was loaded`,
       storedValue: stored === undefined ? null : stored.value,
+    }
+  }
+
+  /**
+   * The till half of `stale_value` (#1165): an override that carries `expected` was made over the
+   * till's value the editor showed, its `basis`. It is refused when the till's slot of the same
+   * scope holds something else now (a sync moved it), compared by the field type's hash; a
+   * missing or invalid till row counts as none. Checked under the document lock, so the basis
+   * stored is always a till value the person saw. An op without `expected` is not checked.
+   */
+  private staleBasis(
+    node: NodeState,
+    write: FieldWrite,
+    current: ValueRow | undefined,
+  ): Outcome | null {
+    if (write.layer !== 'override' || write.expected === undefined) return null
+    const definition = findField(this.template, node.type, write.fieldKey)
+    if (!definition) return null
+    const row = this.state.values.get(slotKey(node.id, write.fieldKey, 'till', write.scope))
+    const till = row?.valid ? row : undefined
+    const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
+    const same =
+      till !== undefined &&
+      spec.valueSchema.safeParse(write.basis).success &&
+      spec.hash(write.basis as never) === till.valueHash
+    if (same) return null
+    return {
+      kind: 'rejected',
+      code: 'stale_value',
+      reason: `${write.fieldKey}: the till's value changed since it was loaded`,
+      storedValue: current?.valid ? current.value : null,
     }
   }
 

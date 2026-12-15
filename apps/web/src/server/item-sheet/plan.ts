@@ -133,6 +133,21 @@ function overridesTill(context: PlanContext): boolean {
   )
 }
 
+/**
+ * True if a save's plan on this field depends on the till's value: an override over it, or our
+ * own value when the till holds none. A save from a sheet that showed another till value is then
+ * refused before planning, so no edit is weighed against a till value the person never saw (#1165).
+ */
+export function planReadsTill(context: PlanContext): boolean {
+  const { definition, linkedToTill } = context
+  return (
+    refusalFor(context) === null &&
+    linkedToTill &&
+    definition.owner === 'till' &&
+    definition.overridable === 'always'
+  )
+}
+
 /** The writes that set the manual layer of a localized field to `next`. */
 function manualWrites(layers: LayerView, next: LocalizedText): PlannedWrite[] {
   const value = compact(next)

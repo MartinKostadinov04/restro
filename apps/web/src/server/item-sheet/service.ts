@@ -58,8 +58,10 @@ import {
   planConfirmTranslation,
   planFieldSave,
   planKeepOverride,
+  planReadsTill,
   planRevert,
   planTranslation,
+  sameFieldValue,
 } from './plan'
 import type {
   HistoryEntry,
@@ -258,12 +260,14 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
   }
 }
 
-/**
- * The field's `master` rows of our two layers, the slots a save writes (`opsFor`), as the sheet
- * loads them: what apply() compares a save with (#829). A rejected row counts as none.
- */
-function loadedValues(state: ItemState, itemId: string, fieldKey: string): SheetLoadedValues {
-  const stored = (layer: 'manual' | 'override') =>
+/** The value of the field's `master` row in `layer`; null when there is none or it was rejected. */
+function masterValue(
+  state: ItemState,
+  itemId: string,
+  fieldKey: string,
+  layer: keyof SheetLoadedValues,
+): unknown | null {
+  return (
     state.doc.values.find(
       (row) =>
         row.nodeId === itemId &&
@@ -272,7 +276,16 @@ function loadedValues(state: ItemState, itemId: string, fieldKey: string): Sheet
         row.scope === 'master' &&
         row.valid,
     )?.value ?? null
-  return { manual: stored('manual'), override: stored('override') }
+  )
+}
+
+/**
+ * The field's `master` rows of our two layers, the slots a save writes (`opsFor`), and of the
+ * till, an override's basis, as the sheet loads them: what a save is compared with (#829, #1165).
+ */
+function loadedValues(state: ItemState, itemId: string, fieldKey: string): SheetLoadedValues {
+  const stored = (layer: keyof SheetLoadedValues) => masterValue(state, itemId, fieldKey, layer)
+  return { manual: stored('manual'), override: stored('override'), till: stored('till') }
 }
 
 function buildTranslations(
@@ -460,7 +473,11 @@ function opsFor(
       layer: write.layer,
       scope: 'master' as const,
       value: write.value as never,
-      ...(write.layer === 'override' ? { basis: write.basis as never } : {}),
+      // An override's basis is the till's value the sheet showed (#1165); saveField has checked
+      // it is still the till's, and apply() refuses the op if a sync moved it since.
+      ...(write.layer === 'override'
+        ? { basis: (loaded === undefined ? write.basis : loaded.till) as never }
+        : {}),
       ...(write.layer === 'manual' && write.confirmLocale !== undefined
         ? { confirmLocale: write.confirmLocale }
         : {}),
@@ -562,6 +579,20 @@ export async function saveField(
     !FIELD_TYPES[found.definition.type].validate(edited, found.definition).ok
   ) {
     return failed('invalid_value')
+  }
+  // The plan is made over the till's value as it is now: refused if that is not the one the
+  // sheet showed (#1165). apply() checks an override's basis again under the lock; a clear has
+  // no basis, so this is its only check.
+  if (
+    input.loaded !== undefined &&
+    planReadsTill(found.context) &&
+    !sameFieldValue(
+      found.definition,
+      input.loaded.till,
+      masterValue(found.state, scope.itemId, found.definition.key, 'till'),
+    )
+  ) {
+    return failed('stale_value')
   }
   return commit(
     scope,
