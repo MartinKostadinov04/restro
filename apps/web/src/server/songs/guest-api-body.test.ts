@@ -10,9 +10,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   handleSongAsk,
-  handleSongBuyGreeting,
+  handleSongOrderGreeting,
   handleSongReport,
-  handleSongResendGreeting,
   handleSongSupport,
   handleSongWithdraw,
   type SongsApiDeps,
@@ -31,13 +30,12 @@ const deps: SongsApiDeps = {
 
 type Handler = (request: Request, deps: SongsApiDeps) => Promise<Response>
 
-/** Every route that reads a JSON body: the six `bodyOf` has callers in. */
+/** Every route that reads a JSON body: the five `bodyOf` has callers in. */
 const ROUTES: readonly (readonly [string, Handler])[] = [
   ['ask', handleSongAsk],
   ['support', handleSongSupport],
   ['withdraw', handleSongWithdraw],
-  ['resend-greeting', handleSongResendGreeting],
-  ['buy-greeting', handleSongBuyGreeting],
+  ['order-greeting', handleSongOrderGreeting],
   ['report', handleSongReport],
 ]
 
