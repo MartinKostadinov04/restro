@@ -9,8 +9,9 @@
 //   - anything else (a timeout, a server error, a database error): the run fails with the code
 //     `run_failed` and the error is rethrown, so pg-boss retries per the queue's settings.
 //
-// A failed run stores a code (`note-codes.ts`) and never the error's text, a status or a POS id (#955,
-// rule 3): those go to the log, which serializes an error safely (no query parameters).
+// A run with `failure: 'codes'` (the POS menu and table reads) stores a code (`note-codes.ts`) and
+// never the error's text, a status or a POS id (#955, rule 3): those go to the log, which
+// serializes an error safely. Any other run keeps the error's text, as before.
 
 import { BarsyAuthError } from '@restro/barsy'
 import type { AbsenceHeld } from '@restro/core'
@@ -21,7 +22,7 @@ import {
   updateIntegration,
 } from '@restro/core/apply'
 import type { JobRun, RunNoteCode } from '@restro/db'
-
+import { summarizeError } from '../errors'
 import type { SyncEnvironment } from './context'
 import { SyncError } from './errors'
 import { SYNC_NOTE } from './note-codes'
@@ -97,6 +98,11 @@ export async function trackedRun(
     /** The venue of ours the run is for, when it is for one: the history names it (CF-09b). */
     readonly venueId?: string
     readonly kind: string
+    /**
+     * How a failed run is written down. `codes` (the POS menu and table reads, #955): a note code
+     * and nothing of the error. Absent: the error's text, as before (publish, purge, asset reads).
+     */
+    readonly failure?: 'codes'
   },
   body: (run: JobRun) => Promise<RunReport | undefined>,
 ): Promise<void> {
@@ -148,22 +154,27 @@ export async function trackedRun(
   } catch (error) {
     // A failed run stores a code and nothing of the error: its message, a status or a POS id go to
     // the log only (#955, rule 3).
-    const failed = (code: string) => finish('failed', { noteCodes: [{ code }] })
+    const byCode = target.failure === 'codes'
+    const failed = (code: string, text: string) =>
+      finish('failed', byCode ? { noteCodes: [{ code }] } : { notes: [text] })
     if (error instanceof BarsyAuthError) {
       env.log.warn({ runId: run.id, status: error.status }, 'the POS refused the credentials')
       await markIntegration(WRONG_CREDENTIALS)
-      await failed(SYNC_NOTE.credentialsRefused)
+      await failed(
+        SYNC_NOTE.credentialsRefused,
+        `barsy refused the credentials (HTTP ${error.status})`,
+      )
       return
     }
     if (error instanceof SyncError && error.code !== 'aborted') {
       env.log.warn({ runId: run.id, code: error.code, err: error }, 'a sync run could not start')
       const detail = statusDetailFor(error)
       if (detail !== null) await markIntegration(detail)
-      await failed(failureCodeOf(error))
+      await failed(failureCodeOf(error), error.message)
       return
     }
     env.log.error({ runId: run.id, err: error }, 'a sync run failed')
-    await failed(SYNC_NOTE.runFailed)
+    await failed(SYNC_NOTE.runFailed, summarizeError(error))
     throw error
   }
 }

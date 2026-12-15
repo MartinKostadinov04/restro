@@ -26,6 +26,7 @@ const target = {
   integrationId: 'in_x',
   venueId: 'vn_x',
   kind: 'barsy_full_pull',
+  failure: 'codes' as const,
 }
 
 /** What the run stored when it finished. */
@@ -162,5 +163,44 @@ describe('trackedRun: why a run failed', () => {
       'in_x',
       expect.objectContaining({ status: 'error', statusDetail: 'host_refused' }),
     )
+  })
+})
+
+describe('trackedRun: a run without failure codes keeps its text, as before', () => {
+  const plain = { tenantId: 'tn_x', integrationId: 'in_x', kind: 'publish_menu' }
+
+  it('writes the credentials line for a refusing POS, and no code', async () => {
+    const auth = new BarsyAuthError(
+      { method: 'Venues_getlist', bid: '90210', requestId: null, durationMs: 1 },
+      401,
+    )
+    await trackedRun(env, plain, async () => {
+      throw auth
+    })
+    const input = finished()
+    expect(input.status).toBe('failed')
+    expect(input.summary).toBe('barsy refused the credentials (HTTP 401)')
+    expect(input.noteCodes).toBeUndefined()
+  })
+
+  it("writes a SyncError's message", async () => {
+    await trackedRun(env, plain, async () => {
+      throw new SyncError('no_credentials', 'the integration has no credentials')
+    })
+    const input = finished()
+    expect(input.summary).toBe('the integration has no credentials')
+    expect(input.noteCodes).toBeUndefined()
+  })
+
+  it('writes the summarized error for any other error, and rethrows it', async () => {
+    const boom = new Error('the publish folder is not writable')
+    await expect(
+      trackedRun(env, plain, async () => {
+        throw boom
+      }),
+    ).rejects.toBe(boom)
+    const input = finished()
+    expect(input.summary).toContain('the publish folder is not writable')
+    expect(input.noteCodes).toBeUndefined()
   })
 })
