@@ -578,18 +578,24 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
   })
 
   describe('the body', () => {
-    it(`past ${SONG_API_MAX_BYTES} bytes is refused, declared or not`, async () => {
+    it(`past ${SONG_API_MAX_BYTES} bytes is 413 too_large, declared or not`, async () => {
       const big = JSON.stringify({ ...askBody(), pad: 'x'.repeat(SONG_API_MAX_BYTES + 1_000) })
       const declared = await answerOf(await post(handleSongAsk, 'ask', big, guest))
-      expect(declared.status).toBe(400)
+      expect(declared.status).toBe(413)
+      expect(declared.body).toEqual({ ok: false, refusal: 'too_large' })
       // And with no content-length of its own, so the cap is the stream's and not the header's.
       const streamed = await answerOf(await streamedPost(big))
-      expect(streamed.status).toBe(400)
+      expect(streamed.status).toBe(413)
+      expect(streamed.body).toEqual({ ok: false, refusal: 'too_large' })
       // **The control.** A streamed body that is not oversized must get through, or the refusal
       // above would be a body the test failed to attach rather than the cap doing its work.
       const small = await answerOf(await streamedPost(JSON.stringify(askBody())))
       expect(small.status, small.text).not.toBe(400)
     }, 60_000)
+
+    // Brackets deep enough to fill the cap but for a margin: the bomb must be under `SONG_API_MAX_BYTES`
+    // to reach the parser, and past it the cap refuses it first as an oversize body (#1083).
+    const NESTING_DEPTH = Math.floor(SONG_API_MAX_BYTES / 2) - 16
 
     const bad: readonly [string, string][] = [
       ['not JSON', '{'],
@@ -597,11 +603,16 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       ['null', 'null'],
       ['an array', '[]'],
       ['a string', '"ask"'],
-      ['a nesting bomb', `${'['.repeat(3_000)}${']'.repeat(3_000)}`],
+      ['a nesting bomb', `${'['.repeat(NESTING_DEPTH)}${']'.repeat(NESTING_DEPTH)}`],
       ['a prototype', '{"__proto__":{"admin":true}}'],
     ]
     for (const [name, body] of bad) {
       it(`${name} is refused and moves nothing`, async () => {
+        // Read from the live cap: a body past it is a 413, so this case would stop being a bad
+        // body at all and the parser would go untested with the test still green.
+        expect(Buffer.byteLength(body), `${name} must be under the cap`).toBeLessThanOrEqual(
+          SONG_API_MAX_BYTES,
+        )
         const before = await fingerprint(owner, victim.tenantId)
         for (const [, handler, route] of writes()) {
           const answer = await answerOf(await post(handler, route, body, guest))
