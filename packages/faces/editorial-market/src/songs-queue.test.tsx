@@ -123,6 +123,32 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     }
   })
 
+  it("names the venue in Restro's notice link and links the venue's own notice where it has one (#1136)", () => {
+    render(
+      <EditorialMarketSongs
+        view={richView()}
+        songs={bind()}
+        legal={{ venue: 'abcdefgh2345', privacyUrl: 'https://club.example/privacy' }}
+      />,
+    )
+    const links = [...screen.getByTestId('song-legal').querySelectorAll('a')]
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/legal/privacy?venue=abcdefgh2345&lang=en',
+      '/legal/terms?lang=en',
+      'https://club.example/privacy',
+    ])
+    expect(links[2]?.textContent).toBe('Venue’s privacy notice')
+    cleanup()
+    render(
+      <EditorialMarketSongs
+        view={richView()}
+        songs={bind()}
+        legal={{ venue: 'abcdefgh2345', privacyUrl: null }}
+      />,
+    )
+    expect(screen.getByTestId('song-legal').querySelectorAll('a')).toHaveLength(2)
+  })
+
   it('offers one second ask per waiting request that is not already theirs, and none elsewhere', () => {
     draw(bind())
     expect(screen.getAllByTestId('queue-item')).toHaveLength(3)

@@ -43,8 +43,11 @@ export function bookingAddressOf(pathname: string): GuestAddress | null {
   return { organization, venue }
 }
 
-/** The guest loader over a publish source: a path it asks for is the store's, a missing file a 404. */
-function loaderOver(source: TokenSource): LoadDeps {
+/**
+ * The guest loader over a publish source: a path it asks for is the store's, a missing file a 404.
+ * Restro's notice page reads the venue's notice through it too (`legal-venue-notice.ts`, #1136).
+ */
+export function loaderOver(source: TokenSource): LoadDeps {
   return {
     base: BASE,
     fetch: async (url) => {

@@ -262,9 +262,11 @@ function SongMark({ words }: { readonly words: Words }) {
 function SongTerms({
   words,
   locale,
+  legal,
 }: {
   readonly words: Words
   readonly locale: SongsHostProps['view']['locale']
+  readonly legal: SongsHostProps['legal']
 }) {
   const source = songSourceView()
   return (
@@ -282,7 +284,7 @@ function SongTerms({
         {words.source.termsAfter}
       </p>
       <p className="sg-terms" data-testid="song-legal">
-        <LegalLinks locale={locale} />
+        <LegalLinks locale={locale} legal={legal} />
       </p>
     </div>
   )
@@ -1330,7 +1332,7 @@ function Mine({
 
 /** The Editorial Market song screen. */
 export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
-  const { view, songs, fontStacks, scheme = 'auto' } = props
+  const { view, songs, fontStacks, scheme = 'auto', legal } = props
   const locale = view.locale
   const words = stringsFor(locale).songs
   const state = songs.state
@@ -1468,7 +1470,7 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
         {state === null ? null : <p className="sg-venue">{state.venueName}</p>}
         <h1 className="sg-title">{words.title}</h1>
         {body}
-        <SongTerms words={words} locale={locale} />
+        <SongTerms words={words} locale={locale} legal={legal} />
       </main>
     </div>
   )

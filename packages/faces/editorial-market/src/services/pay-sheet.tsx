@@ -170,9 +170,10 @@ export function LegalBlock({
   // Without the legal details the line would name the wrong entity (the venue's trade name): the
   // host sends them whenever paying is offered, so nothing is drawn only where it is not.
   const { legal, processor } = paying
-  // Restro's own notice and terms, beside the venue's notice (#812): its address carries only the
-  // guest's language. The venue's privacy link is told apart by its words.
-  const { locale } = useServicesRequired()
+  // Restro's own notice and terms, beside the venue's notice (#812): their addresses carry the
+  // guest's language, and the notice's the venue's public code (#1136). The venue's privacy link is
+  // told apart by its words.
+  const { locale, binding } = useServicesRequired()
   const own = stringsFor(locale).legal
   if (legal === null) return null
   return (
@@ -192,7 +193,7 @@ export function LegalBlock({
         </a>
         {' · '}
         <a
-          href={legalNoticePath('privacy', locale)}
+          href={legalNoticePath('privacy', locale, binding.venue)}
           target="_blank"
           rel="noopener noreferrer"
           data-slot="pay.restro-privacy"

@@ -2,17 +2,28 @@
 // a short contents list and the sections, in the language the address asks for. It reads no
 // database and no published file, and the payment provider’s name comes from the web app’s
 // connectors (`realProviderLabels`), never typed here. Calm and readable on a phone: the app’s
-// own Tailwind and type only.
+// own Tailwind and type only. The privacy notice opened from a venue’s screens may start with one
+// line linking that venue’s own notice (#1136): the page that draws it hands over what the
+// venue’s published files say (`venueNotice`), never what the address asked for. The venue’s
+// public code is handed over too only when it led to that notice, so the switch to the other
+// language keeps the line.
 import { realProviderLabels } from '@/connectors/providers'
+import type { VenueNotice } from '@/guest/load'
 import { fillProvider, isDraft, legalChrome, legalDate, legalDocument } from './documents'
 import type { LegalDocumentId, LegalLang } from './types'
 
 export function LegalPage({
   id,
   lang,
+  venueNotice = null,
+  venue = null,
 }: {
   readonly id: LegalDocumentId
   readonly lang: LegalLang
+  /** The venue’s own notice, as its published files give it; null for none. */
+  readonly venueNotice?: VenueNotice | null
+  /** The venue’s public code, only when it led to `venueNotice`; the language switch carries it. */
+  readonly venue?: string | null
 }) {
   const document = legalDocument(id, lang)
   const chrome = legalChrome(lang)
@@ -20,7 +31,14 @@ export function LegalPage({
   const say = (text: string) => fillProvider(text, lang, providers)
   const otherId: LegalDocumentId = id === 'privacy' ? 'terms' : 'privacy'
   const other = chrome.otherLanguage
-  const query = (to: LegalLang) => (to === 'en' ? '?lang=en' : '')
+  // The privacy notice keeps the venue it was opened for; the terms never name one.
+  const query = (to: LegalLang, doc: LegalDocumentId) => {
+    const params = new URLSearchParams()
+    if (doc === 'privacy' && venueNotice !== null && venue !== null) params.set('venue', venue)
+    if (to === 'en') params.set('lang', 'en')
+    const search = params.toString()
+    return search === '' ? '' : `?${search}`
+  }
 
   return (
     <div lang={lang} className="mx-auto w-full max-w-2xl px-5 py-8 sm:py-12">
@@ -29,13 +47,13 @@ export function LegalPage({
         className="mb-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm"
       >
         <a
-          href={`/legal/${otherId}${query(lang)}`}
+          href={`/legal/${otherId}${query(lang, otherId)}`}
           className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
         >
           {chrome.otherDocument[otherId]}
         </a>
         <a
-          href={`/legal/${id}${query(other.lang)}`}
+          href={`/legal/${id}${query(other.lang, id)}`}
           lang={other.lang}
           hrefLang={other.lang}
           className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
@@ -44,6 +62,19 @@ export function LegalPage({
         </a>
       </nav>
       <main>
+        {venueNotice === null ? null : (
+          <p data-legal="venue-notice" className="mb-6 text-base">
+            {chrome.venueNotice}{' '}
+            <a
+              href={venueNotice.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              {venueNotice.name}
+            </a>
+          </p>
+        )}
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{document.title}</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {chrome.versionLabel} {document.version} · {chrome.dateLabel}{' '}

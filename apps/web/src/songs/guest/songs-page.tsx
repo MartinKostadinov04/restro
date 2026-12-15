@@ -11,10 +11,17 @@
 // handle and mounts the provider's card form into the slot the screen gives, only through
 // `apps/web/src/connectors/` (D127). The screen shows a request only once the server's own read
 // says it is his. The search is the one server action. The page corrects the address bar to the
-// current names, as the menu page does.
+// current names, as the menu page does. The venue's own privacy notice, when it gave one, comes
+// from its booking file and is linked beside Restro's two notices (#1136).
 
 import { guestSongsPath, type Locale, localeToBcp47, type MenuSnapshot } from '@restro/core'
-import { buildViewModel, type SongsHostProps, songStringsFor, stringsFor } from '@restro/shell'
+import {
+  buildViewModel,
+  type SongsHostProps,
+  songStringsFor,
+  stringsFor,
+  type VenueLegal,
+} from '@restro/shell'
 import { type ComponentType, useEffect, useMemo, useState } from 'react'
 
 import { MenuNotice, MenuSkeleton } from '@/faces/notices'
@@ -30,6 +37,7 @@ import {
   type LoadFailure,
   loadPointer,
   loadSnapshot,
+  loadVenuePrivacyUrl,
   resolveGuestAddress,
 } from '../../guest/load'
 import { useVenueThemeColor } from '../../guest/theme-color'
@@ -45,6 +53,8 @@ interface Loaded {
   readonly venueId: string
   readonly canonical: GuestAddress
   readonly snapshot: MenuSnapshot
+  /** The venue's public code and its own privacy notice (#1136). */
+  readonly legal: VenueLegal
 }
 
 type Phase =
@@ -54,14 +64,16 @@ type Phase =
 
 async function load(deps: LoadDeps, address: GuestAddress): Promise<Loaded> {
   const resolved = await resolveGuestAddress(deps, address)
-  const snapshot = await loadPointer(deps, resolved.index).then((pointer) =>
-    loadSnapshot(deps, pointer),
-  )
+  const [snapshot, privacyUrl] = await Promise.all([
+    loadPointer(deps, resolved.index).then((pointer) => loadSnapshot(deps, pointer)),
+    loadVenuePrivacyUrl(deps, resolved.index.venue_id),
+  ])
   return {
     organizationId: resolved.organizationId,
     venueId: resolved.index.venue_id,
     canonical: resolved.canonical,
     snapshot,
+    legal: { venue: resolved.publicId, privacyUrl },
   }
 }
 
@@ -207,7 +219,7 @@ export function SongsPage({ address }: { readonly address: GuestAddress }) {
   if (Screen === null) {
     return <MenuNotice title={words.unavailable.title} text={words.unavailable.text} lang={lang} />
   }
-  if (view === null || Screen === undefined) {
+  if (view === null || Screen === undefined || loaded === null) {
     return <MenuSkeleton label={guest.loading} lang={lang} />
   }
   const { cardReturned: _returned, markRedirect: _redirect, ...bound } = songs
@@ -218,6 +230,7 @@ export function SongsPage({ address }: { readonly address: GuestAddress }) {
       assetBase={CDN_BASE}
       fontStacks={FONT_STACKS}
       scheme={view.theme.scheme}
+      legal={loaded.legal}
     />
   )
 }

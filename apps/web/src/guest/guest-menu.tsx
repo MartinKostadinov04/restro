@@ -396,7 +396,7 @@ export function GuestMenu(props: GuestMenuProps) {
     )
     return fontFiles.length === 0 ? look : { ...look, fontFiles }
   }, [view])
-  const services = useTableServices(sharedOrder ? tableToken : null, cardLook)
+  const services = useTableServices(sharedOrder ? tableToken : null, cardLook, loadedPublicId)
 
   const switchLanguage = useCallback(
     (next: Locale) => {

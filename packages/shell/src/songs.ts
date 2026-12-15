@@ -16,6 +16,7 @@
 import { formatMoney, idSchema, type Locale, type SongQueueFile } from '@restro/core'
 import { z } from 'zod'
 import { GUEST_SONG_REFUSALS, type GuestSongRefusal } from './guest-song-refusals'
+import type { VenueLegal } from './legal-links'
 import type { PayFormSlot } from './services'
 import { type SongMoneyOutcome, songMoneyOutcome } from './song-money'
 import { SongGuestReportSchema, type SongReportReason, type SongReportRefusal } from './song-report'
@@ -733,6 +734,11 @@ export interface SongsHostProps {
   readonly fontStacks?: Readonly<Record<string, string>>
   /** Forced colour scheme; `auto` follows the guest's screen. */
   readonly scheme?: 'auto' | 'light' | 'dark'
+  /**
+   * The venue's public code and its own privacy notice, for the legal links at the foot (#1136).
+   * Absent (an admin's preview, a test): Restro's two links only, naming no venue.
+   */
+  readonly legal?: VenueLegal
 }
 
 /** The words of the song screen for a locale. */

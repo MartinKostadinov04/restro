@@ -36,6 +36,7 @@ import {
   loadTableFile,
   loadTableLabel,
   loadVenueIndex,
+  loadVenuePrivacyUrl,
   refetchLiveForSnapshot,
   resolveGuestAddress,
 } from './load'
@@ -725,5 +726,43 @@ describe('the address /m/<organisation>/<venue> (D84) and the menu a table opens
       organization: ORG,
       venue: 'demo-club',
     })
+  })
+})
+
+describe("the venue's own privacy notice (#1136)", () => {
+  const bookingFile = (venueId: string, privacyUrl?: string) => ({
+    venue_id: venueId,
+    name: 'Demo Club',
+    on: false,
+    time_zone: 'Europe/Sofia',
+    day_ends_at: '07:00',
+    hours: { mon: null, tue: null, wed: null, thu: null, fri: null, sat: null, sun: null },
+    closed_dates: [],
+    ...(privacyUrl === undefined ? {} : { privacy_url: privacyUrl }),
+  })
+
+  it('reads the address from the booking file, and null where it holds none', async () => {
+    const { deps, index } = publishedFiles()
+    const at = files.booking(BASE, index.venue_id)
+    const url = 'https://demo.example/privacy'
+    expect(
+      await loadVenuePrivacyUrl(
+        deps(new Map([[at, bookingFile(index.venue_id, url)]])),
+        index.venue_id,
+      ),
+    ).toBe(url)
+    expect(
+      await loadVenuePrivacyUrl(deps(new Map([[at, bookingFile(index.venue_id)]])), index.venue_id),
+    ).toBeNull()
+  })
+
+  it('is null, never a failed page, when the file is missing, broken or cannot be read', async () => {
+    const { deps, index } = publishedFiles()
+    const at = files.booking(BASE, index.venue_id)
+    expect(await loadVenuePrivacyUrl(deps(), index.venue_id)).toBeNull()
+    const broken = { ...bookingFile(index.venue_id), privacy_url: 'javascript:alert(1)' }
+    expect(await loadVenuePrivacyUrl(deps(new Map([[at, broken]])), index.venue_id)).toBeNull()
+    const down = new Map([[at, new Response(null, { status: 503 })]])
+    expect(await loadVenuePrivacyUrl(deps(down), index.venue_id)).toBeNull()
   })
 })

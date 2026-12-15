@@ -97,7 +97,7 @@ function prepaymentLine(
 
 /** The Editorial Market booking page. */
 export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
-  const { view, booking, binding, fontStacks, scheme = 'auto' } = props
+  const { view, booking, binding, fontStacks, scheme = 'auto', legal } = props
   const words = stringsFor(booking.locale).booking
   const id = useId()
   const firstOpen = booking.nights.find((night) => night.open) ?? booking.nights[0]
@@ -422,7 +422,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
         {body}
         {booking.on ? (
           <p className="bk-legal" data-testid="booking-legal">
-            <LegalLinks locale={booking.locale} />
+            <LegalLinks locale={booking.locale} legal={legal} />
           </p>
         ) : null}
       </main>

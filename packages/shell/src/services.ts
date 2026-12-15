@@ -1128,6 +1128,11 @@ export interface ServiceBinding {
   /** The answers to the location screens (#76); absent where the host does not check. */
   readonly location?: LocationControls
   /**
+   * The venue's public code (#1136): the links to Restro's privacy notice name it, so that page can
+   * link the venue's own notice. Absent (the admin's preview, a test): the links name no venue.
+   */
+  readonly venue?: string
+  /**
    * Tells the host which screen the face has open (RR-52, D121). A face calls it when the screen
    * changes (and once at mount); a face that never does keeps the host's default cadence (the bag
    * while the order has lines, else the menu). Absent where the host does not poll.

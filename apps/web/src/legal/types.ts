@@ -50,4 +50,6 @@ export interface LegalChrome {
   readonly contents: string
   readonly otherLanguage: { readonly label: string; readonly lang: LegalLang }
   readonly otherDocument: { readonly privacy: string; readonly terms: string }
+  /** The privacy page's top line before the link to a venue's own notice (#1136). */
+  readonly venueNotice: string
 }
