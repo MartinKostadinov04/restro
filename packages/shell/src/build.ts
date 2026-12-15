@@ -306,6 +306,13 @@ function viewItem(env: Env, id: string): ViewItem | null {
   }
 }
 
+/** True when any item at any depth has a photo, strips included. */
+function hasPhoto(sections: readonly ViewSection[]): boolean {
+  return sections.some(
+    (section) => section.items.some((item) => item.image !== null) || hasPhoto(section.sections),
+  )
+}
+
 function viewSections(env: Env, ids: readonly string[], seen: Set<string>): ViewSection[] {
   const { snapshot, context } = env
   const out: ViewSection[] = []
@@ -479,7 +486,7 @@ export function buildViewModel(
     // A snapshot published before D92 looks as it did: two columns, and guests may switch.
     layout: {
       default: snapshot.layout?.default ?? 'two',
-      guestSwitch: (snapshot.layout?.guest_switch ?? true) && env.interactive,
+      guestSwitch: (snapshot.layout?.guest_switch ?? true) && env.interactive && hasPhoto(sections),
     },
     theme: viewTheme(env, title),
     // A snapshot published before the design record draws as a venue on Basic does (D128).

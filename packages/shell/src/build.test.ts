@@ -760,6 +760,21 @@ describe('every language the shell can be asked for', () => {
 })
 
 describe('layouts (D92)', () => {
+  const PHOTO = fixtureId('as', 7)
+  const photoAssets = { [PHOTO]: { w: 1600, h: 1200 } }
+  /** A menu with one ordinary section holding a photo. */
+  const photoMenu = (spec: Partial<Parameters<typeof snapshotFromSpec>[0]> = {}) =>
+    tiny({
+      assets: photoAssets,
+      sections: [
+        {
+          title: bgen('Напитки', 'Drinks'),
+          items: [{ name: bgen('Вода', 'Water'), image: PHOTO }],
+        },
+      ],
+      ...spec,
+    })
+
   it('passes each section’s layout hint through; a section without one is vertical', () => {
     const snapshot = tiny({
       sections: [
@@ -798,17 +813,21 @@ describe('layouts (D92)', () => {
   })
 
   it('gives the menu’s layout and guest switch', () => {
-    const view = buildViewModel(tiny({ layout: { default: 'one', guest_switch: true } }), null, {
-      locale: 'en_US',
-      now: WEDNESDAY,
-    })
+    const view = buildViewModel(
+      photoMenu({ layout: { default: 'one', guest_switch: true } }),
+      null,
+      {
+        locale: 'en_US',
+        now: WEDNESDAY,
+      },
+    )
     expect(view.layout).toEqual({ default: 'one', guestSwitch: true })
   })
 
   it('reads a snapshot without a layout as it looked before D92: two columns, with the switch', () => {
-    const view = buildViewModel(tiny(), null, { locale: 'en_US', now: WEDNESDAY })
+    const view = buildViewModel(photoMenu(), null, { locale: 'en_US', now: WEDNESDAY })
     expect(view.layout).toEqual({ default: 'two', guestSwitch: true })
-    const print = buildViewModel(tiny(), null, {
+    const print = buildViewModel(photoMenu(), null, {
       locale: 'en_US',
       now: WEDNESDAY,
       channel: 'print',
@@ -817,7 +836,7 @@ describe('layouts (D92)', () => {
   })
 
   it('offers the switch only on an interactive channel', () => {
-    const snapshot = tiny({ layout: { default: 'two', guest_switch: true } })
+    const snapshot = photoMenu({ layout: { default: 'two', guest_switch: true } })
     for (const [channel, guestSwitch] of [
       ['qr', true],
       ['kiosk', true],
@@ -827,5 +846,46 @@ describe('layouts (D92)', () => {
       const view = buildViewModel(snapshot, null, { locale: 'en_US', now: WEDNESDAY, channel })
       expect(view.layout, channel).toEqual({ default: 'two', guestSwitch })
     }
+  })
+
+  it('offers no switch on a menu where no item has a photo', () => {
+    const view = buildViewModel(tiny({ layout: { default: 'two', guest_switch: true } }), null, {
+      locale: 'en_US',
+      now: WEDNESDAY,
+    })
+    expect(view.layout).toEqual({ default: 'two', guestSwitch: false })
+  })
+
+  it('offers the switch when the only photo is in a strip', () => {
+    const snapshot = tiny({
+      assets: photoAssets,
+      layout: { default: 'two', guest_switch: true },
+      sections: [
+        {
+          title: bgen('Топ', 'Top'),
+          layout: 'horizontal',
+          items: [{ name: bgen('А', 'A'), image: PHOTO }],
+        },
+        { title: bgen('Бар', 'Bar'), items: [{ name: bgen('Б', 'B') }] },
+      ],
+    })
+    const view = buildViewModel(snapshot, null, { locale: 'en_US', now: WEDNESDAY })
+    expect(view.layout.guestSwitch).toBe(true)
+  })
+
+  it('offers the switch when a photo is in an ordinary section', () => {
+    const snapshot = tiny({
+      assets: photoAssets,
+      layout: { default: 'two', guest_switch: true },
+      sections: [
+        { title: bgen('Топ', 'Top'), layout: 'horizontal', items: [{ name: bgen('А', 'A') }] },
+        {
+          title: bgen('Бар', 'Bar'),
+          items: [{ name: bgen('Б', 'B'), image: PHOTO }],
+        },
+      ],
+    })
+    const view = buildViewModel(snapshot, null, { locale: 'en_US', now: WEDNESDAY })
+    expect(view.layout.guestSwitch).toBe(true)
   })
 })
