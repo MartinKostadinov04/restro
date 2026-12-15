@@ -19,10 +19,17 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { LocalPublishStore, songQueuePath } from '@restro/assets'
-import { JOB_NAMES, newId, SONG_QUEUE_MERGE_SECONDS, type VenueId } from '@restro/core'
+import {
+  JOB_NAMES,
+  newId,
+  SONG_QUEUE_MERGE_SECONDS,
+  SongQueueFileSchema,
+  type VenueId,
+} from '@restro/core'
 import { archiveVenue, provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
 import {
   applyService,
+  forbiddenPaths,
   hasOpenPrepayment,
   type ServiceCommand,
   type ServiceContext,
@@ -147,14 +154,9 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
   }
 
   const filePath = () => path.join(root, songQueuePath(venueId))
+  /** The file as the guests read it: parsed with the real schema, which is strict at both levels. */
   const published = async () =>
-    JSON.parse(await readFile(filePath(), 'utf8')) as {
-      venue_id: string
-      service_date: string
-      with_dj: { id: string; title: string; place: number | null; name: string | null }[]
-      waiting: { id: string; title: string; place: number | null; name: string | null }[]
-      waiting_total: number
-    }
+    SongQueueFileSchema.parse(JSON.parse(await readFile(filePath(), 'utf8')))
 
   beforeAll(async () => {
     db = await createTestDatabase()
@@ -242,7 +244,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     expect(file.service_date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   })
 
-  it("carries a guest's ask to the file, with his place and nothing of the backend in it", async () => {
+  it("carries a guest's ask to the file, with their place and nothing of the backend in it", async () => {
     const first = await ask('Dancing Queen', 'ABBA', 'Мартин')
     const second = await ask('Take On Me', 'a-ha')
     await runQueueJob()
@@ -254,6 +256,8 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     expect(file.waiting[0]).toMatchObject({ id: second.songRequestId, place: 1, name: null })
     expect(file.waiting_total).toBe(1)
 
+    // Six opaque values: a byte search finds one anywhere, even inside a longer string, and a value
+    // this long cannot turn up in a random id by chance.
     const bytes = await readFile(filePath(), 'utf8')
     for (const secret of [
       tenantId,
@@ -262,10 +266,22 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
       first.songId,
       second.songId,
       first.providerRef,
-      String(PRICE_MINOR),
     ]) {
       expect(bytes, secret).not.toContain(secret)
     }
+    // The amount is a short number, so the byte search would fire on any id that holds "500". It is
+    // looked for as the publisher looks for it before it writes: by equality, with the path reported.
+    expect(forbiddenPaths(file, new Set([String(PRICE_MINOR)]))).toEqual([])
+    // `forbiddenPaths` walks strings only. The strict schema is what keeps an amount out of the file;
+    // this says it out loud for a number.
+    const numbers: number[] = []
+    const collect = (member: unknown): void => {
+      if (typeof member === 'number') numbers.push(member)
+      else if (Array.isArray(member)) member.forEach(collect)
+      else if (typeof member === 'object' && member !== null) Object.values(member).forEach(collect)
+    }
+    collect(file)
+    expect(numbers).not.toContain(PRICE_MINOR)
   })
 
   it('is put only when its bytes differ', async () => {
