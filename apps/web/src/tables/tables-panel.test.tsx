@@ -46,6 +46,9 @@ vi.mock('@/server/tables/actions', () => ({
   setMenuRouteAction: vi.fn(),
   revealCodesAction: vi.fn(),
 }))
+vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
+vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn(), dismiss: vi.fn() },
 }))
@@ -1130,23 +1133,25 @@ function ownChoices(options: { menu?: string; payFirst?: boolean | null } = {}):
 }
 
 describe('the pickers behind a card’s "…" (#1036)', () => {
-  it('draws no Menu or Pay first line, and no picker, on a table without its own choice', () => {
+  it('draws no Menu line and no menu picker, and a Pay first Select with no badge, on a table without its own choice', () => {
     renderWithIntl(<TablesPanel view={ownChoices()} />)
     const card = cardOf(CODED)
     expect(within(card).queryByTestId('table-own-menu')).toBeNull()
     expect(within(card).queryByTestId('table-own-pay-first')).toBeNull()
     expect(within(card).queryByTestId('route-select')).toBeNull()
-    expect(within(card).queryByTestId('pay-first-select')).toBeNull()
+    expect(within(card).getByTestId('pay-first-select')).toBeTruthy()
+    expect(within(card).queryByTestId('pay-first-overrides')).toBeNull()
     expect(within(card).queryByText(/^Menu:/)).toBeNull()
   })
 
-  it('draws the Menu and Pay first lines of a table that has its own choice', () => {
+  it('draws the Menu line and the Pay first Select of a table that has its own choice', () => {
     renderWithIntl(<TablesPanel view={ownChoices({ menu: COCKTAILS, payFirst: false })} />)
     const card = cardOf(CODED)
     expect(within(card).getByTestId('table-own-menu').textContent).toBe('Menu: Cocktails')
-    expect(within(card).getByTestId('table-own-pay-first').textContent).toBe(
+    expect(within(card).getByTestId('pay-first-select').textContent).toBe(
       'Pay first: Off, everything on the bill',
     )
+    expect(within(card).getByTestId('pay-first-overrides')).toBeTruthy()
     expect(within(cardOf(PLAIN)).queryByTestId('table-own-menu')).toBeNull()
   })
 
@@ -1196,7 +1201,7 @@ describe('the pickers behind a card’s "…" (#1036)', () => {
     expect(setMenuRouteAction).not.toHaveBeenCalled()
   })
 
-  it('offers no picker items on a payment table', async () => {
+  it('offers no picker on a payment table', async () => {
     const user = userEvent.setup({ delay: null })
     const base = ownChoices()
     renderWithIntl(
@@ -1214,6 +1219,6 @@ describe('the pickers behind a card’s "…" (#1036)', () => {
     )
     await user.click(within(cardOf(PLAIN)).getByTestId('table-menu'))
     expect(screen.queryByTestId('pick-menu')).toBeNull()
-    expect(screen.queryByTestId('pick-pay-first')).toBeNull()
+    expect(within(cardOf(PLAIN)).queryByTestId('pay-first-row')).toBeNull()
   })
 })

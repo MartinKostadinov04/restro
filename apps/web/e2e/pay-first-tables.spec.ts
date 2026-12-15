@@ -12,9 +12,9 @@ import { signInAs } from './sign-in'
 //
 //   PF4  one area to pay first or not: 2 taps (the row's Select, the option), saved at once, with
 //        an Undo taken from its own toast; the area then shows the "Overrides" badge, and the
-//        tables that follow it read "Same as the area" in their dialog.
-//   PF5  one table to differ from its area: its card's "…", the Pay first item, the option (3 taps,
-//        #1036), with Undo; the card then shows its own "Pay first: …" line.
+//        tables that follow it read "Same as the area" in their own Select on the card.
+//   PF5  one table to differ from its area: the Select on its card, the option (2 taps, #1138), with
+//        Undo; the card's Select then shows the "Overrides" badge.
 //   PF9  a member without `settings.payment_tables` reads the area's line as text, with no control.
 //   No row while card payments are off, or on a payment table; no sideways scroll at 390 px.
 //
@@ -49,16 +49,8 @@ const tables = () => `/venues/${venueId}/tables`
 const areaRow = (page: Page) => page.getByTestId('hall').getByTestId('pay-first-row').first()
 const tableCard = (page: Page) => page.getByTestId('table-card').first()
 
-/** A card's row is behind its "…": the menu, the Pay first item, then the small dialog's row. */
-async function cardRow(page: Page, card: ReturnType<typeof tableCard>) {
-  await card.getByTestId('table-menu').click()
-  await page.getByTestId('pick-pay-first').click()
-  return page.getByTestId('picker-dialog').getByTestId('pay-first-row')
-}
-const closeDialog = async (page: Page) => {
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
-}
+/** A Guest table's card holds its own Pay first row, a Select under the menu line, as the area header does. */
+const cardRow = (card: ReturnType<typeof tableCard>) => card.getByTestId('pay-first-row')
 
 async function snapshot(page: Page, name: string) {
   const dir = process.env.SCREENSHOT_DIR
@@ -135,8 +127,8 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
     `Предварително плащане: Като на заведението (${ON})`,
   )
   await expect(area.getByTestId('pay-first-overrides')).toHaveCount(0)
-  // Only the area's header draws a row; the cards keep theirs behind the "…" (no item at the payment table).
-  await expect(page.getByTestId('pay-first-row')).toHaveCount(1)
+  // The area's header draws a row, and so does each Guest table's card (none at a payment table).
+  await expect(cardRow(tableCard(page))).toBeVisible()
   await snapshot(page, 'tables-pay-first.png')
 
   await choose(page, area, OFF)
@@ -144,11 +136,9 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   await expect(area.getByTestId('pay-first-overrides')).toHaveText('Заменя')
   // The area's tables now follow the area.
   await page.waitForLoadState('networkidle')
-  const followRow = await cardRow(page, tableCard(page))
-  await expect(followRow.getByTestId('pay-first-select')).toHaveText(
+  await expect(cardRow(tableCard(page)).getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: Като зоната (${OFF})`,
   )
-  await closeDialog(page)
   // The choice is kept across a reload.
   await page.reload()
   await page.waitForLoadState('networkidle')
@@ -170,15 +160,15 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   await context.close()
 })
 
-test('PF5: a table that differs from its area in 3 taps, with Undo', async ({ browser }) => {
+test('PF5: a table that differs from its area in 2 taps, with Undo', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   const card = tableCard(page)
-  // No own choice: no line on the card.
-  await expect(card.getByTestId('table-own-pay-first')).toHaveCount(0)
-  const row = await cardRow(page, card)
+  // No own choice: no Overrides badge on the card.
+  const row = cardRow(card)
+  await expect(row.getByTestId('pay-first-overrides')).toHaveCount(0)
   await expect(row.getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: Като на заведението (${ON})`,
   )
@@ -186,13 +176,12 @@ test('PF5: a table that differs from its area in 3 taps, with Undo', async ({ br
   const toast = toastOf(page, `Предварително плащане за маса`)
   await expect(toast).toBeVisible()
   await expect(toast).toContainText(OFF)
-  // A pick is the action: the dialog closes by itself and the card says the choice.
-  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
-  await expect(card.getByTestId('table-menu')).toBeFocused()
-  await expect(card.getByTestId('table-own-pay-first')).toHaveText(`Предварително плащане: ${OFF}`)
+  // The card's Select says the choice at once, with the Overrides badge.
+  await expect(row.getByTestId('pay-first-select')).toHaveText(`Предварително плащане: ${OFF}`)
+  await expect(row.getByTestId('pay-first-overrides')).toHaveText('Заменя')
   // Undo, from its own toast.
   await saved(page, () => toast.getByRole('button', { name: 'Отмяна' }).click())
-  await expect(card.getByTestId('table-own-pay-first')).toHaveCount(0)
+  await expect(row.getByTestId('pay-first-overrides')).toHaveCount(0)
   await context.close()
 })
 
@@ -224,13 +213,14 @@ test('the longest words wrap on a phone, with no sideways scroll', async ({ brow
   await expect(areaRow(page).getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: ${OFF}`,
   )
-  const phoneRow = await cardRow(page, tableCard(page))
+  const phoneRow = cardRow(tableCard(page))
   await expect(phoneRow.getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: Като зоната (${OFF})`,
   )
+  // The card's Select is a 44 px tall target.
+  const box = await phoneRow.getByTestId('pay-first-select').boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
   await snapshot(page, 'tables-pay-first-phone.png')
-  await noSidewaysScroll(page)
-  await closeDialog(page)
   await noSidewaysScroll(page)
   // Leave the venue as it was found.
   await choose(page, areaRow(page), `Като на заведението (${ON})`)
