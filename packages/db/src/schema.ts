@@ -5317,8 +5317,9 @@ export const songSupports = restro.table(
      * the default 0, which is what the column's own check (`<= amount_minor`) asks of it.
      *
      * It is still here only for rows written before D203, whose hold mixed a song's money with a
-     * greeting's — and migration 0086 already took the greeting's share off every such row whose
-     * hold was still open, so what can be left is captured history. The column goes in its own
+     * greeting's — and migration 0086 zeroed the share only where the greeting was part of a larger
+     * hold; where the whole hold was the greeting it withdrew the backing and left the figure. So
+     * what can be left is captured history and those withdrawn rows. The column goes in its own
      * migration once a query on staging and production shows no captured row left with a figure in
      * it (#1119 step 2). Do not start writing it again.
      */
