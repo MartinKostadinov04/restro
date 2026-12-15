@@ -599,7 +599,9 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       ['null', 'null'],
       ['an array', '[]'],
       ['a string', '"ask"'],
-      ['a nesting bomb', `${'['.repeat(3_000)}${']'.repeat(3_000)}`],
+      // Under the cap (4,000 bytes of 4,096), so it reaches the parser: at 6,000 it was an oversize
+      // body that the cap refused first, which this case only passed because both were a 400 (#1083).
+      ['a nesting bomb', `${'['.repeat(2_000)}${']'.repeat(2_000)}`],
       ['a prototype', '{"__proto__":{"admin":true}}'],
     ]
     for (const [name, body] of bad) {
