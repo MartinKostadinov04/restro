@@ -46,6 +46,7 @@ import {
   authOrganization,
   integrations,
   venues as ourVenues,
+  type RunNoteCode,
   barsyVenues as venueLinks,
   withSystem,
   withTenant,
@@ -83,6 +84,7 @@ import {
   venuesOnCatalogue,
 } from '../sync/data'
 import { LimiterRegistry } from '../sync/limiter'
+import { SYNC_NOTE } from '../sync/note-codes'
 import { fetchPhoto, type ObsoleteReason, PhotoRefused } from '../sync/photos'
 import { PULL_LOCK_POLL_MS, PULL_LOCK_WAIT_MS, withPullLock } from '../sync/pull-lock'
 import { trackedRun } from '../sync/run'
@@ -203,7 +205,7 @@ async function recordVenueList(
 
 /**
  * The catalogue the venue sells from and the roots of its menus, as the venue list says now
- * (CF-16, D88), and a note when the list could not be read (the stored ones are used then).
+ * (CF-16, D88), and a note code when the list could not be read (the stored ones are used then).
  * Wrong credentials are thrown.
  */
 async function refreshCatalogue(
@@ -211,7 +213,7 @@ async function refreshCatalogue(
   payload: VenueSyncJob,
   session: IntegrationSession,
   target: VenueTarget,
-): Promise<{ target: VenueTarget; notes: string[] }> {
+): Promise<{ target: VenueTarget; noteCodes: RunNoteCode[] }> {
   try {
     const { live } = await recordVenueList(env, payload, session.reader)
     const own = live.find((venue) => venue.barsy_id === target.bid)
@@ -222,15 +224,12 @@ async function refreshCatalogue(
         : rootsOf(own.public_cat_id ?? null, own.cat_id ?? null, target.catalogueRootCatId)
     return {
       target: { ...target, catalogueId, roots: roots.length === 0 ? target.roots : roots },
-      notes: [],
+      noteCodes: [],
     }
   } catch (error) {
     if (error instanceof AuthRefused) throw error
     env.log.warn({ err: error }, 'the venue list could not be read')
-    return {
-      target,
-      notes: ['the venue list could not be read; the catalogue stored before was used'],
-    }
+    return { target, noteCodes: [{ code: SYNC_NOTE.venueListUnread }] }
   }
 }
 
@@ -297,7 +296,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
       for (const job of jobs) {
         const payload = parsePayload(ConnectJobSchema, job, JOB_NAMES.barsyConnect)
         const env = environment(context, job)
-        await trackedRun(env, { ...payload, kind: 'barsy_connect' }, async () =>
+        await trackedRun(env, { ...payload, kind: 'barsy_connect', failure: 'codes' }, async () =>
           withIntegration(env, payload, async (session) => {
             const { client, reader } = session
             // Both pings return 1 (the official docs). A 401 here stores the code wrong_credentials.
@@ -311,7 +310,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             const currencies = (await reader.getCurrencies()).data
             const details = (await reader.getArticleDetailsTree()).data
 
-            const notes: string[] = []
+            // The venues whose tree could not be read; their ids go to the log, never the run.
+            let treesUnread = 0
             let trees = 0
             for (const venue of live) {
               try {
@@ -326,10 +326,11 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 trees += 1
               } catch (error) {
                 if (error instanceof AuthRefused) throw error
-                notes.push(
-                  `the category tree of a venue could not be read (barsy id ${venue.barsy_id})`,
+                treesUnread += 1
+                env.log.warn(
+                  { err: error, barsyId: venue.barsy_id },
+                  'a venue’s category tree could not be read',
                 )
-                env.log.warn({ err: error }, 'a venue’s category tree could not be read')
               }
             }
 
@@ -365,7 +366,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 currencies: currencies.length,
                 trees_cached: trees,
               },
-              notes,
+              noteCodes:
+                treesUnread > 0 ? [{ code: SYNC_NOTE.categoryTreeUnread, count: treesUnread }] : [],
             }
           }),
         )
@@ -394,74 +396,84 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.barsyFullPull)
         const env = environment(context, job)
         if (await skipped(env, payload)) continue
-        await trackedRun(env, { ...payload, kind: 'barsy_full_pull' }, async (run) => {
-          // Held for the whole pull. Another pull of this integration (an incremental run, or a
-          // full pull of a retried job) is waited for, up to a minute.
-          const locked = await withPullLock(
-            env,
-            payload.integrationId,
-            () =>
-              withIntegration(env, payload, async (session) => {
-                const stored = await loadVenueTarget(
-                  env,
-                  payload.tenantId,
-                  payload.integrationId,
-                  payload.venueId,
-                )
-                const start = env.now()
-                // The catalogue as barsy lists it now: the read and its absence check follow it.
-                const { target, notes } = await refreshCatalogue(env, payload, session, stored)
-                const ctx = { env, session, target, runId: run.id, start }
-                const outcome = await runFullPull(ctx)
-                await recordSuccess(ctx, outcome, 'full')
-                await updateIntegration(env.pool, payload.tenantId, payload.integrationId, {
-                  status: 'connected',
-                  statusDetail: null,
-                  lastCheckedAt: env.now(),
-                })
-                await publishAfterPull(
-                  env,
-                  payload,
-                  session,
-                  target,
-                  outcome.counters.ops_applied ?? 0,
-                )
-                return {
-                  counters: outcome.counters,
-                  notes: [...notes, ...outcome.notes],
-                  deletionCheckSkipped: outcome.deletionCheckSkipped,
-                  ...(outcome.absenceHeld !== undefined
-                    ? { absenceHeld: outcome.absenceHeld }
-                    : {}),
-                  ...(outcome.menuChangedALot !== undefined
-                    ? { menuChangedALot: outcome.menuChangedALot }
-                    : {}),
-                  refused: outcome.refused,
-                }
-              }),
-            fullPullLock,
-          )
-          if (locked.acquired) return locked.value
+        await trackedRun(
+          env,
+          { ...payload, kind: 'barsy_full_pull', failure: 'codes' },
+          async (run) => {
+            // Held for the whole pull. Another pull of this integration (an incremental run, or a
+            // full pull of a retried job) is waited for, up to a minute.
+            const locked = await withPullLock(
+              env,
+              payload.integrationId,
+              () =>
+                withIntegration(env, payload, async (session) => {
+                  const stored = await loadVenueTarget(
+                    env,
+                    payload.tenantId,
+                    payload.integrationId,
+                    payload.venueId,
+                  )
+                  const start = env.now()
+                  // The catalogue as barsy lists it now: the read and its absence check follow it.
+                  const { target, noteCodes } = await refreshCatalogue(
+                    env,
+                    payload,
+                    session,
+                    stored,
+                  )
+                  const ctx = { env, session, target, runId: run.id, start }
+                  const outcome = await runFullPull(ctx)
+                  await recordSuccess(ctx, outcome, 'full')
+                  await updateIntegration(env.pool, payload.tenantId, payload.integrationId, {
+                    status: 'connected',
+                    statusDetail: null,
+                    lastCheckedAt: env.now(),
+                  })
+                  await publishAfterPull(
+                    env,
+                    payload,
+                    session,
+                    target,
+                    outcome.counters.ops_applied ?? 0,
+                  )
+                  return {
+                    counters: outcome.counters,
+                    noteCodes: [...noteCodes, ...outcome.noteCodes],
+                    deletionCheckSkipped: outcome.deletionCheckSkipped,
+                    ...(outcome.absenceHeld !== undefined
+                      ? { absenceHeld: outcome.absenceHeld }
+                      : {}),
+                    ...(outcome.tablesHeld !== undefined ? { tablesHeld: outcome.tablesHeld } : {}),
+                    ...(outcome.menuChangedALot !== undefined
+                      ? { menuChangedALot: outcome.menuChangedALot }
+                      : {}),
+                    refused: outcome.refused,
+                  }
+                }),
+              fullPullLock,
+            )
+            if (locked.acquired) return locked.value
 
-          // Still busy after the wait: send this pull again, to start in a minute, so that a
-          // "Sync now" is never lost. This job is still active under its own key (integration and
-          // venue), and the queue's exclusive policy would drop a second job with that key (`send`
-          // returns null), so the copy carries a key of its own.
-          const own = prepareJob(JOB_NAMES.barsyFullPull, payload).singletonKey
-          const later = await env.enqueue(JOB_NAMES.barsyFullPull, payload, {
-            singletonKey: deferredSingletonKey(own, env.now()),
-            startAfter: FULL_PULL_DEFER_SECONDS,
-          })
-          if (later === null) {
-            // Throwing makes pg-boss retry this job, which is better than losing the request.
-            throw new Error('a full pull could not be queued again while another pull was running')
-          }
-          return {
-            notes: [
-              `another pull is running; this full pull was queued again to start in ${FULL_PULL_DEFER_SECONDS} s`,
-            ],
-          }
-        })
+            // Still busy after the wait: send this pull again, to start in a minute, so that a
+            // "Sync now" is never lost. This job is still active under its own key (integration and
+            // venue), and the queue's exclusive policy would drop a second job with that key (`send`
+            // returns null), so the copy carries a key of its own.
+            const own = prepareJob(JOB_NAMES.barsyFullPull, payload).singletonKey
+            const later = await env.enqueue(JOB_NAMES.barsyFullPull, payload, {
+              singletonKey: deferredSingletonKey(own, env.now()),
+              startAfter: FULL_PULL_DEFER_SECONDS,
+            })
+            if (later === null) {
+              // Throwing makes pg-boss retry this job, which is better than losing the request.
+              throw new Error(
+                'a full pull could not be queued again while another pull was running',
+              )
+            }
+            return {
+              noteCodes: [{ code: SYNC_NOTE.fullReadDeferred, count: FULL_PULL_DEFER_SECONDS }],
+            }
+          },
+        )
       }
     },
   })
@@ -486,79 +498,91 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.barsyIncremental)
         const env = environment(context, job)
         if (await skipped(env, payload)) continue
-        await trackedRun(env, { ...payload, kind: 'barsy_incremental' }, async (run) => {
-          // Another pull in progress (a full pull reads everything anyway): do not wait, the next
-          // check is due again after the interval. Held for the whole run otherwise.
-          const locked = await withPullLock(
-            env,
-            payload.integrationId,
-            () =>
-              withIntegration(env, payload, async (session) => {
-                const target = await loadVenueTarget(
-                  env,
-                  payload.tenantId,
-                  payload.integrationId,
-                  payload.venueId,
-                )
-                const start = env.now()
-                const tree = (await session.reader.getCategoryTree(target.bid)).data
-                const state = readSyncState(session.integration.config, target.bid)
-                // A cursor that never ran, or one that belongs to another tree, menu category,
-                // barsy venue or mapping setting, is not a base for a partial pull: the changed
-                // articles of the new scope are not the whole of it. Read everything instead.
-                const cursor = state.cursor
-                const treeChanged = cursor === undefined || state.tree_hash !== treeHashOf(tree)
-                const scopeChanged = state.scope_hash !== scopeHashOf(session, target)
-                if (treeChanged || scopeChanged) {
-                  const what = treeChanged
-                    ? 'the category tree changed'
-                    : 'the menu category or sync settings changed'
-                  if (
-                    await fullPullStartedWithin(
-                      env,
-                      payload.tenantId,
-                      payload.integrationId,
-                      FULL_PULL_COOLDOWN_MS,
-                    )
-                  ) {
-                    return { notes: [`${what}; a full pull ran a moment ago`] }
+        await trackedRun(
+          env,
+          { ...payload, kind: 'barsy_incremental', failure: 'codes' },
+          async (run) => {
+            // Another pull in progress (a full pull reads everything anyway): do not wait, the next
+            // check is due again after the interval. Held for the whole run otherwise.
+            const locked = await withPullLock(
+              env,
+              payload.integrationId,
+              () =>
+                withIntegration(env, payload, async (session) => {
+                  const target = await loadVenueTarget(
+                    env,
+                    payload.tenantId,
+                    payload.integrationId,
+                    payload.venueId,
+                  )
+                  const start = env.now()
+                  const tree = (await session.reader.getCategoryTree(target.bid)).data
+                  const state = readSyncState(session.integration.config, target.bid)
+                  // A cursor that never ran, or one that belongs to another tree, menu category,
+                  // barsy venue or mapping setting, is not a base for a partial pull: the changed
+                  // articles of the new scope are not the whole of it. Read everything instead.
+                  const cursor = state.cursor
+                  const treeChanged = cursor === undefined || state.tree_hash !== treeHashOf(tree)
+                  const scopeChanged = state.scope_hash !== scopeHashOf(session, target)
+                  if (treeChanged || scopeChanged) {
+                    const what = {
+                      code: treeChanged
+                        ? SYNC_NOTE.categoriesChanged
+                        : SYNC_NOTE.menuSettingsChanged,
+                    }
+                    if (
+                      await fullPullStartedWithin(
+                        env,
+                        payload.tenantId,
+                        payload.integrationId,
+                        FULL_PULL_COOLDOWN_MS,
+                      )
+                    ) {
+                      return { noteCodes: [what, { code: SYNC_NOTE.fullReadJustRan }] }
+                    }
+                    const full = prepareJob(JOB_NAMES.barsyFullPull, payload)
+                    const id = await env.enqueue(JOB_NAMES.barsyFullPull, full.data, {
+                      singletonKey: full.singletonKey,
+                    })
+                    return {
+                      noteCodes: [
+                        what,
+                        {
+                          code:
+                            id === null
+                              ? SYNC_NOTE.fullReadAlreadyQueued
+                              : SYNC_NOTE.fullReadQueued,
+                        },
+                      ],
+                    }
                   }
-                  const full = prepareJob(JOB_NAMES.barsyFullPull, payload)
-                  const id = await env.enqueue(JOB_NAMES.barsyFullPull, full.data, {
-                    singletonKey: full.singletonKey,
-                  })
+                  const ctx = { env, session, target, runId: run.id, start }
+                  const outcome = await runIncremental(
+                    ctx,
+                    tree,
+                    lastUpdateFilter(new Date(cursor), target.timezone),
+                  )
+                  await recordSuccess(ctx, outcome, 'incremental')
+                  await publishAfterPull(
+                    env,
+                    payload,
+                    session,
+                    target,
+                    outcome.counters.ops_applied ?? 0,
+                  )
                   return {
-                    notes: [
-                      id === null
-                        ? `${what}; a full pull is already queued`
-                        : `${what}: a full pull was queued`,
-                    ],
+                    counters: outcome.counters,
+                    noteCodes: outcome.noteCodes,
+                    refused: outcome.refused,
                   }
-                }
-                const ctx = { env, session, target, runId: run.id, start }
-                const outcome = await runIncremental(
-                  ctx,
-                  tree,
-                  lastUpdateFilter(new Date(cursor), target.timezone),
-                )
-                await recordSuccess(ctx, outcome, 'incremental')
-                await publishAfterPull(
-                  env,
-                  payload,
-                  session,
-                  target,
-                  outcome.counters.ops_applied ?? 0,
-                )
-                return {
-                  counters: outcome.counters,
-                  notes: outcome.notes,
-                  refused: outcome.refused,
-                }
-              }),
-            incrementalLock,
-          )
-          return locked.acquired ? locked.value : { notes: ['skipped: another pull is running'] }
-        })
+                }),
+              incrementalLock,
+            )
+            return locked.acquired
+              ? locked.value
+              : { noteCodes: [{ code: SYNC_NOTE.readSkippedBusy }] }
+          },
+        )
       }
     },
   })
@@ -588,7 +612,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.placesRead)
         const env = environment(context, job)
         if (await skipped(env, payload)) continue
-        await trackedRun(env, { ...payload, kind: 'places_read' }, async () => {
+        await trackedRun(env, { ...payload, kind: 'places_read', failure: 'codes' }, async () => {
           const locked = await withPullLock(
             env,
             payload.integrationId,
@@ -603,7 +627,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 const result = await syncPlaces({ env, session, venue, now: env.now() })
                 return {
                   counters: result.counters,
-                  notes: result.notes,
+                  noteCodes: result.noteCodes,
+                  ...(result.held === null ? {} : { absenceHeld: result.held }),
                   ...(result.read ? {} : { status: 'failed' as const }),
                 }
               }),
@@ -611,7 +636,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
           )
           return locked.acquired
             ? locked.value
-            : { notes: ['skipped: another pull is running; the tables are read a little later'] }
+            : { noteCodes: [{ code: SYNC_NOTE.tablesReadLater }] }
         })
       }
     },

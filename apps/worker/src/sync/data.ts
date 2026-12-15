@@ -130,7 +130,9 @@ export async function loadMappedVenue(
       ),
   )
   if (!row) {
-    throw new SyncError('venue_not_mapped', 'This venue is not mapped to a venue of the till.')
+    throw new SyncError('venue_not_mapped', 'This venue is not mapped to a venue of the till.', {
+      reason: 'not_linked',
+    })
   }
   return {
     venueId,
@@ -157,6 +159,7 @@ export async function loadVenueTarget(
     throw new SyncError(
       'venue_not_mapped',
       'This venue is mapped to a barsy venue whose menu roots are not known yet (the venue list has not been read).',
+      { reason: 'roots_unknown' },
     )
   }
   return { ...mapped, roots }

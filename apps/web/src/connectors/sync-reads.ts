@@ -37,8 +37,20 @@ function isCount(value: unknown): value is number {
  * look as expected.
  */
 export function absenceHeldOf(details: unknown): AbsenceHeldView | null {
+  return heldAt(details, 'absence_held')
+}
+
+/**
+ * The `tables_held` of a run's details (same shape as `absence_held`, written by a full menu read
+ * whose table read held its conclusion back, #1157), or null when the run has none.
+ */
+export function tablesHeldOf(details: unknown): AbsenceHeldView | null {
+  return heldAt(details, 'tables_held')
+}
+
+function heldAt(details: unknown, key: 'absence_held' | 'tables_held'): AbsenceHeldView | null {
   if (typeof details !== 'object' || details === null) return null
-  const held = (details as { absence_held?: unknown }).absence_held
+  const held = (details as Record<string, unknown>)[key]
   if (typeof held !== 'object' || held === null) return null
   const { reason, would_hide: wouldHide, active } = held as Record<string, unknown>
   if (reason !== 'empty_read' && reason !== 'too_many_missing') return null

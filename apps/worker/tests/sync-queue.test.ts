@@ -176,13 +176,16 @@ describe.skipIf(!hasDatabase)('sync jobs on pg-boss', () => {
       expect(jobs[1]?.state).toBe('created')
       expect(jobs[1]?.singleton_key).toMatch(new RegExp(`^${job.singletonKey}:later:\\d+$`))
       expect(jobs[1]?.in_a_minute).toBe(true)
-      const [run] = await world.query<{ status: string; error_summary: string }>(
-        `select status, error_summary from restro.job_runs
+      const [run] = await world.query<{
+        status: string
+        details: { note_codes?: { code: string; count?: number }[] } | null
+      }>(
+        `select status, details from restro.job_runs
          where integration_id = $1 and kind = 'barsy_full_pull'`,
         [world.integrationId],
       )
       expect(run?.status).toBe('completed')
-      expect(run?.error_summary).toContain('queued again')
+      expect(run?.details?.note_codes).toEqual([{ code: 'full_read_deferred', count: 60 }])
     } finally {
       await held.release()
       // Leave the queue as the next test expects it.

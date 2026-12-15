@@ -1037,6 +1037,17 @@ export interface JobRunDetails {
     active: number
   }
   /**
+   * Set when a full menu read also read the tables and held their absence conclusion back (an
+   * empty or sharply smaller table list): why, how many tables it would have marked missing and how
+   * many were stored. Kept apart from `absence_held`, which is the menu's (#1157). The table read
+   * of its own says its hold in `absence_held`. Absent when nothing was held.
+   */
+  tables_held?: {
+    reason: 'empty_read' | 'too_many_missing'
+    would_hide: number
+    active: number
+  }
+  /**
    * Set when a complete menu read was adopted although it changed the menu a lot (D191): how many
    * items it took away, how many it added and how many were on the menu before. Absent otherwise.
    */

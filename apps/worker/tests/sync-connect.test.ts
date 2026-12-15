@@ -53,6 +53,7 @@ describe.skipIf(!hasDatabase)('barsy-connect', () => {
       status: string
       counters: Record<string, number>
       error_summary: string | null
+      details: { notes: string[]; note_codes?: { code: string; count?: number }[] } | null
     }>(
       'select * from restro.job_runs where integration_id = $1 and kind = $2 order by created_at',
       [world.integrationId, kind],
@@ -132,7 +133,10 @@ describe.skipIf(!hasDatabase)('barsy-connect', () => {
     })
     const [run] = await runs('barsy_connect')
     expect(run?.status).toBe('failed')
-    expect(run?.error_summary).toContain('refused the credentials')
+    // The run says a code and keeps the HTTP status to the log (#955).
+    expect(run?.error_summary).toBeNull()
+    expect(run?.details).toMatchObject({ note_codes: [{ code: 'credentials_refused' }] })
+    expect(JSON.stringify(run?.details)).not.toMatch(/HTTP|40[13]/)
     // Only the ping and the credentials check went out: nothing was read with bad credentials.
     expect(fake.calls.map((call) => call.method)).toEqual(['Misc_ping', 'Misc_ping_user'])
   })

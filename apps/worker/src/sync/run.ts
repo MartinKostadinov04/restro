@@ -6,11 +6,12 @@
 //   - a host this worker may not use, credentials that do not open, an integration without
 //     credentials: the run fails with that reason and the job is not retried; the first two also
 //     put the integration in `error`;
-//   - anything else (a timeout, a server error, a database error): the run fails with a safe
-//     summary of the error and the error is rethrown, so pg-boss retries per the queue's settings.
+//   - anything else (a timeout, a server error, a database error): the run fails with the code
+//     `run_failed` and the error is rethrown, so pg-boss retries per the queue's settings.
 //
-// A run's text never holds a URL with a query string, a credential or a key: error summaries come
-// from `summarizeError` (no query parameters) and `finishJobRun` scrubs URLs again.
+// A run with `failure: 'codes'` (the POS menu and table reads) stores a code (`note-codes.ts`) and
+// never the error's text, a status or a POS id (#955, rule 3): those go to the log, which
+// serializes an error safely. Any other run keeps the error's text, as before.
 
 import { BarsyAuthError } from '@restro/barsy'
 import type { AbsenceHeld } from '@restro/core'
@@ -20,11 +21,11 @@ import {
   startJobRun,
   updateIntegration,
 } from '@restro/core/apply'
-import type { JobRun } from '@restro/db'
-
+import type { JobRun, RunNoteCode } from '@restro/db'
 import { summarizeError } from '../errors'
 import type { SyncEnvironment } from './context'
 import { SyncError } from './errors'
+import { SYNC_NOTE } from './note-codes'
 
 /** What a job body reports when it finishes normally. */
 export interface RunReport {
@@ -35,12 +36,19 @@ export interface RunReport {
   readonly deletionCheckSkipped?: boolean
   /** Set when a complete full pull held its absence conclusion back (T62): why, and how much. */
   readonly absenceHeld?: AbsenceHeld
+  /** Set when a full menu read held the tables' absence conclusion back (#1157). */
+  readonly tablesHeld?: AbsenceHeld
   /** Set when a complete menu read was adopted although it changed the menu a lot (D191). */
   readonly menuChangedALot?: {
     readonly hidden: number
     readonly added: number
     readonly active: number
   }
+  /**
+   * What the run has to say as fixed codes, written into `details.note_codes` (#955); the run
+   * history words them. Raw reasons stay in the log.
+   */
+  readonly noteCodes?: readonly RunNoteCode[]
   readonly refused?: readonly ApplyRejection[]
   /** `failed` for a run that ended without doing its work but is not an error to retry. */
   readonly status?: 'completed' | 'failed'
@@ -61,6 +69,28 @@ function statusDetailFor(error: SyncError): string | null {
   }
 }
 
+/** The code a run that ended with a `SyncError` says. A `venue_not_mapped` is told by its field. */
+export function failureCodeOf(error: SyncError): string {
+  switch (error.code) {
+    case 'integration_not_found':
+      return SYNC_NOTE.integrationNotFound
+    case 'no_credentials':
+      return SYNC_NOTE.noCredentials
+    case 'credentials_unreadable':
+      return SYNC_NOTE.credentialsUnreadable
+    case 'host_refused':
+      return SYNC_NOTE.hostRefused
+    case 'venue_not_mapped':
+      return error.reason === 'roots_unknown'
+        ? SYNC_NOTE.menuRootsUnknown
+        : error.reason === 'roots_missing'
+          ? SYNC_NOTE.menuRootsMissing
+          : SYNC_NOTE.venueNotMapped
+    default:
+      return SYNC_NOTE.runFailed
+  }
+}
+
 export async function trackedRun(
   env: Pick<SyncEnvironment, 'pool' | 'log' | 'now'>,
   target: {
@@ -70,6 +100,11 @@ export async function trackedRun(
     /** The venue of ours the run is for, when it is for one: the history names it (CF-09b). */
     readonly venueId?: string
     readonly kind: string
+    /**
+     * How a failed run is written down. `codes` (the POS menu and table reads, #955): a note code
+     * and nothing of the error. Absent: the error's text, as before (publish, purge, asset reads).
+     */
+    readonly failure?: 'codes'
   },
   body: (run: JobRun) => Promise<RunReport | undefined>,
 ): Promise<void> {
@@ -80,7 +115,7 @@ export async function trackedRun(
     ...(venueId === undefined ? {} : { venueId }),
     startedAt: env.now(),
   })
-  const finish = async (status: 'completed' | 'failed', report: RunReport, summary?: string) => {
+  const finish = async (status: 'completed' | 'failed', report: RunReport) => {
     try {
       await finishJobRun(env.pool, tenantId, run.id, {
         status,
@@ -89,10 +124,12 @@ export async function trackedRun(
           ? { deletionCheckSkipped: report.deletionCheckSkipped }
           : {}),
         ...(report.absenceHeld !== undefined ? { absenceHeld: report.absenceHeld } : {}),
+        ...(report.tablesHeld !== undefined ? { tablesHeld: report.tablesHeld } : {}),
         ...(report.menuChangedALot !== undefined
           ? { menuChangedALot: report.menuChangedALot }
           : {}),
-        summary: [summary, ...(report.notes ?? [])].filter(Boolean).join('\n'),
+        summary: (report.notes ?? []).join('\n'),
+        ...(report.noteCodes !== undefined ? { noteCodes: report.noteCodes } : {}),
         refused: report.refused ?? [],
         finishedAt: env.now(),
       })
@@ -118,18 +155,29 @@ export async function trackedRun(
     const report = (await body(run)) ?? {}
     await finish(report.status ?? 'completed', report)
   } catch (error) {
+    // A failed run stores a code and nothing of the error: its message, a status or a POS id go to
+    // the log only (#955, rule 3).
+    const byCode = target.failure === 'codes'
+    const failed = (code: string, text: string) =>
+      finish('failed', byCode ? { noteCodes: [{ code }] } : { notes: [text] })
     if (error instanceof BarsyAuthError) {
+      env.log.warn({ runId: run.id, status: error.status }, 'the POS refused the credentials')
       await markIntegration(WRONG_CREDENTIALS)
-      await finish('failed', {}, `barsy refused the credentials (HTTP ${error.status})`)
+      await failed(
+        SYNC_NOTE.credentialsRefused,
+        `barsy refused the credentials (HTTP ${error.status})`,
+      )
       return
     }
     if (error instanceof SyncError && error.code !== 'aborted') {
+      env.log.warn({ runId: run.id, code: error.code, err: error }, 'a sync run could not start')
       const detail = statusDetailFor(error)
       if (detail !== null) await markIntegration(detail)
-      await finish('failed', {}, error.message)
+      await failed(failureCodeOf(error), error.message)
       return
     }
-    await finish('failed', {}, summarizeError(error))
+    env.log.error({ runId: run.id, err: error }, 'a sync run failed')
+    await failed(SYNC_NOTE.runFailed, summarizeError(error))
     throw error
   }
 }

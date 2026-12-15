@@ -90,7 +90,7 @@ export function isKnownRefusalCode(code: string): code is (typeof KNOWN_REFUSAL_
 }
 
 /**
- * The note codes the history words (`details.note_codes`, #942: the floor read's). A code it does
+ * The note codes the history words (`details.note_codes`: the floor read's, #942, and the menu, tables and catalogue reads', #955). A code it does
  * not know is said with a neutral line, never shown as it is.
  */
 export const KNOWN_NOTE_CODES = [
@@ -102,6 +102,47 @@ export const KNOWN_NOTE_CODES = [
   'floor_claimed_elsewhere',
   'floor_bars_unkeyed',
   'run_interrupted',
+  'venue_list_unread',
+  'category_tree_unread',
+  'full_read_deferred',
+  'categories_changed',
+  'menu_settings_changed',
+  'full_read_just_ran',
+  'full_read_already_queued',
+  'full_read_queued',
+  'read_skipped_busy',
+  'tables_read_later',
+  'deletion_check_pages_failed',
+  'deletion_check_no_catalogue',
+  'changes_read_meanwhile',
+  'alert_raised',
+  'alert_failed',
+  'table_codes_late',
+  'tables_unread',
+  'credentials_refused',
+  'integration_not_found',
+  'no_credentials',
+  'credentials_unreadable',
+  'venue_not_mapped',
+  'menu_roots_unknown',
+  'menu_roots_missing',
+  'host_refused',
+  'run_failed',
+  'upload_gone',
+  'upload_not_a_file',
+  'upload_too_big',
+  'upload_in_production',
+  'upload_not_simulated',
+  'upload_wrong_venue',
+  'upload_not_operator',
+  'upload_base_unreadable',
+  'upload_file_invalid',
+  'upload_name_taken',
+  'upload_no_folder',
+  'upload_host_refused',
+  'upload_token_refused',
+  'upload_refused',
+  'upload_unconfirmed',
 ] as const
 
 export function isKnownNoteCode(code: string): code is (typeof KNOWN_NOTE_CODES)[number] {

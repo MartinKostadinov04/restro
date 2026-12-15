@@ -99,7 +99,9 @@ function RunRow({
   const skipped = deletionCheckSkipped(run)
   // A held pull skipped its deletion check too; the more specific badge says it.
   const absenceHeld = run.details?.absenceHeld
-  const held = absenceHeld !== undefined
+  // A full menu read also reads the tables; their hold is kept apart from the menu's (#1157).
+  const tablesHeld = run.details?.tablesHeld
+  const held = absenceHeld !== undefined || tablesHeld !== undefined
   // A table read holds tables back, a menu read items (#942).
   const heldOf = TABLE_RUN_KINDS.includes(run.kind) ? 'tables' : 'items'
   // A read adopted as read although it changed the menu a lot (D191): counts only, never an item.
@@ -185,6 +187,15 @@ function RunRow({
               })}
             </p>
           ) : null}
+          {tablesHeld !== undefined ? (
+            <p data-testid="run-held-line" data-held-of="tables">
+              {t(`heldLine.tables.${tablesHeld.reason}`, {
+                wouldHide: tablesHeld.wouldHide,
+                active: tablesHeld.active,
+                source,
+              })}
+            </p>
+          ) : null}
           {changedALot !== undefined ? (
             <p data-testid="run-changed-a-lot-line">{t('changedALotLine', { ...changedALot })}</p>
           ) : null}
@@ -243,7 +254,8 @@ function RunRow({
           {notes.length === 0 &&
           refused.length === 0 &&
           changedALot === undefined &&
-          absenceHeld === undefined ? (
+          absenceHeld === undefined &&
+          tablesHeld === undefined ? (
             <p className="text-muted-foreground">{t('details.nothing')}</p>
           ) : null}
         </div>
