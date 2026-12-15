@@ -79,6 +79,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
     error_summary: string | null
     details: {
       notes: string[]
+      note_codes?: { code: string; count?: number }[]
       deletionCheckSkipped?: boolean
       absence_held?: { reason: string; would_hide: number; active: number }
       menu_changed_a_lot?: { hidden: number; added: number; active: number }
@@ -182,9 +183,9 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
         menu_changed_a_lot: { hidden: 65, added: 0, active: 65 },
       })
       expect(run.details).not.toHaveProperty('absence_held')
-      expect(run.details?.notes).toContain(
-        'menu changed a lot, adopted as read (D191): the read found no items; 65 of 65 items gone, 0 new',
-      )
+      // The change is said by `menu_changed_a_lot`, the alert by a code; no text note (#955).
+      expect(run.details?.notes).toEqual([])
+      expect(run.details?.note_codes).toContainEqual({ code: 'alert_raised' })
       // Missing, never deleted.
       const articles = await articleLinks()
       expect(articles).toHaveLength(65)
@@ -209,9 +210,8 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
         menu_changed_a_lot: { hidden: 61, added: 0, active: 65 },
       })
       expect(run.details).not.toHaveProperty('absence_held')
-      expect(run.error_summary).toContain(
-        'menu changed a lot, adopted as read (D191): 94% of the items are gone; 61 of 65 items gone, 0 new',
-      )
+      expect(run.error_summary).toBeNull()
+      expect(run.details?.note_codes).toContainEqual({ code: 'alert_raised' })
       expect(await activeArticleIds()).toEqual([90001, 90002, 90003, 90004])
       expect((await articleLinks()).filter((l) => l.state === 'missing')).toHaveLength(61)
       expect(await menuAlerts()).toHaveLength(1)
@@ -257,9 +257,8 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
         menu_changed_a_lot: { hidden: 20, added: 0, active: 65 },
       })
       expect(run.details).not.toHaveProperty('absence_held')
-      expect(run.error_summary).toContain(
-        'menu changed a lot, adopted as read (D191): 31% of the items are gone; 20 of 65 items gone, 0 new',
-      )
+      expect(run.error_summary).toBeNull()
+      expect(run.details?.note_codes).toContainEqual({ code: 'alert_raised' })
       expect((await articleLinks()).filter((l) => l.state === 'missing')).toHaveLength(20)
       expect(await menuAlerts()).toHaveLength(1)
     })
@@ -275,9 +274,9 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
 
       const run = await lastRun('barsy_full_pull')
       expect(run.counters).toMatchObject({ missing: 0, deleted: 0, categories_seen: 0 })
-      expect(run.error_summary).toContain(
-        'deletion check held: the read found no menu sections but 11 are on the menu; nothing was hidden',
-      )
+      // The hold is said by `absence_held` (the history's held line), not by a note (#955).
+      expect(run.error_summary).toBeNull()
+      expect(run.details?.notes).toEqual([])
       expect(run.details).toMatchObject({
         deletionCheckSkipped: true,
         absence_held: { reason: 'empty_read', would_hide: 11, active: 11 },
@@ -369,9 +368,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       const run = await lastRun('barsy_full_pull')
       expect(run.status).toBe('completed')
       expect(run.counters).toMatchObject({ places_seen: 0, places_missing: 0, places_deleted: 0 })
-      expect(run.error_summary).toBe(
-        'table check held: the read found no tables but 92 are stored; none was marked missing or deleted',
-      )
+      expect(run.error_summary).toBeNull()
       expect(await placeCounts()).toEqual({ active: 92 })
       expect(await codes()).toBe(coded)
       expect(tableJobs()).toEqual([])
@@ -391,9 +388,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       await fullPull()
       const run = await lastRun('barsy_full_pull')
       expect(run.counters).toMatchObject({ places_seen: 10, places_missing: 0 })
-      expect(run.error_summary).toBe(
-        'table check held: the read would mark 82 of 92 tables missing (89%); none was marked missing or deleted',
-      )
+      expect(run.error_summary).toBeNull()
       expect(await placeCounts()).toEqual({ active: 92 })
     })
 
@@ -411,8 +406,6 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
   // --- 2. a changed scope forces a full read ----------------------------------------------------
 
   describe('a changed menu category or setting forces a full read', () => {
-    const SCOPE_CHANGED = 'the menu category or sync settings changed'
-
     beforeEach(async () => {
       await fullPull()
       // Out of the 15-minute cool-down of that full pull.
@@ -459,7 +452,10 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       })
       const run = await lastRun('barsy_incremental')
       expect(run.status).toBe('completed')
-      expect(run.error_summary).toBe(`${SCOPE_CHANGED}: a full pull was queued`)
+      expect(run.details?.note_codes).toEqual([
+        { code: 'menu_settings_changed' },
+        { code: 'full_read_queued' },
+      ])
     })
 
     it('respects the cool-down: a full pull that ran a moment ago is not asked for again', async () => {
@@ -476,9 +472,10 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       await incremental()
       expect(fullPullJobs()).toHaveLength(0)
       expect(fake.callsOf('Articles_getlist')).toHaveLength(articleCalls)
-      expect((await lastRun('barsy_incremental')).error_summary).toBe(
-        `${SCOPE_CHANGED}; a full pull ran a moment ago`,
-      )
+      expect((await lastRun('barsy_incremental')).details?.note_codes).toEqual([
+        { code: 'menu_settings_changed' },
+        { code: 'full_read_just_ran' },
+      ])
     })
 
     it('the price source, the allergen key and the language are each part of the scope', async () => {
@@ -493,9 +490,10 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
         await setConfig(patch)
         await incremental()
         expect(fullPullJobs()).toHaveLength(before + 1)
-        expect((await lastRun('barsy_incremental')).error_summary).toBe(
-          `${SCOPE_CHANGED}: a full pull was queued`,
-        )
+        expect((await lastRun('barsy_incremental')).details?.note_codes).toEqual([
+          { code: 'menu_settings_changed' },
+          { code: 'full_read_queued' },
+        ])
         await fullPull()
         advance(20)
         await incremental()
@@ -598,7 +596,8 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       const changed = run.details?.menu_changed_a_lot
       expect(changed?.hidden).toBeGreaterThanOrEqual(5)
       expect(changed?.hidden).toBeGreaterThanOrEqual(run.counters.hidden_here ?? 0)
-      expect(run.error_summary).toContain('menu changed a lot, adopted as read (D191)')
+      expect(run.error_summary).toBeNull()
+      expect(run.details?.note_codes).toContainEqual({ code: 'alert_raised' })
       expect(await menuAlerts()).toHaveLength(1)
     })
   })

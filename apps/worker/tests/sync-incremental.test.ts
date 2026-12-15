@@ -55,10 +55,11 @@ describe.skipIf(!hasDatabase)('barsy-incremental', () => {
     status: string
     counters: Record<string, number>
     error_summary: string | null
+    details: { note_codes?: { code: string; count?: number }[] } | null
   }
   const lastRun = async (kind: string) => {
     const rows = await world.query<RunRow>(
-      `select status, counters, error_summary from restro.job_runs
+      `select status, counters, error_summary, details from restro.job_runs
        where integration_id = $1 and kind = $2 order by created_at`,
       [world.integrationId, kind],
     )
@@ -249,7 +250,10 @@ describe.skipIf(!hasDatabase)('barsy-incremental', () => {
       })
       const run = await lastRun('barsy_incremental')
       expect(run.status).toBe('completed')
-      expect(run.error_summary).toContain('a full pull was queued')
+      expect(run.details?.note_codes).toEqual([
+        { code: 'categories_changed' },
+        { code: 'full_read_queued' },
+      ])
       // Nothing was marked as done: the cursor is the full pull's.
       expect((await syncState()).last_incremental_at).toBeUndefined()
     })
@@ -262,7 +266,10 @@ describe.skipIf(!hasDatabase)('barsy-incremental', () => {
       advance(5)
       await incremental()
       expect(world.enqueued.filter((job) => job.name === JOB_NAMES.barsyFullPull)).toHaveLength(0)
-      expect((await lastRun('barsy_incremental')).error_summary).toContain('ran a moment ago')
+      expect((await lastRun('barsy_incremental')).details?.note_codes).toEqual([
+        { code: 'categories_changed' },
+        { code: 'full_read_just_ran' },
+      ])
     })
 
     it('an integration that never had a full pull asks for one', async () => {

@@ -65,7 +65,6 @@ import {
   type NodeId,
   prepareJob,
   type ScopedChange,
-  type ScopedHold,
   type ScopedLink,
   sha256Hex,
   tillSource,
@@ -83,6 +82,7 @@ import {
   upsertPlaces,
 } from '@restro/core/apply'
 import { applyService } from '@restro/core/service'
+import type { RunNoteCode } from '@restro/db'
 
 import { type AppliedTotals, applyMapped, applyOps, emptyTotals } from './apply-chunks'
 import type { IntegrationSession, SyncEnvironment } from './context'
@@ -101,6 +101,7 @@ import {
   type VenueTarget,
 } from './data'
 import { SyncError } from './errors'
+import { SYNC_NOTE } from './note-codes'
 import { readPages } from './paging'
 
 const ARTICLE_PAGE_LENGTH = 500
@@ -112,8 +113,8 @@ export const SUPPLEMENT_CHUNK = 10
 /** What a pull tells the job that ran it. */
 export interface PullOutcome {
   readonly counters: Record<string, number>
-  /** Lines for the job run's text: what was skipped and why. */
-  readonly notes: string[]
+  /** What the run says, as fixed codes (#955): what was skipped and why. No raw reason. */
+  readonly noteCodes: RunNoteCode[]
   /** True when the full pull did not conclude absence fully (a failed page, no catalogue, or a hold). */
   readonly deletionCheckSkipped: boolean
   /** Set when a complete read was held back from concluding absence (T62): why, and how much. */
@@ -291,6 +292,7 @@ async function fetchCatalogue(
     throw new SyncError(
       'venue_not_mapped',
       'None of the menu roots the till designates for this venue is in its category tree.',
+      { reason: 'roots_missing' },
     )
   }
   const inMenu = inMenuOfAny(options.tree, roots)
@@ -468,46 +470,17 @@ export interface MenuChangedALotRun {
   readonly active: number
 }
 
-const percentOf = (part: number, whole: number) =>
-  whole === 0 ? 100 : Math.round((100 * part) / whole)
-
-/**
- * The run note for a held conclusion (read in the Integration tab's run history). Since D191 only
- * the venue's sections hold (a read that saw no section while its root still lists items); the
- * other wordings stay for a hold `concludeVenuePull` may report.
- */
-function heldNote(held: ScopedHold): string {
-  const thing =
-    held.what === 'sections'
-      ? 'menu sections'
-      : held.scope === 'venue'
-        ? 'items of this venue’s menu'
-        : 'items'
-  if (held.reason === 'empty_read') {
-    return `deletion check held: the read found no ${thing} but ${held.active} are on the menu; nothing was hidden`
-  }
-  const share = percentOf(held.wouldHide, held.active)
-  return `deletion check held: the read would hide ${held.wouldHide} of ${held.active} ${thing} (${share}%); nothing was hidden`
-}
-
-/** The run note for a big change a complete read adopted (D191); the run history words it too. */
-function changedALotNote(change: MenuChangedALotRun, scopes: readonly ScopedChange[]): string {
-  const why = scopes.some((scope) => scope.reason === 'empty_read')
-    ? 'the read found no items'
-    : `${percentOf(change.hidden, change.active)}% of the items are gone`
-  return `menu changed a lot, adopted as read (D191): ${why}; ${change.hidden} of ${change.active} items gone, ${change.added} new`
-}
-
 /**
  * Tells the venue's alert recipients and Restro's team that the menu changed a lot (D191), through
  * the service write path; counts and the instance only. Every big read raises its own, open ones
  * or not; the automatic publish of this change adds none. The read stands whatever happens here.
+ * The code says what came of it; a refusal's code goes to the log, never into the run.
  */
 async function raiseMenuChangedALot(
   ctx: PullContext,
   integrationId: string,
   change: MenuChangedALotRun,
-): Promise<string[]> {
+): Promise<RunNoteCode[]> {
   try {
     const { result } = await applyService(
       ctx.env.pool,
@@ -528,21 +501,18 @@ async function raiseMenuChangedALot(
         now: ctx.env.now(),
       },
     )
-    if (result.status !== 'accepted') return [`the menu-change alert was refused (${result.code})`]
-    return Number(result.details.raised ?? 0) > 0 ? ['menu-change alert raised'] : []
+    if (result.status !== 'accepted') {
+      ctx.env.log.warn(
+        { venueId: ctx.target.venueId, code: result.code },
+        'the menu-change alert was refused',
+      )
+      return [{ code: SYNC_NOTE.alertFailed }]
+    }
+    return Number(result.details.raised ?? 0) > 0 ? [{ code: SYNC_NOTE.alertRaised }] : []
   } catch (error) {
     ctx.env.log.warn({ err: error, venueId: ctx.target.venueId }, 'the menu-change alert failed')
-    return ['the menu-change alert could not be raised']
+    return [{ code: SYNC_NOTE.alertFailed }]
   }
-}
-
-/** The run note for a held conclusion about the tables. */
-function heldPlacesNote(held: AbsenceHeld): string {
-  if (held.reason === 'empty_read') {
-    return `table check held: the read found no tables but ${held.active} are stored; none was marked missing or deleted`
-  }
-  const share = percentOf(held.wouldHide, held.active)
-  return `table check held: the read would mark ${held.wouldHide} of ${held.active} tables missing (${share}%); none was marked missing or deleted`
 }
 
 // --- the shared middle: map, record, apply, mark, conclude ----------------------------------
@@ -553,7 +523,7 @@ async function syncFetched(
   mode: 'full' | 'incremental',
 ): Promise<{
   counters: Record<string, number>
-  notes: string[]
+  noteCodes: RunNoteCode[]
   deletionCheckSkipped: boolean
   absenceHeld: AbsenceHeld | undefined
   menuChangedALot: MenuChangedALotRun | undefined
@@ -564,7 +534,7 @@ async function syncFetched(
   const tenantId = session.tenantId
   const integrationId = session.integration.id as IntegrationId
   const startIso = start.toISOString()
-  const notes: string[] = []
+  const noteCodes: RunNoteCode[] = []
   let deletionCheckSkipped = false
   let absenceHeld: AbsenceHeld | undefined
   let menuChangedALot: MenuChangedALotRun | undefined
@@ -746,8 +716,8 @@ async function syncFetched(
   if (mode === 'full') {
     if (!complete) {
       deletionCheckSkipped = true
-      const failed = fetched.pagesOk.filter((ok) => !ok).length
-      notes.push(`deletion check skipped: ${failed} of ${fetched.pagesOk.length} pages failed`)
+      // How many pages failed is in the run's `failed_pages` counter.
+      noteCodes.push({ code: SYNC_NOTE.deletionCheckPagesFailed })
     } else {
       const catalogueId = fetched.wholeCatalogue ? target.catalogueId : null
       const catalogues =
@@ -813,11 +783,9 @@ async function syncFetched(
       })
       if (catalogueId === null) {
         deletionCheckSkipped = true
-        notes.push(
-          'deletion check skipped for items: the catalogue of this barsy venue is not known yet (the venue list could not be read)',
-        )
+        noteCodes.push({ code: SYNC_NOTE.deletionCheckNoCatalogue })
       }
-      for (const held of conclusion.held) notes.push(heldNote(held))
+      // A held conclusion is said by `absenceHeld` below (the history's held line), not by a note.
       const first = conclusion.held[0]
       if (first !== undefined) {
         // Only a read that saw no menu section while its root still lists items holds now: the
@@ -840,9 +808,7 @@ async function syncFetched(
         if (move.to === 'missing' && stored.externalType === 'article') articlesGone += 1
       }
       if (conclusion.raced > 0) {
-        notes.push(
-          `${conclusion.raced} link(s) seen by an incremental run meanwhile were left alone`,
-        )
+        noteCodes.push({ code: SYNC_NOTE.changesReadMeanwhile, count: conclusion.raced })
       }
       // Hidden in this venue only: its root no longer holds them, its catalogue (or another)
       // still does. The write cites the article's record of this read, or its last one.
@@ -884,8 +850,8 @@ async function syncFetched(
         ),
       ),
     }
-    notes.push(changedALotNote(menuChangedALot, bigChanges))
-    notes.push(...(await raiseMenuChangedALot(ctx, integrationId, menuChangedALot)))
+    // The change itself is said by `menuChangedALot` (the history's own line), not by a note.
+    noteCodes.push(...(await raiseMenuChangedALot(ctx, integrationId, menuChangedALot)))
   }
 
   counters.menus = mappings.length
@@ -921,7 +887,15 @@ async function syncFetched(
     counters.texts_total = mapping.languages.total
     counters.languages_from_till = languages.fromTill.length
   }
-  return { counters, notes, deletionCheckSkipped, absenceHeld, menuChangedALot, totals, complete }
+  return {
+    counters,
+    noteCodes,
+    deletionCheckSkipped,
+    absenceHeld,
+    menuChangedALot,
+    totals,
+    complete,
+  }
 }
 
 /**
@@ -1002,10 +976,10 @@ export async function runFullPull(ctx: PullContext): Promise<PullOutcome> {
   const tree = (await session.reader.getCategoryTree(target.bid)).data
   const fetched = await fetchCatalogue(ctx, { full: true, tree })
   const result = await syncFetched(ctx, fetched, 'full')
-  const notes = [...result.notes]
+  const noteCodes = [...result.noteCodes]
 
   const places = await syncPlaces({ env, session, venue: target, now: ctx.start })
-  notes.push(...places.notes)
+  noteCodes.push(...places.noteCodes)
   Object.assign(result.counters, places.counters)
 
   await storeCachedTree(
@@ -1017,7 +991,7 @@ export async function runFullPull(ctx: PullContext): Promise<PullOutcome> {
   )
   return {
     counters: result.counters,
-    notes,
+    noteCodes,
     deletionCheckSkipped: result.deletionCheckSkipped,
     ...(result.absenceHeld !== undefined ? { absenceHeld: result.absenceHeld } : {}),
     ...(result.menuChangedALot !== undefined ? { menuChangedALot: result.menuChangedALot } : {}),
@@ -1040,10 +1014,16 @@ export async function syncPlaces(target: {
   readonly session: IntegrationSession
   readonly venue: Pick<MappedVenue, 'venueId' | 'bid'>
   readonly now: Date
-}): Promise<{ counters: Record<string, number>; notes: string[]; read: boolean }> {
+}): Promise<{
+  counters: Record<string, number>
+  noteCodes: RunNoteCode[]
+  read: boolean
+  /** Set when the read held its table conclusion back: the run says it as its held line. */
+  held: AbsenceHeld | null
+}> {
   const { env, session, venue } = target
   const counters: Record<string, number> = {}
-  const notes: string[] = []
+  const noteCodes: RunNoteCode[] = []
   const placesPagesOk: boolean[] = []
   try {
     const places = await session.reader.getPlaces(venue.bid)
@@ -1073,7 +1053,7 @@ export async function syncPlaces(target: {
       described,
       { pagesOk: placesPagesOk, now: env.now() },
     )
-    if (stored.held !== null) notes.push(heldPlacesNote(stored.held))
+    // A held table conclusion (`stored.held`) is returned: the run says it as its held line.
     counters.places_seen = described.length
     counters.places_created = stored.created
     counters.places_missing = stored.missing
@@ -1097,9 +1077,7 @@ export async function syncPlaces(target: {
         })
       } catch (error) {
         // The places are stored; only the files are late. Say so, apart from a places failure.
-        notes.push(
-          'the table code files could not be updated; they follow the next change to a table',
-        )
+        noteCodes.push({ code: SYNC_NOTE.tableCodesLate })
         env.log.error({ err: error }, 'the table token job could not be queued')
       }
     }
@@ -1119,12 +1097,12 @@ export async function syncPlaces(target: {
         env.log.error({ err: error }, 'the booking file job could not be queued')
       }
     }
-    return { counters, notes, read: true }
+    return { counters, noteCodes, read: true, held: stored.held }
   } catch (error) {
     if (error instanceof AuthRefused) throw error
-    notes.push('places could not be read; they were left as they were')
+    noteCodes.push({ code: SYNC_NOTE.tablesUnread })
     env.log.warn({ err: error }, 'the places could not be read')
-    return { counters, notes, read: false }
+    return { counters, noteCodes, read: false, held: null }
   }
 }
 
@@ -1138,7 +1116,7 @@ export async function runIncremental(
   const result = await syncFetched(ctx, fetched, 'incremental')
   return {
     counters: result.counters,
-    notes: result.notes,
+    noteCodes: result.noteCodes,
     deletionCheckSkipped: result.deletionCheckSkipped,
     refused: result.totals.rejected,
     complete: result.complete,

@@ -46,6 +46,7 @@ import {
   authOrganization,
   integrations,
   venues as ourVenues,
+  type RunNoteCode,
   barsyVenues as venueLinks,
   withSystem,
   withTenant,
@@ -83,6 +84,7 @@ import {
   venuesOnCatalogue,
 } from '../sync/data'
 import { LimiterRegistry } from '../sync/limiter'
+import { SYNC_NOTE } from '../sync/note-codes'
 import { fetchPhoto, type ObsoleteReason, PhotoRefused } from '../sync/photos'
 import { PULL_LOCK_POLL_MS, PULL_LOCK_WAIT_MS, withPullLock } from '../sync/pull-lock'
 import { trackedRun } from '../sync/run'
@@ -203,7 +205,7 @@ async function recordVenueList(
 
 /**
  * The catalogue the venue sells from and the roots of its menus, as the venue list says now
- * (CF-16, D88), and a note when the list could not be read (the stored ones are used then).
+ * (CF-16, D88), and a note code when the list could not be read (the stored ones are used then).
  * Wrong credentials are thrown.
  */
 async function refreshCatalogue(
@@ -211,7 +213,7 @@ async function refreshCatalogue(
   payload: VenueSyncJob,
   session: IntegrationSession,
   target: VenueTarget,
-): Promise<{ target: VenueTarget; notes: string[] }> {
+): Promise<{ target: VenueTarget; noteCodes: RunNoteCode[] }> {
   try {
     const { live } = await recordVenueList(env, payload, session.reader)
     const own = live.find((venue) => venue.barsy_id === target.bid)
@@ -222,15 +224,12 @@ async function refreshCatalogue(
         : rootsOf(own.public_cat_id ?? null, own.cat_id ?? null, target.catalogueRootCatId)
     return {
       target: { ...target, catalogueId, roots: roots.length === 0 ? target.roots : roots },
-      notes: [],
+      noteCodes: [],
     }
   } catch (error) {
     if (error instanceof AuthRefused) throw error
     env.log.warn({ err: error }, 'the venue list could not be read')
-    return {
-      target,
-      notes: ['the venue list could not be read; the catalogue stored before was used'],
-    }
+    return { target, noteCodes: [{ code: SYNC_NOTE.venueListUnread }] }
   }
 }
 
@@ -311,7 +310,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             const currencies = (await reader.getCurrencies()).data
             const details = (await reader.getArticleDetailsTree()).data
 
-            const notes: string[] = []
+            // The venues whose tree could not be read; their ids go to the log, never the run.
+            let treesUnread = 0
             let trees = 0
             for (const venue of live) {
               try {
@@ -326,10 +326,11 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 trees += 1
               } catch (error) {
                 if (error instanceof AuthRefused) throw error
-                notes.push(
-                  `the category tree of a venue could not be read (barsy id ${venue.barsy_id})`,
+                treesUnread += 1
+                env.log.warn(
+                  { err: error, barsyId: venue.barsy_id },
+                  'a venue’s category tree could not be read',
                 )
-                env.log.warn({ err: error }, 'a venue’s category tree could not be read')
               }
             }
 
@@ -365,7 +366,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 currencies: currencies.length,
                 trees_cached: trees,
               },
-              notes,
+              noteCodes:
+                treesUnread > 0 ? [{ code: SYNC_NOTE.categoryTreeUnread, count: treesUnread }] : [],
             }
           }),
         )
@@ -410,7 +412,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 )
                 const start = env.now()
                 // The catalogue as barsy lists it now: the read and its absence check follow it.
-                const { target, notes } = await refreshCatalogue(env, payload, session, stored)
+                const { target, noteCodes } = await refreshCatalogue(env, payload, session, stored)
                 const ctx = { env, session, target, runId: run.id, start }
                 const outcome = await runFullPull(ctx)
                 await recordSuccess(ctx, outcome, 'full')
@@ -428,7 +430,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 )
                 return {
                   counters: outcome.counters,
-                  notes: [...notes, ...outcome.notes],
+                  noteCodes: [...noteCodes, ...outcome.noteCodes],
                   deletionCheckSkipped: outcome.deletionCheckSkipped,
                   ...(outcome.absenceHeld !== undefined
                     ? { absenceHeld: outcome.absenceHeld }
@@ -457,9 +459,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             throw new Error('a full pull could not be queued again while another pull was running')
           }
           return {
-            notes: [
-              `another pull is running; this full pull was queued again to start in ${FULL_PULL_DEFER_SECONDS} s`,
-            ],
+            noteCodes: [{ code: SYNC_NOTE.fullReadDeferred, count: FULL_PULL_DEFER_SECONDS }],
           }
         })
       }
@@ -510,9 +510,9 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 const treeChanged = cursor === undefined || state.tree_hash !== treeHashOf(tree)
                 const scopeChanged = state.scope_hash !== scopeHashOf(session, target)
                 if (treeChanged || scopeChanged) {
-                  const what = treeChanged
-                    ? 'the category tree changed'
-                    : 'the menu category or sync settings changed'
+                  const what = {
+                    code: treeChanged ? SYNC_NOTE.categoriesChanged : SYNC_NOTE.menuSettingsChanged,
+                  }
                   if (
                     await fullPullStartedWithin(
                       env,
@@ -521,17 +521,19 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                       FULL_PULL_COOLDOWN_MS,
                     )
                   ) {
-                    return { notes: [`${what}; a full pull ran a moment ago`] }
+                    return { noteCodes: [what, { code: SYNC_NOTE.fullReadJustRan }] }
                   }
                   const full = prepareJob(JOB_NAMES.barsyFullPull, payload)
                   const id = await env.enqueue(JOB_NAMES.barsyFullPull, full.data, {
                     singletonKey: full.singletonKey,
                   })
                   return {
-                    notes: [
-                      id === null
-                        ? `${what}; a full pull is already queued`
-                        : `${what}: a full pull was queued`,
+                    noteCodes: [
+                      what,
+                      {
+                        code:
+                          id === null ? SYNC_NOTE.fullReadAlreadyQueued : SYNC_NOTE.fullReadQueued,
+                      },
                     ],
                   }
                 }
@@ -551,13 +553,15 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 )
                 return {
                   counters: outcome.counters,
-                  notes: outcome.notes,
+                  noteCodes: outcome.noteCodes,
                   refused: outcome.refused,
                 }
               }),
             incrementalLock,
           )
-          return locked.acquired ? locked.value : { notes: ['skipped: another pull is running'] }
+          return locked.acquired
+            ? locked.value
+            : { noteCodes: [{ code: SYNC_NOTE.readSkippedBusy }] }
         })
       }
     },
@@ -603,7 +607,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                 const result = await syncPlaces({ env, session, venue, now: env.now() })
                 return {
                   counters: result.counters,
-                  notes: result.notes,
+                  noteCodes: result.noteCodes,
+                  ...(result.held === null ? {} : { absenceHeld: result.held }),
                   ...(result.read ? {} : { status: 'failed' as const }),
                 }
               }),
@@ -611,7 +616,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
           )
           return locked.acquired
             ? locked.value
-            : { notes: ['skipped: another pull is running; the tables are read a little later'] }
+            : { noteCodes: [{ code: SYNC_NOTE.tablesReadLater }] }
         })
       }
     },

@@ -680,3 +680,147 @@ describe('the run history of a floor read (#942)', () => {
     }
   })
 })
+
+// #955: the menu read, the tables read and the test catalogue upload say their notes by code too.
+describe('the run history of a menu read, a tables read and an upload (#955)', () => {
+  const WORDS: readonly {
+    kind: string
+    code: string
+    count?: number
+    status: 'completed' | 'failed'
+    en: string
+    bg: string
+  }[] = [
+    {
+      kind: 'barsy_full_pull',
+      code: 'deletion_check_pages_failed',
+      status: 'completed',
+      en: 'Some pages of the menu could not be read from test POS, so Restro hid nothing this time. The next full read tries again.',
+      bg: 'Някои страници на менюто не можаха да бъдат прочетени от test POS, затова този път Restro не скри нищо. Следващото пълно четене ще опита отново.',
+    },
+    {
+      kind: 'barsy_full_pull',
+      code: 'full_read_deferred',
+      count: 60,
+      status: 'completed',
+      en: 'Another read was running, so this full read was put back to start in 60 seconds.',
+      bg: 'Друго четене вървеше, затова това пълно четене беше отложено да започне след 60 секунди.',
+    },
+    {
+      kind: 'barsy_connect',
+      code: 'category_tree_unread',
+      count: 1,
+      status: 'completed',
+      en: 'Restro could not read the menu categories of 1 venue from test POS. The next full read tries again.',
+      bg: 'Restro не успя да прочете категориите на менюто на 1 заведение от test POS. Следващото пълно четене ще опита отново.',
+    },
+    {
+      kind: 'barsy_full_pull',
+      code: 'changes_read_meanwhile',
+      count: 2,
+      status: 'completed',
+      en: 'A changes read updated 2 menu entries meanwhile, so this read left them alone.',
+      bg: 'Четене на промените обнови 2 записа от менюто междувременно, затова това четене не ги промени.',
+    },
+    {
+      kind: 'places_read',
+      code: 'tables_unread',
+      status: 'failed',
+      en: 'The tables could not be read, so they were left as they were. The next read tries again.',
+      bg: 'Масите не можаха да бъдат прочетени, затова останаха както бяха. Следващото четене ще опита отново.',
+    },
+    {
+      kind: 'barsy_full_pull',
+      code: 'credentials_refused',
+      status: 'failed',
+      en: 'test POS refused the saved user and password, so nothing was read. Check them and save them again.',
+      bg: 'test POS отказа запазените потребител и парола, затова нищо не беше прочетено. Проверете ги и ги запазете отново.',
+    },
+    {
+      kind: 'barsy_full_pull',
+      code: 'menu_roots_missing',
+      status: 'failed',
+      en: "None of the menus chosen for this venue could be found in test POS, so nothing was read. Check the venue's menus in test POS.",
+      bg: 'Нито едно от менютата, избрани за това заведение, не беше намерено в test POS, затова нищо не беше прочетено. Проверете менютата на заведението в test POS.',
+    },
+    {
+      kind: 'barsy_full_pull',
+      code: 'run_failed',
+      status: 'failed',
+      en: "This run stopped on an unexpected error. Restro's team can see the details.",
+      bg: 'Това изпълнение спря поради неочаквана грешка. Екипът на Restro може да види подробностите.',
+    },
+    {
+      kind: 'catalogue_upload',
+      code: 'upload_too_big',
+      count: 2,
+      status: 'failed',
+      en: 'menu.json is over the 2 MiB limit.',
+      bg: 'menu.json е над ограничението от 2 MiB.',
+    },
+    {
+      kind: 'catalogue_upload',
+      code: 'upload_refused',
+      status: 'failed',
+      en: 'The simulator refused the catalogue, so nothing was changed.',
+      bg: 'Симулаторът отказа каталога, затова нищо не беше променено.',
+    },
+  ]
+
+  async function openDetails(user: ReturnType<typeof userEvent.setup>, locale: 'en' | 'bg') {
+    await open(user)
+    await user.click(
+      screen.getByRole('button', {
+        name: locale === 'en' ? /Show the details/ : /Покажи подробностите/,
+      }),
+    )
+    return screen.getByTestId('run-details')
+  }
+
+  for (const locale of ['en', 'bg'] as const) {
+    it.each(WORDS)(`words the note $code (count $count) in ${locale}`, async (note) => {
+      const user = userEvent.setup()
+      renderHistory(
+        [
+          run({
+            kind: note.kind,
+            status: note.status,
+            details: {
+              notes: [],
+              refused: [],
+              noteCodes: [{ code: note.code, count: note.count ?? null }],
+            },
+          }),
+        ],
+        { connector: 'sim', source: 'test POS', locale },
+      )
+      const details = await openDetails(user, locale)
+      const rendered = within(details).getAllByTestId('run-note')
+      expect(rendered.map((item) => item.textContent)).toEqual([note[locale]])
+    })
+  }
+
+  it('keeps the loader’s own message as a text note after the code of an invalid upload', async () => {
+    const user = userEvent.setup()
+    renderHistory(
+      [
+        run({
+          kind: 'catalogue_upload',
+          status: 'failed',
+          details: {
+            notes: ['item 3: the price is not a number'],
+            refused: [],
+            noteCodes: [{ code: 'upload_file_invalid', count: null }],
+          },
+        }),
+      ],
+      { connector: 'sim', source: 'test POS' },
+    )
+    const details = await openDetails(user, 'en')
+    const rendered = within(details).getAllByTestId('run-note')
+    expect(rendered.map((item) => item.textContent)).toEqual([
+      'menu.json does not have the expected form, so nothing was changed. Fix the file and upload it again.',
+      'item 3: the price is not a number',
+    ])
+  })
+})
