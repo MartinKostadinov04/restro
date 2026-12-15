@@ -16,6 +16,7 @@ import {
 } from './design/saved-style'
 import { FIELD_KEY_PATTERN } from './field-definition'
 import { idSchema, isId } from './ids'
+import { LocaleSchema } from './locales'
 import { NodeStatusSchema, type NodeType, NodeTypeSchema } from './node-types'
 import { type Parsed, reject } from './result'
 import { SortKeySchema } from './sort-keys'
@@ -145,6 +146,12 @@ const JobIdSchema = z.string().regex(NAME_PATTERN, 'expected a job id')
  * One typed field write. `basis` (the source value an override replaces) is required on the
  * `override` layer and nowhere else; `venue:` scope only on the `till` layer (per-venue till
  * values such as price and for-sale); till writes carry their source record and mapping version.
+ *
+ * `confirmLocale` (#828, D24) makes a manual write a confirmation: the person says our translation
+ * in that locale, flagged for review because the till's text changed after it was written, is
+ * still right. The value must be the stored one (never a change of text); `apply()` writes it
+ * again with this change set's provenance and time, which clears the flag, and refuses it
+ * (`not_flagged`) when that locale is not flagged.
  */
 export const FieldWriteSchema = z
   .strictObject({
@@ -157,6 +164,7 @@ export const FieldWriteSchema = z
     sourceRecordId: z.string().min(1).max(256).optional(),
     mappingVersion: z.int().positive().optional(),
     basis: z.json().optional(),
+    confirmLocale: LocaleSchema.optional(),
   })
   .superRefine((write, ctx) => {
     const issue = (message: string, path: string) =>

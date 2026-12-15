@@ -38,7 +38,13 @@ export interface PlanContext {
 
 /** One planned write to one layer of the field. */
 export type PlannedWrite =
-  | { readonly kind: 'set'; readonly layer: 'manual'; readonly value: unknown }
+  | {
+      readonly kind: 'set'
+      readonly layer: 'manual'
+      readonly value: unknown
+      /** Set when the write confirms our translation in this language (#828): the same text again. */
+      readonly confirmLocale?: Locale
+    }
   | {
       readonly kind: 'set'
       readonly layer: 'override'
@@ -260,6 +266,25 @@ export function planTranslation(
   if (isBlank(text)) delete next[locale]
   else next[locale] = text
   return done(manualWrites(layers, next))
+}
+
+/**
+ * Confirms our translation in one language, flagged for review because the till's text changed
+ * after it was written (D24, #828): the manual layer again with `text`, the text the person saw,
+ * in that language. `apply()` refuses it unless that is the stored value and the language is
+ * flagged, so a translation someone changed in the meantime is never confirmed unseen.
+ */
+export function planConfirmTranslation(context: PlanContext, locale: Locale, text: string): Plan {
+  const { definition, layers } = context
+  if (definition.type !== 'localized_text') return refuse('read_only')
+  return done([
+    {
+      kind: 'set',
+      layer: 'manual',
+      value: { ...textOf(layers.manual?.value), [locale]: text },
+      confirmLocale: locale,
+    },
+  ])
 }
 
 /** How a field is edited from the sheet, from its definition and what the resolver found. */

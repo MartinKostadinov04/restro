@@ -302,6 +302,13 @@ export function ItemSheet({
     target
       ? run(saveItemTranslationAction(target, itemId, fieldKey, locale, text), t('saved'))
       : Promise.resolve(false)
+  const confirmTranslation = (fieldKey: string, locale: Locale, text: string) =>
+    target
+      ? run(
+          saveItemTranslationAction(target, itemId, fieldKey, locale, text, 'confirm'),
+          t('saved'),
+        )
+      : Promise.resolve(false)
   const attachImage = (assetId: string) =>
     target
       ? run(
@@ -420,6 +427,7 @@ export function ItemSheet({
                       busy={busy}
                       readOnly={readOnly}
                       onSave={saveTranslation}
+                      onConfirm={confirmTranslation}
                     />
                   </div>
                 </TabsContent>

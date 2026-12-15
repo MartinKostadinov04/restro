@@ -48,6 +48,7 @@ import {
   type Plan,
   type PlanContext,
   type PlannedWrite,
+  planConfirmTranslation,
   planFieldSave,
   planKeepOverride,
   planRevert,
@@ -423,6 +424,9 @@ function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[
       scope: 'master' as const,
       value: write.value as never,
       ...(write.layer === 'override' ? { basis: write.basis as never } : {}),
+      ...(write.layer === 'manual' && write.confirmLocale !== undefined
+        ? { confirmLocale: write.confirmLocale }
+        : {}),
     }
   })
 }
@@ -547,6 +551,31 @@ export async function saveTranslation(
     actor,
     found.definition,
     planTranslation(found.context, input.locale, input.text ?? undefined),
+  )
+}
+
+/**
+ * Confirms that our translation in one language, flagged for review because the till's text
+ * changed after it was written, is still right (D24, #828): the same text, written again.
+ * Refused (`refused`, detail `not_flagged`) when it is not flagged or no longer the text sent.
+ */
+export async function confirmTranslation(
+  scope: SheetScope,
+  services: SheetServices,
+  actor: SheetActor,
+  input: { readonly fieldKey: string; readonly locale: string; readonly text: string },
+): Promise<SheetResult> {
+  const found = await definitionAndContext(scope, input.fieldKey)
+  if (!found) return failed('not_found')
+  if (!isLocale(input.locale) || !found.state.locales.includes(input.locale)) {
+    return failed('invalid_value')
+  }
+  return commit(
+    scope,
+    services,
+    actor,
+    found.definition,
+    planConfirmTranslation(found.context, input.locale, input.text),
   )
 }
 
