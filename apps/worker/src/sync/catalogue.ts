@@ -119,6 +119,11 @@ export interface PullOutcome {
   readonly deletionCheckSkipped: boolean
   /** Set when a complete read was held back from concluding absence (T62): why, and how much. */
   readonly absenceHeld?: AbsenceHeld
+  /**
+   * Set when the full pull's table read held its absence conclusion back (#1157): kept apart from
+   * `absenceHeld`, which is the menu's.
+   */
+  readonly tablesHeld?: AbsenceHeld
   /** Set when a complete read was adopted although it changed the menu a lot (D191). */
   readonly menuChangedALot?: MenuChangedALotRun
   readonly refused: ApplyRejection[]
@@ -786,6 +791,7 @@ async function syncFetched(
         noteCodes.push({ code: SYNC_NOTE.deletionCheckNoCatalogue })
       }
       // A held conclusion is said by `absenceHeld` below (the history's held line), not by a note.
+      // Only the first held scope is recorded: since D191 only the sections hold, so there is one.
       const first = conclusion.held[0]
       if (first !== undefined) {
         // Only a read that saw no menu section while its root still lists items holds now: the
@@ -994,6 +1000,7 @@ export async function runFullPull(ctx: PullContext): Promise<PullOutcome> {
     noteCodes,
     deletionCheckSkipped: result.deletionCheckSkipped,
     ...(result.absenceHeld !== undefined ? { absenceHeld: result.absenceHeld } : {}),
+    ...(places.held !== null ? { tablesHeld: places.held } : {}),
     ...(result.menuChangedALot !== undefined ? { menuChangedALot: result.menuChangedALot } : {}),
     refused: result.totals.rejected,
     complete: result.complete,

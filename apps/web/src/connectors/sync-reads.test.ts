@@ -7,6 +7,7 @@ import {
   heldSyncsOf,
   menuChangedALotOf,
   noteCodesOf,
+  tablesHeldOf,
   usesOwnName,
   venueHintOf,
 } from './sync-reads'
@@ -38,6 +39,23 @@ describe('absenceHeldOf (details.absence_held of a run)', () => {
     expect(
       absenceHeldOf({ absence_held: { reason: 'empty_read', would_hide: '3', active: 2 } }),
     ).toBeNull()
+  })
+})
+
+describe('tablesHeldOf (details.tables_held of a full menu read, #1157)', () => {
+  it('reads the tables hold apart from the menu hold', () => {
+    const details = {
+      absence_held: { reason: 'too_many_missing', would_hide: 61, active: 65 },
+      tables_held: { reason: 'empty_read', would_hide: 92, active: 92 },
+    }
+    expect(tablesHeldOf(details)).toEqual({ reason: 'empty_read', wouldHide: 92, active: 92 })
+    expect(absenceHeldOf(details)).toEqual({
+      reason: 'too_many_missing',
+      wouldHide: 61,
+      active: 65,
+    })
+    expect(tablesHeldOf({ absence_held: details.absence_held })).toBeNull()
+    expect(tablesHeldOf({ tables_held: { reason: 'other', would_hide: 1, active: 2 } })).toBeNull()
   })
 })
 

@@ -93,6 +93,11 @@ export interface FinishJobRunInput {
    */
   readonly absenceHeld?: AbsenceHeld
   /**
+   * Set when a full menu read held the tables' absence conclusion back (#1157); written into
+   * `details.tables_held` as `{ reason, would_hide, active }`.
+   */
+  readonly tablesHeld?: AbsenceHeld
+  /**
    * Set when a complete menu read was adopted although it changed the menu a lot (D191): how many
    * items it took away, how many it added and how many were on the menu before. Written into
    * `details.menu_changed_a_lot`; the run history words it in the reader's language.
@@ -216,6 +221,15 @@ export async function finishJobRun(
             reason: input.absenceHeld.reason,
             would_hide: input.absenceHeld.wouldHide,
             active: input.absenceHeld.active,
+          },
+        }
+      : {}),
+    ...(input.tablesHeld !== undefined
+      ? {
+          tables_held: {
+            reason: input.tablesHeld.reason,
+            would_hide: input.tablesHeld.wouldHide,
+            active: input.tablesHeld.active,
           },
         }
       : {}),

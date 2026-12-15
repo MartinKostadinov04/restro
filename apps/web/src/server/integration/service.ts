@@ -48,6 +48,7 @@ import {
   type HeldSyncEntry,
   menuChangedALotOf,
   noteCodesOf,
+  tablesHeldOf,
 } from '../../connectors/sync-reads'
 import { type TillVenueLink, tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
@@ -214,6 +215,7 @@ export async function readActiveJob(
 function toRunView(run: JobRun, venueNames: ReadonlyMap<string, string>): RunView {
   const details = run.details
   const absenceHeld = absenceHeldOf(details)
+  const tablesHeld = tablesHeldOf(details)
   const menuChangedALot = menuChangedALotOf(details)
   const noteCodes = noteCodesOf(details)
   const venueId = details?.venue_id
@@ -242,6 +244,7 @@ function toRunView(run: JobRun, venueNames: ReadonlyMap<string, string>): RunVie
               ? { deletionCheckSkipped: details.deletionCheckSkipped }
               : {}),
             ...(absenceHeld !== null ? { absenceHeld } : {}),
+            ...(tablesHeld !== null ? { tablesHeld } : {}),
             ...(menuChangedALot !== null ? { menuChangedALot } : {}),
             ...(noteCodes.length > 0 ? { noteCodes } : {}),
           },

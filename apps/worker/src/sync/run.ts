@@ -36,6 +36,8 @@ export interface RunReport {
   readonly deletionCheckSkipped?: boolean
   /** Set when a complete full pull held its absence conclusion back (T62): why, and how much. */
   readonly absenceHeld?: AbsenceHeld
+  /** Set when a full menu read held the tables' absence conclusion back (#1157). */
+  readonly tablesHeld?: AbsenceHeld
   /** Set when a complete menu read was adopted although it changed the menu a lot (D191). */
   readonly menuChangedALot?: {
     readonly hidden: number
@@ -122,6 +124,7 @@ export async function trackedRun(
           ? { deletionCheckSkipped: report.deletionCheckSkipped }
           : {}),
         ...(report.absenceHeld !== undefined ? { absenceHeld: report.absenceHeld } : {}),
+        ...(report.tablesHeld !== undefined ? { tablesHeld: report.tablesHeld } : {}),
         ...(report.menuChangedALot !== undefined
           ? { menuChangedALot: report.menuChangedALot }
           : {}),

@@ -561,6 +561,47 @@ describe('the run history of a floor read (#942)', () => {
     )
   })
 
+  it('says a full menu read that held its table check in tables, beside the menu’s own hold (#1157)', async () => {
+    const user = userEvent.setup()
+    renderHistory([
+      run({
+        details: {
+          notes: [],
+          refused: [],
+          tablesHeld: { reason: 'empty_read', wouldHide: 92, active: 92 },
+        },
+      }),
+    ])
+    const details = await openDetails(user, 'en')
+    expect(screen.getByTestId('run-held').textContent).toBe('Held')
+    const line = within(details).getByTestId('run-held-line')
+    expect(line.getAttribute('data-held-of')).toBe('tables')
+    expect(line.textContent).toBe(
+      'This read listed no tables at all, so Restro did not treat any of the 92 tables as gone. Check the tables in barsy.',
+    )
+    expect(within(details).queryByText('Nothing else to report.')).toBeNull()
+  })
+
+  it('says both holds of a full menu read, the items’ and the tables’ (#1157)', async () => {
+    const user = userEvent.setup()
+    renderHistory([
+      run({
+        details: {
+          notes: [],
+          refused: [],
+          absenceHeld: { reason: 'too_many_missing', wouldHide: 61, active: 65 },
+          tablesHeld: { reason: 'too_many_missing', wouldHide: 82, active: 92 },
+        },
+      }),
+    ])
+    const details = await openDetails(user, 'en')
+    const lines = within(details).getAllByTestId('run-held-line')
+    expect(lines.map((line) => line.getAttribute('data-held-of'))).toEqual(['items', 'tables'])
+    expect(lines[1]?.textContent).toBe(
+      'In this read, 82 of 92 tables were missing from barsy: too many at once, so Restro treated none of them as gone. Check the tables in barsy.',
+    )
+  })
+
   // Every note kind the floor read writes, with the words it reads as in each language.
   const NOTE_WORDS: readonly {
     code: string

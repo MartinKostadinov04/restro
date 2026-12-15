@@ -82,6 +82,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       note_codes?: { code: string; count?: number }[]
       deletionCheckSkipped?: boolean
       absence_held?: { reason: string; would_hide: number; active: number }
+      tables_held?: { reason: string; would_hide: number; active: number }
       menu_changed_a_lot?: { hidden: number; added: number; active: number }
     } | null
   }
@@ -369,6 +370,9 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       expect(run.status).toBe('completed')
       expect(run.counters).toMatchObject({ places_seen: 0, places_missing: 0, places_deleted: 0 })
       expect(run.error_summary).toBeNull()
+      // The hold is in the run's history as the tables' own, not the menu's (#1157).
+      expect(run.details?.tables_held).toEqual({ reason: 'empty_read', would_hide: 92, active: 92 })
+      expect(run.details).not.toHaveProperty('absence_held')
       expect(await placeCounts()).toEqual({ active: 92 })
       expect(await codes()).toBe(coded)
       expect(tableJobs()).toEqual([])
@@ -389,6 +393,12 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       const run = await lastRun('barsy_full_pull')
       expect(run.counters).toMatchObject({ places_seen: 10, places_missing: 0 })
       expect(run.error_summary).toBeNull()
+      expect(run.details?.tables_held).toEqual({
+        reason: 'too_many_missing',
+        would_hide: 82,
+        active: 92,
+      })
+      expect(run.details).not.toHaveProperty('absence_held')
       expect(await placeCounts()).toEqual({ active: 92 })
     })
 
@@ -399,6 +409,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       const run = await lastRun('barsy_full_pull')
       expect(run.counters).toMatchObject({ places_missing: 2, places_deleted: 0 })
       expect(run.error_summary).toBeNull()
+      expect(run.details).not.toHaveProperty('tables_held')
       expect(await placeCounts()).toEqual({ active: 90, missing: 2 })
     })
   })
