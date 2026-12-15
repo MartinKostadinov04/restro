@@ -23,6 +23,7 @@ export function sheetField(key: string, overrides: Partial<SheetField> = {}): Sh
     canRevert: false,
     canKeep: false,
     tillValue: null,
+    loaded: { manual: null, override: null },
     ...overrides,
   }
 }

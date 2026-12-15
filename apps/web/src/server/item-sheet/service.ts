@@ -31,7 +31,13 @@ import {
   serviceDate,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
-import { apply, ItemNotFoundError, loadItemDocument } from '@restro/core/apply'
+import {
+  ApplyError,
+  type ApplyRejection,
+  apply,
+  ItemNotFoundError,
+  loadItemDocument,
+} from '@restro/core/apply'
 import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
@@ -60,6 +66,7 @@ import type {
   SheetErrorCode,
   SheetField,
   SheetImage,
+  SheetLoadedValues,
   SheetProvenance,
   SheetResult,
   TranslationCell,
@@ -245,7 +252,25 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
     canRevert: access.kind === 'edit' && override !== undefined,
     canKeep: access.kind === 'edit' && override !== undefined && till !== undefined && stale,
     tillValue: till?.value ?? null,
+    loaded: loadedValues(state, itemId, definition.key),
   }
+}
+
+/**
+ * The field's `master` rows of our two layers, the slots a save writes (`opsFor`), as the sheet
+ * loads them: what apply() compares a save with (#829). A rejected row counts as none.
+ */
+function loadedValues(state: ItemState, itemId: string, fieldKey: string): SheetLoadedValues {
+  const stored = (layer: 'manual' | 'override') =>
+    state.doc.values.find(
+      (row) =>
+        row.nodeId === itemId &&
+        row.fieldKey === fieldKey &&
+        row.layer === layer &&
+        row.scope === 'master' &&
+        row.valid,
+    )?.value ?? null
+  return { manual: stored('manual'), override: stored('override') }
 }
 
 function buildTranslations(
@@ -402,10 +427,20 @@ function refusalToError(plan: Extract<Plan, { ok: false }>): SheetErrorCode {
   }
 }
 
-/** The change-set ops for planned writes to one field of the item. */
-function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[]) {
+/**
+ * The change-set ops for planned writes to one field of the item. With `loaded` (what the sheet
+ * showed), each op carries its layer's loaded value as `expected`: apply() refuses it if someone
+ * else changed that layer since (#829).
+ */
+function opsFor(
+  itemId: string,
+  fieldKey: string,
+  writes: readonly PlannedWrite[],
+  loaded: SheetLoadedValues | undefined,
+) {
   return writes.map((write) => {
     const node = { id: itemId as `nd_${string}` }
+    const expected = loaded === undefined ? {} : { expected: loaded[write.layer] as never }
     if (write.kind === 'clear') {
       return {
         op: 'clearField' as const,
@@ -413,6 +448,7 @@ function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[
         fieldKey,
         layer: write.layer,
         scope: 'master' as const,
+        ...expected,
       }
     }
     return {
@@ -423,6 +459,7 @@ function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[
       scope: 'master' as const,
       value: write.value as never,
       ...(write.layer === 'override' ? { basis: write.basis as never } : {}),
+      ...expected,
     }
   })
 }
@@ -438,13 +475,25 @@ function plannedValuesAreValid(definition: FieldDefinition, writes: readonly Pla
   )
 }
 
-/** Plans, checks and applies one field's writes, then returns the refreshed sheet. */
+/** The sheet's error for a write `apply()` refused: a stale save has its own (#829). */
+function rejectionToError(rejection: ApplyRejection): SheetResult {
+  return rejection.code === 'stale_value'
+    ? failed('stale_value')
+    : failed('refused', rejection.code)
+}
+
+/**
+ * Plans, checks and applies one field's writes, then returns the refreshed sheet. `loaded` (the
+ * field's layers as the sheet showed them) makes the writes refused if someone changed them
+ * since. The writes of one save go in together or not at all (a translation can be two).
+ */
 async function commit(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
   definition: FieldDefinition,
   plan: Plan,
+  loaded?: SheetLoadedValues,
 ): Promise<SheetResult> {
   if (!plan.ok) return failed(refusalToError(plan))
   if (!plannedValuesAreValid(definition, plan.writes)) return failed('invalid_value')
@@ -455,13 +504,15 @@ async function commit(
       jobId: newId('jb'),
       actor: `user:${actor.userId}`,
       observedAt: new Date().toISOString(),
-      ops: opsFor(scope.itemId, definition.key, plan.writes),
+      ops: opsFor(scope.itemId, definition.key, plan.writes, loaded),
     }
     try {
-      const result = await apply(scope.pool, scope.tenantId, changeSet)
+      const result = await apply(scope.pool, scope.tenantId, changeSet, { atomic: true })
       const refused = result.rejected[0]
-      if (refused) return failed('refused', refused.code)
+      if (refused) return rejectionToError(refused)
     } catch (error) {
+      const refused = error instanceof ApplyError ? error.rejected[0] : undefined
+      if (refused) return rejectionToError(refused)
       logError('item_sheet_save_failed', error)
       return failed('failed')
     }
@@ -482,7 +533,12 @@ export async function saveField(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string; readonly value: unknown | null },
+  input: {
+    readonly fieldKey: string
+    readonly value: unknown | null
+    /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
+    readonly loaded?: SheetLoadedValues
+  },
 ): Promise<SheetResult> {
   const found = await definitionAndContext(scope, input.fieldKey)
   if (!found) return failed('not_found')
@@ -502,7 +558,14 @@ export async function saveField(
   ) {
     return failed('invalid_value')
   }
-  return commit(scope, services, actor, found.definition, planFieldSave(found.context, edited))
+  return commit(
+    scope,
+    services,
+    actor,
+    found.definition,
+    planFieldSave(found.context, edited),
+    input.loaded,
+  )
 }
 
 /** Removes our override of a field: revert, or take the till's value instead of ours. */
@@ -534,7 +597,13 @@ export async function saveTranslation(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string; readonly locale: string; readonly text: string | null },
+  input: {
+    readonly fieldKey: string
+    readonly locale: string
+    readonly text: string | null
+    /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
+    readonly loaded?: SheetLoadedValues
+  },
 ): Promise<SheetResult> {
   const found = await definitionAndContext(scope, input.fieldKey)
   if (!found) return failed('not_found')
@@ -547,6 +616,7 @@ export async function saveTranslation(
     actor,
     found.definition,
     planTranslation(found.context, input.locale, input.text ?? undefined),
+    input.loaded,
   )
 }
 

@@ -542,6 +542,45 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         access: { kind: 'edit' },
       })
     })
+
+    it('refuses a save based on a value someone changed since the sheet loaded (#829)', async () => {
+      const scope = scopeOf(handMade)
+      okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 12 }))
+      const opened = await sheet(handMade)
+      const abv = field(opened, 'abv').loaded
+      const description = field(opened, 'description').loaded
+      expect(abv).toEqual({ manual: 12, override: null })
+      // Someone else saves both fields from their own sheet, opened at the same time.
+      okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 14, loaded: abv }))
+      okData(
+        await saveTranslation(scope, services, actor, {
+          fieldKey: 'description',
+          locale: 'en_US',
+          text: 'Theirs',
+          loaded: description,
+        }),
+      )
+      // This sheet's saves, based on what it loaded, are refused and change nothing.
+      expect(
+        await saveField(scope, services, actor, { fieldKey: 'abv', value: 30, loaded: abv }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect(
+        await saveTranslation(scope, services, actor, {
+          fieldKey: 'description',
+          locale: 'en_US',
+          text: 'Mine',
+          loaded: description,
+        }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect((await storedRow(handMade, 'abv', 'manual'))?.value).toBe(14)
+      expect((await storedRow(handMade, 'description', 'manual'))?.value).toEqual({
+        en_US: 'Theirs',
+      })
+      // Reloaded, the sheet's next save is based on the current value and goes in.
+      const again = field(await sheet(handMade), 'abv').loaded
+      okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 30, loaded: again }))
+      expect((await storedRow(handMade, 'abv', 'manual'))?.value).toBe(30)
+    })
   })
 
   describe('display name and translations (D24)', () => {
