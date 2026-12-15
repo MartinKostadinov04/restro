@@ -54,6 +54,7 @@ export function stubSongs(): SongsBinding {
     refusal: null,
     joined: null,
     withDj: null,
+    withDjRequest: null,
     withdraw: noop,
     withdrawing: null,
     queue: null,

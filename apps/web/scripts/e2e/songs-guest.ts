@@ -19,6 +19,12 @@
 //           the standing-kind switch (a greeting on its own is a kind this venue takes at all), and
 //           the free tied and free standalone switches. The schema default for each is off, and the
 //           `free` state leaves them so: its tied kind is on with its free door shut (#994).
+//   refuse-greetings  what the DJ's "won't read" leaves on every greeting this story's guests
+//           ordered and nobody has answered: the row is `not_played` and settled, marked by the
+//           system (the fixture stands in for the DJ's tap; money, if any, is not touched here, so
+//           it is used with the free-greetings venue, where a greeting holds none).
+//   play-songs  the same for the songs: every song a story's guests asked for is marked played and
+//           leaves the DJ's set, as it does when it plays between the guest's pick and their order.
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
@@ -44,9 +50,11 @@ if (
   state !== 'closed' &&
   state !== 'free' &&
   state !== 'free-greetings' &&
+  state !== 'refuse-greetings' &&
+  state !== 'play-songs' &&
   state !== 'read'
 ) {
-  console.error('songs-guest <night|closed|free|free-greetings|read>')
+  console.error('songs-guest <night|closed|free|free-greetings|refuse-greetings|play-songs|read>')
   process.exit(1)
 }
 
@@ -71,8 +79,11 @@ try {
 
   if (state === 'read') {
     const requests = await owner.query(
-      `select s.title, r.status, r.reason, r.kind, r.greeting_text, r.attached_to_id, r.is_free,
-              r.amount_minor::int as amount_minor, r.supporters, r.guest_name
+      `select r.id, s.title, r.status, r.reason, r.kind, r.greeting_text, r.attached_to_id, r.is_free,
+              r.amount_minor::int as amount_minor, r.supporters, r.guest_name,
+              (select s2.title from restro.song_requests a
+                 join restro.songs s2 on s2.id = a.song_id
+                where a.id = r.attached_to_id) as attached_title
          from restro.song_requests r left join restro.songs s on s.id = r.song_id
         where r.venue_id = $1 and r.service_date = $2 and r.job_id <> $3 order by r.asked_at`,
       [venue.id, night, SEED[2]],
@@ -94,6 +105,8 @@ try {
         columns: columns.rows.map((row) => row.column_name),
       }),
     )
+  } else if (state === 'refuse-greetings' || state === 'play-songs') {
+    await answer(venue.id, night, state === 'refuse-greetings' ? 'greeting' : 'song')
   } else {
     await clear(venue.id)
     await write(
@@ -108,6 +121,31 @@ try {
   }
 } finally {
   await owner.end()
+}
+
+/**
+ * What the DJ's mark leaves on a request (`markSongNotPlayed`, `markSongPlayed`): the status, the
+ * mark and who made it, and the settling. Only the rows the story's own guests wrote, never the
+ * fixture's planted one, and the provenance columns are left as the app wrote them.
+ */
+async function answer(venueId: string, night: string, kind: 'song' | 'greeting') {
+  const status = kind === 'greeting' ? 'not_played' : 'played'
+  const reason = kind === 'greeting' ? 'not_for_tonight' : null
+  await owner.query(
+    `update restro.song_requests
+        set status = $4, reason = $5, marked_at = now(), marked_by = 'system',
+            settled_at = now(), release_by = null, updated_at = now()
+      where venue_id = $1 and service_date = $2 and kind = $6 and job_id <> $3
+        and status in ('waiting', 'with_dj')`,
+    [venueId, night, SEED[2], status, reason, kind],
+  )
+  await owner.query(
+    `delete from restro.song_awaiting
+      where venue_id = $1 and service_date = $2
+        and song_request_id in
+          (select id from restro.song_requests where venue_id = $1 and job_id <> $3)`,
+    [venueId, night, SEED[2]],
+  )
 }
 
 /** Every run starts the night again, so no story inherits another's. */

@@ -91,6 +91,7 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   refusal: null,
   joined: null,
   withDj: null,
+  withDjRequest: null,
   withdraw: vi.fn(),
   withdrawing: null,
   queue: null,
@@ -120,8 +121,8 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
     expect(screen.getByRole('region', { name: words.greetingOnly.title })).toBeTruthy()
     const button = screen.getByRole('button', { name: /4/ })
     fireEvent.click(button)
-    // No song is named from this panel, so the order carries no attachment (D203).
-    expect(orderGreeting).toHaveBeenCalledWith()
+    // With no song of theirs to pick, the order carries no attachment (D203).
+    expect(orderGreeting).toHaveBeenCalledWith(null)
   })
 
   it('names its own price in the hint and the button, not the song’s', () => {

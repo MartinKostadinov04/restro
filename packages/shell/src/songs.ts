@@ -664,14 +664,15 @@ export interface SongsBinding {
   readonly setGreetingWords: (words: string) => void
   /**
    * Orders the greeting (D203), with at most one of the guest's own songs tonight to be read with:
-   * `attachedToId`, left out for one read on its own. The song is a request to the DJ and changes
-   * nothing about the price, so the same send covers the offer a tap on a song the DJ already has
-   * carried back (D200) — the request that tap recorded is the host's to remember.
+   * `attachedToId`, `null` for one read on its own. The song is a request to the DJ and changes
+   * nothing about the price. **Left out altogether** (`undefined`) the host puts on the order the
+   * request the with-DJ tap recorded (D200), if there is one; a face that shows the dropdown always
+   * says which, so a guest who chose "no song" is never given one.
    *
    * It opens the greeting's own card step, and nothing at all where the venue gives greetings away
    * (D196). The greeting shows only once the host reads it back as theirs (D72).
    */
-  readonly orderGreeting: (attachedToId?: string) => void
+  readonly orderGreeting: (attachedToId?: string | null) => void
   /** Sends the request; the screen shows it only once the host reads it back as theirs. */
   readonly ask: (options?: { readonly free?: boolean }) => void
   /** A send of this step is in flight: the ask, or the greeting order. */
@@ -691,6 +692,12 @@ export interface SongsBinding {
    * stands so the offer can be made on that song.
    */
   readonly withDj: string | null
+  /**
+   * The id of the request that tap recorded (D200), or null: the song the offer's greeting asks to
+   * be read with, so the offer can open the greeting with that song already chosen (D203). Like
+   * `withDj` it is the command's answer and not a local success (D72).
+   */
+  readonly withDjRequest: string | null
   readonly withdraw: (songRequestId: string) => void
   /** The id of the request being withdrawn, or null. */
   readonly withdrawing: string | null
