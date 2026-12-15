@@ -2982,6 +2982,7 @@
     "lg_sq_greet_waiting": "Greeting back with the DJ: the mark was undone",
     "lg_sq_greet_released": "Greeting let go after the time it was promised: nothing taken",
     "lg_sq_greet_swept": "Greeting let go at the night's end: nothing taken",
+    "lg_sq_greet_withdrawn": "Greeting withdrawn by the guest: nothing taken",
     "lg_sq_greet_money_captured": "Greeting: the money was taken",
     "lg_sq_greet_money_released": "Greeting: the money was let go, nothing taken",
     "lg_sq_money_captured": "Song request: the money was taken",

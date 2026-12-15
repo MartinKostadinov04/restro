@@ -13,6 +13,7 @@ import {
   SENTENCES,
   type SentenceContext,
   SONG_GREETING_STATUS_SENTENCES,
+  SONG_STATUS_SENTENCES,
 } from './log-sentence'
 
 const messages = {
@@ -727,18 +728,49 @@ describe("a greeting order's own Log lines (D203)", () => {
     }
   })
 
-  // The hole the wording owner left, read off the live map rather than described in a comment
-  // (#1086): a greeting a guest takes back has no line of its own, so it falls to the generic one
-  // instead of borrowing the song's words for a request taken back.
-  it('falls to the generic line for a state the wording owner wrote no greeting words for', () => {
-    expect(SONG_GREETING_STATUS_SENTENCES.withdrawn).toBeUndefined()
-    const en = context('en', new Set())
+  // A guest can take their own order back, a greeting as well as a song (#1118): the entry reads the
+  // request's kind, so the greeting's line never says a song request was withdrawn.
+  it('says a greeting was withdrawn in its own words, and a song in the song line', () => {
+    expect(SONG_GREETING_STATUS_SENTENCES.withdrawn).toBe('lg_sq_greet_withdrawn')
+    expect(SONG_STATUS_SENTENCES.withdrawn).toBe('lg_sq_withdrawn')
+
+    const enUsed = new Set<string>()
+    const en = context('en', enUsed)
     expect(logSentence(greeting('song_request.status', { songStatus: 'withdrawn' }), en)).toBe(
-      logSentence(line('song_request.status', { songStatus: 'nothing_of_the_sort' }), en),
+      'Greeting withdrawn by the guest: nothing taken',
     )
-    expect(logSentence(greeting('song_request.status', { songStatus: 'withdrawn' }), en)).not.toBe(
-      logSentence(song('song_request.status', { songStatus: 'withdrawn' }), en),
+    expect([...enUsed]).toEqual(['lg_sq_greet_withdrawn'])
+    enUsed.clear()
+    expect(logSentence(song('song_request.status', { songStatus: 'withdrawn' }), en)).toBe(
+      'Song request withdrawn by the guests: the money goes back',
     )
+    expect([...enUsed]).toEqual(['lg_sq_withdrawn'])
+
+    const bgUsed = new Set<string>()
+    const bg = context('bg', bgUsed)
+    expect(logSentence(greeting('song_request.status', { songStatus: 'withdrawn' }), bg)).toBe(
+      'Гостът оттегли поздрава: нищо не е взето',
+    )
+    expect([...bgUsed]).toEqual(['lg_sq_greet_withdrawn'])
+    bgUsed.clear()
+    expect(logSentence(song('song_request.status', { songStatus: 'withdrawn' }), bg)).toBe(
+      'Гостите оттеглиха заявката: парите се връщат',
+    )
+    expect([...bgUsed]).toEqual(['lg_sq_withdrawn'])
+  })
+
+  // A greeting is always withdrawn whole (`supportSongRequest` refuses it for anything but a song),
+  // so a greeting has no line for one guest leaving: a state with no greeting words reads as the
+  // generic line rather than borrowing the song's.
+  it('falls to the generic line for a state the wording owner wrote no greeting words for', () => {
+    expect(SONG_GREETING_STATUS_SENTENCES.support_withdrawn).toBeUndefined()
+    const en = context('en', new Set())
+    expect(
+      logSentence(greeting('song_request.status', { songStatus: 'support_withdrawn' }), en),
+    ).toBe(logSentence(line('song_request.status', { songStatus: 'nothing_of_the_sort' }), en))
+    expect(
+      logSentence(greeting('song_request.status', { songStatus: 'support_withdrawn' }), en),
+    ).not.toBe(logSentence(song('song_request.status', { songStatus: 'support_withdrawn' }), en))
   })
 
   // A line that names no request, and one whose request has since been erased, carry no kind at

@@ -173,12 +173,10 @@ export const SONG_STATUS_SENTENCES: Readonly<Record<string, string>> = {
 
 /**
  * A greeting order's own states (D203), as the Log's codes: a greeting is sent, read out or not,
- * put back by an undone mark, let go when its time runs out, or let go at the night's end. Each
- * line holds for a greeting the venue gave away as well as a paid one, nothing having been taken
- * either way. A song's lines are never shown for one: the Log reads the kind off the request.
- *
- * There is no line for a greeting order taken back by the guest, because the wording owner wrote
- * none (#1086): such an entry falls to `lg_sq_other` rather than borrow a song's words.
+ * put back by an undone mark, taken back by the guest, let go when its time runs out, or let go at
+ * the night's end. Each line holds for a greeting the venue gave away as well as a paid one,
+ * nothing having been taken either way. A song's lines are never shown for one: the Log reads the
+ * kind off the request.
  */
 export const SONG_GREETING_STATUS_SENTENCES: Readonly<Record<string, string>> = {
   waiting: 'lg_sq_greet_waiting',
@@ -186,6 +184,7 @@ export const SONG_GREETING_STATUS_SENTENCES: Readonly<Record<string, string>> = 
   not_played: 'lg_sq_greet_not_read',
   released: 'lg_sq_greet_released',
   swept: 'lg_sq_greet_swept',
+  withdrawn: 'lg_sq_greet_withdrawn',
 }
 
 /** A greeting order's own money (D203): taken once it was read out, or let go. */
