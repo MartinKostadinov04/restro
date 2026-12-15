@@ -59,7 +59,6 @@ import { SONG_DJ_REASONS, SONG_MONEY_REASONS } from './rows'
 import { clearSongPrices, setAwaitingSetSize, setSongPrices, setSongSettings } from './settings'
 
 const songRequestId = idSchema('sq')
-const songBackingId = idSchema('sb')
 const songId = idSchema('sg')
 const paymentId = idSchema('py')
 

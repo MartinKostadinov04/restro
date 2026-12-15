@@ -30,7 +30,6 @@
 
 import {
   type DbPool,
-  payments,
   type ReadTx,
   reservationNights,
   reservations,

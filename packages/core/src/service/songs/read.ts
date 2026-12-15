@@ -18,11 +18,10 @@ import {
   songNights,
   songRequests,
   songSettings,
-  songSupports,
   songs,
   withTenant,
 } from '@restro/db'
-import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm'
 
 import { type Opened, open, type Reader, type ReadInput } from '../night-read'
 import type { Permission } from '../permissions'

@@ -412,7 +412,6 @@ function GuestCard({
   const name = useTableName()
   const source = useTillLabel()
   const canTag = view.tags?.canTag === true
-  const shown = name.label(row)
   const [leaving, setLeaving] = useState<TableTagView | null>(null)
   const [changing, setChanging] = useState(false)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
@@ -596,7 +595,6 @@ function CompactRow({
 }) {
   const t = useTranslations('tables')
   const name = useTableName()
-  const shown = name.label(row)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
   return (
     <li
