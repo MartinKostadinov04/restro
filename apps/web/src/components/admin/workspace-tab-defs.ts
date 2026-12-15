@@ -270,6 +270,17 @@ export function hoursScreenOf(
   return module === null ? null : SETTINGS_SCREEN_OF[module]
 }
 
+/**
+ * The query that opens Hours on `hoursScreenOf`'s screen: none where Hours is what that screen
+ * opens on, `?section=hours` in Ordering's Settings while no day is opened (#1137).
+ */
+export function hoursQueryOf(
+  modules: Pick<VenueModules, 'ordering' | 'reservations'>,
+  hoursOpened: boolean,
+): VenuePathQuery {
+  return settingsQueryOf('hours', undefined, { ...NO_SETTINGS_RIGHTS, modules, hoursOpened })
+}
+
 /** The section shown when `?section=` is absent or unknown (an unoffered one opens its module's first). */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionValue = 'general'
 
@@ -522,12 +533,15 @@ export function screenAddressRedirect(
  * subtab the Design page (D129), the Integration tab Settings › General, the Publishing tab Settings
  * › Publish (D97), a Settings section its module's Settings (D156), an unknown tab and no tab at
  * all the Studio. Hours goes where the venue's modules show it (`hoursScreenOf`, D155, #461), and
- * to the venue's own Settings when neither module is on. What the person may open there is that
- * screen's guard's to decide, after this.
+ * to the venue's own Settings when neither module is on. `hoursOpened` is whether the venue has a
+ * day opened: without one an old Hours link keeps `?section=hours`, Ordering's Settings opening on
+ * Ordering then (#1137). What the person may open there is that screen's guard's to decide, after
+ * this.
  */
 export function legacyVenueAddress(
   query: VenueQuery,
   modules: Pick<VenueModules, 'ordering' | 'reservations'> = MODULES_BEFORE_THE_SWITCH,
+  hoursOpened?: boolean,
 ): VenueAddress {
   const requested = oneOf(query, 'tab')
   if (requested === 'design') return plainScreenAddress('design', query)
@@ -539,7 +553,7 @@ export function legacyVenueAddress(
       : requested === 'publishing'
         ? 'publish'
         : oneOf(query, 'section')
-  const rights: SettingsRights = { ...NO_SETTINGS_RIGHTS, modules }
+  const rights: SettingsRights = { ...NO_SETTINGS_RIGHTS, modules, hoursOpened }
   const known = isSettingsSection(asked) ? asked : FIRST_SECTION_OF.venue
   // Hours with neither module on is shown nowhere: the venue's own Settings, not a 404.
   const section = moduleOfSection(known, rights) === null ? FIRST_SECTION_OF.venue : known

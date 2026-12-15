@@ -11,6 +11,7 @@ import {
   FIRST_SECTION_OF,
   firstSectionOf,
   hoursModuleOf,
+  hoursQueryOf,
   hoursScreenOf,
   legacyVenueAddress,
   NO_SETTINGS_RIGHTS,
@@ -489,6 +490,31 @@ describe('Ordering’s Settings opens on Ordering while no day is opened (#1137)
       ).toBeNull()
     },
   )
+
+  it('links to Hours by name only where it is not the default', () => {
+    expect(hoursQueryOf({ ordering: true, reservations: false }, false)).toEqual({
+      section: 'hours',
+      connection: undefined,
+    })
+    expect(hoursQueryOf({ ordering: true, reservations: true }, true).section).toBeUndefined()
+    expect(hoursQueryOf({ ordering: false, reservations: true }, false).section).toBeUndefined()
+  })
+
+  it('leads an old Hours link to Hours with no open day', () => {
+    const address = legacyVenueAddress(
+      parse('tab=settings&section=hours'),
+      { ordering: true, reservations: false },
+      false,
+    )
+    expect(address.screen).toBe('ordering-settings')
+    expect(address.query.section).toBe('hours')
+    const ordering = legacyVenueAddress(
+      parse('tab=settings&section=ordering'),
+      { ordering: true, reservations: false },
+      false,
+    )
+    expect(ordering.query.section).toBeUndefined()
+  })
 
   it('sends the explicit and the default address to the same screen', () => {
     // The bare address stays; ?section=ordering is the default and is written bare.
