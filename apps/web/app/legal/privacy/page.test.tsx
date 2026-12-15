@@ -2,7 +2,8 @@
 // /legal/privacy?venue=<code> (#1136): the code only picks which published files are read. A code
 // that leads to a published venue with a notice address starts the page with a line linking it; a
 // forged, unknown or withdrawn code, or one whose venue gave no address, draws the page as it is
-// without one, and the query's value is never drawn either way. The publish store is in memory.
+// without one and never draws the query's value. A code that led to a notice is drawn back only in
+// the language switch's link, so the other language keeps the line. The publish store is in memory.
 import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -53,7 +54,12 @@ describe('/legal/privacy (#1136)', () => {
     const line = container.querySelector('[data-legal="venue-notice"]')
     expect(line?.textContent).toBe('This venue’s own notice: Club Night')
     expect(line?.querySelector('a')?.getAttribute('href')).toBe(PRIVACY)
-    expect(container.innerHTML).not.toContain(CODE)
+    // The code comes back only in the switch to Bulgarian, and never in the link to the terms.
+    const hrefs = [...container.querySelectorAll('a[href^="/legal/"]')].map((a) =>
+      a.getAttribute('href'),
+    )
+    expect(hrefs).toEqual(['/legal/terms?lang=en', `/legal/privacy?venue=${CODE}`])
+    expect(container.innerHTML.split(CODE)).toHaveLength(2)
   })
 
   it('draws no line, and never the value, for a code that leads to no notice', async () => {

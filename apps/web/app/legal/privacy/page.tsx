@@ -3,7 +3,8 @@
 // sign-in gate in proxy.ts leaves this path alone. Opened from a venue’s screens it carries
 // `?venue=<public code>` (#1136): the page then starts with a line linking that venue’s own notice,
 // whose address and name come from the venue’s published files (`venueNoticeOf`), never from the
-// query, which only picks the files and is never drawn.
+// query, which only picks the files. The code is drawn back only when it led to a notice, in the
+// language switch's link, so the other language keeps the line.
 import type { Metadata } from 'next'
 
 import { legalDocument, legalLangOf } from '@/legal/documents'
@@ -19,11 +20,13 @@ export async function generateMetadata({
 
 export default async function PrivacyPage({ searchParams }: PageProps<'/legal/privacy'>) {
   const params = await searchParams
+  const venueNotice = await venueNoticeOf(params.venue)
   return (
     <LegalPage
       id="privacy"
       lang={legalLangOf(params.lang)}
-      venueNotice={await venueNoticeOf(params.venue)}
+      venueNotice={venueNotice}
+      venue={venueNotice !== null && typeof params.venue === 'string' ? params.venue : null}
     />
   )
 }
