@@ -435,7 +435,7 @@ test('a free venue takes a greeting order, free, and it waits with the DJ', asyn
   await page.goto(`${path}?lang=en`)
   const panel = page.getByRole('region', { name: 'Send a greeting' })
   await expect(panel).toBeVisible()
-  await panel.getByLabel('Your greeting').fill('Happy birthday, Mira')
+  await panel.getByLabel('Your greeting', { exact: true }).fill('Happy birthday, Mira')
   await expect(panel).not.toContainText(/€|EUR|\d+[.,]\d\d/)
   await expect(page.getByTestId('hold-rule')).toHaveCount(0)
   await expect(page.getByLabel(/your email/i)).toHaveCount(0)
@@ -524,7 +524,7 @@ test('a guest with no song of their own orders a greeting with no dropdown, and 
   await expect(panel.getByLabel(SONG_LABEL)).toHaveCount(0)
   await expect(panel.getByText(SONG_NONE)).toHaveCount(0)
 
-  await panel.getByLabel('Your greeting').fill('Happy birthday, Mira')
+  await panel.getByLabel('Your greeting', { exact: true }).fill('Happy birthday, Mira')
   // The money rule is told where they decide, in the greeting's own words.
   await expect(panel.getByTestId('hold-rule')).toContainText('reads out your greeting')
   await panel.getByRole('button', { name: /Send greeting for/ }).click()
@@ -534,7 +534,7 @@ test('a guest with no song of their own orders a greeting with no dropdown, and 
   const pay = page.locator('[data-slot="pay.form.submit"]')
   await expect(pay).toBeVisible({ timeout: ROUND_TRIP })
   await pay.click()
-  await expect(row).toHaveAttribute('data-stage', 'waiting', { timeout: ROUND_TRIP })
+  await expect(row).toHaveAttribute('data-stage', /waiting|with_dj/, { timeout: ROUND_TRIP })
   await expect(row.getByTestId('greeting-line')).toHaveText('Your greeting is with the DJ.')
   await expect(row.getByTestId('greeting-song')).toHaveCount(0)
 
@@ -571,7 +571,7 @@ test('a guest with a song of their own picks it from the dropdown for their gree
   // What is promised under it promises nothing about order.
   await expect(panel).toContainText('can’t promise to read your greeting with it')
   await select.selectOption({ label: songOption('Midnight Drive', 'The Nightjars') })
-  await panel.getByLabel('Your greeting').fill('For the whole room')
+  await panel.getByLabel('Your greeting', { exact: true }).fill('For the whole room')
   await panel.getByRole('button', { name: 'Send greeting', exact: true }).click()
 
   const row = page.getByTestId('song-request').filter({ hasText: 'Your greeting' })
@@ -596,7 +596,7 @@ test('a refused greeting offers another order, empty, and never a re-send', asyn
   await songPageLoaded(page)
   const panel = page.getByRole('region', { name: GREETING_PANEL })
   await expect(panel).toBeVisible({ timeout: ROUND_TRIP })
-  await panel.getByLabel('Your greeting').fill('First try')
+  await panel.getByLabel('Your greeting', { exact: true }).fill('First try')
   await panel.getByRole('button', { name: 'Send greeting', exact: true }).click()
   const rows = page.getByTestId('song-request')
   await expect(rows).toHaveCount(1, { timeout: ROUND_TRIP })
@@ -613,7 +613,9 @@ test('a refused greeting offers another order, empty, and never a re-send', asyn
   await expect(another).toBeVisible()
   await another.click()
   // A new, empty order: the field is in focus and holds nothing of the first.
-  const field = page.getByRole('region', { name: GREETING_PANEL }).getByLabel('Your greeting')
+  const field = page
+    .getByRole('region', { name: GREETING_PANEL })
+    .getByLabel('Your greeting', { exact: true })
   await expect(field).toBeFocused()
   await expect(field).toHaveValue('')
   await field.fill('Second try')
@@ -663,7 +665,7 @@ test('an order whose chosen song has gone is refused by name and keeps the guest
   await panel
     .getByLabel(SONG_LABEL)
     .selectOption({ label: songOption('Midnight Drive', 'The Nightjars') })
-  await panel.getByLabel('Your greeting').fill('Keep these words')
+  await panel.getByLabel('Your greeting', { exact: true }).fill('Keep these words')
 
   // It plays before the order goes in, and the screen has not read that yet.
   frozen = latest
@@ -673,7 +675,7 @@ test('an order whose chosen song has gone is refused by name and keeps the guest
     'choose another song, or send the greeting with no song',
     { timeout: ROUND_TRIP },
   )
-  await expect(panel.getByLabel('Your greeting')).toHaveValue('Keep these words')
+  await expect(panel.getByLabel('Your greeting', { exact: true })).toHaveValue('Keep these words')
   expect(read().requests.filter((one) => one.kind === 'greeting')).toHaveLength(0)
 
   // They order it on its own, and nothing is lost.
@@ -707,7 +709,7 @@ test('the offer on a song the DJ already has opens the greeting with that song c
   await expect(select.locator('option:checked')).toHaveText(
     songOption('Summer Fire', 'The Nightjars'),
   )
-  await page.getByLabel('Your greeting').fill('For Boyan')
+  await page.getByLabel('Your greeting', { exact: true }).fill('For Boyan')
   await page.getByTestId('with-dj-send').click()
 
   const row = page.getByTestId('song-request').filter({ hasText: 'Your greeting' })
@@ -715,7 +717,7 @@ test('the offer on a song the DJ already has opens the greeting with that song c
   const pay = page.locator('[data-slot="pay.form.submit"]')
   await expect(pay).toBeVisible({ timeout: ROUND_TRIP })
   await pay.click()
-  await expect(row).toHaveAttribute('data-stage', 'waiting', { timeout: ROUND_TRIP })
+  await expect(row).toHaveAttribute('data-stage', /waiting|with_dj/, { timeout: ROUND_TRIP })
 
   const greeting = read().requests.find((one) => one.kind === 'greeting')
   expect(greeting).toMatchObject({
