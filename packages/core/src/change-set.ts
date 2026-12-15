@@ -16,6 +16,7 @@ import {
 } from './design/saved-style'
 import { FIELD_KEY_PATTERN } from './field-definition'
 import { idSchema, isId } from './ids'
+import { LocaleSchema } from './locales'
 import { NodeStatusSchema, type NodeType, NodeTypeSchema } from './node-types'
 import { type Parsed, reject } from './result'
 import { SortKeySchema } from './sort-keys'
@@ -147,6 +148,12 @@ const JobIdSchema = z.string().regex(NAME_PATTERN, 'expected a job id')
  * values such as price and for-sale); till writes carry their source record and mapping version.
  * `expected` (optional) is the slot's value as the editor loaded it, null when it held none:
  * `apply()` then refuses the write with `stale_value` if the slot holds something else (#829).
+ *
+ * `confirmLocale` (#828, D24) makes a manual write a confirmation: the person says our translation
+ * in that locale, flagged for review because the till's text changed after it was written, is
+ * still right. The value must be the stored one (never a change of text); `apply()` writes it
+ * again with this change set's provenance and time, which clears the flag, and refuses it
+ * (`not_flagged`) when that locale is not flagged.
  */
 export const FieldWriteSchema = z
   .strictObject({
@@ -160,6 +167,7 @@ export const FieldWriteSchema = z
     mappingVersion: z.int().positive().optional(),
     basis: z.json().optional(),
     expected: z.json().optional(),
+    confirmLocale: LocaleSchema.optional(),
   })
   .superRefine((write, ctx) => {
     const issue = (message: string, path: string) =>

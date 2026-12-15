@@ -98,10 +98,15 @@ import {
   sameDesign,
 } from '../design/record'
 import { styleNameKey } from '../design/saved-style'
+import type { MenuDocument } from '../document/types'
+import type { FieldDefinition } from '../field-definition'
 import { FIELD_TYPES, type FieldTypeSpec } from '../field-types/specs'
 import { canonicalJson, sha256Hex } from '../hash'
 import type { NodeId } from '../ids'
+import type { Locale } from '../locales'
 import { canNest, MAX_SECTION_DEPTH, type NodeStatus, type NodeType } from '../node-types'
+import { combineField, readsLayer } from '../resolve/combine'
+import { indexRows, pickLayers } from '../resolve/layers'
 import type { RejectionCode } from '../result'
 import { sortKeyBetween } from '../sort-keys'
 import { findField, type Template } from '../template'
@@ -186,6 +191,11 @@ export type ApplyRejectionCode =
   | 'unknown_style'
   /** setStyle, setStyleStatus: another saved Style of the organisation already has that name. */
   | 'style_name_taken'
+  /**
+   * setField with `confirmLocale` (#828, D24): our translation in that locale is not flagged for
+   * review, or the value sent is not the stored one, so there is nothing to confirm.
+   */
+  | 'not_flagged'
 
 /** One refused op: its index in `changeSet.ops`, a code and a reason for people. */
 export interface ApplyRejection {
@@ -1222,6 +1232,9 @@ class Run {
     }
     const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
     const hash = spec.hash(write.value as never)
+    if (write.confirmLocale !== undefined) {
+      return this.confirmTranslation(node, write, write.confirmLocale, definition, hash, current)
+    }
     const sameBasis =
       write.layer !== 'override' ||
       (current?.basis !== undefined &&
@@ -1244,6 +1257,108 @@ class Run {
     )
     this.touch(node.id)
     return APPLIED
+  }
+
+  /**
+   * A setField with `confirmLocale` (#828, D24): the stored manual value is written again, the
+   * same text with this change set's provenance and time, so the translation the till's change
+   * flagged is no longer older than the till's text. Never a change of text: the value sent must
+   * be the stored one. Refused unless that locale is flagged now (`not_flagged`).
+   */
+  private confirmTranslation(
+    node: NodeState,
+    write: FieldWrite,
+    locale: Locale,
+    definition: FieldDefinition,
+    hash: string,
+    current: ValueRow | undefined,
+  ): Outcome {
+    if (write.layer !== 'manual') {
+      return refused(
+        'layer_not_allowed',
+        `${write.fieldKey}: only our own translations (the manual layer) are confirmed`,
+      )
+    }
+    if (definition.type !== 'localized_text') {
+      return refused('not_flagged', `${write.fieldKey} has no translations to confirm`)
+    }
+    if (!current?.valid || current.valueHash !== hash) {
+      return refused(
+        'not_flagged',
+        `${write.fieldKey}: the value sent is not the stored translation, so it cannot be confirmed`,
+      )
+    }
+    if (!this.translationFlagged(node, definition, locale)) {
+      return refused('not_flagged', `${write.fieldKey} (${locale}) is not flagged for review`)
+    }
+    const key = slotKey(node.id, write.fieldKey, write.layer, write.scope)
+    this.state.putValue(this.valueRow(node.id, write, hash, null))
+    this.state.dirtyValues.add(key)
+    this.event(
+      {
+        op: 'setField',
+        nodeId: node.id,
+        fieldKey: write.fieldKey,
+        layer: write.layer,
+        scope: write.scope,
+      },
+      current.value,
+      write.value,
+    )
+    this.touch(node.id)
+    return APPLIED
+  }
+
+  /**
+   * True if the resolver flags our translation of this field in `locale` for review
+   * (`translation_review`) in the master context or in the context of any venue the field has a
+   * row for: the same `pickLayers` and `combineField` the resolver runs, on the rows as they stand.
+   */
+  private translationFlagged(
+    node: NodeState,
+    definition: FieldDefinition,
+    locale: Locale,
+  ): boolean {
+    const rows: MenuDocument['values'][number][] = []
+    const scopes = new Set<Scope>(['master'])
+    for (const slot of this.state.valuesOfNode.get(node.id) ?? []) {
+      const row = this.state.values.get(slot)
+      if (row === undefined || row.fieldKey !== definition.key) continue
+      rows.push({
+        nodeId: row.nodeId,
+        fieldKey: row.fieldKey,
+        layer: row.layer,
+        scope: row.scope,
+        value: row.value,
+        valueHash: row.valueHash,
+        source: row.source as MenuDocument['values'][number]['source'],
+        observedAt: row.observedAt.toISOString(),
+        basis: row.basis ?? null,
+        valid: row.valid,
+      })
+      scopes.add(row.scope)
+    }
+    const linkedToTill = this.state.hasTillLink(node.id)
+    for (const scope of scopes) {
+      const picked = pickLayers(
+        definition,
+        indexRows(rows, scope, () => false)
+          .get(node.id)
+          ?.get(definition.key),
+        (layer) => readsLayer(definition, linkedToTill, layer),
+        false,
+      )
+      const { issues } = combineField({
+        definition,
+        layers: picked.values,
+        linkedToTill,
+        locales: [locale],
+      })
+      if (issues.some((issue) => issue.code === 'translation_review' && issue.locale === locale)) {
+        return true
+      }
+    }
+    return false
   }
 
   /**

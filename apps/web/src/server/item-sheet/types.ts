@@ -183,8 +183,11 @@ export interface HistoryEntry {
   readonly oldValue: unknown | null
   /** The value after; null = removed. */
   readonly newValue: unknown | null
-  /** `structure` = a structural event (node, placement, status, link); see `op`. */
-  readonly kind: 'set' | 'changed' | 'cleared' | 'structure'
+  /**
+   * `structure` = a structural event (node, placement, status, link); see `op`. `confirmed` = our
+   * translations written again unchanged: someone confirmed they are still right (#828).
+   */
+  readonly kind: 'set' | 'changed' | 'confirmed' | 'cleared' | 'structure'
   /** The event's op (`setField`, `clearField`, `createNode`, `setPlacement`, …). */
   readonly op: string
   readonly actor: HistoryActor

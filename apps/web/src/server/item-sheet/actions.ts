@@ -21,6 +21,7 @@ import { markSoldOutInStudio } from '../sold-out/studio'
 import { onSharedDevice } from '../staff/shared-device'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import {
+  confirmTranslation,
   keepOverride,
   loadHistory,
   loadItemSheet,
@@ -218,22 +219,48 @@ export async function keepItemOverrideAction(
   )
 }
 
-/** Saves one language of a localized field from the Translations grid. */
+const TranslationIntent = z.enum(['save', 'confirm'])
+
+/**
+ * Saves one language of a localized field from the Translations grid, or, with `intent`
+ * `confirm`, confirms that our translation flagged for review is still right (#828): `text` is
+ * then the text the person saw, and nothing changes but the flag.
+ */
 export async function saveItemTranslationAction(
   target: SheetTarget,
   itemId: string,
   fieldKey: string,
   locale: string,
   text: string | null,
+  intent: 'save' | 'confirm' = 'save',
   loaded?: unknown,
 ): Promise<SheetResult> {
   const ids = idsOf(target, itemId)
   const key = FieldKey.safeParse(fieldKey)
   const language = LocaleKey.safeParse(locale)
   const value = z.string().max(5000).nullable().safeParse(text)
+  const mode = TranslationIntent.safeParse(intent)
   const basedOn = Loaded.safeParse(loaded)
-  if (!ids.success || !key.success || !language.success || !value.success || !basedOn.success) {
+  if (
+    !ids.success ||
+    !key.success ||
+    !language.success ||
+    !value.success ||
+    !mode.success ||
+    !basedOn.success
+  ) {
     return BAD_REQUEST
+  }
+  if (mode.data === 'confirm') {
+    const confirmed = value.data
+    if (confirmed === null) return BAD_REQUEST
+    return save(ids.data, ({ scope, services, actor }) =>
+      confirmTranslation(scope, services, actor, {
+        fieldKey: key.data,
+        locale: language.data,
+        text: confirmed,
+      }),
+    )
   }
   return save(ids.data, ({ scope, services, actor }) =>
     saveTranslation(scope, services, actor, {

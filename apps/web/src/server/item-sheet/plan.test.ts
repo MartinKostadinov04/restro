@@ -17,6 +17,7 @@ import {
   type Plan,
   type PlanContext,
   type PlannedWrite,
+  planConfirmTranslation,
   planFieldSave,
   planKeepOverride,
   planRevert,
@@ -364,6 +365,39 @@ describe('translations', () => {
 
   it('refuses a field that is not text in several languages', () => {
     expect(planTranslation(context('abv'), 'en_US', 'x')).toEqual({
+      ok: false,
+      refusal: 'read_only',
+    })
+  })
+})
+
+describe('confirming a translation flagged for review (#828)', () => {
+  it('re-sends the manual value as it is, marked as a confirmation of one language', () => {
+    const layers = {
+      till: entry({ bg_BG: 'Негрони' }),
+      manual: entry({ en_US: 'Negroni', de_DE: 'Negroni (DE)' }),
+    }
+    expect(
+      writesOf(planConfirmTranslation(context('name', { layers }), 'en_US', 'Negroni')),
+    ).toEqual([
+      {
+        kind: 'set',
+        layer: 'manual',
+        value: { en_US: 'Negroni', de_DE: 'Negroni (DE)' },
+        confirmLocale: 'en_US',
+      },
+    ])
+  })
+
+  it('puts the text sent into the value, so core refuses one that is not the stored text', () => {
+    const layers = { manual: entry({ en_US: 'Negroni' }) }
+    expect(writesOf(planConfirmTranslation(context('name', { layers }), 'en_US', 'Other'))).toEqual(
+      [{ kind: 'set', layer: 'manual', value: { en_US: 'Other' }, confirmLocale: 'en_US' }],
+    )
+  })
+
+  it('refuses a field that is not text in several languages', () => {
+    expect(planConfirmTranslation(context('abv'), 'en_US', 'x')).toEqual({
       ok: false,
       refusal: 'read_only',
     })

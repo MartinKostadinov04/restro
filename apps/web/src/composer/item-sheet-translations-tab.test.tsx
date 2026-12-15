@@ -61,17 +61,24 @@ const descriptionRow: TranslationRow = {
   },
 }
 
-function setup(rows: TranslationRow[] = [nameRow, descriptionRow], locale: 'en' | 'bg' = 'en') {
+function setup(
+  rows: TranslationRow[] = [nameRow, descriptionRow],
+  locale: 'en' | 'bg' = 'en',
+  { readOnly = false }: { readOnly?: boolean } = {},
+) {
   const onSave = vi.fn(async () => true)
+  const onConfirm = vi.fn(async () => true)
   renderWithIntl(
     <ItemSheetTranslationsTab
       data={sheetData({ translations: rows })}
       busy={false}
+      readOnly={readOnly}
       onSave={onSave}
+      onConfirm={onConfirm}
     />,
     { locale },
   )
-  return { onSave }
+  return { onSave, onConfirm }
 }
 
 const cell = (field: string, locale: string) => {
@@ -116,6 +123,48 @@ describe('the Translations tab', () => {
     const en = cell('description', 'en_US')
     expect(within(en).getByText('Review')).toBeTruthy()
     expect(within(en).getByText(/stays live/)).toBeTruthy()
+  })
+
+  it('offers to confirm a flagged translation as it is, and sends the saved text (#828)', async () => {
+    const { onSave, onConfirm } = setup()
+    const en = cell('description', 'en_US')
+    expect(within(en).getByText(/confirm it is still correct/)).toBeTruthy()
+    await userEvent.click(within(en).getByRole('button', { name: 'Translation is correct' }))
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('description', 'en_US', 'Bitter'))
+    expect(onSave).not.toHaveBeenCalled()
+    // Only the flagged cell offers it.
+    for (const [field, locale] of [
+      ['description', 'bg_BG'],
+      ['name', 'en_US'],
+      ['name', 'bg_BG'],
+    ] as const) {
+      expect(
+        within(cell(field, locale)).queryByRole('button', { name: 'Translation is correct' }),
+      ).toBeNull()
+    }
+  })
+
+  it('hides the confirmation while the flagged text is being edited', async () => {
+    setup()
+    const en = cell('description', 'en_US')
+    const box = within(en).getByRole('textbox')
+    await userEvent.type(box, '!')
+    expect(within(en).queryByRole('button', { name: 'Translation is correct' })).toBeNull()
+    await userEvent.type(box, '{Backspace}')
+    expect(within(en).getByRole('button', { name: 'Translation is correct' })).toBeTruthy()
+  })
+
+  it('offers no confirmation to a person who may not change the menu', () => {
+    setup(undefined, 'en', { readOnly: true })
+    const en = cell('description', 'en_US')
+    expect(within(en).queryByRole('button', { name: 'Translation is correct' })).toBeNull()
+  })
+
+  it('names the confirmation in Bulgarian', () => {
+    setup(undefined, 'bg')
+    expect(
+      within(cell('description', 'en_US')).getByRole('button', { name: 'Преводът е верен' }),
+    ).toBeTruthy()
   })
 
   it('saves an added language per language: Save, or Ctrl+Enter', async () => {

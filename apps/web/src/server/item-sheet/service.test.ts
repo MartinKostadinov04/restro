@@ -25,6 +25,7 @@ import { storeImage } from '../assets/upload'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { tillLabelOfKind } from '../till-label'
 import {
+  confirmTranslation,
   keepOverride,
   loadHistory,
   loadItemSheet,
@@ -865,6 +866,75 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       expect(await loadItemSheet(scopeOf(pancake, { menuId: newId('nd') }), services)).toBeNull()
       expect((await deleteMenu(app, tenant, { venueId, menuId: second.menu.id })).ok).toBe(true)
       expect(await loadItemSheet(scopeOf(pancake, { menuId: second.menu.id }), services)).toBeNull()
+    })
+  })
+
+  // Last: it changes the till's name and adds events the history page above counts.
+  describe('confirming a translation flagged for review (#828)', () => {
+    it('confirms a flagged translation as it is: the flag clears and the text stays (#828)', async () => {
+      // Not flagged yet: a confirmation is refused and nothing is written.
+      okData(
+        await saveTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Negroni Bianco',
+        }),
+      )
+      expect(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Negroni Bianco',
+        }),
+      ).toMatchObject({ ok: false, error: 'refused', detail: 'not_flagged' })
+
+      await barsyChanges('name', { bg_BG: 'Негрони Бианко Класик' })
+      const flagged = await sheet(linked)
+      expect(flagged.translations.find((r) => r.fieldKey === 'name')?.cells.en_US?.review).toBe(
+        true,
+      )
+      // Text that is not the stored one is refused, not saved.
+      expect(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Something else',
+        }),
+      ).toMatchObject({ ok: false, error: 'refused', detail: 'not_flagged' })
+      expect(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'de_DE',
+          text: 'Negroni Bianco',
+        }),
+      ).toEqual({ ok: false, error: 'invalid_value' })
+
+      const confirmed = okData(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Negroni Bianco',
+        }),
+      )
+      const cell = confirmed.translations.find((r) => r.fieldKey === 'name')?.cells.en_US
+      expect(cell).toMatchObject({ text: 'Negroni Bianco', review: false })
+      expect(confirmed.issues).not.toContainEqual(
+        expect.objectContaining({ code: 'translation_review', fieldKey: 'name', locale: 'en_US' }),
+      )
+      expect((await storedRow(linked, 'name', 'manual'))?.value).toEqual({
+        en_US: 'Negroni Bianco',
+      })
+
+      // History words it as a confirmation; the save before it stays a first value.
+      const names = (await loadHistory(scopeOf(linked), services)).entries.filter(
+        (entry) => entry.fieldKey === 'name' && entry.layer === 'manual',
+      )
+      expect(names[0]).toMatchObject({
+        kind: 'confirmed',
+        oldValue: { en_US: 'Negroni Bianco' },
+        newValue: { en_US: 'Negroni Bianco' },
+      })
+      expect(names.slice(1).map((entry) => entry.kind)).not.toContain('confirmed')
     })
   })
 })

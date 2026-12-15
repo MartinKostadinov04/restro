@@ -11,6 +11,7 @@
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
   type ChangeSet,
+  canonicalJson,
   combineField,
   FIELD_TYPES,
   type FieldDefinition,
@@ -54,6 +55,7 @@ import {
   type Plan,
   type PlanContext,
   type PlannedWrite,
+  planConfirmTranslation,
   planFieldSave,
   planKeepOverride,
   planRevert,
@@ -459,6 +461,9 @@ function opsFor(
       scope: 'master' as const,
       value: write.value as never,
       ...(write.layer === 'override' ? { basis: write.basis as never } : {}),
+      ...(write.layer === 'manual' && write.confirmLocale !== undefined
+        ? { confirmLocale: write.confirmLocale }
+        : {}),
       ...expected,
     }
   })
@@ -620,6 +625,31 @@ export async function saveTranslation(
   )
 }
 
+/**
+ * Confirms that our translation in one language, flagged for review because the till's text
+ * changed after it was written, is still right (D24, #828): the same text, written again.
+ * Refused (`refused`, detail `not_flagged`) when it is not flagged or no longer the text sent.
+ */
+export async function confirmTranslation(
+  scope: SheetScope,
+  services: SheetServices,
+  actor: SheetActor,
+  input: { readonly fieldKey: string; readonly locale: string; readonly text: string },
+): Promise<SheetResult> {
+  const found = await definitionAndContext(scope, input.fieldKey)
+  if (!found) return failed('not_found')
+  if (!isLocale(input.locale) || !found.state.locales.includes(input.locale)) {
+    return failed('invalid_value')
+  }
+  return commit(
+    scope,
+    services,
+    actor,
+    found.definition,
+    planConfirmTranslation(found.context, input.locale, input.text),
+  )
+}
+
 /** Attaches an uploaded asset to the item as its picture (or updates its alt text and focal point). */
 export async function setImage(
   scope: SheetScope,
@@ -705,11 +735,12 @@ export async function loadHistory(
       : new Map<string, string>()
   const entries: HistoryEntry[] = page.map((row) => {
     const who = actorOf(row.actor)
+    const definition = ITEM_FIELDS.find((candidate) => candidate.key === row.fieldKey) ?? null
     return {
       seq: row.seq,
       at: row.at.toISOString(),
       fieldKey: row.fieldKey,
-      definition: ITEM_FIELDS.find((definition) => definition.key === row.fieldKey) ?? null,
+      definition,
       layer: row.layer,
       scope: row.scope,
       oldValue: row.oldValue ?? null,
@@ -721,7 +752,9 @@ export async function loadHistory(
             ? 'set'
             : row.newValue == null
               ? 'cleared'
-              : 'changed',
+              : confirmedTranslations(row, definition)
+                ? 'confirmed'
+                : 'changed',
       op: row.op,
       actor: { kind: who.kind, name: who.id ? (names.get(who.id) ?? null) : null },
       source: row.source,
@@ -729,4 +762,27 @@ export async function loadHistory(
   })
   const last = page.at(-1)
   return { entries, nextBefore: rows.length > HISTORY_PAGE_SIZE && last ? last.seq : null }
+}
+
+/**
+ * A setField of our translations that wrote the same value again: a confirmation that they are
+ * still right (#828). `apply()` writes an unchanged manual value only for a confirmation; an
+ * override kept over a new till value (same value, new basis) is not one, so only the manual
+ * layer of a localized field counts. Compared canonically, never by object identity.
+ */
+function confirmedTranslations(
+  row: {
+    readonly op: string
+    readonly layer: string | null
+    readonly oldValue: unknown
+    readonly newValue: unknown
+  },
+  definition: FieldDefinition | null,
+): boolean {
+  return (
+    row.op === 'setField' &&
+    row.layer === 'manual' &&
+    definition?.type === 'localized_text' &&
+    canonicalJson(row.oldValue) === canonicalJson(row.newValue)
+  )
 }
