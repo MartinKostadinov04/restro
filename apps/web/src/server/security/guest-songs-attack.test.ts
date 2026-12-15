@@ -578,13 +578,15 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
   })
 
   describe('the body', () => {
-    it(`past ${SONG_API_MAX_BYTES} bytes is refused, declared or not`, async () => {
+    it(`past ${SONG_API_MAX_BYTES} bytes is 413 too_large, declared or not`, async () => {
       const big = JSON.stringify({ ...askBody(), pad: 'x'.repeat(SONG_API_MAX_BYTES + 1_000) })
       const declared = await answerOf(await post(handleSongAsk, 'ask', big, guest))
-      expect(declared.status).toBe(400)
+      expect(declared.status).toBe(413)
+      expect(declared.body).toEqual({ ok: false, refusal: 'too_large' })
       // And with no content-length of its own, so the cap is the stream's and not the header's.
       const streamed = await answerOf(await streamedPost(big))
-      expect(streamed.status).toBe(400)
+      expect(streamed.status).toBe(413)
+      expect(streamed.body).toEqual({ ok: false, refusal: 'too_large' })
       // **The control.** A streamed body that is not oversized must get through, or the refusal
       // above would be a body the test failed to attach rather than the cap doing its work.
       const small = await answerOf(await streamedPost(JSON.stringify(askBody())))

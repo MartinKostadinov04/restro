@@ -125,13 +125,28 @@ function allowed(limiter: VolumeLimiter, request: Request, venueId: string): boo
   return verdict.kind !== 'blocked'
 }
 
-async function bodyOf(request: Request): Promise<unknown | null> {
+/**
+ * A write route's body: its JSON, or the refusal to answer with. Past `SONG_API_MAX_BYTES` it is
+ * 413 `too_large` (`readCapped` alone decides that, declared or streamed); text that is not JSON
+ * is 400 `invalid_request`. The two are told apart as the ordering routes tell them (#1083). JSON
+ * the route's schema then rejects is a 400 `invalid_request` in the route itself, as it was.
+ *
+ * `too_large` is not one of the screen's `GuestSongRefusal` codes and has no words of its own: no
+ * phone of ours sends such a body, and the page reads an answer its reply schema does not know as
+ * a failed send.
+ */
+async function bodyOf(
+  request: Request,
+): Promise<
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly response: Response }
+> {
   const body = await readCapped(request, SONG_API_MAX_BYTES)
-  if (!body.ok) return null
+  if (!body.ok) return { ok: false, response: json({ ok: false, refusal: 'too_large' }, 413) }
   try {
-    return JSON.parse(body.text)
+    return { ok: true, value: JSON.parse(body.text) }
   } catch {
-    return null
+    return { ok: false, response: refusal('invalid_request', 400) }
   }
 }
 
@@ -198,8 +213,9 @@ export async function handleSongsState(request: Request, deps: SongsApiDeps): Pr
 
 /** `POST /api/songs/ask`. */
 export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promise<Response> {
-  const raw = await bodyOf(request)
-  const parsed = SongAskRequestSchema.safeParse(raw)
+  const body = await bodyOf(request)
+  if (!body.ok) return body.response
+  const parsed = SongAskRequestSchema.safeParse(body.value)
   if (!parsed.success) return refusal('invalid_request', 400)
   if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
     return refusal('rate_limited', 429)
@@ -274,7 +290,9 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
  * row it already made.
  */
 export async function handleSongSupport(request: Request, deps: SongsApiDeps): Promise<Response> {
-  const parsed = SongSupportRequestSchema.safeParse(await bodyOf(request))
+  const body = await bodyOf(request)
+  if (!body.ok) return body.response
+  const parsed = SongSupportRequestSchema.safeParse(body.value)
   if (!parsed.success) return refusal('invalid_request', 400)
   if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
     return refusal('rate_limited', 429)
@@ -316,7 +334,9 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
 
 /** `POST /api/songs/withdraw`. */
 export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): Promise<Response> {
-  const parsed = SongWithdrawRequestSchema.safeParse(await bodyOf(request))
+  const body = await bodyOf(request)
+  if (!body.ok) return body.response
+  const parsed = SongWithdrawRequestSchema.safeParse(body.value)
   if (!parsed.success) return refusal('invalid_request', 400)
   if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
     return refusal('rate_limited', 429)
@@ -362,7 +382,9 @@ export async function handleSongOrderGreeting(
   request: Request,
   deps: SongsApiDeps,
 ): Promise<Response> {
-  const parsed = SongOrderGreetingRequestSchema.safeParse(await bodyOf(request))
+  const body = await bodyOf(request)
+  if (!body.ok) return body.response
+  const parsed = SongOrderGreetingRequestSchema.safeParse(body.value)
   if (!parsed.success) return refusal('invalid_request', 400)
   if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
     return refusal('rate_limited', 429)
@@ -453,7 +475,9 @@ export async function handleSongPayment(
  * and no payment step owed. It opens no payment, so no handle is made. Nothing he sent is logged.
  */
 export async function handleSongReport(request: Request, deps: SongsApiDeps): Promise<Response> {
-  const parsed = SongReportRequestSchema.safeParse(await bodyOf(request))
+  const body = await bodyOf(request)
+  if (!body.ok) return body.response
+  const parsed = SongReportRequestSchema.safeParse(body.value)
   if (!parsed.success) return reportRefusal('invalid_request', 400)
   if (!allowed(deps.asks ?? songAsks, request, parsed.data.venue))
     return reportRefusal('rate_limited', 429)
