@@ -324,6 +324,8 @@ export function fakeHost(
   options: {
     /** What "Show the others" shows; null for a host that has no invite to give. */
     readonly invite?: ServiceBinding['shareInvite']
+    /** The venue's public code the host names (#1136); none by default. */
+    readonly venue?: string
   } = {},
 ): FakeHost {
   let state: ServiceState = { ...EMPTY_SERVICE_STATE, ...initial }
@@ -397,6 +399,7 @@ export function fakeHost(
         dismiss: () => void located.push('dismiss'),
         stop: () => void located.push('stop'),
       },
+      ...(options.venue === undefined ? {} : { venue: options.venue }),
       setScreen: (screen) => void screens.push(screen),
       refresh: () => {
         refreshed += 1

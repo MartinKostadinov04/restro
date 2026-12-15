@@ -58,4 +58,26 @@ describe('LegalPage (#812)', () => {
     expect(english).toContain('/legal/privacy?lang=en')
     expect(english).toContain('/legal/terms')
   })
+
+  it('starts the privacy notice with a line linking the venue’s own notice, when given one (#1136)', () => {
+    const notice = { name: 'Club Night', url: 'https://club.example/privacy' }
+    for (const lang of LEGAL_LANGS) {
+      const { container } = render(<LegalPage id="privacy" lang={lang} venueNotice={notice} />)
+      const line = container.querySelector('[data-legal="venue-notice"]')
+      expect(line?.textContent).toBe(`${legalChrome(lang).venueNotice} Club Night`)
+      const link = within(line as HTMLElement).getByRole('link')
+      expect(link.getAttribute('href')).toBe(notice.url)
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+      cleanup()
+    }
+  })
+
+  it('draws no venue line without a notice, as before', () => {
+    for (const notice of [undefined, null]) {
+      const { container } = render(<LegalPage id="privacy" lang="en" venueNotice={notice} />)
+      expect(container.querySelector('[data-legal="venue-notice"]')).toBeNull()
+      expect(container.textContent).not.toContain(legalChrome('en').venueNotice)
+      cleanup()
+    }
+  })
 })

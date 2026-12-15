@@ -2,17 +2,23 @@
 // a short contents list and the sections, in the language the address asks for. It reads no
 // database and no published file, and the payment provider’s name comes from the web app’s
 // connectors (`realProviderLabels`), never typed here. Calm and readable on a phone: the app’s
-// own Tailwind and type only.
+// own Tailwind and type only. The privacy notice opened from a venue’s screens may start with one
+// line linking that venue’s own notice (#1136): the page that draws it hands over what the
+// venue’s published files say (`venueNotice`), never what the address asked for.
 import { realProviderLabels } from '@/connectors/providers'
+import type { VenueNotice } from '@/guest/load'
 import { fillProvider, isDraft, legalChrome, legalDate, legalDocument } from './documents'
 import type { LegalDocumentId, LegalLang } from './types'
 
 export function LegalPage({
   id,
   lang,
+  venueNotice = null,
 }: {
   readonly id: LegalDocumentId
   readonly lang: LegalLang
+  /** The venue’s own notice, as its published files give it; null for none. */
+  readonly venueNotice?: VenueNotice | null
 }) {
   const document = legalDocument(id, lang)
   const chrome = legalChrome(lang)
@@ -44,6 +50,19 @@ export function LegalPage({
         </a>
       </nav>
       <main>
+        {venueNotice === null ? null : (
+          <p data-legal="venue-notice" className="mb-6 text-base">
+            {chrome.venueNotice}{' '}
+            <a
+              href={venueNotice.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              {venueNotice.name}
+            </a>
+          </p>
+        )}
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{document.title}</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {chrome.versionLabel} {document.version} · {chrome.dateLabel}{' '}

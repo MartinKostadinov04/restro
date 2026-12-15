@@ -6,7 +6,8 @@
 //   m/<menu>/<venue>/current.json       -> {snapshot_id, version, hash}
 //   snap/<snapshot>.json                -> the snapshot (immutable, cached for a year)
 //   m/<menu>/<venue>/live.json          -> the sold-out marks
-//   b/<venue>.json                      -> what the venue's booking page shows (#577)
+//   b/<venue>.json                      -> what the venue's booking page shows (#577), and the
+//                                          venue's own privacy notice (#1136)
 //   q/<venue>.json                      -> the song queue the whole room reads (#525)
 //
 // An address `/m/<organisation>/<venue>` (D84) starts from the organisation's file: a renamed
@@ -209,6 +210,54 @@ export async function resolveGuestAddress(
 /** `b/<venue id>.json` (#577): the venue's booking page. No file means the page was never written. */
 export function loadBookingFile(deps: LoadDeps, venueId: string): Promise<BookingFile> {
   return getFile(deps, files.booking(deps.base, venueId), BookingFileSchema, 'not_published')
+}
+
+/**
+ * The venue's own privacy notice (#1136), from its booking file: the `https://` address, or null
+ * where the venue gave none or the file could not be read. Null only means "no link": the screen
+ * around it is drawn the same, so a failed read here never fails a page.
+ */
+export async function loadVenuePrivacyUrl(deps: LoadDeps, venueId: string): Promise<string | null> {
+  try {
+    return (await loadBookingFile(deps, venueId)).privacy_url ?? null
+  } catch {
+    return null
+  }
+}
+
+/** A venue's own privacy notice as Restro's notice page links it: the venue's name and the address. */
+export interface VenueNotice {
+  readonly name: string
+  readonly url: string
+}
+
+/**
+ * The venue's own privacy notice for a venue named by its public code (#1136): Restro's notice page
+ * `/legal/privacy?venue=<code>` takes the code from its query, so the code only picks which files
+ * are read. Something that is not a public code is never looked up, and the code must lead to a
+ * published venue (`v/<code>.json`: a deleted venue's file is withdrawn) before its booking file
+ * is read. Null for none; a failed read throws, for the caller to log.
+ */
+export async function loadVenueNoticeOfCode(
+  deps: LoadDeps,
+  code: unknown,
+): Promise<VenueNotice | null> {
+  if (!isPublicId(code)) return null
+  let index: VenueIndex
+  try {
+    index = await loadVenueIndex(deps, code)
+  } catch (error) {
+    if (error instanceof GuestLoadError && error.reason !== 'failed') return null
+    throw error
+  }
+  let file: BookingFile
+  try {
+    file = await loadBookingFile(deps, index.venue_id)
+  } catch (error) {
+    if (error instanceof GuestLoadError && error.reason !== 'failed') return null
+    throw error
+  }
+  return file.privacy_url === undefined ? null : { name: file.name, url: file.privacy_url }
 }
 
 /**

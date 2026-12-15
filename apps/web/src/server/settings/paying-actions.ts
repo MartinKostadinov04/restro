@@ -19,6 +19,7 @@ import { providerOf } from '../../connectors/providers'
 import { askConnection, type ConnectionAsk } from '../payments-connection'
 import { revealConfig } from '../reveal'
 import { getVenue } from '../venues'
+import { queueBookingFile } from './booking-file'
 import { payingInstallation, payingReturnAddress } from './paying-addresses'
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
 
@@ -162,7 +163,9 @@ const Save = z.strictObject({
  * smallest charge is the server's to name, from the venue's own account (or this deployment's
  * provider before it connects), never the browser's. The service path refuses a value below it
  * or above €1,000, and one that is not a full set of details. The legal details alone need no
- * provider: Settings › Ordering saves them too, at a venue that offers no paying (#288).
+ * provider: Settings › Ordering saves them too, at a venue that offers no paying (#288). Saving or
+ * clearing them queues the venue's booking file, which carries the privacy notice address the
+ * guest screens and Restro's notice page link (#1136), so it is republished without a menu publish.
  */
 export async function savePayingAction(input: unknown): Promise<SettingsResult> {
   const parsed = Save.safeParse(input)
@@ -179,11 +182,11 @@ export async function savePayingAction(input: unknown): Promise<SettingsResult> 
       if (provider === null) return { ok: false, error: 'no_provider' } as const
       providerMinMinor = provider.minimumMinor(currency)
     }
-    const result = await runSettingsCommand(scope, {
-      type: 'settings.paying_set',
-      changes: parsed.data.changes,
-      providerMinMinor,
-    })
+    const result = await runSettingsCommand(
+      scope,
+      { type: 'settings.paying_set', changes: parsed.data.changes, providerMinMinor },
+      parsed.data.changes.legalDetails === undefined ? {} : { service: queueBookingFile(scope) },
+    )
     if (result.ok) revalidateVenueScreens(scope.venueId)
     return result
   })

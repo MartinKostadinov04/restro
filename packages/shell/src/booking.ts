@@ -36,6 +36,7 @@ import { z } from 'zod'
 /** The most spots one request picks (the file's own cap), for a face to stop the picker at. */
 export { BOOKING_SPOTS_PICKED_MAX }
 
+import type { VenueLegal } from './legal-links'
 import type { PayFormSlot } from './services'
 import { type BookingStrings, stringsFor } from './strings'
 import type { ViewModel } from './view-model'
@@ -591,6 +592,11 @@ export interface BookingHostProps {
   readonly scheme?: 'auto' | 'light' | 'dark'
   /** Set: the page is a guest's own link (#579), and draws that booking instead of the form. */
   readonly guestLink?: GuestLinkBinding
+  /**
+   * The venue's public code and its own privacy notice, for the legal links at the foot (#1136).
+   * Absent (an admin's preview, a test): Restro's two links only, naming no venue.
+   */
+  readonly legal?: VenueLegal
 }
 
 /** The words of the booking page for a locale. */

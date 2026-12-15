@@ -112,12 +112,13 @@ export function LocationSheet() {
     wasUp.current = up
   }, [up])
   if (!up) return null
-  const { words, guest, state } = o
+  const { words, guest, state, binding } = o
   // The notice the consent text says the details sit behind (the location's own field: it is there
   // whatever paying is).
   const privacyUrl = location.privacyUrl ?? null
-  // The [Privacy] link opens Restro's own notice, in the guest's language (#812); the venue's own
-  // notice stays one tap away beside it, whenever the venue has one.
+  // The [Privacy] link opens Restro's own notice, in the guest's language (#812), naming the venue
+  // by its public code so that page links the venue's notice too (#1136); the venue's own notice
+  // stays one tap away beside it, whenever the venue has one.
   const own = stringsFor(o.locale).legal
   const title =
     prompt === 'consent'
@@ -133,7 +134,7 @@ export function LocationSheet() {
           <p>
             {words.locationConsent(location.venueName)}{' '}
             <a
-              href={legalNoticePath('privacy', o.locale)}
+              href={legalNoticePath('privacy', o.locale, binding.venue)}
               target="_blank"
               rel="noopener noreferrer"
               data-slot="location.restro-privacy"

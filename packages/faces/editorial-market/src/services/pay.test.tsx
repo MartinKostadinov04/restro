@@ -242,6 +242,16 @@ describe('choosing', () => {
     }
   })
 
+  it("names the venue's public code in Restro's privacy link, never in the terms (#1136)", () => {
+    const { sheet } = openPay(fakeHost(base(), { venue: 'abcdefgh2345' }))
+    const legal = sheet.querySelector('[data-slot="pay.legal"]') as HTMLElement
+    expect([...legal.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
+      PAYING_LEGAL.privacyUrl,
+      '/legal/privacy?venue=abcdefgh2345&lang=en',
+      '/legal/terms?lang=en',
+    ])
+  })
+
   it('draws neither the processor line nor the links while the host sends no legal details', () => {
     const { sheet } = openPay(fakeHost({ ...base(), paying: payingOf({ legal: null }) }))
     expect(sheet.querySelector('[data-slot="pay.legal"]')).toBeNull()

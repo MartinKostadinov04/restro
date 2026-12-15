@@ -13,7 +13,9 @@
 //                               what a table's QR code means and which menu it opens (D95)
 //   m/<menu>/<venue>/current.json  {snapshot_id, version, hash}  which snapshot is current
 //   b/<venue id>.json           what the venue's booking page shows (#577): its name, whether it
-//                               takes online bookings, its clock, weekly hours and closed dates
+//                               takes online bookings, its clock, weekly hours and closed dates;
+//                               written for every published venue, whatever its modules, so it
+//                               also carries the venue's own privacy notice address (#1136)
 //   q/<venue id>.json           the venue's song queue as the room reads it (#525): tonight's
 //                               requests with the DJ and waiting, with their places
 //
@@ -28,6 +30,7 @@
 import { z } from 'zod'
 
 import { idSchema } from './ids'
+import { isHttpsLink, LEGAL_PRIVACY_URL_MAX } from './legal-details'
 import { WEEKDAYS, type Weekday } from './ordering-settings'
 import { PUBLIC_ID_PATTERN } from './public-id'
 import { PLAN_GRID, SPOT_SHAPES, SPOT_SYMBOLS } from './spot-shapes'
@@ -310,6 +313,20 @@ export const BookingFileSchema = z.strictObject({
    * file without websites is the bytes it always was.
    */
   websites: z.array(WebsiteOriginSchema).min(1).max(VENUE_WEBSITES_MAX).optional(),
+  /**
+   * The venue's own privacy notice (#1136): the `https://` address of its legal details, public by
+   * nature (every guest screen that names it links to it). The song and booking pages link it
+   * beside Restro's own notice, and Restro's notice page `/legal/privacy?venue=<public code>` links
+   * it on its top line: all of them read it from here, never from the database (rule 4). Every
+   * published venue has this file, whatever its modules, so a venue with neither bookings nor song
+   * requests carries its notice here too. Left out where the venue gave no legal details, so a file
+   * without it is the bytes it always was.
+   */
+  privacy_url: z
+    .string()
+    .max(LEGAL_PRIVACY_URL_MAX)
+    .refine((value) => isHttpsLink(value), 'expected a full https:// link')
+    .optional(),
 })
 /** The content of `b/<venue id>.json`. */
 export type BookingFile = z.output<typeof BookingFileSchema>

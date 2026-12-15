@@ -11,6 +11,20 @@ describe('the links to Restro’s notice and terms (#812)', () => {
     expect(legalNoticePath('terms', 'en_US')).toBe('/legal/terms?lang=en')
   })
 
+  it('names the venue by its public code on the privacy notice only, and nothing else (#1136)', () => {
+    expect(legalNoticePath('privacy', 'bg_BG', 'abc123def456')).toBe(
+      '/legal/privacy?venue=abc123def456',
+    )
+    expect(legalNoticePath('privacy', 'en_US', 'abc123def456')).toBe(
+      '/legal/privacy?venue=abc123def456&lang=en',
+    )
+    expect(legalNoticePath('terms', 'en_US', 'abc123def456')).toBe('/legal/terms?lang=en')
+    // Anything that is not a public code (a `vn_` id, a table code, an address) is left out.
+    for (const bad of ['vn_123', 'ABC123DEF456', 'abc123def45', 'https://x.bg', '', null]) {
+      expect(legalNoticePath('privacy', 'bg_BG', bad)).toBe('/legal/privacy')
+    }
+  })
+
   it('has the link words in both languages, with typographic apostrophes', () => {
     for (const locale of ['bg_BG', 'en_US'] as const) {
       const words = stringsFor(locale).legal

@@ -69,6 +69,7 @@ const CHROME: { readonly [L in LegalLang]: LegalChrome } = {
     contents: 'Съдържание',
     otherLanguage: { label: 'English', lang: 'en' },
     otherDocument: { privacy: 'Политика за поверителност', terms: 'Общи условия' },
+    venueNotice: 'Собствено уведомление на заведението:',
   },
   en: {
     versionLabel: 'Version',
@@ -78,6 +79,7 @@ const CHROME: { readonly [L in LegalLang]: LegalChrome } = {
     contents: 'Contents',
     otherLanguage: { label: 'Български', lang: 'bg' },
     otherDocument: { privacy: 'Privacy notice', terms: 'Terms for guests' },
+    venueNotice: 'This venue’s own notice:',
   },
 }
 

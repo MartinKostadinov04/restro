@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
-import { BOOKING_SPOTS_PICKED_MAX, type BookingBinding, type BookingView } from '@restro/shell'
+import {
+  BOOKING_SPOTS_PICKED_MAX,
+  type BookingBinding,
+  type BookingView,
+  stringsFor,
+} from '@restro/shell'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -112,6 +117,39 @@ describe('the booking page of the Editorial Market (#577)', () => {
         `/legal/terms${suffix}`,
       ])
     }
+  })
+
+  it("names the venue in Restro's notice link and links the venue's own notice where it has one (#1136)", () => {
+    for (const [locale, suffix] of [
+      ['en_US', '&lang=en'],
+      ['bg_BG', ''],
+    ] as const) {
+      cleanup()
+      render(
+        <EditorialMarketBooking
+          view={view}
+          booking={{ ...BOOKING, locale }}
+          legal={{ venue: 'abcdefgh2345', privacyUrl: 'https://club.example/privacy' }}
+        />,
+      )
+      const links = [...screen.getByTestId('booking-legal').querySelectorAll('a')]
+      expect(links.map((link) => link.getAttribute('href'))).toEqual([
+        `/legal/privacy?venue=abcdefgh2345${suffix}`,
+        `/legal/terms${suffix.replace('&', '?')}`,
+        'https://club.example/privacy',
+      ])
+      expect(links[2]?.textContent).toBe(stringsFor(locale).legal.venuePrivacy)
+      expect(links[2]?.getAttribute('rel')).toContain('noopener')
+    }
+    cleanup()
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        legal={{ venue: 'abcdefgh2345', privacyUrl: null }}
+      />,
+    )
+    expect(screen.getByTestId('booking-legal').querySelectorAll('a')).toHaveLength(2)
   })
 
   it("is drawn in the venue's Style, on the menu's own root", () => {

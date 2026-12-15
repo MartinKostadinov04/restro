@@ -1,6 +1,8 @@
 // A venue's booking file on the CDN (#577): `b/<venue id>.json` holds what the venue's booking page
 // shows: its name, whether the page takes requests, its clock, each weekday's hours and its closed
-// dates from today on. The guest page reads it and never the database (rule 4). Written by the
+// dates from today on, and the venue's own privacy notice address once its legal details are in
+// (#1136), which the song and booking pages and Restro's notice page link. The guest page reads it
+// and never the database (rule 4). Written for every published venue, whatever its modules, by the
 // `publish-booking` job, which the settings that change it queue in their own transaction, and
 // after every publish. Idempotent: the file is put only when its bytes differ. A venue that is
 // deleted or not published leaves the organisation's index, so its page cannot find the file; the

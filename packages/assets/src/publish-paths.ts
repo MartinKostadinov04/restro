@@ -12,7 +12,8 @@
 //                                      from an old organisation name: where `/m/<organisation>/<venue>` starts (D84)
 //   v/<venue public code>.json         {venue_id, menu_id, slug, organization}: what the old address `/m/<slug>-<code>` shows (S3-03, D68)
 //   t/<code's SHA-256>.json            {venue_public_id, venue_slug, organization_slug, table_label, menu_id}: what a table's QR code means
-//   b/<vn_ id>.json                    what the venue's booking page shows (#577): name, switch, hours, closed dates
+//   b/<vn_ id>.json                    what the venue's booking page shows (#577): name, switch, hours, closed dates;
+//                                      and the venue's own privacy notice address (#1136)
 //   q/<vn_ id>.json                    the venue's song queue as the room reads it (#525): tonight's
 //                                      requests with the DJ and waiting, with their places
 //

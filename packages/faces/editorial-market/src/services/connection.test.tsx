@@ -94,6 +94,14 @@ describe('the location sheet (RR-48, D119, D121, D122)', () => {
     ).toEqual(['/legal/privacy?lang=en'])
   })
 
+  it("names the venue's public code in Restro's notice link, and nothing else (#1136)", () => {
+    draw(fakeHost({ location: location('consent'), paying: null }, { venue: 'abcdefgh2345' }))
+    const sheet = screen.getByRole('dialog', { name: en.locationAllowAgain })
+    expect(
+      within(sheet).getByRole('link', { name: en.paying.legalPrivacyLink }).getAttribute('href'),
+    ).toBe('/legal/privacy?venue=abcdefgh2345&lang=en')
+  })
+
   it('closing the consent sheet is not an answer: it only goes back', () => {
     const host = fakeHost({ location: location('consent') })
     draw(host)
