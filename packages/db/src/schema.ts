@@ -4800,16 +4800,13 @@ export const musicVenueSearches = restro.table(
  * and a venue that has taken its price away has none at all: every request it takes is then free
  * (D196), which is why clearing ends the current row and writes no successor.
  *
- * Three prices, from the days D169 priced two kinds of greeting: a plain request, a greeting tied
- * to one, and a greeting on its own. Since D203 a greeting is one order at one price, and the owner
- * has had the question: it is the tied price that stands (D204, "Yes, one price"), because it is
- * what a guest attaching a greeting to a song is quoted today. Until #1089 renames the surviving
- * column, every reader of a greeting's price takes `tied_greeting_minor` and falls back to
- * `free_greeting_minor`, so one venue's two values can never quote and charge differently.
- * A greeting price is independent of the switch: nothing
- * nulls it when greetings go off, and nothing needs to, because the greeting order is refused at
- * the switch before it ever reads a price. So a price left behind a closed switch is inert, and
- * #999 relies on exactly that when it hands a remembered price back.
+ * Two prices: a request and a greeting. D169 priced two kinds of greeting and so kept two columns
+ * here; D203 left one kind and D204 one price, and 0087 collapsed the pair into `greeting_minor`,
+ * carrying the value a guest attaching a greeting to a song was quoted (the tied price), and the
+ * other venue's own value where only that one was set. A greeting price is independent of the
+ * switch: nothing nulls it when greetings go off, and nothing needs to, because the greeting order
+ * is refused at the switch before it ever reads a price. So a price left behind a closed switch is
+ * inert, and #999 relies on exactly that when it hands a remembered price back.
  */
 export const songPrices = restro.table(
   'song_prices',
@@ -4821,10 +4818,8 @@ export const songPrices = restro.table(
     venueId: text('venue_id').notNull(),
     /** What one song request costs, in the currency's minor units (rule 8). */
     requestMinor: bigint('request_minor', { mode: 'number' }).notNull(),
-    /** A greeting read with the song (D169); null where the venue takes no price for one. */
-    tiedGreetingMinor: bigint('tied_greeting_minor', { mode: 'number' }),
-    /** A greeting on its own, with no song (D169); null where the venue takes no price for one. */
-    freeGreetingMinor: bigint('free_greeting_minor', { mode: 'number' }),
+    /** What a greeting costs, with or without a song (D204); null where the venue takes none. */
+    greetingMinor: bigint('greeting_minor', { mode: 'number' }),
     /** ISO 4217, upper case: the venue's. */
     currency: text('currency').notNull(),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
@@ -4852,10 +4847,7 @@ export const songPrices = restro.table(
     // impossible: a venue that charges for nothing and a venue that charges nothing are told apart
     // by whether a row stands here at all.
     check('song_prices_request_minor', sql`${t.requestMinor} > 0`),
-    check(
-      'song_prices_greeting_minor',
-      sql`(${t.tiedGreetingMinor} is null or ${t.tiedGreetingMinor} > 0) and (${t.freeGreetingMinor} is null or ${t.freeGreetingMinor} > 0)`,
-    ),
+    check('song_prices_greeting_minor', sql`${t.greetingMinor} is null or ${t.greetingMinor} > 0`),
     check(
       'song_prices_ended_after_started',
       sql`${t.endedAt} is null or ${t.endedAt} >= ${t.startedAt}`,
@@ -4893,33 +4885,20 @@ export const songSettings = restro.table(
     /** How long a held request may sit unplayed before it is released (D163; D171: 90). */
     releaseMinutes: integer('release_minutes').notNull().default(90),
     /**
-     * The two switches D169's two kinds of greeting left, one each (D171: both off). A greeting is
-     * one order now (D203) and a venue has one switch for it (D204), so until #1089 collapses the
-     * pair every reader takes greetings on either: a venue that has only this one on takes
-     * greetings, and so does one with only the other.
+     * Whether the venue takes greetings at all (D171: off until the venue turns it on). D169 had a
+     * switch for each of its two kinds of greeting; D203 left one kind and D204 one switch, and
+     * 0087 collapsed the pair into this column, on where the venue had either of them on.
      */
-    tiedGreetingsOn: boolean('tied_greetings_on').notNull().default(false),
-    /** The other of the pair above: whether a greeting may be asked on its own (D169; D171: off). */
-    freeStandingGreetingsOn: boolean('free_standing_greetings_on').notNull().default(false),
+    greetingsOn: boolean('greetings_on').notNull().default(false),
     /**
-     * Whether a greeting tied to a song may be given at no charge where the venue has set no
-     * greeting price (D196, one switch for each of D169's two kinds). Off by default: the venue
-     * decides whether it gives a greeting away, and saying nothing is saying no. The column below
-     * it carried the same rule for the kind that stood on its own, and D203 merged the kinds, so
-     * until #1089 collapses the pair every reader gives a greeting away on either: a venue that
-     * gave either kind away has said yes to giving greetings away. The screen writes both to the
-     * same value, so that #1089's rename carries no stale choice.
+     * Whether a greeting may be given at no charge where the venue has set no greeting price
+     * (D196). Off by default: the venue decides whether it gives a greeting away, and saying
+     * nothing is saying no. **`free_` here means "at no charge"**, as it does in
+     * `free_requests_on`; the older columns whose "free" meant free-standing (a greeting with no
+     * song, one of D169's two kinds) left with 0087. That migration collapsed this pair too, on
+     * where the venue gave either kind away.
      */
-    freeTiedGreetingsOn: boolean('free_tied_greetings_on').notNull().default(false),
-    /**
-     * The same for a greeting (D196). **`free_` here means "at no charge"**, while the older
-     * `free_standing_greetings_on` beside it and `song_prices.free_greeting_minor` took their
-     * "free" from the days a greeting could instead be tied to a song. This column is the no-charge
-     * switch, which is why it says `standalone` instead. Since D203 a greeting is one order, and
-     * since D204 one switch and one price: the four columns are read in pairs until #1089 makes
-     * them two, and the value that survives of the two prices is the tied one.
-     */
-    freeStandaloneGreetingsOn: boolean('free_standalone_greetings_on').notNull().default(false),
+    freeGreetingsOn: boolean('free_greetings_on').notNull().default(false),
     /** Whether a guest's name may show at all; each guest still chooses his own (D162; D171: on). */
     showGuestNames: boolean('show_guest_names').notNull().default(true),
     /**

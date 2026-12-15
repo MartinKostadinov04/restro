@@ -85,8 +85,7 @@ describe.skipIf(!hasDatabase)('the price a join is charged (as the restro_app ro
       {
         type: 'song_prices.set',
         requestMinor,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )

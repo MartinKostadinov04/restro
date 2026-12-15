@@ -1,11 +1,9 @@
-// One greeting price, read off the two columns D169's two kinds of greeting left (#1086, D204).
-// A greeting is one order now (D203), a venue has one switch and one price for it (D204, "Yes, one
-// price"), and #1089 is the migration that leaves one column of each pair. Until it lands, every
-// reader takes greetings on either switch, prices them from the tied column first, and gives them
-// away on either no-charge switch — so the scenarios below are the ones a careless read gets
-// wrong: a venue that has only the tied switch on is told greetings are off, a venue with both
-// prices set is charged the standalone one, and a priced venue that left the greeting's price
-// empty has its greetings refused while its own switch says to give them away.
+// One greeting price, now one column deep (D204, #1089). A greeting is one order (D203) and a
+// venue has one switch, one price and one give-away switch for it, which migration 0087 left where
+// D169's two kinds of greeting had a pair of each. The scenarios below walk that one of each from
+// the venue's record to the guest's quote to the amount written on the order: the switch alone
+// offers a greeting, the price alone is charged for one, and the give-away switch alone decides a
+// venue that charges for songs but has left the greeting's price empty.
 //
 // On a real Postgres, skipped without a database (`DATABASE_URL_OWNER`), as every integration test
 // of this folder is: the price a greeting is written at is what the stored row says, not what a
@@ -26,10 +24,9 @@ const sessionOf = (name: string) => createHash('sha256').update(`session-${name}
 const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
-/** The three figures of this file, far enough apart that none can be mistaken for another. */
+/** The two figures of this file, far enough apart that neither can be mistaken for the other. */
 const REQUEST_MINOR = 500
-const TIED_MINOR = 300
-const STANDALONE_MINOR = 200
+const GREETING_MINOR = 300
 
 describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -81,21 +78,13 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
     }
   }
 
-  const setPrices = async (tied: number | null, standalone: number | null) =>
+  const setPrice = async (greetingMinor: number | null) =>
     await accepted(
-      {
-        type: 'song_prices.set',
-        requestMinor: REQUEST_MINOR,
-        tiedGreetingMinor: tied,
-        freeGreetingMinor: standalone,
-      },
+      { type: 'song_prices.set', requestMinor: REQUEST_MINOR, greetingMinor },
       person(ownerId),
     )
-  const setSwitches = async (tied: boolean, standing: boolean) =>
-    await accepted(
-      { type: 'song_settings.set', tiedGreetingsOn: tied, freeStandingGreetingsOn: standing },
-      person(ownerId),
-    )
+  const setGreetings = async (on: boolean) =>
+    await accepted({ type: 'song_settings.set', greetingsOn: on }, person(ownerId))
 
   beforeAll(async () => {
     world = await openServiceWorld('songs-one-greeting-price')
@@ -142,12 +131,16 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
     }
   })
 
-  it('takes a greeting at the tied price from a venue that has only the tied switch on', async () => {
-    await setSwitches(true, false)
-    await setPrices(TIED_MINOR, null)
+  it('takes a greeting at the one price the venue has set', async () => {
+    await setGreetings(true)
+    await setPrice(GREETING_MINOR)
 
-    // The phone is offered a greeting and quoted the tied price: one switch, one price.
-    expect(await quotedOf('ana')).toEqual({ offered: true, minor: TIED_MINOR, givenAway: false })
+    // The phone is offered a greeting and quoted that price: one switch, one price.
+    expect(await quotedOf('ana')).toEqual({
+      offered: true,
+      minor: GREETING_MINOR,
+      givenAway: false,
+    })
     const details = await accepted(
       {
         type: 'song_request.order_greeting',
@@ -158,18 +151,22 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
       },
       guest(),
     )
-    // And the order is written at the price the phone quoted. Before #1086's fix this venue was
-    // refused `greetings_off`: the one switch it has on was not the one the command read.
-    expect(await amountOf(details.songRequestId as string)).toBe(TIED_MINOR)
+    // And the order is written at the price the phone quoted.
+    expect(await amountOf(details.songRequestId as string)).toBe(GREETING_MINOR)
   })
 
-  it('charges the tied price, not the standalone one, where the venue has set both', async () => {
-    await setSwitches(true, true)
-    await setPrices(TIED_MINOR, STANDALONE_MINOR)
-    expect(await quotedOf('boyan')).toEqual({ offered: true, minor: TIED_MINOR, givenAway: false })
+  it("charges a greeting its own price beside the song's, not the song's twice", async () => {
+    await setGreetings(true)
+    await setPrice(GREETING_MINOR)
+    expect(await quotedOf('boyan')).toEqual({
+      offered: true,
+      minor: GREETING_MINOR,
+      givenAway: false,
+    })
 
     // A guest naming a song of their own with the greeting (D203's dropdown), which is the order
-    // the surviving price is the tied one for: it is what such a guest is quoted today (D204).
+    // the one surviving price is the quote for: it is what such a guest was quoted before the
+    // collapse too (D204).
     const song = await accepted(
       {
         type: 'song_request.ask',
@@ -191,24 +188,22 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
       },
       guest(),
     )
-    // Before #1086's fix the standalone price was charged here, and the song's own price is read
-    // back beside it so a figure that moved to the wrong row cannot pass.
-    expect(await amountOf(greeting.songRequestId as string)).toBe(TIED_MINOR)
+    // The song's own price is read back beside the greeting's, so a figure written to the wrong
+    // row cannot pass, and neither can one price standing in for both.
+    expect(await amountOf(greeting.songRequestId as string)).toBe(GREETING_MINOR)
     expect(await amountOf(song.songRequestId as string)).toBe(REQUEST_MINOR)
   })
 
   it('gives a greeting away at a priced venue that has set no greeting price', async () => {
-    await setSwitches(true, false)
-    await setPrices(null, null)
+    await setGreetings(true)
+    await setPrice(null)
     // The venue charges for a song and has left the greeting's price empty, which is the only
     // state where the no-charge switch decides anything: with no price the choice is between
-    // giving the greeting away and refusing it, never charging for it. Here the switch that is on
-    // is the one D169 gave the tied kind, and D203 merged the kinds (D204), so it answers.
+    // giving the greeting away and refusing it, never charging for it (D196).
     await accepted(
       {
         type: 'song_settings.set',
-        freeTiedGreetingsOn: true,
-        freeStandaloneGreetingsOn: false,
+        freeGreetingsOn: true,
       },
       person(ownerId),
     )
@@ -224,13 +219,12 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
       },
       guest(),
     )
-    // Written at nothing, with no payment behind it. Before #1086's fix this venue was refused
-    // `free_greeting_not_allowed`: the switch it had on was not the one the command read.
+    // Written at nothing, with no payment behind it.
     expect(await amountOf(details.songRequestId as string)).toBe(0)
 
-    // And with neither switch on, the same venue refuses the greeting rather than giving it away:
-    // saying nothing is saying no (D196).
-    await accepted({ type: 'song_settings.set', freeTiedGreetingsOn: false }, person(ownerId))
+    // And with the give-away switch off, the same venue refuses the greeting rather than giving it
+    // away: saying nothing is saying no (D196).
+    await accepted({ type: 'song_settings.set', freeGreetingsOn: false }, person(ownerId))
     expect(await quotedOf('vera')).toEqual({ offered: true, minor: null, givenAway: false })
     expect(
       await run(

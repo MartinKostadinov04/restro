@@ -10,10 +10,8 @@ import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm'
 /** The venue's current prices, in the currency's minor units (rule 8). */
 export interface SongPricesView {
   readonly requestMinor: number
-  /** What D169 priced a greeting tied to a song at; nothing prices a greeting from it (D203). */
-  readonly tiedGreetingMinor: number | null
-  /** A greeting order, or null where the venue takes none (D203). */
-  readonly freeGreetingMinor: number | null
+  /** A greeting order, with or without a song, or null where the venue takes none (D203, D204). */
+  readonly greetingMinor: number | null
   readonly currency: string
 }
 
@@ -27,34 +25,32 @@ export interface SongSettingsView {
   readonly autoStopMinutes: number
   readonly sameSongMinutes: number
   readonly releaseMinutes: number
-  readonly tiedGreetingsOn: boolean
-  readonly freeStandingGreetingsOn: boolean
-  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
-  readonly freeTiedGreetingsOn: boolean
-  readonly freeStandaloneGreetingsOn: boolean
+  /** Whether the venue takes greetings at all (D204: one switch over greetings as one kind). */
+  readonly greetingsOn: boolean
+  /** Whether a greeting may be given at no charge where no price is set (D196); off by default. */
+  readonly freeGreetingsOn: boolean
   readonly showGuestNames: boolean
   /** How many free requests one guest may have waiting at once (D193). */
   readonly freeRequestsPerGuest: number
   /** The current prices, or null while the venue has set none. */
   readonly prices: SongPricesView | null
   /**
-   * What the venue last charged for a greeting, where it has taken its price away (#999): the two
-   * amounts off the **most recent** ended price row, so setting a price again offers them back
+   * What the venue last charged for a greeting, where it has taken its price away (#999): the
+   * amount off the **most recent** ended price row, so setting a price again offers it back
    * instead of asking the owner to remember what they charged. Clearing destroys nothing — a
-   * `song_prices` row is only ended — which is why they can be offered at all.
+   * `song_prices` row is only ended — which is why it can be offered at all.
    *
-   * Null while a price stands, since `prices` carries them then, and null at a venue with no price
-   * row at all. Either amount is null where that row had none, so a greeting price the owner took
+   * Null while a price stands, since `prices` carries it then, and null at a venue with no price
+   * row at all. The amount is null where that row had none, so a greeting price the owner took
    * away on purpose stays away: it is the row that stood at the clear that is read, never an
    * older one that still had a number on it.
    *
    * **This is what the screen is offered, not what the write path does.** `song_prices.set` goes on
-   * writing exactly the three amounts it is given, so a caller that sets a price without going
-   * through the owner's panel still sends nulls, by design. Nothing here restores anything.
+   * writing exactly the amounts it is given, so a caller that sets a price without going through
+   * the owner's panel still sends nulls, by design. Nothing here restores anything.
    */
-  readonly greetingPricesBefore: {
-    readonly tiedGreetingMinor: number | null
-    readonly freeGreetingMinor: number | null
+  readonly greetingPriceBefore: {
+    readonly greetingMinor: number | null
   } | null
 }
 
@@ -66,10 +62,8 @@ export const SONG_SETTINGS_DEFAULTS = {
   autoStopMinutes: 30,
   sameSongMinutes: 30,
   releaseMinutes: 90,
-  tiedGreetingsOn: false,
-  freeStandingGreetingsOn: false,
-  freeTiedGreetingsOn: false,
-  freeStandaloneGreetingsOn: false,
+  greetingsOn: false,
+  freeGreetingsOn: false,
   showGuestNames: true,
   freeRequestsPerGuest: 1,
 } as const
@@ -94,10 +88,7 @@ export async function readSongSettings(
     const [previous] =
       price === undefined
         ? await tx
-            .select({
-              tiedGreetingMinor: songPrices.tiedGreetingMinor,
-              freeGreetingMinor: songPrices.freeGreetingMinor,
-            })
+            .select({ greetingMinor: songPrices.greetingMinor })
             .from(songPrices)
             .where(and(eq(songPrices.venueId, venueId), isNotNull(songPrices.endedAt)))
             .orderBy(desc(songPrices.startedAt))
@@ -110,12 +101,8 @@ export async function readSongSettings(
       autoStopMinutes: row?.autoStopMinutes ?? SONG_SETTINGS_DEFAULTS.autoStopMinutes,
       sameSongMinutes: row?.sameSongMinutes ?? SONG_SETTINGS_DEFAULTS.sameSongMinutes,
       releaseMinutes: row?.releaseMinutes ?? SONG_SETTINGS_DEFAULTS.releaseMinutes,
-      tiedGreetingsOn: row?.tiedGreetingsOn ?? SONG_SETTINGS_DEFAULTS.tiedGreetingsOn,
-      freeStandingGreetingsOn:
-        row?.freeStandingGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeStandingGreetingsOn,
-      freeTiedGreetingsOn: row?.freeTiedGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeTiedGreetingsOn,
-      freeStandaloneGreetingsOn:
-        row?.freeStandaloneGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeStandaloneGreetingsOn,
+      greetingsOn: row?.greetingsOn ?? SONG_SETTINGS_DEFAULTS.greetingsOn,
+      freeGreetingsOn: row?.freeGreetingsOn ?? SONG_SETTINGS_DEFAULTS.freeGreetingsOn,
       showGuestNames: row?.showGuestNames ?? SONG_SETTINGS_DEFAULTS.showGuestNames,
       freeRequestsPerGuest:
         row?.freeRequestsPerGuest ?? SONG_SETTINGS_DEFAULTS.freeRequestsPerGuest,
@@ -124,11 +111,10 @@ export async function readSongSettings(
           ? null
           : {
               requestMinor: price.requestMinor,
-              tiedGreetingMinor: price.tiedGreetingMinor,
-              freeGreetingMinor: price.freeGreetingMinor,
+              greetingMinor: price.greetingMinor,
               currency: price.currency,
             },
-      greetingPricesBefore: previous ?? null,
+      greetingPriceBefore: previous ?? null,
     }
   })
 }

@@ -330,8 +330,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       {
         type: 'song_prices.set',
         requestMinor: SONG_MINOR,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: greetingMinor,
+        greetingMinor,
       },
       person(ownerId),
     )
@@ -373,7 +372,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
         type: 'song_settings.set',
         requestsOn: true,
         freeRequestsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         freeRequestsPerGuest: 20,
         releaseMinutes: WINDOW_MINUTES,
       },
@@ -609,7 +608,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     expect(await supportRow(id, 'ognyan')).toMatchObject({ receipt_email: null })
 
     await setPrice(null)
-    await accepted({ type: 'song_settings.set', freeStandaloneGreetingsOn: true }, person(ownerId))
+    await accepted({ type: 'song_settings.set', freeGreetingsOn: true }, person(ownerId))
     try {
       const given = await withDj('radost', true)
       await tapAccepted('stefan', given.songId)
@@ -625,10 +624,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       })
       expect(await paymentCount(free.id)).toBe(0)
     } finally {
-      await accepted(
-        { type: 'song_settings.set', freeStandaloneGreetingsOn: false },
-        person(ownerId),
-      )
+      await accepted({ type: 'song_settings.set', freeGreetingsOn: false }, person(ownerId))
       await setPrice(GREETING_MINOR)
     }
   })
@@ -907,7 +903,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
   // taken free, the row carries no money and no payment is opened for it.
   it('takes the greeting free where the venue gives them away, and never on the tap', async () => {
     await setPrice(null)
-    await accepted({ type: 'song_settings.set', freeStandaloneGreetingsOn: true }, person(ownerId))
+    await accepted({ type: 'song_settings.set', freeGreetingsOn: true }, person(ownerId))
     try {
       const { id, songId } = await withDj('rada', true)
 
@@ -933,10 +929,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       })
       expect(await paymentCount(greeting.id)).toBe(0)
     } finally {
-      await accepted(
-        { type: 'song_settings.set', freeStandaloneGreetingsOn: false },
-        person(ownerId),
-      )
+      await accepted({ type: 'song_settings.set', freeGreetingsOn: false }, person(ownerId))
       await setPrice(GREETING_MINOR)
     }
   })

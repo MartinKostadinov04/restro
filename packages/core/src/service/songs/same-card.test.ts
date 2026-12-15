@@ -204,8 +204,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -213,8 +212,7 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         freeRequestsOn: true,
         releaseMinutes: 90,
         sameSongMinutes: 0,

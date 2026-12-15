@@ -211,15 +211,13 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     await apply({
       type: 'song_prices.set',
       requestMinor: PRICE_MINOR,
-      tiedGreetingMinor: null,
-      freeGreetingMinor: null,
+      greetingMinor: null,
     } as unknown as ServiceCommand)
     await apply({
       type: 'song_settings.set',
       requestsOn: true,
       showGuestNames: true,
-      tiedGreetingsOn: false,
-      freeStandingGreetingsOn: false,
+      greetingsOn: false,
       releaseMinutes: 90,
       sameSongMinutes: 0,
     } as unknown as ServiceCommand)

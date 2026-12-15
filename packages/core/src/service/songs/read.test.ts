@@ -144,8 +144,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -153,8 +152,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         sameSongMinutes: 0,
       },
       person(ownerId),

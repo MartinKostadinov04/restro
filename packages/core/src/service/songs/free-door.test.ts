@@ -186,8 +186,7 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: null,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -196,7 +195,7 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
+        greetingsOn: true,
         sameSongMinutes: 0,
       },
       person(ownerId),
@@ -333,7 +332,7 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
   // seam the three deleted cases used to hold: the greeting's own no-charge switch is read on the
   // greeting's own door, where `no-price-free.test.ts` pins it with a song named and without.
   it('is for songs only: words sent with a free ask are refused by the command itself', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: true })
+    await settings({ greetingsOn: true, freeGreetingsOn: true })
     const result = await run(
       {
         type: 'song_request.ask',

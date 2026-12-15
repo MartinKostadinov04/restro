@@ -148,8 +148,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -157,8 +156,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         releaseMinutes: 90,
         sameSongMinutes: 0,
       },

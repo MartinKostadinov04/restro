@@ -198,8 +198,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         sameSongMinutes: 0,
       },
       person(ownerId),
@@ -284,14 +283,14 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   //
   // Every test sets the switches it depends on, so none of them rides on the order they run in.
   it('refuses a greeting while the venue gives none away', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    await settings({ greetingsOn: true, freeGreetingsOn: false })
     expect(await greetingRefusedWith('iris')).toBe('free_greeting_not_allowed')
     // The song itself was never in question: an ordinary ask at this venue is taken.
     await askAccepted('iris', song('India'))
   })
 
   it('refuses it the same way where the guest names a song to read it with', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    await settings({ greetingsOn: true, freeGreetingsOn: false })
     const named = await askAccepted('ivan', song('Hotel'))
     expect(await greetingRefusedWith('ivan', { attachedToId: named.songRequestId as string })).toBe(
       'free_greeting_not_allowed',
@@ -299,7 +298,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   })
 
   it('takes a greeting once the venue switches that on, free and waiting for the DJ', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: true })
+    await settings({ greetingsOn: true, freeGreetingsOn: true })
     const details = await greetingAccepted('jade')
     const id = details.songRequestId as string
     expect(await requestRow(id)).toMatchObject({
@@ -317,7 +316,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   })
 
   it('charges nothing for one read with a song either, and keeps that song on the row', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: true })
+    await settings({ greetingsOn: true, freeGreetingsOn: true })
     const named = await askAccepted('hugo', song('Hotel'))
     const details = await greetingAccepted('hugo', {
       attachedToId: named.songRequestId as string,
@@ -339,48 +338,29 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   // **The seam from the two columns to the guest's phone.** Every test above sets the columns and
   // reads the command's answer; the face tests build the state by hand. So a read that handed the
   // same column to both flags would pass all of them, and the two reads are adjacent lines of
-  // near-identical shape — `free_standing_greetings_on`, whether the venue takes greetings at all,
-  // and `free_standalone_greetings_on`, whether one may be given away. Since D203 those are the
-  // two the guest's phone is told, and they are the pair a careless read crosses. The cases below
-  // are asymmetric on purpose: a symmetric one passes on a column read twice.
+  // near-identical shape — `greetings_on`, whether the venue takes greetings at all, and
+  // `free_greetings_on`, whether one may be given away (D204). Those are the two the guest's
+  // phone is told, and they are the pair a careless read crosses. The cases below are asymmetric
+  // on purpose: a symmetric one passes on a column read twice.
   it('hands the guest the greeting switch and the no-charge switch apart from each other', async () => {
-    const quiet = { tiedGreetingsOn: false, freeTiedGreetingsOn: false }
-    await settings({ ...quiet, freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: false })
+    await settings({ greetingsOn: true, freeGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
       freeStandingGreetings: true,
       freeStandaloneGreetings: false,
     })
-    await settings({ ...quiet, freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: true })
+    await settings({ greetingsOn: false, freeGreetingsOn: true })
     expect(await guestRead('nina')).toMatchObject({
       freeStandingGreetings: false,
       freeStandaloneGreetings: true,
     })
     // And off is off, so neither reads the other way round.
-    await settings({ ...quiet, freeStandingGreetingsOn: false, freeStandaloneGreetingsOn: false })
+    await settings({ greetingsOn: false, freeGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
       freeStandingGreetings: false,
       freeStandaloneGreetings: false,
     })
-    // **Both pairs D169's two kinds of greeting left are read as one** (D204, #1089): either
-    // switch of a pair answers for the pair, so a venue set up the old way neither loses greetings
-    // nor starts charging for the ones it gave away. The tied column of each pair is the one this
-    // screen never shows again, so it is the one tested here.
-    await settings({
-      tiedGreetingsOn: true,
-      freeTiedGreetingsOn: true,
-      freeStandingGreetingsOn: false,
-      freeStandaloneGreetingsOn: false,
-    })
-    expect(await guestRead('nina')).toMatchObject({
-      freeStandingGreetings: true,
-      freeStandaloneGreetings: true,
-    })
     // Left as this file's own venue was set up, for the tests after it.
-    await settings({
-      tiedGreetingsOn: true,
-      freeTiedGreetingsOn: false,
-      freeStandingGreetingsOn: true,
-    })
+    await settings({ greetingsOn: true, freeGreetingsOn: false })
   })
 
   // **The counting rule #982 had to give up, restored as this ticket reopens the door it needed,
@@ -392,7 +372,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   // are true by the absence of a filter on one side and the choice of counter on the other, which
   // is why they are pinned rather than trusted.
   it('counts a free greeting against the per-guest cap on songs (D193), not on greetings', async () => {
-    await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: true })
+    await settings({ greetingsOn: true, freeGreetingsOn: true })
     const greeting = await greetingAccepted('kurt')
     expect(await requestRow(greeting.songRequestId as string)).toMatchObject({
       kind: 'greeting',
