@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
 import { BookingFileSchema } from '../guest-files'
-import { WEEKDAYS } from '../ordering-settings'
+import { DEFAULT_ORDERING_SETTINGS, WEEKDAYS } from '../ordering-settings'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
 import { readBookingFile } from './booking'
 import type { ServiceContext } from './context'
 import { applyService, type ServiceCommand } from './index'
@@ -110,6 +111,18 @@ describe.skipIf(!hasDatabase)(
     })
 
     it('leaves it out again once the details are cleared', async () => {
+      // The details clear only once ordering and the location check are off (#288); the world
+      // opens with ordering on.
+      await world.owner.query(
+        `update restro.venues
+            set settings = jsonb_set(jsonb_set(settings, '{guest_features}', $2::jsonb), '{ordering}', $3::jsonb)
+          where id = $1`,
+        [
+          world.venueId,
+          JSON.stringify({ ...DEFAULT_GUEST_FEATURES, ordering: false }),
+          JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false }),
+        ],
+      )
       await setLegal(null)
       expect(await file()).not.toHaveProperty('privacy_url')
     })
