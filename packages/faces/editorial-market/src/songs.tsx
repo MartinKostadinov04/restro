@@ -425,8 +425,7 @@ function WithDj({
   // greetings at all, and it either has a price for one or gives them away. A greeting does not
   // ride along free because a song is free, and it is one order whichever road it is reached by, so
   // this offer is the greeting order's own gate and its own price.
-  const offer =
-    state.greetings && (greetingMinor !== null || state.freeGreetings)
+  const offer = state.greetings && (greetingMinor !== null || state.freeGreetings)
   // Priced where the venue has a greeting price, free where it has none and gives greetings away:
   // one door either way, as every other greeting on this screen has.
   const priceText =
