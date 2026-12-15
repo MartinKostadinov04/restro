@@ -11,11 +11,10 @@ import { renderWithIntl } from '@/test-utils'
 import { TablesPanel } from './tables-panel'
 import { VENUE_ID, view } from './test-view'
 
-// Pay first in the Table manager (#217; plan: #201 comment, part B; #1036): one row under the menu
-// picker of each area header, and behind each table card's "…" (a small dialog with the same Select);
-// the card shows a line only when the table has its own choice. The Select saves at once with Undo
-// and returns to the saved value when the save fails; a person without `settings.payment_tables`
-// gets no item; no item at a payment table or where pay first can't take effect.
+// Pay first in the Table manager (#217; plan: #201 comment, part B; #1138): one row under the menu
+// picker of each area header, and the same Select on each Guest table's card. The Select saves at
+// once with Undo and returns to the saved value when the save fails; a person without
+// `settings.payment_tables` gets no Select; none at a payment table or where pay first can't take effect.
 vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
 vi.mock('@/server/tables/actions', () => ({
   createAllCodesAction: vi.fn(),
@@ -109,13 +108,8 @@ const areaRow = (id: string) => {
   if (!found) throw new Error(`no row in ${id}`)
   return found
 }
-/** Opens a table card's "…" and its Pay first item: the dialog's row. */
-async function openRow(user: ReturnType<typeof userEvent.setup>, card: HTMLElement) {
-  await user.click(within(card).getByTestId('table-menu'))
-  await user.click(await screen.findByTestId('pick-pay-first'))
-  const dialog = await screen.findByTestId('picker-dialog')
-  return within(dialog).getByTestId('pay-first-row')
-}
+/** The Pay first row on a table card: a Select on the card itself, no dialog. */
+const cardRow = (card: HTMLElement) => within(card).getByTestId('pay-first-row')
 /** Opens the row's Select and picks the option with this name. */
 async function choose(user: ReturnType<typeof userEvent.setup>, row: HTMLElement, option: string) {
   await user.click(within(row).getByTestId('pay-first-select'))
@@ -130,32 +124,30 @@ beforeEach(() => {
 })
 
 describe('pay first in the Table manager', () => {
-  it('has a row on the area header and an item in each table’s menu, none at a payment table', async () => {
+  it('has a row on the area header and a Select on each Guest table’s card, none at a payment table', async () => {
     const user = userEvent.setup({ delay: null })
     const { unmount } = renderWithIntl(<TablesPanel view={payFirstView()} />)
-    // The area's own row stays in its header; a card has none of its own (the picker is behind "…").
-    expect(within(hallOf(TERRACE)).getAllByTestId('pay-first-row')).toHaveLength(1)
-    expect(screen.getAllByTestId('pay-first-row')).toHaveLength(1)
+    // The area's row stays in its header; each Guest table of the terrace has its own on the card.
+    expect(screen.getAllByTestId('pay-first-row')).toHaveLength(3)
+    expect(within(cardOf(TABLE)).getByTestId('pay-first-select')).toBeTruthy()
+    expect(within(cardOf(PLAIN)).getByTestId('pay-first-select')).toBeTruthy()
     expect(within(hallOf(HALL)).queryByTestId('pay-first-row')).toBeNull()
+    // The "…" no longer holds a Pay first item.
     await user.click(within(cardOf(PLAIN)).getByTestId('table-menu'))
-    expect(await screen.findByTestId('pick-pay-first')).toBeTruthy()
-    unmount()
-    renderWithIntl(<TablesPanel view={payFirstView({ paymentTable: true })} />)
-    await user.click(within(cardOf(PLAIN)).getByTestId('table-menu'))
-    expect(screen.queryByTestId('pick-pay-first')).toBeNull()
-  })
-
-  it('has no row where pay first can’t take effect', async () => {
-    const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={{ ...payFirstView(), payFirst: null }} />)
-    expect(screen.queryByTestId('pay-first-row')).toBeNull()
-    await user.click(within(cardOf(TABLE)).getByTestId('table-menu'))
     expect(await screen.findByTestId('toggle-hidden')).toBeTruthy()
     expect(screen.queryByTestId('pick-pay-first')).toBeNull()
+    unmount()
+    renderWithIntl(<TablesPanel view={payFirstView({ paymentTable: true })} />)
+    expect(within(cardOf(PLAIN)).queryByTestId('pay-first-row')).toBeNull()
+    expect(within(cardOf(TABLE)).getByTestId('pay-first-row')).toBeTruthy()
   })
 
-  it('words what each row follows: the area, the venue, or its own choice', async () => {
-    const user = userEvent.setup({ delay: null })
+  it('has no row where pay first can’t take effect', () => {
+    renderWithIntl(<TablesPanel view={{ ...payFirstView(), payFirst: null }} />)
+    expect(screen.queryByTestId('pay-first-row')).toBeNull()
+  })
+
+  it('words what each row follows: the area, the venue, or its own choice', () => {
     renderWithIntl(
       <TablesPanel
         view={payFirstView({
@@ -171,30 +163,32 @@ describe('pay first in the Table manager', () => {
     expect(within(areaRow(TERRACE)).getByTestId('pay-first-select').textContent).toBe(
       'Pay first: Off, everything on the bill',
     )
-    const row = await openRow(user, cardOf(TABLE))
+    const row = cardRow(cardOf(TABLE))
     expect(within(row).getByTestId('pay-first-select').textContent).toBe(
       'Pay first: Same as the area (Off, everything on the bill)',
     )
   })
 
-  it('shows a line on a card only when the table has its own choice', () => {
+  it('shows the Overrides badge on a card only when the table has its own choice', () => {
     renderWithIntl(
       <TablesPanel view={payFirstView({ table: shown({ own: true, level: 'table' }) })} />,
     )
-    expect(within(cardOf(TABLE)).getByTestId('table-own-pay-first').textContent).toBe(
+    const own = cardRow(cardOf(TABLE))
+    expect(within(own).getByTestId('pay-first-select').textContent).toBe(
       'Pay first: On, guests pay when they order',
     )
-    expect(within(cardOf(PLAIN)).queryByTestId('table-own-pay-first')).toBeNull()
-    // No picker is drawn on a card: the Overrides badge lives in the dialog.
-    expect(within(cardOf(TABLE)).queryByTestId('pay-first-select')).toBeNull()
+    expect(within(own).getByTestId('pay-first-overrides')).toBeTruthy()
+    expect(within(cardRow(cardOf(PLAIN))).queryByTestId('pay-first-overrides')).toBeNull()
     expect(within(areaRow(TERRACE)).queryByTestId('pay-first-overrides')).toBeNull()
+    // The Select says it: no separate line on the card.
+    expect(within(cardOf(TABLE)).queryByTestId('table-own-pay-first')).toBeNull()
   })
 
-  it('words an own Off on the card line', () => {
+  it('words an own Off in the card’s Select', () => {
     renderWithIntl(
       <TablesPanel view={payFirstView({ table: shown({ own: false, level: 'table' }) })} />,
     )
-    expect(within(cardOf(TABLE)).getByTestId('table-own-pay-first').textContent).toBe(
+    expect(within(cardRow(cardOf(TABLE))).getByTestId('pay-first-select').textContent).toBe(
       'Pay first: Off, everything on the bill',
     )
   })
@@ -202,7 +196,7 @@ describe('pay first in the Table manager', () => {
   it('offers follow, On and Off, and saves a table’s choice at once with an Undo', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
-    const row = await openRow(user, cardOf(TABLE))
+    const row = cardRow(cardOf(TABLE))
     await user.click(within(row).getByTestId('pay-first-select'))
     expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
       'Same as the venue (On, guests pay when they order)',
@@ -234,26 +228,6 @@ describe('pay first in the Table manager', () => {
     )
   })
 
-  it('closes the dialog by itself once a pick has saved, focus back on the "…"', async () => {
-    const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={payFirstView()} />)
-    const button = within(cardOf(TABLE)).getByTestId('table-menu')
-    const row = await openRow(user, cardOf(TABLE))
-    await choose(user, row, 'Off, everything on the bill')
-    await waitFor(() => expect(screen.queryByTestId('picker-dialog')).toBeNull())
-    await waitFor(() => expect(document.activeElement).toBe(button))
-  })
-
-  it('keeps the dialog open when a save is refused', async () => {
-    vi.mocked(savePayFirstAction).mockResolvedValue({ ok: false, error: 'failed' })
-    const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={payFirstView()} />)
-    const row = await openRow(user, cardOf(TABLE))
-    await choose(user, row, 'Off, everything on the bill')
-    await waitFor(() => expect(toast.error).toHaveBeenCalled())
-    expect(screen.getByTestId('picker-dialog')).toBeTruthy()
-  })
-
   it('saves an area’s choice as a group, and Undo puts the previous choice back', async () => {
     const user = userEvent.setup({ delay: null })
     renderWithIntl(
@@ -281,7 +255,7 @@ describe('pay first in the Table manager', () => {
     vi.mocked(savePayFirstAction).mockResolvedValue({ ok: false, error: 'failed' })
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
-    const row = await openRow(user, cardOf(TABLE))
+    const row = cardRow(cardOf(TABLE))
     await choose(user, row, 'On, guests pay when they order')
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
@@ -299,7 +273,7 @@ describe('pay first in the Table manager', () => {
     vi.mocked(savePayFirstAction).mockResolvedValue({ ok: false, error: 'table_missing' })
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
-    const row = await openRow(user, cardOf(TABLE))
+    const row = cardRow(cardOf(TABLE))
     await choose(user, row, 'On, guests pay when they order')
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
@@ -312,13 +286,12 @@ describe('pay first in the Table manager', () => {
     renderWithIntl(
       <TablesPanel view={payFirstView({ table: shown({ own: true, level: 'table' }) })} />,
     )
-    const row = await openRow(user, cardOf(TABLE))
+    const row = cardRow(cardOf(TABLE))
     await choose(user, row, 'On, guests pay when they order')
     expect(savePayFirstAction).not.toHaveBeenCalled()
   })
 
-  it('gives a person without the right no item, the area line as text, and the card line', async () => {
-    const user = userEvent.setup({ delay: null })
+  it('gives a person without the right no Select, the area line as text, and the card line', async () => {
     renderWithIntl(
       <TablesPanel
         view={payFirstView({ canSet: false, table: shown({ own: true, level: 'table' }) })}
@@ -330,8 +303,6 @@ describe('pay first in the Table manager', () => {
     expect(within(cardOf(TABLE)).getByTestId('table-own-pay-first').textContent).toBe(
       'Pay first: On, guests pay when they order',
     )
-    await user.click(within(cardOf(TABLE)).getByTestId('table-menu'))
-    expect(await screen.findByTestId('toggle-hidden')).toBeTruthy()
-    expect(screen.queryByTestId('pick-pay-first')).toBeNull()
+    expect(within(cardOf(TABLE)).queryByTestId('pay-first-row')).toBeNull()
   })
 })
