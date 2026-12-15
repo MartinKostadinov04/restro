@@ -23,6 +23,9 @@ export interface DjUndo {
   readonly done: string
 }
 
+/** What the command answered, for a toast worded from what it did (#1088). */
+export type DjDetails = Extract<SongWriteResult, { ok: true }>['details']
+
 /** One write of the screen. */
 export interface DjRunSpec {
   /** A stable id built from the thing changed, so a second tap updates the same toast. */
@@ -30,7 +33,8 @@ export interface DjRunSpec {
   /** The requests this write is about: their buttons wait while it runs. */
   readonly requestIds?: readonly string[]
   readonly act: () => Promise<SongWriteResult>
-  readonly done: string
+  /** The toast's line: fixed, or worded from the answer's details. */
+  readonly done: string | ((details: DjDetails) => string)
   /** The Undo the toast offers, and for how long (a play-mark's own window). */
   readonly undo?: DjUndo
   readonly undoMs?: number
@@ -86,7 +90,7 @@ export function useDjRun(after: () => void): {
           return
         }
         const undo = spec.undo
-        toast.success(spec.done, {
+        toast.success(typeof spec.done === 'string' ? spec.done : spec.done(result.details), {
           id: spec.id,
           duration: spec.undoMs ?? DONE_MS,
           ...(undo === undefined

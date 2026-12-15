@@ -12,6 +12,7 @@
 // Tap targets are 48 px (the bar tablet's answer button, D122 §9) and the text is 16 px at the least.
 import { ChevronDownIcon, MessageSquareQuoteIcon, MoreHorizontalIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { useId } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -45,14 +46,12 @@ export interface CardActions {
 }
 
 /**
- * What a toast calls this row: the song's name, or — on a greeting, which carries no title of its
- * own (D203) — the plain word for one. A song with no title never should happen and reads as the
- * unknown one.
+ * What a toast calls a song: its name. A song with no title never should happen and reads as the
+ * unknown one. A greeting has its own toasts and never asks for a name (D203).
  */
 export function useSongName() {
   const t = useTranslations('songs')
-  return (request: DjRequest) =>
-    request.title ?? t(request.kind === 'greeting' ? 'toasts.greetingUnnamed' : 'song.unknown')
+  return (request: DjRequest) => request.title ?? t('song.unknown')
 }
 
 /** The line under a title: the artist, the guests behind it, free, and the name a guest chose. */
@@ -89,15 +88,21 @@ function PlayedAndNot({
   request,
   reasons,
   playedLabel,
+  playedAria,
   notLabel,
   notAria,
+  describedBy,
   actions,
 }: {
   request: DjRequest
   reasons: readonly DjReason[]
   playedLabel: string
+  /** The said button's accessible name, where the visible word alone does not name its subject. */
+  playedAria?: string
   notLabel: string
   notAria: string
+  /** The id of the words the pair answers: both buttons are described by them. */
+  describedBy?: string
   actions: CardActions
 }) {
   const t = useTranslations('songs')
@@ -108,6 +113,8 @@ function PlayedAndNot({
         type="button"
         className={`${WRAPS} min-w-32 flex-1 text-base`}
         disabled={waiting}
+        {...(playedAria === undefined ? {} : { 'aria-label': playedAria })}
+        {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
         data-testid="card-played"
         onClick={() => actions.played(request)}
       >
@@ -121,6 +128,7 @@ function PlayedAndNot({
             className={`${WRAPS} min-w-32 flex-1 text-base`}
             disabled={waiting}
             aria-label={notAria}
+            {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
             data-testid="card-not-played"
           >
             {notLabel}
@@ -183,6 +191,7 @@ export function SetCard({ request, actions }: { request: DjRequest; actions: Car
 export function GreetingCard({ request, actions }: { request: DjRequest; actions: CardActions }) {
   const t = useTranslations('songs')
   const attached = request.attachedTo
+  const wordsId = useId()
   return (
     <li
       className="space-y-3 rounded-lg border p-4"
@@ -203,7 +212,9 @@ export function GreetingCard({ request, actions }: { request: DjRequest; actions
               {t('greetings.withSong', { song: attached.title ?? t('song.unknown') })}
             </p>
           )}
-          {request.greetingText === null ? null : <GreetingText text={request.greetingText} />}
+          {request.greetingText === null ? null : (
+            <GreetingText text={request.greetingText} id={wordsId} />
+          )}
           <Meta request={request} />
         </div>
       </div>
@@ -211,8 +222,10 @@ export function GreetingCard({ request, actions }: { request: DjRequest; actions
         request={request}
         reasons={GREETING_REASONS}
         playedLabel={t('greetings.read')}
+        playedAria={t('greetings.readFor')}
         notLabel={t('greetings.notRead')}
         notAria={t('greetings.notReadFor')}
+        {...(request.greetingText === null ? {} : { describedBy: wordsId })}
         actions={actions}
       />
     </li>
