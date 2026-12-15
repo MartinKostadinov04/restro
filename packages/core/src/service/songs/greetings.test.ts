@@ -178,8 +178,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -187,7 +186,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       {
         type: 'song_settings.set',
         requestsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         sameSongMinutes: 0,
         releaseMinutes: RELEASE_MINUTES,
       },
@@ -476,12 +475,11 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: null,
+        greetingMinor: null,
       },
       person(ownerId),
     )
-    await accepted({ type: 'song_settings.set', freeStandaloneGreetingsOn: true }, person(ownerId))
+    await accepted({ type: 'song_settings.set', freeGreetingsOn: true }, person(ownerId))
     const free = await orderGreeting('jan', 'Free words from Jan')
     const [given] = await rows(
       `select r.is_free, r.amount_minor::int as amount,

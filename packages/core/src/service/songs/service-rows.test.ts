@@ -161,8 +161,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -170,8 +169,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         releaseMinutes: 90,
         // The same song may be asked for again at once: this file is about the rows, not the
         // cooldown, which a venue may set to nothing (D171).
@@ -429,8 +427,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
         {
           type: 'song_prices.set',
           requestMinor: 100,
-          tiedGreetingMinor: 100,
-          freeGreetingMinor: 100,
+          greetingMinor: 100,
         },
         person(djId),
       ),

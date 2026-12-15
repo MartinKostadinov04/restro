@@ -110,10 +110,9 @@ describe.skipIf(!hasDatabase)('an attachment and its backing (as the restro_app 
         type: 'song_prices.set',
         requestMinor: 500,
         // The greeting's price and switch are the ones every version of this command has read, so
-        // nothing here turns on #1086's own collapse of the pairs beside them: what this file is
-        // about is the backing behind an attachment and nothing else.
-        tiedGreetingMinor: null,
-        freeGreetingMinor: 300,
+        // #1089's collapse of the pairs beside them turns nothing here: what this file is about is
+        // the backing behind an attachment and nothing else.
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -121,7 +120,7 @@ describe.skipIf(!hasDatabase)('an attachment and its backing (as the restro_app 
       {
         type: 'song_settings.set',
         requestsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         sameSongMinutes: 0,
         releaseMinutes: 90,
       },

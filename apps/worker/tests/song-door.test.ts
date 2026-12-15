@@ -94,8 +94,7 @@ describe.skipIf(!hasDatabase)('the song door’s automatic stop (#709)', () => {
     await dj(venueId, openedAt, {
       type: 'song_prices.set',
       requestMinor: 500,
-      tiedGreetingMinor: null,
-      freeGreetingMinor: null,
+      greetingMinor: null,
     })
     await dj(venueId, openedAt, {
       type: 'song_settings.set',

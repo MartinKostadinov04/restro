@@ -33,10 +33,8 @@ type Answer = Awaited<ReturnType<typeof saveSongSettingsAction>>
 type SwitchKey =
   | 'requestsOn'
   | 'freeRequestsOn'
-  | 'tiedGreetingsOn'
-  | 'freeStandingGreetingsOn'
-  | 'freeTiedGreetingsOn'
-  | 'freeStandaloneGreetingsOn'
+  | 'greetingsOn'
+  | 'freeGreetingsOn'
   | 'showGuestNames'
 
 /** The numbers saved through `song_settings.set`, with the command's own bounds. */
@@ -53,12 +51,8 @@ const BOUNDS: Record<NumberKey | 'awaitingSetSize', { min: number; max: number }
 const NAMES: Record<SwitchKey | NumberKey | 'awaitingSetSize', string> = {
   requestsOn: 'sg_on',
   freeRequestsOn: 'sg_free',
-  // One row, two columns, until #1089 collapses each pair (D204): both of a pair go by the name of
-  // the row that writes them.
-  tiedGreetingsOn: 'sg_greet_on',
-  freeStandingGreetingsOn: 'sg_greet_on',
-  freeTiedGreetingsOn: 'sg_greet_free',
-  freeStandaloneGreetingsOn: 'sg_greet_free',
+  greetingsOn: 'sg_greet_on',
+  freeGreetingsOn: 'sg_greet_free',
   showGuestNames: 'sg_names',
   autoStopMinutes: 'sg_stop',
   sameSongMinutes: 'sg_same',
@@ -317,16 +311,12 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
    */
   const noPrice = prices === null
   /**
-   * **The venue's greeting settings, each read off the pair D169's two kinds of greeting left**
-   * (D204, #1089, #1086). A greeting is one order at one price now (D203), so the owner has one
-   * switch, one price and one give-away switch; the table still has two of each until #1089 renames
-   * them, and the service reads each pair exactly as these three do. Writing is the mirror: every
-   * row below writes both of its columns, so the column this screen no longer shows carries no
-   * stale choice into that rename.
+   * **The venue's greeting settings** (D203, D204): a greeting is one order at one price, so the
+   * owner has one switch, one price and one give-away switch, and the venue's record has one of
+   * each (migration 0087).
    */
-  const greetingsOn = settings.tiedGreetingsOn || settings.freeStandingGreetingsOn
-  const greetingMinor =
-    prices === null ? null : (prices.tiedGreetingMinor ?? prices.freeGreetingMinor)
+  const greetingsOn = settings.greetingsOn
+  const greetingMinor = prices?.greetingMinor ?? null
   /**
    * The give-away switch decides something exactly here: with no price for a greeting, the choice
    * is between giving one away and refusing it, never charging for it (D196). It is the greeting's
@@ -338,16 +328,16 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   /**
    * What the venue last charged for a greeting, where it has taken its price away (#999). An owner
    * who said songs are free tonight did not say forget what a greeting costs, and clearing lost
-   * nothing: the ended price row keeps both amounts. So setting a price again sends these rather
-   * than nulls. Null while a price stands, since `prices` carries them then.
+   * nothing: the ended price row keeps the amount. So setting a price again sends it rather than a
+   * null. Null while a price stands, since `prices` carries it then.
    *
    * **The remembering is this screen's, deliberately, and not `song_prices.set`'s.** A command that
    * substituted remembered values for the nulls it was given would make "take no greeting" and
    * "take what you took before" the same request, and the one write path should mean what it says.
    * The cost of that choice, which the ticket's title hides: a caller that sets a price without
-   * going through this panel still sends nulls, and nothing brings the greeting prices back.
+   * going through this panel still sends nulls, and nothing brings the greeting price back.
    */
-  const before = settings.greetingPricesBefore
+  const before = settings.greetingPriceBefore
 
   /**
    * The refusals this screen words itself. `no_price` is the greeting price asked for with no
@@ -365,23 +355,6 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
       // The switch shows the saved value again when the save was refused.
       onFail: revert,
       undo: () => saveSongSettingsAction({ venueId, [key]: previous }),
-    })
-  }
-
-  /**
-   * **A switch the owner sees once and the table keeps twice** (D204, #1086): both columns are
-   * written to the value the owner chose, because the one this screen no longer shows would
-   * otherwise keep a stale choice for #1089's rename to carry forward. Undo puts back what the row
-   * showed, which is the pair read as one: a venue that had one of them on had the row on.
-   */
-  function setPairSwitch(keys: readonly [SwitchKey, SwitchKey], next: boolean, revert: () => void) {
-    const previous = settings[keys[0]] || settings[keys[1]]
-    const both = (value: boolean) => ({ [keys[0]]: value, [keys[1]]: value })
-    run(() => saveSongSettingsAction({ venueId, ...both(next) }), {
-      done: t('sg_done', { name: t(NAMES[keys[0]]), value: t(next ? 'rs_on' : 'rs_off') }),
-      words,
-      onFail: revert,
-      undo: () => saveSongSettingsAction({ venueId, ...both(previous) }),
     })
   }
 
@@ -408,32 +381,19 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
 
   /** The prices go together: a change names the one that moved and keeps the others. */
   function setPrices(
-    next: Partial<{
-      requestMinor: number
-      tiedGreetingMinor: number | null
-      freeGreetingMinor: number | null
-    }>,
+    next: Partial<{ requestMinor: number; greetingMinor: number | null }>,
     name: string,
     shown: string,
   ) {
-    const now: {
-      requestMinor: number | null
-      tiedGreetingMinor: number | null
-      freeGreetingMinor: number | null
-    } =
+    const now: { requestMinor: number | null; greetingMinor: number | null } =
       prices === null
         ? {
-            // Setting the price again brings the greeting prices back as they were (#999), and a
+            // Setting the price again brings the greeting price back as it was (#999), and a
             // greeting price the owner cleared on purpose was already none on that row.
             requestMinor: null,
-            tiedGreetingMinor: before?.tiedGreetingMinor ?? null,
-            freeGreetingMinor: before?.freeGreetingMinor ?? null,
+            greetingMinor: before?.greetingMinor ?? null,
           }
-        : {
-            requestMinor: prices.requestMinor,
-            tiedGreetingMinor: prices.tiedGreetingMinor,
-            freeGreetingMinor: prices.freeGreetingMinor,
-          }
+        : { requestMinor: prices.requestMinor, greetingMinor: prices.greetingMinor }
     const merged = { ...now, ...next }
     if (merged.requestMinor === null) {
       // A greeting's price waits for the request's: nothing to price a greeting beside.
@@ -458,8 +418,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   function clearPrice() {
     const now = {
       requestMinor: prices?.requestMinor ?? null,
-      tiedGreetingMinor: prices?.tiedGreetingMinor ?? null,
-      freeGreetingMinor: prices?.freeGreetingMinor ?? null,
+      greetingMinor: prices?.greetingMinor ?? null,
     }
     const was = now.requestMinor
     run(() => clearSongPricesAction({ venueId }), {
@@ -607,9 +566,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           saved={greetingsOn}
           can={can}
           pending={pending}
-          onChange={(next, revert) =>
-            setPairSwitch(['tiedGreetingsOn', 'freeStandingGreetingsOn'], next, revert)
-          }
+          onChange={(next, revert) => setSwitch('greetingsOn', next, revert)}
         />
         {/* One price, whether a song is named with the greeting or not (D203). Beside the request's
             price only: with no price row there is nothing to put a greeting's price on (D196). */}
@@ -624,11 +581,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             can={can}
             pending={pending}
             onSave={(minor) =>
-              setPrices(
-                { tiedGreetingMinor: minor, freeGreetingMinor: minor },
-                t('sg_greet_price'),
-                amount(minor),
-              )
+              setPrices({ greetingMinor: minor }, t('sg_greet_price'), amount(minor))
             }
           />
         )}
@@ -641,12 +594,10 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             id="sg-greet-free"
             label={t('sg_greet_free')}
             description={t('sg_greet_free_d')}
-            saved={settings.freeTiedGreetingsOn || settings.freeStandaloneGreetingsOn}
+            saved={settings.freeGreetingsOn}
             can={can}
             pending={pending}
-            onChange={(next, revert) =>
-              setPairSwitch(['freeTiedGreetingsOn', 'freeStandaloneGreetingsOn'], next, revert)
-            }
+            onChange={(next, revert) => setSwitch('freeGreetingsOn', next, revert)}
           />
         ) : null}
       </div>

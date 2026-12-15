@@ -22,20 +22,17 @@ const Settings = z.strictObject({
   autoStopMinutes: z.number().int().min(0).max(240).optional(),
   sameSongMinutes: z.number().int().min(0).max(1440).optional(),
   releaseMinutes: z.number().int().min(5).max(720).optional(),
-  tiedGreetingsOn: z.boolean().optional(),
-  freeStandingGreetingsOn: z.boolean().optional(),
-  freeTiedGreetingsOn: z.boolean().optional(),
-  freeStandaloneGreetingsOn: z.boolean().optional(),
+  greetingsOn: z.boolean().optional(),
+  freeGreetingsOn: z.boolean().optional(),
   showGuestNames: z.boolean().optional(),
   freeRequestsPerGuest: z.number().int().min(1).max(20).optional(),
 })
 
-/** The three prices at once, in minor units (rule 8); a greeting's is null where none is taken. */
+/** Both prices at once, in minor units (rule 8); a greeting's is null where none is taken. */
 const Prices = z.strictObject({
   venueId,
   requestMinor: z.number().int().min(1).max(1_000_000),
-  tiedGreetingMinor: z.number().int().min(1).max(1_000_000).nullable(),
-  freeGreetingMinor: z.number().int().min(1).max(1_000_000).nullable(),
+  greetingMinor: z.number().int().min(1).max(1_000_000).nullable(),
 })
 
 /** Taking the price away names only the venue: there is nothing to say but which one (D196). */

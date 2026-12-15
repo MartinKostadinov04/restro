@@ -129,8 +129,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -138,8 +137,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         sameSongMinutes: 0,
       },
       person(ownerId),

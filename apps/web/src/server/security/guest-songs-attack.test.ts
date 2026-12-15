@@ -255,14 +255,14 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
     )
     await owner.query(
       `insert into restro.song_settings
-         (tenant_id, venue_id, requests_on, free_requests_on, free_standing_greetings_on,
+         (tenant_id, venue_id, requests_on, free_requests_on, greetings_on,
           show_guest_names, release_minutes, awaiting_set_size, source, actor, job_id)
        values ($1, $2, true, false, true, true, 90, 1, $3, $4, $5)`,
       [org.tenantId, at.id, ...SEED],
     )
     await owner.query(
       `insert into restro.song_prices
-         (id, tenant_id, venue_id, request_minor, free_greeting_minor,
+         (id, tenant_id, venue_id, request_minor, greeting_minor,
           currency, source, actor, job_id)
        values ($1, $2, $3, $4, $5, 'EUR', $6, $7, $8)`,
       [newId('pl'), org.tenantId, at.id, REQUEST_MINOR, GREETING_MINOR, ...SEED],

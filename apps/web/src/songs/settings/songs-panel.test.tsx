@@ -38,29 +38,25 @@ const DEFAULTS = {
   autoStopMinutes: 30,
   sameSongMinutes: 30,
   releaseMinutes: 90,
-  tiedGreetingsOn: false,
-  freeStandingGreetingsOn: false,
-  // The give-away pair, read and written as one by the screen and off by default like the rest
-  // (D196 on D169; D204 collapses the two into one in #1089).
-  freeTiedGreetingsOn: false,
-  freeStandaloneGreetingsOn: false,
+  greetingsOn: false,
+  // The give-away switch, off by default like the rest (D196, D204).
+  freeGreetingsOn: false,
   showGuestNames: true,
   freeRequestsPerGuest: 1,
-  greetingPricesBefore: null,
+  greetingPriceBefore: null,
 }
 
 /** A venue that has set a price: the paid venue of D162. */
 const PRICED = {
   requestMinor: 500,
-  tiedGreetingMinor: null,
-  freeGreetingMinor: null,
+  greetingMinor: null,
   currency: 'EUR',
 } satisfies NonNullable<SongsSettingsView['settings']['prices']>
 
-/** The same venue once it has set what a greeting costs: one price, on the column D204 keeps. */
+/** The same venue once it has set what a greeting costs: the one price D204 leaves it. */
 const PRICED_GREETING = {
   ...PRICED,
-  tiedGreetingMinor: 200,
+  greetingMinor: 200,
 } satisfies NonNullable<SongsSettingsView['settings']['prices']>
 
 function view(
@@ -150,23 +146,18 @@ describe('Settings › Song requests (#529)', () => {
       expect(saveSongPricesAction).toHaveBeenCalledWith({
         venueId: VENUE,
         requestMinor: 550,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: null,
+        greetingMinor: null,
       }),
     )
   })
 
-  // **Setting a price again brings the greeting prices back** (#999). The owner said songs are
-  // free tonight; they did not say forget what a greeting costs. The values were never lost — the
-  // ended `song_prices` row keeps them — so the screen offers them back rather than sending nulls
+  // **Setting a price again brings the greeting price back** (#999). The owner said songs are
+  // free tonight; they did not say forget what a greeting costs. The value was never lost — the
+  // ended `song_prices` row keeps it — so the screen offers it back rather than sending a null
   // and making an owner retype what they charged.
-  it('sends back the greeting prices the venue last charged, where it has taken its price away', async () => {
+  it('sends back the greeting price the venue last charged, where it has taken its price away', async () => {
     renderWithIntl(
-      <SongsPanel
-        view={view(true, null, {
-          greetingPricesBefore: { tiedGreetingMinor: 300, freeGreetingMinor: 400 },
-        })}
-      />,
+      <SongsPanel view={view(true, null, { greetingPriceBefore: { greetingMinor: 300 } })} />,
     )
     await userEvent.type(screen.getByTestId('sg-price'), '5.00')
     await userEvent.tab()
@@ -174,8 +165,7 @@ describe('Settings › Song requests (#529)', () => {
       expect(saveSongPricesAction).toHaveBeenCalledWith({
         venueId: VENUE,
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       }),
     )
   })
@@ -190,8 +180,7 @@ describe('Settings › Song requests (#529)', () => {
       expect(saveSongPricesAction).toHaveBeenCalledWith({
         venueId: VENUE,
         requestMinor: 500,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: null,
+        greetingMinor: null,
       }),
     )
   })
@@ -222,11 +211,11 @@ describe('Settings › Song requests (#529)', () => {
 
   // **A switch that is on but takes nothing.** With no greeting price set, turning greetings on
   // takes no greeting by itself: the ask refuses one unless the give-away switch is on too, and
-  // both of its columns are off by default (#990, `ask.ts`). So the description says what else is
-  // needed — and only while greetings are on, because that is the condition of the row it names.
+  // that switch is off by default (#990, `ask.ts`). So the description says what else is needed —
+  // and only while greetings are on, because that is the condition of the row it names.
   it('says what else a greeting needs where no greeting price is set', () => {
     const labels = en.ownerSettings
-    const free = renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
+    const free = renderWithIntl(<SongsPanel view={view(true, null, { greetingsOn: true })} />)
     // The description names the row it sends the owner to, by the label that row actually carries:
     // built from the live label, so renaming the switch fails this test instead of rotting here.
     expect(document.getElementById('sg-greet-description')?.textContent).toContain(
@@ -237,9 +226,7 @@ describe('Settings › Song requests (#529)', () => {
     free.unmount()
     // The case a request-price gate would get wrong (#1135): a venue charging for songs that has
     // left the greeting price empty is this venue too.
-    const priced = renderWithIntl(
-      <SongsPanel view={view(true, PRICED, { tiedGreetingsOn: true })} />,
-    )
+    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED, { greetingsOn: true })} />)
     expect(document.getElementById('sg-greet-description')?.textContent).toContain(
       labels.sg_greet_free,
     )
@@ -256,7 +243,7 @@ describe('Settings › Song requests (#529)', () => {
     expect(off.queryByTestId('sg-greet-free')).toBeNull()
     off.unmount()
     const paid = renderWithIntl(
-      <SongsPanel view={view(true, PRICED_GREETING, { tiedGreetingsOn: true })} />,
+      <SongsPanel view={view(true, PRICED_GREETING, { greetingsOn: true })} />,
     )
     expect(document.getElementById('sg-greet-description')?.textContent).toBe(labels.sg_greet_on_d)
     expect(paid.queryByTestId('sg-greet-free')).toBeNull()
@@ -369,7 +356,7 @@ describe('Settings › Song requests (#529)', () => {
   })
 
   it('shows the give-away switch once greetings are on, off by default', () => {
-    renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
+    renderWithIntl(<SongsPanel view={view(true, null, { greetingsOn: true })} />)
     expect(screen.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText('Free greetings')).toBeTruthy()
   })
@@ -379,7 +366,7 @@ describe('Settings › Song requests (#529)', () => {
   // the screen said so. The gate is the greeting's own price now, so wherever that switch decides
   // anything the owner can see it and change it.
   it('shows the give-away switch beside a request price while the greeting price is empty (#1135)', () => {
-    const over = { tiedGreetingsOn: true, freeTiedGreetingsOn: true }
+    const over = { greetingsOn: true, freeGreetingsOn: true }
     const empty = renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
     expect(empty.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
     empty.unmount()
@@ -389,95 +376,59 @@ describe('Settings › Song requests (#529)', () => {
     expect(screen.getByTestId('sg-greet').getAttribute('aria-checked')).toBe('true')
   })
 
-  // **One row, two columns** (D204, #1086), until #1089 renames the survivor. The row reads the
-  // pair as one and writes both, so the column this screen no longer shows carries no stale choice
-  // into that rename.
-  it('shows greetings on where either column is on', () => {
-    const tied = renderWithIntl(<SongsPanel view={view(true, PRICED, { tiedGreetingsOn: true })} />)
-    expect(tied.getByTestId('sg-greet').getAttribute('aria-checked')).toBe('true')
-    tied.unmount()
-    renderWithIntl(<SongsPanel view={view(true, PRICED, { freeStandingGreetingsOn: true })} />)
-    expect(screen.getByTestId('sg-greet').getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('writes both greeting columns from the one switch', async () => {
+  it('writes the greeting switch the owner turned on', async () => {
     renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
     await userEvent.click(screen.getByTestId('sg-greet'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
       }),
     )
     expect(toast.success).toHaveBeenCalled()
   })
 
-  // Turning a half-on pair off must clear both columns, or the one off screen keeps this venue's
-  // greetings on through #1089's rename.
-  it('clears both greeting columns where only one of the pair was on', async () => {
-    renderWithIntl(<SongsPanel view={view(true, PRICED, { freeStandingGreetingsOn: true })} />)
+  // And turning it off writes the venue's one switch off: the row shows what the venue saved, so
+  // an owner who had greetings on turns them off from here.
+  it('turns greetings off at a venue that had them on', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED, { greetingsOn: true })} />)
     await userEvent.click(screen.getByTestId('sg-greet'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        tiedGreetingsOn: false,
-        freeStandingGreetingsOn: false,
+        greetingsOn: false,
       }),
     )
   })
 
-  // The give-away pair is read the same way as the pair above, and for the same reason: either
-  // column on means this venue gives a greeting away, so the row says on. The column this screen
-  // no longer shows is the one #1089's rename would otherwise lose.
-  it('shows the give-away switch on where either column is on', () => {
-    const tied = renderWithIntl(
-      <SongsPanel view={view(true, null, { tiedGreetingsOn: true, freeTiedGreetingsOn: true })} />,
-    )
-    expect(tied.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
-    tied.unmount()
-    renderWithIntl(
-      <SongsPanel
-        view={view(true, null, { tiedGreetingsOn: true, freeStandaloneGreetingsOn: true })}
-      />,
-    )
-    expect(screen.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('writes both give-away columns from the one switch', async () => {
-    renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
+  it('writes the give-away switch the owner turned on', async () => {
+    renderWithIntl(<SongsPanel view={view(true, null, { greetingsOn: true })} />)
     await userEvent.click(screen.getByTestId('sg-greet-free'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        freeTiedGreetingsOn: true,
-        freeStandaloneGreetingsOn: true,
+        freeGreetingsOn: true,
       }),
     )
     expect(toast.success).toHaveBeenCalled()
   })
 
-  // Turning a half-on give-away pair off must clear both columns, or the one off screen keeps this
-  // venue giving greetings away through #1089's rename.
-  it('clears both give-away columns where only one of the pair was on', async () => {
+  // And off, from a venue that was giving greetings away.
+  it('turns the give-away switch off at a venue that had it on', async () => {
     renderWithIntl(
-      <SongsPanel
-        view={view(true, null, { tiedGreetingsOn: true, freeStandaloneGreetingsOn: true })}
-      />,
+      <SongsPanel view={view(true, null, { greetingsOn: true, freeGreetingsOn: true })} />,
     )
     await userEvent.click(screen.getByTestId('sg-greet-free'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        freeTiedGreetingsOn: false,
-        freeStandaloneGreetingsOn: false,
+        freeGreetingsOn: false,
       }),
     )
   })
 
-  // One price for a greeting with a song and without (D203, D204): written to both columns, and
-  // read back off the one that survives #1089.
-  it('writes one greeting price to both columns', async () => {
+  // One price for a greeting with a song and without (D203, D204), on the venue's one column.
+  it('writes the one greeting price the owner typed', async () => {
     renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
     await userEvent.type(screen.getByTestId('sg-greet-price'), '2.00')
     await userEvent.tab()
@@ -485,8 +436,7 @@ describe('Settings › Song requests (#529)', () => {
       expect(saveSongPricesAction).toHaveBeenCalledWith({
         venueId: VENUE,
         requestMinor: 500,
-        tiedGreetingMinor: 200,
-        freeGreetingMinor: 200,
+        greetingMinor: 200,
       }),
     )
   })
@@ -494,16 +444,6 @@ describe('Settings › Song requests (#529)', () => {
   it('shows the greeting price a venue has set', () => {
     renderWithIntl(<SongsPanel view={view(true, PRICED_GREETING)} />)
     expect((screen.getByTestId('sg-greet-price') as HTMLInputElement).value).toBe('2.00')
-  })
-
-  // **Which of the two the row reads**, where a venue set them apart before D204 made them one
-  // price: the tied one, the price a guest attaching a greeting to a song is quoted today, and so
-  // the value #1089 keeps. With both columns holding the same number the read order cannot be
-  // seen, and a row reading the wrong one would pass; these two disagree on purpose.
-  it('reads the tied column where the two prices a venue set apart disagree', () => {
-    const apart = { ...PRICED, tiedGreetingMinor: 300, freeGreetingMinor: 400 }
-    renderWithIntl(<SongsPanel view={view(true, apart)} />)
-    expect((screen.getByTestId('sg-greet-price') as HTMLInputElement).value).toBe('3.00')
   })
 
   it('keeps a number out of range and says so, saving nothing', async () => {

@@ -363,18 +363,14 @@ export interface GuestSongsRead {
     readonly currency: string
   } | null
   /**
-   * The venue takes greetings at all (D169's switch). A greeting is one order whether a song of
-   * theirs is named with it or not (D203), so there is one switch and one price on this screen —
-   * and one of each in the venue's record once #1089 has collapsed what D169's two kinds left
-   * (D204). Until then either of the two switches offers greetings and either price may hold the
-   * one value, read here exactly as the order command reads them, so what the phone quotes is what
-   * the order is written at.
+   * The venue takes greetings at all. A greeting is one order whether a song of theirs is named
+   * with it or not (D203), so there is one switch and one price on this screen, and one of each in
+   * the venue's record (D204).
    */
   readonly freeStandingGreetings: boolean
   /**
-   * Whether a greeting may be given at no charge where no price is set (D196); off by default.
-   * Either of the venue's two switches says so until #1089 collapses them: each carried the rule
-   * for one of D169's kinds, and D203 merged the kinds (D204).
+   * Whether a greeting may be given at no charge where no price is set (D196); off by default. The
+   * venue has one such switch, over greetings as one kind (D203, D204).
    */
   readonly freeStandaloneGreetings: boolean
   /** The venue has opened the second door: a guest may choose a free request beside a price (D162). */
@@ -661,16 +657,13 @@ export async function readGuestSongs(
           ? null
           : {
               requestMinor: price.requestMinor,
-              // The tied price is the one that stands (D204): what a guest attaching a greeting to
-              // a song is quoted today, and so the value #1089 keeps. The order command prices from
-              // the same pair in the same order, which is what makes this a quote and not a guess.
-              freeGreetingMinor: price.tiedGreetingMinor ?? price.freeGreetingMinor,
+              // The venue's one greeting price (D204), which the order command prices from too:
+              // that is what makes this a quote and not a guess.
+              freeGreetingMinor: price.greetingMinor,
               currency: price.currency,
             },
-      freeStandingGreetings:
-        settings?.tiedGreetingsOn === true || settings?.freeStandingGreetingsOn === true,
-      freeStandaloneGreetings:
-        settings?.freeTiedGreetingsOn === true || settings?.freeStandaloneGreetingsOn === true,
+      freeStandingGreetings: settings?.greetingsOn === true,
+      freeStandaloneGreetings: settings?.freeGreetingsOn === true,
       freeRequests: freeDoorOpen,
       livePaid,
       showNames: settings?.showGuestNames !== false,

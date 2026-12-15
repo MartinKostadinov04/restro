@@ -157,18 +157,17 @@ async function write(
 ) {
   await owner.query(
     `insert into restro.song_settings
-       (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
-        release_minutes, free_standing_greetings_on, free_tied_greetings_on,
-        free_standalone_greetings_on, awaiting_set_size, source, actor, job_id)
-     values ($1, $2, true, false, true, true, 90, $6, $6, $6, $7, $3, $4, $5)`,
+       (tenant_id, venue_id, requests_on, free_requests_on, greetings_on, show_guest_names,
+        release_minutes, free_greetings_on, awaiting_set_size, source, actor, job_id)
+     values ($1, $2, true, false, true, true, 90, $6, $7, $3, $4, $5)`,
     [tenantId, venueId, ...SEED, freeGreetings, fullSet ? 1 : 3],
   )
   if (!noPrice) {
     await owner.query(
       `insert into restro.song_prices
-         (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor, currency,
+         (id, tenant_id, venue_id, request_minor, greeting_minor, currency,
           source, actor, job_id)
-       values ($1, $2, $3, 500, 300, null, 'EUR', $4, $5, $6)`,
+       values ($1, $2, $3, 500, 300, 'EUR', $4, $5, $6)`,
       [newId('pl'), tenantId, venueId, ...SEED],
     )
   }

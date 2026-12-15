@@ -709,8 +709,7 @@ export const ATTACKS: readonly Attack[] = [
       songSettings.saveSongPricesAction({
         venueId: v.venues[0].id,
         requestMinor: 1,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: null,
+        greetingMinor: null,
       }),
   },
   {

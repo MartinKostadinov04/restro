@@ -6,7 +6,7 @@
 //
 // The permissions are D171's, and there are only two keys:
 // - `songs.queue` — the DJ's night: the play-marks and their undo, the one-tap refusals, and how
-//   many requests sit with him at once ("adjustable from the DJ's own screen as well, because the
+//   many requests sit with them at once ("adjustable from the DJ's own screen as well, because the
 //   person who knows the number is the DJ"). A greeting needs no key of its own: marking one said
 //   is `songs.mark_played` and refusing it `songs.mark_not_played`, the same two taps (D203);
 // - `settings.songs` — the venue's settings and its prices; settings-class, so a PIN on a shared
@@ -344,10 +344,8 @@ export const SONG_COMMANDS = {
       autoStopMinutes: z.number().int().min(0).max(240).optional(),
       sameSongMinutes: z.number().int().min(0).max(1440).optional(),
       releaseMinutes: z.number().int().min(5).max(720).optional(),
-      tiedGreetingsOn: z.boolean().optional(),
-      freeStandingGreetingsOn: z.boolean().optional(),
-      freeTiedGreetingsOn: z.boolean().optional(),
-      freeStandaloneGreetingsOn: z.boolean().optional(),
+      greetingsOn: z.boolean().optional(),
+      freeGreetingsOn: z.boolean().optional(),
       showGuestNames: z.boolean().optional(),
       freeRequestsPerGuest: z.number().int().min(1).max(20).optional(),
     }),
@@ -363,8 +361,7 @@ export const SONG_COMMANDS = {
     schema: z.strictObject({
       type: z.literal('song_prices.set'),
       requestMinor: minor.min(1),
-      tiedGreetingMinor: minor.min(1).nullable(),
-      freeGreetingMinor: minor.min(1).nullable(),
+      greetingMinor: minor.min(1).nullable(),
     }),
     origins: ['staff'],
     permission: 'settings.songs',
