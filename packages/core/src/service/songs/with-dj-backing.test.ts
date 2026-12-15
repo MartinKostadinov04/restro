@@ -546,7 +546,8 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       is_free: false,
       amount_minor: GREETING_MINOR,
       // `amount_minor` alone says what this hold is for, now that a greeting is its own order:
-      // nothing writes `greeting_minor` any more, so the row keeps the column's default (#1119).
+      // nothing records a share in `greeting_minor` any more, so the row keeps the column's
+      // default (#1119).
       greeting_minor: 0,
     })
     expect(await paymentOf(greeting.id, 'hris')).toMatchObject({
