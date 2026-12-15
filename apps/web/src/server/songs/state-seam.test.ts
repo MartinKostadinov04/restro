@@ -60,8 +60,8 @@ describe.skipIf(!hasDatabase)('GET /api/songs on a real venue (as the restro_app
     for (const night of NIGHTS) {
       await owner.query(
         `insert into restro.song_nights
-           (tenant_id, venue_id, service_date, requests_open, source, actor, job_id)
-         values ($1, $2, $3, true, ${seeded})`,
+           (tenant_id, venue_id, service_date, requests_open, opened_at, source, actor, job_id)
+         values ($1, $2, $3, true, now(), ${seeded})`,
         [tenant, venueId, night],
       )
     }
