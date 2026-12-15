@@ -244,12 +244,19 @@ export function moduleOfSection(
     : SETTINGS_MODULE_OF[section]
 }
 
-/** The section a module's "Settings" opens: Hours first wherever it is shown. */
+/**
+ * The section a module's "Settings" opens, when no `?section=` is asked for: Hours wherever it is
+ * shown, except in Ordering's Settings while the venue has no day opened (`rights.hoursOpened` is
+ * false): hours are optional then and gate nothing, so it opens on Ordering, which tonight needs.
+ * The row keeps its order (Hours first); only this default moves. Where `hoursOpened` is not
+ * known, Hours opens, as before.
+ */
 export function firstSectionOf(
   module: SettingsModule,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
 ): SettingsSectionValue {
-  return moduleOfSection('hours', rights) === module ? 'hours' : FIRST_SECTION_OF[module]
+  if (moduleOfSection('hours', rights) !== module) return FIRST_SECTION_OF[module]
+  return module === 'ordering' && rights.hoursOpened === false ? 'ordering' : 'hours'
 }
 
 /**
@@ -261,6 +268,17 @@ export function hoursScreenOf(
 ): SettingsVenueScreen | null {
   const module = hoursModuleOf(modules)
   return module === null ? null : SETTINGS_SCREEN_OF[module]
+}
+
+/**
+ * The query that opens Hours on `hoursScreenOf`'s screen: none where Hours is what that screen
+ * opens on, `?section=hours` in Ordering's Settings while no day is opened (#1137).
+ */
+export function hoursQueryOf(
+  modules: Pick<VenueModules, 'ordering' | 'reservations'>,
+  hoursOpened: boolean,
+): VenuePathQuery {
+  return settingsQueryOf('hours', undefined, { ...NO_SETTINGS_RIGHTS, modules, hoursOpened })
 }
 
 /** The section shown when `?section=` is absent or unknown (an unoffered one opens its module's first). */
@@ -283,6 +301,11 @@ export interface SettingsRights {
    */
   readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'> &
     Partial<Pick<VenueModules, 'song_requests'>>
+  /**
+   * The venue's ordering hours have at least one open day (`hoursConfigured`). False opens
+   * Ordering's Settings on Ordering instead of Hours; left out, Hours opens, as before.
+   */
+  readonly hoursOpened?: boolean
 }
 
 /** No rights: what the Settings tab assumes until the page has read them. */
@@ -510,12 +533,15 @@ export function screenAddressRedirect(
  * subtab the Design page (D129), the Integration tab Settings › General, the Publishing tab Settings
  * › Publish (D97), a Settings section its module's Settings (D156), an unknown tab and no tab at
  * all the Studio. Hours goes where the venue's modules show it (`hoursScreenOf`, D155, #461), and
- * to the venue's own Settings when neither module is on. What the person may open there is that
- * screen's guard's to decide, after this.
+ * to the venue's own Settings when neither module is on. `hoursOpened` is whether the venue has a
+ * day opened: without one an old Hours link keeps `?section=hours`, Ordering's Settings opening on
+ * Ordering then (#1137). What the person may open there is that screen's guard's to decide, after
+ * this.
  */
 export function legacyVenueAddress(
   query: VenueQuery,
   modules: Pick<VenueModules, 'ordering' | 'reservations'> = MODULES_BEFORE_THE_SWITCH,
+  hoursOpened?: boolean,
 ): VenueAddress {
   const requested = oneOf(query, 'tab')
   if (requested === 'design') return plainScreenAddress('design', query)
@@ -527,7 +553,7 @@ export function legacyVenueAddress(
       : requested === 'publishing'
         ? 'publish'
         : oneOf(query, 'section')
-  const rights: SettingsRights = { ...NO_SETTINGS_RIGHTS, modules }
+  const rights: SettingsRights = { ...NO_SETTINGS_RIGHTS, modules, hoursOpened }
   const known = isSettingsSection(asked) ? asked : FIRST_SECTION_OF.venue
   // Hours with neither module on is shown nowhere: the venue's own Settings, not a 404.
   const section = moduleOfSection(known, rights) === null ? FIRST_SECTION_OF.venue : known

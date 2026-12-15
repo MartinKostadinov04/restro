@@ -121,7 +121,7 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
                 chunks
               ) : (
                 <Link
-                  href={venuePath(view.venueId, view.hoursScreen)}
+                  href={venuePath(view.venueId, view.hoursScreen, view.hoursQuery)}
                   className="tap-area underline underline-offset-2"
                   data-testid="rs-hours-link"
                 >

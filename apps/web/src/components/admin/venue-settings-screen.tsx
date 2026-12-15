@@ -1,6 +1,8 @@
 // A module's Settings, or the venue's own (D156), each a screen of its own (#460): what the person
 // holds there decides the sections they see (#87), and every command checks it again. Only the open
 // section reads its data; the others are skeletons until chosen (`?section=`, D97).
+
+import { hoursConfigured, readOrderingSettings } from '@restro/core'
 import { Suspense } from 'react'
 
 import { VenueSettingsGeneral } from '@/components/admin/venue-settings-general'
@@ -74,6 +76,8 @@ export async function openSettingsScreen(
     paying: !access.sharedDevice && payingHere,
     // Where Hours is shown follows the modules that are on (D155, #461).
     modules: context.viewer.modules,
+    // Hours are optional: with no day opened, Ordering's Settings opens on Ordering (#1137).
+    hoursOpened: hoursConfigured(readOrderingSettings(venue.settings).serviceHours),
   }
   // One address per screen (C9): an unoffered section lands on its module's first, an unknown one
   // on this screen's first, with the address saying so (lane 5 S26).
