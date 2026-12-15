@@ -1347,10 +1347,15 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   // and either prices one or gives that kind away (D196); the refused line's button follows the
   // same condition (D169). The greeting's own price is the one asked, never the song's: the order
   // reads that one too, and a venue may have set a song price with no greeting price.
+  // **A payment account is asked only of a greeting that has a price** (#1142): a greeting given
+  // away takes no money, and the order accepts it without an account, so the song's `canAsk` is
+  // not this panel's gate.
+  const greetingPriced = state !== null && state.price?.freeGreetingMinor != null
   const greetingsOn =
-    canAsk &&
+    state !== null &&
+    open &&
     state.freeStandingGreetings &&
-    (state.price?.freeGreetingMinor != null || state.freeStandaloneGreetings)
+    (greetingPriced ? state.canPay : state.freeStandaloneGreetings)
   const page = useRef<HTMLElement>(null)
   const picked = songs.picked
   const wasPicked = useRef(picked !== null)

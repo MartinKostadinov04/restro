@@ -86,49 +86,52 @@ function draw(locale: Locale, state: SongsState): void {
   render(<EditorialMarketSongs view={{ ...richView(), locale }} songs={bind(state)} />)
 }
 
-describe.each(LANGUAGES)('the greeting panel gate with a song price, in %s (#1142)', (_n, locale) => {
-  const words = stringsFor(locale).songs
+describe.each(LANGUAGES)(
+  'the greeting panel gate with a song price, in %s (#1142)',
+  (_n, locale) => {
+    const words = stringsFor(locale).songs
 
-  function expectFreeGreetingPanel(): void {
-    const panel = screen.getByRole('region', { name: words.greetingOnly.title })
-    expect(screen.getByLabelText(words.greetingOnly.label)).toBeTruthy()
-    expect(panel.textContent).toContain(words.greetingOnly.hintFree)
-    expect(panel.textContent ?? '').not.toMatch(MONEY)
-  }
+    function expectFreeGreetingPanel(): void {
+      const panel = screen.getByRole('region', { name: words.greetingOnly.title })
+      expect(screen.getByLabelText(words.greetingOnly.label)).toBeTruthy()
+      expect(panel.textContent).toContain(words.greetingOnly.hintFree)
+      expect(panel.textContent ?? '').not.toMatch(MONEY)
+    }
 
-  it('row 1: song priced, greeting given away, no account: the free panel is drawn', () => {
-    draw(locale, BASE)
-    expectFreeGreetingPanel()
-    // The song side is still closed: the notice stays and no search is offered.
-    expect(screen.getByText(words.cannotPay)).toBeTruthy()
-    expect(document.querySelector('[data-song-search]')).toBeNull()
-  })
-
-  it('row 2: the same venue with an account connected: the free panel is drawn as before', () => {
-    draw(locale, { ...BASE, canPay: true })
-    expectFreeGreetingPanel()
-    expect(screen.queryByText(words.cannotPay)).toBeNull()
-    expect(document.querySelector('[data-song-search]')).not.toBeNull()
-  })
-
-  it('row 3: a priced greeting with no account stays hidden, the notice stays', () => {
-    draw(locale, {
-      ...BASE,
-      price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
+    it('row 1: song priced, greeting given away, no account: the free panel is drawn', () => {
+      draw(locale, BASE)
+      expectFreeGreetingPanel()
+      // The song side is still closed: the notice stays and no search is offered.
+      expect(screen.getByText(words.cannotPay)).toBeTruthy()
+      expect(document.querySelector('[data-song-search]')).toBeNull()
     })
-    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
-    expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
-    expect(screen.getByText(words.cannotPay)).toBeTruthy()
-  })
 
-  it('row 4: no song price, no account, greetings given away: the free panel is drawn', () => {
-    draw(locale, { ...BASE, price: null })
-    expectFreeGreetingPanel()
-    expect(screen.queryByText(words.cannotPay)).toBeNull()
-  })
+    it('row 2: the same venue with an account connected: the free panel is drawn as before', () => {
+      draw(locale, { ...BASE, canPay: true })
+      expectFreeGreetingPanel()
+      expect(screen.queryByText(words.cannotPay)).toBeNull()
+      expect(document.querySelector('[data-song-search]')).not.toBeNull()
+    })
 
-  it('row 1 with the give-away switch off: no panel, so the fix opens nothing the venue shut', () => {
-    draw(locale, { ...BASE, freeStandaloneGreetings: false })
-    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
-  })
-})
+    it('row 3: a priced greeting with no account stays hidden, the notice stays', () => {
+      draw(locale, {
+        ...BASE,
+        price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
+      })
+      expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
+      expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
+      expect(screen.getByText(words.cannotPay)).toBeTruthy()
+    })
+
+    it('row 4: no song price, no account, greetings given away: the free panel is drawn', () => {
+      draw(locale, { ...BASE, price: null })
+      expectFreeGreetingPanel()
+      expect(screen.queryByText(words.cannotPay)).toBeNull()
+    })
+
+    it('row 1 with the give-away switch off: no panel, so the fix opens nothing the venue shut', () => {
+      draw(locale, { ...BASE, freeStandaloneGreetings: false })
+      expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
+    })
+  },
+)
