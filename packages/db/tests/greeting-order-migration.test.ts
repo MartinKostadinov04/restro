@@ -14,6 +14,13 @@
 //     settled and a greeting order's own hold are left exactly as they are;
 //   - every check the migration adds or replaces refuses what it is there to refuse, by name.
 //
+// It is replayed twice: by a superuser, as a developer's machine and CI have, and by an owner that
+// cannot bypass row-level security, as a hosted database has (`packages/db/CLAUDE.md`, Backfills;
+// `backfill-owner-migration.test.ts` holds the same pair for 0029 and 0037). The second is what
+// makes step 2b's `NO FORCE` wrap worth anything: under forced row-level security that owner
+// matches no row, so a wrap that closes before the step leaves the money exactly as it was and
+// says nothing about it. The seed and every reading of the result run as the superuser either way.
+//
 // Foreign keys are off for the seed and the inserts (`session_replication_role`): the row shapes
 // and the checks are what is under test, and the attachment's own foreign key is the tenant pair
 // every reference of this table uses. Whose song a greeting may name is the command's to refuse
@@ -68,15 +75,23 @@ const WORDS_BACKING = 'sb_bbbbbbbbbbbbbbbbbbbbbb'
 const TAKEN_BACKING = 'sb_cccccccccccccccccccccc'
 const GREETING_BACKING = 'sb_dddddddddddddddddddddd'
 
-describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order (#1086)', () => {
-  const database = `restro_greet_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+describe.skipIf(!hasDatabase).each([
+  { owner: 'a superuser', bypasses: true },
+  { owner: 'an owner that cannot bypass row-level security', bypasses: false },
+])('the migration that makes a greeting its own order, replayed by $owner', ({ bypasses }) => {
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
+  const database = `restro_greet_${suffix}`
+  const role = `restro_greet_${suffix}`
+  const password = randomUUID()
   const before = migrationsFolder(false)
   const through = migrationsFolder(true)
   let admin: pg.Client
   let client: pg.Client
+  let owner: pg.Client
 
+  /** The migrations run as the owner under test; the seed and the readings as the superuser. */
   const migrateTo = (folder: string) =>
-    migrate(drizzle({ client }), {
+    migrate(drizzle({ client: owner }), {
       migrationsFolder: folder,
       migrationsSchema: 'drizzle',
       migrationsTable: '__drizzle_migrations',
@@ -182,11 +197,28 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
   beforeAll(async () => {
     admin = new pg.Client({ connectionString: ownerDatabaseUrl() })
     await admin.connect()
-    await admin.query(`create database ${database}`)
+    if (bypasses) {
+      await admin.query(`create database ${database}`)
+    } else {
+      // A scratch role for this test only: nothing in the app uses an owner like it.
+      await admin.query(
+        `create role ${role} login nosuperuser nobypassrls nocreaterole nocreatedb password '${password}'`,
+      )
+      await admin.query(`create database ${database} owner ${role}`)
+    }
     const url = new URL(ownerDatabaseUrl())
     url.pathname = `/${database}`
     client = new pg.Client({ connectionString: url.toString() })
     await client.connect()
+    if (bypasses) {
+      owner = client
+    } else {
+      const ownerUrl = new URL(url.toString())
+      ownerUrl.username = role
+      ownerUrl.password = encodeURIComponent(password)
+      owner = new pg.Client({ connectionString: ownerUrl.toString() })
+      await owner.connect()
+    }
     await migrateTo(before)
     await client.query('set session_replication_role = replica')
     // The three shapes the old model allowed, and the one the clean-up must not touch. The tied
@@ -213,18 +245,31 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
     await insertOldSupport(WORDS_BACKING, PLAIN, 4, 400, 400, 'held')
     await insertOldSupport(TAKEN_BACKING, PLAIN, 5, 800, 300, 'captured')
     await insertOldSupport(GREETING_BACKING, GREETING, 6, 300, 300, 'held')
+    // `supporters` is the count of the guests standing behind a song (D166), and two stand behind
+    // the plain one: the guest who bought words on it, and the guest whose money was already
+    // taken. Step 2b takes the first of those backings back, so the count comes down with it.
+    await client.query('update restro.song_requests set supporters = 2 where id = $1', [PLAIN])
     await migrateTo(through)
   }, 180_000)
 
   afterAll(async () => {
+    if (!bypasses) await owner?.end()
     await client?.end()
     if (admin !== undefined) {
       await admin.query(`drop database if exists ${database} with (force)`)
+      if (!bypasses) await admin.query(`drop role if exists ${role}`)
       await admin.end()
     }
     rmSync(before, { recursive: true, force: true })
     rmSync(through, { recursive: true, force: true })
   }, 60_000)
+
+  it('is the owner it says it is (the run would prove nothing otherwise)', async () => {
+    const { rows } = await owner.query<{ bypass: boolean }>(
+      'select rolsuper or rolbypassrls as bypass from pg_roles where rolname = current_user',
+    )
+    expect(rows[0]?.bypass).toBe(bypasses)
+  })
 
   it('clears the words a song row may no longer carry, and leaves the rest of that row alone', async () => {
     const { rows } = await client.query<Record<string, unknown>>(
@@ -435,6 +480,18 @@ describe.skipIf(!hasDatabase)('the migration that makes a greeting its own order
         payment_state: 'held',
         held: 300,
       },
+    ])
+    // A backing taken back is one guest fewer behind the song. `supporters` is what the queue is
+    // ordered by (D166), so a row withdrawn here without the count coming down would hold the song
+    // above songs that really do have more guests behind them.
+    const counts = await client.query<{ id: string; supporters: number }>(
+      'select id, supporters from restro.song_requests where id = any($1) order by id',
+      [[GREETING, PLAIN, TIED]],
+    )
+    expect(counts.rows).toEqual([
+      { id: GREETING, supporters: 1 },
+      { id: PLAIN, supporters: 1 },
+      { id: TIED, supporters: 1 },
     ])
   })
 

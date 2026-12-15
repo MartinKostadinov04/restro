@@ -46,10 +46,12 @@ ALTER TABLE "restro"."song_supports" DROP CONSTRAINT "song_supports_greeting_ans
 ALTER TABLE "restro"."song_supports" DROP CONSTRAINT "song_supports_greeting_resent";--> statement-breakpoint
 ALTER TABLE "restro"."song_supports" DROP CONSTRAINT "song_supports_greeting_by";--> statement-breakpoint
 
--- 2. The words a song row may no longer carry. Owner access for the clean-up, undone after it.
+-- 2. The words a song row may no longer carry. Owner access for the clean-up, and it stays open
+-- until the end of step 2b: that step reads this table and writes it, and a host whose owner lacks
+-- BYPASSRLS would otherwise match no row through it and silently change nothing. The convention is
+-- `packages/db/CLAUDE.md`; 0040 unforces every table its backfill reads, for this reason.
 ALTER TABLE "restro"."song_requests" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 UPDATE "restro"."song_requests" SET "greeting_text" = null WHERE "kind" = 'song';--> statement-breakpoint
-ALTER TABLE "restro"."song_requests" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 
 -- 2b. The money those words were held for, on every hold that is still open: a settled payment is
 -- history and is never rewritten. The two shapes are the two the old code could write, and the
@@ -68,8 +70,10 @@ ALTER TABLE "restro"."song_requests" FORCE ROW LEVEL SECURITY;--> statement-brea
 --     whose backing carries `withdrawn_at` (it is one of that query's three reasons), so the hold
 --     is let go within the minute. Such a backing is never the asker's, by the same price check, so
 --     the request it stood behind keeps the asker's own backing and goes on as any song does.
--- Owner access for both, undone after them, as step 2 does for the request's own table.
+-- Owner access for every table this step touches, the two it only reads included, undone after
+-- them together with the request table step 2 opened.
 ALTER TABLE "restro"."song_supports" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "restro"."payments" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 UPDATE "restro"."song_supports" s
    SET "amount_minor" = s."amount_minor" - s."greeting_minor", "greeting_minor" = 0
  WHERE s."greeting_minor" > 0
@@ -80,18 +84,37 @@ UPDATE "restro"."song_supports" s
    AND exists (select 1 from "restro"."payments" p
                 where p."tenant_id" = s."tenant_id" and p."id" = s."payment_id"
                   and p."settled_at" is null);--> statement-breakpoint
-UPDATE "restro"."song_supports" s
-   SET "withdrawn_at" = now()
- WHERE s."withdrawn_at" is null
-   AND s."greeting_minor" > 0
-   AND s."greeting_minor" = s."amount_minor"
-   AND exists (select 1 from "restro"."song_requests" r
-                where r."tenant_id" = s."tenant_id" and r."id" = s."song_request_id"
-                  and r."kind" = 'song')
-   AND exists (select 1 from "restro"."payments" p
-                where p."tenant_id" = s."tenant_id" and p."id" = s."payment_id"
-                  and p."settled_at" is null);--> statement-breakpoint
+-- A backing taken back is one guest fewer behind the song, and `supporters` is the count D166
+-- orders by: `withdrawSongRequest` recounts it whenever it withdraws a backing, so a row taken
+-- back here without the same recount would leave the song showing a guest it no longer has. The
+-- count is taken off by arithmetic and not recounted from the table, because a data-modifying CTE
+-- is not seen by the rest of its own statement: a count of live backings read here would still
+-- include the very rows this statement withdraws. `greatest` keeps `song_requests_supporters`
+-- (at least one), which the asker's own backing holds anyway -- it is never among these rows, by
+-- the price check named above.
+WITH "taken_back" AS (
+  UPDATE "restro"."song_supports" s
+     SET "withdrawn_at" = now()
+   WHERE s."withdrawn_at" is null
+     AND s."greeting_minor" > 0
+     AND s."greeting_minor" = s."amount_minor"
+     AND exists (select 1 from "restro"."song_requests" r
+                  where r."tenant_id" = s."tenant_id" and r."id" = s."song_request_id"
+                    and r."kind" = 'song')
+     AND exists (select 1 from "restro"."payments" p
+                  where p."tenant_id" = s."tenant_id" and p."id" = s."payment_id"
+                    and p."settled_at" is null)
+  RETURNING s."tenant_id" AS "tenant_id", s."song_request_id" AS "song_request_id"
+), "fewer" AS (
+  select "tenant_id", "song_request_id", count(*) AS "gone" from "taken_back" group by 1, 2
+)
+UPDATE "restro"."song_requests" r
+   SET "supporters" = greatest(r."supporters" - f."gone", 1)
+  FROM "fewer" f
+ WHERE r."tenant_id" = f."tenant_id" AND r."id" = f."song_request_id";--> statement-breakpoint
+ALTER TABLE "restro"."payments" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "restro"."song_supports" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "restro"."song_requests" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 
 -- 3. The song a greeting asks to be read with.
 ALTER TABLE "restro"."song_requests" ADD COLUMN "attached_to_id" text;--> statement-breakpoint

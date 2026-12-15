@@ -427,6 +427,23 @@ describe('Settings › Song requests (#529)', () => {
     )
   })
 
+  // The give-away pair is read the same way as the pair above, and for the same reason: either
+  // column on means this venue gives a greeting away, so the row says on. The column this screen
+  // no longer shows is the one #1089's rename would otherwise lose.
+  it('shows the give-away switch on where either column is on', () => {
+    const tied = renderWithIntl(
+      <SongsPanel view={view(true, null, { tiedGreetingsOn: true, freeTiedGreetingsOn: true })} />,
+    )
+    expect(tied.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
+    tied.unmount()
+    renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandaloneGreetingsOn: true })}
+      />,
+    )
+    expect(screen.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
+  })
+
   it('writes both give-away columns from the one switch', async () => {
     renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
     await userEvent.click(screen.getByTestId('sg-greet-free'))
@@ -438,6 +455,24 @@ describe('Settings › Song requests (#529)', () => {
       }),
     )
     expect(toast.success).toHaveBeenCalled()
+  })
+
+  // Turning a half-on give-away pair off must clear both columns, or the one off screen keeps this
+  // venue giving greetings away through #1089's rename.
+  it('clears both give-away columns where only one of the pair was on', async () => {
+    renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandaloneGreetingsOn: true })}
+      />,
+    )
+    await userEvent.click(screen.getByTestId('sg-greet-free'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeTiedGreetingsOn: false,
+        freeStandaloneGreetingsOn: false,
+      }),
+    )
   })
 
   // One price for a greeting with a song and without (D203, D204): written to both columns, and
@@ -459,6 +494,16 @@ describe('Settings › Song requests (#529)', () => {
   it('shows the greeting price a venue has set', () => {
     renderWithIntl(<SongsPanel view={view(true, PRICED_GREETING)} />)
     expect((screen.getByTestId('sg-greet-price') as HTMLInputElement).value).toBe('2.00')
+  })
+
+  // **Which of the two the row reads**, where a venue set them apart before D204 made them one
+  // price: the tied one, the price a guest attaching a greeting to a song is quoted today, and so
+  // the value #1089 keeps. With both columns holding the same number the read order cannot be
+  // seen, and a row reading the wrong one would pass; these two disagree on purpose.
+  it('reads the tied column where the two prices a venue set apart disagree', () => {
+    const apart = { ...PRICED, tiedGreetingMinor: 300, freeGreetingMinor: 400 }
+    renderWithIntl(<SongsPanel view={view(true, apart)} />)
+    expect((screen.getByTestId('sg-greet-price') as HTMLInputElement).value).toBe('3.00')
   })
 
   it('keeps a number out of range and says so, saving nothing', async () => {

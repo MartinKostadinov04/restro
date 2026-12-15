@@ -156,6 +156,28 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
     }
   })
 
+  // The venue priced a song but not a greeting, and gives that kind away. The order takes such a
+  // greeting at nothing (`ask.ts`, and the owner's screen promises it), so the panel has to be
+  // there: a gate that read the song's price instead would find 5.00 set, decide a greeting is
+  // priced, and then quote a price nobody is charged -- or, reading the greeting's own price
+  // alone, call the whole thing off and leave the phone with no way to send what the venue offers.
+  it('is there where the venue prices no greeting but gives that kind away, at no price', () => {
+    draw(
+      locale,
+      { greetingWords: 'Happy birthday Ana' },
+      {
+        ...STATE,
+        price: { requestMinor: 500, freeGreetingMinor: null, currency: 'EUR' },
+        freeStandaloneGreetings: true,
+      },
+    )
+    const panel = screen.getByRole('region', { name: words.greetingOnly.title })
+    // Nothing is taken for it, so no amount is named -- the song's 5.00 least of all.
+    expect(panel.textContent).not.toMatch(/\d[.,]\d\d/)
+    expect(panel.textContent).toContain(words.greetingOnly.hintFree)
+    expect(screen.getByRole('button', { name: words.greetingOnly.sendFree })).toBeTruthy()
+  })
+
   it('has its field labelled and described by its hint', () => {
     draw(locale)
     const field = screen.getByLabelText(words.greetingOnly.label)

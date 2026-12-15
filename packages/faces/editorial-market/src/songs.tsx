@@ -680,10 +680,13 @@ function GreetingOnly({
   const id = useId()
   const price = state.price
   // A greeting on its own is had at its own price (D169), or given away where the venue has said
-  // that kind may be (D196). With no price and no such word from the venue there is nothing to
-  // offer, so the panel stays away rather than guessing that a free song means a free greeting.
-  // The kind's own switch is upstream, where the panel is drawn at all.
-  if (price === null ? !state.freeStandaloneGreetings : price.freeGreetingMinor === null) {
+  // that kind may be (D196). **The song's price is not the greeting's**: a venue may have set one
+  // and not the other, and the order prices a greeting from the greeting's own (`ask.ts`). So the
+  // two are asked separately here, as the decide step's own gate asks them: with neither a
+  // greeting price nor that word from the venue there is nothing to offer, and the panel stays
+  // away rather than guessing that a free song means a free greeting. The kind's own switch is
+  // upstream, where the panel is drawn at all.
+  if (price?.freeGreetingMinor == null && !state.freeStandaloneGreetings) {
     return null
   }
   const priceText =
@@ -1328,13 +1331,14 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   // and no payment account: `canPay` is asked only where there is an amount to take. With a price
   // set, nothing changes — a venue that cannot take a payment takes no paid request.
   const canAsk = state !== null && open && (state.price === null || state.canPay)
-  // A greeting on its own is sent from its own panel, which shows only where the venue takes them
-  // at a price, or gives that kind away where it has set none (D196); the refused line's button
-  // follows the same condition (D169).
+  // A greeting on its own is sent from its own panel, which shows where the venue takes greetings
+  // and either prices one or gives that kind away (D196); the refused line's button follows the
+  // same condition (D169). The greeting's own price is the one asked, never the song's: the order
+  // reads that one too, and a venue may have set a song price with no greeting price.
   const greetingsOn =
     canAsk &&
     state.freeStandingGreetings &&
-    (state.price === null ? state.freeStandaloneGreetings : state.price.freeGreetingMinor != null)
+    (state.price?.freeGreetingMinor != null || state.freeStandaloneGreetings)
   const page = useRef<HTMLElement>(null)
   const picked = songs.picked
   const wasPicked = useRef(picked !== null)
