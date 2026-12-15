@@ -2141,6 +2141,7 @@
         "one": "One column",
         "two": "Two columns"
       },
+      "twoColumnsHint": "Shows only when items have photos.",
       "guestSwitch": "Guests may switch the layout"
     },
     "advanced": {

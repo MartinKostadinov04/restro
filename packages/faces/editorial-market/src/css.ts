@@ -430,7 +430,7 @@ ${NAME_FIT_CSS}
   gap: 8px;
   overflow-x: auto;
   padding: 0 12px;
-  background: color-mix(in srgb, var(--rm-bg) 96%, transparent);
+  background: var(--rm-bg);
   border-bottom: 1px solid var(--rm-border);
   scrollbar-width: none;
   overscroll-behavior-x: contain;

@@ -33,6 +33,7 @@ import {
   designAttributes,
   designVariables,
   type Filters,
+  hasPhotos,
   hasVisibleItems,
   isFiltering,
   isStrip,
@@ -211,12 +212,13 @@ export function EditorialMarketFace(props: EditorialMarketFaceProps) {
   // A section the composer marks horizontal is a photo-led strip (D92). The layout switch, when
   // the menu lets guests switch, sits under the title of the first other section that still has
   // something to show.
-  const switchIndex = view.layout.guestSwitch
-    ? view.sections.findIndex(
-        (section) =>
-          !isStrip(section) && (!isFiltering(filters) || hasVisibleItems(section, filters)),
-      )
-    : -1
+  const switchIndex =
+    view.layout.guestSwitch && hasPhotos(view.sections)
+      ? view.sections.findIndex(
+          (section) =>
+            !isStrip(section) && (!isFiltering(filters) || hasVisibleItems(section, filters)),
+        )
+      : -1
   const nothingMatches = isFiltering(filters) && countVisible(view.sections, filters) === 0
 
   // The stylesheet of the services comes only with a service to draw, and the room under the menu

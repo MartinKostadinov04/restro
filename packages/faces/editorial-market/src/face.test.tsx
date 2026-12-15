@@ -253,6 +253,24 @@ describe('the layout', () => {
     expect(off.container.querySelector('[data-slot="menu.layout_switch"]')).toBeNull()
   })
 
+  it('draws no switch on a menu where no item has a photo, and draws it with one', () => {
+    const noPhotos: ViewModel = {
+      ...view,
+      sections: view.sections.map(function strip(section): ViewModel['sections'][number] {
+        return {
+          ...section,
+          items: section.items.map((item) => ({ ...item, image: null, noImage: true })),
+          sections: section.sections.map(strip),
+        }
+      }),
+    }
+    const bare = draw({ view: noPhotos })
+    expect(bare.container.querySelector('[data-slot="menu.layout_switch"]')).toBeNull()
+    cleanup()
+    const withPhoto = draw()
+    expect(withPhoto.container.querySelectorAll('[data-slot="menu.layout_switch"]')).toHaveLength(1)
+  })
+
   it('keeps the switch reachable when a filter hides the section it sat in', () => {
     const { container } = draw()
     const sheet = openFilterSheet()

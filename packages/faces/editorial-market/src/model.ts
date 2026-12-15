@@ -132,6 +132,13 @@ export function photoSizes(layout: Layout, strip: boolean, bleed = false): strin
   }
 }
 
+/** True when any item placed in the sections, at any depth, has a photo. */
+export function hasPhotos(sections: readonly ViewSection[]): boolean {
+  return sections.some(
+    (section) => section.items.some((item) => item.image !== null) || hasPhotos(section.sections),
+  )
+}
+
 /** True for a section drawn as the photo-led strip: one the composer marks horizontal (D92). */
 export function isStrip(section: ViewSection): boolean {
   return section.hints.layout === 'horizontal'

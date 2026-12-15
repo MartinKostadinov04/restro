@@ -18,6 +18,7 @@ import { barMenu, barView } from '@/publish/test-view'
 import type { DesignView } from '@/server/design/service'
 import type { PublishBarView } from '@/server/publish/view'
 import { renderWithIntl } from '@/test-utils'
+import EN from '../../messages/en.json'
 
 import { DesignPage } from './design-page'
 
@@ -574,6 +575,13 @@ describe('the Design page', () => {
     expect(within(field()).getByTestId('hex-field-empty')).toBeTruthy()
     type(brand(), '#16a34a')
     expect(within(field()).queryByTestId('hex-field-empty')).toBeNull()
+  })
+
+  it('says under the layout options that two columns show only when items have photos', () => {
+    setup()
+    show('layout')
+    const hint = within(screen.getByTestId('design-layout')).getByTestId('design-layout-two-hint')
+    expect(hint.textContent).toBe(EN.design.layout.twoColumnsHint)
   })
 
   it('warns of a strong page colour when guests can get a light screen, whatever the preview shows (R2)', async () => {

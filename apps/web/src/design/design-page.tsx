@@ -240,6 +240,9 @@ function LayoutField({
         disabled={!canEdit}
         onChange={(word) => onChange({ ...layout, default: word })}
       />
+      <p className="text-muted-foreground text-sm" data-testid="design-layout-two-hint">
+        {t('twoColumnsHint')}
+      </p>
       <div className="flex items-center gap-2">
         <Switch
           id={id}
