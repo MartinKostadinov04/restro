@@ -569,10 +569,14 @@ export function songPaymentStep(
   return 'release'
 }
 
-/** Owes the worker a step on every payment of this request that is not settled yet. */
-export async function owePaymentStepsOf(stx: ServiceTx, requestId: string): Promise<void> {
+/**
+ * Owes the worker a step on every payment of this request that is not settled yet. Answers how
+ * many of them hold a guest's money right now (state `held`): what a refusal lets go of, so the
+ * face words it from what the command did and never from a flag on the row (#1088).
+ */
+export async function owePaymentStepsOf(stx: ServiceTx, requestId: string): Promise<number> {
   const rows = await stx.tx
-    .select({ id: payments.id })
+    .select({ id: payments.id, state: payments.state })
     .from(payments)
     .where(
       and(
@@ -583,6 +587,7 @@ export async function owePaymentStepsOf(stx: ServiceTx, requestId: string): Prom
     )
     .orderBy(asc(payments.id))
   for (const row of rows) stx.owePaymentStep(row.id)
+  return rows.filter((row) => row.state === 'held').length
 }
 
 /**

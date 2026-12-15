@@ -4211,8 +4211,9 @@
     },
     "greetings": {
       "title": "Greetings to read",
-      "withSong": "Greeting with {song}",
+      "withSong": "With {song}",
       "read": "Read out",
+      "readFor": "Read out this greeting",
       "notRead": "Won't read",
       "notReadFor": "Won't read this greeting"
     },
@@ -4233,7 +4234,11 @@
       "notPlayed": "Marked as not played: {song}. The money is released.",
       "undo": "Undo",
       "undone": "Mark undone: {song} is back with you",
-      "greetingUnnamed": "greeting"
+      "notPlayedFree": "Marked as not played: {song}",
+      "greetingRead": "Greeting marked read out",
+      "greetingNotRead": "Greeting marked as not read out. The money is released.",
+      "greetingNotReadFree": "Greeting marked as not read out.",
+      "greetingUndone": "Mark undone: the greeting is back with you"
     },
     "song": {
       "unknown": "Unknown song"

@@ -130,7 +130,7 @@ describe('the DJ’s screen', () => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
     const cards = screen.getAllByTestId('greeting-card')
     expect(within(cards[1] as HTMLElement).getByTestId('greeting-with').textContent).toBe(
-      'Greeting with Bravo',
+      'With Bravo',
     )
     expect(within(cards[0] as HTMLElement).queryByTestId('greeting-with')).toBeNull()
   })
@@ -214,6 +214,80 @@ describe('the DJ’s screen', () => {
       songRequestId: 'sq_r',
       reason: 'not_for_tonight',
     })
+  })
+
+  // #1088: the refusal's toast says the money is released only where the mark let some go, and the
+  // screen reads that from the command's answer (`details.released`), never from the row's
+  // `isFree`. Each row below sets the two against each other, so a toast worded from the flag fails.
+  it.each([
+    [
+      'a song asked free that holds money',
+      'song',
+      true,
+      1,
+      'Marked as not played: Alpha. The money is released.',
+    ],
+    ['a song asked free with nothing on it', 'song', true, 0, 'Marked as not played: Alpha'],
+    ['a paid song whose money was already gone', 'song', false, 0, 'Marked as not played: Alpha'],
+    ['a paid song', 'song', false, 1, 'Marked as not played: Alpha. The money is released.'],
+    [
+      'a greeting flagged free that holds money',
+      'greeting',
+      true,
+      1,
+      'Greeting marked as not read out. The money is released.',
+    ],
+    ['a greeting with nothing on it', 'greeting', false, 0, 'Greeting marked as not read out.'],
+  ] as const)(
+    'words the refusal of %s from what the command released',
+    async (_, kind, isFree, released, text) => {
+      const user = userEvent.setup()
+      actions.markNotPlayedAction.mockResolvedValue({ ok: true, details: { released } })
+      const view: DjView =
+        kind === 'song'
+          ? { ...VIEW, set: [request('sq_a', 'Alpha', { isFree })] }
+          : { ...VIEW, greetings: [greeting('sq_r', 'Hello window table', { isFree })] }
+      renderWithIntl(<DjScreen venueId={VENUE} initial={view} />)
+      const card = screen.getAllByTestId(
+        kind === 'song' ? 'set-card' : 'greeting-card',
+      )[0] as HTMLElement
+      await user.click(within(card).getByTestId('card-not-played'))
+      await user.click(await screen.findByTestId('reason-not_my_set'))
+      await waitFor(() => expect(toast.success).toHaveBeenCalled())
+      expect(toast.success.mock.calls[0]?.[0]).toBe(text)
+    },
+  )
+
+  it('words a greeting’s read-out and its Undo as a greeting’s, with no song name', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const card = screen.getAllByTestId('greeting-card')[0] as HTMLElement
+    await user.click(within(card).getByTestId('card-played'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const [text, options] = toast.success.mock.calls[0] as [
+      string,
+      { action: { onClick: () => void } },
+    ]
+    expect(text).toBe('Greeting marked read out')
+    options.action.onClick()
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenLastCalledWith(
+        'Mark undone: the greeting is back with you',
+        expect.anything(),
+      ),
+    )
+  })
+
+  it('names each greeting’s read-out button, and describes both of its buttons by its words', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
+    const card = screen.getAllByTestId('greeting-card')[0] as HTMLElement
+    const said = within(card).getByRole('button', { name: 'Read out this greeting' })
+    const words = within(card).getByTestId('greeting-text')
+    expect(said.getAttribute('aria-describedby')).toBe(words.id)
+    expect(within(card).getByTestId('card-not-played').getAttribute('aria-describedby')).toBe(
+      words.id,
+    )
+    expect(words.id).not.toBe('')
   })
 
   it('marks played a request further down the queue in two taps', async () => {

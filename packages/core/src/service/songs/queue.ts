@@ -138,10 +138,15 @@ export async function markSongNotPlayed(
     reason: command.reason,
     details: { supporters: request.supporters },
   })
-  await owePaymentStepsOf(stx, request.id)
+  const released = await owePaymentStepsOf(stx, request.id)
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, {
-    details: { songRequestId: request.id, status: 'not_played', reason: command.reason },
+    details: {
+      songRequestId: request.id,
+      status: 'not_played',
+      reason: command.reason,
+      released,
+    },
   })
 }
 

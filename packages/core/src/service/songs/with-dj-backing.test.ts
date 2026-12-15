@@ -1070,6 +1070,77 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     })
   })
 
+  // ────────────── what a refusal answers about money (#1088) ──────────────
+  //
+  // The DJ's toast says "the money is released" only where the mark let some go. The answer carries
+  // that as `released`, counted from the held payments the command owed a step for: never the row's
+  // free flag, which a song asked free keeps for good once the DJ has it.
+
+  // **The case the two tests disagree on**: asked for free, with the DJ, then backed with money.
+  // The row stays free (D166: nothing pushes a song out of the DJ's set), yet it holds money, and
+  // the DJ's refusal lets it go.
+  it('says the money is released when a song asked free and backed with money is not played', async () => {
+    const { id, songId } = await waiting('flora', true)
+    await tapAccepted('gosho', songId)
+    await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 20 }, person(ownerId))
+    expect(await requestRow(id)).toMatchObject({ status: 'with_dj' })
+    await held(id, 'gosho')
+    // The tap above moved the song to the paid block (`moves`, `ask.ts`), so no command today ends
+    // with a free-flagged song that holds money. The row is put in that shape directly, the shape
+    // the ticket warns of: the flag says free, the payment says otherwise. This is the pair the
+    // toast must not confuse, and the answer must follow the payment.
+    await world.owner.query(
+      'update restro.song_requests set is_free = true, amount_minor = 0, price_id = null where id = $1',
+      [id],
+    )
+    expect(await requestRow(id)).toMatchObject({ is_free: true, status: 'with_dj' })
+    expect(await paymentOf(id, 'gosho')).toMatchObject({ state: 'held' })
+
+    const details = await accepted(
+      { type: 'songs.mark_not_played', songRequestId: id, reason: 'not_my_set' },
+      person(djId),
+    )
+    expect(details).toMatchObject({ status: 'not_played', released: 1 })
+  })
+
+  it('says nothing was released when a song asked free with no money on it is not played', async () => {
+    const { id } = await withDj('hari', true)
+    const details = await accepted(
+      { type: 'songs.mark_not_played', songRequestId: id, reason: 'not_my_set' },
+      person(djId),
+    )
+    expect(details).toMatchObject({ status: 'not_played', released: 0 })
+  })
+
+  it('says the money is released when a greeting with a hold on it is not read', async () => {
+    const { id } = await withDj('ivo', false)
+    const greeting = await orderedGreeting('ivo', id)
+    await held(greeting.id, 'ivo')
+    const details = await accepted(
+      { type: 'songs.mark_not_played', songRequestId: greeting.id, reason: 'not_for_tonight' },
+      person(djId),
+    )
+    expect(details).toMatchObject({ status: 'not_played', released: 1 })
+  })
+
+  it('says nothing was released when a free greeting is not read', async () => {
+    await setPrice(null)
+    await accepted({ type: 'song_settings.set', freeGreetingsOn: true }, person(ownerId))
+    try {
+      const { id } = await withDj('jana', true)
+      const greeting = await orderedGreeting('jana', id)
+      expect(greeting).toMatchObject({ free: true })
+      const details = await accepted(
+        { type: 'songs.mark_not_played', songRequestId: greeting.id, reason: 'not_my_set' },
+        person(djId),
+      )
+      expect(details).toMatchObject({ status: 'not_played', released: 0 })
+    } finally {
+      await accepted({ type: 'song_settings.set', freeGreetingsOn: false }, person(ownerId))
+      await setPrice(GREETING_MINOR)
+    }
+  })
+
   // ────────────── what each guest's own page reads of a greeting (#1065 point 3) ──────────────
   //
   // One song, two guests, and a greeting each: every greeting is a row of its own in their own

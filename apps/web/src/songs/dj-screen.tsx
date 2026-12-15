@@ -194,17 +194,18 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
     venueId,
     waiting: (id) => waiting.has(id),
     played: (request: DjRequest) => {
+      const greeting = request.kind === 'greeting'
       const name = songName(request)
       run({
         id: `played:${request.id}`,
         requestIds: [request.id],
         act: () => markPlayedAction({ venueId, songRequestId: request.id }),
-        done: t('toasts.played', { song: name }),
+        done: greeting ? t('toasts.greetingRead') : t('toasts.played', { song: name }),
         // Row 1.20: a mis-tap undone for about a minute, so the toast lasts as long as the window.
         undoMs: view.undoMs,
         undo: {
           act: () => undoMarkAction({ venueId, songRequestId: request.id }),
-          done: t('toasts.undone', { song: name }),
+          done: greeting ? t('toasts.greetingUndone') : t('toasts.undone', { song: name }),
         },
       })
     },
@@ -213,7 +214,16 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
         id: `not-played:${request.id}`,
         requestIds: [request.id],
         act: () => markNotPlayedAction({ venueId, songRequestId: request.id, reason }),
-        done: t('toasts.notPlayed', { song: songName(request) }),
+        // Worded from what the command did: money is only 'released' when the mark let some go, read
+        // from its answer and never from the row's free flag. A song asked free, with the DJ, and
+        // then backed with money keeps the flag set while it holds money (#1088).
+        done: (details) => {
+          const money = typeof details.released === 'number' && details.released > 0
+          if (request.kind === 'greeting') {
+            return t(money ? 'toasts.greetingNotRead' : 'toasts.greetingNotReadFree')
+          }
+          return t(money ? 'toasts.notPlayed' : 'toasts.notPlayedFree', { song: songName(request) })
+        },
       })
     },
   }
