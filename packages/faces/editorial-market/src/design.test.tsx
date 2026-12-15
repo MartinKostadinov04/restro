@@ -489,6 +489,8 @@ const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
   (line) => /\.ro-confirm-note/.test(line) && property(line) === 'font-size',
   // The Privacy link of the location consent is drawn as a link in the sheet's writing (#173, D121).
   (line, added) => added && line.startsWith('.rm [data-slot="location.consent"] a {'),
+  // The pay screen's notice links are 44 px wide as well as tall (#812): their own new rule.
+  (line, added) => added && line.startsWith('.rm [data-slot="pay.legal"] > a {'),
   // The confirmation's note reads at 4.5:1 on any sheet: its own rule adds an opacity and a colour,
   // and nothing of the earlier rules goes (#173).
   (line, added) =>

@@ -1107,6 +1107,11 @@ export const SERVICES_CSS = `
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
+/* The pay screen's notice links (#812) are 44 px wide as well as tall: "Terms" alone is narrower. */
+.rm [data-slot="pay.legal"] > a {
+  justify-content: center;
+  min-width: 44px;
+}
 .rm .ro-allergy summary {
   box-sizing: border-box;
   min-height: 44px;

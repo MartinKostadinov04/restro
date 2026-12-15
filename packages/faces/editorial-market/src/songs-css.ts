@@ -303,6 +303,11 @@ export const SONGS_CSS = `${TOKENS}
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* Restro's Privacy and Terms links (#812) are 44 px wide as well as tall: "Terms" alone is narrower. */
+.sg-terms [data-slot^="legal."] {
+  justify-content: center;
+  min-width: 44px;
+}
 .sg-foot {
   margin-top: calc(32px * var(--rm-space) + 8px);
 }
