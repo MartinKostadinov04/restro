@@ -1380,24 +1380,6 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => songs.undoMarkAction({ venueId: v.venues[0].id, songRequestId: newId('sq') }),
   },
   {
-    action: 'answerGreetingAction',
-    call: (v) =>
-      songs.answerGreetingAction({
-        venueId: v.venues[0].id,
-        songRequestId: newId('sq'),
-        approve: false,
-      }),
-  },
-  {
-    action: 'answerBackingGreetingAction',
-    call: (v) =>
-      songs.answerBackingGreetingAction({
-        venueId: v.venues[0].id,
-        songBackingId: newId('sb'),
-        approve: false,
-      }),
-  },
-  {
     action: 'setDoorAction',
     call: (v) => songs.setDoorAction({ venueId: v.venues[0].id, open: false }),
   },

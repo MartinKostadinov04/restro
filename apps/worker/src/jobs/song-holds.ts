@@ -44,7 +44,6 @@ import {
   SONG_FORM_MS,
   type SongCancellingReason,
   type SongMoneyReason,
-  songCaptureMinor,
   songHoldReconcileAt,
   songPaymentOf,
   songPaymentStep,
@@ -304,7 +303,9 @@ async function capture(kit: SongHoldKit, found: Read): Promise<void> {
   if (account === null || account.accountRef === null) {
     throw kit.retry("the venue's account is gone while a song request's hold stands")
   }
-  const amountMinor = songCaptureMinor(request, support)
+  // The whole of this guest's hold: it stood for one order, and that order's mark is what makes
+  // it due (D203).
+  const amountMinor = support.amountMinor
   if (payment.providerPaymentRef === null || amountMinor <= 0) {
     throw kit.retry('a song request’s hold has nothing to take')
   }

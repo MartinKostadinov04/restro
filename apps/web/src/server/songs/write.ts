@@ -1,5 +1,6 @@
 // The writes of the DJ's screen (#526), server side: the play-marks and their undo, the one-tap
-// refusals, a greeting's answer and the door to new requests. Every one is the service write path's
+// refusals and the door to new requests. A greeting is answered by those same two marks (D203), so
+// it has no write of its own here. Every one is the service write path's
 // (`applyService`, rule 1), which checks the permission inside its own transaction (`songs.queue`;
 // `ordering.pause` for the door, D171) and appends the Log entry; this file only says who is asking
 // and shapes the answer. No POS and no payment provider is called here (rule 7): a play-mark owes the
@@ -37,11 +38,6 @@ export type SongCommand =
       readonly reason: DjReason
     }
   | { readonly type: 'songs.undo_mark'; readonly songRequestId: string }
-  | { readonly type: 'songs.approve_greeting'; readonly songRequestId: string }
-  | { readonly type: 'songs.refuse_greeting'; readonly songRequestId: string }
-  // A greeting a backer bought (D200, #1028): its own commands, named by the backing's `sb_` id.
-  | { readonly type: 'songs.approve_backing_greeting'; readonly songBackingId: string }
-  | { readonly type: 'songs.refuse_backing_greeting'; readonly songBackingId: string }
   | { readonly type: 'songs.open_door' }
   | { readonly type: 'songs.close_door' }
 
@@ -101,8 +97,8 @@ export async function performSongWrite(
         ...(signedInAt === undefined ? {} : { signedInAt }),
       },
       {
-        // A play-mark, a refusal and a refused greeting owe the worker a payment step (capture
-        // after the undo window, or release); it rides in the command's own transaction. So does
+        // A play-mark and a refusal owe the worker a payment step (capture after the undo
+        // window, or release); it rides in the command's own transaction. So does
         // the room's song queue file, which every one of these commands moves (#525).
         queueJobs: async (_accepted, queue, owed) => {
           await enqueuePaymentStepsIn(queue, owed)

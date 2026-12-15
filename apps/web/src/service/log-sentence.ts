@@ -167,36 +167,31 @@ export const SONG_STATUS_SENTENCES: Readonly<Record<string, string>> = {
   not_played: 'lg_sq_not_played',
   withdrawn: 'lg_sq_withdrawn',
   support_withdrawn: 'lg_sq_support_withdrawn',
-  refused: 'lg_sq_refused',
   released: 'lg_sq_released',
   swept: 'lg_sq_swept',
 }
 
-/** What the DJ said to a greeting (D167): it may be read out, or it may not. */
-export const SONG_GREETING_SENTENCES: Readonly<Record<string, string>> = {
-  approved: 'lg_sq_greet_approved',
-  refused: 'lg_sq_greet_refused',
+/**
+ * A greeting order's own states (D203), as the Log's codes: a greeting is sent, read out or not,
+ * put back by an undone mark, let go when its time runs out, or let go at the night's end. Each
+ * line holds for a greeting the venue gave away as well as a paid one, nothing having been taken
+ * either way. A song's lines are never shown for one: the Log reads the kind off the request.
+ *
+ * There is no line for a greeting order taken back by the guest, because the wording owner wrote
+ * none (#1086): such an entry falls to `lg_sq_other` rather than borrow a song's words.
+ */
+export const SONG_GREETING_STATUS_SENTENCES: Readonly<Record<string, string>> = {
+  waiting: 'lg_sq_greet_waiting',
+  played: 'lg_sq_greet_read',
+  not_played: 'lg_sq_greet_not_read',
+  released: 'lg_sq_greet_released',
+  swept: 'lg_sq_greet_swept',
 }
 
-/**
- * What the DJ said to a greeting a **backer** bought (D200, #1028). Three lines of its own, given by
- * the wording owner (D105) on #1028, and never the request's two above — they said so for both
- * reasons: "Greeting approved by the DJ" has only ever meant the asker's words, so under one song a
- * backer's answer would read as theirs; and "only its money goes back" implies a remainder that a
- * backing has none of, the greeting being the whole of that hold. These follow `lg_sq_supported`
- * ("Another guest asked for the same song"), so a backer's line reads as another guest's.
- *
- * **The refused line is chosen by whether the entry carries a payment**, which is what happened
- * then, and not by the venue's switch today: a greeting the venue gave away held nothing, so there
- * is no money to go back (D196). The entry's `paymentId` is set only where the backing has one
- * (`answerBackersSongGreeting`), which is what makes the choice possible.
- */
-function songSupportGreetingKey(line: LogLineView): string {
-  if (line.songStatus === 'approved') return 'lg_sq_support_greet_approved'
-  if (line.songStatus !== 'refused') return 'lg_sq_other'
-  return line.paymentId === null
-    ? 'lg_sq_support_greet_refused_free'
-    : 'lg_sq_support_greet_refused'
+/** A greeting order's own money (D203): taken once it was read out, or let go. */
+export const SONG_GREETING_MONEY_SENTENCES: Readonly<Record<string, string>> = {
+  captured: 'lg_sq_greet_money_captured',
+  released: 'lg_sq_greet_money_released',
 }
 
 /** One guest's money on a request: taken after it played, or let go. */
@@ -498,27 +493,29 @@ export const SENTENCES = {
   // Studio (#516), naming the items by the guest menu's names (#514).
   'sold_out.marked': (l, c) => soldOutText(l, c, 'marked'),
   'sold_out.cleared': (l, c) => soldOutText(l, c, 'cleared'),
-  // A guest asked for a song or a greeting (#521, D162).
-  'song_request.asked': (_l, c) => c.say('lg_sq_asked'),
+  // A guest asked for a song, or sent a greeting of its own (#521, D162, D203).
+  'song_request.asked': (l, c) =>
+    c.say(l.songGreeting === true ? 'lg_sq_greet_asked' : 'lg_sq_asked'),
   // Another guest put himself behind a request already waiting (D166): his own money, his own row.
   'song_request.supported': (_l, c) => c.say('lg_sq_supported'),
-  // Where a request got to: with the DJ, played, not played, withdrawn, released or swept.
+  // Where a request got to: with the DJ, played, not played, withdrawn, released or swept — and a
+  // greeting order's own words where the request is one (D203).
   'song_request.status': (l, c) =>
     c.say(
-      (l.songStatus === null ? undefined : SONG_STATUS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+      (l.songStatus === null
+        ? undefined
+        : l.songGreeting === true
+          ? SONG_GREETING_STATUS_SENTENCES[l.songStatus]
+          : SONG_STATUS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
-  // What the DJ said to a greeting (D167).
-  'song_request.greeting': (l, c) =>
-    c.say(
-      (l.songStatus === null ? undefined : SONG_GREETING_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
-    ),
-  // What the DJ said to a greeting a backer bought (D200, #1028): its own three lines, and the
-  // refusal chosen by whether the entry carries a payment (`songSupportGreetingKey`).
-  'song_support.greeting': (l, c) => c.say(songSupportGreetingKey(l)),
-  // One guest's money: taken once the request played, or let go.
+  // One guest's money: taken once the request played or the greeting was read out, or let go.
   'song_request.money': (l, c) =>
     c.say(
-      (l.songStatus === null ? undefined : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
+      (l.songStatus === null
+        ? undefined
+        : l.songGreeting === true
+          ? SONG_GREETING_MONEY_SENTENCES[l.songStatus]
+          : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
   // A guest's report on his request (#530): the reason's code names what he reported, and the
   // reply's words are never in the Log.

@@ -10,6 +10,7 @@ import {
   SONG_SOURCE_MARKS,
   SongAskRequestSchema,
   SongGuestRequestSchema,
+  SongOrderGreetingRequestSchema,
   SongPaymentReplySchema,
   SongSupportReplySchema,
   SongSupportRequestSchema,
@@ -48,8 +49,7 @@ const request = (over: Record<string, unknown> = {}) =>
     ownFree: over.isFree ?? false,
     status: 'waiting',
     place: 2,
-    greeting: null,
-    greetingResent: false,
+    attachedToId: null,
     ahead: null,
     moneyState: 'held',
     reason: null,
@@ -81,22 +81,53 @@ describe('what a guest’s phone sends', () => {
     }
   })
 
-  it('takes a name and a greeting only within the command’s own limits', () => {
+  it('takes a name only within the command’s own limits', () => {
     expect(SongAskRequestSchema.safeParse({ ...asked, guestName: 'A'.repeat(41) }).success).toBe(
       false,
     )
-    expect(
-      SongAskRequestSchema.safeParse({ ...asked, greetingText: 'x'.repeat(201) }).success,
-    ).toBe(false)
-    expect(
-      SongAskRequestSchema.safeParse({ ...asked, guestName: 'Ana', greetingText: 'Hi' }).success,
-    ).toBe(true)
+    expect(SongAskRequestSchema.safeParse({ ...asked, guestName: 'Ana' }).success).toBe(true)
   })
 
-  it('takes a greeting on its own with no song, and refuses an ask that names neither', () => {
+  // A greeting is its own order on its own route (D203): the ask carries a song and no words, and
+  // the order carries words and at most one song of theirs to be read with.
+  it('refuses a greeting on the ask, and an ask with no song', () => {
+    expect(SongAskRequestSchema.safeParse({ ...asked, greetingText: 'Hi Ana' }).success).toBe(false)
     const { providerRef: _song, ...noSong } = asked
-    expect(SongAskRequestSchema.safeParse({ ...noSong, greetingText: 'Hi Ana' }).success).toBe(true)
     expect(SongAskRequestSchema.safeParse(noSong).success).toBe(false)
+  })
+
+  it('takes a greeting’s words only within the command’s own limits', () => {
+    const order = { ...asked, greetingText: 'Hi Ana' }
+    expect(SongOrderGreetingRequestSchema.safeParse(order).success).toBe(false)
+    const { providerRef: _song, ...words } = order
+    expect(SongOrderGreetingRequestSchema.safeParse(words).success).toBe(true)
+    expect(
+      SongOrderGreetingRequestSchema.safeParse({ ...words, greetingText: 'x'.repeat(201) }).success,
+    ).toBe(false)
+    expect(SongOrderGreetingRequestSchema.safeParse({ ...words, greetingText: '' }).success).toBe(
+      false,
+    )
+  })
+
+  // The attachment is one of their own song requests and nothing else: never a provider's ref,
+  // never another kind of id, and never a price or an amount (D203).
+  it('takes the song a greeting is read with as one of our own request ids, or none', () => {
+    const { providerRef: _song, ...words } = { ...asked, greetingText: 'Hi Ana' }
+    expect(
+      SongOrderGreetingRequestSchema.safeParse({ ...words, attachedToId: REQUEST }).success,
+    ).toBe(true)
+    for (const wrong of ['dQw4w9WgXcQ', 'sb_0123456789abcdefABCDEF', VENUE, 'sq_']) {
+      expect(
+        SongOrderGreetingRequestSchema.safeParse({ ...words, attachedToId: wrong }).success,
+        wrong,
+      ).toBe(false)
+    }
+    for (const extra of ['amountMinor', 'price', 'free']) {
+      expect(
+        SongOrderGreetingRequestSchema.safeParse({ ...words, [extra]: 1 }).success,
+        extra,
+      ).toBe(false)
+    }
   })
 
   it('never takes a price or an amount from the phone', () => {
@@ -107,7 +138,7 @@ describe('what a guest’s phone sends', () => {
 
   // The second door (D162, #992): the phone may say it chose a free request, and only that. The
   // venue's permission is the command's to check, so the wire takes the flag as a yes or no and
-  // nothing else, and only on a song: a greeting sent on its own is never free by this door.
+  // nothing else, and only on a song: a greeting has no second door of its own (D203).
   it('takes the guest’s choice of a free song request as a plain yes, and nothing else', () => {
     expect(SongAskRequestSchema.safeParse({ ...asked, free: true }).success).toBe(true)
     expect(SongAskRequestSchema.safeParse({ ...asked, free: false }).success).toBe(true)
@@ -115,11 +146,9 @@ describe('what a guest’s phone sends', () => {
     expect(SongAskRequestSchema.safeParse({ ...asked, free: 'true' }).success).toBe(false)
   })
 
-  it('refuses the free choice on a greeting sent on its own', () => {
-    const { providerRef: _song, ...noSong } = asked
-    expect(
-      SongAskRequestSchema.safeParse({ ...noSong, greetingText: 'Hi Ana', free: true }).success,
-    ).toBe(false)
+  it('takes no free choice on a greeting order', () => {
+    const { providerRef: _song, ...words } = { ...asked, greetingText: 'Hi Ana' }
+    expect(SongOrderGreetingRequestSchema.safeParse({ ...words, free: true }).success).toBe(false)
   })
 })
 
@@ -325,9 +354,15 @@ describe('refusals', () => {
     expect(guestSongRefusalOf('song_on_cooldown')).toBe('song_on_cooldown')
     expect(guestSongRefusalOf('no_payment_handle')).toBe('paying_unavailable')
     expect(guestSongRefusalOf('something_unheard_of')).toBe('unavailable')
-    // The re-send's two refusals are named, never a generic error (D185 1.2, 3.1).
-    expect(guestSongRefusalOf('greeting_with_dj')).toBe('greeting_with_dj')
-    expect(guestSongRefusalOf('greeting_resend_used')).toBe('greeting_resend_used')
+    // A greeting order's own refusals are named, never a generic error (D203, #1087): the guest
+    // is told what cannot be picked, or that they already have as many greetings waiting as they may.
+    for (const code of [
+      'attachment_not_yours',
+      'attachment_not_a_song',
+      'attachment_settled',
+      'greeting_limit_reached',
+    ])
+      expect(guestSongRefusalOf(code), code).toBe(code)
     for (const code of GUEST_SONG_REFUSALS) expect(guestSongRefusalOf(code)).toBe(code)
   })
 })
@@ -493,11 +528,12 @@ describe('the card deadline', () => {
 })
 
 describe('what the host binds', () => {
-  it('adds the greeting’s own price in integer minor units, never a float', () => {
-    const price = { requestMinor: 500, tiedGreetingMinor: 250 }
-    expect(songTotalMinor(price, false)).toBe(500)
-    expect(songTotalMinor(price, true)).toBe(750)
-    expect(songTotalMinor({ requestMinor: 500, tiedGreetingMinor: null }, true)).toBe(500)
+  it('prices one order at a time in integer minor units, never a float (D203)', () => {
+    const price = { requestMinor: 500, freeGreetingMinor: 250 }
+    expect(songTotalMinor(price, 'song')).toBe(500)
+    expect(songTotalMinor(price, 'greeting')).toBe(250)
+    // A greeting is its own order: a song's amount never carries a greeting's price with it.
+    expect(songTotalMinor({ requestMinor: 500, freeGreetingMinor: null }, 'greeting')).toBe(0)
   })
 
   it('writes an amount in the guest’s language', () => {

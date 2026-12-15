@@ -37,10 +37,8 @@ const TIME_WORDS = /soon|shortly|within|minute|hour|скоро|минут|час
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: true,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -65,8 +63,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   ownFree: over.isFree ?? false,
   status: 'waiting',
   place: 3,
-  greeting: null,
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: 'held',
   reason: null,
@@ -96,16 +93,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   setName: vi.fn(),
   email: '',
   setEmail: vi.fn(),
-  greeting: '',
-  setGreeting: vi.fn(),
-  standaloneGreeting: '',
-  setStandaloneGreeting: vi.fn(),
-  askGreeting: vi.fn(),
-  resendGreeting: vi.fn(),
-  sentGreetingWords: () => undefined,
-  resendTiedGreeting: vi.fn(),
-  resendingTied: null,
-  buyGreeting: vi.fn(),
+  greetingWords: '',
+  setGreetingWords: vi.fn(),
+  orderGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
   refusal: null,
@@ -163,14 +153,9 @@ describe.each(LANGUAGES)('the reason list in %s', (_name, locale) => {
     expect(reasons()).toEqual(['song', 'money', 'other'])
     cleanup()
 
-    // A song with a tied greeting adds it, in Menu design's own order.
-    draw(locale, request({ greeting: 'approved' }))
-    openList()
-    expect(reasons()).toEqual(['song', 'greeting', 'money', 'other'])
-    cleanup()
-
-    // A greeting on its own has no song that could have not played.
-    draw(locale, request({ kind: 'greeting', title: null, artist: null, greeting: 'approved' }))
+    // A greeting is its own order (D203): the greeting reason is on its row and not on a song's,
+    // and it has no song of its own that could have not played.
+    draw(locale, request({ kind: 'greeting', title: null, artist: null }))
     openList()
     expect(reasons()).toEqual(['greeting', 'money', 'other'])
     cleanup()
@@ -192,13 +177,19 @@ describe.each(LANGUAGES)('the reason list in %s', (_name, locale) => {
   })
 
   it('says each reason in Menu design’s own words', () => {
-    draw(locale, request({ greeting: 'approved' }))
+    draw(locale, request())
     openList()
     expect(screen.getByRole('heading', { name: words.report.heading })).toBeTruthy()
-    for (const reason of ['song', 'greeting', 'money', 'other'] satisfies SongReportReason[]) {
+    for (const reason of ['song', 'money', 'other'] satisfies SongReportReason[]) {
       expect(block().textContent).toContain(words.report.reasons[reason])
     }
     expect(block().textContent).toContain(words.report.close)
+    cleanup()
+
+    // The greeting reason is on a greeting's own row, in the same words (D203).
+    draw(locale, request({ kind: 'greeting', title: null, artist: null }))
+    openList()
+    expect(block().textContent).toContain(words.report.reasons.greeting)
   })
 })
 

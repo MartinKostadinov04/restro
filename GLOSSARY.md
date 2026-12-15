@@ -397,14 +397,8 @@ A song request with money held on it, one hold per guest who asked for it.
 A song request with no money, where the venue allows asking without paying. Queued behind every paid request.
 
 **Greeting**:
-A message a guest sends with a request, read out or shown in the room. It waits for the DJ's eyes before any of it reaches the room.
-_Avoid_: shout-out, dedication, message
-
-**Tied greeting**:
-A greeting attached to a song request. Refusing it keeps the song: only the greeting's money goes back.
-
-**Free-standing greeting**:
-A greeting with no song under it, asked and priced on its own. Refusing it ends the request, because there is nothing else in it.
+Words a guest sends to be read out in the room. An order of its own, with its own price, its own hold and the DJ's own mark, never a field on a song. A guest may name one of their own songs for it to be read with; that is a request to the DJ and not a promise, and it never holds the song back.
+_Avoid_: shout-out, dedication, message, tied greeting, free-standing greeting
 
 **Request queue**:
 A venue's song requests for the current service day, in the order they will reach the DJ: paid before free; then, among the paid requests, more money paid for it before less, and among the free requests, where nothing has been paid, more guests asking for it before fewer; and in both, the earlier ask before the later one.
@@ -423,17 +417,17 @@ The venue is taking no new requests tonight. What is already in the queue is una
 _Avoid_: intake off, paused, queue closed
 
 **Played**:
-A song request the DJ marked as played. Its holds are captured, after a short window in which they can undo the mark.
+A song request the DJ marked as played, or a greeting they marked as read out. Its holds are captured, after a short window in which they can undo the mark.
 
 **Not played**:
-A song request the DJ marked as not played, with a reason. Its holds are released at once, and no money is ever taken.
+A song request the DJ marked as not played, with a reason, or a greeting they will not read out. Its holds are released at once, and no money is ever taken.
 _Avoid_: skipped, rejected, declined, denied
 
 **Withdrawn**:
 A song request whose guests all took their asks back while it was still waiting. Their holds are released.
 
 **Refused**:
-A greeting the DJ would not have read out. A tied greeting refused leaves the song standing; a free-standing greeting refused ends the request.
+A status nothing writes any more: it was the end of a greeting the DJ would not read out, before a greeting became an order marked like a song. Rows from before that keep it; a greeting the DJ will not read is Not played.
 
 **Released**:
 A song request whose holds went back without the DJ marking it: the venue's promised time ran out, or the request was withdrawn. Nothing was taken.

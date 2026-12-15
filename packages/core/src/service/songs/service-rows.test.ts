@@ -57,6 +57,7 @@ const TITLES = [
   'Stranger',
   'Key',
   'Gone',
+  'Unplayed',
   'Late',
   'End',
   'Held',
@@ -436,7 +437,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     ).toMatchObject({ status: 'refused', code: 'permission_denied' })
   })
 
-  it('tells a withdrawn, a refused, a released and a swept request apart in the Log', async () => {
+  it('tells a withdrawn, an unplayed, a released and a swept request apart in the Log', async () => {
     // Withdrawn: the only guest takes their ask back while it is still waiting (D165).
     const withdrawn = await ask('dan', 'Gone')
     await accepted(
@@ -444,19 +445,15 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       guest(),
     )
 
-    // Refused: a free-standing greeting the DJ will not read out ends the request (D169).
-    const greeting = await accepted(
-      {
-        type: 'song_request.ask',
-        actionId: randomUUID(),
-        sessionHash: sessionOf('eve'),
-        greetingText: 'Happy birthday, Mira',
-        handleHash: handleOf('eve'),
-      },
-      guest(),
+    // Not played: the DJ will not play it, with a reason from the fixed list (D167). This leg
+    // was the standalone greeting's own refusal until D203, which gave a greeting the song's two
+    // marks and left nothing to write `refused`: that status is history, and the Log's line for it
+    // stays for the rows that carry it.
+    const notPlayed = await ask('eve', 'Unplayed')
+    await accepted(
+      { type: 'songs.mark_not_played', songRequestId: notPlayed, reason: 'not_my_set' },
+      person(djId),
     )
-    const refusedId = greeting.songRequestId as string
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: refusedId }, person(djId))
 
     // Released: the ninety minutes ran out while the request was still waiting (D163).
     const released = await ask('fay', 'Late')
@@ -471,14 +468,14 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     const swept = await ask('gus', 'End')
     await accepted({ type: 'song_night.sweep', serviceDate: night }, worker())
 
-    const ids = [withdrawn, refusedId, released, swept]
+    const ids = [withdrawn, notPlayed, released, swept]
     const statuses = await rows(
       'select id, status from restro.song_requests where id = any($1::text[])',
       [ids],
     )
     const byId = new Map(statuses.map((row) => [row.id as string, row.status as string]))
     expect(byId.get(withdrawn)).toBe('withdrawn')
-    expect(byId.get(refusedId)).toBe('refused')
+    expect(byId.get(notPlayed)).toBe('not_played')
     expect(byId.get(released)).toBe('released')
     expect(byId.get(swept)).toBe('swept')
 
@@ -491,7 +488,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     const statesOf = (id: string) =>
       log.filter((row) => row.song_request_id === id).map((row) => row.to_state)
     expect(statesOf(withdrawn)).toContain('withdrawn')
-    expect(statesOf(refusedId)).toContain('refused')
+    expect(statesOf(notPlayed)).toContain('not_played')
     expect(statesOf(released)).toContain('released')
     expect(statesOf(swept)).toContain('swept')
 

@@ -40,10 +40,8 @@ const LANGUAGES: readonly (readonly [string, Locale])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: false,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -66,8 +64,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   ownFree: over.isFree ?? false,
   status: 'waiting',
   place: 3,
-  greeting: null,
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: 'held',
   reason: null,
@@ -97,16 +94,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   setName: vi.fn(),
   email: '',
   setEmail: vi.fn(),
-  greeting: '',
-  setGreeting: vi.fn(),
-  standaloneGreeting: '',
-  setStandaloneGreeting: vi.fn(),
-  askGreeting: vi.fn(),
-  resendGreeting: vi.fn(),
-  sentGreetingWords: () => undefined,
-  resendTiedGreeting: vi.fn(),
-  resendingTied: null,
-  buyGreeting: vi.fn(),
+  greetingWords: '',
+  setGreetingWords: vi.fn(),
+  orderGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
   refusal: null,
@@ -157,14 +147,17 @@ describe.each(LANGUAGES)('the song screen in %s', (_name, locale) => {
     expect(button?.textContent).toMatch(/5/)
   })
 
-  it('adds the greeting’s own price to the button only once he has typed a greeting', () => {
+  // A greeting is its own order at its own price (D203), so nothing it carries reaches this step:
+  // words typed for one leave the song's send saying the song's price and no more.
+  it('names the song’s price alone, whatever words are waiting for a greeting', () => {
     const { unmount } = draw(locale, { picked: PICKED })
     const plain = screen.getAllByRole('button').at(-1)?.textContent
     unmount()
-    draw(locale, { picked: PICKED, greeting: 'Happy birthday' })
-    const withGreeting = screen.getAllByRole('button').at(-1)?.textContent
-    expect(withGreeting).not.toBe(plain)
-    expect(withGreeting).toMatch(/8/)
+    draw(locale, { picked: PICKED, greetingWords: 'Happy birthday' })
+    const typed = screen.getAllByRole('button').at(-1)?.textContent
+    expect(typed).toBe(plain)
+    expect(typed).toMatch(/5/)
+    expect(typed).not.toMatch(/8|9/)
   })
 
   it('says the hold rule on the waiting screen, with his place', () => {

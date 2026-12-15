@@ -64,7 +64,7 @@ function reasonCannotApply(request: SongRequest, reason: SongReportReason): bool
   // A free request took no money, so none can have been taken wrongly.
   if (reason === 'money' && request.isFree) return true
   // There is no greeting on this request to have been read wrong or not at all.
-  if (reason === 'greeting' && request.greetingState === null) return true
+  if (reason === 'greeting' && request.greetingText === null) return true
   return false
 }
 

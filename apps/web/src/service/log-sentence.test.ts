@@ -7,7 +7,13 @@ import type { LogLineView } from '@/server/tonight/night-view'
 
 import bg from '../../messages/bg.json'
 import en from '../../messages/en.json'
-import { logSentence, type Say, SENTENCES, type SentenceContext } from './log-sentence'
+import {
+  logSentence,
+  type Say,
+  SENTENCES,
+  type SentenceContext,
+  SONG_GREETING_STATUS_SENTENCES,
+} from './log-sentence'
 
 const messages = {
   bg: bg.tonight as unknown as Record<string, string>,
@@ -72,6 +78,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   endedEarly: false,
   reservationStatus: null,
   songStatus: null,
+  songGreeting: null,
   songReason: null,
   callKinds: [],
   callUndone: false,
@@ -642,48 +649,108 @@ describe("a prepaid party's deduction in the POS (D180)", () => {
   })
 })
 
-// The DJ's answer to a greeting a backer bought (D200, #1028): its own three lines, which the
-// wording owner gave because the request's two would read as the asker's under the same song.
-describe("the DJ's answer to a greeting a backer bought (#1028)", () => {
-  const answered = (toState: string, paymentId: string | null) =>
-    line('song_support.greeting', { songStatus: toState, paymentId })
+// A greeting order's own lines (D203, #1086): a greeting is its own order, so its Log entries are
+// told apart by the kind of the request they name, and read as a greeting rather than as a song.
+describe("a greeting order's own Log lines (D203)", () => {
+  const greeting = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}) =>
+    line(kind, { songGreeting: true, ...fields })
+  const song = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}) =>
+    line(kind, { songGreeting: false, ...fields })
 
-  it("reads as another guest's greeting, never as the asker's, in both languages", () => {
-    const askers = {
-      en: logSentence(
-        line('song_request.greeting', { songStatus: 'approved' }),
-        context('en', new Set()),
-      ),
-      bg: logSentence(
-        line('song_request.greeting', { songStatus: 'approved' }),
-        context('bg', new Set()),
-      ),
-    }
+  it('says a greeting was sent, where a song was asked for, in both languages', () => {
+    expect(logSentence(greeting('song_request.asked'), context('en', new Set()))).toBe(
+      'Greeting sent',
+    )
+    expect(logSentence(greeting('song_request.asked'), context('bg', new Set()))).toBe(
+      'Изпратен е поздрав',
+    )
     for (const locale of ['en', 'bg'] as const) {
-      const text = logSentence(answered('approved', 'py_x'), context(locale, new Set()))
-      expect(text, locale).toBeTruthy()
-      expect(text).not.toMatch(/\{\w+\}|song_support/)
-      // The whole point of the new keys: the two answers under one song are not the same sentence.
-      expect(text).not.toBe(askers[locale])
+      const ctx = context(locale, new Set())
+      expect(logSentence(greeting('song_request.asked'), ctx), locale).not.toBe(
+        logSentence(song('song_request.asked'), ctx),
+      )
     }
-    expect(logSentence(answered('approved', 'py_x'), context('en', new Set()))).toBe(
-      "Another guest's greeting approved by the DJ",
+  })
+
+  // The DJ's two taps are a greeting's said-mark and its refusal (D203), so the same status codes
+  // a song's line reads must reach the greeting's own words and never the song's.
+  it('reads the mark as a greeting read out, or not read out', () => {
+    const en = context('en', new Set())
+    expect(logSentence(greeting('song_request.status', { songStatus: 'played' }), en)).toBe(
+      'Greeting read out',
+    )
+    expect(logSentence(greeting('song_request.status', { songStatus: 'not_played' }), en)).toBe(
+      'Greeting not read out: nothing taken',
+    )
+    expect(logSentence(greeting('song_request.status', { songStatus: 'waiting' }), en)).toBe(
+      'Greeting back with the DJ: the mark was undone',
+    )
+    const bg = context('bg', new Set())
+    expect(logSentence(greeting('song_request.status', { songStatus: 'played' }), bg)).toBe(
+      'Поздравът е прочетен',
     )
   })
 
-  // Chosen by what the entry carries, not by the venue's switch today: a greeting the venue gave
-  // away held nothing, so there is no money to go back (D196).
-  it('says money goes back only where the entry carries a payment', () => {
+  it('reads its own two releases as a greeting let go, nothing taken', () => {
     const en = context('en', new Set())
-    expect(logSentence(answered('refused', 'py_x'), en)).toBe(
-      "Another guest's greeting not read out: its money goes back",
+    expect(logSentence(greeting('song_request.status', { songStatus: 'released' }), en)).toBe(
+      'Greeting let go after the time it was promised: nothing taken',
     )
-    expect(logSentence(answered('refused', null), en)).toBe("Another guest's greeting not read out")
-    const bgCtx = context('bg', new Set())
-    expect(logSentence(answered('refused', null), bgCtx)).toBe(
-      'Поздравът на друг гост няма да бъде прочетен',
+    expect(logSentence(greeting('song_request.status', { songStatus: 'swept' }), en)).toBe(
+      "Greeting let go at the night's end: nothing taken",
     )
-    expect(logSentence(answered('refused', 'py_x'), bgCtx)).toContain('парите')
+    for (const state of ['released', 'swept']) {
+      const text = logSentence(greeting('song_request.status', { songStatus: state }), en)
+      // A release and a sweep are never a refund (D163): nothing was taken, so nothing goes back.
+      expect(text, state).not.toMatch(/back|refund/i)
+    }
+  })
+
+  it("says the greeting's money was taken, or let go, in both languages", () => {
+    const en = context('en', new Set())
+    expect(logSentence(greeting('song_request.money', { songStatus: 'captured' }), en)).toBe(
+      'Greeting: the money was taken',
+    )
+    expect(logSentence(greeting('song_request.money', { songStatus: 'released' }), en)).toBe(
+      'Greeting: the money was let go, nothing taken',
+    )
+    const bg = context('bg', new Set())
+    expect(logSentence(greeting('song_request.money', { songStatus: 'captured' }), bg)).toBe(
+      'Поздрав: парите са взети',
+    )
+    for (const state of ['captured', 'released']) {
+      const ctx = context('en', new Set())
+      expect(
+        logSentence(greeting('song_request.money', { songStatus: state }), ctx),
+        state,
+      ).not.toBe(logSentence(song('song_request.money', { songStatus: state }), ctx))
+    }
+  })
+
+  // The hole the wording owner left, read off the live map rather than described in a comment
+  // (#1086): a greeting a guest takes back has no line of its own, so it falls to the generic one
+  // instead of borrowing the song's words for a request taken back.
+  it('falls to the generic line for a state the wording owner wrote no greeting words for', () => {
+    expect(SONG_GREETING_STATUS_SENTENCES.withdrawn).toBeUndefined()
+    const en = context('en', new Set())
+    expect(logSentence(greeting('song_request.status', { songStatus: 'withdrawn' }), en)).toBe(
+      logSentence(line('song_request.status', { songStatus: 'nothing_of_the_sort' }), en),
+    )
+    expect(logSentence(greeting('song_request.status', { songStatus: 'withdrawn' }), en)).not.toBe(
+      logSentence(song('song_request.status', { songStatus: 'withdrawn' }), en),
+    )
+  })
+
+  // A line that names no request, and one whose request has since been erased, carry no kind at
+  // all: they read as the song lines they always did, and never as a greeting.
+  it("reads a line with no kind of its own as a song's", () => {
+    const en = context('en', new Set())
+    expect(logSentence(line('song_request.asked', { songGreeting: null }), en)).toBe(
+      logSentence(song('song_request.asked'), en),
+    )
+    expect(logSentence(line('song_request.status', { songStatus: 'played' }), en)).toBe(
+      logSentence(song('song_request.status', { songStatus: 'played' }), en),
+    )
   })
 })
 

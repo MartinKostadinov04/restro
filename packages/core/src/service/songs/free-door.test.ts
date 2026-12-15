@@ -15,10 +15,9 @@
 //    is taken. On a song the DJ already has, that refusal is relaxed: there is no place in the paid
 //    block to ride, so the same tap is a free backing (D200, `with-dj-backing.test.ts`);
 // 4. D193's per-guest cap on this path: it limits the free ask and never the paid one;
-// 5. **the tied greeting on the free door**: refused `free_greeting_not_allowed` while the venue's
-//    no-charge switch for that kind is off, taken at no charge while it is on, and a paid ask's
-//    greeting still priced as before;
-// 6. the door is for songs only: the flag on a greeting sent on its own is refused.
+// 5. **the door is for songs, and a greeting is no longer one of its asks** (D203): the ask takes
+//    no words at all, so the flag can never reach a greeting — what a greeting costs is decided on
+//    its own door, from the venue's own greeting price and switch (`no-price-free.test.ts`).
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -112,7 +111,7 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
   const requestRow = async (id: string) =>
     (
       await rows(
-        `select kind, is_free, amount_minor::int as amount_minor, price_id, status, greeting_state
+        `select kind, is_free, amount_minor::int as amount_minor, price_id, status, greeting_text
          from restro.song_requests where id = $1`,
         [id],
       )
@@ -329,53 +328,34 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
     expect(await refusedWith('eli', 'India', { free: true })).toBe('free_limit_reached')
   })
 
-  // **Test (b) of the ticket, the one that would have caught the unreachable switch**: the command
-  // reads the venue's no-charge switch for the tied kind on the free path, so the owner must be
-  // able to reach it beside a price — the panel's own test pins that it can.
-  it('refuses a tied greeting on a free ask while the venue does not give that kind away', async () => {
-    await settings({ freeTiedGreetingsOn: false })
-    expect(await refusedWith('fay', 'India', { free: true, greetingText: 'Happy birthday' })).toBe(
-      'free_greeting_not_allowed',
-    )
-    // The free ask without the words is taken.
-    await askAccepted('fay', 'India', { free: true })
-  })
-
-  it('takes it, at no charge, once the venue does', async () => {
-    await settings({ freeTiedGreetingsOn: true })
-    const details = await askAccepted('gus', 'Kilo', { free: true, greetingText: 'Happy birthday' })
-    const id = details.songRequestId as string
-    expect(await requestRow(id)).toMatchObject({
-      is_free: true,
-      amount_minor: 0,
-      greeting_state: 'waiting',
-    })
-    expect(await supportRow(id)).toMatchObject({ amount_minor: 0, greeting_minor: 0 })
-    expect(await paymentCount(id)).toBe(0)
-  })
-
-  it('still prices a paid ask’s greeting from the venue’s own price, whatever that switch says', async () => {
-    await settings({ freeTiedGreetingsOn: true })
-    const details = await askAccepted('hana', 'Lima', { greetingText: 'Happy birthday' })
-    expect(details).toMatchObject({ free: false, amountMinor: 800 })
-    expect(await supportRow(details.songRequestId as string)).toMatchObject({
-      amount_minor: 800,
-      greeting_minor: 300,
-    })
-  })
-
-  it('is for songs only: the flag on a greeting sent on its own is refused', async () => {
+  // **The door is for songs, and words are not one of its asks any more** (D203): the ask's schema
+  // is strict and carries no `greetingText`, so the free flag has nothing to reach. This is the
+  // seam the three deleted cases used to hold: the greeting's own no-charge switch is read on the
+  // greeting's own door, where `no-price-free.test.ts` pins it with a song named and without.
+  it('is for songs only: words sent with a free ask are refused by the command itself', async () => {
     await settings({ freeStandingGreetingsOn: true, freeStandaloneGreetingsOn: true })
     const result = await run(
       {
         type: 'song_request.ask',
         actionId: randomUUID(),
         sessionHash: sessionOf('ida'),
+        songId: songs.get('Lima'),
         greetingText: 'Hello from table four',
         free: true,
       },
       guest(),
     )
-    expect(result).toMatchObject({ status: 'refused', code: 'free_not_allowed' })
+    expect(result).toMatchObject({ status: 'refused', code: 'invalid_command' })
+  })
+
+  // And the free song itself is still a song and nothing else: no words on its row, which is where
+  // a greeting used to live (D199), and the greeting's own order is the only thing that carries any.
+  it('leaves a free ask’s row with no words of a greeting on it', async () => {
+    const details = await askAccepted('ida', 'Nova', { free: true })
+    expect(await requestRow(details.songRequestId as string)).toMatchObject({
+      kind: 'song',
+      is_free: true,
+      greeting_text: null,
+    })
   })
 })

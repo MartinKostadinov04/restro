@@ -40,7 +40,8 @@ const DEFAULTS = {
   releaseMinutes: 90,
   tiedGreetingsOn: false,
   freeStandingGreetingsOn: false,
-  // Each greeting kind's own no-charge switch, off by default like the rest (D196 on D169).
+  // The give-away pair, read and written as one by the screen and off by default like the rest
+  // (D196 on D169; D204 collapses the two into one in #1089).
   freeTiedGreetingsOn: false,
   freeStandaloneGreetingsOn: false,
   showGuestNames: true,
@@ -54,6 +55,12 @@ const PRICED = {
   tiedGreetingMinor: null,
   freeGreetingMinor: null,
   currency: 'EUR',
+} satisfies NonNullable<SongsSettingsView['settings']['prices']>
+
+/** The same venue once it has set what a greeting costs: one price, on the column D204 keeps. */
+const PRICED_GREETING = {
+  ...PRICED,
+  tiedGreetingMinor: 200,
 } satisfies NonNullable<SongsSettingsView['settings']['prices']>
 
 function view(
@@ -213,48 +220,46 @@ describe('Settings › Song requests (#529)', () => {
     expect(saveSongPricesAction).not.toHaveBeenCalled()
   })
 
-  // **A switch that is on but takes nothing.** At a price-less venue, turning a greeting kind on
-  // takes no greeting by itself: the ask refuses one unless that kind's no-charge switch is on too,
-  // and both are off by default (#990, `ask.ts:170`). So each kind's description says what else is
-  // needed — and only while that kind is on, because that is the condition of the row it points at.
-  it('says what else a greeting needs where no price is set, for each kind', () => {
+  // **A switch that is on but takes nothing.** With no greeting price set, turning greetings on
+  // takes no greeting by itself: the ask refuses one unless the give-away switch is on too, and
+  // both of its columns are off by default (#990, `ask.ts`). So the description says what else is
+  // needed — and only while greetings are on, because that is the condition of the row it names.
+  it('says what else a greeting needs where no greeting price is set', () => {
     const labels = en.ownerSettings
-    const free = renderWithIntl(
-      <SongsPanel
-        view={view(true, null, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
-      />,
-    )
-    // The description quotes the row it sends the owner to, by the name that row actually carries:
+    const free = renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
+    // The description names the row it sends the owner to, by the label that row actually carries:
     // built from the live label, so renaming the switch fails this test instead of rotting here.
-    const tied = document.getElementById('sg-tied-description')?.textContent ?? ''
-    const alone = document.getElementById('sg-alone-description')?.textContent ?? ''
-    expect(tied).toContain(labels.sg_tied_free)
-    expect(alone).toContain(labels.sg_alone_free)
-    // And each row it names is on the screen, so "below" points at something.
-    expect(free.getByTestId('sg-tied-free')).toBeTruthy()
-    expect(free.getByTestId('sg-alone-free')).toBeTruthy()
+    expect(document.getElementById('sg-greet-description')?.textContent).toContain(
+      labels.sg_greet_free,
+    )
+    // And that row is on the screen, so the words point at something.
+    expect(free.getByTestId('sg-greet-free')).toBeTruthy()
     free.unmount()
+    // The case a request-price gate would get wrong (#1135): a venue charging for songs that has
+    // left the greeting price empty is this venue too.
+    const priced = renderWithIntl(
+      <SongsPanel view={view(true, PRICED, { tiedGreetingsOn: true })} />,
+    )
+    expect(document.getElementById('sg-greet-description')?.textContent).toContain(
+      labels.sg_greet_free,
+    )
+    expect(priced.getByTestId('sg-greet-free')).toBeTruthy()
   })
 
-  // The case a `noPrice`-only gate would get wrong: with the kind off, the row the new words name
-  // is not drawn, so the plain description stands and nothing points at a row that is not there.
-  it('keeps the plain greeting descriptions where that kind is off, price or no price', () => {
+  // With greetings off the row the new words name is not drawn, so the plain description stands
+  // and nothing points at a row that is not there. Once a greeting price is set it is the price
+  // that decides, so the plain one stands there too.
+  it('keeps the plain greeting description where greetings are off or a greeting price is set', () => {
     const labels = en.ownerSettings
-    const free = renderWithIntl(<SongsPanel view={view()} />)
-    expect(document.getElementById('sg-tied-description')?.textContent).toBe(labels.sg_tied_on_d)
-    expect(document.getElementById('sg-alone-description')?.textContent).toBe(labels.sg_alone_on_d)
-    expect(free.queryByTestId('sg-tied-free')).toBeNull()
-    expect(free.queryByTestId('sg-alone-free')).toBeNull()
-    free.unmount()
-    // And at a priced venue the plain ones stand whatever the kinds say: the greeting price row
-    // there already tells an owner to leave it empty to take none.
-    const priced = renderWithIntl(
-      <SongsPanel
-        view={view(true, PRICED, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
-      />,
+    const off = renderWithIntl(<SongsPanel view={view()} />)
+    expect(document.getElementById('sg-greet-description')?.textContent).toBe(labels.sg_greet_on_d)
+    expect(off.queryByTestId('sg-greet-free')).toBeNull()
+    off.unmount()
+    const paid = renderWithIntl(
+      <SongsPanel view={view(true, PRICED_GREETING, { tiedGreetingsOn: true })} />,
     )
-    expect(document.getElementById('sg-tied-description')?.textContent).toBe(labels.sg_tied_on_d)
-    expect(document.getElementById('sg-alone-description')?.textContent).toBe(labels.sg_alone_on_d)
+    expect(document.getElementById('sg-greet-description')?.textContent).toBe(labels.sg_greet_on_d)
+    expect(paid.queryByTestId('sg-greet-free')).toBeNull()
   })
 
   // Where no price is set, the cap is the only limit on a guest — every request is free and the
@@ -276,7 +281,7 @@ describe('Settings › Song requests (#529)', () => {
   it('says an empty price field means free, not that requests are not offered', () => {
     renderWithIntl(<SongsPanel view={view()} />)
     expect(screen.getByTestId('sg-price').getAttribute('placeholder')).toBe('Free')
-    expect(screen.getByTestId('sg-tied')).toBeTruthy()
+    expect(screen.getByTestId('sg-greet')).toBeTruthy()
   })
 
   // The description is tied to the field, so a screen reader reads what the setting does and not
@@ -326,8 +331,7 @@ describe('Settings › Song requests (#529)', () => {
 
   it('asks for no greeting price while there is no request price to set one beside', () => {
     renderWithIntl(<SongsPanel view={view()} />)
-    expect(screen.queryByTestId('sg-tied-price')).toBeNull()
-    expect(screen.queryByTestId('sg-alone-price')).toBeNull()
+    expect(screen.queryByTestId('sg-greet-price')).toBeNull()
   })
 
   it('says every request is free, and hides what only means something beside a price (D196)', () => {
@@ -338,132 +342,168 @@ describe('Settings › Song requests (#529)', () => {
     expect(document.getElementById('sg-price-description')?.textContent).toMatch(
       /every request is free/i,
     )
-    // Moot without a price: the free-requests switch and the two greeting prices.
+    // Moot without a price: the free-requests switch and the greeting price.
     expect(screen.queryByTestId('sg-free')).toBeNull()
-    expect(screen.queryByTestId('sg-tied-price')).toBeNull()
-    expect(screen.queryByTestId('sg-alone-price')).toBeNull()
+    expect(screen.queryByTestId('sg-greet-price')).toBeNull()
     // Kept: in a free venue the cap is what limits every request (D193).
     expect(screen.getByTestId('sg-free-cap')).toBeTruthy()
-    // And the switches those prices belong to stay: a greeting is still offered, free.
-    expect(screen.getByTestId('sg-tied')).toBeTruthy()
-    expect(screen.getByTestId('sg-alone')).toBeTruthy()
+    // And the switch that price belongs to stays: a greeting is still offered, free.
+    expect(screen.getByTestId('sg-greet')).toBeTruthy()
   })
 
-  it('shows the free-requests switch and both greeting prices once a price is set', () => {
+  it('shows the free-requests switch and the greeting price once a price is set', () => {
     renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
     expect(screen.getByTestId('sg-free')).toBeTruthy()
-    expect(screen.getByTestId('sg-tied-price')).toBeTruthy()
-    expect(screen.getByTestId('sg-alone-price')).toBeTruthy()
+    expect(screen.getByTestId('sg-greet-price')).toBeTruthy()
     expect(screen.queryByText(/every request is free/i)).toBeNull()
   })
 
-  // Each greeting kind's no-charge switch sits under the switch that takes that kind, and is drawn
-  // only where that kind is on and the venue has set no price (#990, D196): without the kind there
-  // is nothing it could do, and beside a price it decides nothing, since the price decides.
-  it('offers no free-greeting switch while the venue takes no greeting of that kind', () => {
-    renderWithIntl(<SongsPanel view={view()} />)
-    expect(screen.getByTestId('sg-tied')).toBeTruthy()
-    expect(screen.getByTestId('sg-alone')).toBeTruthy()
-    expect(screen.queryByTestId('sg-tied-free')).toBeNull()
-    expect(screen.queryByTestId('sg-alone-free')).toBeNull()
+  // The give-away switch sits with the switch that takes greetings, and is drawn only where
+  // greetings are on and the greeting's own price is empty (#990, D196, #1135): with greetings off
+  // there is nothing it could do, and beside a greeting price it decides nothing, since the price
+  // decides.
+  it('offers no give-away switch while the venue takes no greeting', () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    expect(screen.getByTestId('sg-greet')).toBeTruthy()
+    expect(screen.queryByTestId('sg-greet-free')).toBeNull()
   })
 
-  it('shows each free-greeting switch under its kind once that kind is on, off by default', () => {
-    renderWithIntl(
-      <SongsPanel
-        view={view(true, null, { tiedGreetingsOn: true, freeStandingGreetingsOn: true })}
-      />,
-    )
-    expect(screen.getByTestId('sg-tied-free').getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByTestId('sg-alone-free').getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText('Free greetings with a song')).toBeTruthy()
-    expect(screen.getByText('Free greetings on their own')).toBeTruthy()
-  })
-
-  // It is the price that decides freeness (D196), so beside a price a request is free only through
-  // the free door (`sg-free`, D162, #992). With that door shut neither switch decides anything: the
-  // command never consults it, and an owner charging for a song who turned it on would be promised
-  // free greetings and given none. So each is drawn only where a request can be free at all, the
-  // mirror of its kind's greeting price, which is drawn only where one is. The door is for songs
-  // only, so it brings back the tied kind's switch and leaves the other kind's where it was.
-  it('drops the tied kind’s free switch once the venue sets a price and keeps the free door shut', () => {
-    const over = { tiedGreetingsOn: true }
-    const free = renderWithIntl(<SongsPanel view={view(true, null, over)} />)
-    expect(free.getByTestId('sg-tied-free')).toBeTruthy()
-    free.unmount()
-    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
-    expect(priced.queryByTestId('sg-tied-free')).toBeNull()
-    // The kind is still taken and still priced: only the giving away has gone.
-    expect(priced.getByTestId('sg-tied').getAttribute('aria-checked')).toBe('true')
-    expect(priced.getByTestId('sg-tied-price')).toBeTruthy()
-  })
-
-  it('shows the tied kind’s free switch again at a priced venue once the free door is on (#992)', () => {
-    const over = { tiedGreetingsOn: true, freeRequestsOn: true }
-    renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
-    const row = screen.getByTestId('sg-tied-free')
-    expect(row.getAttribute('aria-checked')).toBe('false')
-    // Under the switch that takes the kind, and the kind's price is still there beside it.
-    expect(screen.getByTestId('sg-tied-price')).toBeTruthy()
-    expect(screen.getByTestId('sg-free').getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('shows no free switch for the tied kind when that kind is off, door open or not (#992)', () => {
-    renderWithIntl(<SongsPanel view={view(true, PRICED, { freeRequestsOn: true })} />)
-    expect(screen.queryByTestId('sg-tied-free')).toBeNull()
-  })
-
-  it('keeps the free switch of the kind sent on its own off a priced venue, free door or not (#992)', () => {
-    const over = { freeStandingGreetingsOn: true, freeRequestsOn: true }
-    renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
-    expect(screen.queryByTestId('sg-alone-free')).toBeNull()
-    expect(screen.getByTestId('sg-alone').getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('saves the tied kind’s free switch at a priced venue with the free door on (#992)', async () => {
-    const over = { tiedGreetingsOn: true, freeRequestsOn: true }
-    renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
-    await userEvent.click(screen.getByTestId('sg-tied-free'))
-    await waitFor(() =>
-      expect(saveSongSettingsAction).toHaveBeenCalledWith({
-        venueId: VENUE,
-        freeTiedGreetingsOn: true,
-      }),
-    )
-  })
-
-  it('drops the free switch of the kind sent on its own once the venue sets a price', () => {
-    const over = { freeStandingGreetingsOn: true }
-    const free = renderWithIntl(<SongsPanel view={view(true, null, over)} />)
-    expect(free.getByTestId('sg-alone-free')).toBeTruthy()
-    free.unmount()
-    const priced = renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
-    expect(priced.queryByTestId('sg-alone-free')).toBeNull()
-    expect(priced.getByTestId('sg-alone').getAttribute('aria-checked')).toBe('true')
-    expect(priced.getByTestId('sg-alone-price')).toBeTruthy()
-  })
-
-  it('saves the tied kind’s free switch on its own key', async () => {
+  it('shows the give-away switch once greetings are on, off by default', () => {
     renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
-    await userEvent.click(screen.getByTestId('sg-tied-free'))
+    expect(screen.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText('Free greetings')).toBeTruthy()
+  })
+
+  // **The hole the request-price gate left** (#1135): at a venue charging for songs with the
+  // greeting price left empty, the stored give-away choice decided what a guest got and no row on
+  // the screen said so. The gate is the greeting's own price now, so wherever that switch decides
+  // anything the owner can see it and change it.
+  it('shows the give-away switch beside a request price while the greeting price is empty (#1135)', () => {
+    const over = { tiedGreetingsOn: true, freeTiedGreetingsOn: true }
+    const empty = renderWithIntl(<SongsPanel view={view(true, PRICED, over)} />)
+    expect(empty.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
+    empty.unmount()
+    // And it goes once that price is set, where the price decides instead of the switch.
+    renderWithIntl(<SongsPanel view={view(true, PRICED_GREETING, over)} />)
+    expect(screen.queryByTestId('sg-greet-free')).toBeNull()
+    expect(screen.getByTestId('sg-greet').getAttribute('aria-checked')).toBe('true')
+  })
+
+  // **One row, two columns** (D204, #1086), until #1089 renames the survivor. The row reads the
+  // pair as one and writes both, so the column this screen no longer shows carries no stale choice
+  // into that rename.
+  it('shows greetings on where either column is on', () => {
+    const tied = renderWithIntl(<SongsPanel view={view(true, PRICED, { tiedGreetingsOn: true })} />)
+    expect(tied.getByTestId('sg-greet').getAttribute('aria-checked')).toBe('true')
+    tied.unmount()
+    renderWithIntl(<SongsPanel view={view(true, PRICED, { freeStandingGreetingsOn: true })} />)
+    expect(screen.getByTestId('sg-greet').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('writes both greeting columns from the one switch', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    await userEvent.click(screen.getByTestId('sg-greet'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        freeTiedGreetingsOn: true,
+        tiedGreetingsOn: true,
+        freeStandingGreetingsOn: true,
       }),
     )
     expect(toast.success).toHaveBeenCalled()
   })
 
-  it('saves the free switch of the kind sent on its own', async () => {
-    renderWithIntl(<SongsPanel view={view(true, null, { freeStandingGreetingsOn: true })} />)
-    await userEvent.click(screen.getByTestId('sg-alone-free'))
+  // Turning a half-on pair off must clear both columns, or the one off screen keeps this venue's
+  // greetings on through #1089's rename.
+  it('clears both greeting columns where only one of the pair was on', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED, { freeStandingGreetingsOn: true })} />)
+    await userEvent.click(screen.getByTestId('sg-greet'))
     await waitFor(() =>
       expect(saveSongSettingsAction).toHaveBeenCalledWith({
         venueId: VENUE,
+        tiedGreetingsOn: false,
+        freeStandingGreetingsOn: false,
+      }),
+    )
+  })
+
+  // The give-away pair is read the same way as the pair above, and for the same reason: either
+  // column on means this venue gives a greeting away, so the row says on. The column this screen
+  // no longer shows is the one #1089's rename would otherwise lose.
+  it('shows the give-away switch on where either column is on', () => {
+    const tied = renderWithIntl(
+      <SongsPanel view={view(true, null, { tiedGreetingsOn: true, freeTiedGreetingsOn: true })} />,
+    )
+    expect(tied.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
+    tied.unmount()
+    renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandaloneGreetingsOn: true })}
+      />,
+    )
+    expect(screen.getByTestId('sg-greet-free').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('writes both give-away columns from the one switch', async () => {
+    renderWithIntl(<SongsPanel view={view(true, null, { tiedGreetingsOn: true })} />)
+    await userEvent.click(screen.getByTestId('sg-greet-free'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeTiedGreetingsOn: true,
         freeStandaloneGreetingsOn: true,
       }),
     )
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  // Turning a half-on give-away pair off must clear both columns, or the one off screen keeps this
+  // venue giving greetings away through #1089's rename.
+  it('clears both give-away columns where only one of the pair was on', async () => {
+    renderWithIntl(
+      <SongsPanel
+        view={view(true, null, { tiedGreetingsOn: true, freeStandaloneGreetingsOn: true })}
+      />,
+    )
+    await userEvent.click(screen.getByTestId('sg-greet-free'))
+    await waitFor(() =>
+      expect(saveSongSettingsAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        freeTiedGreetingsOn: false,
+        freeStandaloneGreetingsOn: false,
+      }),
+    )
+  })
+
+  // One price for a greeting with a song and without (D203, D204): written to both columns, and
+  // read back off the one that survives #1089.
+  it('writes one greeting price to both columns', async () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED)} />)
+    await userEvent.type(screen.getByTestId('sg-greet-price'), '2.00')
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(saveSongPricesAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        requestMinor: 500,
+        tiedGreetingMinor: 200,
+        freeGreetingMinor: 200,
+      }),
+    )
+  })
+
+  it('shows the greeting price a venue has set', () => {
+    renderWithIntl(<SongsPanel view={view(true, PRICED_GREETING)} />)
+    expect((screen.getByTestId('sg-greet-price') as HTMLInputElement).value).toBe('2.00')
+  })
+
+  // **Which of the two the row reads**, where a venue set them apart before D204 made them one
+  // price: the tied one, the price a guest attaching a greeting to a song is quoted today, and so
+  // the value #1089 keeps. With both columns holding the same number the read order cannot be
+  // seen, and a row reading the wrong one would pass; these two disagree on purpose.
+  it('reads the tied column where the two prices a venue set apart disagree', () => {
+    const apart = { ...PRICED, tiedGreetingMinor: 300, freeGreetingMinor: 400 }
+    renderWithIntl(<SongsPanel view={view(true, apart)} />)
+    expect((screen.getByTestId('sg-greet-price') as HTMLInputElement).value).toBe('3.00')
   })
 
   it('keeps a number out of range and says so, saving nothing', async () => {

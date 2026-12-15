@@ -3,13 +3,14 @@
 // guard skips such folders; a fixture is not app code). Run by the test itself, as the database
 // owner, after `seed-songs-e2e.ts seed`:
 //
-//   night   the night as it runs: the door open, a set of three songs, a free-standing greeting to
-//           read on its own list, a tied greeting and a free-standing one waiting for his eyes, five
+//   night   the night as it runs: the door open, a set of three songs, three greeting orders in the
+//           tray — two to read on their own and one naming a song in the queue (D203) — five
 //           requests in the queue behind the set, and two songs already played. Every request is a
 //           free one (a fixture holds no money; the money's own rules are core's tests).
 //   many    the same with a hundred and twenty requests in the queue.
 //   empty   no request yet, and the door closed.
-//   read    prints one line of JSON per request of the night: title, status, reason, greeting state.
+//   read    prints one line of JSON per request of the night: title, status, reason, kind, the
+//           greeting's words and the song it names.
 //
 // Refuses a database that is not on this machine.
 import { createHash } from 'node:crypto'
@@ -48,7 +49,8 @@ try {
 
   if (state === 'read') {
     const read = await owner.query(
-      `select s.title, r.status, r.reason, r.greeting_state, r.kind, r.settled_at is not null as settled
+      `select s.title, r.status, r.reason, r.kind, r.greeting_text, r.attached_to_id,
+              r.settled_at is not null as settled
          from restro.song_requests r left join restro.songs s on s.id = r.song_id
         where r.venue_id = $1 and r.service_date = $2
         order by r.asked_at`,
@@ -109,13 +111,19 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
     return id
   }
 
+  /**
+   * One row of the night, song or greeting order (D203): a greeting carries its own words, no song
+   * of its own, and at most the `sq_` id of the request it asks to be read with. A song's row
+   * carries no words at all — that column is the greeting order's own subject now.
+   */
   async function request(input: {
     readonly title?: string
     readonly status: 'waiting' | 'with_dj' | 'played'
-    readonly greeting?: { readonly text: string; readonly state: 'waiting' | 'approved' }
+    readonly greetingText?: string
+    readonly attachedToId?: string
     readonly supporters?: number
     readonly guestName?: string
-  }) {
+  }): Promise<string> {
     const id = newId('sq')
     const hash = createHash('sha256').update(id).digest('hex')
     const songId = input.title === undefined ? null : await song(input.title)
@@ -123,12 +131,12 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
     const played = input.status === 'played'
     await owner.query(
       `insert into restro.song_requests
-         (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, guest_name,
-          greeting_text, greeting_state, greeting_by, greeting_at, status, is_free, amount_minor,
+         (id, tenant_id, venue_id, service_date, kind, song_id, attached_to_id,
+          guest_session_hash, guest_name, greeting_text, status, is_free, amount_minor,
           currency, supporters, asked_at, release_by, marked_at, marked_by, settled_at,
           source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, 0, 'EUR', $14,
-          now() - make_interval(mins => $15), now() + interval '60 minutes', $16, $17, $18, $19, $20, $21)`,
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, 0, 'EUR', $12,
+          now() - make_interval(mins => $13), now() + interval '60 minutes', $14, $15, $16, $17, $18, $19)`,
       [
         id,
         tenantId,
@@ -136,12 +144,10 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
         night,
         songId === null ? 'greeting' : 'song',
         songId,
+        input.attachedToId ?? null,
         hash,
         input.guestName ?? null,
-        input.greeting?.text ?? null,
-        input.greeting?.state ?? null,
-        input.greeting?.state === 'approved' ? 'user:e2e' : null,
-        input.greeting?.state === 'approved' ? new Date() : null,
+        input.greetingText ?? null,
         input.status,
         input.supporters ?? 1,
         minutes,
@@ -167,32 +173,22 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
         [tenantId, venueId, night, id, entered, ...SEED],
       )
     }
+    return id
   }
 
   await request({ title: 'Earlier one', status: 'played' })
   await request({ title: 'Earlier two', status: 'played' })
   await request({ title: 'Set A', status: 'with_dj', supporters: 3, guestName: 'Ana' })
-  await request({
-    title: 'Set B',
-    status: 'with_dj',
-    greeting: { text: 'Happy birthday Boyan', state: 'approved' },
-  })
+  await request({ title: 'Set B', status: 'with_dj' })
   await request({ title: 'Set C', status: 'with_dj' })
-  // A free-standing greeting the DJ approved waits on its own list: it is never with the DJ in the
-  // awaiting-play set, and it is not a song in the night's count (D169).
-  await request({
-    status: 'waiting',
-    greeting: { text: 'Hello to the table by the window', state: 'approved' },
-  })
-  await request({
-    title: 'Gift song',
-    status: 'waiting',
-    greeting: { text: 'For Maria, with love', state: 'waiting' },
-  })
-  await request({
-    status: 'waiting',
-    greeting: { text: 'Cheers from the back room', state: 'waiting' },
-  })
+  // The tray: a greeting order waits for the DJ on its own, never in the awaiting-play set, and it
+  // is not a song in the night's count (D169, D203).
+  await request({ status: 'waiting', greetingText: 'Hello to the table by the window' })
+  // One greeting names the song it asks to be read with, which is a request of the queue behind
+  // the set: the note is on the greeting's own row and the song is marked on its own.
+  const gift = await request({ title: 'Gift song', status: 'waiting' })
+  await request({ status: 'waiting', greetingText: 'For Maria, with love', attachedToId: gift })
+  await request({ status: 'waiting', greetingText: 'Cheers from the back room' })
   const queued = scene === 'many' ? 120 : 5
   for (let index = 1; index <= queued; index += 1) {
     await request({ title: `Queue ${String(index).padStart(3, '0')}`, status: 'waiting' })

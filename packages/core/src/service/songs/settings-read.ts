@@ -10,9 +10,9 @@ import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm'
 /** The venue's current prices, in the currency's minor units (rule 8). */
 export interface SongPricesView {
   readonly requestMinor: number
-  /** A greeting tied to a song, or null where the venue takes none (D169). */
+  /** What D169 priced a greeting tied to a song at; nothing prices a greeting from it (D203). */
   readonly tiedGreetingMinor: number | null
-  /** A free-standing greeting, or null where the venue takes none (D169). */
+  /** A greeting order, or null where the venue takes none (D203). */
   readonly freeGreetingMinor: number | null
   readonly currency: string
 }

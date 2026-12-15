@@ -43,12 +43,10 @@ const MONEY = /€|\$|EUR|BGN|лв|\d+[.,]\d\d/
 const PRICED: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: true,
   // The venue takes both kinds of greeting and has given neither away: off is the default (D196),
   // and the tests that are about giving a kind away turn on the one they mean.
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -80,8 +78,7 @@ const mineRequest = (over: Partial<Mine> = {}): Mine => ({
   ownFree: over.isFree ?? true,
   status: 'waiting',
   place: null,
-  greeting: null,
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: null,
   reason: null,
@@ -133,16 +130,9 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     setName: vi.fn(),
     email: '',
     setEmail: vi.fn(),
-    greeting: '',
-    setGreeting: vi.fn(),
-    standaloneGreeting: '',
-    setStandaloneGreeting: vi.fn(),
-    askGreeting: vi.fn(),
-    resendGreeting: vi.fn(),
-    sentGreetingWords: () => undefined,
-    resendTiedGreeting: vi.fn(),
-    resendingTied: null,
-    buyGreeting: vi.fn(),
+    greetingWords: '',
+    setGreetingWords: vi.fn(),
+    orderGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,
     refusal: null,
@@ -194,14 +184,12 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(panel.textContent).not.toContain(words.decide.sameSong)
   })
 
-  // A greeting does not ride along free because the song is free: the venue says so for each
-  // greeting kind, with its own switch, off by default (D196 on D169). `FREE` has both off, which
-  // is a venue that takes greetings and has not given either kind away, so neither is offered.
-  it('offers no greeting with the song where the venue has given that kind away to nobody', () => {
-    draw(locale, { picked: PICKED })
-    const panel = screen.getByRole('region', { name: words.decide.title })
-    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
-    expect(panel.textContent).not.toContain(words.decide.greetingLabel)
+  // A greeting is its own order (D203), so the song step carries none however freely this venue
+  // gives greetings away. `FREE` has the giving-away switch off, which is a venue that takes
+  // greetings and has given none away, so none is offered anywhere.
+  it('offers no greeting on the song step, whatever the venue gives away', () => {
+    draw(locale, { picked: PICKED, state: { ...FREE, freeStandaloneGreetings: true } })
+    expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
     // The step itself is untouched: one song, one send, and a button that names no amount.
     expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
   })
@@ -212,20 +200,9 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
   })
 
-  // And the other way: the venue has given that kind away, so the field is there and names no
-  // amount. The two switches are read apart, so each test turns on only the one it is about.
-  it('offers a greeting with the song once the venue gives that kind away, at no amount', () => {
-    draw(locale, { picked: PICKED, state: { ...FREE, freeTiedGreetings: true } })
-    const panel = screen.getByRole('region', { name: words.decide.title })
-    expect(screen.getByLabelText(words.decide.greetingLabel)).toBeTruthy()
-    expect(panel.textContent).toContain(words.decide.greetingHintFree)
-    expect(panel.textContent ?? '').not.toMatch(MONEY)
-    // Still one step and one send, and the button says nothing about money either.
-    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
-    expect(screen.queryByTestId('hold-rule')).toBeNull()
-  })
-
-  it('offers a greeting on its own once that kind is given away: its own words, no hold', () => {
+  // And the other way: the venue has given greetings away, so the panel is there and names no
+  // amount.
+  it('offers a greeting of its own once greetings are given away: its own words, no hold', () => {
     draw(locale, { state: { ...FREE, freeStandaloneGreetings: true } })
     const panel = screen.getByRole('region', { name: words.greetingOnly.title })
     expect(screen.getByLabelText(words.greetingOnly.label)).toBeTruthy()
@@ -235,27 +212,9 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.greetingOnly.sendFree)
   })
 
-  // Each switch minds its own kind, which is the pair the owner's panel draws separately and the
-  // command refuses separately. Giving one kind away must not open the other.
-  it('gives the tied kind away without offering one on its own', () => {
-    draw(locale, { state: { ...FREE, freeTiedGreetings: true } })
-    expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
-  })
-
-  it('gives the kind sent on its own away without putting a field on the song step', () => {
-    draw(locale, { picked: PICKED, state: { ...FREE, freeStandaloneGreetings: true } })
-    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
-  })
-
-  // The venue's two older switches still hold the door shut on their own: a venue that takes no
-  // greeting of a kind takes none however freely it would have given it (D169 before D196).
+  // The venue's own switch still holds the door shut: a venue that takes no greeting takes none
+  // however freely it would have given one (D169 before D196).
   it('offers no greeting it does not take, even where it would have been free', () => {
-    draw(locale, {
-      picked: PICKED,
-      state: { ...FREE, tiedGreetings: false, freeTiedGreetings: true },
-    })
-    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
-    cleanup()
     draw(locale, {
       state: { ...FREE, freeStandingGreetings: false, freeStandaloneGreetings: true },
     })
@@ -278,13 +237,6 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     draw(locale, { state: { ...FREE, freeStandingGreetings: false } })
     expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
     expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
-  })
-
-  it('offers no greeting with the song where the venue has switched those off', () => {
-    draw(locale, { picked: PICKED, state: { ...FREE, tiedGreetings: false } })
-    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
-    // The step itself is still there: a song, and a send button that names no amount.
-    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe(words.decide.sendFree)
   })
 
   it('offers the search although the venue can take no payment: nothing is paid here', () => {

@@ -32,10 +32,8 @@ const LANGUAGES: readonly (readonly [string, Locale])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: true,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: false,
   livePaid: [],
@@ -58,8 +56,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   ownFree: over.isFree ?? false,
   status: 'released',
   place: null,
-  greeting: null,
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: 'released',
   reason: 'not_played_in_time',
@@ -77,7 +74,6 @@ const alone = (over: Partial<Mine> = {}): Mine =>
     kind: 'greeting',
     title: null,
     artist: null,
-    greeting: 'approved',
     amountMinor: 400,
     ...over,
   })
@@ -98,16 +94,9 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   setName: vi.fn(),
   email: '',
   setEmail: vi.fn(),
-  greeting: '',
-  setGreeting: vi.fn(),
-  standaloneGreeting: '',
-  setStandaloneGreeting: vi.fn(),
-  askGreeting: vi.fn(),
-  resendGreeting: vi.fn(),
-  sentGreetingWords: () => undefined,
-  resendTiedGreeting: vi.fn(),
-  resendingTied: null,
-  buyGreeting: vi.fn(),
+  greetingWords: '',
+  setGreetingWords: vi.fn(),
+  orderGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
   refusal: null,
@@ -192,21 +181,6 @@ describe.each(LANGUAGES)('a greeting on its own that ended, in %s', (_name, loca
     const one = row(locale, alone({ status: 'not_played', reason: null }))
     expect(screen.getByTestId('hold-released').textContent).toBe(mine.released)
     expect(one.textContent?.toLowerCase()).not.toContain(songWord)
-  })
-
-  it('refused: no money line at all, only the refusal (#527)', () => {
-    const one = row(
-      locale,
-      alone({ greeting: 'refused', status: 'refused', reason: 'greeting_refused' }),
-    )
-    expect(moneyLine(one)).toBeNull()
-    // The venue takes free-standing greetings here, so the refusal is the one that names the
-    // re-send; either way it is the refusal alone on the row.
-    expect(screen.getByTestId('greeting-line').textContent).toBe(mine.greetingRefusedAloneRetry)
-    for (const line of Object.values(mine.greetingEndedMoney)) {
-      expect(one.textContent).not.toContain(line)
-    }
-    expect(screen.queryByTestId('hold-released')).toBeNull()
   })
 })
 

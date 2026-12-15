@@ -1,7 +1,7 @@
-// The capture path (ticket #521's first acceptance line; D163, D169): **a hold can only be captured
+// The capture path (ticket #521's first acceptance line; D163, D203): **a hold can only be captured
 // by a play-mark.** Nothing else in the feature may reach a capture - not the ninety minutes, not
-// the night's sweep, not a withdrawal, not a refused greeting, not the door closing, not a settings
-// change, and not a worker tick that arrives while the DJ can still undo his mark.
+// the night's sweep, not a withdrawal, not the door closing, not a settings change, and not a
+// worker tick that arrives while the DJ can still undo their mark.
 //
 // It is proved three ways, because no one of them would hold alone:
 //
@@ -13,59 +13,47 @@
 //    exactly one function, and that function refuses unless `songPaymentStep` says `capture`. A
 //    later ticket that writes a capture anywhere else fails this test rather than a review.
 // 3. **The command table**: exactly one command captures, it is the worker's, and the DJ's own taps
-//    reach no capture directly. His tap marks the request; the money follows a minute later.
+//    reach no capture directly. Their tap marks the request; the money follows a minute later.
 //
-// Money is checked as integers throughout (rule 8): a capture is never more than the hold it is
-// taken from, and a refused greeting takes the greeting's part off and nothing else.
+// Money is checked as integers throughout (rule 8). **A hold is taken whole or not at all**: a
+// greeting is its own order with its own mark (D203), so no part of one order's hold is ever kept
+// back for another's words, and there is no share to subtract.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { SONG_GREETING_STATES, SONG_REQUEST_STATUSES } from '@restro/db'
+import { SONG_REQUEST_STATUSES } from '@restro/db'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { SONG_COMMANDS } from './commands'
-import { MARK_UNDO_MS, songCaptureMinor, songPaymentStep } from './rows'
+import { MARK_UNDO_MS, songPaymentStep } from './rows'
 
 type Request = Parameters<typeof songPaymentStep>[0]
 type Support = Parameters<typeof songPaymentStep>[1]
 
 const NOW = new Date('2026-11-30T23:30:00.000Z')
 
-const GREETING_STATES = [null, ...SONG_GREETING_STATES] as const
-
-/** A request as the step function reads it: its status, when it was marked, its greeting's state. */
+/** A request as the step function reads it: its status and when it was marked. */
 const requests: fc.Arbitrary<Request> = fc
   .record({
     status: fc.constantFrom(...SONG_REQUEST_STATUSES),
     markedAgoMs: fc.option(fc.integer({ min: 0, max: 10 * 60_000 }), { nil: null }),
-    greetingState: fc.constantFrom(...GREETING_STATES),
   })
-  .map(({ status, markedAgoMs, greetingState }) => ({
+  .map(({ status, markedAgoMs }) => ({
     status,
     markedAt: markedAgoMs === null ? null : new Date(NOW.getTime() - markedAgoMs),
-    greetingState,
   }))
 
-/**
- * One guest's hold: its amount, the part of it that is a greeting, whether it stands, and the state
- * of a greeting of **this row's own** — null on every row but one, a guest who bought words on a
- * song the DJ already has (D200).
- */
+/** One guest's hold on one order: how much it is, and whether it still stands. */
 const supports: fc.Arbitrary<Support> = fc
   .record({
     amountMinor: fc.integer({ min: 0, max: 1_000_000 }),
-    greetingShare: fc.integer({ min: 0, max: 1_000_000 }),
     withdrawn: fc.boolean(),
-    greetingState: fc.constantFrom(...GREETING_STATES),
   })
-  .map(({ amountMinor, greetingShare, withdrawn, greetingState }) => ({
+  .map(({ amountMinor, withdrawn }) => ({
     amountMinor,
-    // The table's own check: a greeting's part is never more than the hold it is part of.
-    greetingMinor: Math.min(greetingShare, amountMinor),
     withdrawnAt: withdrawn ? new Date('2026-11-30T23:00:00.000Z') : null,
-    greetingState,
   }))
 
 const songsDir = fileURLToPath(new URL('.', import.meta.url))
@@ -93,7 +81,7 @@ describe("a song request's capture path", () => {
         expect(request.markedAt).not.toBeNull()
         const since = NOW.getTime() - (request.markedAt as Date).getTime()
         expect(since).toBeGreaterThanOrEqual(MARK_UNDO_MS)
-        expect(songCaptureMinor(request, support)).toBeGreaterThan(0)
+        expect(support.amountMinor).toBeGreaterThan(0)
         return true
       }),
       { numRuns: 2000 },
@@ -122,14 +110,9 @@ describe("a song request's capture path", () => {
     )
   })
 
-  it('waits while the DJ can still undo his mark, and only then captures', () => {
-    const played = { status: 'played', greetingState: null } as const
-    const hold: Support = {
-      amountMinor: 500,
-      greetingMinor: 0,
-      withdrawnAt: null,
-      greetingState: null,
-    }
+  it('waits while the DJ can still undo their mark, and only then captures', () => {
+    const played = { status: 'played' } as const
+    const hold: Support = { amountMinor: 500, withdrawnAt: null }
     const inside = new Date(NOW.getTime() - MARK_UNDO_MS + 1)
     expect(songPaymentStep({ ...played, markedAt: inside }, hold, NOW)).toBe('wait')
     const past = new Date(NOW.getTime() - MARK_UNDO_MS)
@@ -138,67 +121,51 @@ describe("a song request's capture path", () => {
     expect(songPaymentStep({ ...played, markedAt: null }, hold, NOW)).toBe('wait')
   })
 
-  it('releases rather than captures when a refused greeting leaves nothing to take', () => {
-    const request = { status: 'played', greetingState: 'refused' } as const
-    const marked = new Date(NOW.getTime() - MARK_UNDO_MS - 1)
-    const greetingOnly: Support = {
-      amountMinor: 300,
-      greetingMinor: 300,
-      withdrawnAt: null,
-      greetingState: null,
-    }
-    expect(songPaymentStep({ ...request, markedAt: marked }, greetingOnly, NOW)).toBe('release')
-    expect(songCaptureMinor(request, greetingOnly)).toBe(0)
+  it('releases rather than captures a hold with nothing in it to take', () => {
+    const played = { status: 'played' as const, markedAt: new Date(NOW.getTime() - MARK_UNDO_MS) }
+    // A request the venue gave away holds no money: there is nothing to ask the provider for, so
+    // the payment is let go instead of captured for nothing.
+    expect(songPaymentStep(played, { amountMinor: 0, withdrawnAt: null }, NOW)).toBe('release')
   })
 
-  it("takes the greeting's part off a greeting nobody heard and nothing else (rule 8, integers)", () => {
+  it('takes a hold whole or not at all: a capture is never a part of one (rule 8, integers)', () => {
+    const played = { status: 'played' as const, markedAt: new Date(NOW.getTime() - MARK_UNDO_MS) }
     fc.assert(
-      fc.property(fc.constantFrom(...GREETING_STATES), supports, (greetingState, support) => {
-        const taken = songCaptureMinor({ greetingState }, support)
-        expect(Number.isInteger(taken)).toBe(true)
-        expect(taken).toBeGreaterThanOrEqual(0)
-        expect(taken).toBeLessThanOrEqual(support.amountMinor)
-        // **Each greeting decides its own hold and no other** (D200). A row with no greeting of its
-        // own is the asker's, where the request's greeting decides and only a refusal leaves
-        // anything behind — their words are answered before the song can be played at all. A row
-        // with one of its own is a guest who bought words on a song the DJ already has, where
-        // nothing is taken until the DJ has approved them: words nobody heard are never sold.
-        const whole =
-          support.greetingState === null
-            ? greetingState !== 'refused'
-            : support.greetingState === 'approved'
-        expect(taken).toBe(
-          whole ? support.amountMinor : support.amountMinor - support.greetingMinor,
-        )
+      fc.property(supports, (support) => {
+        // **A greeting is its own order** (D203), so nothing of this hold belongs to another
+        // order's words and there is no share for the step to keep back. The mark on the order the
+        // hold is on decides the whole of it: taken, or let go.
+        const expected =
+          support.withdrawnAt === null && support.amountMinor > 0 ? 'capture' : 'release'
+        expect(songPaymentStep(played, support, NOW)).toBe(expected)
+        expect(Number.isInteger(support.amountMinor)).toBe(true)
         return true
       }),
       { numRuns: 1000 },
     )
   })
 
-  // The two directions of the money path D200 names as the one most likely to go wrong, as the
-  // pure functions see them: two greetings on one song, each with its own answer.
-  it("reads a backer's own greeting state and the asker's for each other's hold, never crossed", () => {
-    const played = { status: 'played' as const, markedAt: new Date(NOW.getTime() - MARK_UNDO_MS) }
-    // The asker: the song's price and their greeting's, their state on the request.
-    const asker = { amountMinor: 800, greetingMinor: 300, withdrawnAt: null, greetingState: null }
-    // The backer: nothing for the song, the greeting's price alone, their state on their own row.
-    const backer = {
-      amountMinor: 300,
-      greetingMinor: 300,
-      withdrawnAt: null,
-      greetingState: 'approved' as const,
-    }
-    // The asker's greeting refused takes 300 off the asker's hold and nothing off the backer's.
-    const askerRefused = { ...played, greetingState: 'refused' as const }
-    expect(songCaptureMinor(askerRefused, asker)).toBe(500)
-    expect(songCaptureMinor(askerRefused, backer)).toBe(300)
-    // And the backer's refused leaves the asker's whole hold where it was.
-    const approved = { ...played, greetingState: 'approved' as const }
-    expect(songCaptureMinor(approved, { ...backer, greetingState: 'refused' })).toBe(0)
-    expect(songPaymentStep(approved, { ...backer, greetingState: 'refused' }, NOW)).toBe('release')
-    expect(songCaptureMinor(approved, asker)).toBe(800)
-    expect(songPaymentStep(approved, asker, NOW)).toBe('capture')
+  // The money path D203 names as the one most likely to go wrong, as the pure function sees it: a
+  // greeting and the song it was ordered with are two orders, each with its own mark and its own
+  // hold, and neither mark says anything about the other's money.
+  it('answers each order alone: a song’s mark reaches no greeting’s hold, and the reverse', () => {
+    const pastUndo = new Date(NOW.getTime() - MARK_UNDO_MS)
+    const songHold: Support = { amountMinor: 500, withdrawnAt: null }
+    const greetingHold: Support = { amountMinor: 400, withdrawnAt: null }
+    // The song marked played and the greeting still waiting for its own tap: one taken, one held.
+    const songPlayed = { status: 'played' as const, markedAt: pastUndo }
+    const greetingWaiting = { status: 'waiting' as const, markedAt: null }
+    expect(songPaymentStep(songPlayed, songHold, NOW)).toBe('capture')
+    expect(songPaymentStep(greetingWaiting, greetingHold, NOW)).toBe('wait')
+    // And the other way: the greeting read out while the DJ has not played the song yet.
+    const greetingPlayed = { status: 'played' as const, markedAt: pastUndo }
+    const songWaiting = { status: 'waiting' as const, markedAt: null }
+    expect(songPaymentStep(greetingPlayed, greetingHold, NOW)).toBe('capture')
+    expect(songPaymentStep(songWaiting, songHold, NOW)).toBe('wait')
+    // A greeting the DJ will not read is released, and the song it named is untouched by that.
+    const greetingRefused = { status: 'not_played' as const, markedAt: pastUndo }
+    expect(songPaymentStep(greetingRefused, greetingHold, NOW)).toBe('release')
+    expect(songPaymentStep(songWaiting, songHold, NOW)).toBe('wait')
   })
 
   it("writes 'captured' in one file only, and that write asks the step function first", () => {

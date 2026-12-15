@@ -1564,7 +1564,9 @@ export async function purgeService(
       // The song requests past the record cutoff, now that the payments that named them have gone
       // and nothing of the night still holds them, then the nights no request belongs to any more
       // and the price rows no request was priced by. A request a payment still names is kept, as a
-      // sitting is: the money's own 18 months decide, and they are never shorter.
+      // sitting is: the money's own 18 months decide, and they are never shorter. A song a greeting
+      // order still asks to be read with is kept the same way (D203): the greeting row names it,
+      // and it goes on a later run once the greeting itself has gone.
       count(
         counts,
         'song_requests',
@@ -1579,7 +1581,9 @@ export async function purgeService(
               and not exists (select 1 from restro.song_cooldowns c
                                where c.last_request_id = song_requests.id)
               and not exists (select 1 from restro.payments p
-                               where p.song_request_id = song_requests.id)`,
+                               where p.song_request_id = song_requests.id)
+              and not exists (select 1 from restro.song_requests g
+                               where g.attached_to_id = song_requests.id)`,
         ),
       )
       count(

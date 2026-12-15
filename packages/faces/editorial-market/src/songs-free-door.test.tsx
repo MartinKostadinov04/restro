@@ -7,8 +7,7 @@
 //   - the door open: a fieldset with a legend and two native radios, **Pay preselected**, each hint
 //     tied to its own radio;
 //   - choosing Free: no amount, no card step, no hold rule and no address field anywhere on the
-//     step, the free button, the tied greeting only where the venue gives that kind away, and an ask
-//     that says it is free;
+//     step, the free button, and an ask that says it is free;
 //   - Martin's rule (12-07): **a song with a live paid request offers no choice at all** and no line
 //     about why, because saying somebody paid would tell a guest about another guest's money
 //     (D162). A song with none still offers it.
@@ -32,14 +31,12 @@ const MONEY = /€|\$|EUR|BGN|лв|\d+[.,]\d\d/
 /** The venue's request price (500 minor units) as the screen writes it. */
 const FIVE = /5[.,]00/
 
-/** A priced venue that has opened the free option and takes tied greetings with a price. */
+/** A priced venue that has opened the free option and prices a greeting. */
 const DOOR_OPEN: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
+  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
   freeStandingGreetings: false,
-  freeTiedGreetings: false,
   freeStandaloneGreetings: false,
   freeRequests: true,
   livePaid: [],
@@ -71,16 +68,9 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     setName: vi.fn(),
     email: '',
     setEmail: vi.fn(),
-    greeting: '',
-    setGreeting: vi.fn(),
-    standaloneGreeting: '',
-    setStandaloneGreeting: vi.fn(),
-    askGreeting: vi.fn(),
-    resendGreeting: vi.fn(),
-    sentGreetingWords: () => undefined,
-    resendTiedGreeting: vi.fn(),
-    resendingTied: null,
-    buyGreeting: vi.fn(),
+    greetingWords: '',
+    setGreetingWords: vi.fn(),
+    orderGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,
     refusal: null,
@@ -184,23 +174,13 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(songs.ask).toHaveBeenCalledWith()
   })
 
-  // A greeting is the venue's to give away, kind by kind (D196): on a free request it is offered
-  // only where `sg_tied_free` is on, and then it names no amount.
-  it('offers a greeting on a free request where the venue gives the tied kind away, at no amount', () => {
-    draw(locale, { state: { ...DOOR_OPEN, freeTiedGreetings: true } })
+  // A greeting is its own order with its own price (D203), so neither kind of request carries one
+  // and the choice between them changes nothing about greetings.
+  it('offers no greeting field on either kind of request', () => {
+    draw(locale, { state: { ...DOOR_OPEN, freeStandingGreetings: true } })
+    expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
     fireEvent.click(radios()[1] as HTMLElement)
-    expect(screen.getByLabelText(words.decide.greetingLabel)).toBeTruthy()
-    const panel = screen.getByRole('region', { name: words.decide.title })
-    expect(panel.textContent).toContain(words.decide.greetingHintFree)
-    expect(panel.textContent).not.toContain(words.decide.greetingHint('3.00'))
-  })
-
-  it('drops the greeting field, and what was typed in it, when the venue does not give it away', () => {
-    const songs = draw(locale, { greeting: 'Happy birthday' })
-    expect(screen.getByLabelText(words.decide.greetingLabel)).toBeTruthy()
-    fireEvent.click(radios()[1] as HTMLElement)
-    expect(screen.queryByLabelText(words.decide.greetingLabel)).toBeNull()
-    expect(songs.setGreeting).toHaveBeenCalledWith('')
+    expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
   })
 
   // Martin's rule, both sides (12-07). The absence of the choice is the whole design, so there is

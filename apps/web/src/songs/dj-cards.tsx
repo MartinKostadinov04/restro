@@ -2,12 +2,12 @@
 
 // The DJ's cards and rows (#526). Every answer is one of the admin's own patterns (D107, D123,
 // `docs/guides/operational-screens.md`):
-//   - a card in the set, and a greeting to check: "An alert that needs an answer", a list row with its
-//     one or two answer buttons under it. The set has no order (row 1.7), so there is no top row, and
-//     **every card's answer is filled**, not only the first: filling one would imply a priority the
-//     set denies (the Patterns table's Divergences column says so);
-//   - didn't play, and refusing a greeting: "A choice that is also the action", a button that opens
-//     the options, the pick does it: two taps;
+//   - a card in the set, and a greeting in the tray: "An alert that needs an answer", a list row with
+//     its two answer buttons under it. Neither list has an order (row 1.7, D203), so there is no top
+//     row, and **every card's answer is filled**, not only the first: filling one would imply a
+//     priority the lists deny (the Patterns table's Divergences column says so);
+//   - didn't play, and won't read: "A choice that is also the action", a button that opens the
+//     options, the pick does it: two taps;
 //   - a request further down the queue: "The secondary actions of a row", a "…" menu.
 // Tap targets are 48 px (the bar tablet's answer button, D122 §9) and the text is 16 px at the least.
 import { ChevronDownIcon, MessageSquareQuoteIcon, MoreHorizontalIcon } from 'lucide-react'
@@ -33,7 +33,7 @@ export const DJ_REASONS: readonly DjReason[] = [
 ]
 
 /** What a greeting's own "won't read" offers: the two reasons that mean something for words. */
-const GREETING_REASONS: readonly DjReason[] = ['not_my_set', 'not_for_tonight']
+export const GREETING_REASONS: readonly DjReason[] = ['not_my_set', 'not_for_tonight']
 
 /** What each card needs of the screen. */
 export interface CardActions {
@@ -42,13 +42,17 @@ export interface CardActions {
   readonly waiting: (id: string) => boolean
   readonly played: (request: DjRequest) => void
   readonly notPlayed: (request: DjRequest, reason: DjReason) => void
-  readonly answerGreeting: (request: DjRequest, approve: boolean) => void
 }
 
-/** The song's name, or the plain word where a row carries none (it never should). */
+/**
+ * What a toast calls this row: the song's name, or — on a greeting, which carries no title of its
+ * own (D203) — the plain word for one. A song with no title never should happen and reads as the
+ * unknown one.
+ */
 export function useSongName() {
   const t = useTranslations('songs')
-  return (request: DjRequest) => request.title ?? t('song.unknown')
+  return (request: DjRequest) =>
+    request.title ?? t(request.kind === 'greeting' ? 'toasts.greetingUnnamed' : 'song.unknown')
 }
 
 /** The line under a title: the artist, the guests behind it, free, and the name a guest chose. */
@@ -154,16 +158,10 @@ export function SetCard({ request, actions }: { request: DjRequest; actions: Car
         <p className="text-lg font-semibold [overflow-wrap:anywhere]">{name}</p>
         <Meta request={request} />
       </div>
-      {request.greetingText === null ? null : <GreetingText text={request.greetingText} />}
       {/*
-        Each greeting on this song gets its own line: the asker's above, and then one for every
-        greeting a backer bought and the DJ approved (D200). Two greetings may stand on one song and
-        the DJ reads them both, so neither is folded into the other and neither is numbered or
-        marked by whose it is — the DJ answers words, and does not need to know whose they are.
+        No greeting's words stand on a song's card (D203): a greeting is its own order with its own
+        card in the tray, and the DJ answers each on the card it belongs to.
       */}
-      {request.backingGreetings.map((text, index) => (
-        <GreetingText key={`${request.id}:${String(index)}`} text={text} />
-      ))}
       <PlayedAndNot
         request={request}
         reasons={DJ_REASONS}
@@ -176,9 +174,15 @@ export function SetCard({ request, actions }: { request: DjRequest; actions: Car
   )
 }
 
-/** A free-standing greeting with the DJ: its words, read out or not. */
+/**
+ * One greeting in the tray (D203): its words, the song it asks to be read with where the guest
+ * named one, and the two marks — read out, which takes its money, or won't read, which lets the
+ * money go. The song is a request to the DJ: it holds nothing back, and it is marked on its own
+ * card in the set or the queue.
+ */
 export function GreetingCard({ request, actions }: { request: DjRequest; actions: CardActions }) {
   const t = useTranslations('songs')
+  const attached = request.attachedTo
   return (
     <li
       className="space-y-3 rounded-lg border p-4"
@@ -191,6 +195,14 @@ export function GreetingCard({ request, actions }: { request: DjRequest; actions
           className="mt-1 size-5 shrink-0 text-muted-foreground"
         />
         <div className="min-w-0 flex-1 space-y-1">
+          {attached === null ? null : (
+            <p
+              className="text-lg font-semibold [overflow-wrap:anywhere]"
+              data-testid="greeting-with"
+            >
+              {t('greetings.withSong', { song: attached.title ?? t('song.unknown') })}
+            </p>
+          )}
           {request.greetingText === null ? null : <GreetingText text={request.greetingText} />}
           <Meta request={request} />
         </div>
@@ -203,78 +215,6 @@ export function GreetingCard({ request, actions }: { request: DjRequest; actions
         notAria={t('greetings.notReadFor')}
         actions={actions}
       />
-    </li>
-  )
-}
-
-/** A greeting waiting for the DJ's eyes: approve it, or refuse it (a song, if any, stays). */
-export function ToAnswerRow({ request, actions }: { request: DjRequest; actions: CardActions }) {
-  const t = useTranslations('songs')
-  const name = useSongName()(request)
-  const tied = request.title !== null
-  const waiting = actions.waiting(request.id)
-  // Two greetings can stand on one song — the asker's and a backer's (D200) — and then two items
-  // carry the same heading. So each item's buttons are described by that item's **own words**, which
-  // is what tells them apart for a screen reader: "Approve greeting" twice under one song would not.
-  const wordsId = `${request.id}:words`
-  const describe = request.greetingText === null ? {} : { 'aria-describedby': wordsId }
-  return (
-    <li
-      className="space-y-3 rounded-lg border p-4"
-      data-testid="to-answer-row"
-      data-request-id={request.id}
-    >
-      <div className="flex items-start gap-3">
-        <MessageSquareQuoteIcon
-          aria-hidden
-          className="mt-1 size-5 shrink-0 text-muted-foreground"
-        />
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="text-lg font-semibold [overflow-wrap:anywhere]">
-            {tied ? t('toAnswer.tied', { song: name }) : t('toAnswer.free')}
-          </p>
-          <Meta request={{ ...request, artist: null }} />
-          {request.greetingText === null ? null : (
-            <GreetingText text={request.greetingText} id={wordsId} />
-          )}
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          className={`${WRAPS} min-w-32 flex-1 text-base`}
-          disabled={waiting}
-          data-testid="greeting-approve"
-          {...describe}
-          onClick={() => actions.answerGreeting(request, true)}
-        >
-          {t('toAnswer.approve')}
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              className={`${WRAPS} min-w-32 flex-1 text-base`}
-              disabled={waiting}
-              data-testid="greeting-refuse"
-              {...describe}
-            >
-              {t('toAnswer.refuse')}
-              <ChevronDownIcon aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuItem
-              className="min-h-12 text-base"
-              data-testid="greeting-refuse-confirm"
-              onSelect={() => actions.answerGreeting(request, false)}
-            >
-              {tied ? t('toAnswer.refuseTied') : t('toAnswer.refuseFree')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
     </li>
   )
 }

@@ -123,14 +123,6 @@ export const LOG_KINDS = {
   // tells a withdrawal, a refusal, the ninety-minute release and the night's sweep apart, each
   // with its own reason code.
   'song_request.status': 'record',
-  // A greeting approved or refused (D169), as `toState`; never the words.
-  'song_request.greeting': 'record',
-  // A greeting a **backer** bought, approved or refused (D200, #1028): a kind of its own, because
-  // those words are not the request's and the entry above would say they were. It names the
-  // request, so the night still reads either way around, and the backing's own `sb_` id in its
-  // details, which is the only handle anything outside the backend has on that row — never the
-  // guest's session, their name, their address or the words (rule 3, D165, D189 point 8).
-  'song_support.greeting': 'record',
   // One guest's money: held, captured at the play-mark, or released (D163). A release is never
   // written here as a refund, and the refund kinds above are never written by a song command: a
   // released hold was never captured, so there is nothing to refund (decision log row 1.18).

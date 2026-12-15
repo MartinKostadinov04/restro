@@ -1,15 +1,15 @@
 'use client'
 
-// The DJ's screen (#526; D164, D167, D168, D169; rows 1.7, 1.16, 1.20, 1.21, 1.23): one screen in a
-// dark booth, used mid-mix by someone whose hands are busy, so it is measured in taps:
-//   - mark a song played: 1 tap on its card; refuse one with a reason: 2 (the menu, the reason);
-//   - refuse a greeting and keep the song: 2 (the menu, the one item); mark played a request further
-//     down the queue: 2 ("…", then the item); close the door: 1.
-// Top to bottom: the door and the night's arithmetic (waiting against played), the greetings
-// waiting for his eyes (nothing a guest typed is read aloud until he has seen it, row 1.23), the
-// set with no order inside it, the free-standing greetings, then the queue by place — and last, at
-// the foot, the music provider's mark once (whenever a song's title is on the screen; D182
-// point 6). His work comes before the mark, and the mark is never in his way to it (D107, D123).
+// The DJ's screen (#526; D164, D167, D168, D169, D203; rows 1.7, 1.16, 1.20, 1.21, 1.23): one
+// screen in a dark booth, used mid-mix by someone whose hands are busy, so it is measured in taps:
+//   - mark a song played, or a greeting read out: 1 tap on its card; refuse either with a reason: 2
+//     (the menu, the reason); mark played a request further down the queue: 2 ("…", then the item);
+//     close the door: 1.
+// Top to bottom: the door and the night's arithmetic (waiting against played), the set with no order
+// inside it, the tray of greetings waiting to be read (nothing a guest typed is read aloud until the
+// DJ has seen it, row 1.23), then the queue by place — and last, at the foot, the music provider's
+// mark once (whenever a song's title is on the screen; D182 point 6). Their work comes before the
+// mark, and the mark is never in their way to it (D107, D123).
 //
 // The screen keeps what it was given and reads again after every write and every ten seconds, so
 // it never keeps a guess. Nothing moves under a thumb: a card leaves only when the read says so.
@@ -24,8 +24,6 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { WRAPS } from '@/lib/wrapping'
 import {
-  answerBackingGreetingAction,
-  answerGreetingAction,
   markNotPlayedAction,
   markPlayedAction,
   setDoorAction,
@@ -34,14 +32,7 @@ import {
 } from '@/server/songs/actions'
 import type { DjRequest, DjView } from '@/server/songs/load'
 
-import {
-  type CardActions,
-  GreetingCard,
-  QueueRow,
-  SetCard,
-  ToAnswerRow,
-  useSongName,
-} from './dj-cards'
+import { type CardActions, GreetingCard, QueueRow, SetCard, useSongName } from './dj-cards'
 import { useDjRun } from './use-dj-run'
 
 /** How often the night is read again while the screen is open. */
@@ -225,30 +216,6 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
         done: t('toasts.notPlayed', { song: songName(request) }),
       })
     },
-    answerGreeting: (request, approve) => {
-      const tied = request.title !== null
-      // A backer's greeting is answered by its own `sb_` id and the asker's by the request's: the
-      // two states are never read for each other (D200), and neither action takes the other's id.
-      const backingId = request.backingId
-      run({
-        id: `greeting:${request.id}`,
-        requestIds: [request.id],
-        act: () =>
-          backingId === null
-            ? answerGreetingAction({ venueId, songRequestId: request.id, approve })
-            : answerBackingGreetingAction({ venueId, songBackingId: backingId, approve }),
-        // What a refusal leaves behind is the **song's stage**, not whose greeting it was: a song in
-        // the DJ's set stays in it, which is every backer's greeting (D200) and is why the queue's
-        // wording would be false there. A greeting with no song at all ends its own request (D169).
-        done: approve
-          ? t('toAnswer.approvedToast')
-          : !tied
-            ? t('toAnswer.refusedFreeToast')
-            : request.withDj
-              ? t('toAnswer.refusedWithDjToast')
-              : t('toAnswer.refusedTiedToast'),
-      })
-    },
   }
 
   const doorBusy = waiting.has('door')
@@ -267,17 +234,19 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
     })
   }
 
-  const queuedIn =
-    view.toAnswer.length + view.set.length + view.greetings.length + view.queue.length
-  const hidden = Math.max(0, view.waiting - queuedIn)
-  const nothing = queuedIn === 0
+  // The night's figure counts songs alone, waiting or with the DJ, as the read does: a greeting is
+  // its own order in its own tray and is in neither number (D203). So what the queue does not show
+  // is measured against the songs on the screen, and a tray full of greetings never hides a song.
+  const songsOnScreen = view.set.length + view.queue.length
+  const hidden = Math.max(0, view.waiting - songsOnScreen)
+  const nothing = songsOnScreen + view.greetings.length === 0
   // A title of the provider's is on this screen only where a song is: the set, the queue, and a
-  // greeting with a song tied to it. A free-standing greeting carries none, and nor does an untied
-  // one waiting to be answered, so neither earns the mark on its own. Rendered at the foot, below.
+  // greeting that names the song it asks to be read with (D203). A greeting on its own carries
+  // none and does not earn the mark by itself. Rendered at the foot, below.
   const showsTitles =
     view.set.length > 0 ||
     view.queue.length > 0 ||
-    view.toAnswer.some((request) => request.title !== null)
+    view.greetings.some((request) => request.attachedTo !== null)
 
   return (
     <div className="space-y-6" data-testid="dj-screen">
@@ -294,16 +263,6 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : null}
-
-      {view.toAnswer.length > 0 ? (
-        <Section title={t('toAnswer.title')} testId="to-answer">
-          <ul className="space-y-3">
-            {view.toAnswer.map((request) => (
-              <ToAnswerRow key={request.id} request={request} actions={actions} />
-            ))}
-          </ul>
-        </Section>
       ) : null}
 
       {view.set.length > 0 ? (

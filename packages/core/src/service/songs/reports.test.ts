@@ -79,8 +79,8 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
     songIds.push(id)
     return id
   }
-  /** A paid song request by `who`, optionally with a tied greeting. */
-  async function ask(who: string, greetingText?: string): Promise<string> {
+  /** A paid song request by `who`. */
+  async function ask(who: string): Promise<string> {
     const details = await accepted(
       {
         type: 'song_request.ask',
@@ -88,17 +88,16 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
         sessionHash: sessionOf(who),
         songId: await newSong(),
         handleHash: handleOf(who),
-        ...(greetingText === undefined ? {} : { greetingText }),
       },
       guest(),
     )
     return details.songRequestId as string
   }
-  /** A greeting on its own, by `who`. */
+  /** A greeting ordered by `who`: its own row, its own words and its own hold (D203). */
   async function askGreeting(who: string): Promise<string> {
     const details = await accepted(
       {
-        type: 'song_request.ask',
+        type: 'song_request.order_greeting',
         actionId: randomUUID(),
         sessionHash: sessionOf(who),
         greetingText: 'Happy birthday',
@@ -287,12 +286,13 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
 
   it('refuses a reason that cannot apply to the request’s kind', async () => {
     const greeting = await askGreeting('words')
-    // A greeting on its own has no song that did not play.
+    // A greeting order names no song that could have not played.
     expect(await report('words', greeting, 'song')).toMatchObject({
       status: 'refused',
       code: 'reason_not_applicable',
     })
-    // A song with no greeting has none to be read wrong.
+    // A song carries no greeting at all since D203, so none can be reported for one: the words are
+    // their own order, and this reason belongs to that order's own row.
     const plain = await ask('plain')
     expect(await report('plain', plain, 'greeting')).toMatchObject({
       status: 'refused',
@@ -314,8 +314,6 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
     expect(await report('words', greeting, 'greeting')).toMatchObject({ status: 'accepted' })
     expect(await report('plain', plain, 'other')).toMatchObject({ status: 'accepted' })
     expect(await report('free', free, 'song')).toMatchObject({ status: 'accepted' })
-    const tied = await ask('tied', 'Happy birthday')
-    expect(await report('tied', tied, 'greeting')).toMatchObject({ status: 'accepted' })
   })
 
   it('takes only a reason from the fixed set, and only from the guest who asked', async () => {
@@ -531,7 +529,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
     const snapshot = async () =>
       JSON.stringify([
         await rows(
-          `select id, status, supporters, updated_at, settled_at, greeting_state, reason
+          `select id, status, supporters, updated_at, settled_at, reason
              from restro.song_requests where venue_id = $1 order by id`,
           [world.venueId],
         ),
