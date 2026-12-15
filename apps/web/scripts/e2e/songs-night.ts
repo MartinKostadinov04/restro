@@ -160,8 +160,8 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
     await owner.query(
       `insert into restro.song_supports
          (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
-          amount_minor, greeting_minor, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, true, 0, 0, $7, $8, $9)`,
+          amount_minor, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, true, 0, $7, $8, $9)`,
       [newId('sb'), tenantId, venueId, id, hash, input.guestName ?? null, ...SEED],
     )
     if (input.status === 'with_dj') {

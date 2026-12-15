@@ -142,8 +142,6 @@ export async function captureSongHold(
     details: {
       capturedMinor: command.capturedMinor,
       dueMinor: due,
-      // What the hold was for, which on a greeting order is the whole of it (D203).
-      greetingMinor: support.greetingMinor,
       currency: payment.currency ?? request.currency,
     },
   })
