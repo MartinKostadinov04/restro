@@ -298,7 +298,8 @@
       "introReadOnly": "Every language of this venue. The text in languages {source} already holds comes from {source}; the other languages are the venue’s own translations.",
       "missing": "Missing",
       "review": "Review",
-      "reviewHint": "{source}'s text changed after this translation was written. It stays live; edit it to clear this flag.",
+      "reviewHint": "{source}'s text changed after this translation was written. It stays live. Edit it, or confirm it is still correct.",
+      "confirm": "Translation is correct",
       "placeholder": "No text yet",
       "save": "Save",
       "heldByTill": "Held by {source}"
@@ -346,6 +347,7 @@
       "system": "The system",
       "set": "{who} set {field} to {value}",
       "changed": "{who} changed {field} from {from} to {to}",
+      "confirmed": "{who} confirmed the translations of {field}",
       "cleared": "{who} removed {field} (it was {value})",
       "flags": {
         "hid": "{who} hid the item",

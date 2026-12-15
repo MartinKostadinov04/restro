@@ -30,6 +30,11 @@ export interface ItemSheetTranslationsTabProps {
   readOnly?: boolean
   /** Saves one language of a field (`null` = removed); resolves true when it was saved. */
   onSave: (fieldKey: string, locale: Locale, text: string | null) => Promise<boolean>
+  /**
+   * Confirms our translation flagged for review is still right (#828): `text` is the saved text
+   * the person sees, unchanged. Resolves true when it was confirmed.
+   */
+  onConfirm: (fieldKey: string, locale: Locale, text: string) => Promise<boolean>
 }
 
 interface CellProps {
@@ -39,9 +44,18 @@ interface CellProps {
   busy: boolean
   readOnly: boolean
   onSave: ItemSheetTranslationsTabProps['onSave']
+  onConfirm: ItemSheetTranslationsTabProps['onConfirm']
 }
 
-function TranslationCellEditor({ fieldKey, locale, cell, busy, readOnly, onSave }: CellProps) {
+function TranslationCellEditor({
+  fieldKey,
+  locale,
+  cell,
+  busy,
+  readOnly,
+  onSave,
+  onConfirm,
+}: CellProps) {
   const t = useTranslations('itemSheet.translations')
   const source = useTillLabel()
   const uiLanguage = useLocale()
@@ -54,6 +68,13 @@ function TranslationCellEditor({ fieldKey, locale, cell, busy, readOnly, onSave 
   function save() {
     if (!dirty || busy) return
     void onSave(fieldKey, locale, draft.trim() === '' ? null : draft)
+  }
+
+  // Flagged for review (D24) and not being edited: the saved text can be confirmed as it is.
+  const confirmable = cell.review && !dirty && cell.ourText !== null
+  function confirm() {
+    if (!confirmable || busy || cell.ourText === null) return
+    void onConfirm(fieldKey, locale, cell.ourText)
   }
 
   return (
@@ -102,9 +123,16 @@ function TranslationCellEditor({ fieldKey, locale, cell, busy, readOnly, onSave 
                 <p className="text-xs text-muted-foreground">{t('reviewHint', { source })}</p>
               ) : null}
             </div>
-            <Button type="button" size="sm" disabled={!dirty || busy} onClick={save}>
-              {t('save')}
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              {confirmable ? (
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={confirm}>
+                  {t('confirm')}
+                </Button>
+              ) : null}
+              <Button type="button" size="sm" disabled={!dirty || busy} onClick={save}>
+                {t('save')}
+              </Button>
+            </div>
           </div>
         </>
       ) : (
@@ -143,12 +171,14 @@ function TranslationFieldCard({
   busy,
   readOnly,
   onSave,
+  onConfirm,
 }: {
   row: TranslationRow
   data: ItemSheetData
   busy: boolean
   readOnly: boolean
   onSave: ItemSheetTranslationsTabProps['onSave']
+  onConfirm: ItemSheetTranslationsTabProps['onConfirm']
 }) {
   const label = useFieldLabel(row.definition)
   return (
@@ -173,6 +203,7 @@ function TranslationFieldCard({
               busy={busy}
               readOnly={readOnly}
               onSave={onSave}
+              onConfirm={onConfirm}
             />
           )
         })}
@@ -186,6 +217,7 @@ export function ItemSheetTranslationsTab({
   busy,
   readOnly = false,
   onSave,
+  onConfirm,
 }: ItemSheetTranslationsTabProps) {
   const t = useTranslations('itemSheet.translations')
   const source = useTillLabel()
@@ -202,6 +234,7 @@ export function ItemSheetTranslationsTab({
           busy={busy}
           readOnly={readOnly}
           onSave={onSave}
+          onConfirm={onConfirm}
         />
       ))}
     </div>

@@ -688,7 +688,8 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.translations.intro` — Всички езици на заведението. Езиците, които {source} вече има, са само за четене; добавените от вас се записват като ваши преводи. — Every language of this venue. Languages {source} already holds are read-only; the ones you add are saved as your own translations.
 - `itemSheet.translations.missing` — Липсва — Missing
 - `itemSheet.translations.review` — За проверка — Review
-- `itemSheet.translations.reviewHint` — Текстът в {source} е променен след този превод. Преводът остава активен; променете го, за да махнете отметката. — {source}'s text changed after this translation was written. It stays live; edit it to clear this flag.
+- `itemSheet.translations.reviewHint` — Текстът в {source} е променен след този превод. Преводът остава активен. Променете го или потвърдете, че е верен. — {source}'s text changed after this translation was written. It stays live. Edit it, or confirm it is still correct.
+- `itemSheet.translations.confirm` — Преводът е верен — Translation is correct
 - `itemSheet.translations.placeholder` — Още няма текст — No text yet
 - `itemSheet.translations.save` — Запази — Save
 - `itemSheet.translations.heldByTill` — Води се от {source} — Held by {source}
@@ -730,6 +731,7 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.history.system` — Системата — The system
 - `itemSheet.history.set` — {who} зададе {field}: {value} — {who} set {field} to {value}
 - `itemSheet.history.changed` — {who} промени {field} от {from} на {to} — {who} changed {field} from {from} to {to}
+- `itemSheet.history.confirmed` — {who} потвърди преводите на {field} — {who} confirmed the translations of {field}
 - `itemSheet.history.cleared` — {who} премахна {field} (беше {value}) — {who} removed {field} (it was {value})
 - `itemSheet.history.structure.createNode` — {who} създаде артикула — {who} created the item
 - `itemSheet.history.structure.setPlacement` — {who} постави артикула в секция — {who} placed the item in a section

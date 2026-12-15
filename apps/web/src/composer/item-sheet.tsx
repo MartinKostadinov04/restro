@@ -302,6 +302,23 @@ export function ItemSheet({
     target
       ? run(saveItemTranslationAction(target, itemId, fieldKey, locale, text), t('saved'))
       : Promise.resolve(false)
+  const confirmTranslation = async (fieldKey: string, locale: Locale, text: string) => {
+    if (!target) return false
+    const confirmed = await run(
+      saveItemTranslationAction(target, itemId, fieldKey, locale, text, 'confirm'),
+      t('saved'),
+    )
+    if (!confirmed) {
+      // Refused, most often because someone else confirmed or changed it in the meantime: show
+      // the item as it stands now, so a flag already cleared takes its button with it (#828). The
+      // refusal was already said; if this read fails too, the sheet keeps what it showed.
+      try {
+        const now = await loadItemSheetAction(target, itemId)
+        if (now) setLoaded({ status: 'ready', data: now })
+      } catch {}
+    }
+    return confirmed
+  }
   const attachImage = (assetId: string) =>
     target
       ? run(
@@ -420,6 +437,7 @@ export function ItemSheet({
                       busy={busy}
                       readOnly={readOnly}
                       onSave={saveTranslation}
+                      onConfirm={confirmTranslation}
                     />
                   </div>
                 </TabsContent>

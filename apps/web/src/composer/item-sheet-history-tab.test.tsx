@@ -256,4 +256,35 @@ describe('the History tab', () => {
     const sentence = await screen.findByTestId('history-sentence')
     expect(sentence.textContent).toMatch(/^Anna Test зададе Описание: /)
   })
+
+  it('words a confirmed translation as a confirmation, not a change from X to X (#828)', async () => {
+    const pages = (): HistoryPage[] => [
+      {
+        entries: [
+          entry(5, {
+            kind: 'confirmed',
+            oldValue: { bg_BG: 'Горчив', en_US: 'Bitter' },
+            newValue: { bg_BG: 'Горчив', en_US: 'Bitter' },
+          }),
+          entry(4, {
+            kind: 'changed',
+            oldValue: { bg_BG: 'Горчив' },
+            newValue: { bg_BG: 'Горчив', en_US: 'Bitter' },
+          }),
+        ],
+        nextBefore: null,
+      },
+    ]
+    const sentences = async () =>
+      (await screen.findAllByTestId('history-sentence')).map((line) => line.textContent)
+
+    const { unmount } = setup(pages())
+    const [confirmed, changed] = await sentences()
+    expect(confirmed).toBe('Anna Test confirmed the translations of Description')
+    expect(changed).toMatch(/^Anna Test changed Description from /)
+    unmount()
+
+    setup(pages(), 'bg')
+    expect((await sentences())[0]).toBe('Anna Test потвърди преводите на Описание')
+  })
 })
