@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
 import { hasDatabase } from '../apply/test-database'
-import { idSchema, newId } from '../ids'
+import { idSchema } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext, Via } from './context'
 import { type CommandRegistry, defineCommand } from './definition'

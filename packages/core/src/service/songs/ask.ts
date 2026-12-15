@@ -40,7 +40,6 @@ import {
   restateReleaseWindow,
   restateStandingMoney,
   type SongNight,
-  type SongPrice,
   type SongRequest,
   type SongSettings,
   songPaymentAccountOf,

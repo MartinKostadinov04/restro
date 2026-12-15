@@ -7,7 +7,7 @@
 //   - the button for another greeting exists only where the panel does, so the screen never
 //     promises a step it cannot do.
 import { type Locale, type SongsBinding, type SongsState, stringsFor } from '@restro/shell'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EditorialMarketSongs } from './songs'
