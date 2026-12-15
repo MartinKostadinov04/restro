@@ -472,7 +472,7 @@ export async function handleSongPayment(
  *
  * It queues **no job**: a report writes an alert and a Log line and no row the published queue
  * file reads (`song_requests`, `song_supports`, `song_awaiting`), so there is no file to refresh
- * and no payment step owed. It opens no payment, so no handle is made. Nothing he sent is logged.
+ * and no payment step owed. It opens no payment, so no handle is made. Nothing they sent is logged.
  */
 export async function handleSongReport(request: Request, deps: SongsApiDeps): Promise<Response> {
   const body = await bodyOf(request)

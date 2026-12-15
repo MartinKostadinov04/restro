@@ -593,19 +593,26 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       expect(small.status, small.text).not.toBe(400)
     }, 60_000)
 
+    // Brackets deep enough to fill the cap but for a margin: the bomb must be under `SONG_API_MAX_BYTES`
+    // to reach the parser, and past it the cap refuses it first as an oversize body (#1083).
+    const NESTING_DEPTH = Math.floor(SONG_API_MAX_BYTES / 2) - 16
+
     const bad: readonly [string, string][] = [
       ['not JSON', '{'],
       ['a number', '1'],
       ['null', 'null'],
       ['an array', '[]'],
       ['a string', '"ask"'],
-      // Under the cap (4,000 bytes of 4,096), so it reaches the parser: at 6,000 it was an oversize
-      // body that the cap refused first, which this case only passed because both were a 400 (#1083).
-      ['a nesting bomb', `${'['.repeat(2_000)}${']'.repeat(2_000)}`],
+      ['a nesting bomb', `${'['.repeat(NESTING_DEPTH)}${']'.repeat(NESTING_DEPTH)}`],
       ['a prototype', '{"__proto__":{"admin":true}}'],
     ]
     for (const [name, body] of bad) {
       it(`${name} is refused and moves nothing`, async () => {
+        // Read from the live cap: a body past it is a 413, so this case would stop being a bad
+        // body at all and the parser would go untested with the test still green.
+        expect(Buffer.byteLength(body), `${name} must be under the cap`).toBeLessThanOrEqual(
+          SONG_API_MAX_BYTES,
+        )
         const before = await fingerprint(owner, victim.tenantId)
         for (const [, handler, route] of writes()) {
           const answer = await answerOf(await post(handler, route, body, guest))
