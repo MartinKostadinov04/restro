@@ -72,9 +72,9 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
     })
     if (read === null) throw new Error('no venue')
     return {
-      offered: read.freeStandingGreetings,
-      minor: read.price?.freeGreetingMinor ?? null,
-      givenAway: read.freeStandaloneGreetings,
+      offered: read.greetings,
+      minor: read.price?.greetingMinor ?? null,
+      givenAway: read.freeGreetings,
     }
   }
 

@@ -392,17 +392,20 @@ export const SongsStateSchema = z.strictObject({
   price: z
     .strictObject({
       requestMinor: z.int().min(1),
-      freeGreetingMinor: z.int().min(1).nullable(),
+      greetingMinor: z.int().min(1).nullable(),
       currency: z.string().regex(/^[A-Z]{3}$/),
     })
     .nullable(),
-  /** Whether this venue takes greetings at all (D169's switch, one order's switch since D203). */
-  freeStandingGreetings: z.boolean(),
+  /**
+   * Whether this venue takes greetings at all: one switch, one flag (D204). This is a yes or no,
+   * not a list of greetings.
+   */
+  greetings: z.boolean(),
   /**
    * Whether a greeting may be given at no charge where the venue has set no greeting price (D196).
    * Off by default. At a venue with a price it changes nothing: there the price decides.
    */
-  freeStandaloneGreetings: z.boolean(),
+  freeGreetings: z.boolean(),
   /**
    * The venue has opened the second door (D162, #992): a guest may choose a free request although a
    * price is set. Off by default; where there is no price every request is free and this decides
@@ -777,8 +780,8 @@ export function songFormEndsText(endsAt: string, timeZone: string, locale: Local
  * being its own order with its own card step.
  */
 export function songTotalMinor(
-  price: { readonly requestMinor: number; readonly freeGreetingMinor: number | null },
+  price: { readonly requestMinor: number; readonly greetingMinor: number | null },
   of: 'song' | 'greeting',
 ): number {
-  return of === 'song' ? price.requestMinor : (price.freeGreetingMinor ?? 0)
+  return of === 'song' ? price.requestMinor : (price.greetingMinor ?? 0)
 }

@@ -359,7 +359,7 @@ export interface GuestSongsRead {
   /** The one price; null while the venue has set none (a free-only venue). */
   readonly price: {
     readonly requestMinor: number
-    readonly freeGreetingMinor: number | null
+    readonly greetingMinor: number | null
     readonly currency: string
   } | null
   /**
@@ -367,12 +367,12 @@ export interface GuestSongsRead {
    * with it or not (D203), so there is one switch and one price on this screen, and one of each in
    * the venue's record (D204).
    */
-  readonly freeStandingGreetings: boolean
+  readonly greetings: boolean
   /**
    * Whether a greeting may be given at no charge where no price is set (D196); off by default. The
    * venue has one such switch, over greetings as one kind (D203, D204).
    */
-  readonly freeStandaloneGreetings: boolean
+  readonly freeGreetings: boolean
   /** The venue has opened the second door: a guest may choose a free request beside a price (D162). */
   readonly freeRequests: boolean
   /**
@@ -659,11 +659,11 @@ export async function readGuestSongs(
               requestMinor: price.requestMinor,
               // The venue's one greeting price (D204), which the order command prices from too:
               // that is what makes this a quote and not a guess.
-              freeGreetingMinor: price.greetingMinor,
+              greetingMinor: price.greetingMinor,
               currency: price.currency,
             },
-      freeStandingGreetings: settings?.greetingsOn === true,
-      freeStandaloneGreetings: settings?.freeGreetingsOn === true,
+      greetings: settings?.greetingsOn === true,
+      freeGreetings: settings?.freeGreetingsOn === true,
       freeRequests: freeDoorOpen,
       livePaid,
       showNames: settings?.showGuestNames !== false,

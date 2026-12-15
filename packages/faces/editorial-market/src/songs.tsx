@@ -420,13 +420,12 @@ function WithDj({
     note.current?.focus()
   }, [])
   const price = state.price
-  const greetingMinor = price === null ? null : price.freeGreetingMinor
+  const greetingMinor = price === null ? null : price.greetingMinor
   // **Two gates, and neither of them the song's price** (D169, D196, D200, D203): the venue takes
   // greetings at all, and it either has a price for one or gives them away. A greeting does not
   // ride along free because a song is free, and it is one order whichever road it is reached by, so
   // this offer is the greeting order's own gate and its own price.
-  const offer =
-    state.freeStandingGreetings && (greetingMinor !== null || state.freeStandaloneGreetings)
+  const offer = state.greetings && (greetingMinor !== null || state.freeGreetings)
   // Priced where the venue has a greeting price, free where it has none and gives greetings away:
   // one door either way, as every other greeting on this screen has.
   const priceText =
@@ -698,13 +697,13 @@ function GreetingOnly({
   // greeting price nor that word from the venue there is nothing to offer, and the panel stays
   // away rather than guessing that a free song means a free greeting. The kind's own switch is
   // upstream, where the panel is drawn at all.
-  if (price?.freeGreetingMinor == null && !state.freeStandaloneGreetings) {
+  if (price?.greetingMinor == null && !state.freeGreetings) {
     return null
   }
   const priceText =
-    price === null || price.freeGreetingMinor === null
+    price === null || price.greetingMinor === null
       ? null
-      : songAmountText(price.freeGreetingMinor, price.currency, locale)
+      : songAmountText(price.greetingMinor, price.currency, locale)
   const empty = songs.greetingWords.trim() === ''
   return (
     <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
@@ -1350,12 +1349,12 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   // **A payment account is asked only of a greeting that has a price** (#1142): a greeting given
   // away takes no money, and the order accepts it without an account, so the song's `canAsk` is
   // not this panel's gate.
-  const greetingPriced = state !== null && state.price?.freeGreetingMinor != null
+  const greetingPriced = state !== null && state.price?.greetingMinor != null
   const greetingsOn =
     state !== null &&
     open &&
-    state.freeStandingGreetings &&
-    (greetingPriced ? state.canPay : state.freeStandaloneGreetings)
+    state.greetings &&
+    (greetingPriced ? state.canPay : state.freeGreetings)
   const page = useRef<HTMLElement>(null)
   const picked = songs.picked
   const wasPicked = useRef(picked !== null)

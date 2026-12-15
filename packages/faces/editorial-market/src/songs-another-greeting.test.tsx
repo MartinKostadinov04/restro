@@ -23,9 +23,9 @@ const LANGUAGES: readonly (readonly [string, Locale, string, string])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
-  freeStandingGreetings: true,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -162,13 +162,13 @@ describe.each(LANGUAGES)('in %s', (_name, locale, greetingLabel, songLabel) => {
     })
 
     it('on its own, with the greeting panel turned off for the venue: no button at all', () => {
-      draw(locale, alone(stage), { freeStandingGreetings: false })
+      draw(locale, alone(stage), { greetings: false })
       expect(anotherButtons(greetingLabel, songLabel)).toEqual([])
       expect(document.querySelector('[data-song-greeting]')).toBeNull()
     })
 
     it('on its own, with the venue pricing no greeting: no button at all', () => {
-      draw(locale, alone(stage), { price: { ...STATE.price!, freeGreetingMinor: null } })
+      draw(locale, alone(stage), { price: { ...STATE.price!, greetingMinor: null } })
       expect(anotherButtons(greetingLabel, songLabel)).toEqual([])
     })
 
@@ -184,8 +184,8 @@ describe.each(LANGUAGES)('in %s', (_name, locale, greetingLabel, songLabel) => {
     })
 
     it('a song row: the song button and the search, whether or not greetings are on', () => {
-      for (const freeStandingGreetings of [true, false]) {
-        const { unmount } = draw(locale, song(stage), { freeStandingGreetings })
+      for (const greetings of [true, false]) {
+        const { unmount } = draw(locale, song(stage), { greetings })
         expect(anotherButtons(greetingLabel, songLabel)).toEqual([songLabel])
         fireEvent.click(screen.getByRole('button', { name: songLabel }))
         expect(document.activeElement?.getAttribute('data-song-search')).not.toBeNull()

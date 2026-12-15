@@ -32,9 +32,9 @@ const MONEY = /€|\$|EUR|BGN|лв|\d+[.,]\d\d/
 const BASE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, freeGreetingMinor: null, currency: 'EUR' },
-  freeStandingGreetings: true,
-  freeStandaloneGreetings: true,
+  price: { requestMinor: 500, greetingMinor: null, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: true,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -116,7 +116,7 @@ describe.each(LANGUAGES)(
     it('row 3: a priced greeting with no account stays hidden, the notice stays', () => {
       draw(locale, {
         ...BASE,
-        price: { requestMinor: 500, freeGreetingMinor: 400, currency: 'EUR' },
+        price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
       })
       expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
       expect(screen.queryByLabelText(words.greetingOnly.label)).toBeNull()
@@ -130,7 +130,7 @@ describe.each(LANGUAGES)(
     })
 
     it('row 1 with the give-away switch off: no panel, so the fix opens nothing the venue shut', () => {
-      draw(locale, { ...BASE, freeStandaloneGreetings: false })
+      draw(locale, { ...BASE, freeGreetings: false })
       expect(screen.queryByRole('region', { name: words.greetingOnly.title })).toBeNull()
     })
   },

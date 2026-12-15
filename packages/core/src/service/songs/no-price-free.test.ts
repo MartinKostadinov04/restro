@@ -345,19 +345,19 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   it('hands the guest the greeting switch and the no-charge switch apart from each other', async () => {
     await settings({ greetingsOn: true, freeGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
-      freeStandingGreetings: true,
-      freeStandaloneGreetings: false,
+      greetings: true,
+      freeGreetings: false,
     })
     await settings({ greetingsOn: false, freeGreetingsOn: true })
     expect(await guestRead('nina')).toMatchObject({
-      freeStandingGreetings: false,
-      freeStandaloneGreetings: true,
+      greetings: false,
+      freeGreetings: true,
     })
     // And off is off, so neither reads the other way round.
     await settings({ greetingsOn: false, freeGreetingsOn: false })
     expect(await guestRead('nina')).toMatchObject({
-      freeStandingGreetings: false,
-      freeStandaloneGreetings: false,
+      greetings: false,
+      freeGreetings: false,
     })
     // Left as this file's own venue was set up, for the tests after it.
     await settings({ greetingsOn: true, freeGreetingsOn: false })
