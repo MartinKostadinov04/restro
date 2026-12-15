@@ -244,12 +244,19 @@ export function moduleOfSection(
     : SETTINGS_MODULE_OF[section]
 }
 
-/** The section a module's "Settings" opens: Hours first wherever it is shown. */
+/**
+ * The section a module's "Settings" opens, when no `?section=` is asked for: Hours wherever it is
+ * shown, except in Ordering's Settings while the venue has no day opened (`rights.hoursOpened` is
+ * false): hours are optional then and gate nothing, so it opens on Ordering, which tonight needs.
+ * The row keeps its order (Hours first); only this default moves. Where `hoursOpened` is not
+ * known, Hours opens, as before.
+ */
 export function firstSectionOf(
   module: SettingsModule,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
 ): SettingsSectionValue {
-  return moduleOfSection('hours', rights) === module ? 'hours' : FIRST_SECTION_OF[module]
+  if (moduleOfSection('hours', rights) !== module) return FIRST_SECTION_OF[module]
+  return module === 'ordering' && rights.hoursOpened === false ? 'ordering' : 'hours'
 }
 
 /**
@@ -283,6 +290,11 @@ export interface SettingsRights {
    */
   readonly modules?: Pick<VenueModules, 'ordering' | 'reservations'> &
     Partial<Pick<VenueModules, 'song_requests'>>
+  /**
+   * The venue's ordering hours have at least one open day (`hoursConfigured`). False opens
+   * Ordering's Settings on Ordering instead of Hours; left out, Hours opens, as before.
+   */
+  readonly hoursOpened?: boolean
 }
 
 /** No rights: what the Settings tab assumes until the page has read them. */

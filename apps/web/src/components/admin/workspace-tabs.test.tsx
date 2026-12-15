@@ -19,6 +19,7 @@ import {
   screenAddressRedirect,
   screenOfDeviceTab,
   screenOfTab,
+  settingsSectionAt,
   settingsSectionOf,
   settingsSectionsOf,
   sharedDeviceTabsOf,
@@ -439,6 +440,65 @@ describe('Hours follows the module that is on (D155, #461)', () => {
       ).toBe(to)
     },
   )
+})
+
+describe('Ordering’s Settings opens on Ordering while no day is opened (#1137)', () => {
+  const offer = (hoursOpened: boolean | undefined, ordering = true, reservations = false) => ({
+    hasTill: true,
+    rights: { ...everything.rights, modules: { ordering, reservations }, hoursOpened },
+  })
+
+  it('opens on Ordering with no open day, on Hours with one, on Hours when not known', () => {
+    expect(settingsSectionAt('ordering', undefined, offer(false))).toBe('ordering')
+    expect(settingsSectionAt('ordering', undefined, offer(true))).toBe('hours')
+    expect(settingsSectionAt('ordering', undefined, offer(undefined))).toBe('hours')
+  })
+
+  it('opens Hours when it is asked for, and keeps the row’s order', () => {
+    expect(settingsSectionAt('ordering', 'hours', offer(false))).toBe('hours')
+    expect(settingsSectionsOf(true, offer(false).rights, 'ordering')[0]).toBe('hours')
+  })
+
+  it('leaves Reservations’ Settings alone', () => {
+    const noDay = offer(false, false, true)
+    expect(settingsSectionAt('reservations', undefined, noDay)).toBe('hours')
+    expect(firstSectionOf('reservations', noDay.rights)).toBe('hours')
+    const both = offer(false, true, true)
+    expect(settingsSectionAt('reservations', undefined, both)).toBe('reservations')
+  })
+
+  it.each([
+    // [hoursOpened, query, address query]
+    [false, '', {}],
+    [false, 'section=hours', { section: 'hours' }],
+    [false, 'section=ordering', {}],
+    [true, '', {}],
+    [true, 'section=hours', {}],
+    [true, 'section=ordering', { section: 'ordering' }],
+  ] as const)(
+    'no open day %s, ?%s: one canonical address that round-trips',
+    (hoursOpened, query, written) => {
+      const target = canonicalScreenAddress('ordering-settings', parse(query), offer(hoursOpened))
+      expect(target.screen).toBe('ordering-settings')
+      expect(target.query.section).toBe((written as { section?: string }).section)
+      const again = new URLSearchParams(
+        Object.entries(target.query).filter((e): e is [string, string] => typeof e[1] === 'string'),
+      ).toString()
+      expect(
+        screenAddressRedirect('vn_1', 'ordering-settings', parse(again), offer(hoursOpened)),
+      ).toBeNull()
+    },
+  )
+
+  it('sends the explicit and the default address to the same screen', () => {
+    // The bare address stays; ?section=ordering is the default and is written bare.
+    expect(
+      screenAddressRedirect('vn_1', 'ordering-settings', parse('section=ordering'), offer(false)),
+    ).toBe('/venues/vn_1/ordering/settings')
+    expect(
+      screenAddressRedirect('vn_1', 'ordering-settings', parse('section=hours'), offer(false)),
+    ).toBeNull()
+  })
 })
 
 describe('legacyVenueAddress: an old ?tab= link leads to the screen it meant (#460)', () => {
