@@ -2,7 +2,7 @@
 //
 //   GET  /api/songs?organization=<tn_>&venue=<vn_>           what the venue takes, its one price, and his own requests
 //   POST /api/songs/ask                                      one song and their optional name
-//   POST /api/songs/support                                  a request somebody else asked for, at the same one price
+//   POST /api/songs/support                                  a request somebody else asked for, at the venue's current price (D197)
 //   POST /api/songs/withdraw                                 his own request, while it is still waiting
 //   POST /api/songs/report                                   one reason against his own request, one tap (#530)
 //   POST /api/songs/order-greeting                           a greeting of its own, with at most one song of theirs (D203)

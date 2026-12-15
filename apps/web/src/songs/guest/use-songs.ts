@@ -548,9 +548,10 @@ export function useSongs(
   )
 
   /**
-   * Adds their ask to a request somebody else asked for, at the same one price (#528, row 1.5). One
-   * action id per request, kept until the server answers: a lost answer tapped again is the same
-   * second ask and takes money once (D58). Their card step follows it as an ask's does.
+   * Adds their ask to a request somebody else asked for, at the venue's current price (#528, row
+   * 1.5, D197). One action id per request, kept until the server answers: a lost answer tapped
+   * again is the same second ask and takes money once (D58). Their card step follows it as an
+   * ask's does.
    */
   const support = useCallback(
     (songRequestId: string) => {

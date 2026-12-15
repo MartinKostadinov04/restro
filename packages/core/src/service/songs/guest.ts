@@ -162,11 +162,11 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
 }
 
 /**
- * Adds an ask to a request somebody else asked for, at the same price (row 1.5). Their own
- * `song_supports` row and their own payment row, inside the command's one transaction: it counts
- * and the money is owed, or neither happens. A free request takes no payment, and a repeat of the
- * same tap takes none either (`madeAPayment`), so a lost answer can never cost them twice (#528,
- * D58).
+ * Adds an ask to a request somebody else asked for, at the venue's current price (row 1.5,
+ * D197). Their own `song_supports` row and their own payment row, inside the command's one
+ * transaction: it counts and the money is owed, or neither happens. A free request takes no
+ * payment, and a repeat of the same tap takes none either (`madeAPayment`), so a lost answer can
+ * never cost them twice (#528, D58).
  */
 export async function supportSong(pool: DbPool, input: SupportSongInput): Promise<GuestSongResult> {
   const handle = randomBytes(16).toString('base64url')
