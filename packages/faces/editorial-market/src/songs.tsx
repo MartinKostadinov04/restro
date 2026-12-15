@@ -180,12 +180,15 @@ function ReceiptEmail({
   songs,
   words,
   email,
+  hint,
 }: {
   /** The step's own id, so the field, its hint and its error are named within that step. */
   readonly id: string
   readonly songs: Binding
   readonly words: Words['decide']
   readonly email: ReturnType<typeof useReceiptEmail>
+  /** In place of the step's own hint: a greeting's says "your greeting is read out" (D189 point 8a). */
+  readonly hint?: string
 }) {
   return (
     <div className="sg-field">
@@ -209,7 +212,7 @@ function ReceiptEmail({
         aria-describedby={email.wrong ? `${id}-email-hint ${id}-email-error` : `${id}-email-hint`}
       />
       <p id={`${id}-email-hint`} className="sg-hint">
-        {words.emailHint}
+        {hint ?? words.emailHint}
       </p>
       {email.wrong ? (
         <p id={`${id}-email-error`} role="alert" className="sg-refusal">
@@ -374,6 +377,77 @@ function Search({ songs, words }: { readonly songs: Binding; readonly words: Wor
 }
 
 /**
+ * The guest's own songs a greeting may be read with (D203): the ones they asked for or joined that
+ * are still waiting or with the DJ. It is a filter of `mine`, which the page already reads, and not
+ * a query of its own. A song on its card step is not here: it has not reached the queue yet.
+ */
+function attachableSongs(mine: readonly SongGuestRequest[]): readonly SongGuestRequest[] {
+  return mine.filter((request) => {
+    if (request.kind !== 'song') return false
+    const stage = songStage(request).kind
+    return stage === 'waiting' || stage === 'with_dj'
+  })
+}
+
+/**
+ * The optional song to read a greeting with (D203): a label, a dropdown and the hint under it. It is
+ * **not drawn at all** where the guest has no song that can take a greeting, so "No song" never
+ * stands alone. The choice is the guest's own, kept here; one that has stopped being attachable (it
+ * played, or left the DJ, while they typed) reads as "No song" and the order is refused by name if it
+ * is sent anyway, with their words kept (D203).
+ *
+ * `initial` is the with-DJ offer's song, already chosen when the flow opens (D200).
+ */
+function useGreetingSong(mine: readonly SongGuestRequest[], initial: string | null) {
+  const options = attachableSongs(mine)
+  const [chosen, setChosen] = useState<string>(initial ?? '')
+  const value = options.some((request) => request.id === chosen) ? chosen : ''
+  return { options, value, choose: setChosen, attachedToId: value === '' ? null : value }
+}
+
+function GreetingSongPick({
+  id,
+  words,
+  pick,
+}: {
+  readonly id: string
+  readonly words: Words
+  readonly pick: ReturnType<typeof useGreetingSong>
+}) {
+  if (pick.options.length === 0) return null
+  return (
+    <div className="sg-field">
+      <label className="sg-label" htmlFor={`${id}-song`}>
+        {words.greetingOnly.songLabel}
+      </label>
+      <select
+        id={`${id}-song`}
+        className="sg-input"
+        data-song-attach=""
+        value={pick.value}
+        onChange={(event) => pick.choose(event.target.value)}
+        aria-describedby={`${id}-song-hint`}
+      >
+        <option value="">{words.greetingOnly.songNone}</option>
+        {pick.options.map((request) => {
+          const title = request.title ?? words.mine.unknownSong
+          return (
+            <option key={request.id} value={request.id}>
+              {request.artist === null
+                ? title
+                : words.greetingOnly.songOption(title, request.artist)}
+            </option>
+          )
+        })}
+      </select>
+      <p id={`${id}-song-hint`} className="sg-hint">
+        {words.greetingOnly.songHint}
+      </p>
+    </div>
+  )
+}
+
+/**
  * The decision on a song the DJ already has (D200): asking for it takes nothing, and what is
  * offered in its place is a greeting to go with it.
  *
@@ -412,6 +486,7 @@ function WithDj({
 }) {
   const id = useId()
   const email = useReceiptEmail(songs)
+  const attach = useGreetingSong(state.mine, songs.withDjRequest)
   const note = useRef<HTMLParagraphElement>(null)
   // The button that had the focus is gone with the request's send, so the focus goes to the line
   // that says why: without it the focus falls to the page body and a reader hears nothing (the
@@ -469,8 +544,15 @@ function WithDj({
                 : words.greetingOnly.hint(priceText)}
             </p>
           </div>
+          <GreetingSongPick id={id} words={words} pick={attach} />
           {priceText === null ? null : (
-            <ReceiptEmail id={id} songs={songs} words={words.decide} email={email} />
+            <ReceiptEmail
+              id={id}
+              songs={songs}
+              words={words.decide}
+              email={email}
+              hint={words.greetingOnly.emailHint}
+            />
           )}
           {/* A greeting given away holds nothing, so the hold rule has nothing to say (D196). */}
           {priceText === null ? null : (
@@ -489,8 +571,8 @@ function WithDj({
               // A greeting the venue gives away has no field to look at and no payment to confirm,
               // so the send never waits on an address.
               if (priceText !== null && email.holdsTheSend()) return
-              // The request the tap recorded is the host's to remember, not the screen's.
-              songs.orderGreeting()
+              // The dropdown starts on the song the tap recorded, and what it says now is sent.
+              songs.orderGreeting(attach.attachedToId)
             }}
           >
             {songs.asking
@@ -689,6 +771,8 @@ function GreetingOnly({
   readonly locale: SongsHostProps['view']['locale']
 }) {
   const id = useId()
+  const email = useReceiptEmail(songs)
+  const attach = useGreetingSong(state.mine, null)
   const price = state.price
   // A greeting on its own is had at its own price (D169), or given away where the venue has said
   // that kind may be (D196). **The song's price is not the greeting's**: a venue may have set one
@@ -726,6 +810,16 @@ function GreetingOnly({
           {priceText === null ? words.greetingOnly.hintFree : words.greetingOnly.hint(priceText)}
         </p>
       </div>
+      <GreetingSongPick id={id} words={words} pick={attach} />
+      {priceText === null ? null : (
+        <ReceiptEmail
+          id={id}
+          songs={songs}
+          words={words.decide}
+          email={email}
+          hint={words.greetingOnly.emailHint}
+        />
+      )}
       {/* A greeting given away holds nothing, so the hold rule has nothing to say (D196). */}
       {priceText === null ? null : (
         <HoldRule words={words} minutes={state.releaseMinutes} greeting />
@@ -735,9 +829,11 @@ function GreetingOnly({
         className="sg-btn"
         disabled={songs.asking || empty}
         aria-busy={songs.asking}
-        // No song is named here, so the order carries no attachment: a greeting stands on its own
-        // (D203). Picking one of this phone's songs to send it with is the row's own step.
-        onClick={() => songs.orderGreeting()}
+        // The dropdown's choice, or none: a greeting read on its own is an ordinary one (D203).
+        onClick={() => {
+          if (priceText !== null && email.holdsTheSend()) return
+          songs.orderGreeting(attach.attachedToId)
+        }}
       >
         {songs.asking
           ? words.decide.sending
@@ -1198,6 +1294,13 @@ function Mine({
   // panel is not drawn, so neither is the button.
   const greetingPanelDrawn = onItsOwn && greetingsOn && songs.picked === null
   const line = greetingLine(request, stage, words.mine)
+  // The song a greeting was asked to be read with, where it was one of this guest's own (D203).
+  const attachedRow =
+    request.attachedToId === null
+      ? undefined
+      : state.mine.find((one) => one.id === request.attachedToId)
+  const attachedTitle =
+    attachedRow === undefined ? null : (attachedRow.title ?? words.mine.unknownSong)
   return (
     <li data-testid="song-request" data-stage={stage.kind} className="sg-request">
       <p className="sg-song">
@@ -1206,6 +1309,11 @@ function Mine({
           : (request.title ?? words.mine.unknownSong)}
       </p>
       {request.artist !== null ? <p className="sg-artist">{request.artist}</p> : null}
+      {attachedTitle === null ? null : (
+        <p className="sg-artist" data-testid="greeting-song">
+          {words.mine.greetingSong(attachedTitle)}
+        </p>
+      )}
       {stage.kind === 'card' ? (
         <div>
           <h3>{words.card.title}</h3>

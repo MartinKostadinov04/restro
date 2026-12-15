@@ -95,6 +95,7 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     refusal: null,
     joined: null,
     withDj: PICKED.providerRef,
+    withDjRequest: null,
     withdraw: vi.fn(),
     withdrawing: null,
     queue: null,
@@ -165,7 +166,7 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     // written by the tap that offered this, and the ask refuses exactly that state, so a send
     // through it would be refused however the screen read (#1062's first merge gate, proved
     // against the real command in `packages/core/src/service/songs/with-dj-backing.test.ts`).
-    expect(songs.orderGreeting).toHaveBeenCalledWith()
+    expect(songs.orderGreeting).toHaveBeenCalledWith(null)
     expect(songs.ask).not.toHaveBeenCalled()
   })
 
@@ -178,7 +179,7 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     expect(field.tagName).toBe('INPUT')
     expect(field.required).toBe(false)
     expect(document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
-      words.decide.emailHint,
+      words.greetingOnly.emailHint,
     )
     fireEvent.change(field, { target: { value: 'mira@example.test' } })
     expect(songs.setEmail).toHaveBeenCalledWith('mira@example.test')
@@ -218,7 +219,7 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     cleanup()
     const none = draw(locale, { greetingWords: 'Happy birthday' })
     fireEvent.click(offerSend() as HTMLElement)
-    expect(none.orderGreeting).toHaveBeenCalledWith()
+    expect(none.orderGreeting).toHaveBeenCalledWith(null)
   })
 
   it('sends nothing while the field is empty', () => {

@@ -451,8 +451,8 @@ export function useSongs(
    * so there is one call.
    *
    * **The attachment is the host's to remember.** The face sends none from the shortcut's panel, so
-   * the song the tap recorded is put on the order here; a song the guest picks for themselves is
-   * passed in and wins. Either way it says nothing about money: what a greeting costs is the
+   * the song the tap recorded is put on the order here; a song the guest picks for themselves, or
+   * their choice of none (`null`), is passed in and wins. Either way it says nothing about money: what a greeting costs is the
    * command's own read of the venue's price (D197).
    *
    * What comes back is a handle or nothing: nothing where the venue gives greetings away, and then
@@ -461,11 +461,12 @@ export function useSongs(
    * point 8a), so this does not depend on the screen having hidden the field.
    */
   const orderGreeting = useCallback(
-    (attachedToId?: string) => {
+    (attachedToId?: string | null) => {
       if (organization === null || venue === null) return
       const words = greetingWords.trim()
       if (words === '') return
-      const attachment = attachedToId ?? withDjRequest
+      // `null` is the guest's own "no song"; only a send that says nothing takes the tap's song.
+      const attachment = attachedToId === undefined ? withDjRequest : attachedToId
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
       setRefusal(null)
@@ -698,6 +699,7 @@ export function useSongs(
     refusal,
     joined,
     withDj,
+    withDjRequest,
     withdraw,
     withdrawing,
     queue,

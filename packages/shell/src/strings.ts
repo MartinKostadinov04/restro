@@ -664,6 +664,20 @@ export interface SongStrings {
     readonly send: (price: string) => string
     /** The button where the greeting is free (D196): it names no amount. */
     readonly sendFree: string
+    /**
+     * The optional song to read it with (D203): a dropdown of the guest's own songs not yet played,
+     * not drawn at all where they have none. `songNone` is its empty choice and is never shown alone.
+     */
+    readonly songLabel: string
+    readonly songNone: string
+    readonly songOption: (title: string, artist: string) => string
+    /**
+     * Under the dropdown. It promises nothing about order: no "before", "during", "after" or
+     * "next", because nothing enforces one (D203). Keep it beside the dropdown.
+     */
+    readonly songHint: string
+    /** The email field's hint on a paid greeting (D189 point 8a); the song's says "If the song is played". */
+    readonly emailHint: string
   }
   readonly hold: {
     readonly rule: (minutes: number) => string
@@ -697,6 +711,8 @@ export interface SongStrings {
     readonly greetingWaiting: string
     /** The heading of a greeting, where a song's title would stand. */
     readonly greetingTitle: string
+    /** Under a greeting's title where the guest picked a song for it (D203). */
+    readonly greetingSong: (title: string) => string
     readonly greetingRead: string
     /**
      * The money line of a paid greeting on its own that was read out (#762, D105): it replaces
@@ -1642,6 +1658,13 @@ const EN: Strings = {
       hintFree: 'The DJ checks it before it is read out.',
       send: (price) => `Send greeting for ${price}`,
       sendFree: 'Send greeting',
+      songLabel: 'Song for your greeting (optional)',
+      songNone: 'No song',
+      songOption: (title, artist) => `${title} by ${artist}`,
+      songHint:
+        'The DJ sees which song you picked, but can’t promise to read your greeting with it.',
+      emailHint:
+        'The DJ doesn’t see it. If your greeting is read out and the money is taken, you get an email confirming the payment. The address is used only for that email.',
     },
     hold: {
       rule: (minutes) =>
@@ -1667,6 +1690,7 @@ const EN: Strings = {
       played: 'Played. Thank you for asking.',
       greetingWaiting: 'Your greeting is with the DJ.',
       greetingTitle: 'Your greeting',
+      greetingSong: (title) => `Song you picked: ${title}`,
       greetingRead: 'The DJ read out your greeting.',
       greetingMoney: {
         settling: 'Read out · the payment is being processed',
@@ -2397,6 +2421,13 @@ const BG: Strings = {
       hintFree: 'Диджеят го проверява, преди да го прочете.',
       send: (price) => `Изпрати поздрава за ${price}`,
       sendFree: 'Изпрати поздрава',
+      songLabel: 'Песен към поздрава (по желание)',
+      songNone: 'Без песен',
+      songOption: (title, artist) => `${title} на ${artist}`,
+      songHint:
+        'Диджеят вижда коя песен сте избрали, но не може да обещае, че ще прочете поздрава ви с нея.',
+      emailHint:
+        'Диджеят не го вижда. Ако поздравът ви бъде прочетен и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът се използва само за този имейл.',
     },
     hold: {
       rule: (minutes) =>
@@ -2422,6 +2453,7 @@ const BG: Strings = {
       played: 'Пусната. Благодарим, че я заявихте.',
       greetingWaiting: 'Поздравът ви е при диджея.',
       greetingTitle: 'Вашият поздрав',
+      greetingSong: (title) => `Избрана песен: ${title}`,
       greetingRead: 'Диджеят прочете поздрава ви.',
       greetingMoney: {
         settling: 'Прочетен · плащането се обработва',
