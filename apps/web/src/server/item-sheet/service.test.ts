@@ -885,6 +885,17 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       expect((await storedRow(linked, 'name', 'manual'))?.value).toEqual({
         en_US: 'Negroni Bianco',
       })
+
+      // History words it as a confirmation; the save before it stays a first value.
+      const names = (await loadHistory(scopeOf(linked), services)).entries.filter(
+        (entry) => entry.fieldKey === 'name' && entry.layer === 'manual',
+      )
+      expect(names[0]).toMatchObject({
+        kind: 'confirmed',
+        oldValue: { en_US: 'Negroni Bianco' },
+        newValue: { en_US: 'Negroni Bianco' },
+      })
+      expect(names.slice(1).map((entry) => entry.kind)).not.toContain('confirmed')
     })
   })
 })

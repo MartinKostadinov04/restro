@@ -296,6 +296,65 @@ describe('ItemSheet', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
   })
 
+  it('reloads the item after a refused confirmation, so a flag already cleared loses its button (#828)', async () => {
+    const translations = (review: boolean) => [
+      {
+        fieldKey: 'description',
+        definition: sheetData().fields.find((f) => f.key === 'description')?.definition as never,
+        cells: {
+          bg_BG: {
+            text: 'Горчив',
+            provenance: 'till' as const,
+            ourText: null,
+            editable: false,
+            missing: false,
+            review: false,
+          },
+          en_US: {
+            text: 'Bitter',
+            provenance: 'owned' as const,
+            ourText: 'Bitter',
+            editable: true,
+            missing: false,
+            review,
+          },
+        },
+      },
+    ]
+    A.loadItemSheetAction
+      .mockResolvedValueOnce(sheetData({ translations: translations(true) }))
+      .mockResolvedValueOnce(sheetData({ translations: translations(false) }))
+    A.saveItemTranslationAction.mockResolvedValue({
+      ok: false,
+      error: 'refused',
+      detail: 'not_flagged',
+    })
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    await screen.findByTestId('item-sheet-title')
+    await userEvent.click(screen.getByRole('tab', { name: 'Translations' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Translation is correct' }))
+
+    await waitFor(() =>
+      expect(A.saveItemTranslationAction).toHaveBeenCalledWith(
+        'vn_x',
+        ITEM,
+        'description',
+        'en_US',
+        'Bitter',
+        'confirm',
+      ),
+    )
+    // The refusal is said as before, and the sheet now shows the item as it stands.
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('The change was refused and nothing was saved.'),
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+    await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Translation is correct' })).toBeNull(),
+    )
+  })
+
   it('reverts through the action', async () => {
     A.loadItemSheetAction.mockResolvedValue(
       sheetData({

@@ -347,6 +347,7 @@
       "system": "Системата",
       "set": "{who} зададе {field}: {value}",
       "changed": "{who} промени {field} от {from} на {to}",
+      "confirmed": "{who} потвърди преводите на {field}",
       "cleared": "{who} премахна {field} (беше {value})",
       "flags": {
         "hid": "{who} скри артикула",

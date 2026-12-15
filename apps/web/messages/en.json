@@ -347,6 +347,7 @@
       "system": "The system",
       "set": "{who} set {field} to {value}",
       "changed": "{who} changed {field} from {from} to {to}",
+      "confirmed": "{who} confirmed the translations of {field}",
       "cleared": "{who} removed {field} (it was {value})",
       "flags": {
         "hid": "{who} hid the item",

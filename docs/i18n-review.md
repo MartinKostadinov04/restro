@@ -731,6 +731,7 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.history.system` — Системата — The system
 - `itemSheet.history.set` — {who} зададе {field}: {value} — {who} set {field} to {value}
 - `itemSheet.history.changed` — {who} промени {field} от {from} на {to} — {who} changed {field} from {from} to {to}
+- `itemSheet.history.confirmed` — {who} потвърди преводите на {field} — {who} confirmed the translations of {field}
 - `itemSheet.history.cleared` — {who} премахна {field} (беше {value}) — {who} removed {field} (it was {value})
 - `itemSheet.history.structure.createNode` — {who} създаде артикула — {who} created the item
 - `itemSheet.history.structure.setPlacement` — {who} постави артикула в секция — {who} placed the item in a section
