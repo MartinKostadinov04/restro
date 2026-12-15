@@ -200,10 +200,13 @@ describe.skipIf(!hasDatabase).each([
     if (bypasses) {
       await admin.query(`create database ${database}`)
     } else {
-      // A scratch role for this test only: nothing in the app uses an owner like it.
+      // A scratch role for this test only: nothing in the app uses an owner like it. It is also
+      // allowed to set `session_replication_role`, which the replay below needs. It still cannot
+      // bypass row-level security -- the whole point of the replay -- and the first test proves it.
       await admin.query(
         `create role ${role} login nosuperuser nobypassrls nocreaterole nocreatedb password '${password}'`,
       )
+      await admin.query(`grant set on parameter session_replication_role to ${role}`)
       await admin.query(`create database ${database} owner ${role}`)
     }
     const url = new URL(ownerDatabaseUrl())
@@ -249,6 +252,13 @@ describe.skipIf(!hasDatabase).each([
     // the plain one: the guest who bought words on it, and the guest whose money was already
     // taken. Step 2b takes the first of those backings back, so the count comes down with it.
     await client.query('update restro.song_requests set supporters = 2 where id = $1', [PLAIN])
+    // The rows above name a venue and a tenant that do not exist, which the seed can write only
+    // because foreign keys are off on its own session. Step 2b updates `song_requests`, and that
+    // fires the table's own foreign-key check, so the replay needs the trigger setting the
+    // superuser's run already has: where `owner` is `client`, the line before the seed set it for
+    // both. Triggers are not row-level security -- the owner stays subject to every policy, which
+    // is what this replay is for.
+    if (!bypasses) await owner.query('set session_replication_role = replica')
     await migrateTo(through)
   }, 180_000)
 
@@ -257,7 +267,10 @@ describe.skipIf(!hasDatabase).each([
     await client?.end()
     if (admin !== undefined) {
       await admin.query(`drop database if exists ${database} with (force)`)
-      if (!bypasses) await admin.query(`drop role if exists ${role}`)
+      if (!bypasses) {
+        await admin.query(`revoke set on parameter session_replication_role from ${role}`)
+        await admin.query(`drop role if exists ${role}`)
+      }
       await admin.end()
     }
     rmSync(before, { recursive: true, force: true })
