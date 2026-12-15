@@ -82,10 +82,11 @@ test('asks for the hold time first, then opens the switches', async ({ browser }
     'page',
   )
   await expect(page.getByRole('tablist', { name: 'Смяна на секцията' })).toHaveCount(0)
-  // One line links to Hours instead of repeating the working hours.
+  // One line links to Hours instead of repeating the working hours. The seed opens no day, so
+  // Ordering's Settings opens on Ordering and the link asks for Hours by name (#1137).
   await expect(page.getByTestId('rs-hours-link')).toHaveAttribute(
     'href',
-    `/venues/${venueId}/ordering/settings`,
+    `/venues/${venueId}/ordering/settings?section=hours`,
   )
   // Nothing saved yet: the hold time is asked for, no switch is drawn, and a closed date waits.
   await expect(page.getByTestId('rs-hold-first')).toBeVisible()
