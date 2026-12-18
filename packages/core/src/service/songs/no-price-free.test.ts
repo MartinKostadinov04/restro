@@ -154,8 +154,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   const supportRow = async (id: string) =>
     (
       await rows(
-        `select is_free, amount_minor::int as amount_minor, greeting_minor::int as greeting_minor,
-                payment_id, receipt_email
+        `select is_free, amount_minor::int as amount_minor, payment_id, receipt_email
          from restro.song_supports where song_request_id = $1`,
         [id],
       )
@@ -255,7 +254,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
       status: 'with_dj',
     })
     const support = await supportRow(id)
-    expect(support).toMatchObject({ is_free: true, amount_minor: 0, greeting_minor: 0 })
+    expect(support).toMatchObject({ is_free: true, amount_minor: 0 })
     expect(support?.payment_id).toBeNull()
     expect(await paymentCount(id)).toBe(0)
   })
@@ -311,7 +310,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
       greeting_text: 'Hello from table four',
       attached_to_id: null,
     })
-    expect(await supportRow(id)).toMatchObject({ amount_minor: 0, greeting_minor: 0 })
+    expect(await supportRow(id)).toMatchObject({ amount_minor: 0 })
     expect(await paymentCount(id)).toBe(0)
   })
 

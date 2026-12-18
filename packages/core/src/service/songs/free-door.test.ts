@@ -119,8 +119,7 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
   const supportRow = async (id: string) =>
     (
       await rows(
-        `select is_free, amount_minor::int as amount_minor, greeting_minor::int as greeting_minor,
-                payment_id, receipt_email
+        `select is_free, amount_minor::int as amount_minor, payment_id, receipt_email
          from restro.song_supports where song_request_id = $1 order by supported_at limit 1`,
         [id],
       )
@@ -261,7 +260,6 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
     expect(await supportRow(id)).toMatchObject({
       is_free: true,
       amount_minor: 0,
-      greeting_minor: 0,
       payment_id: null,
       receipt_email: null,
     })
