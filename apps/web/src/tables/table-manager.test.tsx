@@ -11,7 +11,7 @@ import {
 } from '@/server/tables/tag-actions'
 import type { TableRowView, TablesView } from '@/server/tables/view'
 import { renderWithIntl as renderClosed } from '@/test-utils'
-import { openFolds, renderOpen } from './open-folds'
+import { renderOpen } from './open-folds'
 
 import { changeCandidates, groupByBar } from './table-manager'
 import { TablesPanel } from './tables-panel'
@@ -137,7 +137,6 @@ function renderGroups(
   options?: Parameters<typeof renderOpen>[1],
 ) {
   const result = renderOpen(ui, options)
-  openFolds()
   for (const group of screen.queryAllByTestId('group-not-assigned')) {
     const trigger = within(group).getByTestId('group-trigger')
     if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)

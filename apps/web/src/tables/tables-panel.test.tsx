@@ -1269,6 +1269,39 @@ describe('the areas fold (#1172)', () => {
     },
   )
 
+  it('folded, the screen does not grow with the tables: 40 tables draw as many nodes as 2', () => {
+    const base = byHand()
+    const withTables = (count: number) => {
+      const template = base.halls.find((h) => h.id === AREA_MAIN)?.tables[0]
+      if (template === undefined) throw new Error('no table to copy')
+      return {
+        ...base,
+        halls: base.halls.map((h) =>
+          h.id === AREA_MAIN
+            ? {
+                ...h,
+                tables: Array.from({ length: count }, (_, n) => ({
+                  ...template,
+                  id: `tb_${String(n + 100).padStart(22, '0')}`,
+                  number: String(n + 1),
+                })),
+              }
+            : h,
+        ),
+      }
+    }
+    const drawn = (count: number) => {
+      const { container, unmount } = renderClosed(<TablesPanel view={withTables(count)} />)
+      // The markup without its text and without attributes that list the numbers of the tables.
+      const markup = container.innerHTML
+        .replace(/>[^<]*</g, '><')
+        .replace(/ (id|data-numbers|aria-[a-z]+|for)="[^"]*"/g, '')
+      unmount()
+      return markup
+    }
+    expect(drawn(40)).toBe(drawn(2))
+  })
+
   it('gives an area with no tables no fold button', () => {
     const base = byHand()
     renderClosed(

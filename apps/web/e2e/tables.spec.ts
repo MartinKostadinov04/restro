@@ -940,9 +940,17 @@ test('on a phone every area starts folded, the "…" sits on the area name, Prin
       await expect(trigger).toHaveAttribute('data-state', 'closed')
     }
     await expect(rows()).toHaveCount(0)
-    // Folded, the height does not grow with the tables (24,900 px for 76 of them before the fold).
-    const height = await page.evaluate(() => document.documentElement.scrollHeight)
-    expect(height).toBeLessThan(4000)
+    // Folded, the page is shorter than with every list open: the cards are what the fold hides.
+    // (This venue has 7 tables and the 76-table demo club is not reachable from this spec, so the
+    // check is relative, on one venue; the unit test "folded, the screen does not grow with the
+    // tables" covers the count.)
+    const folded = await page.evaluate(() => document.documentElement.scrollHeight)
+    await openTableFolds(page)
+    await expect(rows().first()).toBeVisible()
+    const opened = await page.evaluate(() => document.documentElement.scrollHeight)
+    expect(folded).toBeLessThan(opened)
+    await page.reload()
+    await expect(page.getByTestId('tables-tab')).toBeVisible()
 
     // The area's "…" is on the line of its name, not under its pickers.
     const hall = page.getByTestId('hall').first()
@@ -957,7 +965,7 @@ test('on a phone every area starts folded, the "…" sits on the area name, Prin
     }
 
     // Every table has a code: printing is what is left, so it is the main button.
-    await expect(page.getByTestId('tables-summary')).toContainText('7')
+    await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
     await expect(page.getByTestId('print-sheet-link')).toHaveAttribute('data-primary', 'true')
   } finally {
     await page.setViewportSize({ width: 1280, height: 1100 })
