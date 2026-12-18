@@ -340,7 +340,11 @@ test('lists the barsy tables Not assigned and New, and tagging them Guest gives 
   await expect(page.getByTestId('ticked-bar')).toContainText('7 избрани маси')
   await page.getByTestId('tag-ticked-guest').click()
   await toast('7 маси са отбелязани като „За гости“.')
-  await expect(rows()).toHaveCount(7)
+  // Each area's new list of cards starts folded: open them as they appear.
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(rows()).toHaveCount(7, { timeout: 1000 })
+  }).toPass()
   // A working code has no badge (S5).
   await expect(page.getByTestId('code-status').filter({ hasText: 'Кодът е активен' })).toHaveCount(
     0,
@@ -879,7 +883,10 @@ test('taking a table out of Guest asks first, and the sticker then says the code
 
   // And the Guest tag gives it a code again, a different one.
   await (await posRowOf('6')).getByTestId('tag-guest').click()
-  await expect(rows()).toHaveCount(7)
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(rows()).toHaveCount(7, { timeout: 1000 })
+  }).toPass()
   await expect(rowOf('6').getByTestId('code-status')).toHaveCount(0)
   await runWorker()
   await expect.poll(() => tokenOf(rowOf('6'))).not.toBe(token)

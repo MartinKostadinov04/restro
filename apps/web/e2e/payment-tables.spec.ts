@@ -140,7 +140,12 @@ test('PT2: tagging it Guest again is one tap, and the hint returns', async ({ br
   await row.getByTestId('tag-guest').click()
   await expect(page.getByText('Маса 3 е отбелязана като „За гости“.')).toBeVisible()
   await expect(page.getByTestId('group-payment')).toHaveCount(0)
-  await expect(card(page, 3).getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true')
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(card(page, 3).getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 1000,
+    })
+  }).toPass()
   // The Roof bar has a Guest table and no payment table again.
   await expect(page.getByTestId('payment-tables-banner')).toContainText('Roof bar')
 

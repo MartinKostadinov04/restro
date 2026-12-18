@@ -103,9 +103,12 @@ test('tags a Not assigned table Guest, and its code shows', async () => {
   await expect(row.getByTestId('code-status')).toHaveText('Няма код')
   await row.getByTestId('tag-guest').click()
   await toast('Маса 1 е отбелязана като „За гости“.')
-
+  // The table's area has no list of cards open yet: its new fold starts closed.
   const card = cardOf('1')
-  await expect(card).toBeVisible()
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(card).toBeVisible({ timeout: 1000 })
+  }).toPass()
   // A working code has no badge (S5).
   await expect(card.getByTestId('code-status')).toHaveCount(0)
   await expect(card.getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true')
