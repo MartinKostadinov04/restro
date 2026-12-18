@@ -6,6 +6,11 @@
 // Nothing else: the registry (../registry.ts) creates the queue and its dead-letter queue, starts
 // the worker and, when the job has a `schedule`, schedules it.
 //
+// A job the web app sends (`JOB_PAYLOADS` in core/jobs.ts) keeps its name and options in an
+// exported `defineQueue()` constant that its definition spreads, and the constant is listed in
+// `PRODUCED_QUEUES` (jobs/index.ts): the worker creates that queue even when its settings keep it
+// from running the job, so the web app's send never fails for a missing queue (#1021).
+//
 // What the registry does for every job, so a job file does not repeat it:
 //   - creates the queue `<name>` and a dead-letter queue `<name>.dead`; a job that fails after
 //     its last retry is moved to `<name>.dead` (visible in the pg-boss dashboard);
@@ -99,6 +104,23 @@ export interface JobDefinition<Data extends object = object> {
    */
   handler(jobs: Job<Data>[], context: WorkerContext): Promise<void>
   readonly options: JobOptions
+}
+
+/**
+ * A job's queue without its handler: its name and options. Readable without the job's
+ * credentials or connections, so the worker can create the queue of a job it does not run with
+ * the very options the job's definition gives it (#1021).
+ */
+export interface QueueDefinition<Name extends string = string> {
+  readonly name: Name
+  readonly options: JobOptions
+}
+
+/** Identity function that type-checks a queue definition and keeps its name's literal type. */
+export function defineQueue<Name extends string>(
+  definition: QueueDefinition<Name>,
+): QueueDefinition<Name> {
+  return definition
 }
 
 /** Identity function that type-checks a job definition and infers its data type. */

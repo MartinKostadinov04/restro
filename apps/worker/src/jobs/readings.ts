@@ -63,7 +63,7 @@ import {
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
 import { failureOfError, readingFailure } from './connection-failure'
 import { connectionPaused, type InstanceBudgets, SHARED_BUDGETS } from './floor'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 /** The connector kinds whose tables this worker reads. */
 const READING_KINDS = ['sim'] as const
@@ -333,21 +333,25 @@ export async function readingTargets(pool: DbPool, sim: SimPolicy): Promise<Read
   return targets
 }
 
+export const tableReadQueue = defineQueue({
+  name: JOB_NAMES.tableRead,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      // A missed read is not retried: the next tick or guest reads the table again.
+      retryLimit: 0,
+      expireInSeconds: 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 1 },
+  },
+})
+
 /** The table reading jobs: the read, and the tick that queues it. */
 export function createReadingJobs(deps: ReadingJobDeps): JobDefinition[] {
   const tableRead = defineJob<TableReadJob>({
-    name: JOB_NAMES.tableRead,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        // A missed read is not retried: the next tick or guest reads the table again.
-        retryLimit: 0,
-        expireInSeconds: 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 1 },
-    },
+    ...tableReadQueue,
     async handler(jobs: Job<TableReadJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = TableReadJobSchema.safeParse(job.data)

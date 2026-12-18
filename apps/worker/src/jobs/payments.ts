@@ -173,7 +173,13 @@ import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from '
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
 import { checkSongHold, prepareSongHold, type SongHoldKit } from './song-holds'
-import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
+import {
+  defineJob,
+  defineQueue,
+  type JobDefinition,
+  type JobQueue,
+  type WorkerContext,
+} from './types'
 
 export type { PaymentProviders }
 
@@ -3911,17 +3917,50 @@ async function expiryCheck(
   return after === null ? { kind: 'missing' } : { kind: 'at', state: after.state }
 }
 
+/** The queue settings the two payment steps share. */
+const paymentStepQueue = {
+  // A step that concluded nothing is tried again soon; the phone's poll queues it too.
+  retryLimit: 5,
+  retryDelay: 2,
+  retryBackoff: true,
+  expireInSeconds: 60,
+  retentionSeconds: 60 * 60,
+  deleteAfterSeconds: 24 * 60 * 60,
+}
+
+export const paymentPrepareQueue = defineQueue({
+  name: JOB_NAMES.paymentPrepare,
+  options: {
+    // Never `stately`: its stale list of running keys held a payment's next step up to two
+    // minutes (#286). The recovery tick queues a payment again, so the queue may be created again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    // Never failed (and run again beside itself) while a run is still going.
+    queue: { ...paymentStepQueue, expireInSeconds: PAYMENT_PREPARE_EXPIRE_SECONDS },
+    work: {
+      pollingIntervalSeconds: 1,
+      localConcurrency: ROUTE_RUNS_AT_ONCE,
+      groupConcurrency: 1,
+    },
+  },
+})
+
+export const paymentCheckQueue = defineQueue({
+  name: JOB_NAMES.paymentCheck,
+  options: {
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: paymentStepQueue,
+    work: {
+      pollingIntervalSeconds: 1,
+      localConcurrency: ROUTE_RUNS_AT_ONCE,
+      groupConcurrency: 1,
+    },
+  },
+})
+
 /** The payment jobs: prepare and check, each one run at a time per payment. */
 export function createPaymentJobs(deps: PaymentJobDeps): JobDefinition[] {
-  const queue = {
-    // A step that concluded nothing is tried again soon; the phone's poll queues it too.
-    retryLimit: 5,
-    retryDelay: 2,
-    retryBackoff: true,
-    expireInSeconds: 60,
-    retentionSeconds: 60 * 60,
-    deleteAfterSeconds: 24 * 60 * 60,
-  }
   const run =
     (name: string, step: typeof preparePayment) =>
     async (jobs: Job<PaymentJob>[], context: WorkerContext) => {
@@ -3943,34 +3982,11 @@ export function createPaymentJobs(deps: PaymentJobDeps): JobDefinition[] {
       }
     }
   const prepare = defineJob<PaymentJob>({
-    name: JOB_NAMES.paymentPrepare,
-    options: {
-      // Never `stately`: its stale list of running keys held a payment's next step up to two
-      // minutes (#286). The recovery tick queues a payment again, so the queue may be created again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      // Never failed (and run again beside itself) while a run is still going.
-      queue: { ...queue, expireInSeconds: PAYMENT_PREPARE_EXPIRE_SECONDS },
-      work: {
-        pollingIntervalSeconds: 1,
-        localConcurrency: ROUTE_RUNS_AT_ONCE,
-        groupConcurrency: 1,
-      },
-    },
+    ...paymentPrepareQueue,
     handler: run(JOB_NAMES.paymentPrepare, preparePayment),
   })
   const check = defineJob<PaymentJob>({
-    name: JOB_NAMES.paymentCheck,
-    options: {
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue,
-      work: {
-        pollingIntervalSeconds: 1,
-        localConcurrency: ROUTE_RUNS_AT_ONCE,
-        groupConcurrency: 1,
-      },
-    },
+    ...paymentCheckQueue,
     handler: run(JOB_NAMES.paymentCheck, checkPayment),
   })
   return [prepare, check] as JobDefinition[]

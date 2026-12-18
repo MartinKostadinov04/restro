@@ -88,7 +88,7 @@ import { SYNC_NOTE } from '../sync/note-codes'
 import { fetchPhoto, type ObsoleteReason, PhotoRefused } from '../sync/photos'
 import { PULL_LOCK_POLL_MS, PULL_LOCK_WAIT_MS, withPullLock } from '../sync/pull-lock'
 import { trackedRun } from '../sync/run'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 /** What the sync jobs need from the process besides the job context. */
 export interface BarsyJobDeps {
@@ -233,6 +233,82 @@ async function refreshCatalogue(
   }
 }
 
+export const connectQueue = defineQueue({
+  name: JOB_NAMES.barsyConnect,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 30,
+      retryBackoff: true,
+      expireInSeconds: 10 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
+export const fullPullQueue = defineQueue({
+  name: JOB_NAMES.barsyFullPull,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 60,
+      retryBackoff: true,
+      // A large catalogue is a few dozen calls, each under barsy's 30 seconds.
+      expireInSeconds: 45 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
+export const incrementalQueue = defineQueue({
+  name: JOB_NAMES.barsyIncremental,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      // The next change check comes at the next interval; a retry adds nothing.
+      retryLimit: 0,
+      expireInSeconds: 10 * 60,
+      retentionSeconds: 30 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
+export const placesReadQueue = defineQueue({
+  name: JOB_NAMES.placesRead,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      retryLimit: 1,
+      retryDelay: 60,
+      expireInSeconds: 5 * 60,
+      retentionSeconds: 30 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
+export const assetFetchQueue = defineQueue({
+  name: JOB_NAMES.assetFetch,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      retryLimit: 3,
+      retryDelay: 20,
+      retryBackoff: true,
+      expireInSeconds: 5 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
 export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
   const limiters = deps.limiters ?? new LimiterRegistry()
   const maxHeld = deps.pullLocksMax
@@ -280,18 +356,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
   // --- barsy-connect ---------------------------------------------------------------------
 
   const connect = defineJob<ConnectJob>({
-    name: JOB_NAMES.barsyConnect,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 30,
-        retryBackoff: true,
-        expireInSeconds: 10 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...connectQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(ConnectJobSchema, job, JOB_NAMES.barsyConnect)
@@ -378,19 +443,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
   // --- barsy-full-pull -------------------------------------------------------------------
 
   const fullPull = defineJob<VenueSyncJob>({
-    name: JOB_NAMES.barsyFullPull,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 60,
-        retryBackoff: true,
-        // A large catalogue is a few dozen calls, each under barsy's 30 seconds.
-        expireInSeconds: 45 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...fullPullQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.barsyFullPull)
@@ -481,18 +534,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
   // --- barsy-incremental -----------------------------------------------------------------
 
   const incremental = defineJob<VenueSyncJob>({
-    name: JOB_NAMES.barsyIncremental,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        // The next change check comes at the next interval; a retry adds nothing.
-        retryLimit: 0,
-        expireInSeconds: 10 * 60,
-        retentionSeconds: 30 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...incrementalQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.barsyIncremental)
@@ -595,18 +637,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
    * when another pull runs, the tick asks again later.
    */
   const placesRead = defineJob<VenueSyncJob>({
-    name: JOB_NAMES.placesRead,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        retryLimit: 1,
-        retryDelay: 60,
-        expireInSeconds: 5 * 60,
-        retentionSeconds: 30 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...placesReadQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.placesRead)
@@ -645,18 +676,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
   // --- asset-fetch -----------------------------------------------------------------------
 
   const assetFetch = defineJob<AssetFetchJob>({
-    name: JOB_NAMES.assetFetch,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        retryLimit: 3,
-        retryDelay: 20,
-        retryBackoff: true,
-        expireInSeconds: 5 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...assetFetchQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(AssetFetchJobSchema, job, JOB_NAMES.assetFetch)
