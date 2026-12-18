@@ -704,7 +704,8 @@ describe('where a table went, when its area is folded (#1172)', () => {
       fireEvent.click(within(group).getByTestId('group-trigger'))
     }
   }
-  const said = () => vi.mocked(toast.message).mock.calls.map(([text]) => text)
+  /** What the screen said when it succeeded: one toast per tap. */
+  const said = () => vi.mocked(toast.success).mock.calls.map(([text]) => text)
 
   it.each(['en', 'bg'] as const)('names the table and its closed area, in %s', async (locale) => {
     const user = userEvent.setup({ delay: null })
@@ -712,24 +713,23 @@ describe('where a table went, when its area is folded (#1172)', () => {
     openNotAssigned()
     await user.click(within(rowOf(U5B)).getByTestId('tag-guest'))
     await waitFor(() =>
-      expect(said()).toContain(
+      expect(said()).toEqual([
         say(locale)('nowIn', {
           table: say(locale)('tableName', { name: '5б' }),
           area: 'Main hall',
         }),
-      ),
+      ]),
     )
   })
 
-  it('says nothing when the area is open: its card is in sight', async () => {
+  it('keeps the tagged sentence when the area is open: its card is in sight', async () => {
     const user = userEvent.setup({ delay: null })
     renderGroups(<TablesPanel view={managerView()} />)
     const guestArea = within(barOf(ROOF.id)).getByTestId('guest-group')
     expect(within(guestArea).getByTestId('fold-toggle').getAttribute('aria-expanded')).toBe('true')
     await user.click(within(rowOf(U5B)).getByTestId('tag-guest'))
     await waitFor(() => expect(setTableTagAction).toHaveBeenCalled())
-    await waitFor(() => expect(toast.success).toHaveBeenCalled())
-    expect(said()).toEqual([])
+    await waitFor(() => expect(said()).toEqual(['Table 5б is tagged Guest.']))
   })
 
   it('says nothing when the tag is refused', async () => {
@@ -767,13 +767,12 @@ describe('where a table went, when its area is folded (#1172)', () => {
     },
   )
 
-  it('says nothing for a batch whose areas are all open', async () => {
+  it('keeps the tagged sentence for a batch whose areas are all open', async () => {
     const user = userEvent.setup({ delay: null })
     renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U5A)).getByTestId('tick-row'))
     await user.click(within(rowOf(U5B)).getByTestId('tick-row'))
     await user.click(screen.getByTestId('tag-ticked-guest'))
-    await waitFor(() => expect(toast.success).toHaveBeenCalled())
-    expect(said()).toEqual([])
+    await waitFor(() => expect(said()).toEqual(['2 tables are tagged Guest.']))
   })
 })

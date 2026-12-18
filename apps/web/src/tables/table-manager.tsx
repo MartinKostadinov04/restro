@@ -13,7 +13,6 @@
 import { ChevronDownIcon, TrashIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type MouseEvent, useId, useRef, useState } from 'react'
-import { toast } from 'sonner'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -215,22 +214,23 @@ function BarSection({
   openAreasNow.current = openAreas
   const nameOf = useTableName()
   /**
-   * Says where tables went once they are saved as Guest, when at least one of their areas is
-   * folded (its card is not in sight): the table and its area for one, the count and the area for
-   * several in one area, the count alone for several areas. One toast per tap.
+   * Where tables will go once saved as Guest, when at least one of their areas is folded (its card
+   * is not in sight): the table and its area for one, the count and the area for several in one
+   * area, the count alone for several areas. It takes the place of the "tagged" sentence, so a tap
+   * gives one toast; null when every area is open (the "tagged" sentence stays).
    */
-  const guestedInto = (moved: readonly { row: TableRowView; hall: HallView }[]) => {
+  const guestedInto = (moved: readonly { row: TableRowView; hall: HallView }[]): string | null => {
     const [first] = moved
-    if (first === undefined) return
-    if (moved.every(({ hall }) => openAreasNow.current.has(hall.id))) return
+    if (first === undefined) return null
+    if (moved.every(({ hall }) => openAreasNow.current.has(hall.id))) return null
     const areas = new Set(moved.map(({ hall }) => hall.id))
     if (moved.length === 1) {
-      toast.message(t('manager.nowIn', { table: nameOf.label(first.row), area: first.hall.name }))
-    } else if (areas.size === 1) {
-      toast.message(t('manager.nowInMany', { count: moved.length, area: first.hall.name }))
-    } else {
-      toast.message(t('manager.nowInTheirAreas', { count: moved.length }))
+      return t('manager.nowIn', { table: nameOf.label(first.row), area: first.hall.name })
     }
+    if (areas.size === 1) {
+      return t('manager.nowInMany', { count: moved.length, area: first.hall.name })
+    }
+    return t('manager.nowInTheirAreas', { count: moved.length })
   }
   const tickedId = useId()
   const barName = bar.name ?? t('manager.noBar')
@@ -364,10 +364,12 @@ function BarSection({
                   disabled={run.pending}
                   onClick={() => {
                     const moved = unassigned.filter((entry) => ticked.has(entry.row.id))
-                    run.tagMany(tickedRows, tag, () => {
-                      setTicked(new Set())
-                      if (tag === 'guest') guestedInto(moved)
-                    })
+                    run.tagMany(
+                      tickedRows,
+                      tag,
+                      () => setTicked(new Set()),
+                      tag === 'guest' ? (guestedInto(moved) ?? undefined) : undefined,
+                    )
                   }}
                   data-testid={`tag-ticked-${tag}`}
                 >
@@ -658,8 +660,8 @@ function CompactRow({
   hall: HallView
   canTag: boolean
   run: Run
-  /** Called once this one table has been saved as Guest: where it went (its area may be folded). */
-  onGuest: (moved: readonly { row: TableRowView; hall: HallView }[]) => void
+  /** Where this one table goes when tagged Guest, if its area is folded: the toast's words, else null. */
+  onGuest: (moved: readonly { row: TableRowView; hall: HallView }[]) => string | null
   /** The row's tick box, only for a Not assigned table of a person who may tag. */
   venueTick: { readonly on: boolean; readonly set: (on: boolean) => void } | null
 }) {
@@ -703,7 +705,11 @@ function CompactRow({
         canTag={canTag}
         disabled={run.pending}
         onChoose={(tag) =>
-          run.setTag(row, tag, tag === 'guest' ? () => onGuest([{ row, hall }]) : undefined)
+          run.setTag(
+            row,
+            tag,
+            tag === 'guest' ? (onGuest([{ row, hall }]) ?? undefined) : undefined,
+          )
         }
         onSame={clearNow}
       />

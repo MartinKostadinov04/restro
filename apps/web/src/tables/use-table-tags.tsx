@@ -65,12 +65,11 @@ export function useTableTags({
     /** Render once: asks for the password again. */
     dialog,
     tagName,
-    /** Tags one table; `onOk` runs once the tag has been saved, never after a refusal. */
-    setTag: (row: Pick<TableRowView, 'id' | 'shownAs'>, tag: TableTagView, onOk?: () => void) =>
+    /** Tags one table; `said` takes the place of "{table} is tagged {tag}." when it is given. */
+    setTag: (row: Pick<TableRowView, 'id' | 'shownAs'>, tag: TableTagView, said?: string) =>
       run(() => setTableTagAction({ venueId, tableId: row.id, tag }), {
-        done: t('manager.taggedOne', { table: name.label(row), tag: tagName(tag) }),
+        done: said ?? t('manager.taggedOne', { table: name.label(row), tag: tagName(tag) }),
         words: words(row),
-        onOk: () => onOk?.(),
       }),
     /**
      * Clears the New badge: the same tag again changes nothing else. Silent: a click on a row's
@@ -80,7 +79,12 @@ export function useTableTags({
       setTableTagAction({ venueId, tableId: row.id, tag: row.tag }).catch(() => undefined)
     },
     /** Tags many tables, one after the other; the first refusal stops it and is said. */
-    tagMany: (rows: readonly Pick<TableRowView, 'id'>[], tag: TableTagView, after?: () => void) =>
+    tagMany: (
+      rows: readonly Pick<TableRowView, 'id'>[],
+      tag: TableTagView,
+      after?: () => void,
+      said?: string,
+    ) =>
       run(
         async () => {
           let queued = true
@@ -92,7 +96,7 @@ export function useTableTags({
           return { ok: true as const, queued }
         },
         {
-          done: t('manager.taggedMany', { count: rows.length, tag: tagName(tag) }),
+          done: said ?? t('manager.taggedMany', { count: rows.length, tag: tagName(tag) }),
           words: words(null),
           onOk: () => after?.(),
         },
