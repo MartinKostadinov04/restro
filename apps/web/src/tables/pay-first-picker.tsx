@@ -23,7 +23,7 @@ import { savePayFirstAction } from '@/server/settings/paying-actions'
 import type { PayFirstShown } from '@/server/tables/view'
 import { useSettingsRun } from '@/service/use-settings-run'
 
-import type { RouteTarget } from './route-picker'
+import { PICKER_TRIGGER_CLASS, type RouteTarget } from './route-picker'
 
 /** What the Select holds: the value of the item that takes the choice away, or the choice. */
 type Choice = 'inherit' | 'on' | 'off'
@@ -117,8 +117,7 @@ export function PayFirstPicker({
           <Select value={shown} onValueChange={choose} disabled={pending}>
             <SelectTrigger
               size="sm"
-              // The longest Bulgarian value wraps instead of forcing the card wider.
-              className="h-auto max-w-full min-w-0 py-1.5 text-left whitespace-normal data-[size=sm]:h-auto data-[size=sm]:min-h-8 phone:data-[size=sm]:h-auto phone:data-[size=sm]:min-h-11 *:data-[slot=select-value]:line-clamp-none"
+              className={PICKER_TRIGGER_CLASS}
               aria-label={t('pf_t_label', { target: targetName })}
               data-testid="pay-first-select"
             >
