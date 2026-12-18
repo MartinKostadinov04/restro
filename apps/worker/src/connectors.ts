@@ -73,6 +73,27 @@ export function seededSimAccount(
   return { ref, displayName: env.WORKER_PAYMENTS_SIM_ACCOUNT_NAME?.trim() || null }
 }
 
+/** The platform's Stripe key, or null when `STRIPE_SECRET_KEY` is unset or empty. */
+function stripeKeyOf(env: NodeJS.ProcessEnv): string | null {
+  const key = env.STRIPE_SECRET_KEY
+  return key === undefined || key === '' ? null : key
+}
+
+function simPayOn(env: NodeJS.ProcessEnv): boolean {
+  return env.WORKER_PAYMENTS_SIM === 'on'
+}
+
+/** The settings that give the worker a payment provider, as a warning names them (#1021). */
+export const PAYMENT_PROVIDER_SETTINGS = 'STRIPE_SECRET_KEY or WORKER_PAYMENTS_SIM=on'
+
+/**
+ * Whether `paymentProviders` builds at least one provider, read from the same settings without
+ * building one (the worker names the setting a payment job lacks, #1021).
+ */
+export function hasPaymentProvider(env: NodeJS.ProcessEnv = process.env): boolean {
+  return stripeKeyOf(env) !== null || simPayOn(env)
+}
+
 /**
  * The payment providers the worker pays through (#110) and reads notices back from (#108), by kind, built from the
  * worker's configuration (#107). Stripe is built when `STRIPE_SECRET_KEY` is set (the platform's
@@ -91,8 +112,8 @@ export function seededSimAccount(
  */
 export function paymentProviders(env: NodeJS.ProcessEnv = process.env): PaymentProviders {
   const providers = new Map<string, PaymentProvider>()
-  const stripeKey = env.STRIPE_SECRET_KEY
-  if (stripeKey !== undefined && stripeKey !== '') {
+  const stripeKey = stripeKeyOf(env)
+  if (stripeKey !== null) {
     // The refund-only restricted key (148) is a second, separate key: unset, Stripe offers no line
     // refund and "Not served" refunds fail with "see the bar". It must be a restricted key and not
     // the platform's (`checkStripeRefundKey`).
@@ -106,7 +127,7 @@ export function paymentProviders(env: NodeJS.ProcessEnv = process.env): PaymentP
       }),
     )
   }
-  if (env.WORKER_PAYMENTS_SIM === 'on') {
+  if (simPayOn(env)) {
     providers.set(
       SIM_PAY_KIND,
       createSimPayProvider({ env: env.PAYMENTS_ENV ?? '', engine: simEngine(env) }),

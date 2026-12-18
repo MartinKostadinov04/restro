@@ -60,7 +60,7 @@ import {
 import { failureOfError, failureOfProbe } from './connection-failure'
 import { type InstanceBudgets, SHARED_BUDGETS } from './floor'
 import { raisePausedTogether } from './paused-together'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 /** How a bounded POS call ended. */
 export type Bounded<T> =
@@ -288,25 +288,29 @@ export async function pausedConnections(
   return found
 }
 
+export const connectionProbeQueue = defineQueue({
+  name: JOB_NAMES.connectionProbe,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      // Never retried: the breaker queues the next probe, and the tick covers a lost one.
+      retryLimit: 0,
+      expireInSeconds: 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+  },
+})
+
 /** The probe and the minute tick that queues it for each paused connection. */
 export function createConnectionJobs(deps: ConnectionJobDeps): JobDefinition[] {
   const connectionProbe = defineJob<ConnectionProbeJob>({
-    name: JOB_NAMES.connectionProbe,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        // Never retried: the breaker queues the next probe, and the tick covers a lost one.
-        retryLimit: 0,
-        expireInSeconds: 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
-    },
+    ...connectionProbeQueue,
     async handler(jobs: Job<ConnectionProbeJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = ConnectionProbeJobSchema.safeParse(job.data)

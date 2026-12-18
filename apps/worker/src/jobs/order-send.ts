@@ -107,7 +107,13 @@ import { bounded, probeConnection } from './connection'
 import { failureOfError, readingFailure } from './connection-failure'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { noteStock, readAvailability } from './stock'
-import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
+import {
+  defineJob,
+  defineQueue,
+  type JobDefinition,
+  type JobQueue,
+  type WorkerContext,
+} from './types'
 
 /** The most sent orders one run sends: the rest wait for the next run (the sweep queues it). */
 export const SENDS_PER_RUN = 20
@@ -692,31 +698,35 @@ export async function slotTargets(
   return { expired, waiting }
 }
 
+export const orderSendQueue = defineQueue({
+  name: JOB_NAMES.orderSend,
+  options: {
+    // One waiting and one running per table (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts). Never
+    // `stately`: its stale list of running keys held a table's next sent order up to two minutes (#286).
+    policy: 'short',
+    // The sweep queues a waiting order again, so the queue may be created again (registry.ts).
+    previousPolicy: 'stately',
+    queue: {
+      // Never retried: a step the run didn't reach is the sweep's (a waiting order is queued
+      // again, an order that may have reached the POS is settled as Unconfirmed).
+      retryLimit: 0,
+      // The read before, the add and a minute of read-back, with a margin.
+      expireInSeconds: 5 * 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: {
+      pollingIntervalSeconds: 1,
+      localConcurrency: ROUTE_RUNS_AT_ONCE,
+      groupConcurrency: 1,
+    },
+  },
+})
+
 /** The send jobs: the sender per table and the minute sweep. */
 export function createSendJobs(deps: SendJobDeps): JobDefinition[] {
   const orderSend = defineJob<OrderSendJob>({
-    name: JOB_NAMES.orderSend,
-    options: {
-      // One waiting and one running per table (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts). Never
-      // `stately`: its stale list of running keys held a table's next sent order up to two minutes (#286).
-      policy: 'short',
-      // The sweep queues a waiting order again, so the queue may be created again (registry.ts).
-      previousPolicy: 'stately',
-      queue: {
-        // Never retried: a step the run didn't reach is the sweep's (a waiting order is queued
-        // again, an order that may have reached the POS is settled as Unconfirmed).
-        retryLimit: 0,
-        // The read before, the add and a minute of read-back, with a margin.
-        expireInSeconds: 5 * 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: {
-        pollingIntervalSeconds: 1,
-        localConcurrency: ROUTE_RUNS_AT_ONCE,
-        groupConcurrency: 1,
-      },
-    },
+    ...orderSendQueue,
     async handler(jobs: Job<OrderSendJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = OrderSendJobSchema.safeParse(job.data)

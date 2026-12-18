@@ -79,7 +79,13 @@ import { SIM_SCENARIO_KEY } from '../service-connectors'
 import { type AppliedTotals, applyMapped, applyOps, emptyTotals } from '../sync/apply-chunks'
 import { readLinks, type StoredLink } from '../sync/data'
 import { SYNC_NOTE, UPLOAD_NOTE } from '../sync/note-codes'
-import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
+import {
+  defineJob,
+  defineQueue,
+  type JobDefinition,
+  type JobQueue,
+  type WorkerContext,
+} from './types'
 
 /** The `job_runs.kind` of an upload: the instance's run history lists it beside its syncs. */
 export const CATALOGUE_UPLOAD_RUN_KIND = 'catalogue_upload'
@@ -743,21 +749,25 @@ async function tellMenuChangedALot(
   }
 }
 
+export const catalogueUploadQueue = defineQueue({
+  name: JOB_NAMES.catalogueUpload,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      // An upload is not retried: its folder is gone after the first run, whatever happened.
+      retryLimit: 0,
+      expireInSeconds: 10 * 60,
+      retentionSeconds: 30 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
 /** The upload job; registered only where the worker has an import folder. */
 export function createCatalogueUploadJob(deps: CatalogueUploadDeps): JobDefinition {
   return defineJob<CatalogueUploadJob>({
-    name: JOB_NAMES.catalogueUpload,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        // An upload is not retried: its folder is gone after the first run, whatever happened.
-        retryLimit: 0,
-        expireInSeconds: 10 * 60,
-        retentionSeconds: 30 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...catalogueUploadQueue,
     async handler(jobs: Job<CatalogueUploadJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = CatalogueUploadJobSchema.safeParse(job.data)

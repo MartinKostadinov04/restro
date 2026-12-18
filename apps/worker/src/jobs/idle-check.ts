@@ -74,7 +74,7 @@ import {
 import { type BreakerEnvironment, type ConnectionRef, SHARED_BREAKERS } from './breaker'
 import { type ConnectionJobDeps, type ProbeVerdict, probeOnce } from './connection'
 import { connectionPaused, SHARED_BUDGETS } from './floor'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 /** When this process checks each connection next, and when it last checked it. */
 interface IdleMemory {
@@ -426,23 +426,27 @@ export async function queueIdleChecks(
   return { targets: targets.length, queued }
 }
 
+export const connectionIdleCheckQueue = defineQueue({
+  name: JOB_NAMES.connectionIdleCheck,
+  options: {
+    // One waiting and one running per instance, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts), as `connection-probe`.
+    policy: 'short',
+    queue: {
+      // Never retried: each run queues the next, and the tick covers a lost one.
+      retryLimit: 0,
+      expireInSeconds: 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+  },
+})
+
 /** The idle check and the minute tick that queues it. */
 export function createIdleCheckJobs(deps: IdleCheckDeps): JobDefinition[] {
   const idleCheck = defineJob<ConnectionIdleCheckJob>({
-    name: JOB_NAMES.connectionIdleCheck,
-    options: {
-      // One waiting and one running per instance, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts), as `connection-probe`.
-      policy: 'short',
-      queue: {
-        // Never retried: each run queues the next, and the tick covers a lost one.
-        retryLimit: 0,
-        expireInSeconds: 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
-    },
+    ...connectionIdleCheckQueue,
     async handler(jobs: Job<ConnectionIdleCheckJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = ConnectionIdleCheckJobSchema.safeParse(job.data)

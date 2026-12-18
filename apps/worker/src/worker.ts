@@ -34,15 +34,15 @@ import { createTelegramApi } from './alerts/telegram-link-api'
 import { type Poller, startTelegramPoller } from './alerts/telegram-poller'
 import type { WorkerConfig } from './config'
 import { APP_POOL_MAX, QUEUE_POOL_MAX, QUEUE_SCHEMA } from './connection'
-import { paymentProviders, simPayControl, simulatedForms } from './connectors'
+import { hasPaymentProvider, paymentProviders, simPayControl, simulatedForms } from './connectors'
 import { WorkerStatus } from './health'
 import { type HealthServer, startHealthServer } from './health-server'
-import { buildJobs } from './jobs'
+import { buildJobs, idleQueues, jobSettingsOf } from './jobs'
 import type { JobDefinition, WorkerContext } from './jobs/types'
 import { WORKER_HEARTBEAT_JOB } from './jobs/worker-heartbeat'
 import type { Logger } from './logger'
 import { createConnectionApi } from './payments/connection-api'
-import { registerJobs } from './registry'
+import { createIdleQueues, registerJobs } from './registry'
 import { reveal } from './reveal'
 import { WORKER_VERSION } from './version'
 
@@ -182,6 +182,25 @@ export async function startWorker(
       queue: boss,
     }
     await registerJobs(boss, jobs, context, { schedules: options.schedules ?? true })
+    // Every queue the web app can send to exists, also a job's this worker does not run (#1021):
+    // the web app sends inside the owner's transaction, so a missing queue would fail the action.
+    // Each gets its job's own options; what is sent to it waits for a worker that runs the job.
+    const idle = idleQueues(
+      jobs,
+      options.jobs === undefined ? jobSettingsOf(config, hasPaymentProvider()) : null,
+    )
+    await createIdleQueues(
+      boss,
+      idle.map(({ queue }) => queue),
+      jobs,
+      context,
+    )
+    for (const { queue, needs } of idle) {
+      log.warn(
+        { job: queue.name, needs },
+        'job not run by this worker: its queue exists, and what is sent to it waits',
+      )
+    }
     if (jobs.some((job) => job.name === WORKER_HEARTBEAT_JOB)) {
       await boss.send(WORKER_HEARTBEAT_JOB, {})
     }

@@ -72,7 +72,7 @@ import { createLimiter, type Limiter } from '../sync/limiter'
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
 import { CallPacer, type PacerClock } from './call-pacer'
 import { failureOfError, readingFailure } from './connection-failure'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 const MINUTE = 60_000
 
@@ -668,21 +668,25 @@ export async function floorTargets(pool: DbPool, sim: SimPolicy) {
   return targets
 }
 
+export const floorReadQueue = defineQueue({
+  name: JOB_NAMES.floorRead,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      retryLimit: 1,
+      retryDelay: 60,
+      expireInSeconds: 2 * 60,
+      retentionSeconds: 30 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
 /** The floor jobs: the read, and the tick that queues it. */
 export function createFloorJobs(deps: FloorJobDeps): JobDefinition[] {
   const floorRead = defineJob<VenueSyncJob>({
-    name: JOB_NAMES.floorRead,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        retryLimit: 1,
-        retryDelay: 60,
-        expireInSeconds: 2 * 60,
-        retentionSeconds: 30 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...floorReadQueue,
     async handler(jobs: Job<VenueSyncJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = VenueSyncJobSchema.safeParse(job.data)

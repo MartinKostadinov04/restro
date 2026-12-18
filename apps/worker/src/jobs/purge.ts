@@ -135,7 +135,7 @@ import { clearArchivedMakers } from './purge-makers'
 // The refresh job's own read of what still refers to a song: one definition, used by the job that
 // keeps those rows fresh and by the step that erases the rest.
 import { referredSongIds } from './song-refresh'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 export interface PurgeJobDeps {
   /** Connection string of the purge role (DATABASE_URL_PURGE). */
@@ -1698,6 +1698,25 @@ function parsePayload<S extends z.ZodType>(schema: S, job: Job<object>, name: st
   return parsed.data
 }
 
+export const purgeVenueQueue = defineQueue({
+  name: JOB_NAMES.purgeVenue,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 60,
+      retryBackoff: true,
+      expireInSeconds: 10 * 60,
+      deleteAfterSeconds: 7 * 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 5, groupConcurrency: 1 },
+  },
+})
+
 export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
   const openPurgePool = () =>
     createPool(deps.purgeDatabaseUrl, { max: 1, applicationName: 'restro-worker-purge' })
@@ -1729,22 +1748,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
   }
 
   const purgeOne = defineJob<PurgeVenueJob>({
-    name: JOB_NAMES.purgeVenue,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 60,
-        retryBackoff: true,
-        expireInSeconds: 10 * 60,
-        deleteAfterSeconds: 7 * 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 5, groupConcurrency: 1 },
-    },
+    ...purgeVenueQueue,
     async handler(jobs, context) {
       const purgePool = openPurgePool()
       try {
