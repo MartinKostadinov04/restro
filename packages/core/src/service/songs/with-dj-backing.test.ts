@@ -186,8 +186,8 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
   const supportRow = async (id: string, who: string) =>
     (
       await rows(
-        `select id, is_free, amount_minor::int as amount_minor,
-                greeting_minor::int as greeting_minor, payment_id, receipt_email, withdrawn_at
+        `select id, is_free, amount_minor::int as amount_minor, payment_id, receipt_email,
+                withdrawn_at
            from restro.song_supports where song_request_id = $1 and guest_session_hash = $2`,
         [id, sessionOf(who)],
       )
@@ -196,7 +196,6 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
           id: string
           is_free: boolean
           amount_minor: number
-          greeting_minor: number
           payment_id: string | null
           receipt_email: string | null
           withdrawn_at: Date | null
@@ -414,7 +413,6 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     expect(await supportRow(id, 'boris')).toMatchObject({
       is_free: true,
       amount_minor: 0,
-      greeting_minor: 0,
       payment_id: null,
     })
     // Not one payment row on the whole request, and the song itself is untouched: same kind, same
@@ -508,7 +506,6 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     expect(await supportRow(id, 'xenia')).toMatchObject({
       is_free: true,
       amount_minor: 0,
-      greeting_minor: 0,
       payment_id: null,
     })
     expect(await paymentCount(id)).toBe(0)
@@ -544,11 +541,10 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     })
     expect(await supportRow(greeting.id, 'hris')).toMatchObject({
       is_free: false,
-      amount_minor: GREETING_MINOR,
       // `amount_minor` alone says what this hold is for, now that a greeting is its own order:
-      // nothing records a share in `greeting_minor` any more, so the row keeps the column's
-      // default (#1119).
-      greeting_minor: 0,
+      // no share of it is kept back for anything else, and the column that recorded one is gone
+      // (#1119).
+      amount_minor: GREETING_MINOR,
     })
     expect(await paymentOf(greeting.id, 'hris')).toMatchObject({
       amount_minor: GREETING_MINOR,
@@ -605,7 +601,6 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     expect(await supportRow(paid.id, 'plamen')).toMatchObject({
       is_free: false,
       amount_minor: GREETING_MINOR,
-      greeting_minor: 0,
       receipt_email: 'plamen@example.test',
     })
     // The asker's own row on the song is not a party to this payment, so it keeps no address.
@@ -672,7 +667,6 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       expect(greeting).toMatchObject({ amountMinor: GREETING_MINOR * 2 })
       expect(await supportRow(greeting.id, 'niki')).toMatchObject({
         amount_minor: GREETING_MINOR * 2,
-        greeting_minor: 0,
       })
       expect(await paymentOf(greeting.id, 'niki')).toMatchObject({
         amount_minor: GREETING_MINOR * 2,
@@ -928,7 +922,6 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
       expect(await supportRow(greeting.id, 'sasho')).toMatchObject({
         is_free: true,
         amount_minor: 0,
-        greeting_minor: 0,
         payment_id: null,
       })
       expect(await paymentCount(greeting.id)).toBe(0)

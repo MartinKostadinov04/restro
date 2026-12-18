@@ -141,8 +141,7 @@ describe.skipIf(!hasDatabase)('the price a join is charged (as the restro_app ro
   const supportRow = async (id: string, who: string) =>
     (
       await rows(
-        `select is_free, amount_minor::int as amount_minor, greeting_minor::int as greeting_minor,
-                payment_id
+        `select is_free, amount_minor::int as amount_minor, payment_id
          from restro.song_supports where song_request_id = $1 and guest_session_hash = $2`,
         [id, sessionOf(who)],
       )
@@ -237,11 +236,7 @@ describe.skipIf(!hasDatabase)('the price a join is charged (as the restro_app ro
     await joinAccepted('bob', risen, { handleHash: handleOf('bob') })
 
     // The joiner pays tonight's price, on their row and in the money that was asked for.
-    expect(await supportRow(risen, 'bob')).toMatchObject({
-      is_free: false,
-      amount_minor: 900,
-      greeting_minor: 0,
-    })
+    expect(await supportRow(risen, 'bob')).toMatchObject({ is_free: false, amount_minor: 900 })
     expect(await paymentRow(risen, 'bob')).toMatchObject({
       amount_minor: 900,
       currency: 'EUR',

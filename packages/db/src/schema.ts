@@ -5221,7 +5221,9 @@ export const songRequests = restro.table(
  * **No row carries a greeting** (D203): a greeting is its own order, on its own `song_requests`
  * row, with its own hold and its own mark. The five greeting columns this table held for the one
  * guest whose greeting was not the asker's went with migration 0086, and so did the care D200 asked
- * for in reading two greeting states apart.
+ * for in reading two greeting states apart. `greeting_minor`, the share of one hold that had paid
+ * for a greeting, went with migration 0088 and its check with it (#1119): a hold is captured or let
+ * go whole, so `amount_minor` alone says what it was for.
  *
  * This is the one row a guest's own phone reads: their session's sha-256 is the whole of their
  * identity, and nothing joins one session to another, to a table or to a person. The one address a
@@ -5309,24 +5311,6 @@ export const songSupports = restro.table(
     isFree: boolean('is_free').notNull().default(false),
     /** What this guest pays, in minor units; 0 when free (rule 8): the request's one price. */
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
-    /**
-     * The part of `amount_minor` that paid for a greeting, back when a greeting rode on a song's
-     * row. **Nothing reads it, and the one write left is a reset to 0** (#1119): a greeting is its
-     * own order, so a hold is captured or let go whole (`songPaymentStep`), there is no share to
-     * keep back, and `amount_minor` already says what the hold was for (D203). Every row written
-     * since is left at the default 0, which is what the column's own check (`<= amount_minor`)
-     * asks of it.
-     *
-     * It is still here only for rows written before D203, whose hold mixed a song's money with a
-     * greeting's — and migration 0086 zeroed the share only where the greeting was part of a larger
-     * hold; where the whole hold was the greeting it withdrew the backing and left the figure. So
-     * what can be left is captured history and those withdrawn rows. Such a row meeting a re-ask at
-     * a lower amount would fail that check, which is why `addSupport`'s conflict branch — and only
-     * it — still writes a 0 here. The column goes in its own migration once a query on staging and
-     * production shows no captured row left with a figure in it (#1119 step 2); the reset and the
-     * check go with it. Do not start writing it on any other path.
-     */
-    greetingMinor: bigint('greeting_minor', { mode: 'number' }).notNull().default(0),
     supportedAt: timestamp('supported_at', { withTimezone: true }).notNull().defaultNow(),
     /** When this guest took their own ask back (D166), leaving the others' standing. */
     withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
@@ -5399,13 +5383,6 @@ export const songSupports = restro.table(
     check(
       'song_supports_payment',
       sql`case when ${t.isFree} then ${t.paymentId} is null and ${t.amountMinor} = 0 else ${t.paymentId} is not null and ${t.amountMinor} > 0 end`,
-    ),
-    // The greeting's share was a part of what this guest paid, never more than it and never
-    // negative. Nothing records a share any more (#1119), so this now holds the default 0 in place
-    // and guards the rows written before D203; it goes with the column itself.
-    check(
-      'song_supports_greeting_minor',
-      sql`${t.greetingMinor} >= 0 and ${t.greetingMinor} <= ${t.amountMinor}`,
     ),
     check(
       'song_supports_withdrawn_after_supported',

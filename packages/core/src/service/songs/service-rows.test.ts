@@ -233,14 +233,12 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     expect(request).toMatchObject({ supporters: 2, amount: 500, is_free: false })
 
     const supports = await rows(
-      `select guest_session_hash, amount_minor::int as amount, greeting_minor::int as greeting,
-              payment_id
+      `select guest_session_hash, amount_minor::int as amount, payment_id
          from restro.song_supports where song_request_id = $1 order by guest_session_hash`,
       [requestId],
     )
     expect(supports).toHaveLength(2)
     expect(supports.map((row) => row.amount)).toEqual([500, 500])
-    expect(supports.map((row) => row.greeting)).toEqual([0, 0])
 
     const payments = await rows(
       `select id, kind, state, amount_minor::int as amount, table_id, sitting_id, reservation_id,

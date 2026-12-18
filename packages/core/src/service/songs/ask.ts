@@ -487,13 +487,6 @@ async function addSupport(
         paymentId,
         isFree: free,
         amountMinor: free ? 0 : amountMinor,
-        // The one write of `greeting_minor` left (#1119), and a repair rather than a record: a row
-        // written before D203 carries the greeting's share of what was then one hold, and this
-        // branch is where such a row meets a re-ask. The new amount can be lower than that figure
-        // — the free door's 0 is the worst of it — and the column's own check (`<= amount_minor`)
-        // would then refuse the write and the guest's tap with it. Zeroing it here is what has
-        // been keeping those rows whole. It goes with the column in step 2.
-        greetingMinor: 0,
         // This tap's address, or none: a guest asking for it again after taking their
         // ask back is this tap's choice, never the one they gave the tap before it.
         receiptEmail: free ? null : guest.receiptEmail,
