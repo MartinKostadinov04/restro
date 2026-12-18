@@ -102,7 +102,8 @@ test('tags a Not assigned table Guest, and its code shows', async () => {
   await expect(row.getByTestId('new-badge')).toHaveText('Нова')
   await expect(row.getByTestId('code-status')).toHaveText('Няма код')
   await row.getByTestId('tag-guest').click()
-  await toast('Маса 1 е отбелязана като „За гости“.')
+  // Its area is folded, so the toast says where the table went.
+  await toast(/^Маса 1 вече е в /)
   // The table's area has no list of cards open yet: its new fold starts closed.
   const card = cardOf('1')
   await expect(async () => {

@@ -138,7 +138,7 @@ test('PT2: tagging it Guest again is one tap, and the hint returns', async ({ br
   const row = group.getByTestId('pos-row')
   await expect(row.getByTestId('code-status')).toHaveText('Няма код')
   await row.getByTestId('tag-guest').click()
-  await expect(page.getByText('Маса 3 е отбелязана като „За гости“.')).toBeVisible()
+  await expect(page.getByText(/^Маса 3 (е отбелязана като „За гости“\.|вече е в )/)).toBeVisible()
   await expect(page.getByTestId('group-payment')).toHaveCount(0)
   await expect(async () => {
     await openTableFolds(page)

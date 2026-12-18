@@ -9,8 +9,11 @@ export async function openTableFolds(page: Page) {
     '[data-testid="fold-toggle"][aria-expanded="false"], [data-testid="group-not-assigned"] [data-testid="group-trigger"][data-state="closed"]',
   )
   // A tap before React has hydrated the page does nothing, so tap again until none is left closed.
+  // Always the first one still closed: the others move up as each one opens.
   await expect(async () => {
-    for (const toggle of await closed.all()) await toggle.click()
+    for (let tap = 0; tap < 30 && (await closed.count()) > 0; tap++) {
+      await closed.first().click({ timeout: 2000 })
+    }
     await expect(closed).toHaveCount(0, { timeout: 1000 })
-  }).toPass()
+  }).toPass({ timeout: 15_000 })
 }

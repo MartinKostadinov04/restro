@@ -339,7 +339,8 @@ test('lists the barsy tables Not assigned and New, and tagging them Guest gives 
   await (await posRowOf('4')).getByTestId('tick-row').click()
   await expect(page.getByTestId('ticked-bar')).toContainText('7 избрани маси')
   await page.getByTestId('tag-ticked-guest').click()
-  await toast('7 маси са отбелязани като „За гости“.')
+  // Seven tables go into areas that are folded: the toast says where they went, not that they were tagged.
+  await toast(/^7 маси вече са в /)
   // Each area's new list of cards starts folded: open them as they appear.
   await expect(async () => {
     await openTableFolds(page)
