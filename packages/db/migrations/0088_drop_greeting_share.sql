@@ -2,9 +2,9 @@
 -- much of one guest's hold had paid for a greeting, back when a greeting rode on a song's row.
 -- Since D203 a greeting is its own order on its own `song_requests` row, with its own hold that is
 -- captured or let go whole: there is no share to keep back, and `amount_minor` alone says what a
--- hold was for. #1118 stopped the Log reading a share and #1119's first step stopped the last write
--- of one, a reset to 0 in `addSupport`'s conflict branch that existed only to keep a row written
--- before D203 from tripping the check below.
+-- hold was for. #1119's first step (#1168) stopped the capture Log reading a share and every write
+-- of one but a reset to 0 in `addSupport`'s conflict branch, which existed only to keep a row
+-- written before D203 from tripping the check below, and which this step removes with the column.
 --
 -- **The column is empty everywhere it exists, so no row loses a figure.** There is no production
 -- database. On staging the table holds no rows at all (read on 2026-12-18, #1119), and no row there
