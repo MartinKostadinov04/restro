@@ -1747,6 +1747,10 @@
     "halls": {
       "count": "{count, plural, one {# table} other {# tables}}"
     },
+    "fold": {
+      "show": "Show {count, plural, one {# table} other {# tables}}",
+      "hide": "Collapse tables"
+    },
     "index": {
       "label": "Areas",
       "jump": "{name}, {count, plural, one {# table} other {# tables}}"
@@ -1938,6 +1942,9 @@
       "tagTicked": "Tag the ticked tables as",
       "untick": "Clear ticks",
       "taggedOne": "{table} is tagged {tag}.",
+      "nowIn": "{table} is now in {area}.",
+      "nowInMany": "{count, plural, one {# table is} other {# tables are}} now in {area}.",
+      "nowInTheirAreas": "{count, plural, one {# table is} other {# tables are}} now in their areas.",
       "taggedMany": "{count, plural, one {# table is tagged {tag}.} other {# tables are tagged {tag}.}}",
       "change": "Change",
       "changeLabel": "Change the {source} table: Table {name}",

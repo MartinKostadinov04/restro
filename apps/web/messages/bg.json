@@ -1747,6 +1747,10 @@
     "halls": {
       "count": "{count, plural, one {# маса} other {# маси}}"
     },
+    "fold": {
+      "show": "Покажи {count, plural, one {# маса} other {# маси}}",
+      "hide": "Свий масите"
+    },
     "index": {
       "label": "Зони",
       "jump": "{name}, {count, plural, one {# маса} other {# маси}}"
@@ -1938,6 +1942,9 @@
       "tagTicked": "Отбележете избраните маси като",
       "untick": "Изчисти избора",
       "taggedOne": "{table} е отбелязана като „{tag}“.",
+      "nowIn": "{table} вече е в {area}.",
+      "nowInMany": "{count, plural, one {# маса вече е} other {# маси вече са}} в {area}.",
+      "nowInTheirAreas": "{count, plural, one {# маса вече е} other {# маси вече са}} в зоните си.",
       "taggedMany": "{count, plural, one {# маса е отбелязана като „{tag}“.} other {# маси са отбелязани като „{tag}“.}}",
       "change": "Промени",
       "changeLabel": "Промени масата в {source}: маса {name}",

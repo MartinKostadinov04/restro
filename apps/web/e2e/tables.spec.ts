@@ -18,6 +18,7 @@ import { runScript, startScript } from './global-setup'
 import { addressOfVenue, type VenueAddress } from './menu-path'
 import { LANDS_IN_ONE_VENUE, signInAs } from './sign-in'
 import { ADMIN_EMAIL, expectHydrated, expectLayersClosed, GUEST_SLUG } from './support'
+import { openTableFolds } from './tables-folds'
 
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
 const MEMBER_EMAIL = 'tables-member@demo-club.test'
@@ -128,8 +129,13 @@ async function menuAction(owner: Locator, menuId: 'table-menu' | 'hall-menu', ac
   const menu = owner.getByTestId(menuId).first()
   // A click before React has hydrated the menu button opens no menu.
   await expectHydrated(menu)
+  // The previous action's refresh may still be pending: the menu is disabled until it is done.
+  await expect(menu).toBeEnabled()
   await menu.click()
-  await act(() => page.getByTestId(actionId).click())
+  const item = page.getByTestId(actionId)
+  await expect(item).toBeVisible()
+  await expect(item).not.toHaveAttribute('data-disabled')
+  await act(() => item.click())
 }
 
 /** The address in a row's code, read from the enlarged picture's dialog. */
@@ -292,6 +298,7 @@ test.beforeAll(async ({ browser }) => {
   venueUrl = /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
   tabUrl = `${venueUrl}/tables`
   await page.goto(tabUrl)
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
 })
 
@@ -337,8 +344,13 @@ test('lists the barsy tables Not assigned and New, and tagging them Guest gives 
   await (await posRowOf('4')).getByTestId('tick-row').click()
   await expect(page.getByTestId('ticked-bar')).toContainText('7 избрани маси')
   await page.getByTestId('tag-ticked-guest').click()
-  await toast('7 маси са отбелязани като „За гости“.')
-  await expect(rows()).toHaveCount(7)
+  // Seven tables go into areas that are folded: the toast says where they went, not that they were tagged.
+  await toast(/^7 маси вече са в /)
+  // Each area's new list of cards starts folded: open them as they appear.
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(rows()).toHaveCount(7, { timeout: 1000 })
+  }).toPass()
   // A working code has no badge (S5).
   await expect(page.getByTestId('code-status').filter({ hasText: 'Кодът е активен' })).toHaveCount(
     0,
@@ -479,6 +491,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
   // the simulator.
   test.setTimeout(180_000)
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const terrace = areaOf('6')
   const original = await terrace.getByTestId('hall-name').textContent()
   expect(original).toBe('Тераса')
@@ -490,6 +503,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
     await act(() => name.press('Enter'))
     await toast('Името на зоната е записано.')
     await page.reload()
+    await openTableFolds(page)
     expect(await hallNames()).toContain('Покрив')
     expect(await hallNames()).not.toContain('Тераса')
     await page.screenshot({ path: shot('area-renamed-bg') })
@@ -539,6 +553,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
   } finally {
     // Leave the demo venue as it was, whatever happened above.
     await page.goto(tabUrl)
+    await openTableFolds(page)
     const roof = areaOf('6')
     if ((await roof.getByTestId('hall-name').textContent()) !== original) {
       await roof.getByTestId('hall-rename-open').click()
@@ -570,6 +585,7 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   expect(late).toMatch(/^nd_[0-9A-Za-z]{22}$/)
 
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const three = rowOf('3')
   const one = rowOf('1')
   const hall = areaOf('3')
@@ -680,6 +696,7 @@ test('"New code" asks first, and the old sticker then says the code is not activ
 
 test('the address card is read-only, and its test link is opened by the browser', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const card = page.getByTestId('qr-address-card')
   await expect(page.getByTestId('qr-address')).toHaveText(`${origin}/t/<code>`)
   // Nothing to type, choose or save in it; a domain of your own is announced for later.
@@ -804,6 +821,7 @@ test('the print sheet has six cards on an A4 page, in a real PDF too, and stays 
 
 test('downloads the code as PNG and SVG, and gives nothing to a stranger', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const row = rowOf('3')
   // The downloads are in the enlarged picture's dialog.
   await row.getByTestId('qr-thumb').click()
@@ -842,6 +860,7 @@ test('downloads the code as PNG and SVG, and gives nothing to a stranger', async
 
 test('taking a table out of Guest asks first, and the sticker then says the code is not active', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const row = rowOf('6')
   const token = await tokenOf(row)
   await runWorker()
@@ -870,7 +889,10 @@ test('taking a table out of Guest asks first, and the sticker then says the code
 
   // And the Guest tag gives it a code again, a different one.
   await (await posRowOf('6')).getByTestId('tag-guest').click()
-  await expect(rows()).toHaveCount(7)
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(rows()).toHaveCount(7, { timeout: 1000 })
+  }).toPass()
   await expect(rowOf('6').getByTestId('code-status')).toHaveCount(0)
   await runWorker()
   await expect.poll(() => tokenOf(rowOf('6'))).not.toBe(token)
@@ -881,6 +903,7 @@ test('taking a table out of Guest asks first, and the sticker then says the code
 test('screenshots: English, dark, and a phone', async () => {
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
   await page.goto(tabUrl)
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-summary')).toHaveText('7 tables, 7 with a code')
   await expect(page.getByText('Address in the codes')).toBeVisible()
   await rowOf('5').getByTestId('table-rename-open').click()
@@ -893,6 +916,7 @@ test('screenshots: English, dark, and a phone', async () => {
 
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.screenshot({ path: shot('tables-en-dark'), fullPage: true })
   // A code is black on white in a dark theme too: its picture carries its own white.
@@ -901,6 +925,7 @@ test('screenshots: English, dark, and a phone', async () => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -910,7 +935,54 @@ test('screenshots: English, dark, and a phone', async () => {
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'bg', url: origin }])
   await page.setViewportSize({ width: 1280, height: 1100 })
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
+})
+
+test('on a phone every area starts folded, the "…" sits on the area name, Print sheet is primary (#1172)', async () => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  try {
+    // No openTableFolds: the screen is looked at as it first opens.
+    await page.goto(tabUrl)
+    await expect(page.getByTestId('tables-tab')).toBeVisible()
+    await expect(page.getByTestId('fold-toggle').first()).toBeVisible()
+    for (const toggle of await page.getByTestId('fold-toggle').all()) {
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    }
+    for (const trigger of await page.getByTestId('group-trigger').all()) {
+      await expect(trigger).toHaveAttribute('data-state', 'closed')
+    }
+    await expect(rows()).toHaveCount(0)
+    // Folded, the page is shorter than with every list open: the cards are what the fold hides.
+    // (This venue has 7 tables and the 76-table demo club is not reachable from this spec, so the
+    // check is relative, on one venue; the unit test "folded, the screen does not grow with the
+    // tables" covers the count.)
+    const folded = await page.evaluate(() => document.documentElement.scrollHeight)
+    await openTableFolds(page)
+    await expect(rows().first()).toBeVisible()
+    const opened = await page.evaluate(() => document.documentElement.scrollHeight)
+    expect(folded).toBeLessThan(opened)
+    await page.reload()
+    await expect(page.getByTestId('tables-tab')).toBeVisible()
+
+    // The area's "…" is on the line of its name, not under its pickers.
+    const hall = page.getByTestId('hall').first()
+    const name = await hall.getByTestId('hall-name').boundingBox()
+    const menu = await hall.getByTestId('hall-menu').boundingBox()
+    expect(name).not.toBeNull()
+    expect(menu).not.toBeNull()
+    if (name !== null && menu !== null) {
+      expect(Math.abs(menu.y + menu.height / 2 - (name.y + name.height / 2))).toBeLessThan(
+        Math.max(name.height, menu.height),
+      )
+    }
+
+    // Every table has a code: printing is what is left, so it is the main button.
+    await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
+    await expect(page.getByTestId('print-sheet-link')).toHaveAttribute('data-primary', 'true')
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 1100 })
+  }
 })
 
 test('a plain member reads the tables, is told the codes are for owners and admins, and gets none', async ({
@@ -926,6 +998,7 @@ test('a plain member reads the tables, is told the codes are for owners and admi
     // Their one venue role takes them straight into the venue.
     await signInAs(member, MEMBER_EMAIL, { lands: LANDS_IN_ONE_VENUE })
     await member.goto(tabUrl)
+    await openTableFolds(member)
     await expect(member.getByTestId('tables-tab')).toBeVisible()
     // The areas and tables are there to read; the codes are not, and the tab says why (S25).
     await expect(member.getByTestId('table-card')).toHaveCount(7)
