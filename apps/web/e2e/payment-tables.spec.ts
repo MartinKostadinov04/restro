@@ -138,7 +138,9 @@ test('PT2: tagging it Guest again is one tap, and the hint returns', async ({ br
   const row = group.getByTestId('pos-row')
   await expect(row.getByTestId('code-status')).toHaveText('Няма код')
   await row.getByTestId('tag-guest').click()
-  await expect(page.getByText(/^Маса 3 (е отбелязана като „За гости“\.|вече е в )/)).toBeVisible()
+  // Table 3 is the Roof bar's only table, so that bar has no list of Guest cards open (none exists
+  // yet; tables 1 and 2 are the Main bar's): the area is closed, and the toast says where it went.
+  await expect(page.getByText(/^Маса 3 вече е в /)).toBeVisible()
   await expect(page.getByTestId('group-payment')).toHaveCount(0)
   await expect(async () => {
     await openTableFolds(page)
