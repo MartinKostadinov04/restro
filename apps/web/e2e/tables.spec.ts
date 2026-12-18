@@ -129,8 +129,13 @@ async function menuAction(owner: Locator, menuId: 'table-menu' | 'hall-menu', ac
   const menu = owner.getByTestId(menuId).first()
   // A click before React has hydrated the menu button opens no menu.
   await expectHydrated(menu)
+  // The previous action's refresh may still be pending: the menu is disabled until it is done.
+  await expect(menu).toBeEnabled()
   await menu.click()
-  await act(() => page.getByTestId(actionId).click())
+  const item = page.getByTestId(actionId)
+  await expect(item).toBeVisible()
+  await expect(item).not.toHaveAttribute('data-disabled')
+  await act(() => item.click())
 }
 
 /** The address in a row's code, read from the enlarged picture's dialog. */
