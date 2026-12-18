@@ -48,6 +48,7 @@ import {
 import type { HallView, MenuChoice, PayFirstTabView } from '@/server/tables/view'
 
 import { ConfirmDialog } from './confirm-dialog'
+import { FoldedList } from './folded-list'
 import { PayFirstPicker } from './pay-first-picker'
 import { RenamePencil } from './rename-pencil'
 import { RoutePicker } from './route-picker'
@@ -372,24 +373,26 @@ export function AreaSection({
           ) : null}
         </Empty>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {hall.tables.map((row, position) => (
-            <TableCard
-              key={row.id}
-              row={row}
-              venueId={venueId}
-              canManage={canManage}
-              fromTill={fromTill}
-              areaPublic={hall.isPublic}
-              payment={payment}
-              payFirst={payFirst}
-              menus={menus}
-              otherAreas={otherAreas}
-              index={position}
-              count={hall.tables.length}
-            />
-          ))}
-        </ul>
+        <FoldedList count={hall.tables.length}>
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {hall.tables.map((row, position) => (
+              <TableCard
+                key={row.id}
+                row={row}
+                venueId={venueId}
+                canManage={canManage}
+                fromTill={fromTill}
+                areaPublic={hall.isPublic}
+                payment={payment}
+                payFirst={payFirst}
+                menus={menus}
+                otherAreas={otherAreas}
+                index={position}
+                count={hall.tables.length}
+              />
+            ))}
+          </ul>
+        </FoldedList>
       )}
 
       <ConfirmDialog

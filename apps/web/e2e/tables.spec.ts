@@ -18,6 +18,7 @@ import { runScript, startScript } from './global-setup'
 import { addressOfVenue, type VenueAddress } from './menu-path'
 import { LANDS_IN_ONE_VENUE, signInAs } from './sign-in'
 import { ADMIN_EMAIL, expectHydrated, expectLayersClosed, GUEST_SLUG } from './support'
+import { openTableFolds } from './tables-folds'
 
 /** The plain member `seed-tables-e2e.ts member` adds to the demo organisation. */
 const MEMBER_EMAIL = 'tables-member@demo-club.test'
@@ -292,6 +293,7 @@ test.beforeAll(async ({ browser }) => {
   venueUrl = /^.*?\/venues\/vn_[^/?#]+/.exec(page.url())?.[0] ?? ''
   tabUrl = `${venueUrl}/tables`
   await page.goto(tabUrl)
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
 })
 
@@ -479,6 +481,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
   // the simulator.
   test.setTimeout(180_000)
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const terrace = areaOf('6')
   const original = await terrace.getByTestId('hall-name').textContent()
   expect(original).toBe('Тераса')
@@ -490,6 +493,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
     await act(() => name.press('Enter'))
     await toast('Името на зоната е записано.')
     await page.reload()
+    await openTableFolds(page)
     expect(await hallNames()).toContain('Покрив')
     expect(await hallNames()).not.toContain('Тераса')
     await page.screenshot({ path: shot('area-renamed-bg') })
@@ -539,6 +543,7 @@ test('an area is renamed and moved; a table is hidden (its file goes) and shown 
   } finally {
     // Leave the demo venue as it was, whatever happened above.
     await page.goto(tabUrl)
+    await openTableFolds(page)
     const roof = areaOf('6')
     if ((await roof.getByTestId('hall-name').textContent()) !== original) {
       await roof.getByTestId('hall-rename-open').click()
@@ -570,6 +575,7 @@ test('a menu chosen for an area or a table reaches the files of the codes after 
   expect(late).toMatch(/^nd_[0-9A-Za-z]{22}$/)
 
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const three = rowOf('3')
   const one = rowOf('1')
   const hall = areaOf('3')
@@ -680,6 +686,7 @@ test('"New code" asks first, and the old sticker then says the code is not activ
 
 test('the address card is read-only, and its test link is opened by the browser', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const card = page.getByTestId('qr-address-card')
   await expect(page.getByTestId('qr-address')).toHaveText(`${origin}/t/<code>`)
   // Nothing to type, choose or save in it; a domain of your own is announced for later.
@@ -804,6 +811,7 @@ test('the print sheet has six cards on an A4 page, in a real PDF too, and stays 
 
 test('downloads the code as PNG and SVG, and gives nothing to a stranger', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const row = rowOf('3')
   // The downloads are in the enlarged picture's dialog.
   await row.getByTestId('qr-thumb').click()
@@ -842,6 +850,7 @@ test('downloads the code as PNG and SVG, and gives nothing to a stranger', async
 
 test('taking a table out of Guest asks first, and the sticker then says the code is not active', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const row = rowOf('6')
   const token = await tokenOf(row)
   await runWorker()
@@ -881,6 +890,7 @@ test('taking a table out of Guest asks first, and the sticker then says the code
 test('screenshots: English, dark, and a phone', async () => {
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
   await page.goto(tabUrl)
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-summary')).toHaveText('7 tables, 7 with a code')
   await expect(page.getByText('Address in the codes')).toBeVisible()
   await rowOf('5').getByTestId('table-rename-open').click()
@@ -893,6 +903,7 @@ test('screenshots: English, dark, and a phone', async () => {
 
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.screenshot({ path: shot('tables-en-dark'), fullPage: true })
   // A code is black on white in a dark theme too: its picture carries its own white.
@@ -901,6 +912,7 @@ test('screenshots: English, dark, and a phone', async () => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -910,7 +922,46 @@ test('screenshots: English, dark, and a phone', async () => {
   await context.addCookies([{ name: 'NEXT_LOCALE', value: 'bg', url: origin }])
   await page.setViewportSize({ width: 1280, height: 1100 })
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-summary')).toHaveText('7 маси, 7 с код')
+})
+
+test('on a phone every area starts folded, the "…" sits on the area name, Print sheet is primary (#1172)', async () => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  try {
+    // No openTableFolds: the screen is looked at as it first opens.
+    await page.goto(tabUrl)
+    await expect(page.getByTestId('tables-tab')).toBeVisible()
+    await expect(page.getByTestId('fold-toggle').first()).toBeVisible()
+    for (const toggle of await page.getByTestId('fold-toggle').all()) {
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    }
+    for (const trigger of await page.getByTestId('group-trigger').all()) {
+      await expect(trigger).toHaveAttribute('data-state', 'closed')
+    }
+    await expect(rows()).toHaveCount(0)
+    // Folded, the height does not grow with the tables (24,900 px for 76 of them before the fold).
+    const height = await page.evaluate(() => document.documentElement.scrollHeight)
+    expect(height).toBeLessThan(4000)
+
+    // The area's "…" is on the line of its name, not under its pickers.
+    const hall = page.getByTestId('hall').first()
+    const name = await hall.getByTestId('hall-name').boundingBox()
+    const menu = await hall.getByTestId('hall-menu').boundingBox()
+    expect(name).not.toBeNull()
+    expect(menu).not.toBeNull()
+    if (name !== null && menu !== null) {
+      expect(Math.abs(menu.y + menu.height / 2 - (name.y + name.height / 2))).toBeLessThan(
+        Math.max(name.height, menu.height),
+      )
+    }
+
+    // Every table has a code: printing is what is left, so it is the main button.
+    await expect(page.getByTestId('tables-summary')).toContainText('7')
+    await expect(page.getByTestId('print-sheet-link')).toHaveAttribute('data-primary', 'true')
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 1100 })
+  }
 })
 
 test('a plain member reads the tables, is told the codes are for owners and admins, and gets none', async ({
@@ -926,6 +977,7 @@ test('a plain member reads the tables, is told the codes are for owners and admi
     // Their one venue role takes them straight into the venue.
     await signInAs(member, MEMBER_EMAIL, { lands: LANDS_IN_ONE_VENUE })
     await member.goto(tabUrl)
+    await openTableFolds(member)
     await expect(member.getByTestId('tables-tab')).toBeVisible()
     // The areas and tables are there to read; the codes are not, and the tab says why (S25).
     await expect(member.getByTestId('table-card')).toHaveCount(7)

@@ -32,6 +32,7 @@ import type { HallView, TableRowView, TablesView, TableTagView } from '@/server/
 
 import { AreaSection } from './area-section'
 import { ConfirmDialog } from './confirm-dialog'
+import { FoldedList } from './folded-list'
 import { compareTableNames, posNameOf } from './natural-sort'
 import { TableCard } from './table-card'
 import { TagControl } from './tag-control'
@@ -204,6 +205,9 @@ function BarSection({
   const unassigned = bar.entries.filter((entry) => entry.row.tag === 'not_assigned')
   const payments = bar.entries.filter((entry) => entry.row.tag === 'payment')
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
+  // Both groups start folded and nothing opens them but a tap (#1172).
+  const [unassignedOpen, setUnassignedOpen] = useState(false)
+  const [paymentsOpen, setPaymentsOpen] = useState(false)
   const tickedId = useId()
   const barName = bar.name ?? t('manager.noBar')
   const tickedRows = unassigned.filter((entry) => ticked.has(entry.row.id)).map((e) => e.row)
@@ -256,18 +260,20 @@ function BarSection({
               {guestAreas.length > 1 ? (
                 <p className="text-xs font-medium text-muted-foreground">{hall.name}</p>
               ) : null}
-              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {entries.map(({ row }) => (
-                  <GuestCard
-                    key={row.id}
-                    row={row}
-                    hall={hall}
-                    view={view}
-                    run={run}
-                    allEntries={allEntries}
-                  />
-                ))}
-              </ul>
+              <FoldedList count={entries.length}>
+                <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {entries.map(({ row }) => (
+                    <GuestCard
+                      key={row.id}
+                      row={row}
+                      hall={hall}
+                      view={view}
+                      run={run}
+                      allEntries={allEntries}
+                    />
+                  ))}
+                </ul>
+              </FoldedList>
             </div>
           ))}
         </div>
@@ -275,12 +281,16 @@ function BarSection({
 
       {unassigned.length > 0 ? (
         <Collapsible
-          defaultOpen={guests.length === 0 || unassigned.some((entry) => entry.row.isNew)}
+          open={unassignedOpen}
+          onOpenChange={setUnassignedOpen}
           className="space-y-2"
           data-testid="group-not-assigned"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <GroupTrigger label={t('manager.groupNotAssigned', { count: unassigned.length })} />
+            <GroupTrigger
+              label={t('manager.groupNotAssigned', { count: unassigned.length })}
+              showNew={!unassignedOpen && unassigned.some((entry) => entry.row.isNew)}
+            />
             {canTag ? (
               <div className="flex items-center gap-2">
                 <Checkbox
@@ -354,8 +364,16 @@ function BarSection({
       ) : null}
 
       {payments.length > 0 ? (
-        <Collapsible className="space-y-2" data-testid="group-payment">
-          <GroupTrigger label={t('manager.groupPayment', { count: payments.length })} />
+        <Collapsible
+          open={paymentsOpen}
+          onOpenChange={setPaymentsOpen}
+          className="space-y-2"
+          data-testid="group-payment"
+        >
+          <GroupTrigger
+            label={t('manager.groupPayment', { count: payments.length })}
+            showNew={!paymentsOpen && payments.some((entry) => entry.row.isNew)}
+          />
           <CollapsibleContent>
             <ul className="divide-y rounded-lg border" data-testid="payment-list">
               {payments.map(({ row, hall }) => (
@@ -376,7 +394,8 @@ function BarSection({
   )
 }
 
-function GroupTrigger({ label }: { label: string }) {
+function GroupTrigger({ label, showNew }: { label: string; showNew: boolean }) {
+  const t = useTranslations('tables')
   return (
     <CollapsibleTrigger asChild>
       <button
@@ -389,6 +408,11 @@ function GroupTrigger({ label }: { label: string }) {
           aria-hidden
         />
         {label}
+        {showNew ? (
+          <Badge variant="info" data-testid="group-new-badge">
+            {t('manager.new')}
+          </Badge>
+        ) : null}
       </button>
     </CollapsibleTrigger>
   )

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { savePayFirstAction } from '@/server/settings/paying-actions'
 import type { PayFirstShown, TablesView } from '@/server/tables/view'
-import { renderWithIntl } from '@/test-utils'
+import { renderOpen as renderWithIntl } from './open-folds'
 
 import { TablesPanel } from './tables-panel'
 import { VENUE_ID, view } from './test-view'

@@ -1747,6 +1747,10 @@
     "halls": {
       "count": "{count, plural, one {# маса} other {# маси}}"
     },
+    "fold": {
+      "show": "Покажи {count, plural, one {# маса} other {# маси}}",
+      "hide": "Свий масите"
+    },
     "index": {
       "label": "Зони",
       "jump": "{name}, {count, plural, one {# маса} other {# маси}}"

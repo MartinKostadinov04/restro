@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PaymentTablesView, TablesView } from '@/server/tables/view'
-import { renderWithIntl } from '@/test-utils'
+import { renderOpen as renderWithIntl } from './open-folds'
 
 import { TablesPanel } from './tables-panel'
 import { view } from './test-view'

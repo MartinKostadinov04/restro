@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,8 @@ import {
   setTableTagAction,
 } from '@/server/tables/tag-actions'
 import type { TableRowView, TablesView } from '@/server/tables/view'
-import { renderWithIntl } from '@/test-utils'
+import { renderWithIntl as renderClosed } from '@/test-utils'
+import { openFolds, renderOpen } from './open-folds'
 
 import { changeCandidates, groupByBar } from './table-manager'
 import { TablesPanel } from './tables-panel'
@@ -130,9 +131,23 @@ beforeEach(() => {
   }
 })
 
+/** Draws the screen and opens the folded tables and the Not assigned groups, as taps would. */
+function renderGroups(
+  ui: Parameters<typeof renderOpen>[0],
+  options?: Parameters<typeof renderOpen>[1],
+) {
+  const result = renderOpen(ui, options)
+  openFolds()
+  for (const group of screen.queryAllByTestId('group-not-assigned')) {
+    const trigger = within(group).getByTestId('group-trigger')
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+  }
+  return result
+}
+
 describe('the list: bars, areas, order', () => {
   it('groups the tables by bar, named bars in order and the tables with no bar last', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     expect(screen.getAllByTestId('bar-name').map((e) => e.textContent)).toEqual([
       'Garden bar',
       'Roof bar',
@@ -159,7 +174,7 @@ describe('the list: bars, areas, order', () => {
   })
 
   it('puts the Guest tables first, with the Not assigned and Payment tables in groups with their counts', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     const roof = barOf(ROOF.id)
     const guest = within(roof).getByTestId('guest-group')
     const unassigned = within(roof).getByTestId('group-not-assigned')
@@ -176,8 +191,8 @@ describe('the list: bars, areas, order', () => {
     expect(names(roof)).toEqual(['5а', '5б', '10'])
   })
 
-  it('opens the Not assigned group when a bar has no Guest table yet, and says so', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+  it('says a bar has no Guest table yet, and lists its Not assigned tables once opened', () => {
+    renderGroups(<TablesPanel view={managerView()} />)
     const noBar = barOf('')
     expect(within(noBar).getByTestId('no-guest-here').textContent).toBe(
       'No Guest table here yet. Tag one below.',
@@ -186,7 +201,7 @@ describe('the list: bars, areas, order', () => {
   })
 
   it('names the POS and the tags in the header, and counts only Guest tables', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     expect(screen.getByTestId('tables-summary').textContent).toBe('2 tables, 1 with a code')
     expect(screen.getByText(/Tag each table barsy lists/)).toBeTruthy()
     expect(screen.queryByTestId('create-all')).toBeNull()
@@ -196,7 +211,7 @@ describe('the list: bars, areas, order', () => {
 
 describe('each row state', () => {
   it('Not assigned: the table, the area, no code, the three-way control with none of the others set', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     const line = rowOf(U10)
     expect(within(line).getByTestId('pos-row-name').textContent).toBe('10')
     expect(within(line).getByTestId('code-status').textContent).toBe('No code')
@@ -208,13 +223,13 @@ describe('each row state', () => {
   })
 
   it('New: a badge on a table read for the first time, and only there', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     expect(within(rowOf(U5A)).getByTestId('new-badge').textContent).toBe('New')
     expect(screen.getAllByTestId('new-badge')).toHaveLength(1)
   })
 
   it('Guest: the card with its code and no badge, the tag control and Change', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     const card = cardOf(G5)
     expect(within(card).queryByTestId('code-status')).toBeNull()
     expect(within(card).getByTestId('tag-guest').getAttribute('aria-pressed')).toBe('true')
@@ -223,7 +238,7 @@ describe('each row state', () => {
 
   it('Payment: a compact row with no code and no menu, in its own group', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(
       within(within(barOf(ROOF.id)).getByTestId('group-payment')).getByTestId('group-trigger'),
     )
@@ -235,7 +250,7 @@ describe('each row state', () => {
 
   it('reads as text, with no control, for a person who may not tag', () => {
     const base = managerView()
-    renderWithIntl(
+    renderGroups(
       <TablesPanel view={{ ...base, tags: base.tags && { ...base.tags, canTag: false } }} />,
     )
     expect(screen.queryByTestId('tag-control')).toBeNull()
@@ -245,7 +260,7 @@ describe('each row state', () => {
   })
 
   it('reads in Bulgarian', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />, { locale: 'bg' })
+    renderGroups(<TablesPanel view={managerView()} />, { locale: 'bg' })
     const line = rowOf(U5A)
     expect(within(line).getByTestId('new-badge').textContent).toBe('Нова')
     expect(within(line).getByTestId('tag-not_assigned').textContent).toBe('Неразпределена')
@@ -260,7 +275,7 @@ describe('each row state', () => {
 describe('tagging', () => {
   it('tags a Not assigned table Guest in one tap, and says so', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U5B)).getByTestId('tag-guest'))
     await waitFor(() =>
       expect(setTableTagAction).toHaveBeenCalledWith({
@@ -276,7 +291,7 @@ describe('tagging', () => {
 
   it('tags a Not assigned table Payment with no question: it has no code to lose', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U10)).getByTestId('tag-payment'))
     await waitFor(() =>
       expect(setTableTagAction).toHaveBeenCalledWith({
@@ -290,7 +305,7 @@ describe('tagging', () => {
 
   it('asks before taking a Guest table out of Guest: the printed code stops working', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(cardOf(G5)).getByTestId('tag-not_assigned'))
     const dialog = screen.getByTestId('confirm-leave-guest')
     expect(within(dialog).getByText('The printed code on Table 5 will stop working.')).toBeTruthy()
@@ -316,7 +331,7 @@ describe('tagging', () => {
   it('says why a Guest table open for phones was not changed', async () => {
     vi.mocked(setTableTagAction).mockResolvedValue({ ok: false, error: 'table_open' })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(cardOf(G5)).getByTestId('tag-not_assigned'))
     await user.click(
       within(screen.getByTestId('confirm-leave-guest')).getByRole('button', {
@@ -334,7 +349,7 @@ describe('tagging', () => {
   it('says why a Payment table a payment holds was not changed', async () => {
     vi.mocked(setTableTagAction).mockResolvedValue({ ok: false, error: 'payment_table_busy' })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(
       within(within(barOf(ROOF.id)).getByTestId('group-payment')).getByTestId('group-trigger'),
     )
@@ -351,7 +366,7 @@ describe('tagging', () => {
 describe('Tick all', () => {
   it('ticks every Not assigned table of one bar, and no other', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(barOf(ROOF.id)).getByTestId('tick-all'))
     expect(within(barOf(ROOF.id)).getByTestId('ticked-bar').textContent).toContain(
       '3 tables ticked',
@@ -364,7 +379,7 @@ describe('Tick all', () => {
 
   it('tags the ticked tables, one after the other, and says how many', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(barOf(ROOF.id)).getByTestId('tick-all'))
     await user.click(within(barOf(ROOF.id)).getByTestId('tag-ticked-guest'))
     await waitFor(() => expect(setTableTagAction).toHaveBeenCalledTimes(3))
@@ -380,7 +395,7 @@ describe('Tick all', () => {
 
   it('names the ticked bar for a screen reader: the count, then the lead-in to the buttons', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(barOf(ROOF.id)).getByTestId('tick-all'))
     expect(
       within(barOf(ROOF.id)).getByRole('group', {
@@ -391,7 +406,7 @@ describe('Tick all', () => {
 
   it('ticks one table, and clears the ticks again', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U10)).getByTestId('tick-row'))
     expect(within(barOf(ROOF.id)).getByTestId('ticked-bar').textContent).toContain('1 table ticked')
     await user.click(within(barOf(ROOF.id)).getByTestId('untick'))
@@ -404,7 +419,7 @@ describe('Tick all', () => {
       error: 'permission_denied',
     })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(barOf(ROOF.id)).getByTestId('tick-all'))
     await user.click(within(barOf(ROOF.id)).getByTestId('tag-ticked-payment'))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
@@ -415,7 +430,7 @@ describe('Tick all', () => {
 describe('the New badge', () => {
   it('goes at the first button pressed on the row, whichever button, and is sent once', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     // The row's tick box is a button of the row.
     await user.click(within(rowOf(U5A)).getByTestId('tick-row'))
     await waitFor(() =>
@@ -434,7 +449,7 @@ describe('the New badge', () => {
 
   it('goes when the tag already set is pressed again', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U5A)).getByTestId('tag-not_assigned'))
     await waitFor(() =>
       expect(setTableTagAction).toHaveBeenCalledWith({
@@ -447,7 +462,7 @@ describe('the New badge', () => {
 
   it('is not cleared a second time, with the old tag, when another tag is chosen on that row', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U5A)).getByTestId('tag-guest'))
     await waitFor(() => expect(setTableTagAction).toHaveBeenCalledTimes(1))
     expect(setTableTagAction).toHaveBeenCalledWith({
@@ -459,7 +474,7 @@ describe('the New badge', () => {
 
   it('sends nothing for a row that is not New', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(rowOf(U10)).getByTestId('tick-row'))
     await user.click(within(rowOf(U10)).getByTestId('tag-not_assigned'))
     expect(setTableTagAction).not.toHaveBeenCalled()
@@ -469,7 +484,7 @@ describe('the New badge', () => {
 describe('Change', () => {
   it('lists the Not assigned tables of the same bar first, then the others; never Guest, Payment or gone', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(cardOf(G5)).getByTestId('change-table'))
     const dialog = screen.getByTestId('change-dialog')
     const same = within(within(dialog).getByTestId('change-same-bar'))
@@ -492,7 +507,7 @@ describe('Change', () => {
 
   it('links the Guest table to the chosen one, and says its code stays', async () => {
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(cardOf(G5)).getByTestId('change-table'))
     await user.click(within(screen.getByTestId('change-dialog')).getByText('5б'))
     await waitFor(() =>
@@ -519,7 +534,7 @@ describe('Change', () => {
   ])('says the refusal %s in words', async (error, words) => {
     vi.mocked(linkTableAction).mockResolvedValue({ ok: false, error })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     await user.click(within(cardOf(G5)).getByTestId('change-table'))
     await user.click(within(screen.getByTestId('change-dialog')).getByText('5б'))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(words, expect.anything()))
@@ -538,7 +553,7 @@ describe('the tables gone from the POS', () => {
   const GONE = [id(51), id(52), id(53)]
 
   it('says how many are gone, never lists them, and offers Remove now', () => {
-    renderWithIntl(<TablesPanel view={managerView({}, GONE)} />)
+    renderGroups(<TablesPanel view={managerView({}, GONE)} />)
     const line = screen.getByTestId('gone-line')
     expect(line.textContent).toContain(
       '3 tables are gone from barsy. Restro keeps them for at least 7 days in case they come back.',
@@ -550,21 +565,21 @@ describe('the tables gone from the POS', () => {
   })
 
   it('says it in the singular for one', () => {
-    renderWithIntl(<TablesPanel view={managerView({}, [id(51)])} />)
+    renderGroups(<TablesPanel view={managerView({}, [id(51)])} />)
     expect(screen.getByTestId('gone-line').textContent).toContain(
       '1 table is gone from barsy. Restro keeps it for at least 7 days in case it comes back.',
     )
   })
 
   it('has no line while no table is gone', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     expect(screen.queryByTestId('gone-line')).toBeNull()
   })
 
   it('asks first, then sends the ids the screen counted and no others', async () => {
     vi.mocked(removeGoneTablesAction).mockResolvedValue({ ...OK, archived: 3, left: 0 })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView({}, GONE)} />)
+    renderGroups(<TablesPanel view={managerView({}, GONE)} />)
     await user.click(screen.getByTestId('remove-gone'))
     const dialog = screen.getByTestId('confirm-remove-gone')
     expect(
@@ -581,7 +596,7 @@ describe('the tables gone from the POS', () => {
   it('says only that the tables left out stay, when none was removed', async () => {
     vi.mocked(removeGoneTablesAction).mockResolvedValue({ ...OK, archived: 0, left: 3 })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView({}, GONE)} />)
+    renderGroups(<TablesPanel view={managerView({}, GONE)} />)
     await user.click(screen.getByTestId('remove-gone'))
     await user.click(
       within(screen.getByTestId('confirm-remove-gone')).getByRole('button', { name: 'Remove now' }),
@@ -593,7 +608,7 @@ describe('the tables gone from the POS', () => {
   it('says the tables left out stay until they are free', async () => {
     vi.mocked(removeGoneTablesAction).mockResolvedValue({ ...OK, archived: 1, left: 2 })
     const user = userEvent.setup({ delay: null })
-    renderWithIntl(<TablesPanel view={managerView({}, GONE)} />)
+    renderGroups(<TablesPanel view={managerView({}, GONE)} />)
     await user.click(screen.getByTestId('remove-gone'))
     await user.click(
       within(screen.getByTestId('confirm-remove-gone')).getByRole('button', { name: 'Remove now' }),
@@ -607,7 +622,7 @@ describe('the tables gone from the POS', () => {
 
   it('leaves Remove now to a person who may tag, and still says the tables are gone', () => {
     const base = managerView({}, GONE)
-    renderWithIntl(
+    renderGroups(
       <TablesPanel view={{ ...base, tags: base.tags && { ...base.tags, canTag: false } }} />,
     )
     expect(screen.getByTestId('gone-line')).toBeTruthy()
@@ -615,17 +630,49 @@ describe('the tables gone from the POS', () => {
   })
 
   it('reads in Bulgarian', () => {
-    renderWithIntl(<TablesPanel view={managerView({}, GONE)} />, { locale: 'bg' })
+    renderGroups(<TablesPanel view={managerView({}, GONE)} />, { locale: 'bg' })
     expect(screen.getByTestId('gone-line').textContent).toContain('3 маси изчезнаха от barsy.')
   })
 })
 
 describe('the areas', () => {
   it('keeps each area’s own settings below the list, with no table cards of their own', () => {
-    renderWithIntl(<TablesPanel view={managerView()} />)
+    renderGroups(<TablesPanel view={managerView()} />)
     const areas = screen.getByTestId('areas-section')
     expect(within(areas).getByText('Areas')).toBeTruthy()
     expect(within(areas).getAllByTestId('hall')).toHaveLength(1)
     expect(within(areas).queryByTestId('table-card')).toBeNull()
+  })
+})
+
+describe('nothing opens by itself (#1172)', () => {
+  it('starts with the Guest cards and every group folded, also where a bar has no Guest table', () => {
+    renderClosed(<TablesPanel view={managerView()} />)
+    expect(screen.queryAllByTestId('table-card')).toHaveLength(0)
+    expect(screen.queryAllByTestId('pos-row')).toHaveLength(0)
+    for (const toggle of screen.getAllByTestId('fold-toggle')) {
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    }
+    for (const trigger of screen.getAllByTestId('group-trigger')) {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    }
+  })
+
+  it('marks a closed group that holds a New table, and drops the mark once it is open', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderClosed(<TablesPanel view={managerView()} />)
+    const trigger = within(within(barOf(ROOF.id)).getByTestId('group-not-assigned')).getByTestId(
+      'group-trigger',
+    )
+    expect(within(trigger).getByTestId('group-new-badge').textContent).toBe('New')
+    await user.click(trigger)
+    expect(within(trigger).queryByTestId('group-new-badge')).toBeNull()
+    expect(screen.getAllByTestId('new-badge')).toHaveLength(1)
+  })
+
+  it('marks no group that holds no New table', () => {
+    renderClosed(<TablesPanel view={managerView()} />)
+    const garden = within(barOf(GARDEN.id)).getByTestId('group-not-assigned')
+    expect(within(garden).queryByTestId('group-new-badge')).toBeNull()
   })
 })

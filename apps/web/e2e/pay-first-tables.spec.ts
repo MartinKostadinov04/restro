@@ -5,6 +5,7 @@ import { type Browser, expect, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
+import { openTableFolds } from './tables-folds'
 
 // Pay first on the Table manager (#217; screen plan for #201, part B) on a production build, in Bulgarian
 // (the longest words), at the Paying Club venue on the simulated POS (scripts/seed-paying-e2e.ts),
@@ -107,6 +108,7 @@ test('seeds the venue with card payments on, and finds it', async ({ browser }) 
 test('no row while card payments are off', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('table-card').first()).toBeVisible()
@@ -120,6 +122,7 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   runScript('./e2e/paying-account.ts', 'on')
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   const area = areaRow(page)
@@ -141,6 +144,7 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   )
   // The choice is kept across a reload.
   await page.reload()
+  await openTableFolds(page)
   await page.waitForLoadState('networkidle')
   await expect(areaRow(page).getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: ${OFF}`,
@@ -163,6 +167,7 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
 test('PF5: a table that differs from its area in 2 taps, with Undo', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   const card = tableCard(page)
@@ -190,6 +195,7 @@ test('PF9: a member without the right reads the line, with no control, at 390 px
 }) => {
   const { context, page } = await open(browser, VIEWER, 390, 844)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('pay-first-row').first()).toBeVisible()
@@ -207,6 +213,7 @@ test('PF9: a member without the right reads the line, with no control, at 390 px
 test('the longest words wrap on a phone, with no sideways scroll', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER, 390, 844)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   await choose(page, areaRow(page), OFF)

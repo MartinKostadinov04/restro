@@ -1747,6 +1747,10 @@
     "halls": {
       "count": "{count, plural, one {# table} other {# tables}}"
     },
+    "fold": {
+      "show": "Show {count, plural, one {# table} other {# tables}}",
+      "hide": "Collapse tables"
+    },
     "index": {
       "label": "Areas",
       "jump": "{name}, {count, plural, one {# table} other {# tables}}"
