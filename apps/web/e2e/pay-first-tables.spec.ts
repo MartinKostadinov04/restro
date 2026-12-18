@@ -234,3 +234,78 @@ test('the longest words wrap on a phone, with no sideways scroll', async ({ brow
   await expect(areaRow(page).getByTestId('pay-first-overrides')).toHaveCount(0)
   await context.close()
 })
+
+test('the menu and pay-first pickers of an area line up at one width, a long menu name wrapping', async ({
+  browser,
+}) => {
+  const LONG_NAME = 'Cocktails and long drinks of the late Friday night at the roof bar'
+  expect(LONG_NAME.length).toBeGreaterThan(40)
+  const { context, page } = await open(browser, OWNER)
+  const isServerAction = (response: { request(): { headers(): Record<string, string> } }) =>
+    response.request().headers()['next-action'] !== undefined
+  async function renameLiveMenu(name: string) {
+    await page.goto(`/venues/${venueId}/settings`)
+    const row = page
+      .getByTestId('menu-row')
+      .filter({ has: page.getByTestId('menu-live-badge') })
+      .first()
+    await row.getByTestId('menu-rename').click()
+    await page.getByTestId('menu-name-input').fill(name)
+    const answered = page.waitForResponse(isServerAction)
+    await page.getByTestId('menu-name-save').click()
+    await answered
+  }
+  async function widths() {
+    const hall = page.getByTestId('hall').first()
+    const route = await hall.getByTestId('route-select').first().boundingBox()
+    const payFirst = await hall.getByTestId('pay-first-select').first().boundingBox()
+    if (!route || !payFirst) throw new Error('no boxes')
+    return { route: route.width, payFirst: payFirst.width }
+  }
+  async function openTables() {
+    await page.goto(tables())
+    await openTableFolds(page)
+    await expect(page.getByTestId('tables-tab')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+  }
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  try {
+    await renameLiveMenu(LONG_NAME)
+    await openTables()
+    const hall = page.getByTestId('hall').first()
+    const route = hall.getByTestId('route-select').first()
+    await route.click()
+    await page.getByRole('option', { name: new RegExp(LONG_NAME) }).click()
+    await expect(route).toContainText(LONG_NAME)
+    // The same width at the desktop size, set by the 24rem maximum (384 px), not by the label.
+    // A 1 px tolerance covers the browser's fractional layout of two boxes in one column.
+    const desktop = await widths()
+    expect(Math.abs(desktop.route - desktop.payFirst)).toBeLessThanOrEqual(1)
+    expect(desktop.route).toBeLessThanOrEqual(384 + 1)
+    // The long name wraps inside the trigger: the whole text shows, the trigger grew taller.
+    const wrapped = await route.evaluate((element) => ({
+      cut: element.scrollWidth > element.clientWidth + 1,
+      height: element.getBoundingClientRect().height,
+    }))
+    expect(wrapped.cut).toBe(false)
+    expect(wrapped.height).toBeGreaterThan(40)
+    await snapshot(page, 'tables-pickers-width-desktop.png')
+
+    await page.setViewportSize({ width: 375, height: 844 })
+    await expect(route).toBeVisible()
+    const phone = await widths()
+    expect(Math.abs(phone.route - phone.payFirst)).toBeLessThanOrEqual(1)
+    await noSidewaysScroll(page)
+    await snapshot(page, 'tables-pickers-width-phone.png')
+  } finally {
+    await page.setViewportSize(size)
+    await openTables()
+    const route = page.getByTestId('hall').first().getByTestId('route-select').first()
+    await route.click()
+    await page.getByRole('option', { name: 'Менюто на заведението', exact: true }).click()
+    await expect(page.getByTestId('hall').first().getByTestId('menu-overrides')).toHaveCount(0)
+    await renameLiveMenu('')
+    await context.close()
+  }
+})
