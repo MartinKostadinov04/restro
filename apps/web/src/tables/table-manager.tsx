@@ -13,6 +13,7 @@
 import { ChevronDownIcon, TrashIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type MouseEvent, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -208,6 +209,29 @@ function BarSection({
   // Both groups start folded and nothing opens them but a tap (#1172).
   const [unassignedOpen, setUnassignedOpen] = useState(false)
   const [paymentsOpen, setPaymentsOpen] = useState(false)
+  // Which areas' Guest cards are open, kept here so that a table tagged Guest into a closed area can say where it went.
+  const [openAreas, setOpenAreas] = useState<ReadonlySet<string>>(new Set())
+  const openAreasNow = useRef(openAreas)
+  openAreasNow.current = openAreas
+  const nameOf = useTableName()
+  /**
+   * Says where tables went once they are saved as Guest, when at least one of their areas is
+   * folded (its card is not in sight): the table and its area for one, the count and the area for
+   * several in one area, the count alone for several areas. One toast per tap.
+   */
+  const guestedInto = (moved: readonly { row: TableRowView; hall: HallView }[]) => {
+    const [first] = moved
+    if (first === undefined) return
+    if (moved.every(({ hall }) => openAreasNow.current.has(hall.id))) return
+    const areas = new Set(moved.map(({ hall }) => hall.id))
+    if (moved.length === 1) {
+      toast.message(t('manager.nowIn', { table: nameOf.label(first.row), area: first.hall.name }))
+    } else if (areas.size === 1) {
+      toast.message(t('manager.nowInMany', { count: moved.length, area: first.hall.name }))
+    } else {
+      toast.message(t('manager.nowInTheirAreas', { count: moved.length }))
+    }
+  }
   const tickedId = useId()
   const barName = bar.name ?? t('manager.noBar')
   const tickedRows = unassigned.filter((entry) => ticked.has(entry.row.id)).map((e) => e.row)
@@ -260,7 +284,18 @@ function BarSection({
               {guestAreas.length > 1 ? (
                 <p className="text-xs font-medium text-muted-foreground">{hall.name}</p>
               ) : null}
-              <FoldedList count={entries.length}>
+              <FoldedList
+                count={entries.length}
+                open={openAreas.has(hall.id)}
+                onOpenChange={(open) =>
+                  setOpenAreas((current) => {
+                    const next = new Set(current)
+                    if (open) next.add(hall.id)
+                    else next.delete(hall.id)
+                    return next
+                  })
+                }
+              >
                 <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {entries.map(({ row }) => (
                     <GuestCard
@@ -327,7 +362,13 @@ function BarSection({
                   size="sm"
                   variant={tag === 'guest' ? 'default' : 'outline'}
                   disabled={run.pending}
-                  onClick={() => run.tagMany(tickedRows, tag, () => setTicked(new Set()))}
+                  onClick={() => {
+                    const moved = unassigned.filter((entry) => ticked.has(entry.row.id))
+                    run.tagMany(tickedRows, tag, () => {
+                      setTicked(new Set())
+                      if (tag === 'guest') guestedInto(moved)
+                    })
+                  }}
                   data-testid={`tag-ticked-${tag}`}
                 >
                   {t(`manager.tag.${tag}`)}
@@ -353,6 +394,7 @@ function BarSection({
                   hall={hall}
                   canTag={canTag}
                   run={run}
+                  onGuest={guestedInto}
                   venueTick={
                     canTag ? { on: ticked.has(row.id), set: (on) => toggle(row.id, on) } : null
                   }
@@ -383,6 +425,7 @@ function BarSection({
                   hall={hall}
                   canTag={canTag}
                   run={run}
+                  onGuest={guestedInto}
                   venueTick={null}
                 />
               ))}
@@ -608,12 +651,15 @@ function CompactRow({
   hall,
   canTag,
   run,
+  onGuest,
   venueTick,
 }: {
   row: TableRowView
   hall: HallView
   canTag: boolean
   run: Run
+  /** Called once this one table has been saved as Guest: where it went (its area may be folded). */
+  onGuest: (moved: readonly { row: TableRowView; hall: HallView }[]) => void
   /** The row's tick box, only for a Not assigned table of a person who may tag. */
   venueTick: { readonly on: boolean; readonly set: (on: boolean) => void } | null
 }) {
@@ -656,7 +702,9 @@ function CompactRow({
         name={name.plain(row)}
         canTag={canTag}
         disabled={run.pending}
-        onChoose={(tag) => run.setTag(row, tag)}
+        onChoose={(tag) =>
+          run.setTag(row, tag, tag === 'guest' ? () => onGuest([{ row, hall }]) : undefined)
+        }
         onSame={clearNow}
       />
     </li>

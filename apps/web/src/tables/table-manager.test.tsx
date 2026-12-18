@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createTranslator } from 'next-intl'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,7 +11,7 @@ import {
   setTableTagAction,
 } from '@/server/tables/tag-actions'
 import type { TableRowView, TablesView } from '@/server/tables/view'
-import { renderWithIntl as renderClosed } from '@/test-utils'
+import { MESSAGES, renderWithIntl as renderClosed } from '@/test-utils'
 import { renderOpen } from './open-folds'
 
 import { changeCandidates, groupByBar } from './table-manager'
@@ -673,5 +674,106 @@ describe('nothing opens by itself (#1172)', () => {
     renderClosed(<TablesPanel view={managerView()} />)
     const garden = within(barOf(GARDEN.id)).getByTestId('group-not-assigned')
     expect(within(garden).queryByTestId('group-new-badge')).toBeNull()
+  })
+})
+
+describe('where a table went, when its area is folded (#1172)', () => {
+  const say = (locale: 'bg' | 'en') =>
+    createTranslator({ locale, messages: MESSAGES[locale], namespace: 'tables.manager' })
+  /** Two areas: Main hall holds the Guest table and two Not assigned ones, Terrace has no Guest table. */
+  const twoAreas = () => {
+    const base = managerView()
+    const rows = base.halls[0]?.tables ?? []
+    const byId = (...ids: string[]) => rows.filter((r) => ids.includes(r.id))
+    return {
+      ...base,
+      halls: [
+        hall({ id: 'ar_0000000000000000000001', name: 'Main hall', tables: byId(U10, G5) }),
+        hall({ id: 'ar_0000000000000000000002', name: 'Terrace', tables: byId(U5A, U5B) }),
+        hall({
+          id: 'ar_0000000000000000000003',
+          name: 'Rest',
+          tables: rows.filter((r) => ![U10, G5, U5A, U5B].includes(r.id)),
+        }),
+      ],
+    }
+  }
+  /** Opens the Not assigned groups only: the Guest cards stay folded, as on first sight. */
+  const openNotAssigned = () => {
+    for (const group of screen.queryAllByTestId('group-not-assigned')) {
+      fireEvent.click(within(group).getByTestId('group-trigger'))
+    }
+  }
+  const said = () => vi.mocked(toast.message).mock.calls.map(([text]) => text)
+
+  it.each(['en', 'bg'] as const)('names the table and its closed area, in %s', async (locale) => {
+    const user = userEvent.setup({ delay: null })
+    renderClosed(<TablesPanel view={managerView()} />, { locale })
+    openNotAssigned()
+    await user.click(within(rowOf(U5B)).getByTestId('tag-guest'))
+    await waitFor(() =>
+      expect(said()).toContain(
+        say(locale)('nowIn', {
+          table: say(locale)('tableName', { name: '5б' }),
+          area: 'Main hall',
+        }),
+      ),
+    )
+  })
+
+  it('says nothing when the area is open: its card is in sight', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderGroups(<TablesPanel view={managerView()} />)
+    const guestArea = within(barOf(ROOF.id)).getByTestId('guest-group')
+    expect(within(guestArea).getByTestId('fold-toggle').getAttribute('aria-expanded')).toBe('true')
+    await user.click(within(rowOf(U5B)).getByTestId('tag-guest'))
+    await waitFor(() => expect(setTableTagAction).toHaveBeenCalled())
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(said()).toEqual([])
+  })
+
+  it('says nothing when the tag is refused', async () => {
+    vi.mocked(setTableTagAction).mockResolvedValue({ ok: false, error: 'table_open' })
+    const user = userEvent.setup({ delay: null })
+    renderGroups(<TablesPanel view={twoAreas()} />)
+    await user.click(within(rowOf(U5B)).getByTestId('tag-guest'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(said()).toEqual([])
+  })
+
+  it.each(['en', 'bg'] as const)(
+    'counts several tables that go to one closed area, in %s',
+    async (locale) => {
+      const user = userEvent.setup({ delay: null })
+      renderGroups(<TablesPanel view={twoAreas()} />, { locale })
+      await user.click(within(rowOf(U5A)).getByTestId('tick-row'))
+      await user.click(within(rowOf(U5B)).getByTestId('tick-row'))
+      await user.click(screen.getByTestId('tag-ticked-guest'))
+      await waitFor(() =>
+        expect(said()).toEqual([say(locale)('nowInMany', { count: 2, area: 'Terrace' })]),
+      )
+    },
+  )
+
+  it.each(['en', 'bg'] as const)(
+    'counts tables that go to several areas, naming none, in %s',
+    async (locale) => {
+      const user = userEvent.setup({ delay: null })
+      renderGroups(<TablesPanel view={twoAreas()} />, { locale })
+      await user.click(within(rowOf(U10)).getByTestId('tick-row'))
+      await user.click(within(rowOf(U5B)).getByTestId('tick-row'))
+      await user.click(screen.getByTestId('tag-ticked-guest'))
+      await waitFor(() => expect(said()).toEqual([say(locale)('nowInTheirAreas', { count: 2 })]))
+    },
+  )
+
+  it('says nothing for a batch whose areas are all open', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderGroups(<TablesPanel view={managerView()} />)
+    await user.click(within(rowOf(U5A)).getByTestId('tick-row'))
+    await user.click(within(rowOf(U5B)).getByTestId('tick-row'))
+    await user.click(screen.getByTestId('tag-ticked-guest'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(said()).toEqual([])
   })
 })

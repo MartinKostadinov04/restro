@@ -9,9 +9,25 @@ import { type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 
-export function FoldedList({ count, children }: { count: number; children: ReactNode }) {
+export function FoldedList({
+  count,
+  children,
+  open: given,
+  onOpenChange,
+}: {
+  count: number
+  children: ReactNode
+  /** Set when the screen needs to know whether the list is open (it then keeps that state). */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
   const t = useTranslations('tables.fold')
-  const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState(false)
+  const open = given ?? own
+  const setOpen = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="space-y-3" data-testid="fold">
       <CollapsibleTrigger asChild>
