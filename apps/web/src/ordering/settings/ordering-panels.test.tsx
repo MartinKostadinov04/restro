@@ -297,7 +297,11 @@ describe('Settings › Ordering', () => {
       }),
     )
     vi.mocked(saveOrderingAction).mockClear()
-    await user.click(screen.getByRole('button', { name: 'Change the largest order' }))
+    // The save is still pending and the pencil disabled until it answers; a click before that does
+    // nothing, and the label then finds the cap's switch, which the typing would flip.
+    const pencil = screen.getByRole('button', { name: 'Change the largest order' })
+    await waitFor(() => expect(pencil.hasAttribute('disabled')).toBe(false))
+    await user.click(pencil)
     await user.type(
       screen.getByLabelText('Largest order on the bill without paying first'),
       '9{Escape}',
