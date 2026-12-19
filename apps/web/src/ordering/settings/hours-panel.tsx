@@ -216,6 +216,13 @@ function DayDialog({
     })
   }
 
+  const others = WEEKDAYS.filter((other) => other !== day)
+  const allSame = others.every((other) => same.has(other))
+
+  function toggleAll(on: boolean) {
+    setSame(on ? new Set(others) : new Set())
+  }
+
   function submit() {
     if (validity.blocked()) return
     setTried(true)
@@ -279,7 +286,11 @@ function DayDialog({
           <fieldset className="grid grid-cols-1 gap-2">
             <legend className="text-sm font-medium">{t('st_same_on')}</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {WEEKDAYS.filter((other) => other !== day).map((other) => (
+              <Label className="font-normal">
+                <Checkbox checked={allSame} onCheckedChange={(on) => toggleAll(on === true)} />
+                {t('st_all_days')}
+              </Label>
+              {others.map((other) => (
                 <Label key={other} className="font-normal">
                   <Checkbox
                     checked={same.has(other)}
