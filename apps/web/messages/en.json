@@ -3830,6 +3830,7 @@
     "st_last": "Last orders",
     "st_closes": "Closes",
     "st_same_on": "Same hours on",
+    "st_all_days": "All days",
     "st_err_last": "Last orders must come after opening.",
     "st_err_close": "Closing can't come before last orders.",
     "st_err_dayend": "Closing must be before the night ends ({dayEnd}).",

@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Segmented } from '@/design/segmented'
 import { saveOrderingAction } from '@/server/settings/ordering-actions'
 import type { OrderingView } from '@/server/settings/ordering-view'
 import { CHOICES, SPOT_ACCURACY_LIMIT_METRES } from '@/service/hours'
@@ -249,7 +250,7 @@ export function OrderingPanel({
         </div>
       </div>
 
-      <Collapsible className="rounded-lg border bg-card">
+      <Collapsible defaultOpen className="rounded-lg border bg-card">
         <CollapsibleTrigger className="flex w-full items-center justify-between p-3 text-left font-medium">
           {t('st_more')}
           <ChevronDownIcon aria-hidden className="size-4" />
@@ -299,15 +300,22 @@ export function OrderingPanel({
             </div>
           )}
           <Row label={t('st_radius')} htmlFor="ord-radius">
-            <ChoiceSelect
-              id="ord-radius"
-              can={can}
-              pending={pending}
-              value={settings.radiusMetres}
-              choices={CHOICES.radiusMetres}
-              word={(n) => t('st_m', { n })}
-              onChange={(n) => save({ radiusMetres: n }, { radiusMetres: settings.radiusMetres })}
-            />
+            {can ? (
+              <Segmented
+                label={t('st_radius')}
+                value={String(settings.radiusMetres)}
+                options={CHOICES.radiusMetres.map((n) => ({
+                  value: String(n),
+                  label: t('st_m', { n }),
+                }))}
+                disabled={pending}
+                onChange={(next) =>
+                  save({ radiusMetres: Number(next) }, { radiusMetres: settings.radiusMetres })
+                }
+              />
+            ) : (
+              <Value>{t('st_m', { n: settings.radiusMetres })}</Value>
+            )}
           </Row>
           <Row label={t('st_pass')} htmlFor="ord-pass">
             {can ? (
