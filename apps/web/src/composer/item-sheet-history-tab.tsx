@@ -5,7 +5,7 @@
 // "X was changed from A to B"). Changed: the lines come from the append-only `events` table (who,
 // when, which layer), not an array inside the record; values are drawn by the field-type registry
 // (the Platform printed them through its own switch); the list is paged.
-import { LayersIcon, PencilIcon, PlusIcon, Undo2Icon } from 'lucide-react'
+import { CheckIcon, LayersIcon, PencilIcon, PlusIcon, Undo2Icon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { Fragment, type ReactNode, useCallback, useEffect, useState } from 'react'
 
@@ -33,6 +33,7 @@ export interface ItemSheetHistoryTabProps {
 const ICON = {
   set: PlusIcon,
   changed: PencilIcon,
+  confirmed: CheckIcon,
   cleared: Undo2Icon,
   structure: LayersIcon,
 } as const

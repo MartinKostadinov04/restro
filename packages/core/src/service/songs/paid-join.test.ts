@@ -243,10 +243,7 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
 
   /** The venue pricing its requests: every test below starts from the price it needs. */
   const setPrice = (requestMinor: number) =>
-    accepted(
-      { type: 'song_prices.set', requestMinor, tiedGreetingMinor: 300, freeGreetingMinor: 400 },
-      person(ownerId),
-    )
+    accepted({ type: 'song_prices.set', requestMinor, greetingMinor: 300 }, person(ownerId))
 
   const minutesAfter = (at: Date, minutes: number) => new Date(at.getTime() + minutes * 60_000)
 

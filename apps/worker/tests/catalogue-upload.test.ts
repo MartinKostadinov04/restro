@@ -58,8 +58,7 @@ import {
 allowSlowSetup()
 
 const TOKEN = 'test-control-token-0123456789abcdef'
-const NOT_CONFIRMED =
-  'the simulator did not confirm the catalogue; check that it runs, then upload it again'
+const NOT_CONFIRMED = 'upload_unconfirmed'
 
 interface TestItem {
   readonly id: string
@@ -642,14 +641,35 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     const importId = await landed('{"schema_version": "1.0.0", "Test Bar": ')
     expect(await upload({ integrationId, venueId }, importId)).toEqual({
       kind: 'failed',
-      line: 'menu.json is not valid JSON; fix the file',
+      code: 'upload_file_invalid',
     })
     expect(await snapshot(integrationId)).toEqual(before)
+    // The code, and the loader's own message as a text note after it (#955).
     expect(await lastRun(integrationId)).toMatchObject({
       status: 'failed',
-      error_summary: 'menu.json is not valid JSON; fix the file',
+      error_summary: null,
+      details: {
+        note_codes: [{ code: 'upload_file_invalid' }],
+        notes: ['menu.json is not valid JSON'],
+      },
     })
     expect(await readdir(importDir)).not.toContain(importId)
+  })
+
+  it('a file over the size limit says upload_too_big with the limit in MiB, and nothing else', async () => {
+    const integrationId = await instance()
+    const venueId = await venue(integrationId)
+    const before = await snapshot(integrationId)
+    const importId = await landed(' '.repeat(2 * 1024 * 1024 + 1))
+    expect(await upload({ integrationId, venueId }, importId)).toEqual({
+      kind: 'failed',
+      code: 'upload_too_big',
+    })
+    const run = await lastRun(integrationId)
+    expect(run).toMatchObject({ status: 'failed', error_summary: null })
+    expect(run?.details).toMatchObject({ note_codes: [{ code: 'upload_too_big', count: 2 }] })
+    expect(run?.details).toMatchObject({ notes: [] })
+    expect(await snapshot(integrationId)).toEqual(before)
   })
 
   it('an unreachable simulator changes nothing of the menu; the scenario file is left for it', async () => {
@@ -658,7 +678,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     const venueId = await venue(integrationId)
     const before = await snapshot(integrationId)
     const outcome = await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))
-    expect(outcome).toEqual({ kind: 'failed', line: NOT_CONFIRMED })
+    expect(outcome).toEqual({ kind: 'failed', code: NOT_CONFIRMED })
     const { scenarios, ...rest } = await snapshot(integrationId)
     const { scenarios: scenariosBefore, ...restBefore } = before
     expect(rest).toEqual(restBefore)
@@ -683,7 +703,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
         },
       },
     )
-    expect(outcome).toEqual({ kind: 'failed', line: NOT_CONFIRMED })
+    expect(outcome).toEqual({ kind: 'failed', code: NOT_CONFIRMED })
     // The simulator may have loaded it: the file it would name stays.
     expect(await readFile(file, 'utf8')).not.toBe(first)
     expect(await snapshot(integrationId)).toEqual(before)
@@ -700,10 +720,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
       await upload({ integrationId, venueId }, await landed(testBar(ITEMS)), {
         deps: refusedToken,
       }),
-    ).toEqual({
-      kind: 'failed',
-      line: 'the simulator refused the control token; check SIM_POS_CONTROL_TOKEN',
-    })
+    ).toEqual({ kind: 'failed', code: 'upload_token_refused' })
     expect(await snapshot(integrationId)).toEqual(fresh)
 
     // A file before: the same file after.
@@ -776,7 +793,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     const before = await snapshot(integrationId)
     const outside = join(await mkdtemp(join(tmpdir(), 'restro-upload-outside-')), 'menu.json')
     await writeFile(outside, testBar(ITEMS))
-    const refusedLine = 'menu.json is not a regular file in its upload folder; upload it again'
+    const refusedCode = 'upload_not_a_file'
 
     // A hard link: the same file under a second name.
     const hard = newId('im')
@@ -784,7 +801,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     await link(outside, join(importDir, hard, MENU_JSON_FILE))
     expect(await upload({ integrationId, venueId }, hard)).toEqual({
       kind: 'failed',
-      line: refusedLine,
+      code: refusedCode,
     })
 
     // A symbolic link (Windows needs a privilege for one; CI runs on Linux).
@@ -799,7 +816,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     if (made) {
       expect(await upload({ integrationId, venueId }, soft)).toEqual({
         kind: 'failed',
-        line: refusedLine,
+        code: refusedCode,
       })
     } else {
       await rm(join(importDir, soft), { recursive: true, force: true })
@@ -816,19 +833,19 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     const other = await instance('127.0.0.1:8')
     const elsewhere = await venue(other)
     const before = await snapshot(integrationId)
-    const sourceLine = "the venue's source is not this simulated POS; choose one of its venues"
+    const wrongVenue = 'upload_wrong_venue'
 
     expect(
       await upload({ integrationId, venueId: handMade }, await landed(testBar(ITEMS))),
-    ).toEqual({ kind: 'failed', line: sourceLine })
+    ).toEqual({ kind: 'failed', code: wrongVenue })
     expect(
       await upload({ integrationId, venueId: elsewhere }, await landed(testBar(ITEMS))),
-    ).toEqual({ kind: 'failed', line: sourceLine })
+    ).toEqual({ kind: 'failed', code: wrongVenue })
     expect(
       await upload({ integrationId, venueId: served }, await landed(testBar(ITEMS)), {
         userId: stranger,
       }),
-    ).toEqual({ kind: 'failed', line: 'only an operator loads a test catalogue' })
+    ).toEqual({ kind: 'failed', code: 'upload_not_operator' })
     expect(await snapshot(integrationId)).toEqual(before)
     expect(await readdir(importDir)).toEqual([])
   })
@@ -841,7 +858,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
       await upload({ integrationId, venueId }, await landed(testBar(ITEMS)), {
         deps: { sim: { env: 'production', allowHosts: [] } },
       }),
-    ).toEqual({ kind: 'failed', line: 'test catalogues are never loaded in production' })
+    ).toEqual({ kind: 'failed', code: 'upload_in_production' })
     expect(await snapshot(integrationId)).toEqual(before)
   })
 })

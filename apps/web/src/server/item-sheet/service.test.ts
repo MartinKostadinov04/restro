@@ -25,6 +25,7 @@ import { storeImage } from '../assets/upload'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { tillLabelOfKind } from '../till-label'
 import {
+  confirmTranslation,
   keepOverride,
   loadHistory,
   loadItemSheet,
@@ -542,6 +543,110 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         access: { kind: 'edit' },
       })
     })
+
+    it('refuses a save based on a value someone changed since the sheet loaded (#829)', async () => {
+      const scope = scopeOf(handMade)
+      okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 12 }))
+      const opened = await sheet(handMade)
+      const abv = field(opened, 'abv').loaded
+      const description = field(opened, 'description').loaded
+      expect(abv).toEqual({ manual: 12, override: null, till: null })
+      // Someone else saves both fields from their own sheet, opened at the same time.
+      okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 14, loaded: abv }))
+      okData(
+        await saveTranslation(scope, services, actor, {
+          fieldKey: 'description',
+          locale: 'en_US',
+          text: 'Theirs',
+          loaded: description,
+        }),
+      )
+      // This sheet's saves, based on what it loaded, are refused and change nothing.
+      expect(
+        await saveField(scope, services, actor, { fieldKey: 'abv', value: 30, loaded: abv }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect(
+        await saveTranslation(scope, services, actor, {
+          fieldKey: 'description',
+          locale: 'en_US',
+          text: 'Mine',
+          loaded: description,
+        }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect((await storedRow(handMade, 'abv', 'manual'))?.value).toBe(14)
+      expect((await storedRow(handMade, 'description', 'manual'))?.value).toEqual({
+        en_US: 'Theirs',
+      })
+      // Reloaded, the sheet's next save is based on the current value and goes in.
+      const again = field(await sheet(handMade), 'abv').loaded
+      okData(await saveField(scope, services, actor, { fieldKey: 'abv', value: 30, loaded: again }))
+      expect((await storedRow(handMade, 'abv', 'manual'))?.value).toBe(30)
+    })
+
+    it('refuses a save over a till value that moved since the sheet loaded, and stores nothing (#1165)', async () => {
+      const item = newId('nd')
+      const tillPortion = (value: number) => ({
+        op: 'setField',
+        node: { id: item },
+        fieldKey: 'portion',
+        layer: 'till',
+        scope: 'master',
+        value: { value, unit: 'ml' },
+        sourceRecordId: record,
+        mappingVersion: 1,
+      })
+      const sync = (value: number) =>
+        apply(app, tenant, changeSet(`till:${integration}`, [tillPortion(value)]))
+      await apply(
+        app,
+        tenant,
+        changeSet(`till:${integration}`, [
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          {
+            op: 'linkSource',
+            node: { id: item },
+            link: { integration, externalType: 'article', externalId: item },
+          },
+          tillPortion(80),
+        ]),
+      )
+      const scope = scopeOf(item)
+      const loaded = field(await sheet(item), 'portion').loaded
+      expect(loaded).toEqual({ manual: null, override: null, till: { value: 80, unit: 'ml' } })
+      // A sync moves the till's portion while the sheet is open on 80 ml.
+      await sync(100)
+      const ours = { value: 50, unit: 'ml' }
+      expect(
+        await saveField(scope, services, actor, { fieldKey: 'portion', value: ours, loaded }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect(await storedRow(item, 'portion', 'override')).toBeUndefined()
+
+      // Reloaded, the save goes in over the till's value the sheet now shows.
+      const again = field(await sheet(item), 'portion').loaded
+      okData(
+        await saveField(scope, services, actor, {
+          fieldKey: 'portion',
+          value: ours,
+          loaded: again,
+        }),
+      )
+      expect(await storedRow(item, 'portion', 'override')).toMatchObject({
+        value: ours,
+        basis: { value: 100, unit: 'ml' },
+      })
+
+      // Clearing our override from a sheet that showed an older till value is refused too.
+      const withOurs = field(await sheet(item), 'portion').loaded
+      await sync(110)
+      expect(
+        await saveField(scope, services, actor, {
+          fieldKey: 'portion',
+          value: null,
+          loaded: withOurs,
+        }),
+      ).toEqual({ ok: false, error: 'stale_value' })
+      expect((await storedRow(item, 'portion', 'override'))?.value).toEqual(ours)
+    })
   })
 
   describe('display name and translations (D24)', () => {
@@ -826,6 +931,75 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       expect(await loadItemSheet(scopeOf(pancake, { menuId: newId('nd') }), services)).toBeNull()
       expect((await deleteMenu(app, tenant, { venueId, menuId: second.menu.id })).ok).toBe(true)
       expect(await loadItemSheet(scopeOf(pancake, { menuId: second.menu.id }), services)).toBeNull()
+    })
+  })
+
+  // Last: it changes the till's name and adds events the history page above counts.
+  describe('confirming a translation flagged for review (#828)', () => {
+    it('confirms a flagged translation as it is: the flag clears and the text stays (#828)', async () => {
+      // Not flagged yet: a confirmation is refused and nothing is written.
+      okData(
+        await saveTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Negroni Bianco',
+        }),
+      )
+      expect(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Negroni Bianco',
+        }),
+      ).toMatchObject({ ok: false, error: 'refused', detail: 'not_flagged' })
+
+      await barsyChanges('name', { bg_BG: 'Негрони Бианко Класик' })
+      const flagged = await sheet(linked)
+      expect(flagged.translations.find((r) => r.fieldKey === 'name')?.cells.en_US?.review).toBe(
+        true,
+      )
+      // Text that is not the stored one is refused, not saved.
+      expect(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Something else',
+        }),
+      ).toMatchObject({ ok: false, error: 'refused', detail: 'not_flagged' })
+      expect(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'de_DE',
+          text: 'Negroni Bianco',
+        }),
+      ).toEqual({ ok: false, error: 'invalid_value' })
+
+      const confirmed = okData(
+        await confirmTranslation(scopeOf(linked), services, actor, {
+          fieldKey: 'name',
+          locale: 'en_US',
+          text: 'Negroni Bianco',
+        }),
+      )
+      const cell = confirmed.translations.find((r) => r.fieldKey === 'name')?.cells.en_US
+      expect(cell).toMatchObject({ text: 'Negroni Bianco', review: false })
+      expect(confirmed.issues).not.toContainEqual(
+        expect.objectContaining({ code: 'translation_review', fieldKey: 'name', locale: 'en_US' }),
+      )
+      expect((await storedRow(linked, 'name', 'manual'))?.value).toEqual({
+        en_US: 'Negroni Bianco',
+      })
+
+      // History words it as a confirmation; the save before it stays a first value.
+      const names = (await loadHistory(scopeOf(linked), services)).entries.filter(
+        (entry) => entry.fieldKey === 'name' && entry.layer === 'manual',
+      )
+      expect(names[0]).toMatchObject({
+        kind: 'confirmed',
+        oldValue: { en_US: 'Negroni Bianco' },
+        newValue: { en_US: 'Negroni Bianco' },
+      })
+      expect(names.slice(1).map((entry) => entry.kind)).not.toContain('confirmed')
     })
   })
 })

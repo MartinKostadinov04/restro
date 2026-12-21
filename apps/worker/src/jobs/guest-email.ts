@@ -49,7 +49,7 @@ import {
   type ReservationFacts,
 } from '../guest-email/words'
 import type { Logger } from '../logger'
-import { defineJob, type JobDefinition, type JobQueue } from './types'
+import { defineJob, defineQueue, type JobDefinition, type JobQueue } from './types'
 
 /** What the job reads before it sends: the reservation as it is now, and whom to tell. */
 export interface GuestEmailNews extends ReservationFacts {
@@ -271,6 +271,26 @@ export async function sendGuestEmailOf(
   return 'sent'
 }
 
+export const guestEmailQueue = defineQueue({
+  name: JOB_NAMES.guestEmail,
+  options: {
+    // One waiting and one running per piece of news (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts).
+    policy: 'short',
+    queue: {
+      // A busy or unreachable service: tried again after 1, 2, 4, 8 and 16 minutes, then
+      // `guest-email.dead`. The idempotency key keeps a retry from sending twice.
+      retryLimit: 5,
+      retryDelay: 60,
+      retryBackoff: true,
+      // One read and one call of 15 seconds at most, with a wide margin.
+      expireInSeconds: 2 * 60,
+      retentionSeconds: 24 * 60 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 5, groupConcurrency: 1 },
+  },
+})
+
 /** The `guest-email` job. `sender` null: guest emails are off (the worker warned at start). */
 export function createGuestEmailJob(options: {
   readonly sender: Pick<EmailSender, 'sendGuestEmail'> | null
@@ -278,23 +298,7 @@ export function createGuestEmailJob(options: {
   readonly guestLink?: GuestLinkConfig | null
 }): JobDefinition<GuestEmailJob> {
   return defineJob<GuestEmailJob>({
-    name: JOB_NAMES.guestEmail,
-    options: {
-      // One waiting and one running per piece of news (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts).
-      policy: 'short',
-      queue: {
-        // A busy or unreachable service: tried again after 1, 2, 4, 8 and 16 minutes, then
-        // `guest-email.dead`. The idempotency key keeps a retry from sending twice.
-        retryLimit: 5,
-        retryDelay: 60,
-        retryBackoff: true,
-        // One read and one call of 15 seconds at most, with a wide margin.
-        expireInSeconds: 2 * 60,
-        retentionSeconds: 24 * 60 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 5, groupConcurrency: 1 },
-    },
+    ...guestEmailQueue,
     async handler(jobs: Job<GuestEmailJob>[], context) {
       for (const job of jobs) {
         const parsed = GuestEmailJobSchema.safeParse(job.data)

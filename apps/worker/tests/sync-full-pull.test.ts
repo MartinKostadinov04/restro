@@ -73,7 +73,10 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
     status: string
     counters: Record<string, number>
     error_summary: string | null
-    details: { deletionCheckSkipped?: boolean } | null
+    details: {
+      deletionCheckSkipped?: boolean
+      note_codes?: { code: string; count?: number }[]
+    } | null
   }
   const fullPulls = () =>
     world.query<RunRow>(
@@ -288,7 +291,9 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       expect(run.status).toBe('completed')
       expect(run.counters.failed_pages).toBe(1)
       expect(run.counters.articles_seen).toBe(35)
-      expect(run.error_summary).toMatch(/deletion check skipped: 1 of \d+ pages failed/)
+      // Said by a code (#955); how many pages failed is the counter above.
+      expect(run.error_summary).toBeNull()
+      expect(run.details?.note_codes).toContainEqual({ code: 'deletion_check_pages_failed' })
       // The structured flag reaches the run's details too (the Integration tab reads it).
       expect(run.details).toMatchObject({ deletionCheckSkipped: true })
       // The other pages were applied; the cursor did not move.
@@ -303,7 +308,9 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       expect(fake.callsOf('Articles_getlist').map((call) => Number(call.params.length))).toEqual([
         500, 500,
       ])
-      expect((await lastPull()).error_summary).toContain('deletion check skipped')
+      expect((await lastPull()).details?.note_codes).toContainEqual({
+        code: 'deletion_check_pages_failed',
+      })
     })
 
     it('stops after three failed pages in a row', async () => {
@@ -311,7 +318,7 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       await pull()
       const run = await lastPull()
       expect(run.counters.failed_pages).toBe(3)
-      expect(run.error_summary).toMatch(/deletion check skipped: 3 of \d+ pages failed/)
+      expect(run.details?.note_codes).toContainEqual({ code: 'deletion_check_pages_failed' })
     })
   })
 
@@ -405,7 +412,7 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       await pull()
       const run = await lastPull()
       expect(run.counters).toMatchObject({ missing: 0, deleted: 0 })
-      expect(run.error_summary).toContain('deletion check skipped')
+      expect(run.details?.note_codes).toContainEqual({ code: 'deletion_check_pages_failed' })
       const after = await links()
       expect(after.filter((l) => l.state !== 'active')).toEqual([])
       expect(after).toHaveLength(before.length)
@@ -424,7 +431,7 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       await pull()
       const run = await lastPull()
       expect(run.counters.missing).toBe(0)
-      expect(run.error_summary).toContain('deletion check skipped')
+      expect(run.details?.note_codes).toContainEqual({ code: 'deletion_check_pages_failed' })
       expect((await linkOf('article', '40')).state).toBe('active')
     })
 
@@ -438,7 +445,10 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       await pull()
       let run = await lastPull()
       expect(run.counters.missing).toBe(0)
-      expect(run.error_summary).toContain('left alone')
+      expect(run.details?.note_codes).toContainEqual({
+        code: 'changes_read_meanwhile',
+        count: 1,
+      })
       expect((await linkOf('article', '11')).state).toBe('active')
 
       // A later pull, started after the last sighting, does conclude it.

@@ -31,7 +31,7 @@ An action the owner repeats many times a night gets no motion beyond shadcn's ow
 
 ## Reduced motion
 
-The admin honours `prefers-reduced-motion: reduce` with one global rule in its stylesheet that sets animation and transition durations to near zero. Reduced means off, never "gentler" (the guest templates' rule too; D109). No such rule exists in `apps/web` while dialogs animate: a defect, T88's. Checked by: `grep prefers-reduced-motion apps/web` finds the rule.
+The admin honours `prefers-reduced-motion: reduce` with one global rule in its stylesheet that sets animation and transition durations to near zero. Reduced means off, never "gentler" (the guest templates' rule too; D109). The rule is at the end of `apps/web/app/globals.css`. Checked by: `grep prefers-reduced-motion apps/web` finds the rule.
 
 ## Clean
 

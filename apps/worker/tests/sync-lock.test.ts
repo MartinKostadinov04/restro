@@ -62,8 +62,13 @@ describe.skipIf(!hasDatabase)('the pull lock', () => {
   const incremental = () => world.run(JOB_NAMES.barsyIncremental, payload())
 
   const runs = (kind: string) =>
-    world.query<{ status: string; counters: Record<string, number>; error_summary: string | null }>(
-      `select status, counters, error_summary from restro.job_runs
+    world.query<{
+      status: string
+      counters: Record<string, number>
+      error_summary: string | null
+      details: { note_codes?: { code: string; count?: number }[] } | null
+    }>(
+      `select status, counters, error_summary, details from restro.job_runs
        where integration_id = $1 and kind = $2 order by created_at`,
       [world.integrationId, kind],
     )
@@ -155,7 +160,7 @@ describe.skipIf(!hasDatabase)('the pull lock', () => {
     expect(fake.callsOf('Articles_getlist')).toHaveLength(1)
     const [skipped] = await runs('barsy_incremental')
     expect(skipped).toMatchObject({ status: 'completed' })
-    expect(skipped?.error_summary).toContain('skipped: another pull is running')
+    expect(skipped?.details?.note_codes).toEqual([{ code: 'read_skipped_busy' }])
     expect(await advisoryLocks()).toBe(0)
   })
 
@@ -170,9 +175,9 @@ describe.skipIf(!hasDatabase)('the pull lock', () => {
       await held.release()
     }
     expect(fake.calls).toEqual([])
-    expect((await runs('barsy_incremental'))[0]?.error_summary).toContain(
-      'skipped: another pull is running',
-    )
+    expect((await runs('barsy_incremental'))[0]?.details?.note_codes).toEqual([
+      { code: 'read_skipped_busy' },
+    ])
   })
 
   it('a full pull requested while an incremental run holds the lock runs after it ends', async () => {
@@ -198,7 +203,9 @@ describe.skipIf(!hasDatabase)('the pull lock', () => {
     const [full] = (await runs('barsy_full_pull')).slice(-1)
     expect(full?.status).toBe('completed')
     expect(full?.counters).toMatchObject({ items_mapped: expect.any(Number) })
-    expect(full?.error_summary ?? '').not.toContain('another pull')
+    expect(full?.details?.note_codes ?? []).not.toContainEqual(
+      expect.objectContaining({ code: 'full_read_deferred' }),
+    )
     // It waited rather than being queued again.
     expect(world.enqueued.filter((job) => job.name === JOB_NAMES.barsyFullPull)).toEqual([])
   })
@@ -214,7 +221,7 @@ describe.skipIf(!hasDatabase)('the pull lock', () => {
     }
     const [run] = await runs('barsy_full_pull')
     expect(run).toMatchObject({ status: 'completed' })
-    expect(run?.error_summary).toContain('another pull is running')
+    expect(run?.details?.note_codes).toEqual([{ code: 'full_read_deferred', count: 60 }])
     // It did not even open the integration.
     expect(fake.calls).toEqual([])
 

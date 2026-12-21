@@ -83,6 +83,8 @@ export interface ServiceStrings {
   readonly quantity: string
   // The dish page.
   readonly required: string
+  /** Under a required choice the guest left empty and tried to add: said, not only coloured (T88). */
+  readonly choiceMissing: string
   readonly optional: string
   readonly pickOne: string
   readonly pickUpTo: (max: number) => string
@@ -618,10 +620,6 @@ export interface SongStrings {
     readonly emailHint: string
     /** What the field says when it holds something that is not an address: emptying it is the way out. */
     readonly emailInvalid: string
-    readonly greetingLabel: string
-    readonly greetingHint: (price: string) => string
-    /** The greeting's hint where the request is free (D196): it names no amount. */
-    readonly greetingHintFree: string
     readonly send: (price: string) => string
     /** The send button where the request is free (D196): no amount on it, because there is none. */
     readonly sendFree: string
@@ -653,7 +651,10 @@ export interface SongStrings {
      */
     readonly withDjOffer: string
   }
-  /** A greeting sent on its own, with no song under it (D169). */
+  /**
+   * The greeting's own form (D169, D203): one order, whether a song of theirs is named with it or
+   * not, so there is one form and one price for every greeting.
+   */
   readonly greetingOnly: {
     readonly title: string
     readonly label: string
@@ -663,23 +664,37 @@ export interface SongStrings {
     readonly send: (price: string) => string
     /** The button where the greeting is free (D196): it names no amount. */
     readonly sendFree: string
+    /**
+     * The optional song to read it with (D203): a dropdown of the guest's own songs not yet played,
+     * not drawn at all where they have none. `songNone` is its empty choice and is never shown alone.
+     */
+    readonly songLabel: string
+    readonly songNone: string
+    readonly songOption: (title: string, artist: string) => string
+    /**
+     * Under the dropdown. It promises nothing about order: no "before", "during", "after" or
+     * "next", because nothing enforces one (D203). Keep it beside the dropdown.
+     */
+    readonly songHint: string
+    /** The email field's hint on a paid greeting (D189 point 8a); the song's says "If the song is played". */
+    readonly emailHint: string
   }
   readonly hold: {
     readonly rule: (minutes: number) => string
     /**
-     * In place of `rule` wherever the greeting bought on a song the DJ already has is held (D200):
-     * under that offer, and on the guest's own row. Nothing is taken for the song on that path, so
-     * the hold is the greeting's and ends with the DJ's answer to it.
+     * In place of `rule` on a paid greeting (D203): every greeting order, the one reached from the
+     * offer on a song the DJ already has included (D200). A greeting is read out, not played, and
+     * it is its own order, so what ends its hold is the DJ reading it and nothing the song does.
      */
-    readonly ruleWithDj: (minutes: number) => string
+    readonly ruleGreeting: (minutes: number) => string
   }
   readonly card: {
     readonly title: string
     readonly preparing: string
     readonly text: string
     /**
-     * In place of `text` on the card step of a greeting bought on a song the DJ already has (D200).
-     * `text` says the request joins the queue, which is false there: the DJ has the song already.
+     * In place of `text` on the card step of every paid greeting (D203): a greeting is its own
+     * order, so `text`'s promise that the request joins the queue is not the greeting's.
      */
     readonly textGreeting: string
     readonly by: (time: string) => string
@@ -692,14 +707,12 @@ export interface SongStrings {
     readonly place: (place: number) => string
     readonly waiting: string
     readonly played: string
+    /** A greeting that is with the DJ, waiting to be read out: there is no approval (D203). */
     readonly greetingWaiting: string
-    readonly greetingApproved: string
-    /** The heading of a greeting sent on its own, where a song's title would stand. */
+    /** The heading of a greeting, where a song's title would stand. */
     readonly greetingTitle: string
-    /** Approved, and the next one the DJ reads out. */
-    readonly greetingNext: string
-    /** Approved, with this many greetings ahead of it: a count, never a time (D165). */
-    readonly greetingAhead: (count: number) => string
+    /** Under a greeting's title where the guest picked a song for it (D203). */
+    readonly greetingSong: (title: string) => string
     readonly greetingRead: string
     /**
      * The money line of a paid greeting on its own that was read out (#762, D105): it replaces
@@ -760,23 +773,6 @@ export interface SongStrings {
      * either kind — it has no greeting form and must not be given one.
      */
     readonly greetingReleasedNotInTime: (minutes: number) => string
-    /** The three refusals, one per stage (D169); the played one names no next step on purpose. */
-    readonly greetingRefusedQueued: string
-    /** With the DJ now: it does not promise the song will play, for he can still mark it not played. */
-    readonly greetingRefusedWithDj: string
-    readonly greetingRefusedPlayed: string
-    /** A refused greeting on its own: the first sentence alone, and with the step its button does. */
-    readonly greetingRefusedAlone: string
-    readonly greetingRefusedAloneRetry: string
-    readonly greetingResend: string
-    /** A refused tied greeting whose song is still in the queue and whose one re-send is unused (D185). */
-    readonly greetingRefusedQueuedRetry: string
-    /** The re-send form's hint, which says the consequence before he commits (D185 3.5). */
-    readonly resendHint: string
-    /** The re-send form's button: no price on it, the re-send costs nothing more. */
-    readonly resendSend: string
-    /** After the re-send: the new words wait for the DJ, and so does the song. */
-    readonly greetingResentWaiting: string
     readonly withdraw: string
     readonly withdrawing: string
     readonly another: string
@@ -1029,6 +1025,16 @@ export interface BookingLinkStrings {
   }
 }
 
+/** The links to Restro’s own notice and terms (#812) and to the venue’s notice beside them. */
+export interface LegalLinkStrings {
+  /** Restro’s privacy notice. */
+  readonly privacy: string
+  /** Restro’s terms for guests. */
+  readonly terms: string
+  /** The venue’s own privacy notice, where it is shown beside Restro’s. */
+  readonly venuePrivacy: string
+}
+
 /** The words of one language. `lang` is the language the strings are really in. */
 export interface Strings {
   readonly lang: Locale
@@ -1054,6 +1060,7 @@ export interface Strings {
   readonly booking: BookingStrings
   readonly bookingLink: BookingLinkStrings
   readonly songs: SongStrings
+  readonly legal: LegalLinkStrings
 }
 
 const EN: Strings = {
@@ -1109,7 +1116,7 @@ const EN: Strings = {
     less: 'Less',
     allergens: 'Allergens',
     allergensTitle: 'Allergens',
-    allergensHint: 'Tap a code to see what it stands for.',
+    allergensHint: 'These codes mark the allergens in each item.',
     footerTitle: 'Allergen information',
     footerText:
       'The codes on each item stand for the allergens it contains. Ask the staff if you have an allergy or any doubt.',
@@ -1141,6 +1148,7 @@ const EN: Strings = {
     decrease: 'One less',
     quantity: 'Quantity',
     required: 'Required',
+    choiceMissing: 'Choose here first.',
     optional: 'Optional',
     pickOne: 'Choose 1',
     pickUpTo: (max) => `Choose up to ${max}`,
@@ -1630,9 +1638,6 @@ const EN: Strings = {
       emailHint:
         'The DJ doesn’t see it. If the song is played and the money is taken, you get an email confirming the payment. The address is used only for that email.',
       emailInvalid: 'Check the email address, or leave it empty.',
-      greetingLabel: 'Greeting (optional)',
-      greetingHint: (price) => `The DJ reads it before anyone hears it. It costs ${price} more.`,
-      greetingHintFree: 'The DJ reads it before anyone hears it.',
       send: (price) => `Request for ${price}`,
       sendFree: 'Send request',
       sending: 'Sending…',
@@ -1653,12 +1658,19 @@ const EN: Strings = {
       hintFree: 'The DJ checks it before it is read out.',
       send: (price) => `Send greeting for ${price}`,
       sendFree: 'Send greeting',
+      songLabel: 'Song for your greeting (optional)',
+      songNone: 'No song',
+      songOption: (title, artist) => `${title} by ${artist}`,
+      songHint:
+        'The DJ sees which song you picked, but can’t promise to read your greeting with it.',
+      emailHint:
+        'The DJ doesn’t see it. If your greeting is read out and the money is taken, you get an email confirming the payment. The address is used only for that email.',
     },
     hold: {
       rule: (minutes) =>
-        `Nothing is taken until the DJ plays your song or reads your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
-      ruleWithDj: (minutes) =>
-        `Nothing is taken unless the DJ reads your greeting. Until then the money is held on your card, and if the song plays first or ${minutes} minutes pass, we release it.`,
+        `Nothing is taken until the DJ plays your song. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
+      ruleGreeting: (minutes) =>
+        `Nothing is taken until the DJ reads out your greeting. Until then the money is held on your card, and if ${minutes} minutes pass without it, we release it.`,
     },
     card: {
       title: 'Finish paying',
@@ -1676,11 +1688,9 @@ const EN: Strings = {
       place: (place) => `You are number ${place} in the queue.`,
       waiting: 'Waiting in the queue.',
       played: 'Played. Thank you for asking.',
-      greetingWaiting: 'Your greeting is waiting for the DJ to check it.',
-      greetingApproved: 'The DJ approved your greeting.',
+      greetingWaiting: 'Your greeting is with the DJ.',
       greetingTitle: 'Your greeting',
-      greetingNext: 'Approved. Yours is next to be read out.',
-      greetingAhead: (count) => `Approved. Greetings ahead of yours: ${count}.`,
+      greetingSong: (title) => `Song you picked: ${title}`,
       greetingRead: 'The DJ read out your greeting.',
       greetingMoney: {
         settling: 'Read out · the payment is being processed',
@@ -1704,24 +1714,6 @@ const EN: Strings = {
       },
       greetingReleasedNotInTime: (minutes) =>
         `It was not read out within ${minutes} minutes, so we released the money. It was only held, never taken.`,
-      // Three refusals, one per stage. The played one names no next step on purpose: the song is
-      // over and a new tied greeting would need a new request (D169). Do not make them match.
-      greetingRefusedQueued: 'The DJ didn’t take your greeting. Your song is still in the queue.',
-      greetingRefusedWithDj:
-        'The DJ didn’t take your greeting, and nothing was taken for it. Your song is still with the DJ.',
-      greetingRefusedPlayed:
-        'The DJ didn’t take your greeting. Your song played, and nothing was taken for the greeting.',
-      greetingRefusedAlone: 'The DJ didn’t take your greeting, and nothing was taken for it.',
-      greetingRefusedAloneRetry:
-        'The DJ didn’t take your greeting, and nothing was taken for it. You can change the wording and send it again.',
-      greetingResend: 'Change and send again',
-      greetingRefusedQueuedRetry:
-        'The DJ didn’t take your greeting. Your song is still in the queue. You can change the wording and send it again.',
-      resendHint:
-        'Your song waits until the DJ checks the new wording. Sending it again costs nothing more, and you can do it only once.',
-      resendSend: 'Send again',
-      greetingResentWaiting:
-        'Your new wording is waiting for the DJ to check it. Your song waits until then.',
       withdraw: 'Withdraw request',
       withdrawing: 'Withdrawing…',
       another: 'Ask for another song',
@@ -1786,24 +1778,35 @@ const EN: Strings = {
       already_supporting: 'You already asked for this song. Choose another one.',
       free_limit_reached:
         'You already have as many free requests waiting as this venue allows. Wait until one reaches the DJ.',
-      greetings_off: 'This venue doesn’t take greetings. Ask without one.',
+      greetings_off: 'This venue doesn’t take greetings.',
       free_not_allowed:
         'This song can’t be asked for free right now. Ask for it at the price, or choose another one.',
       free_greeting_not_allowed: 'This venue doesn’t take free greetings.',
+      attachment_settled:
+        'That song’s request is already over, so it can’t be picked for your greeting. Your words are still here: choose another song, or send the greeting with no song.',
+      // One line for both codes: to the guest the song simply cannot be picked, and which of the
+      // two the command found is not their business (the second is unreachable from the screen).
+      attachment_not_yours:
+        'That song can’t be picked for your greeting. Choose one from the list.',
+      attachment_not_a_song:
+        'That song can’t be picked for your greeting. Choose one from the list.',
+      // No number: the cap is a platform constant, and a number in prose rots when it moves.
+      greeting_limit_reached:
+        'You already have as many greetings waiting as you can. Send another once one of them is over.',
       no_price: 'This venue hasn’t set a price for this yet.',
       paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
       unknown_song: 'We couldn’t find that song. Search again.',
       already_with_dj: 'It is with the DJ now, so it can’t be taken back.',
-      greeting_with_dj: 'Your song is with the DJ now, so the greeting can’t be sent again.',
-      song_left_dj:
-        'This song isn’t with the DJ any more, so the greeting can’t be added to it. Your song stays as it is. Nothing was taken for it.',
-      greeting_resend_used:
-        'This greeting was already sent again once, so it can’t be sent a third time.',
       request_settled: 'That request is already over.',
       rate_limited: 'Too many taps. Wait a minute and try again.',
       invalid_request: 'Check the name and the greeting, then try again.',
       unavailable: 'That did not go through. Check the connection and tap again.',
     },
+  },
+  legal: {
+    privacy: 'Privacy',
+    terms: 'Terms',
+    venuePrivacy: 'Venue’s privacy notice',
   },
 }
 
@@ -1860,7 +1863,7 @@ const BG: Strings = {
     less: 'По-малко',
     allergens: 'Алергени',
     allergensTitle: 'Алергени',
-    allergensHint: 'Докоснете код, за да видите какво означава.',
+    allergensHint: 'Тези кодове отбелязват алергените във всяка позиция.',
     footerTitle: 'Информация за алергените',
     footerText:
       'Кодовете при всяка позиция обозначават алергените в нея. Попитайте персонала, ако имате алергия или съмнение.',
@@ -1892,6 +1895,7 @@ const BG: Strings = {
     decrease: 'Едно по-малко',
     quantity: 'Количество',
     required: 'Задължително',
+    choiceMissing: 'Първо изберете тук.',
     optional: 'По избор',
     pickOne: 'Изберете 1',
     pickUpTo: (max) => `Изберете до ${max}`,
@@ -2396,9 +2400,6 @@ const BG: Strings = {
       emailHint:
         'Диджеят не го вижда. Ако песента бъде пусната и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът се използва само за този имейл.',
       emailInvalid: 'Проверете имейл адреса или оставете полето празно.',
-      greetingLabel: 'Поздрав (по желание)',
-      greetingHint: (price) => `Диджеят го прочита, преди някой да го чуе. Струва още ${price}.`,
-      greetingHintFree: 'Диджеят го прочита, преди някой да го чуе.',
       send: (price) => `Заяви за ${price}`,
       sendFree: 'Изпрати заявката',
       sending: 'Изпращане…',
@@ -2420,12 +2421,19 @@ const BG: Strings = {
       hintFree: 'Диджеят го проверява, преди да го прочете.',
       send: (price) => `Изпрати поздрава за ${price}`,
       sendFree: 'Изпрати поздрава',
+      songLabel: 'Песен към поздрава (по желание)',
+      songNone: 'Без песен',
+      songOption: (title, artist) => `${title} на ${artist}`,
+      songHint:
+        'Диджеят вижда коя песен сте избрали, но не може да обещае, че ще прочете поздрава ви с нея.',
+      emailHint:
+        'Диджеят не го вижда. Ако поздравът ви бъде прочетен и сумата бъде взета, ще получите имейл, който потвърждава плащането. Адресът се използва само за този имейл.',
     },
     hold: {
       rule: (minutes) =>
-        `Нищо не се взема, докато диджеят не пусне песента или не прочете поздрава. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
-      ruleWithDj: (minutes) =>
-        `Нищо не се взема, освен ако диджеят не прочете поздрава ви. Дотогава сумата е запазена по картата ви, а ако песента бъде пусната преди това или минат ${minutes} минути, я освобождаваме.`,
+        `Нищо не се взема, докато диджеят не пусне песента ви. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
+      ruleGreeting: (minutes) =>
+        `Нищо не се взема, докато диджеят не прочете поздрава ви. Дотогава сумата е запазена по картата ви, а ако минат ${minutes} минути без това, я освобождаваме.`,
     },
     card: {
       title: 'Довършете плащането',
@@ -2443,11 +2451,9 @@ const BG: Strings = {
       place: (place) => `Вие сте на място ${place} в опашката.`,
       waiting: 'Чака в опашката.',
       played: 'Пусната. Благодарим, че я заявихте.',
-      greetingWaiting: 'Поздравът ви чака диджеят да го прегледа.',
-      greetingApproved: 'Диджеят одобри поздрава ви.',
+      greetingWaiting: 'Поздравът ви е при диджея.',
       greetingTitle: 'Вашият поздрав',
-      greetingNext: 'Одобрен. Вашият поздрав ще бъде прочетен следващ.',
-      greetingAhead: (count) => `Одобрен. Поздрави пред вашия: ${count}.`,
+      greetingSong: (title) => `Избрана песен: ${title}`,
       greetingRead: 'Диджеят прочете поздрава ви.',
       greetingMoney: {
         settling: 'Прочетен · плащането се обработва',
@@ -2471,22 +2477,6 @@ const BG: Strings = {
       },
       greetingReleasedNotInTime: (minutes) =>
         `Не беше прочетен в рамките на ${minutes} минути, затова освободихме сумата. Беше само запазена, не е взета.`,
-      greetingRefusedQueued: 'Диджеят не прие поздрава ви. Песента ви още е в опашката.',
-      greetingRefusedWithDj:
-        'Диджеят не прие поздрава ви и за него нищо не е взето. Песента ви е още при диджея.',
-      greetingRefusedPlayed:
-        'Диджеят не прие поздрава ви. Песента ви беше пусната и за поздрава нищо не е взето.',
-      greetingRefusedAlone: 'Диджеят не прие поздрава ви и за него нищо не е взето.',
-      greetingRefusedAloneRetry:
-        'Диджеят не прие поздрава ви и за него нищо не е взето. Можете да промените текста и да го изпратите отново.',
-      greetingResend: 'Промени и изпрати отново',
-      greetingRefusedQueuedRetry:
-        'Диджеят не прие поздрава ви. Песента ви още е в опашката. Можете да промените текста и да го изпратите отново.',
-      resendHint:
-        'Песента ви чака, докато диджеят прегледа новия текст. Повторното изпращане не струва нищо допълнително и може да стане само веднъж.',
-      resendSend: 'Изпрати отново',
-      greetingResentWaiting:
-        'Новият ви текст чака диджеят да го прегледа. Дотогава песента ви чака.',
       withdraw: 'Оттегли заявката',
       withdrawing: 'Оттегляне…',
       another: 'Заяви друга песен',
@@ -2551,25 +2541,32 @@ const BG: Strings = {
       already_supporting: 'Вече поискахте тази песен. Изберете друга.',
       free_limit_reached:
         'Вече имате толкова безплатни заявки в изчакване, колкото позволява заведението. Изчакайте някоя от тях да стигне до диджея.',
-      greetings_off: 'Заведението не приема поздрави. Заявете без поздрав.',
+      greetings_off: 'Заведението не приема поздрави.',
       free_not_allowed:
         'Тази песен не може да се заяви безплатно в момента. Заявете я на цената или изберете друга.',
       free_greeting_not_allowed: 'Заведението не приема безплатни поздрави.',
+      attachment_settled:
+        'Заявката за тази песен вече приключи, затова не може да бъде избрана за поздрава ви. Текстът ви е още тук: изберете друга песен или изпратете поздрава без песен.',
+      attachment_not_yours:
+        'Тази песен не може да бъде избрана за поздрава ви. Изберете от списъка.',
+      attachment_not_a_song:
+        'Тази песен не може да бъде избрана за поздрава ви. Изберете от списъка.',
+      greeting_limit_reached:
+        'Вече имате максималния брой чакащи поздрави. Изпратете нов, щом някой от тях приключи.',
       no_price: 'Заведението още не е определило цена за това.',
       paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
       unknown_song: 'Не намерихме тази песен. Потърсете отново.',
       already_with_dj: 'Вече е при диджея, затова не може да се оттегли.',
-      greeting_with_dj:
-        'Песента ви вече е при диджея, затова поздравът не може да се изпрати отново.',
-      song_left_dj:
-        'Тази песен вече не е при диджея, затова поздравът не може да се добави към нея. Песента ви остава както е. Нищо не е взето за него.',
-      greeting_resend_used:
-        'Този поздрав вече беше изпратен отново веднъж и не може да се изпрати трети път.',
       request_settled: 'Тази заявка вече приключи.',
       rate_limited: 'Твърде много натискания. Изчакайте минута и опитайте пак.',
       invalid_request: 'Проверете името и поздрава и опитайте пак.',
       unavailable: 'Не мина. Проверете връзката и натиснете пак.',
     },
+  },
+  legal: {
+    privacy: 'Поверителност',
+    terms: 'Условия',
+    venuePrivacy: 'Поверителност на заведението',
   },
 }
 

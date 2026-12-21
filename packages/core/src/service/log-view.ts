@@ -95,8 +95,6 @@ export const LOG_KIND_GROUP = {
   'song_request.asked': 'orders',
   'song_request.supported': 'orders',
   'song_request.status': 'orders',
-  'song_request.greeting': 'orders',
-  'song_support.greeting': 'orders',
   'song_request.money': 'money',
   // The dispute's own record sits with the request's other lines, which the person answering reads
   // it beside (#530).

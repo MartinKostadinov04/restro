@@ -98,10 +98,15 @@ import {
   sameDesign,
 } from '../design/record'
 import { styleNameKey } from '../design/saved-style'
+import type { MenuDocument } from '../document/types'
+import type { FieldDefinition } from '../field-definition'
 import { FIELD_TYPES, type FieldTypeSpec } from '../field-types/specs'
 import { canonicalJson, sha256Hex } from '../hash'
 import type { NodeId } from '../ids'
+import type { Locale } from '../locales'
 import { canNest, MAX_SECTION_DEPTH, type NodeStatus, type NodeType } from '../node-types'
+import { combineField, readsLayer } from '../resolve/combine'
+import { indexRows, pickLayers } from '../resolve/layers'
 import type { RejectionCode } from '../result'
 import { sortKeyBetween } from '../sort-keys'
 import { findField, type Template } from '../template'
@@ -170,6 +175,14 @@ export type ApplyRejectionCode =
    */
   | 'stale_revision'
   /**
+   * setField, clearField: the op's `expected` (the slot's value as the editor loaded it) is not
+   * what the slot holds now: someone changed it in between (#829). The rejection carries the
+   * stored value (`storedValue`) for the editor to reload. Other fields of the node still merge.
+   * An override with `expected` is also refused when its `basis` is no longer the till's value
+   * (#1165). A write the layer rules refuse gets their code instead.
+   */
+  | 'stale_value'
+  /**
    * setDesign: a text-on-colour pair of the design would not read (an Advanced override). The
    * rejection carries the pairs (`issues`) for the editor to show.
    */
@@ -180,6 +193,11 @@ export type ApplyRejectionCode =
   | 'unknown_style'
   /** setStyle, setStyleStatus: another saved Style of the organisation already has that name. */
   | 'style_name_taken'
+  /**
+   * setField with `confirmLocale` (#828, D24): our translation in that locale is not flagged for
+   * review, or the value sent is not the stored one, so there is nothing to confirm.
+   */
+  | 'not_flagged'
 
 /** One refused op: its index in `changeSet.ops`, a code and a reason for people. */
 export interface ApplyRejection {
@@ -199,6 +217,8 @@ export interface ApplyRejection {
    * its own design and not Basic, and `repair` says whether the row has to be replaced.
    */
   readonly storedDesign?: DesignToShow
+  /** `stale_value` only: the slot's value as stored, null when it holds none. */
+  readonly storedValue?: unknown
   /** `unreadable` only: the text-on-colour pairs that do not read. */
   readonly issues?: readonly PairIssue[]
 }
@@ -350,6 +370,7 @@ type Outcome =
       readonly code: ApplyRejectionCode
       readonly reason: string
       readonly storedDesign?: DesignToShow
+      readonly storedValue?: unknown
       readonly issues?: readonly PairIssue[]
     }
 
@@ -1028,6 +1049,7 @@ class Run {
           reason: outcome.reason,
           ...this.rejectionTarget(op),
           ...(outcome.storedDesign === undefined ? {} : { storedDesign: outcome.storedDesign }),
+          ...(outcome.storedValue === undefined ? {} : { storedValue: outcome.storedValue }),
           ...(outcome.issues === undefined ? {} : { issues: outcome.issues }),
         })
       } else if (outcome.kind === 'applied') {
@@ -1182,12 +1204,18 @@ class Run {
 
     const key = slotKey(node.id, write.fieldKey, write.layer, write.scope)
     const current = this.state.values.get(key)
+    // Asked before the layer rules but answered after them: a write they refuse shows that
+    // refusal, and a stale write never stores anything, not even an invalid value (#1165).
+    const stale =
+      this.staleValue(node, write.fieldKey, current, write.expected) ??
+      this.staleBasis(node, write, current)
     const verdict = validateWrite(this.template, node.type, write, {
       linkedToTill: this.state.hasTillLink(node.id),
     })
     if (!verdict.ok) {
       // Keep an invalid value (V1/V2) with its reason, unless it would replace a good value.
       const keep =
+        stale === null &&
         (verdict.code === 'V1' || verdict.code === 'V2') &&
         write.value !== null &&
         (current === undefined || !current.valid)
@@ -1200,6 +1228,7 @@ class Run {
       }
       return refused(verdict.code, verdict.reason)
     }
+    if (stale) return stale
 
     // validateWrite found the definition, so it exists.
     const definition = findField(this.template, node.type, write.fieldKey)
@@ -1210,6 +1239,9 @@ class Run {
     }
     const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
     const hash = spec.hash(write.value as never)
+    if (write.confirmLocale !== undefined) {
+      return this.confirmTranslation(node, write, write.confirmLocale, definition, hash, current)
+    }
     const sameBasis =
       write.layer !== 'override' ||
       (current?.basis !== undefined &&
@@ -1232,6 +1264,108 @@ class Run {
     )
     this.touch(node.id)
     return APPLIED
+  }
+
+  /**
+   * A setField with `confirmLocale` (#828, D24): the stored manual value is written again, the
+   * same text with this change set's provenance and time, so the translation the till's change
+   * flagged is no longer older than the till's text. Never a change of text: the value sent must
+   * be the stored one. Refused unless that locale is flagged now (`not_flagged`).
+   */
+  private confirmTranslation(
+    node: NodeState,
+    write: FieldWrite,
+    locale: Locale,
+    definition: FieldDefinition,
+    hash: string,
+    current: ValueRow | undefined,
+  ): Outcome {
+    if (write.layer !== 'manual') {
+      return refused(
+        'layer_not_allowed',
+        `${write.fieldKey}: only our own translations (the manual layer) are confirmed`,
+      )
+    }
+    if (definition.type !== 'localized_text') {
+      return refused('not_flagged', `${write.fieldKey} has no translations to confirm`)
+    }
+    if (!current?.valid || current.valueHash !== hash) {
+      return refused(
+        'not_flagged',
+        `${write.fieldKey}: the value sent is not the stored translation, so it cannot be confirmed`,
+      )
+    }
+    if (!this.translationFlagged(node, definition, locale)) {
+      return refused('not_flagged', `${write.fieldKey} (${locale}) is not flagged for review`)
+    }
+    const key = slotKey(node.id, write.fieldKey, write.layer, write.scope)
+    this.state.putValue(this.valueRow(node.id, write, hash, null))
+    this.state.dirtyValues.add(key)
+    this.event(
+      {
+        op: 'setField',
+        nodeId: node.id,
+        fieldKey: write.fieldKey,
+        layer: write.layer,
+        scope: write.scope,
+      },
+      current.value,
+      write.value,
+    )
+    this.touch(node.id)
+    return APPLIED
+  }
+
+  /**
+   * True if the resolver flags our translation of this field in `locale` for review
+   * (`translation_review`) in the master context or in the context of any venue the field has a
+   * row for: the same `pickLayers` and `combineField` the resolver runs, on the rows as they stand.
+   */
+  private translationFlagged(
+    node: NodeState,
+    definition: FieldDefinition,
+    locale: Locale,
+  ): boolean {
+    const rows: MenuDocument['values'][number][] = []
+    const scopes = new Set<Scope>(['master'])
+    for (const slot of this.state.valuesOfNode.get(node.id) ?? []) {
+      const row = this.state.values.get(slot)
+      if (row === undefined || row.fieldKey !== definition.key) continue
+      rows.push({
+        nodeId: row.nodeId,
+        fieldKey: row.fieldKey,
+        layer: row.layer,
+        scope: row.scope,
+        value: row.value,
+        valueHash: row.valueHash,
+        source: row.source as MenuDocument['values'][number]['source'],
+        observedAt: row.observedAt.toISOString(),
+        basis: row.basis ?? null,
+        valid: row.valid,
+      })
+      scopes.add(row.scope)
+    }
+    const linkedToTill = this.state.hasTillLink(node.id)
+    for (const scope of scopes) {
+      const picked = pickLayers(
+        definition,
+        indexRows(rows, scope, () => false)
+          .get(node.id)
+          ?.get(definition.key),
+        (layer) => readsLayer(definition, linkedToTill, layer),
+        false,
+      )
+      const { issues } = combineField({
+        definition,
+        layers: picked.values,
+        linkedToTill,
+        locales: [locale],
+      })
+      if (issues.some((issue) => issue.code === 'translation_review' && issue.locale === locale)) {
+        return true
+      }
+    }
+    return false
   }
 
   /**
@@ -1263,6 +1397,72 @@ class Run {
     return null
   }
 
+  /**
+   * The check behind `stale_value` (#829): an op that carries `expected`, the slot's value as the
+   * editor loaded it (null = none), is refused when the slot holds something else, compared by
+   * the field type's hash. An invalid stored row counts as none, as the editor never shows one.
+   * Only this one slot is compared, so saves to different fields of a node never block each other.
+   * An op without `expected`, or for a field the template lacks, is left to the usual checks.
+   */
+  private staleValue(
+    node: NodeState,
+    fieldKey: string,
+    current: ValueRow | undefined,
+    expected: unknown,
+  ): Outcome | null {
+    if (expected === undefined) return null
+    const definition = findField(this.template, node.type, fieldKey)
+    if (!definition) return null
+    const stored = current?.valid ? current : undefined
+    let same: boolean
+    if (expected === null || stored === undefined) {
+      same = expected === null && stored === undefined
+    } else {
+      const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
+      same =
+        spec.valueSchema.safeParse(expected).success &&
+        spec.hash(expected as never) === stored.valueHash
+    }
+    if (same) return null
+    return {
+      kind: 'rejected',
+      code: 'stale_value',
+      reason: `${fieldKey} was changed by someone else since it was loaded`,
+      storedValue: stored === undefined ? null : stored.value,
+    }
+  }
+
+  /**
+   * The till half of `stale_value` (#1165): an override that carries `expected` was made over the
+   * till's value the editor showed, its `basis`. It is refused when the till's slot of the same
+   * scope holds something else now (a sync moved it), compared by the field type's hash; a
+   * missing or invalid till row counts as none. Checked under the document lock, so the basis
+   * stored is always a till value the person saw. An op without `expected` is not checked.
+   */
+  private staleBasis(
+    node: NodeState,
+    write: FieldWrite,
+    current: ValueRow | undefined,
+  ): Outcome | null {
+    if (write.layer !== 'override' || write.expected === undefined) return null
+    const definition = findField(this.template, node.type, write.fieldKey)
+    if (!definition) return null
+    const row = this.state.values.get(slotKey(node.id, write.fieldKey, 'till', write.scope))
+    const till = row?.valid ? row : undefined
+    const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
+    const same =
+      till !== undefined &&
+      spec.valueSchema.safeParse(write.basis).success &&
+      spec.hash(write.basis as never) === till.valueHash
+    if (same) return null
+    return {
+      kind: 'rejected',
+      code: 'stale_value',
+      reason: `${write.fieldKey}: the till's value changed since it was loaded`,
+      storedValue: current?.valid ? current.value : null,
+    }
+  }
+
   private clearField(clear: ClearField): Outcome {
     const node = this.node(clear.node)
     if (isOutcome(node)) return node
@@ -1274,6 +1474,8 @@ class Run {
     }
     const key = slotKey(node.id, clear.fieldKey, clear.layer, clear.scope)
     const current = this.state.values.get(key)
+    const stale = this.staleValue(node, clear.fieldKey, current, clear.expected)
+    if (stale) return stale
     if (!current) return UNCHANGED
     this.state.deleteValue(key)
     if (current.valid) {

@@ -43,7 +43,7 @@ What a guest can do in a menu. The `template-design` skill reads this file first
 ### Change the menu layout
 - **Shell key:** none (`view.layout` of the menu)
 - **Status:** supported
-- **Drawn means:** the page starts in the layout the design sets (list, one column or two columns; Studio's Items page, D129); when the design's guest switch is on the guest can switch layout, the choice is kept for the visit and applies to every vertical section. A horizontal section stays a strip: a section's own layout from Structure wins, and a strip never switches.
+- **Drawn means:** the page starts in the layout the design sets (list, one column or two columns; Studio's Items page, D129); when the design's guest switch is on the guest can switch layout, the choice is kept for the visit and applies to every vertical section. A horizontal section stays a strip: a section's own layout from Structure wins, and a strip never switches. The switch is drawn only when at least one item on the menu has a photo; a menu with no photos shows no switch.
 - **Where:** §8.1, App. C 19; D92, D129, D130
 
 ### Filter the menu
@@ -57,6 +57,7 @@ What a guest can do in a menu. The `template-design` skill reads this file first
 - **Status:** supported
 - **Drawn means:** a language switch, marked `menu.language`, when the menu has two or more languages, calling `onLanguageChange`; text in another language than the page's carries `lang`.
 - **Where:** §5.2 R3, §7.5, §7.6; D69
+- **Kept on the phone:** the host remembers the pick in the cookie `restro_lang_<venue id>` (language code only, `/m` only, 180 days; `apps/web/src/guest/context.ts`). Everything the guest pages keep on a phone, and the text a venue pastes into its cookie notice: `docs/deliverables/2026-12-11-guest-cookies-and-storage.md` (#430).
 
 ### See the table code
 - **Shell key:** none (host prop `tableLabel`)

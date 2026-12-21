@@ -32,6 +32,7 @@ import type { HallView, TableRowView, TablesView, TableTagView } from '@/server/
 
 import { AreaSection } from './area-section'
 import { ConfirmDialog } from './confirm-dialog'
+import { FoldedList } from './folded-list'
 import { compareTableNames, posNameOf } from './natural-sort'
 import { TableCard } from './table-card'
 import { TagControl } from './tag-control'
@@ -204,6 +205,33 @@ function BarSection({
   const unassigned = bar.entries.filter((entry) => entry.row.tag === 'not_assigned')
   const payments = bar.entries.filter((entry) => entry.row.tag === 'payment')
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
+  // Both groups start folded and nothing opens them but a tap (#1172).
+  const [unassignedOpen, setUnassignedOpen] = useState(false)
+  const [paymentsOpen, setPaymentsOpen] = useState(false)
+  // Which areas' Guest cards are open, kept here so that a table tagged Guest into a closed area can say where it went.
+  const [openAreas, setOpenAreas] = useState<ReadonlySet<string>>(new Set())
+  const openAreasNow = useRef(openAreas)
+  openAreasNow.current = openAreas
+  const nameOf = useTableName()
+  /**
+   * Where tables will go once saved as Guest, when at least one of their areas is folded (its card
+   * is not in sight): the table and its area for one, the count and the area for several in one
+   * area, the count alone for several areas. It takes the place of the "tagged" sentence, so a tap
+   * gives one toast; null when every area is open (the "tagged" sentence stays).
+   */
+  const guestedInto = (moved: readonly { row: TableRowView; hall: HallView }[]): string | null => {
+    const [first] = moved
+    if (first === undefined) return null
+    if (moved.every(({ hall }) => openAreasNow.current.has(hall.id))) return null
+    const areas = new Set(moved.map(({ hall }) => hall.id))
+    if (moved.length === 1) {
+      return t('manager.nowIn', { table: nameOf.label(first.row), area: first.hall.name })
+    }
+    if (areas.size === 1) {
+      return t('manager.nowInMany', { count: moved.length, area: first.hall.name })
+    }
+    return t('manager.nowInTheirAreas', { count: moved.length })
+  }
   const tickedId = useId()
   const barName = bar.name ?? t('manager.noBar')
   const tickedRows = unassigned.filter((entry) => ticked.has(entry.row.id)).map((e) => e.row)
@@ -256,18 +284,31 @@ function BarSection({
               {guestAreas.length > 1 ? (
                 <p className="text-xs font-medium text-muted-foreground">{hall.name}</p>
               ) : null}
-              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {entries.map(({ row }) => (
-                  <GuestCard
-                    key={row.id}
-                    row={row}
-                    hall={hall}
-                    view={view}
-                    run={run}
-                    allEntries={allEntries}
-                  />
-                ))}
-              </ul>
+              <FoldedList
+                count={entries.length}
+                open={openAreas.has(hall.id)}
+                onOpenChange={(open) =>
+                  setOpenAreas((current) => {
+                    const next = new Set(current)
+                    if (open) next.add(hall.id)
+                    else next.delete(hall.id)
+                    return next
+                  })
+                }
+              >
+                <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {entries.map(({ row }) => (
+                    <GuestCard
+                      key={row.id}
+                      row={row}
+                      hall={hall}
+                      view={view}
+                      run={run}
+                      allEntries={allEntries}
+                    />
+                  ))}
+                </ul>
+              </FoldedList>
             </div>
           ))}
         </div>
@@ -275,12 +316,16 @@ function BarSection({
 
       {unassigned.length > 0 ? (
         <Collapsible
-          defaultOpen={guests.length === 0 || unassigned.some((entry) => entry.row.isNew)}
+          open={unassignedOpen}
+          onOpenChange={setUnassignedOpen}
           className="space-y-2"
           data-testid="group-not-assigned"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <GroupTrigger label={t('manager.groupNotAssigned', { count: unassigned.length })} />
+            <GroupTrigger
+              label={t('manager.groupNotAssigned', { count: unassigned.length })}
+              showNew={!unassignedOpen && unassigned.some((entry) => entry.row.isNew)}
+            />
             {canTag ? (
               <div className="flex items-center gap-2">
                 <Checkbox
@@ -317,7 +362,15 @@ function BarSection({
                   size="sm"
                   variant={tag === 'guest' ? 'default' : 'outline'}
                   disabled={run.pending}
-                  onClick={() => run.tagMany(tickedRows, tag, () => setTicked(new Set()))}
+                  onClick={() => {
+                    const moved = unassigned.filter((entry) => ticked.has(entry.row.id))
+                    run.tagMany(
+                      tickedRows,
+                      tag,
+                      () => setTicked(new Set()),
+                      tag === 'guest' ? (guestedInto(moved) ?? undefined) : undefined,
+                    )
+                  }}
                   data-testid={`tag-ticked-${tag}`}
                 >
                   {t(`manager.tag.${tag}`)}
@@ -343,6 +396,7 @@ function BarSection({
                   hall={hall}
                   canTag={canTag}
                   run={run}
+                  onGuest={guestedInto}
                   venueTick={
                     canTag ? { on: ticked.has(row.id), set: (on) => toggle(row.id, on) } : null
                   }
@@ -354,8 +408,16 @@ function BarSection({
       ) : null}
 
       {payments.length > 0 ? (
-        <Collapsible className="space-y-2" data-testid="group-payment">
-          <GroupTrigger label={t('manager.groupPayment', { count: payments.length })} />
+        <Collapsible
+          open={paymentsOpen}
+          onOpenChange={setPaymentsOpen}
+          className="space-y-2"
+          data-testid="group-payment"
+        >
+          <GroupTrigger
+            label={t('manager.groupPayment', { count: payments.length })}
+            showNew={!paymentsOpen && payments.some((entry) => entry.row.isNew)}
+          />
           <CollapsibleContent>
             <ul className="divide-y rounded-lg border" data-testid="payment-list">
               {payments.map(({ row, hall }) => (
@@ -365,6 +427,7 @@ function BarSection({
                   hall={hall}
                   canTag={canTag}
                   run={run}
+                  onGuest={guestedInto}
                   venueTick={null}
                 />
               ))}
@@ -376,7 +439,8 @@ function BarSection({
   )
 }
 
-function GroupTrigger({ label }: { label: string }) {
+function GroupTrigger({ label, showNew }: { label: string; showNew: boolean }) {
+  const t = useTranslations('tables')
   return (
     <CollapsibleTrigger asChild>
       <button
@@ -389,6 +453,11 @@ function GroupTrigger({ label }: { label: string }) {
           aria-hidden
         />
         {label}
+        {showNew ? (
+          <Badge variant="info" data-testid="group-new-badge">
+            {t('manager.new')}
+          </Badge>
+        ) : null}
       </button>
     </CollapsibleTrigger>
   )
@@ -412,7 +481,6 @@ function GuestCard({
   const name = useTableName()
   const source = useTillLabel()
   const canTag = view.tags?.canTag === true
-  const shown = name.label(row)
   const [leaving, setLeaving] = useState<TableTagView | null>(null)
   const [changing, setChanging] = useState(false)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
@@ -585,18 +653,20 @@ function CompactRow({
   hall,
   canTag,
   run,
+  onGuest,
   venueTick,
 }: {
   row: TableRowView
   hall: HallView
   canTag: boolean
   run: Run
+  /** Where this one table goes when tagged Guest, if its area is folded: the toast's words, else null. */
+  onGuest: (moved: readonly { row: TableRowView; hall: HallView }[]) => string | null
   /** The row's tick box, only for a Not assigned table of a person who may tag. */
   venueTick: { readonly on: boolean; readonly set: (on: boolean) => void } | null
 }) {
   const t = useTranslations('tables')
   const name = useTableName()
-  const shown = name.label(row)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
   return (
     <li
@@ -634,7 +704,13 @@ function CompactRow({
         name={name.plain(row)}
         canTag={canTag}
         disabled={run.pending}
-        onChoose={(tag) => run.setTag(row, tag)}
+        onChoose={(tag) =>
+          run.setTag(
+            row,
+            tag,
+            tag === 'guest' ? (onGuest([{ row, hall }]) ?? undefined) : undefined,
+          )
+        }
         onSame={clearNow}
       />
     </li>

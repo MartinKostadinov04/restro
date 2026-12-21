@@ -1107,6 +1107,11 @@ export const SERVICES_CSS = `
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
+/* The pay screen's notice links (#812) are 44 px wide as well as tall: "Terms" alone is narrower. */
+.rm [data-slot="pay.legal"] > a {
+  justify-content: center;
+  min-width: 44px;
+}
 .rm .ro-allergy summary {
   box-sizing: border-box;
   min-height: 44px;
@@ -1523,5 +1528,12 @@ export const SERVICES_CSS = `
   .rm .ro-bagbar button:active {
     transform: none;
   }
+}
+
+/* Amounts line up in their columns: every digit the same width (T88). */
+.rm .ro-sum > b,
+.rm .ro-line-head > b,
+.rm .ro-sent-order li > b {
+  font-variant-numeric: tabular-nums;
 }
 `

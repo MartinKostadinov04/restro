@@ -4,7 +4,7 @@ import { isProducedJob, prepareJob } from '@restro/core'
 import type { Job, JobWithMetadata, PgBoss, QueueOptions, QueuePolicy } from 'pg-boss'
 
 import { summarizeError } from './errors'
-import type { JobDefinition, WorkerContext } from './jobs/types'
+import type { JobDefinition, QueueDefinition, WorkerContext } from './jobs/types'
 
 /** Failed jobs of queue `x` end up in queue `x.dead`. */
 export const DEAD_LETTER_SUFFIX = '.dead'
@@ -27,7 +27,7 @@ export class JobFailedError extends Error {
 }
 
 /** Throws when the list would confuse pg-boss: duplicate or malformed names. */
-export function assertValidJobs(jobs: readonly JobDefinition[]): void {
+export function assertValidJobs(jobs: readonly { readonly name: string }[]): void {
   const seen = new Set<string>()
   for (const { name } of jobs) {
     if (!QUEUE_NAME_PATTERN.test(name)) {
@@ -114,6 +114,29 @@ async function sendAgain(
 }
 
 /**
+ * Creates a job's dead-letter queue, then its queue with the job's options and policy. Returns
+ * the dead-letter queue's name.
+ */
+async function ensureJobQueues(
+  boss: PgBoss,
+  { name, options }: QueueDefinition,
+  context: WorkerContext,
+): Promise<string> {
+  const deadLetter = deadLetterName(name)
+  // The dead-letter queue must exist before the queue that points at it.
+  await ensureQueue(boss, deadLetter, { retentionSeconds: DEAD_LETTER_RETENTION_SECONDS }, context)
+  await ensureQueue(
+    boss,
+    name,
+    { ...options.queue, deadLetter },
+    context,
+    options.policy,
+    options.previousPolicy,
+  )
+  return deadLetter
+}
+
+/**
  * Wraps a job's handler: logs a failure safely and rethrows only a summary, so the error text
  * pg-boss stores in the job record never contains query parameters.
  */
@@ -177,22 +200,7 @@ export async function registerJobs(
 ): Promise<void> {
   assertValidJobs(jobs)
   for (const job of jobs) {
-    const deadLetter = deadLetterName(job.name)
-    // The dead-letter queue must exist before the queue that points at it.
-    await ensureQueue(
-      boss,
-      deadLetter,
-      { retentionSeconds: DEAD_LETTER_RETENTION_SECONDS },
-      context,
-    )
-    await ensureQueue(
-      boss,
-      job.name,
-      { ...job.options.queue, deadLetter },
-      context,
-      job.options.policy,
-      job.options.previousPolicy,
-    )
+    const deadLetter = await ensureJobQueues(boss, job, context)
     await boss.work(job.name, job.options.work ?? {}, guarded(job, context))
     if (schedules && job.schedule) {
       await boss.schedule(job.name, job.schedule.cron, null, { tz: job.schedule.tz ?? 'UTC' })
@@ -203,4 +211,20 @@ export async function registerJobs(
     )
   }
   if (schedules) await removeStaleSchedules(boss, jobs, context)
+}
+
+/**
+ * Creates the queues of jobs this worker does not run (#1021): each one's dead-letter queue and
+ * queue exactly as `registerJobs` creates a running job's, from the same definition, but no
+ * worker and no schedule. A job sent to one waits there for a worker that runs it. Idempotent,
+ * like `registerJobs`. A name `registerJobs` was given is refused: it would be created twice.
+ */
+export async function createIdleQueues(
+  boss: PgBoss,
+  queues: readonly QueueDefinition[],
+  running: readonly JobDefinition[],
+  context: WorkerContext,
+): Promise<void> {
+  assertValidJobs([...running, ...queues])
+  for (const queue of queues) await ensureJobQueues(boss, queue, context)
 }

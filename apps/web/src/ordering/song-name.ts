@@ -1,6 +1,6 @@
 'use client'
 // How a song payment's money rows name its song request (#796): the song's title and artist, a
-// free-standing greeting as a greeting, and a song whose row has expired (D174) by the payment's
+// greeting as a greeting, and a song whose row has expired (D174) by the payment's
 // number. Never the guest's name and never a table: a song payment has neither.
 import { useTranslations } from 'next-intl'
 

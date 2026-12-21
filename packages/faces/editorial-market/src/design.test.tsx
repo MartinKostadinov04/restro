@@ -270,6 +270,27 @@ describe('a new option never changes an existing look (D130)', () => {
   })
 })
 
+/** True when any item at any depth has a photo, the rule the shell sets `guestSwitch` by. */
+const hasPhoto = (sections: ViewModel['sections']): boolean =>
+  sections.some(
+    (section) => section.items.some((item) => item.image !== null) || hasPhoto(section.sections),
+  )
+
+/**
+ * #1038: a menu with no photo draws no layout switch (today it drew one that changed nothing), so
+ * today's file for such a menu is expected without its one switch block. The block must be there,
+ * once, so this can never silently do nothing. A menu with a photo is compared as it is.
+ */
+function withoutLayoutSwitch(html: string): string {
+  const start = '<div class="rm-layout"'
+  const count = html.split(start).length - 1
+  if (count !== 1) throw new Error(`expected one layout switch block, found ${count}`)
+  const from = html.indexOf(start)
+  const close = '\n</div>\n'
+  const end = html.indexOf(close, from) + close.length
+  return html.slice(0, from) + html.slice(end)
+}
+
 describe("Editorial against today's look (D128)", () => {
   const today = (name: string) => TODAY[`./__renderings__/today/${name}`] ?? ''
 
@@ -314,9 +335,47 @@ describe("Editorial against today's look (D128)", () => {
         withDesign(everyItemOnSale(fixture), values),
         EDITORIAL_MARKET_MANIFEST,
       )
-      expect(asToday(renderBrowsing(view))).toBe(today(`${fixture.name}.html.snap`))
+      const file = today(`${fixture.name}.html.snap`)
+      const expected = hasPhoto(view.sections) ? file : withoutLayoutSwitch(file)
+      expect(asToday(renderBrowsing(view))).toBe(expected)
     })
   }
+
+  it('compares a menu with a photo against its unmodified today file, switch included', () => {
+    const view = designView(
+      withDesign(everyItemOnSale(richFixture()), values),
+      EDITORIAL_MARKET_MANIFEST,
+    )
+    expect(hasPhoto(view.sections)).toBe(true)
+    expect(today('editorial-market-rich.html.snap')).toContain('<div class="rm-layout"')
+    expect(asToday(renderBrowsing(view))).toBe(today('editorial-market-rich.html.snap'))
+  })
+
+  it('removes the switch block only when there is exactly one', () => {
+    const block = [
+      '<div class="rm-layout" role="radiogroup">',
+      '<button>',
+      '</button>',
+      '</div>',
+      '',
+    ].join('\n')
+    expect(withoutLayoutSwitch(['<h2>', block + '</section>'].join('\n'))).toBe(
+      ['<h2>', '</section>'].join('\n'),
+    )
+    expect(() => withoutLayoutSwitch('<h2>\n</section>')).toThrow()
+    expect(() => withoutLayoutSwitch(block + block)).toThrow()
+  })
+
+  it('accepts only the one .rm-sections line pair, not a third line', () => {
+    const was = '.rm-sections { background: color-mix(in srgb, var(--rm-bg) 96%, transparent) }'
+    const now = '.rm-sections { background: var(--rm-bg) }'
+    expect(unlisted([now], true)).toEqual([])
+    expect(unlisted([was], false)).toEqual([])
+    expect(unlisted(['.rm-sections { background: var(--rm-bg2) }'], true)).toHaveLength(1)
+    expect(unlisted(['.rm-sections { background: var(--rm-bg) !important }'], true)).toHaveLength(1)
+    expect(unlisted([was], true)).toHaveLength(1)
+    expect(unlisted([now], false)).toHaveLength(1)
+  })
 
   it('differs from today’s stylesheet only by the departures its Style file lists', () => {
     const view = designView(withDesign(richFixture(), values), EDITORIAL_MARKET_MANIFEST)
@@ -331,6 +390,13 @@ describe("Editorial against today's look (D128)", () => {
       added: [],
       removed: [],
     })
+    // #1038: the strip's background line is swapped, never doubled or kept beside the old one.
+    const strip = (css: readonly string[]) =>
+      css.filter((line) => line.startsWith('.rm-sections { background:'))
+    expect(strip(now)).toEqual(['.rm-sections { background: var(--rm-bg) }'])
+    expect(strip(then)).toEqual([
+      '.rm-sections { background: color-mix(in srgb, var(--rm-bg) 96%, transparent) }',
+    ])
   })
 })
 
@@ -466,6 +532,17 @@ const WIDENED: readonly (readonly [string, string])[] = [
 
 /** Each departure of `packages/shell/src/design/styles/editorial.ts`, as the lines it may touch. */
 const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
+  // #1038 S13: the section strip is solid page colour, so cards no longer show through it.
+  (line, added) =>
+    line ===
+    (added
+      ? '.rm-sections { background: var(--rm-bg) }'
+      : '.rm-sections { background: color-mix(in srgb, var(--rm-bg) 96%, transparent) }'),
+  // Amounts on the service screens take tabular numerals (T88): one new rule, service lines only.
+  (line, added) =>
+    added &&
+    line ===
+      '.rm .ro-sum > b, .rm .ro-line-head > b, .rm .ro-sent-order li > b { font-variant-numeric: tabular-nums }',
   // Martin 11-24, widened steps: Heavy is 900 (it stood too close to Bold at 850 and 880), and
   // Spacious is 1.15 of the spacing step, not 1. These exact lines, each old value for its new one.
   (line, added) => WIDENED.some(([was, now]) => line === (added ? now : was)),
@@ -484,6 +561,8 @@ const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
   (line) => /\.ro-confirm-note/.test(line) && property(line) === 'font-size',
   // The Privacy link of the location consent is drawn as a link in the sheet's writing (#173, D121).
   (line, added) => added && line.startsWith('.rm [data-slot="location.consent"] a {'),
+  // The pay screen's notice links are 44 px wide as well as tall (#812): their own new rule.
+  (line, added) => added && line.startsWith('.rm [data-slot="pay.legal"] > a {'),
   // The confirmation's note reads at 4.5:1 on any sheet: its own rule adds an opacity and a colour,
   // and nothing of the earlier rules goes (#173).
   (line, added) =>

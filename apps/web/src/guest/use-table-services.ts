@@ -164,6 +164,11 @@ export function useTableServices(
   code: string | null,
   /** The venue's General look for the card form (#258), from the snapshot's view; null for none. */
   look: CardFormLook | null = null,
+  /**
+   * The venue's public code, from the files the page read (#1136): the links to Restro's privacy
+   * notice name it. Null for none: the links then name no venue.
+   */
+  venue: string | null = null,
 ): ServiceBinding | undefined {
   // The form reads the look when it opens, so a look that changes later never remounts a form.
   const lookRef = useRef(look)
@@ -226,7 +231,8 @@ export function useTableServices(
             payControls: { dismiss: services.dismissPayment },
             shareControls: { dismiss: services.dismissShare },
             shareInvite,
+            ...(venue === null ? {} : { venue }),
           },
-    [services, state, payForm, shareInvite],
+    [services, state, payForm, shareInvite, venue],
   )
 }

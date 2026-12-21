@@ -22,11 +22,9 @@ const LANGUAGES: readonly (readonly [string, Locale])[] = [
 const STATE: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 300, freeGreetingMinor: 400, currency: 'EUR' },
-  tiedGreetings: true,
-  freeStandingGreetings: true,
-  freeTiedGreetings: false,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 400, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -48,8 +46,7 @@ const request = (over: Partial<Mine> = {}): Mine => ({
   ownFree: over.isFree ?? false,
   status: 'released',
   place: null,
-  greeting: null,
-  greetingResent: false,
+  attachedToId: null,
   ahead: null,
   moneyState: 'released',
   reason: 'not_played_in_time',
@@ -67,7 +64,6 @@ const alone = (over: Partial<Mine> = {}): Mine =>
     kind: 'greeting',
     title: null,
     artist: null,
-    greeting: 'approved',
     amountMinor: 400,
     ...over,
   })
@@ -75,7 +71,7 @@ const alone = (over: Partial<Mine> = {}): Mine =>
 const free = (over: Partial<Mine> = {}): Mine =>
   request({ isFree: true, moneyState: null, amountMinor: 0, reason: null, ...over })
 const freeAlone = (over: Partial<Mine> = {}): Mine =>
-  free({ kind: 'greeting', title: null, artist: null, greeting: 'approved', ...over })
+  free({ kind: 'greeting', title: null, artist: null, ...over })
 
 const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   stage: 'ready',
@@ -93,21 +89,15 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   setName: vi.fn(),
   email: '',
   setEmail: vi.fn(),
-  greeting: '',
-  setGreeting: vi.fn(),
-  standaloneGreeting: '',
-  setStandaloneGreeting: vi.fn(),
-  askGreeting: vi.fn(),
-  resendGreeting: vi.fn(),
-  sentGreetingWords: () => undefined,
-  resendTiedGreeting: vi.fn(),
-  resendingTied: null,
-  buyGreeting: vi.fn(),
+  greetingWords: '',
+  setGreetingWords: vi.fn(),
+  orderGreeting: vi.fn(),
   ask: vi.fn(),
   asking: false,
   refusal: null,
   joined: null,
   withDj: null,
+  withDjRequest: null,
   withdraw: vi.fn(),
   withdrawing: null,
   queue: null,

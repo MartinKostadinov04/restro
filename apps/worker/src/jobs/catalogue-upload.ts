@@ -52,7 +52,7 @@ import {
   updateIntegration,
 } from '@restro/core/apply'
 import { applyService, holdsOperatorGrant } from '@restro/core/service'
-import { type DbPool, integrations, venues, withTenant } from '@restro/db'
+import { type DbPool, integrations, type RunNoteCode, venues, withTenant } from '@restro/db'
 import {
   assertUploadableName,
   type Catalogue,
@@ -78,7 +78,14 @@ import type { Logger } from '../logger'
 import { SIM_SCENARIO_KEY } from '../service-connectors'
 import { type AppliedTotals, applyMapped, applyOps, emptyTotals } from '../sync/apply-chunks'
 import { readLinks, type StoredLink } from '../sync/data'
-import { defineJob, type JobDefinition, type JobQueue, type WorkerContext } from './types'
+import { SYNC_NOTE, UPLOAD_NOTE } from '../sync/note-codes'
+import {
+  defineJob,
+  defineQueue,
+  type JobDefinition,
+  type JobQueue,
+  type WorkerContext,
+} from './types'
 
 /** The `job_runs.kind` of an upload: the instance's run history lists it beside its syncs. */
 export const CATALOGUE_UPLOAD_RUN_KIND = 'catalogue_upload'
@@ -122,7 +129,7 @@ export type CatalogueUploadOutcome =
   /** Not run at all: the tenant has no such instance (nothing to record a run against). */
   | { readonly kind: 'skipped'; readonly reason: string }
   /** Refused, or failed; nothing of the menu changed. The run holds the line. */
-  | { readonly kind: 'failed'; readonly line: string }
+  | { readonly kind: 'failed'; readonly code: string }
   | {
       readonly kind: 'loaded'
       readonly counters: Readonly<Record<string, number>>
@@ -137,14 +144,26 @@ export interface MenuChangedALotCounts {
   readonly active: number
 }
 
-/** Thrown inside the job for a refusal: its message is the run's line (ids and counts only). */
+/**
+ * Thrown inside the job for a refusal: it carries the code the run says (#955), a count where the
+ * code has one, and the loader's own message for the one code that keeps it as a text note.
+ */
 class UploadRefused extends Error {
   override name = 'UploadRefused'
+  constructor(
+    readonly code: string,
+    readonly count?: number,
+    readonly text?: string,
+  ) {
+    super(code)
+  }
 }
 
-const refuse = (line: string): never => {
-  throw new UploadRefused(line)
+const refuse = (code: string, extra: { count?: number; text?: string } = {}): never => {
+  throw new UploadRefused(code, extra.count, extra.text)
 }
+
+const MIB = 1024 * 1024
 
 /** The scenario an upload for a venue is written under: `upload-<venue id, lower case, _ → ->`. */
 export function uploadScenarioName(venueId: string): string {
@@ -161,12 +180,13 @@ export function importFolder(importDir: string, importId: string): string {
  * name, inside its own folder: no symbolic link, no junction, no hard link to a file elsewhere.
  */
 export async function readUploadedMenu(folder: string): Promise<string> {
-  const notRegular = 'menu.json is not a regular file in its upload folder; upload it again'
+  const notRegular = UPLOAD_NOTE.notAFile
+  const tooBig = () => refuse(UPLOAD_NOTE.tooBig, { count: MAX_MENU_JSON_BYTES / MIB })
   let folderStat: Awaited<ReturnType<typeof lstat>>
   try {
     folderStat = await lstat(folder)
   } catch {
-    return refuse('the uploaded file is gone; upload it again')
+    return refuse(UPLOAD_NOTE.gone)
   }
   if (!folderStat.isDirectory() || folderStat.isSymbolicLink()) return refuse(notRegular)
   const path = join(folder, MENU_JSON_FILE)
@@ -174,10 +194,10 @@ export async function readUploadedMenu(folder: string): Promise<string> {
   try {
     stat = await lstat(path)
   } catch {
-    return refuse('the uploaded file is gone; upload it again')
+    return refuse(UPLOAD_NOTE.gone)
   }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return refuse(notRegular)
-  if (stat.size > MAX_MENU_JSON_BYTES) return refuse('menu.json is over the 2 MiB limit')
+  if (stat.size > MAX_MENU_JSON_BYTES) return tooBig()
   const [realFolder, realFile] = await Promise.all([realpath(folder), realpath(path)])
   if (!realFile.startsWith(`${realFolder}${sep}`)) return refuse(notRegular)
   const handle = await open(path, 'r')
@@ -187,7 +207,7 @@ export async function readUploadedMenu(folder: string): Promise<string> {
     if (opened.ino !== stat.ino || opened.dev !== stat.dev || !opened.isFile()) {
       return refuse(notRegular)
     }
-    if (opened.size > MAX_MENU_JSON_BYTES) return refuse('menu.json is over the 2 MiB limit')
+    if (opened.size > MAX_MENU_JSON_BYTES) return tooBig()
     return await handle.readFile('utf8')
   } finally {
     await handle.close()
@@ -329,22 +349,26 @@ async function upload(
     venueId,
     startedAt: start,
   })
-  const fail = async (line: string): Promise<CatalogueUploadOutcome> => {
+  // The run stores the code (and the loader's own message for `upload_file_invalid`), nothing else.
+  const fail = async (refused: UploadRefused): Promise<CatalogueUploadOutcome> => {
     await finishJobRun(pool, tenantId, run.id, {
       status: 'failed',
-      summary: line,
+      noteCodes: [
+        { code: refused.code, ...(refused.count === undefined ? {} : { count: refused.count }) },
+      ],
+      ...(refused.text === undefined ? {} : { notes: [refused.text] }),
       venueId,
       finishedAt: env.now(),
     })
-    log.info({ runId: run.id, venueId }, 'a test catalogue was not loaded')
-    return { kind: 'failed', line }
+    log.info({ runId: run.id, venueId, code: refused.code }, 'a test catalogue was not loaded')
+    return { kind: 'failed', code: refused.code }
   }
 
   try {
     // 1. Who, where, what.
-    if (deps.sim.env === 'production') refuse('test catalogues are never loaded in production')
+    if (deps.sim.env === 'production') refuse(UPLOAD_NOTE.inProduction)
     if (integration.kind !== SIM_KIND || integration.removedAt !== null) {
-      refuse('the instance is not a simulated POS; choose a venue of the simulated POS')
+      refuse(UPLOAD_NOTE.notSimulated)
     }
     const linked = await withTenant(pool, tenantId, async (tx) => {
       // A hand-made venue has no link; a venue of another instance has another one.
@@ -358,10 +382,8 @@ async function upload(
       const operator = await holdsOperatorGrant(tx, userId)
       return { linked: row !== undefined && row.archivedAt === null, operator }
     })
-    if (!linked.linked) {
-      refuse("the venue's source is not this simulated POS; choose one of its venues")
-    }
-    if (!linked.operator) refuse('only an operator loads a test catalogue')
+    if (!linked.linked) refuse(UPLOAD_NOTE.wrongVenue)
+    if (!linked.operator) refuse(UPLOAD_NOTE.notOperator)
     const menuJson = await readUploadedMenu(folder)
 
     // 2. The package, checked whole.
@@ -370,25 +392,24 @@ async function upload(
     try {
       base = readScenarioFile(MENU_PACKAGE_BASE)
     } catch {
-      return refuse('the base scenario could not be read; check the simulator package')
+      return refuse(UPLOAD_NOTE.baseUnreadable)
     }
     let loaded: ReturnType<typeof loadMenuPackage>
     try {
       assertUploadableName(name)
       loaded = loadMenuPackage({ menuJson, name, base })
     } catch (error) {
-      if (error instanceof MenuPackageError) return refuse(`${error.message}; fix the file`)
-      if (error instanceof ScenarioFileError) {
-        return refuse('the scenario name is taken by a shipped scenario')
+      // The loader's message says which part of the file is wrong: kept, for the operator only.
+      if (error instanceof MenuPackageError) {
+        return refuse(UPLOAD_NOTE.fileInvalid, { text: error.message })
       }
+      if (error instanceof ScenarioFileError) return refuse(UPLOAD_NOTE.nameTaken)
       throw error
     }
 
     // 3. The simulator serves it.
     const scenarioDir = deps.scenarioDir === undefined ? uploadedScenarioDir() : deps.scenarioDir
-    if (scenarioDir === null) {
-      return refuse('the worker has no scenario folder; set SIM_POS_SCENARIO_DIR')
-    }
+    if (scenarioDir === null) return refuse(UPLOAD_NOTE.noFolder)
     let baseUrl: URL
     try {
       baseUrl = checkSimHost(`http://${integration.host}`, {
@@ -396,9 +417,7 @@ async function upload(
         allowHosts: deps.sim.allowHosts,
       })
     } catch (error) {
-      if (error instanceof SimHostNotAllowedError) {
-        return refuse("the simulator's host is not allowed; check SIM_POS_ALLOWED_HOSTS")
-      }
+      if (error instanceof SimHostNotAllowedError) return refuse(UPLOAD_NOTE.hostRefused)
       throw error
     }
     const previous = await writeScenario(scenarioDir, loaded.scenario)
@@ -425,15 +444,10 @@ async function upload(
         'the simulator did not load the test catalogue',
       )
       if (error instanceof SimulatorRefused) {
-        return refuse(
-          error.status === 401
-            ? 'the simulator refused the control token; check SIM_POS_CONTROL_TOKEN'
-            : `the simulator refused the catalogue (HTTP ${error.status}); nothing was changed`,
-        )
+        // The status is in the log entry above.
+        return refuse(error.status === 401 ? UPLOAD_NOTE.tokenRefused : UPLOAD_NOTE.refused)
       }
-      return refuse(
-        'the simulator did not confirm the catalogue; check that it runs, then upload it again',
-      )
+      return refuse(UPLOAD_NOTE.unconfirmed)
     }
     await updateIntegration(pool, tenantId, integrationId, {
       config: { [SIM_SCENARIO_KEY]: name },
@@ -467,7 +481,7 @@ async function upload(
 
     // 6. A package that changed the menu a lot was adopted (D191): people are told, once.
     const changed = counters.changedALot
-    const alertNotes =
+    const alertCodes =
       changed === null
         ? []
         : await tellMenuChangedALot(
@@ -476,21 +490,12 @@ async function upload(
             changed,
           )
 
-    // 7. The run. A big change is in its details too, so the run history words it in the reader's
-    // language; the note is the operator's English line beside it.
-    const notes = [
-      ...(changed === null
-        ? []
-        : [
-            `menu changed a lot, adopted as uploaded (D191): ${changed.hidden} of ${changed.active} items gone, ${changed.added} new`,
-          ]),
-      ...alertNotes,
-      ...(counters.refused > 0 ? [`${counters.refused} writes were refused`] : []),
-    ]
+    // 7. The run. A big change is in its details, so the run history words it in the reader's
+    // language; the refused writes are in its counter. Neither needs a note.
     await finishJobRun(pool, tenantId, run.id, {
       status: 'completed',
       counters: counters.counters,
-      notes,
+      noteCodes: alertCodes,
       venueId,
       deletionCheckSkipped: false,
       ...(changed === null ? {} : { menuChangedALot: changed }),
@@ -500,13 +505,13 @@ async function upload(
     return { kind: 'loaded', counters: counters.counters, menuChangedALot: changed }
   } catch (error) {
     // Every refusal finishes the run here, once: a failure to record it is not retried.
-    if (error instanceof UploadRefused) return await fail(error.message)
-    // Anything else: a fixed line, since an error's own text may quote what it read (D190).
+    if (error instanceof UploadRefused) return await fail(error)
+    // Anything else: a fixed code, since an error's own text may quote what it read (D190).
     log.error(
       { runId: run.id, errorName: error instanceof Error ? error.name : 'unknown' },
       'the test catalogue could not be loaded',
     )
-    return await fail('the catalogue could not be loaded; try again, or ask the team')
+    return await fail(new UploadRefused(SYNC_NOTE.runFailed))
   }
 }
 
@@ -709,7 +714,7 @@ async function tellMenuChangedALot(
     readonly runId: string
   },
   change: MenuChangedALotCounts,
-): Promise<string[]> {
+): Promise<RunNoteCode[]> {
   try {
     const { result } = await applyService(
       env.pool,
@@ -730,32 +735,39 @@ async function tellMenuChangedALot(
         now: env.now(),
       },
     )
-    if (result.status !== 'accepted') return [`the menu-change alert was refused (${result.code})`]
-    return Number(result.details.raised ?? 0) > 0 ? ['menu-change alert raised'] : []
+    if (result.status !== 'accepted') {
+      env.log.warn({ runId: scope.runId, code: result.code }, 'the menu-change alert was refused')
+      return [{ code: SYNC_NOTE.alertFailed }]
+    }
+    return Number(result.details.raised ?? 0) > 0 ? [{ code: SYNC_NOTE.alertRaised }] : []
   } catch (error) {
     env.log.warn(
       { runId: scope.runId, errorName: error instanceof Error ? error.name : 'unknown' },
       'the menu-change alert failed',
     )
-    return ['the menu-change alert could not be raised']
+    return [{ code: SYNC_NOTE.alertFailed }]
   }
 }
+
+export const catalogueUploadQueue = defineQueue({
+  name: JOB_NAMES.catalogueUpload,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      // An upload is not retried: its folder is gone after the first run, whatever happened.
+      retryLimit: 0,
+      expireInSeconds: 10 * 60,
+      retentionSeconds: 30 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
 
 /** The upload job; registered only where the worker has an import folder. */
 export function createCatalogueUploadJob(deps: CatalogueUploadDeps): JobDefinition {
   return defineJob<CatalogueUploadJob>({
-    name: JOB_NAMES.catalogueUpload,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        // An upload is not retried: its folder is gone after the first run, whatever happened.
-        retryLimit: 0,
-        expireInSeconds: 10 * 60,
-        retentionSeconds: 30 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...catalogueUploadQueue,
     async handler(jobs: Job<CatalogueUploadJob>[], context: WorkerContext) {
       for (const job of jobs) {
         const parsed = CatalogueUploadJobSchema.safeParse(job.data)

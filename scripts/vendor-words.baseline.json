@@ -5,7 +5,7 @@
   "apps/worker/src/jobs/barsy.ts": 39,
   "apps/worker/src/jobs/index.ts": 5,
   "apps/worker/src/publish/after-sync.ts": 5,
-  "apps/worker/src/sync/catalogue.ts": 4,
+  "apps/worker/src/sync/catalogue.ts": 3,
   "apps/worker/src/sync/context.ts": 17,
   "apps/worker/src/sync/data.ts": 3,
   "apps/worker/src/sync/host-policy.ts": 6,

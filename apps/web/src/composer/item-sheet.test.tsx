@@ -179,7 +179,9 @@ describe('ItemSheet', () => {
   })
 
   it('saves an edit through the action and shows the refreshed value and badge', async () => {
-    A.loadItemSheetAction.mockResolvedValue(sheetData())
+    A.loadItemSheetAction.mockResolvedValue(
+      sheetData({ fields: { abv: { loaded: { manual: null, override: null, till: 25 } } } }),
+    )
     A.saveItemFieldAction.mockResolvedValue({
       ok: true,
       data: sheetData({
@@ -194,7 +196,15 @@ describe('ItemSheet', () => {
     await userEvent.type(await screen.findByRole('textbox', { name: 'ABV' }), '30')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30))
+    // With what the sheet loaded for the field, the till's value included: the server refuses it
+    // if that changed since (#829, #1165).
+    await waitFor(() =>
+      expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30, {
+        manual: null,
+        override: null,
+        till: 25,
+      }),
+    )
     await waitFor(() => expect(within(row).getByText('Owned here')).toBeTruthy())
     expect(toast.success).toHaveBeenCalledWith('Saved')
   })
@@ -294,6 +304,108 @@ describe('ItemSheet', () => {
     )
     // The editor stays open for another try.
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+  })
+
+  it('on a stale save, says someone else changed it and shows the current version (#829)', async () => {
+    const abv = (value: number) =>
+      sheetData({
+        fields: {
+          abv: {
+            value,
+            provenance: 'owned',
+            layer: 'manual',
+            loaded: { manual: value, override: null, till: null },
+          },
+        },
+      })
+    A.loadItemSheetAction.mockResolvedValue(abv(12))
+    A.saveItemFieldAction.mockResolvedValue({ ok: false, error: 'stale_value' })
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    await screen.findByTestId('item-sheet-title')
+    const row = document.querySelector('[data-field-key="abv"]') as HTMLElement
+    expect(within(row).getByText('12 %')).toBeTruthy()
+    // Meanwhile someone else saves 14.
+    A.loadItemSheetAction.mockResolvedValue(abv(14))
+    await userEvent.click(within(row).getByRole('button', { name: /edit abv/i }))
+    const input = await screen.findByRole('textbox', { name: 'ABV' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '30')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(A.saveItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'abv', 30, {
+        manual: 12,
+        override: null,
+        till: null,
+      }),
+    )
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Someone else changed this while you were editing. Showing the current version.',
+      ),
+    )
+    // The sheet loads the item again and shows the value someone else saved.
+    await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(within(row).getByText('14 %')).toBeTruthy())
+  })
+
+  it('reloads the item after a refused confirmation, so a flag already cleared loses its button (#828)', async () => {
+    const translations = (review: boolean) => [
+      {
+        fieldKey: 'description',
+        definition: sheetData().fields.find((f) => f.key === 'description')?.definition as never,
+        cells: {
+          bg_BG: {
+            text: 'Горчив',
+            provenance: 'till' as const,
+            ourText: null,
+            editable: false,
+            missing: false,
+            review: false,
+          },
+          en_US: {
+            text: 'Bitter',
+            provenance: 'owned' as const,
+            ourText: 'Bitter',
+            editable: true,
+            missing: false,
+            review,
+          },
+        },
+      },
+    ]
+    A.loadItemSheetAction
+      .mockResolvedValueOnce(sheetData({ translations: translations(true) }))
+      .mockResolvedValueOnce(sheetData({ translations: translations(false) }))
+    A.saveItemTranslationAction.mockResolvedValue({
+      ok: false,
+      error: 'refused',
+      detail: 'not_flagged',
+    })
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    await screen.findByTestId('item-sheet-title')
+    await userEvent.click(screen.getByRole('tab', { name: 'Translations' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Translation is correct' }))
+
+    await waitFor(() =>
+      expect(A.saveItemTranslationAction).toHaveBeenCalledWith(
+        'vn_x',
+        ITEM,
+        'description',
+        'en_US',
+        'Bitter',
+        'confirm',
+      ),
+    )
+    // The refusal is said as before, and the sheet now shows the item as it stands.
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('The change was refused and nothing was saved.'),
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+    await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Translation is correct' })).toBeNull(),
+    )
   })
 
   it('reverts through the action', async () => {

@@ -54,6 +54,20 @@ export interface SheetField {
   readonly canKeep: boolean
   /** The till's current value, shown beside an override; null when the till holds none. */
   readonly tillValue: unknown | null
+  /**
+   * The values of our two layers and the till's as this sheet loaded them (null = none). A save
+   * sends them back as the values it was based on, so a save over someone else's change (#829),
+   * or an override over a till value that moved since (#1165), is refused.
+   */
+  readonly loaded: SheetLoadedValues
+}
+
+/** One field's layers as the sheet loaded them: what a save from the sheet was based on. */
+export interface SheetLoadedValues {
+  readonly manual: unknown | null
+  readonly override: unknown | null
+  /** The till's value the sheet showed: an override's basis (#1165). */
+  readonly till: unknown | null
 }
 
 /** A finding of the resolver about this item (the sheet turns the code into a sentence). */
@@ -172,8 +186,11 @@ export interface HistoryEntry {
   readonly oldValue: unknown | null
   /** The value after; null = removed. */
   readonly newValue: unknown | null
-  /** `structure` = a structural event (node, placement, status, link); see `op`. */
-  readonly kind: 'set' | 'changed' | 'cleared' | 'structure'
+  /**
+   * `structure` = a structural event (node, placement, status, link); see `op`. `confirmed` = our
+   * translations written again unchanged: someone confirmed they are still right (#828).
+   */
+  readonly kind: 'set' | 'changed' | 'confirmed' | 'cleared' | 'structure'
   /** The event's op (`setField`, `clearField`, `createNode`, `setPlacement`, …). */
   readonly op: string
   readonly actor: HistoryActor
@@ -199,6 +216,8 @@ export type SheetErrorCode =
   | 'asset_not_found'
   /** Marking sold out is for owners and admins. */
   | 'not_allowed'
+  /** Someone else changed the field since the sheet loaded it: nothing was saved (#829). */
+  | 'stale_value'
   /** `apply()` refused the write (its own code is in `detail`). */
   | 'refused'
   | 'failed'

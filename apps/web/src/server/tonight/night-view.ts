@@ -545,6 +545,11 @@ export interface LogLineView {
    */
   readonly songStatus: string | null
   /**
+   * Whether the line is a greeting's own order (D203) or a song's, read off the request itself, so
+   * the Log's words say which it was. Null for every line that names no request.
+   */
+  readonly songGreeting: boolean | null
+  /**
    * A song-request report's reason code (#530: `song`, `greeting`, `money` or `other`), which the
    * sentence names. A fixed code and never a note; null for every other line.
    */
@@ -611,8 +616,6 @@ const SONG_KINDS = new Set<string>([
   'song_request.asked',
   'song_request.supported',
   'song_request.status',
-  'song_request.greeting',
-  'song_support.greeting',
   'song_request.money',
   'song_request.report',
   'songs.door',
@@ -750,6 +753,7 @@ export function logLineView(
     endedEarly: line.kind === 'night.closed' && line.reason === 'ended_early',
     reservationStatus: RESERVATION_KINDS.has(line.kind) ? line.toState : null,
     songStatus: SONG_KINDS.has(line.kind) ? line.toState : null,
+    songGreeting: (line.songKind ?? null) === null ? null : line.songKind === 'greeting',
     songReason: line.kind === 'song_request.report' ? line.reason : null,
     callKinds: line.callKinds,
     callUndone: line.kind === 'waiter_call.done' && line.toState === 'open',

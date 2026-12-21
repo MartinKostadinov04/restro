@@ -15,6 +15,7 @@ export function makeReservationsView(
   return {
     venueId: VENUE_ID,
     hoursScreen: 'ordering-settings',
+    hoursQuery: {},
     canChange: true,
     email: 'owner@example.com',
     settings: {

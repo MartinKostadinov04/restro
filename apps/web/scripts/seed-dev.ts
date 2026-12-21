@@ -8,6 +8,9 @@
 // `provisionVenue`, and the venue's menu with core's `provisionMenu` and `apply()` (a made-up
 // barsy integration and pull: see lib/demo-menu.ts). It connects as the app role (DATABASE_URL),
 // like the web app.
+//
+// Beside the hand-made Demo Club Sofia it seeds two till venues: Demo Bar on the simulated POS
+// (#71, lib/demo-bar.ts) and Demo Lounge on the made-up barsy instance (#26, lib/demo-till.ts).
 import { CALL_WAITER_KINDS, menuPath, type VenueId } from '@restro/core'
 import { provisionTenant, provisionVenue, setGuestFeatures } from '@restro/core/apply'
 import { authMember, authOrganization, venues, withTenant } from '@restro/db'
@@ -22,9 +25,11 @@ import {
   readAdminCredentials,
   seedsDemoBar,
   seedsDemoMenu,
+  seedsDemoTill,
 } from './lib/guard'
 import { seedDemoBar } from './lib/seed-demo-bar'
 import { seedDemoMenu } from './lib/seed-demo-menu'
+import { seedDemoTill } from './lib/seed-demo-till'
 
 const ORGANIZATION = { name: 'Demo Club', slug: 'demo-club' }
 const VENUE = { name: 'Demo Club Sofia', slug: 'demo-club' }
@@ -112,6 +117,13 @@ async function main(): Promise<void> {
   // from the simulator through the worker's floor reading (start `pnpm sim:serve` and the worker).
   const demoBar = seedsDemoBar(process.env) ? await seedDemoBar(pool, organizationId) : null
 
+  // 6b. Demo Lounge (#26): a till venue on the made-up barsy instance (`dev-seed.test`) beside the
+  // hand-made Demo Club Sofia, so barsy's settings, its Menu source part and "Overrides to review"
+  // can be seen without a real barsy. Made-up data: SEED_DEMO_MENU=0 or SEED_DEMO_TILL=0 skips it.
+  const demoTill = seedsDemoTill(process.env)
+    ? await seedDemoTill(pool, organizationId, userId)
+    : null
+
   // 7. Demo Bar's guest services on, for the ordering and paying walks from a phone. The change
   // reaches guests with the next publish. Its page draws Basic, the default design.
   if (demoBar !== null) {
@@ -161,6 +173,7 @@ async function main(): Promise<void> {
       event: 'seed_dev_done',
       menu,
       demoBar,
+      demoTill,
       organization: ORGANIZATION.name,
       organizationId,
       venue: VENUE.name,

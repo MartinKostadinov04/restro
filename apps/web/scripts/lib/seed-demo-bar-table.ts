@@ -59,11 +59,23 @@ const FLOOR = {
 }
 const SEED = ['restro', 'system', 'e2e-seed'] as const
 
-/** The Styles a fixture can draw. */
-export const SEED_STYLES = ['basic', 'editorial'] as const
-export type SeedStyle = (typeof SEED_STYLES)[number]
-export const isSeedStyle = (value: string): value is SeedStyle =>
-  (SEED_STYLES as readonly string[]).includes(value)
+/** The Styles a fixture can draw: every premade Style, so a new Style file joins with no edit here. */
+export const SEED_STYLES: readonly string[] = styleCases().map((one) =>
+  one.id.slice('style:'.length),
+)
+export type SeedStyle = string
+export const isSeedStyle = (value: string): value is SeedStyle => SEED_STYLES.includes(value)
+
+/**
+ * The Style a seed draws when the test asks for one (`E2E_SEED_STYLE`, as the design sweep of
+ * the face-drawn pages does: e2e/faces-design-pages.spec.ts), else the seed's own.
+ */
+export function seedStyleFromEnv(fallback: SeedStyle): SeedStyle {
+  const asked = process.env.E2E_SEED_STYLE
+  if (asked === undefined || asked === '') return fallback
+  if (!isSeedStyle(asked)) throw new Error(`E2E_SEED_STYLE ${asked} is not a premade Style`)
+  return asked
+}
 
 type Pool = ReturnType<typeof getPool>
 

@@ -641,6 +641,7 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.errors.no_basis` — {source} вече няма стойност за това поле, така че няма с какво да се сравни вашата. Върнете полето към {source}. — {source} no longer holds a value for this, so there is nothing to keep yours against. Revert it instead.
 - `itemSheet.errors.invalid_value` — Тази стойност не е валидна за полето. — That value is not valid for this field.
 - `itemSheet.errors.asset_not_found` — Качената снимка не е намерена. Качете я отново. — The uploaded photo could not be found. Upload it again.
+- `itemSheet.errors.stale_value` — Някой друг промени това, докато редактирахте. Показваме текущата версия. — Someone else changed this while you were editing. Showing the current version.
 - `itemSheet.errors.refused` — Промяната беше отказана и нищо не е записано. — The change was refused and nothing was saved.
 - `itemSheet.errors.failed` — Записът не успя. Опитайте отново. — Saving failed. Try again.
 - `itemSheet.tabs.details` — Детайли — Details
@@ -688,7 +689,8 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.translations.intro` — Всички езици на заведението. Езиците, които {source} вече има, са само за четене; добавените от вас се записват като ваши преводи. — Every language of this venue. Languages {source} already holds are read-only; the ones you add are saved as your own translations.
 - `itemSheet.translations.missing` — Липсва — Missing
 - `itemSheet.translations.review` — За проверка — Review
-- `itemSheet.translations.reviewHint` — Текстът в {source} е променен след този превод. Преводът остава активен; променете го, за да махнете отметката. — {source}'s text changed after this translation was written. It stays live; edit it to clear this flag.
+- `itemSheet.translations.reviewHint` — Текстът в {source} е променен след този превод. Преводът остава активен. Променете го или потвърдете, че е верен. — {source}'s text changed after this translation was written. It stays live. Edit it, or confirm it is still correct.
+- `itemSheet.translations.confirm` — Преводът е верен — Translation is correct
 - `itemSheet.translations.placeholder` — Още няма текст — No text yet
 - `itemSheet.translations.save` — Запази — Save
 - `itemSheet.translations.heldByTill` — Води се от {source} — Held by {source}
@@ -730,6 +732,7 @@ _No further sentences: everything under this screen is in T44's list._
 - `itemSheet.history.system` — Системата — The system
 - `itemSheet.history.set` — {who} зададе {field}: {value} — {who} set {field} to {value}
 - `itemSheet.history.changed` — {who} промени {field} от {from} на {to} — {who} changed {field} from {from} to {to}
+- `itemSheet.history.confirmed` — {who} потвърди преводите на {field} — {who} confirmed the translations of {field}
 - `itemSheet.history.cleared` — {who} премахна {field} (беше {value}) — {who} removed {field} (it was {value})
 - `itemSheet.history.structure.createNode` — {who} създаде артикула — {who} created the item
 - `itemSheet.history.structure.setPlacement` — {who} постави артикула в секция — {who} placed the item in a section

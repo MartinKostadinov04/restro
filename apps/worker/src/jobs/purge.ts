@@ -41,10 +41,12 @@
 // The purge pool is opened for the run and closed after it: a purge is rare, and the worker
 // holds no idle connection as the role that may delete.
 import {
+  bookingPath,
   currentPath,
   livePath,
   type PublishStore,
   snapshotPath,
+  songQueuePath,
   tableTokenPath,
   venueIndexPath,
 } from '@restro/assets'
@@ -133,7 +135,7 @@ import { clearArchivedMakers } from './purge-makers'
 // The refresh job's own read of what still refers to a song: one definition, used by the job that
 // keeps those rows fresh and by the step that erases the rest.
 import { referredSongIds } from './song-refresh'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 export interface PurgeJobDeps {
   /** Connection string of the purge role (DATABASE_URL_PURGE). */
@@ -765,6 +767,10 @@ export async function purgeVenue(
       livePath(menuId as NodeId, venueId as VenueId),
     ]),
     ...erased.snapshotIds.map((id) => snapshotPath(id as SnapshotId)),
+    // The booking file (the venue's name and hours) and the song queue file (the names its guests
+    // chose to show) are the venue's data too (#1101).
+    bookingPath(venueId as VenueId),
+    songQueuePath(venueId as VenueId),
   ]
   for (const file of files) await deps.store.delete(file)
   await writeOrganizationIndex({ pool: deps.pool, store: deps.store }, tenantId)
@@ -1558,7 +1564,9 @@ export async function purgeService(
       // The song requests past the record cutoff, now that the payments that named them have gone
       // and nothing of the night still holds them, then the nights no request belongs to any more
       // and the price rows no request was priced by. A request a payment still names is kept, as a
-      // sitting is: the money's own 18 months decide, and they are never shorter.
+      // sitting is: the money's own 18 months decide, and they are never shorter. A song a greeting
+      // order still asks to be read with is kept the same way (D203): the greeting row names it,
+      // and it goes on a later run once the greeting itself has gone.
       count(
         counts,
         'song_requests',
@@ -1573,7 +1581,9 @@ export async function purgeService(
               and not exists (select 1 from restro.song_cooldowns c
                                where c.last_request_id = song_requests.id)
               and not exists (select 1 from restro.payments p
-                               where p.song_request_id = song_requests.id)`,
+                               where p.song_request_id = song_requests.id)
+              and not exists (select 1 from restro.song_requests g
+                               where g.attached_to_id = song_requests.id)`,
         ),
       )
       count(
@@ -1688,6 +1698,25 @@ function parsePayload<S extends z.ZodType>(schema: S, job: Job<object>, name: st
   return parsed.data
 }
 
+export const purgeVenueQueue = defineQueue({
+  name: JOB_NAMES.purgeVenue,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 60,
+      retryBackoff: true,
+      expireInSeconds: 10 * 60,
+      deleteAfterSeconds: 7 * 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 5, groupConcurrency: 1 },
+  },
+})
+
 export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
   const openPurgePool = () =>
     createPool(deps.purgeDatabaseUrl, { max: 1, applicationName: 'restro-worker-purge' })
@@ -1719,22 +1748,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
   }
 
   const purgeOne = defineJob<PurgeVenueJob>({
-    name: JOB_NAMES.purgeVenue,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 60,
-        retryBackoff: true,
-        expireInSeconds: 10 * 60,
-        deleteAfterSeconds: 7 * 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 5, groupConcurrency: 1 },
-    },
+    ...purgeVenueQueue,
     async handler(jobs, context) {
       const purgePool = openPurgePool()
       try {

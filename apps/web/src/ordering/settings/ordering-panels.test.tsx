@@ -2,6 +2,7 @@
 import { DEFAULT_ORDERING_SETTINGS, type LegalDetails, type OrderingSettings } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createTranslator } from 'next-intl'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,7 +10,7 @@ import { saveOrderingAction } from '@/server/settings/ordering-actions'
 import type { OrderingView } from '@/server/settings/ordering-view'
 import { savePayingAction } from '@/server/settings/paying-actions'
 import { hoursProblemOf, isNextMorning, nearestOpenDay, noNightOpen } from '@/service/hours'
-import { renderWithIntl } from '@/test-utils'
+import { MESSAGES, renderWithIntl } from '@/test-utils'
 import { HoursPanel } from './hours-panel'
 import { OrderingPanel } from './ordering-panel'
 
@@ -296,7 +297,11 @@ describe('Settings › Ordering', () => {
       }),
     )
     vi.mocked(saveOrderingAction).mockClear()
-    await user.click(screen.getByRole('button', { name: 'Change the largest order' }))
+    // The save is still pending and the pencil disabled until it answers; a click before that does
+    // nothing, and the label then finds the cap's switch, which the typing would flip.
+    const pencil = screen.getByRole('button', { name: 'Change the largest order' })
+    await waitFor(() => expect(pencil.hasAttribute('disabled')).toBe(false))
+    await user.click(pencil)
     await user.type(
       screen.getByLabelText('Largest order on the bill without paying first'),
       '9{Escape}',
@@ -364,7 +369,6 @@ describe('Settings › Ordering', () => {
   it('switches the cap off and the location check off, with the consequence shown at once', async () => {
     const user = userEvent.setup()
     renderWithIntl(<OrderingPanel view={view({ locationCheck: false })} />)
-    await user.click(screen.getByRole('button', { name: 'More' }))
     expect(screen.getByTestId('ord-loc-off').textContent).toBe(
       "Anyone with a photo of a table code could order onto that table's bill.",
     )
@@ -455,7 +459,6 @@ describe('Settings › Ordering', () => {
       renderWithIntl(
         <OrderingPanel view={view({ locationCheck: false }, { privacyNotice: false })} />,
       )
-      await user.click(screen.getByRole('button', { name: 'More' }))
       const check = screen.getByRole('switch', { name: 'Check guests are in the venue' })
       expect(check.hasAttribute('disabled')).toBe(true)
       const line = screen.getByTestId('ord-loc-privacy')
@@ -468,11 +471,9 @@ describe('Settings › Ordering', () => {
     })
 
     it('leaves a location check that is on as it is, with the same line', async () => {
-      const user = userEvent.setup()
       renderWithIntl(
         <OrderingPanel view={view({ locationCheck: true }, { privacyNotice: false })} />,
       )
-      await user.click(screen.getByRole('button', { name: 'More' }))
       const check = screen.getByRole('switch', { name: 'Check guests are in the venue' })
       expect(check.getAttribute('aria-checked')).toBe('true')
       expect(check.hasAttribute('disabled')).toBe(false)
@@ -533,12 +534,10 @@ describe('Settings › Ordering', () => {
     })
 
     it('writes the line in Bulgarian', async () => {
-      const user = userEvent.setup()
       renderWithIntl(
         <OrderingPanel view={view({ locationCheck: false }, { privacyNotice: false })} />,
         { locale: 'bg' },
       )
-      await user.click(screen.getByRole('button', { name: 'Още' }))
       expect(screen.getByTestId('ord-loc-privacy').textContent).toBe(
         'Включва се, след като заведението има връзка към политиката за поверителност. Добавете я в Настройки › Поръчки.',
       )
@@ -557,11 +556,9 @@ describe('Settings › Ordering', () => {
 // the privacy notice it waits for, and what leaving it off means. Both were paragraphs the switch
 // did not name, and the first of them is the one that says why the switch cannot be moved at all.
 describe('what a screen reader is told about the location check (#1003)', () => {
-  /** The More section open, with the location switch handed back. */
+  /** The More section (open when the screen shows), with the location switch handed back. */
   async function locationSwitch(locationCheck: boolean, privacyNotice: boolean) {
-    const user = userEvent.setup()
     renderWithIntl(<OrderingPanel view={view({ locationCheck }, { privacyNotice })} />)
-    await user.click(screen.getByRole('button', { name: 'More' }))
     return screen.getByRole('switch', { name: 'Check guests are in the venue' })
   }
 
@@ -582,4 +579,125 @@ describe('what a screen reader is told about the location check (#1003)', () => 
   it('names nothing where the check is on and the notice is on file', async () => {
     expect(describedBy(await locationSwitch(true, true))).toEqual([])
   })
+})
+
+describe('the "All days" tick (#1182)', () => {
+  const words = (locale: 'bg' | 'en') =>
+    createTranslator({ locale, messages: MESSAGES[locale], namespace: 'ownerSettings' })
+
+  async function openThursday(locale: 'bg' | 'en' = 'en') {
+    const user = userEvent.setup()
+    renderWithIntl(<HoursPanel view={view()} />, { locale })
+    await user.click(screen.getByRole('switch', { name: words(locale)('st_day.thu') }))
+    const dialog = await screen.findByRole('dialog')
+    const short = (day: 'mon' | 'tue' | 'wed' | 'fri' | 'sat' | 'sun') =>
+      words(locale)(`st_day_short.${day}`)
+    const others = ['mon', 'tue', 'wed', 'fri', 'sat', 'sun'] as const
+    return {
+      user,
+      all: within(dialog).getByRole('checkbox', { name: words(locale)('st_all_days') }),
+      each: others.map((day) => within(dialog).getByRole('checkbox', { name: short(day) })),
+    }
+  }
+
+  const ticked = (box: HTMLElement) => box.getAttribute('aria-checked') === 'true'
+
+  it('ticks the six other days, and unticks them all', async () => {
+    const { user, all, each } = await openThursday()
+    expect(ticked(all)).toBe(false)
+    await user.click(all)
+    expect(ticked(all)).toBe(true)
+    expect(each.map(ticked)).toEqual([true, true, true, true, true, true])
+    await user.click(all)
+    expect(ticked(all)).toBe(false)
+    expect(each.map(ticked)).toEqual([false, false, false, false, false, false])
+  })
+
+  it('shows ticked once all six are ticked one by one, and unticked when one is left out', async () => {
+    const { user, all, each } = await openThursday()
+    for (const box of each) await user.click(box)
+    expect(ticked(all)).toBe(true)
+    await user.click(each[2] as HTMLElement)
+    expect(ticked(all)).toBe(false)
+  })
+
+  it('unticking one day after All days leaves All days unticked', async () => {
+    const { user, all, each } = await openThursday()
+    await user.click(all)
+    await user.click(each[0] as HTMLElement)
+    expect(ticked(all)).toBe(false)
+    expect(each.map(ticked)).toEqual([false, true, true, true, true, true])
+  })
+
+  it('writes the one hours to all seven days when saved', async () => {
+    const { user, all } = await openThursday()
+    await user.type(screen.getByLabelText('Opens'), '23:00')
+    await user.type(screen.getByLabelText('Last orders'), '04:30')
+    await user.type(screen.getByLabelText('Closes'), '05:00')
+    await user.click(all)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveOrderingAction).toHaveBeenCalledTimes(1))
+    const sent = vi.mocked(saveOrderingAction).mock.calls[0]?.[0] as {
+      changes: { serviceHours: Record<string, unknown> }
+    }
+    expect(Object.values(sent.changes.serviceHours)).toEqual(Array(7).fill(THU))
+  })
+
+  it('is labelled in Bulgarian too', async () => {
+    const { all } = await openThursday('bg')
+    expect(all).toBeTruthy()
+  })
+})
+
+describe('the guard box (#1182)', () => {
+  const words = (locale: 'bg' | 'en') =>
+    createTranslator({ locale, messages: MESSAGES[locale], namespace: 'ownerSettings' })
+
+  it('is open when the screen first shows, and closes', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<OrderingPanel view={view()} />)
+    const more = screen.getByRole('button', { name: 'More' })
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Check guests are in the venue' })).toBeTruthy()
+    await user.click(more)
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('switch', { name: 'Check guests are in the venue' })).toBeNull()
+  })
+
+  for (const locale of ['en', 'bg'] as const) {
+    it(`draws the distance as five buttons, one chosen, saving at once with Undo (${locale})`, async () => {
+      const t = words(locale)
+      const user = userEvent.setup()
+      renderWithIntl(<OrderingPanel view={view({ radiusMetres: 150 })} />, { locale })
+      const group = screen.getByRole('group', { name: t('st_radius') })
+      const labels = [100, 150, 200, 300, 500].map((n) => t('st_m', { n }))
+      expect(
+        within(group)
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+      ).toEqual(labels)
+      expect(
+        within(group).getByRole('button', { name: labels[1] }).getAttribute('aria-pressed'),
+      ).toBe('true')
+      await user.click(within(group).getByRole('button', { name: labels[4] }))
+      await waitFor(() =>
+        expect(saveOrderingAction).toHaveBeenCalledWith({
+          venueId: VENUE,
+          changes: { radiusMetres: 500 },
+        }),
+      )
+      await waitFor(() => expect(toast.success).toHaveBeenCalled())
+      const options = vi.mocked(toast.success).mock.calls[0]?.[1] as unknown as {
+        action: { label: string; onClick: () => void }
+      }
+      expect(options.action.label).toBe(t('st_undo'))
+      options.action.onClick()
+      await waitFor(() =>
+        expect(saveOrderingAction).toHaveBeenLastCalledWith({
+          venueId: VENUE,
+          changes: { radiusMetres: 150 },
+        }),
+      )
+    })
+  }
 })

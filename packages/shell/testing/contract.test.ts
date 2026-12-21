@@ -279,10 +279,18 @@ describe('the S6 fixtures (D92)', () => {
   })
 
   it('a fixture published before D92 reads as it looked: two columns with the switch, sections vertical', () => {
+    const f = fixture('with-images')
+    expect(f.snapshot).not.toHaveProperty('layout')
+    const view = viewOf('with-images')
+    expect(view.layout).toEqual({ default: 'two', guestSwitch: true })
+    expect(layouts(view).every((layout) => layout === 'vertical')).toBe(true)
+  })
+
+  it('a menu with no photo gets no switch, even one published before D92 (#1038)', () => {
     const f = fixture('long-names')
     expect(f.snapshot).not.toHaveProperty('layout')
     const view = viewOf('long-names')
-    expect(view.layout).toEqual({ default: 'two', guestSwitch: true })
+    expect(view.layout).toEqual({ default: 'two', guestSwitch: false })
     expect(layouts(view)).toEqual(['vertical'])
   })
 })
@@ -831,9 +839,15 @@ describe('runFaceContract: the layout switch (D92, fail-closed)', () => {
       manifest,
     )
     expect(rules(report)).toEqual(['D92'])
-    // Only where the menu says no: one-column (the others let guests switch, explicitly or as the
-    // look from before D92).
-    expect([...new Set(report.failures.map((failure) => failure.fixture))]).toEqual(['one-column'])
+    // Exactly where the menu says no: one-column, where the venue turned it off, and every menu
+    // with no photo, where the switch would change nothing (#1038).
+    const noSwitch = fixtures()
+      .filter((f) => !buildViewModel(f.snapshot, f.overlay, f.context).layout.guestSwitch)
+      .map((f) => f.name)
+    expect(noSwitch).toContain('one-column')
+    expect(noSwitch).toContain('long-names')
+    expect(noSwitch).not.toContain('with-images')
+    expect([...new Set(report.failures.map((failure) => failure.fixture))]).toEqual(noSwitch)
   })
 
   it('a non-interactive channel never gets the switch', async () => {

@@ -93,17 +93,12 @@ describe('the service commands', () => {
       // minute later, on the mark he already made) and are undoable, so the shared DJ device runs
       // them without a PIN. The venue's song settings and its prices are settings-class, so a PIN
       // can never reach them at all.
-      // #1028, D200: answering a greeting a backer bought is the same tap on the same screen as
-      // answering the asker's, and a refusal only lets that backer's own hold go and leaves the
-      // song in the set, so it is quick on the same device.
-      'songs.approve_backing_greeting',
-      'songs.approve_greeting',
+      // D203: a greeting is its own order and takes the same two marks as a song, so the four
+      // answer commands of its own are gone and nothing was added in their place.
       'songs.close_door',
       'songs.mark_not_played',
       'songs.mark_played',
       'songs.open_door',
-      'songs.refuse_backing_greeting',
-      'songs.refuse_greeting',
       'songs.set_awaiting_size',
       'songs.undo_mark',
       'table.close',

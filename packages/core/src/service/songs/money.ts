@@ -56,7 +56,6 @@ import {
   type SongMoneyReason,
   type SongRequest,
   type SongSupport,
-  songCaptureMinor,
   songPaymentStep,
 } from './rows'
 
@@ -118,7 +117,10 @@ export async function captureSongHold(
     stx.keepOnRefusal(() => tellRestro(stx, payment, request.id, 'capture_not_due'))
     return refuse('capture_not_due')
   }
-  const due = songCaptureMinor(request, support)
+  // **The whole hold, or none of it** (D203): this guest's hold stood for one order — a song's
+  // price, or a greeting's — and the mark on that order is what makes it due. No share of it is
+  // ever kept back for words on another row.
+  const due = support.amountMinor
   if (command.capturedMinor > due) {
     stx.keepOnRefusal(() => tellRestro(stx, payment, request.id, 'captured_above_due'))
     return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
@@ -140,7 +142,6 @@ export async function captureSongHold(
     details: {
       capturedMinor: command.capturedMinor,
       dueMinor: due,
-      greetingMinor: support.greetingMinor,
       currency: payment.currency ?? request.currency,
     },
   })

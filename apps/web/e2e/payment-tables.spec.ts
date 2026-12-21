@@ -6,6 +6,7 @@ import { type Browser, expect, type Page, test } from '@playwright/test'
 import { runScript } from './global-setup'
 import { leaveRoomForSignIn, noteSignIn, signInAs } from './sign-in'
 import { ADMIN_EMAIL, ADMIN_PASSWORD, VENUE_NAME } from './support'
+import { openTableFolds } from './tables-folds'
 
 // Payment tables on the Table manager (#215, #961; D194) on a production build, in Bulgarian (the
 // longest words), at the Paying Club venue on the simulated POS (it can take payments:
@@ -96,6 +97,7 @@ test('PT3: the hint names the bars without a payment table; PT1: tagging Payment
 }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   const banner = page.getByTestId('payment-tables-banner')
   await expect(banner).toContainText(
@@ -130,14 +132,22 @@ test('PT3: the hint names the bars without a payment table; PT1: tagging Payment
 test('PT2: tagging it Guest again is one tap, and the hint returns', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   const group = page.getByTestId('group-payment')
   await group.getByTestId('group-trigger').click()
   const row = group.getByTestId('pos-row')
   await expect(row.getByTestId('code-status')).toHaveText('Няма код')
   await row.getByTestId('tag-guest').click()
-  await expect(page.getByText('Маса 3 е отбелязана като „За гости“.')).toBeVisible()
+  // Table 3 is the Roof bar's only table, so that bar has no list of Guest cards open (none exists
+  // yet; tables 1 and 2 are the Main bar's): the area is closed, and the toast says where it went.
+  await expect(page.getByText(/^Маса 3 вече е в /)).toBeVisible()
   await expect(page.getByTestId('group-payment')).toHaveCount(0)
-  await expect(card(page, 3).getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true')
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(card(page, 3).getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 1000,
+    })
+  }).toPass()
   // The Roof bar has a Guest table and no payment table again.
   await expect(page.getByTestId('payment-tables-banner')).toContainText('Roof bar')
 
@@ -153,6 +163,7 @@ test('PT4: a member without the right reads the tags and the hint, with no contr
 }) => {
   const { context, page } = await open(browser, VIEWER, 390, 844)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await expect(page.getByTestId('payment-tables-banner')).toContainText('Main bar')
   // The tags are text: never a control that would be refused.
@@ -172,6 +183,7 @@ test('an older sign-in asks for the password, then the tag goes through; the hin
 }) => {
   const { context, page } = await open(browser, OWNER, 390, 844)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('payment-tables-banner')).toContainText('Main bar')
   runScript('./e2e/payment-tables-state.ts', 'old-sign-in', OWNER)
 
@@ -195,6 +207,7 @@ test('a member with the venue’s Owner role can tag a table; their menu holds n
 }) => {
   const { context, page } = await open(browser, VENUE_OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   // Not an owner or admin of the organisation: no card menu (codes, Hide, Delete) at all.
   await expect(page.getByTestId('table-menu')).toHaveCount(0)
@@ -212,6 +225,7 @@ test('a POS venue whose POS can’t take payments shows none of it', async ({ br
   await expect(page).toHaveURL(/\/venues\/vn_[^/?]+/)
   const demoVenue = new URL(page.url()).pathname.split('/')[2] ?? ''
   await page.goto(`/venues/${demoVenue}/tables`)
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await expect(page.getByTestId('payment-tables-banner')).toHaveCount(0)
   await expect(page.getByTestId('table-bar')).toHaveCount(0)

@@ -161,6 +161,10 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'guarded: the request goes only while no row of this kind names it (`not exists`)',
   'song_supports.song_supports_request_fk':
     'guarded: the request goes only while no row of this kind names it (`not exists`)',
+  // The one key a request holds into itself: a greeting order names the song it asks to be read
+  // with (D203), and both rows are requests of the same night.
+  'song_requests.song_requests_attached_to_fk':
+    'guarded: the song goes only while no greeting of ours asks to be read with it (`not exists`)',
   // `songs`, erased by `purgeCatalogue` (#522, D174): the catalogue belongs to no venue, and a row goes 30 days after it was last taken from the service.
   'song_cooldowns.song_cooldowns_song_fk':
     "guarded: `purgeCatalogue` asks every organisation in its own transaction which songs are referred to and erases none of those (a system transaction sees no venue's rows)",

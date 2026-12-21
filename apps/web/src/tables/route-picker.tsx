@@ -24,6 +24,14 @@ import { useRun } from './use-run'
 /** The value of the item that takes the choice away: a menu id is never this. */
 const INHERIT = '__inherit__'
 
+/**
+ * The trigger of both pickers (menu and pay first), defined once so they line up: the width of the
+ * column up to 24rem whatever the chosen value, and a long value wraps instead of widening the card
+ * or being cut off.
+ */
+export const PICKER_TRIGGER_CLASS =
+  'h-auto w-full max-w-96 min-w-0 py-1.5 text-left whitespace-normal data-[size=sm]:h-auto data-[size=sm]:min-h-8 phone:data-[size=sm]:h-auto phone:data-[size=sm]:min-h-11 *:data-[slot=select-value]:line-clamp-none'
+
 export type RouteTarget = { readonly areaId: string } | { readonly tableId: string }
 
 export function RoutePicker({
@@ -97,7 +105,7 @@ export function RoutePicker({
           <Select value={value ?? INHERIT} onValueChange={choose} disabled={pending}>
             <SelectTrigger
               size="sm"
-              className="max-w-full min-w-0"
+              className={PICKER_TRIGGER_CLASS}
               aria-label={t('label', { target: targetName })}
               aria-describedby={fallback === null ? undefined : noteId}
               data-testid="route-select"

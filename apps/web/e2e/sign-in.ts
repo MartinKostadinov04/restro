@@ -67,6 +67,14 @@ export async function leaveRoomForSignIn(page: Page) {
  */
 export const LANDS_ANYWHERE = /\/venues(\/vn_[^/?]+\/(studio|tonight|reservations)(\?.*)?)?$/
 
+/**
+ * Where a plain member whose only role is a reader's at exactly one venue lands (D141, #1121): that
+ * venue's Studio, since a role that only reads opens neither Reservations nor Tonight. The login
+ * form goes to `/venues` and the server sends them on from there, so `/venues` is only an address
+ * the page passes through: a spec that expected it passed only when it read the address in time.
+ */
+export const LANDS_IN_ONE_VENUE = /\/venues\/vn_[^/?]+\/studio$/
+
 export type SignInOptions = {
   /** The address the person lands on once signed in; what the spec used to expect. */
   lands?: RegExp

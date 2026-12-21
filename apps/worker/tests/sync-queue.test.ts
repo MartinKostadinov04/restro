@@ -176,13 +176,16 @@ describe.skipIf(!hasDatabase)('sync jobs on pg-boss', () => {
       expect(jobs[1]?.state).toBe('created')
       expect(jobs[1]?.singleton_key).toMatch(new RegExp(`^${job.singletonKey}:later:\\d+$`))
       expect(jobs[1]?.in_a_minute).toBe(true)
-      const [run] = await world.query<{ status: string; error_summary: string }>(
-        `select status, error_summary from restro.job_runs
+      const [run] = await world.query<{
+        status: string
+        details: { note_codes?: { code: string; count?: number }[] } | null
+      }>(
+        `select status, details from restro.job_runs
          where integration_id = $1 and kind = 'barsy_full_pull'`,
         [world.integrationId],
       )
       expect(run?.status).toBe('completed')
-      expect(run?.error_summary).toContain('queued again')
+      expect(run?.details?.note_codes).toEqual([{ code: 'full_read_deferred', count: 60 }])
     } finally {
       await held.release()
       // Leave the queue as the next test expects it.
@@ -357,6 +360,8 @@ describe('buildJobs', () => {
       JOB_NAMES.songDoorTick,
       // The daily sweep of expired pairing pointers (#873), database only.
       JOB_NAMES.pairingPointerSweep,
+      // The hourly sweep of stuck job runs (#821), database only.
+      JOB_NAMES.jobRunsSweep,
       // The floor reading (#71) needs no sealing keys: the simulated POS has no credentials.
       JOB_NAMES.floorRead,
       JOB_NAMES.floorReadTick,
@@ -384,6 +389,8 @@ describe('buildJobs', () => {
       JOB_NAMES.publishBooking,
       // The song queue file (#525) is published from the database alone, like the booking file.
       JOB_NAMES.publishSongQueue,
+      // The deleted venues' guest files (#819), from the database and the store alone.
+      JOB_NAMES.publishWithdrawTick,
       // The provider notices (#108) need no POS and no sealing key.
       JOB_NAMES.providerNotices,
       JOB_NAMES.walletDomain,
@@ -430,6 +437,8 @@ describe('buildJobs', () => {
       JOB_NAMES.songDoorTick,
       // The daily sweep of expired pairing pointers (#873), database only.
       JOB_NAMES.pairingPointerSweep,
+      // The hourly sweep of stuck job runs (#821), database only.
+      JOB_NAMES.jobRunsSweep,
       JOB_NAMES.barsyConnect,
       JOB_NAMES.barsyFullPull,
       JOB_NAMES.barsyIncremental,
@@ -459,6 +468,8 @@ describe('buildJobs', () => {
       JOB_NAMES.publishOrganizationIndex,
       JOB_NAMES.publishBooking,
       JOB_NAMES.publishSongQueue,
+      // The deleted venues' guest files (#819), from the database and the store alone.
+      JOB_NAMES.publishWithdrawTick,
       JOB_NAMES.providerNotices,
       JOB_NAMES.walletDomain,
       JOB_NAMES.guestEmail,

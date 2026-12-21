@@ -94,6 +94,8 @@ export function PayingPanel({
   const [minText, setMinText] = useState('')
   const [minProblem, setMinProblem] = useState<'low' | 'high' | 'bad' | null>(null)
   const returned = useRef(false)
+  // Enter or Escape has answered: the blur of the field going away is no second answer.
+  const minAnswered = useRef(false)
   // The form's link timed out: shown once, then the address is cleaned like the return's.
   const [expiredSeen] = useState(connection === 'refresh')
 
@@ -157,7 +159,26 @@ export function PayingPanel({
   function startMin() {
     setMinText(minorToDecimal(view.minCardMinor ?? view.providerMinimumMinor))
     setMinProblem(null)
+    minAnswered.current = false
     setEditingMin(true)
+  }
+
+  function cancelMin() {
+    minAnswered.current = true
+    setEditingMin(false)
+  }
+
+  /**
+   * Leaving the field keeps what was typed, as the cap's field does (RR-58): a change saves as Enter
+   * does, and one that is no amount stays there with its problem shown. Only Escape discards it.
+   */
+  function leaveMin() {
+    if (minAnswered.current) return
+    if (minText.trim() === minorToDecimal(view.minCardMinor ?? view.providerMinimumMinor)) {
+      setEditingMin(false)
+      return
+    }
+    saveMin()
   }
 
   function saveMin() {
@@ -171,6 +192,7 @@ export function PayingPanel({
     }
     if (minor < view.providerMinimumMinor) return setMinProblem('low')
     if (minor > MIN_CARD_MAX_MINOR) return setMinProblem('high')
+    minAnswered.current = true
     setEditingMin(false)
     if (minor !== view.minCardMinor) setMin(minor)
   }
@@ -180,6 +202,9 @@ export function PayingPanel({
   const connected = state === 'connected'
   const connecting = state === 'connecting'
   const never = state === null || state === 'disconnected'
+  // No account row at all: `tickCheck` refuses a tick then (`account_missing`), so the two owner
+  // ticks wait for Connect (#1129). A left account still has its row, so they stay ordinary there.
+  const noAccount = state === null
   const providerAsks =
     connected && view.checks.find((standing) => standing.check === 'cardPayments')?.passed === false
   const missing = view.payingOn ? [] : missingItems(view)
@@ -328,14 +353,17 @@ export function PayingPanel({
                         ? t('pa_m_till', { source: view.source })
                         : t('pa_m_emails', provider)
                     }
-                    // The emails tick says what it turns off; song requests are the one thing it
-                    // does not cover, which the owner must not have to find out from a guest
-                    // (#883, D189).
+                    // Before an account exists the connect hint is the only line. After, the emails
+                    // tick says what it turns off; song requests are the one thing it does not
+                    // cover, which the owner must not have to find out from a guest (#883, D189).
                     hint={
-                      item === 'receiptEmailsOff' && songNote
-                        ? t('pa_m_emails_d', provider)
-                        : undefined
+                      noAccount
+                        ? t('pa_m_after_connect', provider)
+                        : item === 'receiptEmailsOff' && songNote
+                          ? t('pa_m_emails_d', provider)
+                          : undefined
                     }
+                    waiting={noAccount}
                     can={can}
                     pending={pending}
                     onChange={(done) => tick(item, done)}
@@ -431,11 +459,9 @@ export function PayingPanel({
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') saveMin()
-                  if (event.key === 'Escape') setEditingMin(false)
+                  if (event.key === 'Escape') cancelMin()
                 }}
-                onBlur={() => {
-                  if (minProblem === null) setEditingMin(false)
-                }}
+                onBlur={leaveMin}
               />
             ) : (
               <div className="flex flex-wrap items-center gap-2">
@@ -568,6 +594,7 @@ function MissingTick({
   check,
   label,
   hint,
+  waiting = false,
   can,
   pending,
   onChange,
@@ -575,6 +602,8 @@ function MissingTick({
   check: AnyOwnerTick
   label: string
   hint?: string | undefined
+  /** No account yet: the tick is shown but cannot be ticked. */
+  waiting?: boolean
   can: boolean
   pending: boolean
   onChange: (done: boolean) => void
@@ -596,7 +625,7 @@ function MissingTick({
       <Checkbox
         id={id}
         checked={false}
-        disabled={pending}
+        disabled={pending || waiting}
         onCheckedChange={(value) => onChange(value === true)}
         className="mt-0.5"
         {...(hint === undefined ? {} : { 'aria-describedby': hintId })}

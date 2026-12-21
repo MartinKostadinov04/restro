@@ -603,6 +603,27 @@
       "when": 1796967701825,
       "tag": "0085_share_ended_refund",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1796988795415,
+      "tag": "0086_greeting_order_attachment",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797346337030,
+      "tag": "0087_one_greeting_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797607455798,
+      "tag": "0088_drop_greeting_share",
+      "breakpoints": true
     }
   ]
 }

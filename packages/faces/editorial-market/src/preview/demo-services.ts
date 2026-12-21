@@ -165,8 +165,6 @@ const sum = (amounts: readonly number[]) =>
   amounts.reduce((total, amount) => addMinor(total, amount), 0)
 const billMinor = (sentOrders: readonly SentOrder[]) =>
   sum(sentOrders.flatMap((r) => r.lines.map(lineTotal)))
-const mineMinor = (sentOrders: readonly SentOrder[]) =>
-  billMinor(sentOrders.filter((sentOrder) => sentOrder.origin === 'guest'))
 
 /** The demo store as the state a face draws. */
 function stateOf(store: Store, view: ViewModel): ServiceState {

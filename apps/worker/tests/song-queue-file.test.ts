@@ -19,9 +19,21 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { LocalPublishStore, songQueuePath } from '@restro/assets'
-import { JOB_NAMES, newId, SONG_QUEUE_MERGE_SECONDS, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
-import { applyService, type ServiceCommand, type ServiceContext } from '@restro/core/service'
+import {
+  JOB_NAMES,
+  newId,
+  SONG_QUEUE_MERGE_SECONDS,
+  SongQueueFileSchema,
+  type VenueId,
+} from '@restro/core'
+import { archiveVenue, provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
+import {
+  applyService,
+  forbiddenPaths,
+  hasOpenPrepayment,
+  type ServiceCommand,
+  type ServiceContext,
+} from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -127,14 +139,14 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     return { songRequestId, sessionHash, songId, providerRef: `ref-${songId}` }
   }
 
-  /** Runs the real `publish-song-queue` handler for this venue. */
-  async function runQueueJob() {
+  /** Runs the real `publish-song-queue` handler for this venue, as this test's tenant by default. */
+  async function runQueueJob(asTenant: string = tenantId) {
     const job = jobs.get(JOB_NAMES.publishSongQueue)
     if (!job) throw new Error('no publish-song-queue job')
     const item = {
       id: newId('jb'),
       name: JOB_NAMES.publishSongQueue,
-      data: { tenantId, venueId },
+      data: { tenantId: asTenant, venueId },
       signal: new AbortController().signal,
       retryCount: 0,
     } as unknown as Job<object>
@@ -142,14 +154,9 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
   }
 
   const filePath = () => path.join(root, songQueuePath(venueId))
+  /** The file as the guests read it: parsed with the real schema, which is strict at both levels. */
   const published = async () =>
-    JSON.parse(await readFile(filePath(), 'utf8')) as {
-      venue_id: string
-      service_date: string
-      with_dj: { id: string; title: string; place: number | null; name: string | null }[]
-      waiting: { id: string; title: string; place: number | null; name: string | null }[]
-      waiting_total: number
-    }
+    SongQueueFileSchema.parse(JSON.parse(await readFile(filePath(), 'utf8')))
 
   beforeAll(async () => {
     db = await createTestDatabase()
@@ -206,15 +213,13 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     await apply({
       type: 'song_prices.set',
       requestMinor: PRICE_MINOR,
-      tiedGreetingMinor: null,
-      freeGreetingMinor: null,
+      greetingMinor: null,
     } as unknown as ServiceCommand)
     await apply({
       type: 'song_settings.set',
       requestsOn: true,
       showGuestNames: true,
-      tiedGreetingsOn: false,
-      freeStandingGreetingsOn: false,
+      greetingsOn: false,
       releaseMinutes: 90,
       sameSongMinutes: 0,
     } as unknown as ServiceCommand)
@@ -239,7 +244,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     expect(file.service_date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   })
 
-  it("carries a guest's ask to the file, with his place and nothing of the backend in it", async () => {
+  it("carries a guest's ask to the file, with their place and nothing of the backend in it", async () => {
     const first = await ask('Dancing Queen', 'ABBA', 'Мартин')
     const second = await ask('Take On Me', 'a-ha')
     await runQueueJob()
@@ -251,6 +256,8 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     expect(file.waiting[0]).toMatchObject({ id: second.songRequestId, place: 1, name: null })
     expect(file.waiting_total).toBe(1)
 
+    // Six opaque values: a byte search finds one anywhere, even inside a longer string, and a value
+    // this long cannot turn up in a random id by chance.
     const bytes = await readFile(filePath(), 'utf8')
     for (const secret of [
       tenantId,
@@ -259,10 +266,22 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
       first.songId,
       second.songId,
       first.providerRef,
-      String(PRICE_MINOR),
     ]) {
       expect(bytes, secret).not.toContain(secret)
     }
+    // The amount is a short number, so the byte search would fire on any id that holds "500". It is
+    // looked for as the publisher looks for it before it writes: by equality, with the path reported.
+    expect(forbiddenPaths(file, new Set([String(PRICE_MINOR)]))).toEqual([])
+    // `forbiddenPaths` walks strings only. The strict schema is what keeps an amount out of the file;
+    // this says it out loud for a number.
+    const numbers: number[] = []
+    const collect = (member: unknown): void => {
+      if (typeof member === 'number') numbers.push(member)
+      else if (Array.isArray(member)) member.forEach(collect)
+      else if (typeof member === 'object' && member !== null) Object.values(member).forEach(collect)
+    }
+    collect(file)
+    expect(numbers).not.toContain(PRICE_MINOR)
   })
 
   it('is put only when its bytes differ', async () => {
@@ -342,5 +361,23 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     await apply({ type: 'song_settings.set', requestsOn: false } as unknown as ServiceCommand)
     await runQueueJob()
     expect(await published()).toMatchObject({ with_dj: [], waiting: [], waiting_total: 0 })
+  })
+
+  it("removes a deleted venue's file, names and all, and only for the venue's own tenant (#1111)", async () => {
+    await apply({ type: 'song_settings.set', requestsOn: true } as unknown as ServiceCommand)
+    await runQueueJob()
+    expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
+
+    // A job naming this venue under another tenant finds no venue: the file is not its to remove.
+    await runQueueJob(newId('tn'))
+    expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
+
+    // Deleted (archived, D76): the delete action queues this job, and the file goes.
+    await archiveVenue(pool, tenantId, venueId, { openPrepayments: hasOpenPrepayment })
+    await runQueueJob()
+    expect(await store.get(songQueuePath(venueId))).toBeNull()
+    // Run again (the night's sweep queues it too): nothing is written back.
+    await runQueueJob()
+    expect(await store.get(songQueuePath(venueId))).toBeNull()
   })
 })

@@ -25,30 +25,49 @@
 import { randomBytes } from 'node:crypto'
 
 import { createAssetStore, createBackupStore, createPublishStore } from '@restro/assets'
+import type { ProducedJobName } from '@restro/core'
 
 import { ConfigError, requireSealKeys, type SealKeys, type WorkerConfig } from '../config'
-import { paymentProviders } from '../connectors'
+import { PAYMENT_PROVIDER_SETTINGS, paymentProviders } from '../connectors'
 import { createResendSender } from '../email/sender'
 import type { Logger } from '../logger'
 import { createAlertJobs, telegramClientOf } from './alerts'
-import { createBarsyJobs } from './barsy'
-import { createCatalogueUploadJob } from './catalogue-upload'
-import { createConnectionJobs } from './connection'
+import {
+  assetFetchQueue,
+  connectQueue,
+  createBarsyJobs,
+  fullPullQueue,
+  incrementalQueue,
+  placesReadQueue,
+} from './barsy'
+import { catalogueUploadQueue, createCatalogueUploadJob } from './catalogue-upload'
+import { connectionProbeQueue, createConnectionJobs } from './connection'
 import { createDbBackupJob, pgDump } from './db-backup'
-import { createFloorJobs } from './floor'
-import { createGuestEmailJob } from './guest-email'
-import { createIdleCheckJobs } from './idle-check'
-import { createSendJobs } from './order-send'
+import { createFloorJobs, floorReadQueue } from './floor'
+import { createGuestEmailJob, guestEmailQueue } from './guest-email'
+import { connectionIdleCheckQueue, createIdleCheckJobs } from './idle-check'
+import { jobRunsSweep } from './job-runs-sweep'
+import { createSendJobs, orderSendQueue } from './order-send'
 import { orderTidyTick } from './order-tidy'
 import { pairingPointerSweep } from './pairing-pointer-sweep'
 import { createPaymentRecoveryJob } from './payment-recovery'
 import { createNightlyRefundJob } from './payment-refund-nightly'
 import { createPaymentRefundJob } from './payment-refunds'
-import { createPaymentJobs } from './payments'
+import { createPaymentJobs, paymentCheckQueue, paymentPrepareQueue } from './payments'
 import { createProviderNoticesJob } from './provider-notices'
-import { createPublishJobs } from './publish'
-import { createPurgeJobs } from './purge'
-import { createReadingJobs } from './readings'
+import {
+  assetVariantsQueue,
+  createPublishJobs,
+  publishBookingQueue,
+  publishFilesQueue,
+  publishLiveQueue,
+  publishMenuQueue,
+  publishOrganizationIndexQueue,
+  publishSongQueueQueue,
+  publishTableTokensQueue,
+} from './publish'
+import { createPurgeJobs, purgeVenueQueue } from './purge'
+import { createReadingJobs, tableReadQueue } from './readings'
 import { createSealTableCodesJob } from './seal-table-codes'
 import { createServiceDayJob, serviceDayTick } from './service-day'
 import { createPreOpeningJobs, serviceHoursTick } from './service-hours'
@@ -56,7 +75,7 @@ import { songDoorTick } from './song-door'
 import { songNightTick } from './song-nights'
 import { hasMusicKey, songRefreshJob } from './song-refresh'
 import { createStockJobs } from './stock'
-import type { JobDefinition } from './types'
+import type { JobDefinition, QueueDefinition } from './types'
 import { createWalletDomainJob } from './wallet-domain'
 import { workerHeartbeat } from './worker-heartbeat'
 
@@ -68,6 +87,7 @@ export const jobs: readonly JobDefinition[] = [
   songNightTick,
   songDoorTick,
   pairingPointerSweep,
+  jobRunsSweep,
 ]
 
 /** Every job this worker runs: the fixed ones, the publish jobs, and the sync jobs when the keys are set. */
@@ -275,4 +295,132 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     ...backupJobs,
     ...sealJobs,
   ]
+}
+
+// --- the queues the web app sends to (#1021) -------------------------------------------------
+
+/**
+ * The worker settings a job the web app sends may need to run, as `buildJobs` reads them: true
+ * when the setting is there. Only whether each is set, never a value.
+ */
+export interface JobSettings {
+  readonly sealKeys: boolean
+  readonly posSync: boolean
+  readonly send: boolean
+  readonly billIdKey: boolean
+  readonly paymentProvider: boolean
+  readonly catalogueUpload: boolean
+  readonly purge: boolean
+}
+
+/** Which of the settings `buildJobs` reads are set. `paymentProvider`: `hasPaymentProvider()`. */
+export function jobSettingsOf(config: WorkerConfig, paymentProvider: boolean): JobSettings {
+  return {
+    sealKeys: config.seal !== null && config.seal !== undefined,
+    posSync: config.posSync,
+    send: config.send,
+    billIdKey: (config.billIdKey ?? null) !== null,
+    paymentProvider,
+    catalogueUpload: (config.catalogueUpload ?? null) !== null,
+    purge: (config.purgeDatabaseUrl ?? null) !== null,
+  }
+}
+
+/** What a job needs to run beside the database: the names of the settings it lacks, or none. */
+type Needs = (settings: JobSettings) => readonly string[]
+
+function lacking(...settings: readonly (readonly [set: boolean, name: string])[]): string[] {
+  return settings.filter(([set]) => !set).map(([, name]) => name)
+}
+
+const SEAL_KEYS = 'SEAL_PUBLIC_KEY and SEAL_PRIVATE_KEY'
+
+/** Every worker runs it. */
+const always: Needs = () => []
+/** The sync jobs: the sealing keys open the integrations' credentials, and they read a POS. */
+const syncNeeds: Needs = (s) => lacking([s.sealKeys, SEAL_KEYS], [s.posSync, 'WORKER_POS_SYNC=on'])
+const floorNeeds: Needs = (s) => lacking([s.posSync, 'WORKER_POS_SYNC=on'])
+const readingNeeds: Needs = (s) =>
+  lacking([s.posSync, 'WORKER_POS_SYNC=on'], [s.billIdKey, 'BILL_ID_KEY'])
+const paymentNeeds: Needs = (s) =>
+  lacking([s.posSync, 'WORKER_POS_SYNC=on'], [s.paymentProvider, PAYMENT_PROVIDER_SETTINGS])
+const sendNeeds: Needs = (s) => lacking([s.send, 'WORKER_SEND=on'])
+const connectionNeeds: Needs = (s) =>
+  lacking([s.send || s.posSync, 'WORKER_SEND=on or WORKER_POS_SYNC=on'])
+const uploadNeeds: Needs = (s) => lacking([s.catalogueUpload, 'CATALOGUE_IMPORT_DIR'])
+const purgeNeeds: Needs = (s) => lacking([s.purge, 'DATABASE_URL_PURGE'])
+
+/** A job the web app sends: its queue (the same constant its definition spreads) and its needs. */
+export interface ProducedQueue {
+  readonly queue: QueueDefinition<ProducedJobName>
+  readonly needs: Needs
+}
+
+/** The names of `JOB_PAYLOADS` a list of produced queues leaves out. */
+type Uncovered<List extends readonly ProducedQueue[]> = Exclude<
+  ProducedJobName,
+  List[number]['queue']['name']
+>
+
+/** The list, refused by the compiler while a job the web app can send is missing from it. */
+function everyProducedJob<const List extends readonly ProducedQueue[]>(
+  list: List &
+    ([Uncovered<List>] extends [never] ? unknown : { readonly missing: Uncovered<List> }),
+): readonly ProducedQueue[] {
+  return list
+}
+
+/**
+ * Every job the web app can send (`ProducedJobName`, `JOB_PAYLOADS` in core/jobs.ts), with what
+ * it needs to run. The worker creates each one's queue and dead-letter queue at start, with the
+ * options of the job's own definition, also where its settings keep it from running the job: the
+ * web app sends inside the caller's transaction, so a missing queue would fail the owner's action
+ * (#1021). Its sent jobs then wait until a worker with the setting runs them. The needs mirror
+ * `buildJobs` above; jobs/produced-queues.test.ts holds the two in step.
+ */
+export const PRODUCED_QUEUES: readonly ProducedQueue[] = everyProducedJob([
+  { queue: connectQueue, needs: syncNeeds },
+  { queue: fullPullQueue, needs: syncNeeds },
+  { queue: incrementalQueue, needs: syncNeeds },
+  { queue: placesReadQueue, needs: syncNeeds },
+  { queue: assetFetchQueue, needs: syncNeeds },
+  { queue: floorReadQueue, needs: floorNeeds },
+  { queue: tableReadQueue, needs: readingNeeds },
+  { queue: paymentPrepareQueue, needs: paymentNeeds },
+  { queue: paymentCheckQueue, needs: paymentNeeds },
+  { queue: orderSendQueue, needs: sendNeeds },
+  { queue: connectionProbeQueue, needs: connectionNeeds },
+  { queue: connectionIdleCheckQueue, needs: connectionNeeds },
+  { queue: catalogueUploadQueue, needs: uploadNeeds },
+  { queue: purgeVenueQueue, needs: purgeNeeds },
+  { queue: publishMenuQueue, needs: always },
+  { queue: publishFilesQueue, needs: always },
+  { queue: publishLiveQueue, needs: always },
+  { queue: assetVariantsQueue, needs: always },
+  { queue: publishTableTokensQueue, needs: always },
+  { queue: publishOrganizationIndexQueue, needs: always },
+  { queue: publishBookingQueue, needs: always },
+  { queue: publishSongQueueQueue, needs: always },
+  { queue: guestEmailQueue, needs: always },
+])
+
+/** A queue the worker creates for a job it does not run, and the settings that job lacks here. */
+export interface IdleQueue {
+  readonly queue: QueueDefinition<ProducedJobName>
+  readonly needs: readonly string[]
+}
+
+/**
+ * The produced jobs missing from `running`, each with the settings it lacks. `settings` null (a
+ * job list the caller chose, as the tests and the e2e harnesses pass): no setting is named.
+ */
+export function idleQueues(
+  running: readonly { readonly name: string }[],
+  settings: JobSettings | null,
+): IdleQueue[] {
+  const names = new Set(running.map((job) => job.name))
+  return PRODUCED_QUEUES.filter(({ queue }) => !names.has(queue.name)).map(({ queue, needs }) => ({
+    queue,
+    needs: settings === null ? [] : needs(settings),
+  }))
 }

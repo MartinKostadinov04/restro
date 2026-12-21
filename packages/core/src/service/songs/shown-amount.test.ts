@@ -1,18 +1,18 @@
-// What a guest is shown as held (#735; rule 8): the `song_supports` row's amount, once, never that
-// amount plus the greeting's share, which it already holds. Pure; the same figure against the
-// database is proved in `greetings.test.ts`.
+// What a guest is shown as held (#735; rule 8): the `song_supports` row's amount, once, and never
+// that amount added to anything. Since D203 a greeting is its own order with its own row and its
+// own hold, so there is no share of another row's money to add to it either. Pure; the same figure
+// against the database is proved in `greetings.test.ts`.
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { shownMinorOf } from './guest'
 
 describe('the amount a guest is shown for a request', () => {
-  it('is the hold itself for a song with a greeting, at prices that cannot match by chance', () => {
-    // A song at 5.00 with a 2.00 greeting holds 7.00 (ask.ts: request + greeting), not 9.00.
+  it('is the hold itself for a song, at a price that cannot match by chance', () => {
     expect(shownMinorOf({ isFree: false, supportAmount: 700 })).toBe(700)
   })
 
-  it('is the greeting alone for a free-standing greeting, not double it', () => {
+  it('is the hold itself for a greeting order, not double it', () => {
     expect(shownMinorOf({ isFree: false, supportAmount: 200 })).toBe(200)
   })
 

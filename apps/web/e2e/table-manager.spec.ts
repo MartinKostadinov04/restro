@@ -2,7 +2,8 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
-import { ADMIN_EMAIL, expectHydrated } from './support'
+import { ADMIN_EMAIL, expectHydrated, expectLayersClosed } from './support'
+import { openTableFolds } from './tables-folds'
 
 // The Table manager's own flows (#961; D194, D195) on a production build, in Bulgarian, against the
 // demo venue with eight POS tables (scripts/seed-tables-e2e.ts): every table starts Not assigned
@@ -48,10 +49,12 @@ async function tokenOf(card: Locator): Promise<string> {
   const thumb = card.getByTestId('qr-thumb')
   // A click before React has hydrated the thumbnail opens nothing.
   await expectHydrated(thumb)
+  // A menu still closing (an area's or a table's "…") would take the Escape below.
+  await expectLayersClosed(page)
   await thumb.click()
   await expect(dialog).toBeVisible()
   const address = (await dialog.getByTestId('qr-dialog-address').textContent()) ?? ''
-  // Escape is heard once the dialog's layer has mounted, which is when focus moves into it.
+  // With no other layer on the page, Escape is the dialog's by the time focus moves into it.
   await expect(page.locator('[data-testid="qr-dialog"]:focus-within')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -89,6 +92,7 @@ let token = ''
 
 test('tags a Not assigned table Guest, and its code shows', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await expect(page.getByTestId('pos-row')).toHaveCount(8)
   await expect(page.getByTestId('new-badge')).toHaveCount(8)
@@ -98,10 +102,14 @@ test('tags a Not assigned table Guest, and its code shows', async () => {
   await expect(row.getByTestId('new-badge')).toHaveText('Нова')
   await expect(row.getByTestId('code-status')).toHaveText('Няма код')
   await row.getByTestId('tag-guest').click()
-  await toast('Маса 1 е отбелязана като „За гости“.')
-
+  // Its area is folded, so the toast says where the table went.
+  await toast(/^Маса 1 вече е в /)
+  // The table's area has no list of cards open yet: its new fold starts closed.
   const card = cardOf('1')
-  await expect(card).toBeVisible()
+  await expect(async () => {
+    await openTableFolds(page)
+    await expect(card).toBeVisible({ timeout: 1000 })
+  }).toPass()
   // A working code has no badge (S5).
   await expect(card.getByTestId('code-status')).toHaveCount(0)
   await expect(card.getByTestId('tag-guest')).toHaveAttribute('aria-pressed', 'true')
@@ -115,6 +123,7 @@ test('tags a Not assigned table Guest, and its code shows', async () => {
 
 test('changes a Guest table’s POS table, and its code stays the same', async () => {
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const card = cardOf('1')
   await card.getByTestId('change-table').click()
   const dialog = page.getByTestId('change-dialog')
@@ -139,6 +148,7 @@ test('changes a Guest table’s POS table, and its code stays the same', async (
 test('counts the tables gone from the POS in one line, and Remove now archives them', async () => {
   runScript('./scripts/seed-tables-e2e.ts', 'gone')
   await page.goto(tabUrl)
+  await openTableFolds(page)
   const line = page.getByTestId('gone-line')
   await expect(line).toContainText('2 маси изчезнаха от barsy.')
   // Gone tables are not listed: tables 5 and 6 were two of the six Not assigned ones.
@@ -158,6 +168,7 @@ test('counts the tables gone from the POS in one line, and Remove now archives t
 
   // Archived, not only hidden: after a reload nobody counts them any more.
   await page.reload()
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await expect(page.getByTestId('gone-line')).toHaveCount(0)
   await expect(page.getByTestId('pos-row')).toHaveCount(4)

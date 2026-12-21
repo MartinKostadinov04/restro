@@ -432,8 +432,9 @@ export interface UpsertPlacesResult {
  * concluded `deleted` archives its table and loses its code (returned in `retiredTokens`), since
  * its sticker must stop working.
  *
- * `places` has no `state_changed_at`; a row is written only when something about it changes, so
- * `updated_at` of a missing place is when it went missing.
+ * A missing place's grace period counts from `missing_since` (#821, T58), set with the writer's
+ * clock when it goes missing and cleared when it is listed again. Not `updated_at`: a trigger sets
+ * that on every write to the row (the mirror's link, the floor read), which would restart it.
  */
 export async function upsertPlaces(
   pool: DbPool,
@@ -504,6 +505,8 @@ export async function upsertPlaces(
           salonWeight,
           isPublic: place.isPublic,
           state: 'active',
+          missingSince: null,
+          missingReads: 0,
           updatedAt: now,
         })
         .where(eq(places.id, row.id))
@@ -517,7 +520,9 @@ export async function upsertPlaces(
       links: stored.map((row) => ({
         key: row.placeId,
         state: row.state as LinkStateName,
-        stateChangedAt: row.updatedAt,
+        // A place gone before `missing_since` was written for this read falls back to its old clock.
+        stateChangedAt:
+          row.state === 'missing' ? (row.missingSince ?? row.updatedAt) : row.updatedAt,
       })),
       now,
     })
@@ -539,7 +544,14 @@ export async function upsertPlaces(
       if (!row) continue
       // A table barsy deleted no longer exists: the mirror archives it and its sticker stops
       // leading anywhere. A merely `missing` table keeps its code, since it may be listed again.
-      await tx.update(places).set({ state: change.to, updatedAt: now }).where(eq(places.id, row.id))
+      await tx
+        .update(places)
+        .set({
+          state: change.to,
+          ...(change.to === 'missing' ? { missingSince: now, missingReads: 1 } : {}),
+          updatedAt: now,
+        })
+        .where(eq(places.id, row.id))
       if (change.to === 'deleted') deleted += 1
       else missing += 1
     }

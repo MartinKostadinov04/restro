@@ -4,7 +4,14 @@
 // data safe for the browser. Reads only; the writes are the server
 // actions in `reservations-actions.ts`, which the service write path checks again. Part 2's values
 // are not read here: no screen shows them (spec #321, decision 9).
-import { guestBookingPath, readModules, serviceDate } from '@restro/core'
+import {
+  guestBookingPath,
+  hoursConfigured,
+  readModules,
+  readOrderingSettings,
+  serviceDate,
+  type VenuePathQuery,
+} from '@restro/core'
 import { organizationAddress } from '@restro/core/apply'
 import {
   type PlanEditorRead,
@@ -14,7 +21,11 @@ import {
 } from '@restro/core/service'
 import type { Venue } from '@restro/db'
 
-import { hoursScreenOf, type SettingsVenueScreen } from '@/components/admin/workspace-tab-defs'
+import {
+  hoursQueryOf,
+  hoursScreenOf,
+  type SettingsVenueScreen,
+} from '@/components/admin/workspace-tab-defs'
 
 import { getPool } from '../db'
 import { defaultQrBaseUrl } from '../env'
@@ -43,6 +54,8 @@ export interface ReservationsView {
    * this one's otherwise), or null with neither module on.
    */
   readonly hoursScreen: SettingsVenueScreen | null
+  /** The query that opens Hours there: `?section=hours` while Ordering's Settings opens on Ordering (#1137). */
+  readonly hoursQuery: VenuePathQuery
   /** True when the person holds `settings.reservations`: otherwise the section is read-only. */
   readonly canChange: boolean
   /** The signed-in person's email, for the password again. */
@@ -104,6 +117,10 @@ export async function loadReservationsView(input: {
     plan,
     prepayment,
     hoursScreen: hoursScreenOf(readModules(input.venue.settings)),
+    hoursQuery: hoursQueryOf(
+      readModules(input.venue.settings),
+      hoursConfigured(readOrderingSettings(input.venue.settings).serviceHours),
+    ),
     canChange: input.canChange,
     email: input.email,
   }

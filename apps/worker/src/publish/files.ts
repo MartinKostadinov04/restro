@@ -146,8 +146,8 @@ async function addressOf(deps: PublishFilesDeps, scope: PublishScope): Promise<V
  * unpublished (D86); null when it is live or missing.
  */
 async function withdrawnCodeOf(
-  deps: PublishFilesDeps,
-  scope: PublishScope,
+  deps: Pick<PublishFilesDeps, 'pool'>,
+  scope: Pick<PublishScope, 'tenantId' | 'venueId'>,
 ): Promise<string | null> {
   const [row] = await withTenant(deps.pool, scope.tenantId, (tx) =>
     tx
@@ -170,8 +170,8 @@ async function withdrawnCodeOf(
  * goes. Nothing there is not an error: a repeated job finds the work done.
  */
 async function withdrawVenueIndex(
-  deps: PublishFilesDeps,
-  scope: PublishScope,
+  deps: Pick<PublishFilesDeps, 'store'>,
+  scope: Pick<PublishScope, 'venueId'>,
   publicId: string,
 ): Promise<PublishFilesResult> {
   const file = venueIndexPath(publicId)
@@ -183,6 +183,21 @@ async function withdrawVenueIndex(
   }
   await deps.store.delete(file)
   return { status: 'withdrawn', publicId, removed: true }
+}
+
+/**
+ * Takes a deleted or unpublished venue's index out of the store, whatever menu it named (#819: the
+ * sweep of deleted venues, which knows no menu). Null when the venue is live or missing: its own
+ * publish looks after its files then, and nothing is removed.
+ */
+export async function withdrawVenueIndexOf(
+  deps: Pick<PublishFilesDeps, 'pool' | 'store'>,
+  scope: Pick<PublishScope, 'tenantId' | 'venueId'>,
+): Promise<Extract<PublishFilesResult, { status: 'withdrawn' }> | null> {
+  const publicId = await withdrawnCodeOf(deps, scope)
+  if (publicId === null) return null
+  const result = await withdrawVenueIndex(deps, scope, publicId)
+  return result.status === 'withdrawn' ? result : null
 }
 
 /**

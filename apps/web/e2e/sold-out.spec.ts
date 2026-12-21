@@ -6,7 +6,7 @@ import pg from 'pg'
 
 import { runScript } from './global-setup'
 import { addressOfVenue } from './menu-path'
-import { signInAs } from './sign-in'
+import { LANDS_IN_ONE_VENUE, signInAs } from './sign-in'
 import { expectHydrated } from './support'
 
 // Sold out tonight, end to end on a production build with the REAL worker running beside it (brief
@@ -214,7 +214,8 @@ test.beforeAll(async ({ browser }) => {
 
   const memberContext = await browser.newContext()
   const memberPage = await memberContext.newPage()
-  await signIn(memberPage, MEMBER_EMAIL)
+  // Their one venue role takes them straight into the venue.
+  await signInAs(memberPage, MEMBER_EMAIL, { lands: LANDS_IN_ONE_VENUE })
   memberState = await memberContext.storageState()
   await memberContext.close()
 })

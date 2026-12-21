@@ -175,6 +175,52 @@ jobs:
           pnpm --filter @restro/web exec playwright test --list --reporter json > "$RUNNER_TEMP/e2e-list.json"
           node scripts/e2e-shards.mjs check "$RUNNER_TEMP/e2e-list.json" 4
 
+      # Nothing else compares packages/db/src/schema.ts with the checked-in drizzle snapshot
+      # (migrations/meta), and some snapshots are written by hand: one that drifts passes its own
+      # pull request and hands the next `db:generate` a wrong diff (#1149). This runs the script a
+      # person runs, `pnpm db:generate` (not drizzle-kit directly, so a flag added to the script is
+      # tested too), and fails when it would write anything (a migration, a snapshot or the journal)
+      # or does not say that nothing needs migrating. It needs no database (drizzle.config.ts has
+      # no credentials).
+      #
+      # Two traps in drizzle-kit 0.31.11, both seen locally. A column change it cannot tell from a
+      # rename asks the person at the keyboard; with no terminal it prints "Interactive prompts
+      # require a TTY terminal" and EXITS 0, writing nothing: so a clean tree alone would pass
+      # exactly the drift that is hardest to see. The step therefore also requires the line
+      # "No schema changes, nothing to migrate". (If a drizzle-kit upgrade rewords that line the
+      # step fails loudly, never green by mistake.) And stdin is /dev/null with a short limit, so a
+      # prompt that did wait would fail fast and legibly instead of holding the job to 15 minutes.
+      # drizzle.config.ts has verbose: true, so a run lists all 82 tables: the output is printed only
+      # on a failure, where the error line inside it is what explains the failure.
+      - name: Schema matches the migration snapshot
+        timeout-minutes: 3
+        working-directory: packages/db
+        run: |
+          out="$RUNNER_TEMP/drizzle-generate.txt"
+          set +e
+          timeout 120 pnpm db:generate < /dev/null > "$out" 2>&1
+          generate_status=$?
+          set -e
+          if [ "$generate_status" -ne 0 ]; then
+            cat "$out"
+            echo "::error::pnpm db:generate exited with $generate_status (124 means it did not finish in 120 seconds, most likely waiting at a prompt). Its output is above."
+            exit 1
+          fi
+          written=$(git status --porcelain --untracked-files=all -- migrations)
+          if [ -n "$written" ]; then
+            cat "$out"
+            echo "$written"
+            git --no-pager diff -- migrations
+            echo "::error::src/schema.ts and the migration snapshot disagree: pnpm db:generate would write the files listed above. Run pnpm db:generate, check what it writes, and commit it with the change."
+            exit 1
+          fi
+          if ! grep -q "No schema changes, nothing to migrate" "$out"; then
+            cat "$out"
+            echo "::error::pnpm db:generate wrote nothing but did not report 'No schema changes, nothing to migrate' (see its output above). A column change it cannot tell from a rename needs a person at a terminal: run pnpm db:generate locally, answer it, and commit what it writes."
+            exit 1
+          fi
+          echo "src/schema.ts and the migration snapshot agree."
+
       - name: Secret scan
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:

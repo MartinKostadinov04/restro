@@ -209,7 +209,7 @@ describe('what the room reads of a request (D165, D162, D164, D171)', () => {
     expect(file.waiting_total).toBe(3)
   })
 
-  it('publishes nothing of a free-standing greeting that reaches it (D167); the read hands it none (D169)', () => {
+  it('publishes nothing of a greeting that reaches it; the read hands it none (D203)', () => {
     const file = filesOf(
       [],
       [

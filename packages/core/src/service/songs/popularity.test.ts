@@ -267,8 +267,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -279,8 +278,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
         // #751's nights are free ones, which a venue may turn on (D162). Every other test in this
         // file asks, first or second, with a price, which this setting does not touch.
         freeRequestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         releaseMinutes: 90,
         // The cooldown is not what this file is about, and a venue may set it to nothing (D171).
         sameSongMinutes: 0,

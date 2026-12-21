@@ -21,6 +21,8 @@ import type { StyleFile } from '../style'
 export const editorialStyle = {
   id: 'editorial',
   departures: [
+    'The strip of section names stays solid page colour while the menu scrolls under it (today a 96 % mix lets the cards show through).',
+    'A menu with no photo draws no layout switch (today it draws one that changes nothing).',
     'The 9–11 px marks, chips, allergen numbers and table label rise to the 12 px floor.',
     'The options under a line of the bill’s sent orders (11.7 px) rise to the 12 px floor.',
     'The Privacy link in the location consent is drawn as a link in the sheet’s writing (underlined, 44 px) instead of the browser’s blue.',

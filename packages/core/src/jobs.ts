@@ -64,6 +64,13 @@ export const JOB_NAMES = {
    */
   publishSongQueue: 'publish-song-queue',
   /**
+   * Scheduled, every hour, and sent by the worker at its start (#819, D76): withdraws the guest
+   * files (the venue index, the table files) of every deleted venue that still has some out. A
+   * deletion queues that work itself; this repairs one whose jobs could not be queued. Not sent by
+   * anyone else.
+   */
+  publishWithdrawTick: 'publish-withdraw-tick',
+  /**
    * Erase one deleted venue now (D83: "Delete permanently"): its own rows, files, codes and
    * tokens (tombstoned). Only the worker's purge job, through the role `restro_purge`.
    */
@@ -280,6 +287,12 @@ export const JOB_NAMES = {
    * Better Auth's own verification rows are its own. Not sent by anyone else.
    */
   pairingPointerSweep: 'pairing-pointer-sweep',
+  /**
+   * Scheduled, hourly, and sent by the worker at its start (#821, T58): fails the runs
+   * (`job_runs`) a stopped or hung worker left `running` past `JOB_RUN_STUCK_AFTER_MS`, with the
+   * note `run_interrupted`. Not sent by anyone else.
+   */
+  jobRunsSweep: 'job-runs-sweep',
 } as const
 
 /** One of the queue names. */

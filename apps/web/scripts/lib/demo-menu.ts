@@ -169,6 +169,15 @@ export const DEMO_ITEMS: readonly DemoItem[] = [
 ]
 
 /** The one item made here, with no barsy counterpart (also in Unsorted): "Owned here". */
+/** A made-up barsy catalogue: its categories, and its articles placed by index into them. */
+export interface DemoCatalogue {
+  readonly sections: readonly DemoSection[]
+  readonly items: readonly DemoItem[]
+}
+
+/** The demo venue's catalogue (Demo Club Sofia's menu). */
+export const DEMO_CATALOGUE: DemoCatalogue = { sections: DEMO_SECTIONS, items: DEMO_ITEMS }
+
 export const DEMO_OWNED_ITEM = {
   name: { bg_BG: 'Лимонада на къщата', en_US: 'House lemonade' } satisfies LocalizedText,
   description: {
@@ -180,14 +189,14 @@ export const DEMO_OWNED_ITEM = {
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
 
 /** The tier-1 records the demo cites: one per category and article, exactly as "barsy" sent them. */
-export function demoSourceRecords(): {
+export function demoSourceRecords(catalogue: DemoCatalogue = DEMO_CATALOGUE): {
   externalType: 'category' | 'article'
   externalId: string
   raw: string
   payload: unknown
 }[] {
   return [
-    ...DEMO_SECTIONS.map((section) => {
+    ...catalogue.sections.map((section) => {
       const payload = {
         fake: true,
         cat_id: Number(section.externalId),
@@ -200,7 +209,7 @@ export function demoSourceRecords(): {
         payload,
       }
     }),
-    ...DEMO_ITEMS.map((item) => {
+    ...catalogue.items.map((item) => {
       const payload = {
         fake: true,
         article_id: Number(item.externalId),
@@ -226,6 +235,8 @@ export interface DemoPullInput {
   readonly categoryRecords: ReadonlyMap<string, string>
   readonly articleRecords: ReadonlyMap<string, string>
   readonly observedAt?: string
+  /** The catalogue the pull reads; the demo venue's own when left out. */
+  readonly catalogue?: DemoCatalogue
 }
 
 /**
@@ -235,6 +246,7 @@ export interface DemoPullInput {
  */
 export function demoPullChangeSet(input: DemoPullInput): ChangeSet {
   const { integrationId, venueId, menuId } = input
+  const { sections, items } = input.catalogue ?? DEMO_CATALOGUE
   const link = (externalType: 'category' | 'article', externalId: string): SourceLink => ({
     integration: integrationId,
     externalType,
@@ -243,7 +255,7 @@ export function demoPullChangeSet(input: DemoPullInput): ChangeSet {
   const venueScope = `venue:${venueId}` as const
   const ops: ChangeSetOp[] = []
 
-  for (const section of DEMO_SECTIONS) {
+  for (const section of sections) {
     const ref = link('category', section.externalId)
     const id = newId('nd')
     // On a second run the createNode and its link collapse onto the node that already exists.
@@ -270,7 +282,7 @@ export function demoPullChangeSet(input: DemoPullInput): ChangeSet {
     )
   }
 
-  for (const item of DEMO_ITEMS) {
+  for (const item of items) {
     const ref = link('article', item.externalId)
     const record = input.articleRecords.get(item.externalId) ?? ''
     const id = newId('nd')
@@ -298,7 +310,7 @@ export function demoPullChangeSet(input: DemoPullInput): ChangeSet {
     )
     if (item.allergens) ops.push(tillField('allergens', [...item.allergens]))
     if (item.section !== null) {
-      const section = DEMO_SECTIONS[item.section]
+      const section = sections[item.section]
       if (!section)
         throw new Error(`demo item ${item.externalId} names a section that is not there`)
       ops.push({

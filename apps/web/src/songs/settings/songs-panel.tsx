@@ -33,10 +33,8 @@ type Answer = Awaited<ReturnType<typeof saveSongSettingsAction>>
 type SwitchKey =
   | 'requestsOn'
   | 'freeRequestsOn'
-  | 'tiedGreetingsOn'
-  | 'freeStandingGreetingsOn'
-  | 'freeTiedGreetingsOn'
-  | 'freeStandaloneGreetingsOn'
+  | 'greetingsOn'
+  | 'freeGreetingsOn'
   | 'showGuestNames'
 
 /** The numbers saved through `song_settings.set`, with the command's own bounds. */
@@ -53,10 +51,8 @@ const BOUNDS: Record<NumberKey | 'awaitingSetSize', { min: number; max: number }
 const NAMES: Record<SwitchKey | NumberKey | 'awaitingSetSize', string> = {
   requestsOn: 'sg_on',
   freeRequestsOn: 'sg_free',
-  tiedGreetingsOn: 'sg_tied_on',
-  freeStandingGreetingsOn: 'sg_alone_on',
-  freeTiedGreetingsOn: 'sg_tied_free',
-  freeStandaloneGreetingsOn: 'sg_alone_free',
+  greetingsOn: 'sg_greet_on',
+  freeGreetingsOn: 'sg_greet_free',
   showGuestNames: 'sg_names',
   autoStopMinutes: 'sg_stop',
   sameSongMinutes: 'sg_same',
@@ -311,25 +307,37 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   /**
    * The venue has set no price, so every request it takes is free (D196). The rows that only mean
    * something beside a price are not shown: the free-requests switch, which is moot where there is
-   * nothing to be free of, and the two greeting prices, since a greeting rides along free and a
-   * price on one would charge for it. The two no-charge switches are the mirror, shown only here,
-   * because beside a price it is the price that decides (#990). The price row says so where the
-   * owner is looking.
+   * nothing to be free of, and the greeting's price, since there is no price row to put it on.
    */
   const noPrice = prices === null
   /**
+   * **The venue's greeting settings** (D203, D204): a greeting is one order at one price, so the
+   * owner has one switch, one price and one give-away switch, and the venue's record has one of
+   * each (migration 0087).
+   */
+  const greetingsOn = settings.greetingsOn
+  const greetingMinor = prices?.greetingMinor ?? null
+  /**
+   * The give-away switch decides something exactly here: with no price for a greeting, the choice
+   * is between giving one away and refusing it, never charging for it (D196). It is the greeting's
+   * own price that says so, not the song's — a venue that charges for songs and has left the
+   * greeting price empty is as much this venue as a price-less one, and reading the song's price
+   * here is what left such a venue's greetings refused with no row on the screen to change it.
+   */
+  const noGreetingPrice = greetingMinor === null
+  /**
    * What the venue last charged for a greeting, where it has taken its price away (#999). An owner
    * who said songs are free tonight did not say forget what a greeting costs, and clearing lost
-   * nothing: the ended price row keeps both amounts. So setting a price again sends these rather
-   * than nulls. Null while a price stands, since `prices` carries them then.
+   * nothing: the ended price row keeps the amount. So setting a price again sends it rather than a
+   * null. Null while a price stands, since `prices` carries it then.
    *
    * **The remembering is this screen's, deliberately, and not `song_prices.set`'s.** A command that
    * substituted remembered values for the nulls it was given would make "take no greeting" and
    * "take what you took before" the same request, and the one write path should mean what it says.
    * The cost of that choice, which the ticket's title hides: a caller that sets a price without
-   * going through this panel still sends nulls, and nothing brings the greeting prices back.
+   * going through this panel still sends nulls, and nothing brings the greeting price back.
    */
-  const before = settings.greetingPricesBefore
+  const before = settings.greetingPriceBefore
 
   /**
    * The refusals this screen words itself. `no_price` is the greeting price asked for with no
@@ -373,32 +381,19 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
 
   /** The prices go together: a change names the one that moved and keeps the others. */
   function setPrices(
-    next: Partial<{
-      requestMinor: number
-      tiedGreetingMinor: number | null
-      freeGreetingMinor: number | null
-    }>,
+    next: Partial<{ requestMinor: number; greetingMinor: number | null }>,
     name: string,
     shown: string,
   ) {
-    const now: {
-      requestMinor: number | null
-      tiedGreetingMinor: number | null
-      freeGreetingMinor: number | null
-    } =
+    const now: { requestMinor: number | null; greetingMinor: number | null } =
       prices === null
         ? {
-            // Setting the price again brings the greeting prices back as they were (#999), and a
+            // Setting the price again brings the greeting price back as it was (#999), and a
             // greeting price the owner cleared on purpose was already none on that row.
             requestMinor: null,
-            tiedGreetingMinor: before?.tiedGreetingMinor ?? null,
-            freeGreetingMinor: before?.freeGreetingMinor ?? null,
+            greetingMinor: before?.greetingMinor ?? null,
           }
-        : {
-            requestMinor: prices.requestMinor,
-            tiedGreetingMinor: prices.tiedGreetingMinor,
-            freeGreetingMinor: prices.freeGreetingMinor,
-          }
+        : { requestMinor: prices.requestMinor, greetingMinor: prices.greetingMinor }
     const merged = { ...now, ...next }
     if (merged.requestMinor === null) {
       // A greeting's price waits for the request's: nothing to price a greeting beside.
@@ -423,8 +418,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   function clearPrice() {
     const now = {
       requestMinor: prices?.requestMinor ?? null,
-      tiedGreetingMinor: prices?.tiedGreetingMinor ?? null,
-      freeGreetingMinor: prices?.freeGreetingMinor ?? null,
+      greetingMinor: prices?.greetingMinor ?? null,
     }
     const was = now.requestMinor
     run(() => clearSongPricesAction({ venueId }), {
@@ -554,103 +548,58 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           pending={pending}
           onChange={(next, revert) => setSwitch('showGuestNames', next, revert)}
         />
-        {/* On at a price-less venue, this switch alone takes no greeting: the ask refuses one
-            unless that kind's no-charge switch is on too, and both are off by default (#990). So
-            where the plain description would promise what the venue does not do, the row says what
-            else is needed. Gated on the kind being on as well, because that is the condition of
-            the row it sends the owner to: tied to its referent, "below" cannot name a row the
-            screen is not drawing. */}
+        {/* **Greetings, in three rows** (D204): the venue takes them, what one costs, and whether
+            one is given away where it costs nothing. One pair of columns behind each of the first
+            and the last, read and written as one until #1089 (see above).
+
+            On at a venue that has set no greeting price, this switch alone takes no greeting: the
+            ask refuses one unless the give-away switch is on too, and both are off by default
+            (#990). So where the plain description would promise what the venue does not do, the
+            row says what else is needed. Those words name the give-away row by its label, so they
+            stand only while greetings are on: that is the row's own condition too. */}
         <SwitchRow
-          id="sg-tied"
-          label={t('sg_tied_on')}
+          id="sg-greet"
+          label={t('sg_greet_on')}
           description={
-            noPrice && settings.tiedGreetingsOn ? t('sg_tied_on_unset_d') : t('sg_tied_on_d')
+            noGreetingPrice && greetingsOn ? t('sg_greet_on_unset_d') : t('sg_greet_on_d')
           }
-          saved={settings.tiedGreetingsOn}
+          saved={greetingsOn}
           can={can}
           pending={pending}
-          onChange={(next, revert) => setSwitch('tiedGreetingsOn', next, revert)}
+          onChange={(next, revert) => setSwitch('greetingsOn', next, revert)}
         />
-        {/* Whether that kind may be given away (D196), directly under the switch that takes it and
-            drawn only while it is on: off, the row says nothing a venue could act on, and the
-            dependency needs no words of its own. And only where a request can be free at all: with
-            no price set every request is, and beside a price only when the venue has opened the
-            free door (`sg-free`, D162), where a guest may choose a free request. There this switch
-            decides exactly one thing, whether a greeting rides along free on that free request
-            (the command reads it on the free path, `free_greeting_not_allowed`). Beside a price
-            with the door shut it decides nothing, because no request is free — the mirror of the
-            greeting price below, which is the row that means something there. The standalone kind
-            (`sg-alone-free`) keeps its price-less gate: the free door is for songs only (#992). */}
-        {(noPrice || settings.freeRequestsOn) && settings.tiedGreetingsOn ? (
-          <SwitchRow
-            id="sg-tied-free"
-            label={t('sg_tied_free')}
-            description={t('sg_tied_free_d')}
-            saved={settings.freeTiedGreetingsOn}
-            can={can}
-            pending={pending}
-            onChange={(next, revert) => setSwitch('freeTiedGreetingsOn', next, revert)}
-          />
-        ) : null}
-        {/* A greeting rides along free where the venue has set no price (D196), so there is no
-            greeting price to set: a set one would charge for the greeting on a free request. */}
+        {/* One price, whether a song is named with the greeting or not (D203). Beside the request's
+            price only: with no price row there is nothing to put a greeting's price on (D196). */}
         {noPrice ? null : (
           <AmountRow
-            id="sg-tied-price"
-            label={t('sg_tied_price')}
-            description={t('sg_greeting_price_d')}
-            savedMinor={prices?.tiedGreetingMinor ?? null}
+            id="sg-greet-price"
+            label={t('sg_greet_price')}
+            description={t('sg_greet_price_d')}
+            savedMinor={greetingMinor}
             optional
             currency={view.currency}
             can={can}
             pending={pending}
             onSave={(minor) =>
-              setPrices({ tiedGreetingMinor: minor }, t('sg_tied_price'), amount(minor))
+              setPrices({ greetingMinor: minor }, t('sg_greet_price'), amount(minor))
             }
           />
         )}
-        {/* The same for the kind sent on its own, on the same condition and for the same reason. */}
-        <SwitchRow
-          id="sg-alone"
-          label={t('sg_alone_on')}
-          description={
-            noPrice && settings.freeStandingGreetingsOn
-              ? t('sg_alone_on_unset_d')
-              : t('sg_alone_on_d')
-          }
-          saved={settings.freeStandingGreetingsOn}
-          can={can}
-          pending={pending}
-          onChange={(next, revert) => setSwitch('freeStandingGreetingsOn', next, revert)}
-        />
-        {/* The same, for the kind sent on its own: its kind on, and no price set. */}
-        {noPrice && settings.freeStandingGreetingsOn ? (
+        {/* Whether a greeting is given away, drawn only where the greeting's price is empty and
+            greetings are on: with a price the price decides, and with greetings off the row says
+            nothing a venue could act on (#990, D196). Gated on the greeting's own price and not
+            the request's, for the reason `noGreetingPrice` gives above (#1135). */}
+        {noGreetingPrice && greetingsOn ? (
           <SwitchRow
-            id="sg-alone-free"
-            label={t('sg_alone_free')}
-            description={t('sg_alone_free_d')}
-            saved={settings.freeStandaloneGreetingsOn}
+            id="sg-greet-free"
+            label={t('sg_greet_free')}
+            description={t('sg_greet_free_d')}
+            saved={settings.freeGreetingsOn}
             can={can}
             pending={pending}
-            onChange={(next, revert) => setSwitch('freeStandaloneGreetingsOn', next, revert)}
+            onChange={(next, revert) => setSwitch('freeGreetingsOn', next, revert)}
           />
         ) : null}
-        {/* As the tied greeting's price: nothing to price a greeting beside (D196). */}
-        {noPrice ? null : (
-          <AmountRow
-            id="sg-alone-price"
-            label={t('sg_alone_price')}
-            description={t('sg_greeting_price_d')}
-            savedMinor={prices?.freeGreetingMinor ?? null}
-            optional
-            currency={view.currency}
-            can={can}
-            pending={pending}
-            onSave={(minor) =>
-              setPrices({ freeGreetingMinor: minor }, t('sg_alone_price'), amount(minor))
-            }
-          />
-        )}
       </div>
       {runner.dialog}
     </div>

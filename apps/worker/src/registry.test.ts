@@ -6,7 +6,13 @@ import { describe, expect, it } from 'vitest'
 import { WorkerStatus } from './health'
 import { defineJob, type JobDefinition, type WorkerContext } from './jobs/types'
 import { createLogger } from './logger'
-import { assertValidJobs, deadLetterName, JobFailedError, registerJobs } from './registry'
+import {
+  assertValidJobs,
+  createIdleQueues,
+  deadLetterName,
+  JobFailedError,
+  registerJobs,
+} from './registry'
 
 const SECRET = 'jane.doe@example.com'
 
@@ -284,6 +290,61 @@ describe('a queue whose policy changed (#286)', () => {
     expect(calls.filter(([method]) => method === 'getQueue' || method === 'deleteQueue')).toEqual(
       [],
     )
+  })
+})
+
+describe('createIdleQueues: the queue of a job this worker does not run (#1021)', () => {
+  const definition = job('payment-prepare', {
+    options: {
+      policy: 'short',
+      previousPolicy: 'stately',
+      queue: { retryLimit: 5, expireInSeconds: 360 },
+      work: { pollingIntervalSeconds: 1 },
+    },
+  })
+  const { handler: _handler, ...queueOnly } = definition
+
+  it('creates the same queues registerJobs creates for the running job, and no worker', async () => {
+    const running = fakeBoss()
+    await registerJobs(running.boss, [definition], (await context()).ctx)
+    const idle = fakeBoss()
+    await createIdleQueues(idle.boss, [queueOnly], [], (await context()).ctx)
+
+    const queueCalls = (calls: Call[]) =>
+      calls.filter(([method]) => method !== 'work' && method !== 'getSchedules')
+    expect(queueCalls(idle.calls)).toEqual(queueCalls(running.calls))
+    expect(idle.calls.map(([method]) => method)).toEqual([
+      'createQueue',
+      'updateQueue',
+      'getQueue',
+      'createQueue',
+      'updateQueue',
+    ])
+    expect(idle.calls).toContainEqual([
+      'createQueue',
+      'payment-prepare',
+      { retryLimit: 5, expireInSeconds: 360, deadLetter: 'payment-prepare.dead', policy: 'short' },
+    ])
+  })
+
+  it('moves a queue still on its previous policy over, as for a running job', async () => {
+    const { boss, calls } = fakeBoss([], {
+      'payment-prepare': 'stately',
+    })
+    await createIdleQueues(boss, [queueOnly], [], (await context()).ctx)
+    expect(calls).toContainEqual(['deleteQueue', 'payment-prepare'])
+  })
+
+  it('refuses a name the running list has, or an invalid one, before calling pg-boss', async () => {
+    const { boss, calls } = fakeBoss()
+    const { ctx } = await context()
+    await expect(createIdleQueues(boss, [queueOnly], [definition], ctx)).rejects.toThrow(
+      /registered twice/,
+    )
+    await expect(
+      createIdleQueues(boss, [{ ...queueOnly, name: 'a.dead' }], [], ctx),
+    ).rejects.toThrow(/reserved/)
+    expect(calls).toEqual([])
   })
 })
 

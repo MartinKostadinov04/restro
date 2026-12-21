@@ -39,11 +39,10 @@ export interface SetSongSettingsRequest {
   readonly autoStopMinutes?: number
   readonly sameSongMinutes?: number
   readonly releaseMinutes?: number
-  readonly tiedGreetingsOn?: boolean
-  readonly freeStandingGreetingsOn?: boolean
-  /** Whether a greeting of that kind may be given at no charge (D196); both off by default. */
-  readonly freeTiedGreetingsOn?: boolean
-  readonly freeStandaloneGreetingsOn?: boolean
+  /** Whether the venue takes greetings at all (D204: one switch over greetings as one kind). */
+  readonly greetingsOn?: boolean
+  /** Whether a greeting may be given at no charge where no price is set (D196); off by default. */
+  readonly freeGreetingsOn?: boolean
   readonly showGuestNames?: boolean
   readonly freeRequestsPerGuest?: number
 }
@@ -53,13 +52,11 @@ export interface SetAwaitingSetSizeRequest {
   readonly awaitingSetSize: number
 }
 
-/** The venue's prices, all three at once: a change writes one new current row (D162 point 4). */
+/** The venue's prices, both at once: a change writes one new current row (D162 point 4). */
 export interface SetSongPricesRequest {
   readonly requestMinor: number
-  /** The price of a greeting tied to a song, or null where the venue takes none (D169). */
-  readonly tiedGreetingMinor: number | null
-  /** The price of a free-standing greeting, or null where the venue takes none (D169). */
-  readonly freeGreetingMinor: number | null
+  /** The price of a greeting order, or null where the venue takes none (D203, D204). */
+  readonly greetingMinor: number | null
 }
 
 /** Writes the venue's song settings, leaving out whatever the call does not name. */
@@ -81,10 +78,8 @@ export async function setSongSettings(
   take('autoStopMinutes')
   take('sameSongMinutes')
   take('releaseMinutes')
-  take('tiedGreetingsOn')
-  take('freeStandingGreetingsOn')
-  take('freeTiedGreetingsOn')
-  take('freeStandaloneGreetingsOn')
+  take('greetingsOn')
+  take('freeGreetingsOn')
   take('showGuestNames')
   take('freeRequestsPerGuest')
   // Requests turn on with no price set: a venue that has set none takes every request free (D196),
@@ -151,8 +146,7 @@ export async function setSongPrices(
   const same =
     current !== null &&
     current.requestMinor === command.requestMinor &&
-    current.tiedGreetingMinor === command.tiedGreetingMinor &&
-    current.freeGreetingMinor === command.freeGreetingMinor &&
+    current.greetingMinor === command.greetingMinor &&
     current.currency === stx.venue.currency
   if (same) {
     return accepted(null, { details: { priceId: current.id, unchanged: true } })
@@ -169,8 +163,7 @@ export async function setSongPrices(
     tenantId: stx.tenantId,
     venueId: stx.venueId,
     requestMinor: command.requestMinor,
-    tiedGreetingMinor: command.tiedGreetingMinor,
-    freeGreetingMinor: command.freeGreetingMinor,
+    greetingMinor: command.greetingMinor,
     currency: stx.venue.currency,
     ...stx.provenance,
   })
@@ -180,8 +173,7 @@ export async function setSongPrices(
     details: {
       priceId,
       requestMinor: command.requestMinor,
-      tiedGreetingMinor: command.tiedGreetingMinor,
-      freeGreetingMinor: command.freeGreetingMinor,
+      greetingMinor: command.greetingMinor,
       currency: stx.venue.currency,
     },
   })

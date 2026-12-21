@@ -136,8 +136,7 @@ describe.skipIf(!hasDatabase)(
         {
           type: 'song_prices.set',
           requestMinor: 500,
-          tiedGreetingMinor: null,
-          freeGreetingMinor: null,
+          greetingMinor: null,
         },
         person(ownerId),
       )

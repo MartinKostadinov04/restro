@@ -4,7 +4,7 @@
 // enlarge; owners and admins only), the name guests see (editable by owners and admins; "from
 // {source}: <number>" beside it when a till gave the table and the name is another one, a number
 // field of its own when the owner made it), whether its code is active, and the menu its code
-// opens and pay first sit behind the card's menu, each in a small dialog; the card shows a line only when the table has its own choice. The card's menu holds every action: create a
+// opens sits behind the card's menu, in a small dialog; the card shows a line only when the table has its own choice. Pay first is a Select on the card under that line, as an area header has it. The card's menu holds every action: create a
 // code, make a new one or turn it off (the last two stop the printed sticker, so they ask first), hide or show the table, move it up or down (and to another
 // area, and delete it, on a venue made by hand). Where a connector takes payments the menu also
 // marks the table as its bar's payment table (it asks first: the table is hidden and its code stops
@@ -125,7 +125,7 @@ export function TableCard({
   const [confirm, setConfirm] = useState<'new' | 'off' | 'delete' | 'payment' | null>(null)
   const [enlarged, setEnlarged] = useState(false)
   // The picker a "…" item opened in a small dialog; focus goes back to the "…" when it closes.
-  const [picking, setPicking] = useState<'menu' | 'payFirst' | null>(null)
+  const [picking, setPicking] = useState<'menu' | null>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
   const shown = row.shownAs ?? t('row.noNumber')
   const paymentTable = usePaymentTable({
@@ -158,17 +158,21 @@ export function TableCard({
   // A working code has no badge: the badge says only when it is not working.
   const codeStatus = hasCode ? (active ? null : 'codePaused') : 'codeNone'
   const targetName = t('route.table', { table: shown })
-  // The pickers sit behind the "…"; the card shows a choice only when the table has its own.
+  // The menu picker sits behind the "…" and the card shows a line only when the table has its own; pay
+  // first is a Select on the card itself.
   const canPickMenu = canManage && !isPaymentTable
   const canPickPayFirst =
     payFirst !== null && row.payFirst !== null && !isPaymentTable && payFirst.canSet
+  // A person without the right keeps the line that says the table has its own choice.
+  const ownPayFirst =
+    payFirst !== null && row.payFirst !== null && !isPaymentTable && !payFirst.canSet
+      ? row.payFirst.own
+      : null
   const ownMenu = isPaymentTable
     ? undefined
     : row.routeMenuId === null
       ? undefined
       : menus.find((menu) => menu.id === row.routeMenuId)
-  const ownPayFirst =
-    payFirst !== null && row.payFirst !== null && !isPaymentTable ? row.payFirst.own : null
 
   function saveName(typed: string) {
     setRenaming(false)
@@ -355,22 +359,12 @@ export function TableCard({
                   {isPaymentTable ? tp('pt_unmark') : tp('pt_mark')}
                 </DropdownMenuItem>
               ) : null}
-              {canPickMenu || canPickPayFirst ? (
+              {canPickMenu ? (
                 <>
                   <DropdownMenuSeparator />
-                  {canPickMenu ? (
-                    <DropdownMenuItem onSelect={() => setPicking('menu')} data-testid="pick-menu">
-                      {t('route.label', { target: targetName })}
-                    </DropdownMenuItem>
-                  ) : null}
-                  {canPickPayFirst ? (
-                    <DropdownMenuItem
-                      onSelect={() => setPicking('payFirst')}
-                      data-testid="pick-pay-first"
-                    >
-                      {tp('pf_t_label', { target: targetName })}
-                    </DropdownMenuItem>
-                  ) : null}
+                  <DropdownMenuItem onSelect={() => setPicking('menu')} data-testid="pick-menu">
+                    {t('route.label', { target: targetName })}
+                  </DropdownMenuItem>
                 </>
               ) : null}
               {!canManage || isPaymentTable ? null : (
@@ -486,6 +480,16 @@ export function TableCard({
           )}
         </div>
       )}
+      {canPickPayFirst && payFirst !== null && row.payFirst !== null ? (
+        <PayFirstPicker
+          venueId={venueId}
+          target={{ tableId: row.id }}
+          targetName={targetName}
+          payFirst={row.payFirst}
+          canSet={payFirst.canSet}
+          email={payFirst.email}
+        />
+      ) : null}
       {ownPayFirst === null ? null : (
         <p className="text-xs text-muted-foreground" data-testid="table-own-pay-first">
           {tp('pf_t_value', { value: ownPayFirst ? tp('pf_t_on') : tp('pf_t_off') })}
@@ -505,11 +509,7 @@ export function TableCard({
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              {picking === 'payFirst'
-                ? tp('pf_t_label', { target: targetName })
-                : t('route.label', { target: targetName })}
-            </DialogTitle>
+            <DialogTitle>{t('route.label', { target: targetName })}</DialogTitle>
           </DialogHeader>
           {picking === 'menu' ? (
             <RoutePicker
@@ -520,17 +520,6 @@ export function TableCard({
               value={row.routeMenuId}
               effective={row.menu}
               canManage={canManage}
-              onSaved={() => setPicking(null)}
-            />
-          ) : null}
-          {picking === 'payFirst' && payFirst !== null && row.payFirst !== null ? (
-            <PayFirstPicker
-              venueId={venueId}
-              target={{ tableId: row.id }}
-              targetName={targetName}
-              payFirst={row.payFirst}
-              canSet={payFirst.canSet}
-              email={payFirst.email}
               onSaved={() => setPicking(null)}
             />
           ) : null}

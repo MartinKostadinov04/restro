@@ -93,6 +93,13 @@ describe('Settings › Reservations', () => {
     expect(screen.getByText("Your club's nights are set in Hours.")).toBeTruthy()
   })
 
+  it('asks for Hours by name while Ordering’s Settings opens on Ordering (#1137)', () => {
+    renderWithIntl(<ReservationsPanel view={view({}, { hoursQuery: { section: 'hours' } })} />)
+    expect(screen.getByTestId('rs-hours-link').getAttribute('href')).toBe(
+      `/venues/${VENUE}/ordering/settings?section=hours`,
+    )
+  })
+
   it('saves a switch at once with Undo that puts the old value back', async () => {
     const user = userEvent.setup()
     renderWithIntl(<ReservationsPanel view={view()} />)

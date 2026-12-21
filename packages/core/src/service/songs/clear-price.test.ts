@@ -105,20 +105,8 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
    * none of them reads a state left behind by the one above: this file shares one world across
    * seven tests, and a test inserted between two others must not be able to break a neighbour.
    */
-  const setPrice = async (
-    requestMinor: number,
-    tied: number | null = 300,
-    free: number | null = 400,
-  ) =>
-    await accepted(
-      {
-        type: 'song_prices.set',
-        requestMinor,
-        tiedGreetingMinor: tied,
-        freeGreetingMinor: free,
-      },
-      person(ownerId),
-    )
+  const setPrice = async (requestMinor: number, greetingMinor: number | null = 300) =>
+    await accepted({ type: 'song_prices.set', requestMinor, greetingMinor }, person(ownerId))
 
   /** A paid ask: the handle hash rides along, as the guest's own card form mints one (D127 2.2). */
   const ask = async (who: string, title: string) => {
@@ -228,8 +216,7 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -384,22 +371,22 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   })
 
   // **What the screen is told to offer when a price is set again (#999).** The loss was never in
-  // the clear — `song_prices` is a history and the ended row keeps both greeting amounts — but in
-  // the screen, which built its command from the current row and so sent nulls where there was
-  // none. The view carries the last ended row's two greeting amounts, and the panel sends those.
+  // the clear — `song_prices` is a history and the ended row keeps the greeting's amount — but in
+  // the screen, which built its command from the current row and so sent a null where there was
+  // none. The view carries the last ended row's greeting amount, and the panel sends it.
   it('remembers what the venue last charged for a greeting, where it has taken its price away', async () => {
-    await setPrice(500, 300, 400)
+    await setPrice(500, 300)
     await clearAccepted()
     const view = await readSongSettings(world.app, world.tenantId, world.venueId)
     expect(view.prices).toBeNull()
-    expect(view.greetingPricesBefore).toEqual({ tiedGreetingMinor: 300, freeGreetingMinor: 400 })
+    expect(view.greetingPriceBefore).toEqual({ greetingMinor: 300 })
   })
 
-  it('offers nothing to remember while a price stands: the current row carries them', async () => {
-    await setPrice(500, 300, 400)
+  it('offers nothing to remember while a price stands: the current row carries it', async () => {
+    await setPrice(500, 300)
     const view = await readSongSettings(world.app, world.tenantId, world.venueId)
-    expect(view.prices).toMatchObject({ tiedGreetingMinor: 300, freeGreetingMinor: 400 })
-    expect(view.greetingPricesBefore).toBeNull()
+    expect(view.prices).toMatchObject({ greetingMinor: 300 })
+    expect(view.greetingPriceBefore).toBeNull()
   })
 
   // A venue of this tenant with no price row at all, which is what a venue that has never set a
@@ -408,37 +395,33 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
   it('offers nothing to remember at a venue that never set a price', async () => {
     const view = await readSongSettings(world.app, world.tenantId, newId('vn'))
     expect(view.prices).toBeNull()
-    expect(view.greetingPricesBefore).toBeNull()
+    expect(view.greetingPriceBefore).toBeNull()
   })
 
   // **The trap.** A greeting price the owner took away on purpose was null on the row that stood
   // when they cleared the request price, so it stays null. Only the most recent ended row is read:
   // looking further back for a number would resurrect a price the owner had deliberately removed.
   it('leaves a greeting price the owner cleared on purpose cleared', async () => {
-    await setPrice(500, 300, 400)
-    // The owner stops taking a greeting with a song, and goes on charging for one on its own.
-    await setPrice(500, null, 400)
+    await setPrice(500, 300)
+    // The owner stops taking a greeting at all, while going on charging for songs.
+    await setPrice(500, null)
     await clearAccepted()
     const view = await readSongSettings(world.app, world.tenantId, world.venueId)
-    expect(view.greetingPricesBefore).toEqual({
-      tiedGreetingMinor: null,
-      freeGreetingMinor: 400,
-    })
+    expect(view.greetingPriceBefore).toEqual({ greetingMinor: null })
   })
 
   // The two halves meeting: what the view offers, sent back as the panel sends it, is what the new
-  // current row carries — so the greeting rows appear already filled and nothing is retyped.
-  it('writes the remembered greeting prices onto the new current row', async () => {
-    await setPrice(500, 300, 400)
+  // current row carries — so the greeting row appears already filled and nothing is retyped.
+  it('writes the remembered greeting price onto the new current row', async () => {
+    await setPrice(500, 300)
     await clearAccepted()
     const remembered = (await readSongSettings(world.app, world.tenantId, world.venueId))
-      .greetingPricesBefore
+      .greetingPriceBefore
     await accepted(
       {
         type: 'song_prices.set',
         requestMinor: 600,
-        tiedGreetingMinor: remembered?.tiedGreetingMinor ?? null,
-        freeGreetingMinor: remembered?.freeGreetingMinor ?? null,
+        greetingMinor: remembered?.greetingMinor ?? null,
       },
       person(ownerId),
     )
@@ -446,21 +429,16 @@ describe.skipIf(!hasDatabase)('clearing the song price (as the restro_app role)'
     expect(rows).toHaveLength(1)
     const [current] = await world.owner
       .query(
-        `select request_minor::int as request_minor, tied_greeting_minor::int as tied_greeting_minor,
-                free_greeting_minor::int as free_greeting_minor
+        `select request_minor::int as request_minor, greeting_minor::int as greeting_minor
            from restro.song_prices where id = $1`,
         [rows[0]?.id],
       )
       .then((answer) => answer.rows as Record<string, unknown>[])
-    expect(current).toMatchObject({
-      request_minor: 600,
-      tied_greeting_minor: 300,
-      free_greeting_minor: 400,
-    })
+    expect(current).toMatchObject({ request_minor: 600, greeting_minor: 300 })
   })
 
   it('reads in the Log as the price the owner took away', async () => {
-    await setPrice(700, null, null)
+    await setPrice(700, null)
     const [priced] = await currentPriceRows()
     await clearAccepted()
     const log = await rows(

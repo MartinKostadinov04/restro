@@ -38,7 +38,13 @@ export interface PlanContext {
 
 /** One planned write to one layer of the field. */
 export type PlannedWrite =
-  | { readonly kind: 'set'; readonly layer: 'manual'; readonly value: unknown }
+  | {
+      readonly kind: 'set'
+      readonly layer: 'manual'
+      readonly value: unknown
+      /** Set when the write confirms our translation in this language (#828): the same text again. */
+      readonly confirmLocale?: Locale
+    }
   | {
       readonly kind: 'set'
       readonly layer: 'override'
@@ -124,6 +130,21 @@ function overridesTill(context: PlanContext): boolean {
     definition.owner === 'till' &&
     definition.overridable === 'always' &&
     layers.till !== undefined
+  )
+}
+
+/**
+ * True if a save's plan on this field depends on the till's value: an override over it, or our
+ * own value when the till holds none. A save from a sheet that showed another till value is then
+ * refused before planning, so no edit is weighed against a till value the person never saw (#1165).
+ */
+export function planReadsTill(context: PlanContext): boolean {
+  const { definition, linkedToTill } = context
+  return (
+    refusalFor(context) === null &&
+    linkedToTill &&
+    definition.owner === 'till' &&
+    definition.overridable === 'always'
   )
 }
 
@@ -260,6 +281,25 @@ export function planTranslation(
   if (isBlank(text)) delete next[locale]
   else next[locale] = text
   return done(manualWrites(layers, next))
+}
+
+/**
+ * Confirms our translation in one language, flagged for review because the till's text changed
+ * after it was written (D24, #828): the manual layer again with `text`, the text the person saw,
+ * in that language. `apply()` refuses it unless that is the stored value and the language is
+ * flagged, so a translation someone changed in the meantime is never confirmed unseen.
+ */
+export function planConfirmTranslation(context: PlanContext, locale: Locale, text: string): Plan {
+  const { definition, layers } = context
+  if (definition.type !== 'localized_text') return refuse('read_only')
+  return done([
+    {
+      kind: 'set',
+      layer: 'manual',
+      value: { ...textOf(layers.manual?.value), [locale]: text },
+      confirmLocale: locale,
+    },
+  ])
 }
 
 /** How a field is edited from the sheet, from its definition and what the resolver found. */

@@ -10,7 +10,8 @@
 // It asks the server two things only: whether a chosen night can be booked
 // (`GET /api/booking/night`) and the request itself (`POST /api/booking`, behind Turnstile). The
 // answer screen shows only once the server took the request (D72). The page corrects the address
-// bar to the current names, as the menu page does.
+// bar to the current names, as the menu page does. The venue's own privacy notice, when its booking
+// file carries one, is linked beside Restro's two notices (#1136).
 //
 // With a token (`/book/<organisation>/<venue>/<token>`, #579) it is a guest's own link to his
 // booking: the same screen draws that one booking, read from `GET /api/booking/link/<token>`, and
@@ -92,6 +93,8 @@ interface LoadedBooking {
   readonly organizationId: string
   readonly venueId: string
   readonly canonical: GuestAddress
+  /** The venue's public code: Restro's privacy notice is linked with it (#1136). */
+  readonly publicId: string
   readonly snapshot: MenuSnapshot
   /** Null when no booking file was written yet: the page takes no requests. */
   readonly file: Awaited<ReturnType<typeof loadBookingFile>> | null
@@ -115,6 +118,7 @@ async function loadBooking(deps: LoadDeps, address: GuestAddress): Promise<Loade
     organizationId: resolved.organizationId,
     venueId: resolved.index.venue_id,
     canonical: resolved.canonical,
+    publicId: resolved.publicId,
     snapshot,
     file,
   }
@@ -749,7 +753,7 @@ export function BookingPage({
   if (Booking === null) {
     return <MenuNotice title={words.unavailableTitle} text={words.unavailableText} lang={lang} />
   }
-  if (view === null || payingBooking === null || Booking === undefined) {
+  if (view === null || payingBooking === null || Booking === undefined || loaded === null) {
     return <MenuSkeleton label={guest.loading} lang={lang} />
   }
   return (
@@ -764,6 +768,7 @@ export function BookingPage({
       assetBase={CDN_BASE}
       fontStacks={FONT_STACKS}
       scheme={view.theme.scheme}
+      legal={{ venue: loaded.publicId, privacyUrl: loaded.file?.privacy_url ?? null }}
     />
   )
 }

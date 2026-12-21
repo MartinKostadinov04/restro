@@ -101,7 +101,13 @@ export function Overlay({
         data-design-part={detail ? undefined : 'sheet'}
       >
         <div className="rm-overlay-head">
-          <span id={titleId} lang={titleLang}>
+          {/* The sheet's title is its level-2 heading, so a service screen's own headings (level 3)
+              sit under it (T88). A dish page, full or as a sheet, has its own `h2`, so its bar is not one. */}
+          <span
+            id={titleId}
+            lang={titleLang}
+            {...(detail || dish ? {} : { role: 'heading', 'aria-level': 2 })}
+          >
             {title}
           </span>
           <button ref={close} type="button" onClick={onClose} aria-label={closeLabel}>

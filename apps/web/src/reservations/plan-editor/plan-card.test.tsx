@@ -83,6 +83,7 @@ function view(plan: Plan, canChange = true): ReservationsView {
   return {
     venueId: VENUE,
     hoursScreen: 'ordering-settings',
+    hoursQuery: {},
     canChange,
     email: 'owner@example.com',
     settings: {

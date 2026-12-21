@@ -57,6 +57,7 @@ const TITLES = [
   'Stranger',
   'Key',
   'Gone',
+  'Unplayed',
   'Late',
   'End',
   'Held',
@@ -160,8 +161,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       {
         type: 'song_prices.set',
         requestMinor: 500,
-        tiedGreetingMinor: 300,
-        freeGreetingMinor: 400,
+        greetingMinor: 300,
       },
       person(ownerId),
     )
@@ -169,8 +169,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       {
         type: 'song_settings.set',
         requestsOn: true,
-        tiedGreetingsOn: true,
-        freeStandingGreetingsOn: true,
+        greetingsOn: true,
         releaseMinutes: 90,
         // The same song may be asked for again at once: this file is about the rows, not the
         // cooldown, which a venue may set to nothing (D171).
@@ -234,14 +233,12 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     expect(request).toMatchObject({ supporters: 2, amount: 500, is_free: false })
 
     const supports = await rows(
-      `select guest_session_hash, amount_minor::int as amount, greeting_minor::int as greeting,
-              payment_id
+      `select guest_session_hash, amount_minor::int as amount, payment_id
          from restro.song_supports where song_request_id = $1 order by guest_session_hash`,
       [requestId],
     )
     expect(supports).toHaveLength(2)
     expect(supports.map((row) => row.amount)).toEqual([500, 500])
-    expect(supports.map((row) => row.greeting)).toEqual([0, 0])
 
     const payments = await rows(
       `select id, kind, state, amount_minor::int as amount, table_id, sitting_id, reservation_id,
@@ -301,6 +298,19 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     )
     expect(settled).toMatchObject({ state: 'captured', captured: 500 })
     expect(settled?.settled_at).not.toBeNull()
+
+    // What the capture tells the Log: what was taken and what was due, and no share of the hold
+    // besides. A greeting is its own order, so nothing is ever held back for one and `details`
+    // carries no `greetingMinor` (#1119, D203). The absence is read off the stored row rather
+    // than off the source, so writing the key again fails here.
+    const [line] = await rows(
+      `select details::text as details from restro.log_entries
+        where kind = 'song_request.money' and payment_id = $1 and to_state = 'captured'`,
+      [paymentId],
+    )
+    const details = JSON.parse(String(line?.details)) as Record<string, unknown>
+    expect(details).toMatchObject({ capturedMinor: 500, dueMinor: 500 })
+    expect(details).not.toHaveProperty('greetingMinor')
   })
 
   it('writes the Log line that proves a hold stood, and reads it back per payment (#770)', async () => {
@@ -428,15 +438,14 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
         {
           type: 'song_prices.set',
           requestMinor: 100,
-          tiedGreetingMinor: 100,
-          freeGreetingMinor: 100,
+          greetingMinor: 100,
         },
         person(djId),
       ),
     ).toMatchObject({ status: 'refused', code: 'permission_denied' })
   })
 
-  it('tells a withdrawn, a refused, a released and a swept request apart in the Log', async () => {
+  it('tells a withdrawn, an unplayed, a released and a swept request apart in the Log', async () => {
     // Withdrawn: the only guest takes their ask back while it is still waiting (D165).
     const withdrawn = await ask('dan', 'Gone')
     await accepted(
@@ -444,19 +453,15 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       guest(),
     )
 
-    // Refused: a free-standing greeting the DJ will not read out ends the request (D169).
-    const greeting = await accepted(
-      {
-        type: 'song_request.ask',
-        actionId: randomUUID(),
-        sessionHash: sessionOf('eve'),
-        greetingText: 'Happy birthday, Mira',
-        handleHash: handleOf('eve'),
-      },
-      guest(),
+    // Not played: the DJ will not play it, with a reason from the fixed list (D167). This leg
+    // was the standalone greeting's own refusal until D203, which gave a greeting the song's two
+    // marks and left nothing to write `refused`: that status is history, and the Log's line for it
+    // stays for the rows that carry it.
+    const notPlayed = await ask('eve', 'Unplayed')
+    await accepted(
+      { type: 'songs.mark_not_played', songRequestId: notPlayed, reason: 'not_my_set' },
+      person(djId),
     )
-    const refusedId = greeting.songRequestId as string
-    await accepted({ type: 'songs.refuse_greeting', songRequestId: refusedId }, person(djId))
 
     // Released: the ninety minutes ran out while the request was still waiting (D163).
     const released = await ask('fay', 'Late')
@@ -471,14 +476,14 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     const swept = await ask('gus', 'End')
     await accepted({ type: 'song_night.sweep', serviceDate: night }, worker())
 
-    const ids = [withdrawn, refusedId, released, swept]
+    const ids = [withdrawn, notPlayed, released, swept]
     const statuses = await rows(
       'select id, status from restro.song_requests where id = any($1::text[])',
       [ids],
     )
     const byId = new Map(statuses.map((row) => [row.id as string, row.status as string]))
     expect(byId.get(withdrawn)).toBe('withdrawn')
-    expect(byId.get(refusedId)).toBe('refused')
+    expect(byId.get(notPlayed)).toBe('not_played')
     expect(byId.get(released)).toBe('released')
     expect(byId.get(swept)).toBe('swept')
 
@@ -491,7 +496,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     const statesOf = (id: string) =>
       log.filter((row) => row.song_request_id === id).map((row) => row.to_state)
     expect(statesOf(withdrawn)).toContain('withdrawn')
-    expect(statesOf(refusedId)).toContain('refused')
+    expect(statesOf(notPlayed)).toContain('not_played')
     expect(statesOf(released)).toContain('released')
     expect(statesOf(swept)).toContain('swept')
 

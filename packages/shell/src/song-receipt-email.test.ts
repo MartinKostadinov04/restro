@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SONG_LIMITS,
   SongAskRequestSchema,
-  SongBuyGreetingRequestSchema,
+  SongOrderGreetingRequestSchema,
   SongReceiptEmailSchema,
   SongSupportRequestSchema,
   songEmailLooksWrong,
@@ -52,15 +52,16 @@ const words = (locale: Locale) => {
 }
 
 /**
- * The words sent from the offer on a song the DJ already has (D200, #1062): a greeting of a
- * backer's own is sold at the venue's tied price, so that payment takes the address too.
+ * A greeting order (D203): its own order with its own payment, by whichever road the guest reached
+ * it — the offer on a song the DJ already has included (D200, #1062) — so that payment takes the
+ * address too. The song it is read with is `attachedToId` and changes nothing about the money.
  */
 const greeting = (over: Record<string, unknown> = {}) =>
-  SongBuyGreetingRequestSchema.safeParse({
+  SongOrderGreetingRequestSchema.safeParse({
     organization: ORG,
     venue: VENUE,
     actionId: ACTION,
-    songRequestId: REQUEST,
+    attachedToId: REQUEST,
     greetingText: 'Happy birthday, Mira',
     ...over,
   })

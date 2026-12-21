@@ -105,6 +105,8 @@ export interface RunView {
     readonly deletionCheckSkipped?: boolean
     /** Set when this complete full pull held its absence conclusion back. */
     readonly absenceHeld?: AbsenceHeldView
+    /** Set when a full menu read held its table check back (#1157); the menu's hold is above. */
+    readonly tablesHeld?: AbsenceHeldView
     /** Set when this complete read changed the menu a lot and was adopted as read (D191). */
     readonly menuChangedALot?: MenuChangedALotView
     /** What the run said as codes (the floor read, #942); absent on runs that wrote text notes. */

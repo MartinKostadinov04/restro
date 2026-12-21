@@ -46,6 +46,7 @@ import {
   type BookingFile,
 } from '../guest-files'
 import type { VenueId } from '../ids'
+import { readLegalDetails } from '../legal-details'
 import { serviceDate, wallClock } from '../service-day'
 import { applyService } from './apply-service'
 import {
@@ -168,7 +169,17 @@ export async function readBookingFile(
     prepayment: prepaymentOfFile(found, options.prepaymentsAllowed === true),
     // The club's own websites (#609), which the page's framing rule reads; left out when none.
     ...websitesOfFile(found.settings?.online),
+    // The venue's own privacy notice (#1136), whatever its modules; left out when it gave none.
+    ...privacyOfFile(found.venue.settings),
   }
+}
+
+/** The file's privacy notice (#1136): the address of the venue's legal details, once all four are in. */
+function privacyOfFile(
+  settings: Readonly<Record<string, unknown>>,
+): Pick<BookingFile, 'privacy_url'> {
+  const legal = readLegalDetails(settings)
+  return legal === null ? {} : { privacy_url: legal.privacyUrl }
 }
 
 /** The file's websites (#609): the venue's own, where it names any. */

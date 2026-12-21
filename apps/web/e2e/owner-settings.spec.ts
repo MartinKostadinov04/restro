@@ -80,7 +80,9 @@ test('Hours: opens a night through its dialog, refuses hours that do not fit, ke
   browser,
 }) => {
   const { context, page } = await open(browser, { width: 1280, height: 900, colorScheme: 'light' })
-  await page.goto(section('hours'))
+  // Asked for by name: with no day opened yet the bare address opens Ordering (#1137); once one
+  // is, this address is written bare again, so the reload below still shows Hours.
+  await page.goto(`${section('hours')}?section=hours`)
   await expect(page.getByRole('heading', { name: 'Работно време', level: 2 })).toBeVisible()
   // The page must be interactive before the click. A day that never had times asks for them when
   // switched on; one a reused database keeps open, or keeps the times of (switching off keeps them),

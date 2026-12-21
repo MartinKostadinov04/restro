@@ -28,11 +28,9 @@ const HIS = 'sq_0123456789abcdefABCDEH'
 const state: SongsState = {
   venueName: 'Songs Club',
   door: 'open',
-  price: { requestMinor: 500, tiedGreetingMinor: 200, freeGreetingMinor: 200, currency: 'EUR' },
-  tiedGreetings: true,
-  freeStandingGreetings: true,
-  freeTiedGreetings: false,
-  freeStandaloneGreetings: false,
+  price: { requestMinor: 500, greetingMinor: 200, currency: 'EUR' },
+  greetings: true,
+  freeGreetings: false,
   freeRequests: false,
   livePaid: [],
   showNames: true,
@@ -78,21 +76,15 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     setName: vi.fn(),
     email: '',
     setEmail: vi.fn(),
-    greeting: '',
-    setGreeting: vi.fn(),
-    standaloneGreeting: '',
-    setStandaloneGreeting: vi.fn(),
-    askGreeting: vi.fn(),
-    resendGreeting: vi.fn(),
-    sentGreetingWords: () => undefined,
-    resendTiedGreeting: vi.fn(),
-    resendingTied: null,
-    buyGreeting: vi.fn(),
+    greetingWords: '',
+    setGreetingWords: vi.fn(),
+    orderGreeting: vi.fn(),
     ask: vi.fn(),
     asking: false,
     refusal: null,
     joined: null,
     withDj: null,
+    withDjRequest: null,
     withdraw: vi.fn(),
     withdrawing: null,
     queue,
@@ -112,6 +104,52 @@ function draw(songs: SongsBinding, locale: 'en_US' | 'bg_BG' = 'en_US'): void {
 }
 
 describe('tonight’s queue on the guest’s screen (#528)', () => {
+  it('links Restro’s privacy notice and terms at the foot, in the guest’s language, in another tab (#812)', () => {
+    for (const [locale, suffix] of [
+      ['en_US', '?lang=en'],
+      ['bg_BG', ''],
+    ] as const) {
+      cleanup()
+      draw(bind(), locale)
+      const legal = screen.getByTestId('song-legal')
+      const links = [...legal.querySelectorAll('a')]
+      expect(links.map((link) => link.getAttribute('href'))).toEqual([
+        `/legal/privacy${suffix}`,
+        `/legal/terms${suffix}`,
+      ])
+      expect(links.map((link) => link.textContent)).toEqual(
+        locale === 'en_US' ? ['Privacy', 'Terms'] : ['Поверителност', 'Условия'],
+      )
+      for (const link of links) expect(link.getAttribute('rel')).toContain('noopener')
+    }
+  })
+
+  it("names the venue in Restro's notice link and links the venue's own notice where it has one (#1136)", () => {
+    render(
+      <EditorialMarketSongs
+        view={richView()}
+        songs={bind()}
+        legal={{ venue: 'abcdefgh2345', privacyUrl: 'https://club.example/privacy' }}
+      />,
+    )
+    const links = [...screen.getByTestId('song-legal').querySelectorAll('a')]
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/legal/privacy?venue=abcdefgh2345&lang=en',
+      '/legal/terms?lang=en',
+      'https://club.example/privacy',
+    ])
+    expect(links[2]?.textContent).toBe('Venue’s privacy notice')
+    cleanup()
+    render(
+      <EditorialMarketSongs
+        view={richView()}
+        songs={bind()}
+        legal={{ venue: 'abcdefgh2345', privacyUrl: null }}
+      />,
+    )
+    expect(screen.getByTestId('song-legal').querySelectorAll('a')).toHaveLength(2)
+  })
+
   it('offers one second ask per waiting request that is not already theirs, and none elsewhere', () => {
     draw(bind())
     expect(screen.getAllByTestId('queue-item')).toHaveLength(3)

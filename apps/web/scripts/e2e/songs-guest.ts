@@ -3,10 +3,14 @@
 // guard skips such folders; a fixture is not app code). Run by the test itself, as the database
 // owner, after `seed-songs-guest-e2e.ts seed`:
 //
-//   night   the venue takes requests: the door open, one price (5.00 EUR, a greeting 3.00 EUR), tied
-//           greetings on, names shown, a connected payment account of the simulated provider (the
+//   night   the venue takes requests: the door open, one price (5.00 EUR), names shown, and no
+//           greetings at all — its own switch for them is off, so a greeting order (D203) is not
+//           offered here; a connected payment account of the simulated provider (the
 //           e2e worker's engine knows it: `WORKER_PAYMENTS_SIM_ACCOUNT`), and three songs already
-//           in our own table, so the search needs no key and calls no service.
+//           in our own table, so the search needs no key and calls no service. **Another guest's
+//           song is already with the DJ, in a set of one**, because the awaiting-play set fills
+//           itself (D164): with room in it the next song asked for goes straight to the DJ, and
+//           only a full set leaves a guest waiting with a place of their own to see.
 //   closed  the same with the door closed.
 //   free    the venue of D196: the door open and **no price at all**, so every request it takes is
 //           free. No payment account either, because nothing here can take money: a free venue
@@ -15,9 +19,17 @@
 //           the standing-kind switch (a greeting on its own is a kind this venue takes at all), and
 //           the free tied and free standalone switches. The schema default for each is off, and the
 //           `free` state leaves them so: its tied kind is on with its free door shut (#994).
+//   refuse-greetings  what the DJ's "won't read" leaves on every greeting this story's guests
+//           ordered and nobody has answered: the row is `not_played` and settled, marked by the
+//           system (the fixture stands in for the DJ's tap; money, if any, is not touched here, so
+//           it is used with the free-greetings venue, where a greeting holds none).
+//   play-songs  the same for the songs: every song a story's guests asked for is marked played and
+//           leaves the DJ's set, as it does when it plays between the guest's pick and their order.
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
+//           The rows the story itself wrote, never the ones this fixture planted: a test reads back
+//           what the app did.
 //
 // Refuses a database that is not on this machine.
 import { newId, serviceDate } from '@restro/core'
@@ -38,9 +50,11 @@ if (
   state !== 'closed' &&
   state !== 'free' &&
   state !== 'free-greetings' &&
+  state !== 'refuse-greetings' &&
+  state !== 'play-songs' &&
   state !== 'read'
 ) {
-  console.error('songs-guest <night|closed|free|free-greetings|read>')
+  console.error('songs-guest <night|closed|free|free-greetings|refuse-greetings|play-songs|read>')
   process.exit(1)
 }
 
@@ -65,11 +79,14 @@ try {
 
   if (state === 'read') {
     const requests = await owner.query(
-      `select s.title, r.status, r.reason, r.greeting_text, r.greeting_state, r.is_free,
-              r.amount_minor::int as amount_minor, r.supporters, r.guest_name
+      `select r.id, s.title, r.status, r.reason, r.kind, r.greeting_text, r.attached_to_id, r.is_free,
+              r.amount_minor::int as amount_minor, r.supporters, r.guest_name,
+              (select s2.title from restro.song_requests a
+                 join restro.songs s2 on s2.id = a.song_id
+                where a.id = r.attached_to_id) as attached_title
          from restro.song_requests r left join restro.songs s on s.id = r.song_id
-        where r.venue_id = $1 and r.service_date = $2 order by r.asked_at`,
-      [venue.id, night],
+        where r.venue_id = $1 and r.service_date = $2 and r.job_id <> $3 order by r.asked_at`,
+      [venue.id, night, SEED[2]],
     )
     const payments = await owner.query(
       `select p.state, p.reason, p.amount_minor::int as amount_minor, p.table_id, p.sitting_id
@@ -88,6 +105,8 @@ try {
         columns: columns.rows.map((row) => row.column_name),
       }),
     )
+  } else if (state === 'refuse-greetings' || state === 'play-songs') {
+    await answer(venue.id, night, state === 'refuse-greetings' ? 'greeting' : 'song')
   } else {
     await clear(venue.id)
     await write(
@@ -97,10 +116,36 @@ try {
       state !== 'closed',
       state === 'free' || state === 'free-greetings',
       state === 'free-greetings',
+      state === 'night',
     )
   }
 } finally {
   await owner.end()
+}
+
+/**
+ * What the DJ's mark leaves on a request (`markSongNotPlayed`, `markSongPlayed`): the status, the
+ * mark and who made it, and the settling. Only the rows the story's own guests wrote, never the
+ * fixture's planted one, and the provenance columns are left as the app wrote them.
+ */
+async function answer(venueId: string, night: string, kind: 'song' | 'greeting') {
+  const status = kind === 'greeting' ? 'not_played' : 'played'
+  const reason = kind === 'greeting' ? 'not_for_tonight' : null
+  await owner.query(
+    `update restro.song_requests
+        set status = $4, reason = $5, marked_at = now(), marked_by = 'system',
+            settled_at = now(), release_by = null, updated_at = now()
+      where venue_id = $1 and service_date = $2 and kind = $6 and job_id <> $3
+        and status in ('waiting', 'with_dj')`,
+    [venueId, night, SEED[2], status, reason, kind],
+  )
+  await owner.query(
+    `delete from restro.song_awaiting
+      where venue_id = $1 and service_date = $2
+        and song_request_id in
+          (select id from restro.song_requests where venue_id = $1 and job_id <> $3)`,
+    [venueId, night, SEED[2]],
+  )
 }
 
 /** Every run starts the night again, so no story inherits another's. */
@@ -143,23 +188,24 @@ async function write(
   open: boolean,
   /** D196's venue: no price row and no payment account, so every request it takes is free. */
   noPrice = false,
-  /** #994: the venue gives greetings away too, both kinds (the switches default to off). */
+  /** #994: the venue takes greetings and gives them away (the switches default to off). */
   freeGreetings = false,
+  /** A song of another guest's already with the DJ, in a set of one: see this file's head. */
+  fullSet = false,
 ) {
   await owner.query(
     `insert into restro.song_settings
-       (tenant_id, venue_id, requests_on, free_requests_on, tied_greetings_on, show_guest_names,
-        release_minutes, free_standing_greetings_on, free_tied_greetings_on,
-        free_standalone_greetings_on, source, actor, job_id)
-     values ($1, $2, true, false, true, true, 90, $6, $6, $6, $3, $4, $5)`,
-    [tenantId, venueId, ...SEED, freeGreetings],
+       (tenant_id, venue_id, requests_on, free_requests_on, greetings_on, show_guest_names,
+        release_minutes, free_greetings_on, awaiting_set_size, source, actor, job_id)
+     values ($1, $2, true, false, true, true, 90, $6, $7, $3, $4, $5)`,
+    [tenantId, venueId, ...SEED, freeGreetings, fullSet ? 1 : 3],
   )
   if (!noPrice) {
     await owner.query(
       `insert into restro.song_prices
-         (id, tenant_id, venue_id, request_minor, tied_greeting_minor, free_greeting_minor, currency,
+         (id, tenant_id, venue_id, request_minor, greeting_minor, currency,
           source, actor, job_id)
-       values ($1, $2, $3, 500, 300, null, 'EUR', $4, $5, $6)`,
+       values ($1, $2, $3, 500, 300, 'EUR', $4, $5, $6)`,
       [newId('pl'), tenantId, venueId, ...SEED],
     )
   }
@@ -183,11 +229,51 @@ async function write(
     ['Midnight Rain', 'Ana Petrova'],
     ['Summer Fire', 'The Nightjars'],
   ] as const
+  const songIds: string[] = []
   for (const [index, [title, artist]] of songs.entries()) {
+    const id = newId('sg')
+    songIds.push(id)
     await owner.query(
       `insert into restro.songs (id, provider_kind, provider_ref, title, artist, source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [newId('sg'), PROVIDER, `e2e-guest-${index + 1}`, title, artist, ...SEED],
+      [id, PROVIDER, `e2e-guest-${index + 1}`, title, artist, ...SEED],
     )
   }
+  if (fullSet) await fillTheSet(tenantId, venueId, night, songIds[2] ?? null)
+}
+
+/**
+ * One song of another guest's, with the DJ and holding the whole set (the night's set is one here).
+ * Free and at no amount, so it writes no payment of its own and the story's own payment stands
+ * alone. Its session hash is plainly nobody's phone: a guest's own is the sha-256 of their cookie.
+ */
+async function fillTheSet(tenantId: string, venueId: string, night: string, songId: string | null) {
+  const id = newId('sq')
+  await owner.query(
+    `insert into restro.song_requests
+       (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, guest_name,
+        status, is_free, amount_minor, currency, supporters, asked_at, release_by,
+        source, actor, job_id)
+     values ($1, $2, $3, $4, 'song', $5, $6, 'Boyan', 'with_dj', true, 0, 'EUR', 1,
+        now() - interval '10 minutes', now() + interval '80 minutes', $7, $8, $9)`,
+    [id, tenantId, venueId, night, songId, 'f'.repeat(64), ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_supports
+       (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
+        amount_minor, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'Boyan', true, 0, $6, $7, $8)`,
+    [newId('sb'), tenantId, venueId, id, 'f'.repeat(64), ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_awaiting
+       (tenant_id, venue_id, service_date, song_request_id, entered_no, source, actor, job_id)
+     values ($1, $2, $3, $4, 1, $5, $6, $7)`,
+    [tenantId, venueId, night, id, ...SEED],
+  )
+  await owner.query(
+    `update restro.song_nights set awaiting_entered = 1
+      where venue_id = $1 and service_date = $2 and tenant_id = $3`,
+    [venueId, night, tenantId],
+  )
 }

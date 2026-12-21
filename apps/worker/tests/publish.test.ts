@@ -23,6 +23,7 @@ import {
   publishPutOptions as publishPutOptionsFor,
   readVenueIndex,
   snapshotPath,
+  songQueuePath,
   variantPath,
   venueIndexBytes,
   venueIndexPath,
@@ -295,6 +296,8 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
           await organizationIndex(),
           // The venue's booking file (#577), refreshed after every publish.
           bookingPath(scope().venueId),
+          // And its song queue file (#1111), which is how a restored venue gets it back.
+          songQueuePath(scope().venueId),
         ].sort(),
       )
 

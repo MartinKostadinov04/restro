@@ -88,6 +88,11 @@ export function DishOrder({
                 {required ? words.required : words.optional} · {limit}
               </small>
             </legend>
+            {invalid ? (
+              <p className="ro-notice" role="alert" data-choice-missing="">
+                {words.choiceMissing}
+              </p>
+            ) : null}
             {group.max === 1 ? (
               <ChoiceGroup
                 label={group.name.text}

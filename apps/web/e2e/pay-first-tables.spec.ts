@@ -5,6 +5,7 @@ import { type Browser, expect, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
+import { openTableFolds } from './tables-folds'
 
 // Pay first on the Table manager (#217; screen plan for #201, part B) on a production build, in Bulgarian
 // (the longest words), at the Paying Club venue on the simulated POS (scripts/seed-paying-e2e.ts),
@@ -12,9 +13,9 @@ import { signInAs } from './sign-in'
 //
 //   PF4  one area to pay first or not: 2 taps (the row's Select, the option), saved at once, with
 //        an Undo taken from its own toast; the area then shows the "Overrides" badge, and the
-//        tables that follow it read "Same as the area" in their dialog.
-//   PF5  one table to differ from its area: its card's "…", the Pay first item, the option (3 taps,
-//        #1036), with Undo; the card then shows its own "Pay first: …" line.
+//        tables that follow it read "Same as the area" in their own Select on the card.
+//   PF5  one table to differ from its area: the Select on its card, the option (2 taps, #1138), with
+//        Undo; the card's Select then shows the "Overrides" badge.
 //   PF9  a member without `settings.payment_tables` reads the area's line as text, with no control.
 //   No row while card payments are off, or on a payment table; no sideways scroll at 390 px.
 //
@@ -49,16 +50,8 @@ const tables = () => `/venues/${venueId}/tables`
 const areaRow = (page: Page) => page.getByTestId('hall').getByTestId('pay-first-row').first()
 const tableCard = (page: Page) => page.getByTestId('table-card').first()
 
-/** A card's row is behind its "…": the menu, the Pay first item, then the small dialog's row. */
-async function cardRow(page: Page, card: ReturnType<typeof tableCard>) {
-  await card.getByTestId('table-menu').click()
-  await page.getByTestId('pick-pay-first').click()
-  return page.getByTestId('picker-dialog').getByTestId('pay-first-row')
-}
-const closeDialog = async (page: Page) => {
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
-}
+/** A Guest table's card holds its own Pay first row, a Select under the menu line, as the area header does. */
+const cardRow = (card: ReturnType<typeof tableCard>) => card.getByTestId('pay-first-row')
 
 async function snapshot(page: Page, name: string) {
   const dir = process.env.SCREENSHOT_DIR
@@ -115,6 +108,7 @@ test('seeds the venue with card payments on, and finds it', async ({ browser }) 
 test('no row while card payments are off', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('table-card').first()).toBeVisible()
@@ -128,6 +122,7 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   runScript('./e2e/paying-account.ts', 'on')
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   const area = areaRow(page)
@@ -135,8 +130,8 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
     `Предварително плащане: Като на заведението (${ON})`,
   )
   await expect(area.getByTestId('pay-first-overrides')).toHaveCount(0)
-  // Only the area's header draws a row; the cards keep theirs behind the "…" (no item at the payment table).
-  await expect(page.getByTestId('pay-first-row')).toHaveCount(1)
+  // The area's header draws a row, and so does each Guest table's card (none at a payment table).
+  await expect(cardRow(tableCard(page))).toBeVisible()
   await snapshot(page, 'tables-pay-first.png')
 
   await choose(page, area, OFF)
@@ -144,13 +139,12 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   await expect(area.getByTestId('pay-first-overrides')).toHaveText('Заменя')
   // The area's tables now follow the area.
   await page.waitForLoadState('networkidle')
-  const followRow = await cardRow(page, tableCard(page))
-  await expect(followRow.getByTestId('pay-first-select')).toHaveText(
+  await expect(cardRow(tableCard(page)).getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: Като зоната (${OFF})`,
   )
-  await closeDialog(page)
   // The choice is kept across a reload.
   await page.reload()
+  await openTableFolds(page)
   await page.waitForLoadState('networkidle')
   await expect(areaRow(page).getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: ${OFF}`,
@@ -170,15 +164,16 @@ test('PF4: an area to pay first or not in 2 taps, with Undo; its tables follow i
   await context.close()
 })
 
-test('PF5: a table that differs from its area in 3 taps, with Undo', async ({ browser }) => {
+test('PF5: a table that differs from its area in 2 taps, with Undo', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   const card = tableCard(page)
-  // No own choice: no line on the card.
-  await expect(card.getByTestId('table-own-pay-first')).toHaveCount(0)
-  const row = await cardRow(page, card)
+  // No own choice: no Overrides badge on the card.
+  const row = cardRow(card)
+  await expect(row.getByTestId('pay-first-overrides')).toHaveCount(0)
   await expect(row.getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: Като на заведението (${ON})`,
   )
@@ -186,13 +181,12 @@ test('PF5: a table that differs from its area in 3 taps, with Undo', async ({ br
   const toast = toastOf(page, `Предварително плащане за маса`)
   await expect(toast).toBeVisible()
   await expect(toast).toContainText(OFF)
-  // A pick is the action: the dialog closes by itself and the card says the choice.
-  await expect(page.getByTestId('picker-dialog')).toHaveCount(0)
-  await expect(card.getByTestId('table-menu')).toBeFocused()
-  await expect(card.getByTestId('table-own-pay-first')).toHaveText(`Предварително плащане: ${OFF}`)
+  // The card's Select says the choice at once, with the Overrides badge.
+  await expect(row.getByTestId('pay-first-select')).toHaveText(`Предварително плащане: ${OFF}`)
+  await expect(row.getByTestId('pay-first-overrides')).toHaveText('Заменя')
   // Undo, from its own toast.
   await saved(page, () => toast.getByRole('button', { name: 'Отмяна' }).click())
-  await expect(card.getByTestId('table-own-pay-first')).toHaveCount(0)
+  await expect(row.getByTestId('pay-first-overrides')).toHaveCount(0)
   await context.close()
 })
 
@@ -201,6 +195,7 @@ test('PF9: a member without the right reads the line, with no control, at 390 px
 }) => {
   const { context, page } = await open(browser, VIEWER, 390, 844)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('pay-first-row').first()).toBeVisible()
@@ -218,22 +213,99 @@ test('PF9: a member without the right reads the line, with no control, at 390 px
 test('the longest words wrap on a phone, with no sideways scroll', async ({ browser }) => {
   const { context, page } = await open(browser, OWNER, 390, 844)
   await page.goto(tables())
+  await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
   await page.waitForLoadState('networkidle')
   await choose(page, areaRow(page), OFF)
   await expect(areaRow(page).getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: ${OFF}`,
   )
-  const phoneRow = await cardRow(page, tableCard(page))
+  const phoneRow = cardRow(tableCard(page))
   await expect(phoneRow.getByTestId('pay-first-select')).toHaveText(
     `Предварително плащане: Като зоната (${OFF})`,
   )
+  // The card's Select is a 44 px tall target.
+  const box = await phoneRow.getByTestId('pay-first-select').boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
   await snapshot(page, 'tables-pay-first-phone.png')
-  await noSidewaysScroll(page)
-  await closeDialog(page)
   await noSidewaysScroll(page)
   // Leave the venue as it was found.
   await choose(page, areaRow(page), `Като на заведението (${ON})`)
   await expect(areaRow(page).getByTestId('pay-first-overrides')).toHaveCount(0)
   await context.close()
+})
+
+test('the menu and pay-first pickers of an area line up at one width, a long menu name wrapping', async ({
+  browser,
+}) => {
+  const LONG_NAME = 'Cocktails and long drinks of the late Friday night at the roof bar'
+  expect(LONG_NAME.length).toBeGreaterThan(40)
+  const { context, page } = await open(browser, OWNER)
+  const isServerAction = (response: { request(): { headers(): Record<string, string> } }) =>
+    response.request().headers()['next-action'] !== undefined
+  async function renameLiveMenu(name: string) {
+    await page.goto(`/venues/${venueId}/settings`)
+    const row = page
+      .getByTestId('menu-row')
+      .filter({ has: page.getByTestId('menu-live-badge') })
+      .first()
+    await row.getByTestId('menu-rename').click()
+    await page.getByTestId('menu-name-input').fill(name)
+    const answered = page.waitForResponse(isServerAction)
+    await page.getByTestId('menu-name-save').click()
+    await answered
+  }
+  async function widths() {
+    const hall = page.getByTestId('hall').first()
+    const route = await hall.getByTestId('route-select').first().boundingBox()
+    const payFirst = await hall.getByTestId('pay-first-select').first().boundingBox()
+    if (!route || !payFirst) throw new Error('no boxes')
+    return { route: route.width, payFirst: payFirst.width }
+  }
+  async function openTables() {
+    await page.goto(tables())
+    await openTableFolds(page)
+    await expect(page.getByTestId('tables-tab')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+  }
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  try {
+    await renameLiveMenu(LONG_NAME)
+    await openTables()
+    const hall = page.getByTestId('hall').first()
+    const route = hall.getByTestId('route-select').first()
+    await route.click()
+    await page.getByRole('option', { name: new RegExp(LONG_NAME) }).click()
+    await expect(route).toContainText(LONG_NAME)
+    // The same width at the desktop size, set by the 24rem maximum (384 px), not by the label.
+    // A 1 px tolerance covers the browser's fractional layout of two boxes in one column.
+    const desktop = await widths()
+    expect(Math.abs(desktop.route - desktop.payFirst)).toBeLessThanOrEqual(1)
+    expect(desktop.route).toBeLessThanOrEqual(384 + 1)
+    // The long name wraps inside the trigger: the whole text shows, the trigger grew taller.
+    const wrapped = await route.evaluate((element) => ({
+      cut: element.scrollWidth > element.clientWidth + 1,
+      height: element.getBoundingClientRect().height,
+    }))
+    expect(wrapped.cut).toBe(false)
+    expect(wrapped.height).toBeGreaterThan(40)
+    await snapshot(page, 'tables-pickers-width-desktop.png')
+
+    await page.setViewportSize({ width: 375, height: 844 })
+    await expect(route).toBeVisible()
+    const phone = await widths()
+    expect(Math.abs(phone.route - phone.payFirst)).toBeLessThanOrEqual(1)
+    await noSidewaysScroll(page)
+    await snapshot(page, 'tables-pickers-width-phone.png')
+  } finally {
+    await page.setViewportSize(size)
+    await openTables()
+    const route = page.getByTestId('hall').first().getByTestId('route-select').first()
+    await route.click()
+    await page.getByRole('option', { name: 'Менюто на заведението', exact: true }).click()
+    await expect(page.getByTestId('hall').first().getByTestId('menu-overrides')).toHaveCount(0)
+    await renameLiveMenu('')
+    await context.close()
+  }
 })

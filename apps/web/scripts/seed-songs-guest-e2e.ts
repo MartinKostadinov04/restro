@@ -10,6 +10,8 @@
 //                     the venue taking requests: the menu's entry to the song page is drawn from
 //                     the index (rule 4), which the worker writes after a publish.
 //
+// The venue is drawn in the Editorial Style, or in the one E2E_SEED_STYLE names.
+//
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on this
 // machine.
 
@@ -22,7 +24,7 @@ import { writeOrganizationIndex } from '../../worker/src/publish/organization-in
 import { getPool } from '../src/server/db'
 import { DEMO_BAR_VENUE } from './lib/demo-bar'
 import { assertDevEnvironment } from './lib/guard'
-import { seedDemoBarTable } from './lib/seed-demo-bar-table'
+import { seedDemoBarTable, seedStyleFromEnv } from './lib/seed-demo-bar-table'
 
 const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}` as TenantId
 const ORGANIZATION_SLUG = 'songs-guest-club'
@@ -34,7 +36,7 @@ async function seed(simHost: string): Promise<void> {
     organizationName: 'Songs Guest Club',
     organizationSlug: ORGANIZATION_SLUG,
     simHost,
-    style: 'editorial',
+    style: seedStyleFromEnv('editorial'),
     ordering: {
       locationCheck: false,
       serviceHours: Object.fromEntries(WEEKDAYS.map((day) => [day, NIGHTLY])),

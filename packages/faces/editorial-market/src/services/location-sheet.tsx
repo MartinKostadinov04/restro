@@ -3,7 +3,8 @@
 // asks for it when an edit comes back `location_needed`, and the guest's own "Allow location" tap
 // (`location.reopen`) asks for it again.
 //
-// - `consent`: D122's text ending with the Privacy link (`location.privacyUrl`), Allow
+// - `consent`: D122's text ending with the Privacy link to Restro's own notice (#812), then the
+//   venue's own notice (`location.privacyUrl`) where it has one, Allow
 //   and Not now. Closing the sheet is not an answer: it only goes back (`dismiss`).
 // - `checking`: "Checking your location…".
 // - `failed`: Call a waiter where the venue takes calls (else the still card "Please order from
@@ -15,6 +16,7 @@
 // consent text promises "You can stop anytime". The face shows no position, pass or token: it only
 // calls the host's controls (`binding.location`).
 
+import { legalNoticePath, stringsFor } from '@restro/shell'
 import { useEffect, useRef } from 'react'
 
 import { Overlay } from '../overlay'
@@ -110,10 +112,14 @@ export function LocationSheet() {
     wasUp.current = up
   }, [up])
   if (!up) return null
-  const { words, guest, state } = o
+  const { words, guest, state, binding } = o
   // The notice the consent text says the details sit behind (the location's own field: it is there
   // whatever paying is).
   const privacyUrl = location.privacyUrl ?? null
+  // The [Privacy] link opens Restro's own notice, in the guest's language (#812), naming the venue
+  // by its public code so that page links the venue's notice too (#1136); the venue's own notice
+  // stays one tap away beside it, whenever the venue has one.
+  const own = stringsFor(o.locale).legal
   const title =
     prompt === 'consent'
       ? words.locationAllowAgain
@@ -126,12 +132,20 @@ export function LocationSheet() {
       {prompt === 'consent' ? (
         <div className="ro-sheet" data-slot="location.consent" data-location-prompt="consent">
           <p>
-            {words.locationConsent(location.venueName)}
+            {words.locationConsent(location.venueName)}{' '}
+            <a
+              href={legalNoticePath('privacy', o.locale, binding.venue)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-slot="location.restro-privacy"
+            >
+              {words.paying.legalPrivacyLink}
+            </a>
             {privacyUrl === null ? null : (
               <>
                 {' '}
                 <a href={privacyUrl} target="_blank" rel="noopener noreferrer">
-                  {words.paying.legalPrivacyLink}
+                  {own.venuePrivacy}
                 </a>
               </>
             )}

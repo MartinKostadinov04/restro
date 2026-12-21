@@ -12,7 +12,10 @@
 //   publish-booking  b/<venue id>.json, what the venue's booking page shows (#577); also written
 //                    after every publish
 //   publish-song-queue  q/<venue id>.json, the song queue the whole room reads (#525); queued by
-//                    every write that moves the queue, merged per venue
+//                    every write that moves the queue, merged per venue, and by a venue's deletion,
+//                    which removes it (#1111); also written after every publish
+//   publish-withdraw-tick  at the worker's start and every hour: withdraws the guest files of every
+//                    deleted venue that still has some out (#819, ../publish/withdraw-sweep.ts)
 //
 // The publish queues keep one job waiting and one running per key, menu + venue for the three
 // publish queues (core/jobs.ts `ONE_RUN_PER_GROUP_JOBS`: pg-boss's `short` policy and a group per
@@ -54,8 +57,9 @@ import { writeSongQueueFile } from '../publish/song-queue'
 import { writeTableTokenFiles } from '../publish/table-tokens'
 import { runAssetVariants } from '../publish/variants'
 import { venueState } from '../publish/venue-state'
+import { withdrawDeletedVenues } from '../publish/withdraw-sweep'
 import { type RunReport, trackedRun } from '../sync/run'
-import { defineJob, type JobDefinition, type WorkerContext } from './types'
+import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 export interface PublishJobDeps {
   /** Where published files go. */
@@ -79,6 +83,156 @@ function refusal(error: PublishError): RunReport {
     counters: { refused: 1 },
   }
 }
+
+export const publishMenuQueue = defineQueue({
+  name: JOB_NAMES.publishMenu,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 30,
+      retryBackoff: true,
+      expireInSeconds: 5 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+  },
+})
+
+export const publishFilesQueue = defineQueue({
+  name: JOB_NAMES.publishFiles,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 30,
+      retryBackoff: true,
+      expireInSeconds: 5 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+  },
+})
+
+export const publishLiveQueue = defineQueue({
+  name: JOB_NAMES.publishLive,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      // A mark the guests do not see is the thing this job exists to prevent: try a few times.
+      retryLimit: 3,
+      retryDelay: 5,
+      retryBackoff: true,
+      expireInSeconds: 2 * 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+  },
+})
+
+export const assetVariantsQueue = defineQueue({
+  name: JOB_NAMES.assetVariants,
+  options: {
+    policy: 'exclusive',
+    queue: {
+      retryLimit: 3,
+      retryDelay: 20,
+      retryBackoff: true,
+      expireInSeconds: 5 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2 },
+  },
+})
+
+export const publishTableTokensQueue = defineQueue({
+  name: JOB_NAMES.publishTableTokens,
+  options: {
+    // One waiting and one running per venue + set of retired tokens, through its group
+    // (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts), so two jobs that must remove different tokens
+    // are both kept. Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      retryLimit: 3,
+      retryDelay: 10,
+      retryBackoff: true,
+      expireInSeconds: 2 * 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+  },
+})
+
+export const publishOrganizationIndexQueue = defineQueue({
+  name: JOB_NAMES.publishOrganizationIndex,
+  options: {
+    // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
+    // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
+    policy: 'short',
+    previousPolicy: 'stately',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 30,
+      retryBackoff: true,
+      expireInSeconds: 5 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+  },
+})
+
+export const publishBookingQueue = defineQueue({
+  name: JOB_NAMES.publishBooking,
+  options: {
+    // One waiting and one running per venue, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts). Never `stately` (#308).
+    policy: 'short',
+    queue: {
+      retryLimit: 2,
+      retryDelay: 30,
+      retryBackoff: true,
+      expireInSeconds: 2 * 60,
+      deleteAfterSeconds: 24 * 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+  },
+})
+
+export const publishSongQueueQueue = defineQueue({
+  name: JOB_NAMES.publishSongQueue,
+  options: {
+    // One waiting and one running per venue, through its group (`ONE_RUN_PER_GROUP_JOBS` in
+    // core/jobs.ts): a room asking at once is one file write. Never `stately` (#308).
+    policy: 'short',
+    queue: {
+      // A queue the guests cannot see is what this job exists to prevent: try a few times, soon.
+      retryLimit: 3,
+      retryDelay: 5,
+      retryBackoff: true,
+      expireInSeconds: 2 * 60,
+      retentionSeconds: 10 * 60,
+      deleteAfterSeconds: 60 * 60,
+    },
+    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+  },
+})
 
 export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   const filesDeps = (context: WorkerContext): PublishFilesDeps => ({
@@ -136,6 +290,25 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   }
 
   /**
+   * The venue's song queue file after a publish (#1111): a deleted venue's file is removed, and
+   * this is what writes it again once the restored venue is published. Idempotent; a failure is
+   * logged and does not fail the publish, and the queue's next change repairs it.
+   */
+  async function refreshSongQueue(
+    context: WorkerContext,
+    scope: { tenantId: string; venueId: string },
+  ): Promise<void> {
+    try {
+      await writeSongQueueFile(
+        { pool: context.pool, store: deps.publishStore, now: context.now },
+        scope,
+      )
+    } catch (error) {
+      context.log.warn({ err: error }, 'the song queue file could not be written after a publish')
+    }
+  }
+
+  /**
    * The table files of the venue, brought in line after a publish: a venue that was deleted and
    * restored has its files withdrawn, and this is what writes them again once its till is linked
    * and its menu published (D76). Idempotent (it writes only what differs), one waiting job per
@@ -160,22 +333,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-menu ----------------------------------------------------------------------
 
   const publish = defineJob<PublishMenuJob>({
-    name: JOB_NAMES.publishMenu,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 30,
-        retryBackoff: true,
-        expireInSeconds: 5 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
-    },
+    ...publishMenuQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(PublishMenuJobSchema, job, JOB_NAMES.publishMenu)
@@ -273,6 +431,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
             }
             await refreshLive(context, { tenantId, menuId, venueId })
             await refreshBooking(context, { tenantId, venueId })
+            await refreshSongQueue(context, { tenantId, venueId })
             await queueTableFiles(context, tenantId, venueId)
             const written = files.status === 'checked' ? files.written.length : 0
             return {
@@ -299,22 +458,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-files ---------------------------------------------------------------------
 
   const files = defineJob<PublishScopeJob>({
-    name: JOB_NAMES.publishFiles,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 30,
-        retryBackoff: true,
-        expireInSeconds: 5 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
-    },
+    ...publishFilesQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(PublishScopeJobSchema, job, JOB_NAMES.publishFiles)
@@ -336,6 +480,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
             }
             await refreshLive(context, payload)
             await refreshBooking(context, payload)
+            await refreshSongQueue(context, payload)
             return {
               counters: { snapshot_version: result.version, files_written: result.written.length },
               notes: [`files of version ${result.version} are in place`],
@@ -349,24 +494,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-live ----------------------------------------------------------------------
 
   const live = defineJob<PublishScopeJob>({
-    name: JOB_NAMES.publishLive,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        // A mark the guests do not see is the thing this job exists to prevent: try a few times.
-        retryLimit: 3,
-        retryDelay: 5,
-        retryBackoff: true,
-        expireInSeconds: 2 * 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
-    },
+    ...publishLiveQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(PublishScopeJobSchema, job, JOB_NAMES.publishLive)
@@ -412,18 +540,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- asset-variants --------------------------------------------------------------------
 
   const variants = defineJob({
-    name: JOB_NAMES.assetVariants,
-    options: {
-      policy: 'exclusive',
-      queue: {
-        retryLimit: 3,
-        retryDelay: 20,
-        retryBackoff: true,
-        expireInSeconds: 5 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2 },
-    },
+    ...assetVariantsQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(AssetVariantsJobSchema, job, JOB_NAMES.assetVariants)
@@ -452,24 +569,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-table-tokens --------------------------------------------------------------
 
   const tableTokens = defineJob<PublishTableTokensJob>({
-    name: JOB_NAMES.publishTableTokens,
-    options: {
-      // One waiting and one running per venue + set of retired tokens, through its group
-      // (`ONE_RUN_PER_GROUP_JOBS` in core/jobs.ts), so two jobs that must remove different tokens
-      // are both kept. Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        retryLimit: 3,
-        retryDelay: 10,
-        retryBackoff: true,
-        expireInSeconds: 2 * 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
-    },
+    ...publishTableTokensQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(PublishTableTokensJobSchema, job, JOB_NAMES.publishTableTokens)
@@ -489,22 +589,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-organization-index ------------------------------------------------------
 
   const organizationIndex = defineJob<PublishOrganizationIndexJob>({
-    name: JOB_NAMES.publishOrganizationIndex,
-    options: {
-      // One waiting and one running per key, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately`: its stale list of running keys held a key's next run up to
-      // two minutes (#308). The registry carries the waiting jobs over when it creates it again.
-      policy: 'short',
-      previousPolicy: 'stately',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 30,
-        retryBackoff: true,
-        expireInSeconds: 5 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
-    },
+    ...publishOrganizationIndexQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(
@@ -524,20 +609,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-booking -----------------------------------------------------------------
 
   const booking = defineJob<PublishBookingJob>({
-    name: JOB_NAMES.publishBooking,
-    options: {
-      // One waiting and one running per venue, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts). Never `stately` (#308).
-      policy: 'short',
-      queue: {
-        retryLimit: 2,
-        retryDelay: 30,
-        retryBackoff: true,
-        expireInSeconds: 2 * 60,
-        deleteAfterSeconds: 24 * 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
-    },
+    ...publishBookingQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(PublishBookingJobSchema, job, JOB_NAMES.publishBooking)
@@ -553,22 +625,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
   // --- publish-song-queue --------------------------------------------------------------
 
   const songQueue = defineJob<PublishSongQueueJob>({
-    name: JOB_NAMES.publishSongQueue,
-    options: {
-      // One waiting and one running per venue, through its group (`ONE_RUN_PER_GROUP_JOBS` in
-      // core/jobs.ts): a room asking at once is one file write. Never `stately` (#308).
-      policy: 'short',
-      queue: {
-        // A queue the guests cannot see is what this job exists to prevent: try a few times, soon.
-        retryLimit: 3,
-        retryDelay: 5,
-        retryBackoff: true,
-        expireInSeconds: 2 * 60,
-        retentionSeconds: 10 * 60,
-        deleteAfterSeconds: 60 * 60,
-      },
-      work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
-    },
+    ...publishSongQueueQueue,
     async handler(jobs, context) {
       for (const job of jobs) {
         const payload = parsePayload(PublishSongQueueJobSchema, job, JOB_NAMES.publishSongQueue)
@@ -582,6 +639,42 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     },
   })
 
+  // --- publish-withdraw-tick -------------------------------------------------------------
+
+  // A deletion whose file jobs could not be queued leaves the venue's address and table codes
+  // answering (#819). The worker sends this at its start; the hourly run is the safety net.
+  const withdrawTick = defineJob({
+    name: JOB_NAMES.publishWithdrawTick,
+    schedule: { cron: '17 * * * *', tz: 'Europe/Sofia' },
+    options: {
+      // The next run comes within the hour; a missed one is not retried.
+      queue: {
+        retryLimit: 0,
+        expireInSeconds: 10 * 60,
+        retentionSeconds: 60 * 60,
+        deleteAfterSeconds: 24 * 60 * 60,
+      },
+      work: { pollingIntervalSeconds: 30 },
+    },
+    async handler(_jobs, context) {
+      const report = await withdrawDeletedVenues(
+        { pool: context.pool, store: deps.publishStore },
+        (error) =>
+          context.log.warn({ err: error }, "a deleted venue's guest files could not be withdrawn"),
+      )
+      // Every hour: say so only when something was removed or went wrong.
+      const level =
+        report.indexesRemoved +
+          report.tableFilesRemoved +
+          report.songQueuesRemoved +
+          report.failed >
+        0
+          ? 'info'
+          : 'debug'
+      context.log[level](report, 'deleted venues: guest files withdrawn')
+    },
+  })
+
   return [
     publish,
     files,
@@ -592,6 +685,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
     organizationIndex,
     booking,
     songQueue,
+    withdrawTick,
   ] as JobDefinition[]
 }
 

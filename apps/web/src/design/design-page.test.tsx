@@ -18,6 +18,7 @@ import { barMenu, barView } from '@/publish/test-view'
 import type { DesignView } from '@/server/design/service'
 import type { PublishBarView } from '@/server/publish/view'
 import { renderWithIntl } from '@/test-utils'
+import EN from '../../messages/en.json'
 
 import { DesignPage } from './design-page'
 
@@ -576,10 +577,26 @@ describe('the Design page', () => {
     expect(within(field()).queryByTestId('hex-field-empty')).toBeNull()
   })
 
+  it('says under the layout options that two columns show only when items have photos', () => {
+    setup()
+    show('layout')
+    const hint = within(screen.getByTestId('design-layout')).getByTestId('design-layout-two-hint')
+    expect(hint.textContent).toBe(EN.design.layout.twoColumnsHint)
+  })
+
   it('warns of a strong page colour when guests can get a light screen, whatever the preview shows (R2)', async () => {
     setup()
-    type(pageColour(), '#e11d48')
-    expect(screen.getByTestId('design-saturation-warning')).toBeTruthy()
+    const field = pageColour()
+    // The status region is there before the warning, so a screen reader announces it (T88).
+    const status = screen.getByTestId('design-saturation-status')
+    expect(status.getAttribute('role')).toBe('status')
+    expect(status.textContent).toBe('')
+    type(field, '#e11d48')
+    expect(
+      within(screen.getByTestId('design-saturation-status')).getByTestId(
+        'design-saturation-warning',
+      ),
+    ).toBeTruthy()
     // The preview's own switch is for looking; guests still get the design's screen.
     await userEvent.click(
       within(screen.getByRole('group', { name: 'Screen colours' })).getByRole('button', {

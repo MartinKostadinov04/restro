@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createTranslator } from 'next-intl'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,7 +24,8 @@ import {
   turnOffCodeAction,
 } from '@/server/tables/actions'
 import type { TablesView } from '@/server/tables/view'
-import { renderWithIntl } from '@/test-utils'
+import { MESSAGES, renderWithIntl as renderClosed } from '@/test-utils'
+import { renderOpen as renderWithIntl } from './open-folds'
 
 import { missingCodes, TablesPanel } from './tables-panel'
 import { COCKTAILS, SVG, TOKEN_A, VENUE_ID, view } from './test-view'
@@ -46,6 +48,9 @@ vi.mock('@/server/tables/actions', () => ({
   setMenuRouteAction: vi.fn(),
   revealCodesAction: vi.fn(),
 }))
+vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
+vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn(), dismiss: vi.fn() },
 }))
@@ -1130,23 +1135,25 @@ function ownChoices(options: { menu?: string; payFirst?: boolean | null } = {}):
 }
 
 describe('the pickers behind a card’s "…" (#1036)', () => {
-  it('draws no Menu or Pay first line, and no picker, on a table without its own choice', () => {
+  it('draws no Menu line and no menu picker, and a Pay first Select with no badge, on a table without its own choice', () => {
     renderWithIntl(<TablesPanel view={ownChoices()} />)
     const card = cardOf(CODED)
     expect(within(card).queryByTestId('table-own-menu')).toBeNull()
     expect(within(card).queryByTestId('table-own-pay-first')).toBeNull()
     expect(within(card).queryByTestId('route-select')).toBeNull()
-    expect(within(card).queryByTestId('pay-first-select')).toBeNull()
+    expect(within(card).getByTestId('pay-first-select')).toBeTruthy()
+    expect(within(card).queryByTestId('pay-first-overrides')).toBeNull()
     expect(within(card).queryByText(/^Menu:/)).toBeNull()
   })
 
-  it('draws the Menu and Pay first lines of a table that has its own choice', () => {
+  it('draws the Menu line and the Pay first Select of a table that has its own choice', () => {
     renderWithIntl(<TablesPanel view={ownChoices({ menu: COCKTAILS, payFirst: false })} />)
     const card = cardOf(CODED)
     expect(within(card).getByTestId('table-own-menu').textContent).toBe('Menu: Cocktails')
-    expect(within(card).getByTestId('table-own-pay-first').textContent).toBe(
+    expect(within(card).getByTestId('pay-first-select').textContent).toBe(
       'Pay first: Off, everything on the bill',
     )
+    expect(within(card).getByTestId('pay-first-overrides')).toBeTruthy()
     expect(within(cardOf(PLAIN)).queryByTestId('table-own-menu')).toBeNull()
   })
 
@@ -1196,7 +1203,7 @@ describe('the pickers behind a card’s "…" (#1036)', () => {
     expect(setMenuRouteAction).not.toHaveBeenCalled()
   })
 
-  it('offers no picker items on a payment table', async () => {
+  it('offers no picker on a payment table', async () => {
     const user = userEvent.setup({ delay: null })
     const base = ownChoices()
     renderWithIntl(
@@ -1214,6 +1221,99 @@ describe('the pickers behind a card’s "…" (#1036)', () => {
     )
     await user.click(within(cardOf(PLAIN)).getByTestId('table-menu'))
     expect(screen.queryByTestId('pick-menu')).toBeNull()
-    expect(screen.queryByTestId('pick-pay-first')).toBeNull()
+    expect(within(cardOf(PLAIN)).queryByTestId('pay-first-row')).toBeNull()
+  })
+})
+
+describe('the areas fold (#1172)', () => {
+  const fold = (locale: 'bg' | 'en') =>
+    createTranslator({ locale, messages: MESSAGES[locale], namespace: 'tables.fold' })
+
+  it('starts every area folded, with no table drawn and nothing opened by itself', () => {
+    renderClosed(<TablesPanel view={byHand()} />)
+    expect(screen.queryAllByTestId('table-card')).toHaveLength(0)
+    for (const toggle of screen.getAllByTestId('fold-toggle')) {
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    }
+  })
+
+  it.each(['en', 'bg'] as const)('says how many tables an area holds, in %s', (locale) => {
+    renderClosed(<TablesPanel view={byHand()} />, { locale })
+    for (const hall of screen.getAllByTestId('hall')) {
+      const toggle = within(hall).queryByTestId('fold-toggle')
+      if (toggle === null) continue
+      const count = Number(within(hall).getByTestId('hall-count').textContent?.match(/\d+/)?.[0])
+      expect(toggle.textContent).toBe(fold(locale)('show', { count }))
+    }
+  })
+
+  it.each(['en', 'bg'] as const)('reads one table and several in %s', (locale) => {
+    const t = fold(locale)
+    expect(t('show', { count: 1 })).not.toBe(t('show', { count: 2 }))
+    expect(t('show', { count: 1 })).toContain('1')
+    expect(t('show', { count: 2 })).toContain('2')
+  })
+
+  it.each(['en', 'bg'] as const)(
+    'opens on a tap, says Collapse tables, and folds again, in %s',
+    async (locale) => {
+      const user = userEvent.setup({ delay: null })
+      renderClosed(<TablesPanel view={byHand()} />, { locale })
+      const main = areaOf(AREA_MAIN)
+      const toggle = within(main).getByTestId('fold-toggle')
+      await user.click(toggle)
+      expect(within(main).getAllByTestId('table-card').length).toBeGreaterThan(0)
+      expect(toggle.textContent).toBe(fold(locale)('hide'))
+      await user.click(toggle)
+      expect(within(main).queryAllByTestId('table-card')).toHaveLength(0)
+    },
+  )
+
+  it('folded, the screen does not grow with the tables: 40 tables draw as many nodes as 2', () => {
+    const base = byHand()
+    const withTables = (count: number) => {
+      const template = base.halls.find((h) => h.id === AREA_MAIN)?.tables[0]
+      if (template === undefined) throw new Error('no table to copy')
+      return {
+        ...base,
+        halls: base.halls.map((h) =>
+          h.id === AREA_MAIN
+            ? {
+                ...h,
+                tables: Array.from({ length: count }, (_, n) => ({
+                  ...template,
+                  id: `tb_${String(n + 100).padStart(22, '0')}`,
+                  number: String(n + 1),
+                })),
+              }
+            : h,
+        ),
+      }
+    }
+    const drawn = (count: number) => {
+      const { container, unmount } = renderClosed(<TablesPanel view={withTables(count)} />)
+      // The markup without its text and without attributes that list the numbers of the tables.
+      const markup = container.innerHTML
+        .replace(/>[^<]*</g, '><')
+        .replace(/ (id|data-numbers|aria-[a-z]+|for)="[^"]*"/g, '')
+      unmount()
+      return markup
+    }
+    expect(drawn(40)).toBe(drawn(2))
+  })
+
+  it('gives an area with no tables no fold button', () => {
+    const base = byHand()
+    renderClosed(
+      <TablesPanel
+        view={{
+          ...base,
+          halls: base.halls.map((h) => (h.id === AREA_TABLES ? { ...h, tables: [] } : h)),
+        }}
+      />,
+    )
+    const empty = areaOf(AREA_TABLES)
+    expect(within(empty).getByTestId('hall-empty')).toBeTruthy()
+    expect(within(empty).queryByTestId('fold-toggle')).toBeNull()
   })
 })

@@ -709,8 +709,7 @@ export const ATTACKS: readonly Attack[] = [
       songSettings.saveSongPricesAction({
         venueId: v.venues[0].id,
         requestMinor: 1,
-        tiedGreetingMinor: null,
-        freeGreetingMinor: null,
+        greetingMinor: null,
       }),
   },
   {
@@ -1378,24 +1377,6 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'undoMarkAction',
     call: (v) => songs.undoMarkAction({ venueId: v.venues[0].id, songRequestId: newId('sq') }),
-  },
-  {
-    action: 'answerGreetingAction',
-    call: (v) =>
-      songs.answerGreetingAction({
-        venueId: v.venues[0].id,
-        songRequestId: newId('sq'),
-        approve: false,
-      }),
-  },
-  {
-    action: 'answerBackingGreetingAction',
-    call: (v) =>
-      songs.answerBackingGreetingAction({
-        venueId: v.venues[0].id,
-        songBackingId: newId('sb'),
-        approve: false,
-      }),
   },
   {
     action: 'setDoorAction',

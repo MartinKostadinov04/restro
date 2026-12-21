@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { FIELD_TYPES, type FieldDefinition } from '@restro/core'
+import type { FieldDefinition } from '@restro/core'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/test-utils'
 
 import { FieldEditorSheet } from './field-editor-sheet'
-import { EXTRA_TYPE_SAMPLES, itemDefinitions } from './samples'
+import { itemDefinitions } from './samples'
 
 function definitionOf(key: string): FieldDefinition {
   const found = itemDefinitions().find((definition) => definition.key === key)

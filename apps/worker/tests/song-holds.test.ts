@@ -304,14 +304,12 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     await apply({
       type: 'song_prices.set',
       requestMinor: PRICE_MINOR,
-      tiedGreetingMinor: null,
-      freeGreetingMinor: null,
+      greetingMinor: null,
     } as unknown as ServiceCommand)
     await apply({
       type: 'song_settings.set',
       requestsOn: true,
-      tiedGreetingsOn: false,
-      freeStandingGreetingsOn: false,
+      greetingsOn: false,
       releaseMinutes: 90,
       sameSongMinutes: 0,
     } as unknown as ServiceCommand)

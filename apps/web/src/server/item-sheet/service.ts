@@ -11,6 +11,7 @@
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
   type ChangeSet,
+  canonicalJson,
   combineField,
   FIELD_TYPES,
   type FieldDefinition,
@@ -31,7 +32,13 @@ import {
   serviceDate,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
-import { apply, ItemNotFoundError, loadItemDocument } from '@restro/core/apply'
+import {
+  ApplyError,
+  type ApplyRejection,
+  apply,
+  ItemNotFoundError,
+  loadItemDocument,
+} from '@restro/core/apply'
 import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
@@ -48,10 +55,13 @@ import {
   type Plan,
   type PlanContext,
   type PlannedWrite,
+  planConfirmTranslation,
   planFieldSave,
   planKeepOverride,
+  planReadsTill,
   planRevert,
   planTranslation,
+  sameFieldValue,
 } from './plan'
 import type {
   HistoryEntry,
@@ -60,6 +70,7 @@ import type {
   SheetErrorCode,
   SheetField,
   SheetImage,
+  SheetLoadedValues,
   SheetProvenance,
   SheetResult,
   TranslationCell,
@@ -245,7 +256,36 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
     canRevert: access.kind === 'edit' && override !== undefined,
     canKeep: access.kind === 'edit' && override !== undefined && till !== undefined && stale,
     tillValue: till?.value ?? null,
+    loaded: loadedValues(state, itemId, definition.key),
   }
+}
+
+/** The value of the field's `master` row in `layer`; null when there is none or it was rejected. */
+function masterValue(
+  state: ItemState,
+  itemId: string,
+  fieldKey: string,
+  layer: keyof SheetLoadedValues,
+): unknown | null {
+  return (
+    state.doc.values.find(
+      (row) =>
+        row.nodeId === itemId &&
+        row.fieldKey === fieldKey &&
+        row.layer === layer &&
+        row.scope === 'master' &&
+        row.valid,
+    )?.value ?? null
+  )
+}
+
+/**
+ * The field's `master` rows of our two layers, the slots a save writes (`opsFor`), and of the
+ * till, an override's basis, as the sheet loads them: what a save is compared with (#829, #1165).
+ */
+function loadedValues(state: ItemState, itemId: string, fieldKey: string): SheetLoadedValues {
+  const stored = (layer: keyof SheetLoadedValues) => masterValue(state, itemId, fieldKey, layer)
+  return { manual: stored('manual'), override: stored('override'), till: stored('till') }
 }
 
 function buildTranslations(
@@ -402,10 +442,20 @@ function refusalToError(plan: Extract<Plan, { ok: false }>): SheetErrorCode {
   }
 }
 
-/** The change-set ops for planned writes to one field of the item. */
-function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[]) {
+/**
+ * The change-set ops for planned writes to one field of the item. With `loaded` (what the sheet
+ * showed), each op carries its layer's loaded value as `expected`: apply() refuses it if someone
+ * else changed that layer since (#829).
+ */
+function opsFor(
+  itemId: string,
+  fieldKey: string,
+  writes: readonly PlannedWrite[],
+  loaded: SheetLoadedValues | undefined,
+) {
   return writes.map((write) => {
     const node = { id: itemId as `nd_${string}` }
+    const expected = loaded === undefined ? {} : { expected: loaded[write.layer] as never }
     if (write.kind === 'clear') {
       return {
         op: 'clearField' as const,
@@ -413,6 +463,7 @@ function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[
         fieldKey,
         layer: write.layer,
         scope: 'master' as const,
+        ...expected,
       }
     }
     return {
@@ -422,7 +473,15 @@ function opsFor(itemId: string, fieldKey: string, writes: readonly PlannedWrite[
       layer: write.layer,
       scope: 'master' as const,
       value: write.value as never,
-      ...(write.layer === 'override' ? { basis: write.basis as never } : {}),
+      // An override's basis is the till's value the sheet showed (#1165); saveField has checked
+      // it is still the till's, and apply() refuses the op if a sync moved it since.
+      ...(write.layer === 'override'
+        ? { basis: (loaded === undefined ? write.basis : loaded.till) as never }
+        : {}),
+      ...(write.layer === 'manual' && write.confirmLocale !== undefined
+        ? { confirmLocale: write.confirmLocale }
+        : {}),
+      ...expected,
     }
   })
 }
@@ -438,13 +497,25 @@ function plannedValuesAreValid(definition: FieldDefinition, writes: readonly Pla
   )
 }
 
-/** Plans, checks and applies one field's writes, then returns the refreshed sheet. */
+/** The sheet's error for a write `apply()` refused: a stale save has its own (#829). */
+function rejectionToError(rejection: ApplyRejection): SheetResult {
+  return rejection.code === 'stale_value'
+    ? failed('stale_value')
+    : failed('refused', rejection.code)
+}
+
+/**
+ * Plans, checks and applies one field's writes, then returns the refreshed sheet. `loaded` (the
+ * field's layers as the sheet showed them) makes the writes refused if someone changed them
+ * since. The writes of one save go in together or not at all (a translation can be two).
+ */
 async function commit(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
   definition: FieldDefinition,
   plan: Plan,
+  loaded?: SheetLoadedValues,
 ): Promise<SheetResult> {
   if (!plan.ok) return failed(refusalToError(plan))
   if (!plannedValuesAreValid(definition, plan.writes)) return failed('invalid_value')
@@ -455,13 +526,15 @@ async function commit(
       jobId: newId('jb'),
       actor: `user:${actor.userId}`,
       observedAt: new Date().toISOString(),
-      ops: opsFor(scope.itemId, definition.key, plan.writes),
+      ops: opsFor(scope.itemId, definition.key, plan.writes, loaded),
     }
     try {
-      const result = await apply(scope.pool, scope.tenantId, changeSet)
+      const result = await apply(scope.pool, scope.tenantId, changeSet, { atomic: true })
       const refused = result.rejected[0]
-      if (refused) return failed('refused', refused.code)
+      if (refused) return rejectionToError(refused)
     } catch (error) {
+      const refused = error instanceof ApplyError ? error.rejected[0] : undefined
+      if (refused) return rejectionToError(refused)
       logError('item_sheet_save_failed', error)
       return failed('failed')
     }
@@ -482,7 +555,12 @@ export async function saveField(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string; readonly value: unknown | null },
+  input: {
+    readonly fieldKey: string
+    readonly value: unknown | null
+    /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
+    readonly loaded?: SheetLoadedValues
+  },
 ): Promise<SheetResult> {
   const found = await definitionAndContext(scope, input.fieldKey)
   if (!found) return failed('not_found')
@@ -502,7 +580,28 @@ export async function saveField(
   ) {
     return failed('invalid_value')
   }
-  return commit(scope, services, actor, found.definition, planFieldSave(found.context, edited))
+  // The plan is made over the till's value as it is now: refused if that is not the one the
+  // sheet showed (#1165). apply() checks an override's basis again under the lock; a clear has
+  // no basis, so this is its only check.
+  if (
+    input.loaded !== undefined &&
+    planReadsTill(found.context) &&
+    !sameFieldValue(
+      found.definition,
+      input.loaded.till,
+      masterValue(found.state, scope.itemId, found.definition.key, 'till'),
+    )
+  ) {
+    return failed('stale_value')
+  }
+  return commit(
+    scope,
+    services,
+    actor,
+    found.definition,
+    planFieldSave(found.context, edited),
+    input.loaded,
+  )
 }
 
 /** Removes our override of a field: revert, or take the till's value instead of ours. */
@@ -534,7 +633,13 @@ export async function saveTranslation(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string; readonly locale: string; readonly text: string | null },
+  input: {
+    readonly fieldKey: string
+    readonly locale: string
+    readonly text: string | null
+    /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
+    readonly loaded?: SheetLoadedValues
+  },
 ): Promise<SheetResult> {
   const found = await definitionAndContext(scope, input.fieldKey)
   if (!found) return failed('not_found')
@@ -547,6 +652,32 @@ export async function saveTranslation(
     actor,
     found.definition,
     planTranslation(found.context, input.locale, input.text ?? undefined),
+    input.loaded,
+  )
+}
+
+/**
+ * Confirms that our translation in one language, flagged for review because the till's text
+ * changed after it was written, is still right (D24, #828): the same text, written again.
+ * Refused (`refused`, detail `not_flagged`) when it is not flagged or no longer the text sent.
+ */
+export async function confirmTranslation(
+  scope: SheetScope,
+  services: SheetServices,
+  actor: SheetActor,
+  input: { readonly fieldKey: string; readonly locale: string; readonly text: string },
+): Promise<SheetResult> {
+  const found = await definitionAndContext(scope, input.fieldKey)
+  if (!found) return failed('not_found')
+  if (!isLocale(input.locale) || !found.state.locales.includes(input.locale)) {
+    return failed('invalid_value')
+  }
+  return commit(
+    scope,
+    services,
+    actor,
+    found.definition,
+    planConfirmTranslation(found.context, input.locale, input.text),
   )
 }
 
@@ -635,11 +766,12 @@ export async function loadHistory(
       : new Map<string, string>()
   const entries: HistoryEntry[] = page.map((row) => {
     const who = actorOf(row.actor)
+    const definition = ITEM_FIELDS.find((candidate) => candidate.key === row.fieldKey) ?? null
     return {
       seq: row.seq,
       at: row.at.toISOString(),
       fieldKey: row.fieldKey,
-      definition: ITEM_FIELDS.find((definition) => definition.key === row.fieldKey) ?? null,
+      definition,
       layer: row.layer,
       scope: row.scope,
       oldValue: row.oldValue ?? null,
@@ -651,7 +783,9 @@ export async function loadHistory(
             ? 'set'
             : row.newValue == null
               ? 'cleared'
-              : 'changed',
+              : confirmedTranslations(row, definition)
+                ? 'confirmed'
+                : 'changed',
       op: row.op,
       actor: { kind: who.kind, name: who.id ? (names.get(who.id) ?? null) : null },
       source: row.source,
@@ -659,4 +793,27 @@ export async function loadHistory(
   })
   const last = page.at(-1)
   return { entries, nextBefore: rows.length > HISTORY_PAGE_SIZE && last ? last.seq : null }
+}
+
+/**
+ * A setField of our translations that wrote the same value again: a confirmation that they are
+ * still right (#828). `apply()` writes an unchanged manual value only for a confirmation; an
+ * override kept over a new till value (same value, new basis) is not one, so only the manual
+ * layer of a localized field counts. Compared canonically, never by object identity.
+ */
+function confirmedTranslations(
+  row: {
+    readonly op: string
+    readonly layer: string | null
+    readonly oldValue: unknown
+    readonly newValue: unknown
+  },
+  definition: FieldDefinition | null,
+): boolean {
+  return (
+    row.op === 'setField' &&
+    row.layer === 'manual' &&
+    definition?.type === 'localized_text' &&
+    canonicalJson(row.oldValue) === canonicalJson(row.newValue)
+  )
 }

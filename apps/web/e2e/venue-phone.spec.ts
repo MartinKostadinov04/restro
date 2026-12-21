@@ -196,7 +196,8 @@ test('Tonight and the Settings screens wrap at 200% text inside a 390 px phone (
     ['Tonight', '/tonight', 'tonight'],
     ['the end of the night', '/tonight?view=night', 'tonight-night'],
     ['Settings › General', '/settings', 'settings-general'],
-    ['Settings › Hours', '/ordering/settings', 'hours-panel'],
+    // Asked for by name: the busy night opens no day, so the bare address opens Ordering (#1137).
+    ['Settings › Hours', '/ordering/settings?section=hours', 'hours-panel'],
     ['Settings › Ordering', '/ordering/settings?section=ordering', 'ordering-panel'],
     ['Settings › Staff and roles', '/settings?section=staff', 'staff-panel'],
     ['Settings › Alerts', '/ordering/settings?section=alerts', 'alerts-panel'],
