@@ -82,6 +82,42 @@ describe('starting a share', () => {
     expect(sheet.querySelector('[data-slot="pay.share"]')).toBeNull()
   })
 
+  it('points a guest leaving early at their own items while the whole bill is picked (#1196)', () => {
+    const twoLines = () => tableBillOf([tableLine(1, 'Gin', 2450), tableLine(2, 'Tonic', 450)])
+    const hint = (sheet: HTMLElement) =>
+      sheet.querySelector('[data-slot="pay.leaving_early"]')?.textContent ?? null
+    const { sheet } = openPay(fakeHost({ ...base(), tableBill: twoLines() }))
+    // Nothing ticked, then one of two lines: the guest is already picking their own items.
+    expect(hint(sheet)).toBeNull()
+    fireEvent.click(within(sheet).getAllByRole('checkbox')[0] as HTMLElement)
+    expect(hint(sheet)).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))
+    expect(hint(sheet)).toBe(enWords.paying.share.leavingEarly)
+    expect(hint(sheet)).toBe('Leaving before the others? Tick your items and pay them now.')
+    cleanup()
+
+    const inBg = openPay(fakeHost({ ...base(), tableBill: twoLines() }), 'bg_BG')
+    fireEvent.click(within(inBg.sheet).getByRole('button', { name: bg.wholeBill }))
+    expect(hint(inBg.sheet)).toBe(
+      'Тръгвате преди останалите? Изберете своите артикули и ги платете сега.',
+    )
+    cleanup()
+
+    // Where no split is offered, there is nothing to leave early from.
+    const noSplit = openPay(
+      fakeHost({ ...base(), tableBill: twoLines(), ordering: { state: 'on', tips: true } }),
+    )
+    fireEvent.click(within(noSplit.sheet).getByRole('button', { name: 'The whole bill' }))
+    expect(hint(noSplit.sheet)).toBeNull()
+    cleanup()
+
+    // Once a split runs, every phone sees the share screen, which never carries the hint: the split
+    // holds every line, so ticked lines would be refused.
+    const running = openPay(fakeHost({ ...base(), share: shareView() }))
+    expect(screenOf(running.sheet)).toBe('open')
+    expect(hint(running.sheet)).toBeNull()
+  })
+
   it('greys the split with the same reason as Pay while the phone is offline', () => {
     const { sheet } = openPay(fakeHost({ ...base(), offline: true }))
     fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))

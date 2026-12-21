@@ -734,6 +734,13 @@ export function PaySheet() {
           </div>
           <p className="ro-allergy">{w.legalPrices}</p>
           <LegalBlock paying={paying} w={w} />
+          {asking === null && everything && offersShare(state) ? (
+            // Before a split starts, a guest leaving early is pointed at their own items (#1196).
+            // Not on the share screen: a running split holds every line, so ticked ones are refused.
+            <p className="ro-allergy" data-slot="pay.leaving_early">
+              {w.share.leavingEarly}
+            </p>
+          ) : null}
           {asking === null ? (
             // Pay and "Split the amount" side by side under the ticked lines (D160 2.17). The pair
             // is one row of the face's own `.ro-row`, so the sheet needs no look of its own.
