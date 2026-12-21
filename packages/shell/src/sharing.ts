@@ -376,11 +376,15 @@ export function offersTakeBack(share: ShareView): boolean {
 /** The words of a group payment that ended before the bill was paid. */
 export function shareEndText(words: PayingStrings, end: ShareEnd): string {
   if (end === 'bill_changed') return words.share.billChanged
+  if (end === 'expired') return words.share.expired
   if (end === 'refunded') return words.share.refunded
   return words.share.nothingCharged
 }
 
-/** "27,50 EUR of 109,00 EUR paid · 81,50 EUR left": what the table has covered so far. */
+/**
+ * "27,50 EUR of 109,00 EUR covered · 81,50 EUR left": what the table has covered so far. The parts
+ * are held, not charged, so the line never says "paid" (D72, #1186).
+ */
 export function shareProgressText(
   words: PayingStrings,
   share: ShareView,

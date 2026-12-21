@@ -354,8 +354,13 @@ export interface ShareStrings {
   readonly rest: string
   /** The title of the share screen every phone of the table sees. */
   readonly title: string
-  /** "27,50 EUR of 109,00 EUR paid · 81,50 EUR left": the amounts are text. */
-  readonly progress: (paid: string, total: string, left: string) => string
+  /**
+   * "27,50 EUR of 109,00 EUR covered · 81,50 EUR left": the amounts are text. "Covered", never
+   * "paid": the parts are only held until the last one comes in (D72, #1186).
+   */
+  readonly progress: (covered: string, total: string, left: string) => string
+  /** Under it: what a held part is, so nobody reads the hold on their card as a charge (#1186). */
+  readonly holdNote: string
   /** How long the share still has. */
   readonly minutesLeft: (minutes: number) => string
   /**
@@ -382,8 +387,10 @@ export interface ShareStrings {
   readonly releasing: string
   /** The table paid, on a phone that took no part of its own. */
   readonly settled: string
-  /** Ended with nothing charged: the time ran out, staff cancelled, or the part came back. */
+  /** Ended with nothing charged: staff cancelled, or the part came back. */
   readonly nothingCharged: string
+  /** Ended with nothing charged because the share's time ran out (#1186). */
+  readonly expired: string
   /** The bill changed under the share. */
   readonly billChanged: string
   /**
@@ -1469,7 +1476,8 @@ const EN: Strings = {
         amountLabel: 'Amount',
         rest: 'The rest',
         title: 'Paying together',
-        progress: (paid, total, left) => `${paid} of ${total} paid · ${left} left`,
+        progress: (covered, total, left) => `${covered} of ${total} covered · ${left} left`,
+        holdNote: 'Reserved on your card, taken only when the bill is covered.',
         minutesLeft: (minutes) => `${minutes} min left`,
         timeUp: 'Time’s up',
         backToShare: 'Back to paying together',
@@ -1481,6 +1489,7 @@ const EN: Strings = {
         releasing: 'Giving your part back…',
         settled: 'The bill is paid.',
         nothingCharged: 'Nothing was charged.',
+        expired: 'Time ran out. Nothing was charged.',
         billChanged: 'The bill changed. Nothing was charged.',
         refunded:
           'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
@@ -2226,7 +2235,8 @@ const BG: Strings = {
         amountLabel: 'Сума',
         rest: 'Останалото',
         title: 'Плащате заедно',
-        progress: (paid, total, left) => `Платени ${paid} от ${total} · остават ${left}`,
+        progress: (covered, total, left) => `Събрани ${covered} от ${total} · остават ${left}`,
+        holdNote: 'Запазено на картата ви, таксува се само когато сметката е покрита.',
         minutesLeft: (minutes) => `Остават ${minutes} мин`,
         timeUp: 'Времето изтече',
         backToShare: 'Обратно към общото плащане',
@@ -2238,6 +2248,7 @@ const BG: Strings = {
         releasing: 'Частта ви се връща…',
         settled: 'Сметката е платена.',
         nothingCharged: 'Нищо не е таксувано.',
+        expired: 'Времето изтече. Нищо не е таксувано.',
         billChanged: 'Сметката се промени. Нищо не е таксувано.',
         refunded:
           'Общото плащане приключи и сметката остава отворена. Всяка карта, която е платила, получава цялата сума обратно.',

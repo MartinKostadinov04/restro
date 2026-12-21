@@ -280,9 +280,13 @@ describe('the screens', () => {
     expect(shareScreen(shareView({ mine: gaveBack })).kind).toBe('open')
   })
 
-  it('says "the bill changed" only for that ending, and nothing was charged for the others', () => {
+  it('says why the share ended where it knows, and nothing was charged for the others', () => {
     expect(shareEndText(words, 'bill_changed')).toBe('The bill changed. Nothing was charged.')
-    for (const end of ['expired', 'cancelled', 'withdrawn', 'other'] as const) {
+    // The time ran out has its own words (#1186), in both languages.
+    expect(shareEndText(words, 'expired')).toBe(words.share.expired)
+    expect(words.share.expired).toBe('Time ran out. Nothing was charged.')
+    expect(shareEndText(bg, 'expired')).toBe('Времето изтече. Нищо не е таксувано.')
+    for (const end of ['cancelled', 'withdrawn', 'other'] as const) {
       expect(shareEndText(words, end)).toBe('Nothing was charged.')
     }
   })
@@ -318,13 +322,24 @@ describe('what the screens say', () => {
 
   it('says what the table has covered of the shared amount, in the guest language', () => {
     expect(shareProgressText(words, shareView(), 'en_US')).toBe(
-      '€27.50 of €109.00 paid · €81.50 left',
+      '€27.50 of €109.00 covered · €81.50 left',
     )
     // The Bulgarian amount holds a no-break space between the number and the sign.
     const plain = (text: string) => text.replaceAll(' ', ' ')
     expect(plain(shareProgressText(bg, shareView(), 'bg_BG'))).toBe(
-      'Платени 27,50 € от 109,00 € · остават 81,50 €',
+      'Събрани 27,50 € от 109,00 € · остават 81,50 €',
     )
+  })
+
+  it('never calls the held parts paid, in either language (D72, #1186)', () => {
+    // The parts are only held until the last one comes in, so the line says "covered" / "Събрани":
+    // the share screen's own word for a whole amount gathered ("The whole amount is covered").
+    const en = shareProgressText(words, shareView(), 'en_US')
+    const bgLine = shareProgressText(bg, shareView(), 'bg_BG')
+    expect(en).toContain(' covered · ')
+    expect(bgLine.startsWith('Събрани ')).toBe(true)
+    expect(en.toLowerCase()).not.toContain('paid')
+    expect(bgLine.toLowerCase()).not.toMatch(/плат/)
   })
 
   it('shows the whole amount as left on a share nobody has taken a part of yet', () => {
@@ -336,7 +351,7 @@ describe('what the screens say', () => {
       endsAt: null,
       mine: shareHold({ state: 'held', form: null }),
     })
-    expect(shareProgressText(words, fresh, 'en_US')).toBe('€0.00 of €109.00 paid · €109.00 left')
+    expect(shareProgressText(words, fresh, 'en_US')).toBe('€0.00 of €109.00 covered · €109.00 left')
     expect(shareMinutesLeft(fresh.endsAt, Date.now())).toBe(null)
   })
 })
