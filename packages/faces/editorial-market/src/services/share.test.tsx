@@ -333,12 +333,17 @@ describe('every state of the share', () => {
   it('says nothing was charged on every ending, and offers a fresh start only after a bill change', () => {
     const ended = (reason: string) =>
       fakeHost({ ...base(), share: shareView({ state: 'released', reason }) })
-    for (const reason of ['expired', 'cancelled', 'withdrawn', 'bad_weather']) {
+    for (const reason of ['cancelled', 'withdrawn', 'bad_weather']) {
       resetPage()
       const { sheet } = openPay(ended(reason))
       expect(within(sheet).getByText('Nothing was charged.'), reason).toBeTruthy()
       cleanup()
     }
+    // Time ran out has its own line (#1186), read from the live strings.
+    resetPage()
+    const { sheet: expired } = openPay(ended('expired'))
+    expect(within(expired).getByText(enWords.paying.share.expired)).toBeTruthy()
+    cleanup()
     resetPage()
     const host = ended('bill_changed')
     const { sheet } = openPay(host)
