@@ -380,7 +380,10 @@ export function shareEndText(words: PayingStrings, end: ShareEnd): string {
   return words.share.nothingCharged
 }
 
-/** "27,50 EUR of 109,00 EUR paid · 81,50 EUR left": what the table has covered so far. */
+/**
+ * "27,50 EUR of 109,00 EUR covered · 81,50 EUR left": what the table has covered so far. The parts
+ * are held, not charged, so the line never says "paid" (D72, #1186).
+ */
 export function shareProgressText(
   words: PayingStrings,
   share: ShareView,

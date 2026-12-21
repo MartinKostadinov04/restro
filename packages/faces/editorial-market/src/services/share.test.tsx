@@ -99,7 +99,7 @@ describe('the share every phone sees', () => {
     expect(screenOf(sheet)).toBe('open')
     expect(within(sheet).getByText('Paying together')).toBeTruthy()
     expect(sheet.querySelector('[data-slot="share.progress"]')?.textContent).toContain(
-      '€27.50 of €109.00 paid',
+      '€27.50 of €109.00 covered',
     )
     expect(sheet.querySelector('[data-slot="share.time"]')?.textContent).toBe('9 min left')
     // The shared lines are the POS's own, marked as being paid, and no payer is ever named.

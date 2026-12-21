@@ -348,8 +348,11 @@ export interface ShareStrings {
   readonly rest: string
   /** The title of the share screen every phone of the table sees. */
   readonly title: string
-  /** "27,50 EUR of 109,00 EUR paid · 81,50 EUR left": the amounts are text. */
-  readonly progress: (paid: string, total: string, left: string) => string
+  /**
+   * "27,50 EUR of 109,00 EUR covered · 81,50 EUR left": the amounts are text. "Covered", never
+   * "paid": the parts are only held until the last one comes in (D72, #1186).
+   */
+  readonly progress: (covered: string, total: string, left: string) => string
   /** How long the share still has. */
   readonly minutesLeft: (minutes: number) => string
   /**
@@ -1462,7 +1465,7 @@ const EN: Strings = {
         amountLabel: 'Amount',
         rest: 'The rest',
         title: 'Paying together',
-        progress: (paid, total, left) => `${paid} of ${total} paid · ${left} left`,
+        progress: (covered, total, left) => `${covered} of ${total} covered · ${left} left`,
         minutesLeft: (minutes) => `${minutes} min left`,
         timeUp: 'Time’s up',
         backToShare: 'Back to paying together',
@@ -2218,7 +2221,7 @@ const BG: Strings = {
         amountLabel: 'Сума',
         rest: 'Останалото',
         title: 'Плащате заедно',
-        progress: (paid, total, left) => `Платени ${paid} от ${total} · остават ${left}`,
+        progress: (covered, total, left) => `Събрани ${covered} от ${total} · остават ${left}`,
         minutesLeft: (minutes) => `Остават ${minutes} мин`,
         timeUp: 'Времето изтече',
         backToShare: 'Обратно към общото плащане',
