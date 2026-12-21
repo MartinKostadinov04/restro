@@ -101,6 +101,9 @@ describe('the share every phone sees', () => {
     expect(sheet.querySelector('[data-slot="share.progress"]')?.textContent).toContain(
       '€27.50 of €109.00 covered',
     )
+    expect(sheet.querySelector('[data-slot="share.hold-note"]')?.textContent).toBe(
+      'Reserved on your card, taken only when the bill is covered.',
+    )
     expect(sheet.querySelector('[data-slot="share.time"]')?.textContent).toBe('9 min left')
     // The shared lines are the POS's own, marked as being paid, and no payer is ever named.
     const lines = sheet.querySelector('[data-slot="share.lines"]')?.textContent ?? ''
@@ -482,7 +485,13 @@ describe('in Bulgarian', () => {
     fireEvent.change(field, { target: { value: '81,30' } })
     expect(blocked()).toContain('Така ще остане по-малко от')
     // Nothing is cut: every drawn line of the share has its words.
-    for (const slot of ['share.progress', 'share.time', 'share.lines', 'share.hold']) {
+    for (const slot of [
+      'share.progress',
+      'share.hold-note',
+      'share.time',
+      'share.lines',
+      'share.hold',
+    ]) {
       expect(
         (sheet.querySelector(`[data-slot="${slot}"]`)?.textContent ?? '').length,
         slot,

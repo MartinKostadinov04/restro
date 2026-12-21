@@ -280,9 +280,13 @@ describe('the screens', () => {
     expect(shareScreen(shareView({ mine: gaveBack })).kind).toBe('open')
   })
 
-  it('says "the bill changed" only for that ending, and nothing was charged for the others', () => {
+  it('says why the share ended where it knows, and nothing was charged for the others', () => {
     expect(shareEndText(words, 'bill_changed')).toBe('The bill changed. Nothing was charged.')
-    for (const end of ['expired', 'cancelled', 'withdrawn', 'other'] as const) {
+    // The time ran out has its own words (#1186), in both languages.
+    expect(shareEndText(words, 'expired')).toBe(words.share.expired)
+    expect(words.share.expired).toBe('Time ran out. Nothing was charged.')
+    expect(shareEndText(bg, 'expired')).toBe('Времето изтече. Нищо не е таксувано.')
+    for (const end of ['cancelled', 'withdrawn', 'other'] as const) {
       expect(shareEndText(words, end)).toBe('Nothing was charged.')
     }
   })

@@ -312,6 +312,7 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 | `rest` | Taking a part: one tap for what is left | Останалото | The rest |
 | `title` | The share screen's title | Плащате заедно | Paying together |
 | `progress` | The share screen: what is covered of the shared amount (held, not yet charged) | Събрани {x} от {x} · остават {x} | {x} of {x} covered · {x} left |
+| `holdNote` | The share screen, under the progress line: a held part is reserved, not charged (#1186) | Запазено на картата ви, таксува се само когато сметката е покрита. | Reserved on your card, taken only when the bill is covered. |
 | `minutesLeft` | The share screen: how long it still has | Остават {n} мин | {n} min left |
 | `takeBack` | The share screen: give this phone's own part back | Вземи частта си обратно | Take my part back |
 | `showOthers` | The share screen: the QR code and the link | Покажи на останалите | Show the others |
@@ -320,7 +321,8 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 | `closing` | Covered: the bill is being paid | Цялата сума е събрана. Сметката се плаща… | The whole amount is covered. Paying the bill… |
 | `releasing` | This phone's part is being given back | Частта ви се връща… | Giving your part back… |
 | `settled` | The table paid, on a phone with no part of its own | Сметката е платена. | The bill is paid. |
-| `nothingCharged` | Ended: the time ran out, staff cancelled, or the part came back | Нищо не е таксувано. | Nothing was charged. |
+| `nothingCharged` | Ended: staff cancelled, or the part came back | Нищо не е таксувано. | Nothing was charged. |
+| `expired` | Ended: the share's time ran out (#1186) | Времето изтече. Нищо не е таксувано. | Time ran out. Nothing was charged. |
 | `billChanged` | Ended: the bill changed under the share | Сметката се промени. Нищо не е таксувано. | The bill changed. Nothing was charged. |
 | `startAgain` | Under it | Започни отначало | Start again |
 | `aboveShare` | Refusal: more than is left of the shared amount (`above_share`) | Остават само {x}. | Only {x} is left to pay. |
