@@ -18,7 +18,7 @@
 import path from 'node:path'
 import { z } from 'zod'
 
-import { repositoryRoot } from './config'
+import { optionalHttpsUrl, repositoryRoot } from './config'
 
 export type BackupStoreConfig =
   | { readonly kind: 'local'; readonly dir: string }
@@ -40,7 +40,7 @@ const R2Schema = z.object({
   R2_BACKUP_ACCESS_KEY_ID: z.string().min(8),
   R2_BACKUP_SECRET_ACCESS_KEY: z.string().min(8),
   R2_BACKUP_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-  R2_BACKUP_ENDPOINT: z.url({ protocol: /^https$/ }).optional(),
+  R2_BACKUP_ENDPOINT: optionalHttpsUrl(),
 })
 
 /** Reads the settings from `env`; `cwd` only locates the default local folder. */

@@ -357,12 +357,12 @@ function environmentSchema(defaultWorkerId: () => string) {
       PG_DUMP_PATH: z.preprocess(unsetWhenBlank, z.string().trim().optional()),
       // Passed on to @restro/assets (backupStoreConfig). The dumps have their own key and endpoint;
       // only R2_ACCOUNT_ID is shared with the asset store (it names the account, it grants nothing).
-      BACKUP_STORE: z.string().optional(),
-      LOCAL_BACKUP_DIR: z.string().optional(),
-      R2_BACKUP_BUCKET: z.string().optional(),
-      R2_BACKUP_ACCESS_KEY_ID: z.string().optional(),
-      R2_BACKUP_SECRET_ACCESS_KEY: z.string().optional(),
-      R2_BACKUP_ENDPOINT: z.string().optional(),
+      BACKUP_STORE: z.preprocess(unsetWhenBlank, z.string().optional()),
+      LOCAL_BACKUP_DIR: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_BACKUP_BUCKET: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_BACKUP_ACCESS_KEY_ID: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_BACKUP_SECRET_ACCESS_KEY: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_BACKUP_ENDPOINT: z.preprocess(unsetWhenBlank, z.string().optional()),
       WORKER_ID: z
         .string()
         .optional()
@@ -405,17 +405,17 @@ function environmentSchema(defaultWorkerId: () => string) {
       CATALOGUE_IMPORT_DIR: z.preprocess(unsetWhenBlank, z.string().trim().min(1).optional()),
       WORKER_PRIVATE_HOSTS: z.preprocess(commaList, z.array(z.string()).optional()),
       // Passed on to @restro/assets (assetStoreConfig), which names the problems itself.
-      ASSET_STORE: z.string().optional(),
-      LOCAL_ASSET_DIR: z.string().optional(),
-      R2_ACCOUNT_ID: z.string().optional(),
-      R2_ACCESS_KEY_ID: z.string().optional(),
-      R2_SECRET_ACCESS_KEY: z.string().optional(),
-      R2_BUCKET: z.string().optional(),
-      R2_ENDPOINT: z.string().optional(),
+      ASSET_STORE: z.preprocess(unsetWhenBlank, z.string().optional()),
+      LOCAL_ASSET_DIR: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_ACCOUNT_ID: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_ACCESS_KEY_ID: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_SECRET_ACCESS_KEY: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_BUCKET: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_ENDPOINT: z.preprocess(unsetWhenBlank, z.string().optional()),
       // Passed on to @restro/assets (publishStoreConfig); R2_* above are shared with the asset store.
-      PUBLISH_STORE: z.string().optional(),
-      LOCAL_PUBLISH_DIR: z.string().optional(),
-      R2_PUBLIC_BUCKET: z.string().optional(),
+      PUBLISH_STORE: z.preprocess(unsetWhenBlank, z.string().optional()),
+      LOCAL_PUBLISH_DIR: z.preprocess(unsetWhenBlank, z.string().optional()),
+      R2_PUBLIC_BUCKET: z.preprocess(unsetWhenBlank, z.string().optional()),
       SEAL_PUBLIC_KEY: sealKeySchema(parseSealPublicKey, BAD_SEAL_PUBLIC_KEY),
       SEAL_PRIVATE_KEY: sealKeySchema(parseSealPrivateKey, BAD_SEAL_PRIVATE_KEY),
       REVEAL_SERVICE_TOKEN: z.preprocess(
