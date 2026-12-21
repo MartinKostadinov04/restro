@@ -8,7 +8,13 @@ import { randomUUID } from 'node:crypto'
 
 import type { PaymentProvider, ProviderRef } from '@restro/core'
 import { checkSimPayEnv, createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
-import { createStripeProvider, STRIPE_KIND } from '@restro/stripe'
+import {
+  checkStripePlatformKey,
+  checkStripeRefundKey,
+  createStripeProvider,
+  STRIPE_KIND,
+  StripeConfigError,
+} from '@restro/stripe'
 
 import type { Logger } from './logger'
 import { createSimPayControl, type SimPayControl } from './payments/sim-pay-control'
@@ -73,9 +79,17 @@ export function seededSimAccount(
   return { ref, displayName: env.WORKER_PAYMENTS_SIM_ACCOUNT_NAME?.trim() || null }
 }
 
-/** The platform's Stripe key, or null when `STRIPE_SECRET_KEY` is unset or empty. */
-function stripeKeyOf(env: NodeJS.ProcessEnv): string | null {
-  const key = env.STRIPE_SECRET_KEY
+/**
+ * A Stripe key the worker is given, trimmed; null when the setting is unset, empty or only spaces
+ * (#1191), the blank-means-unset reading of the worker's other settings (`unsetWhenBlank` in
+ * config.ts, `seededSimAccount` above). Compose passes an unset key as `""`, and a stray space
+ * pasted into the deploy settings must not stop the worker at start.
+ */
+function stripeKeyOf(
+  env: NodeJS.ProcessEnv,
+  name: 'STRIPE_SECRET_KEY' | 'STRIPE_REFUND_KEY' = 'STRIPE_SECRET_KEY',
+): string | null {
+  const key = env[name]?.trim()
   return key === undefined || key === '' ? null : key
 }
 
@@ -117,13 +131,15 @@ export function paymentProviders(env: NodeJS.ProcessEnv = process.env): PaymentP
     // The refund-only restricted key (148) is a second, separate key: unset, Stripe offers no line
     // refund and "Not served" refunds fail with "see the bar". It must be a restricted key and not
     // the platform's (`checkStripeRefundKey`).
-    const refundKey = env.STRIPE_REFUND_KEY
+    const paymentsEnv = env.PAYMENTS_ENV ?? ''
+    const refundKey = stripeKeyOf(env, 'STRIPE_REFUND_KEY')
+    if (refundKey !== null) checkRefundKey(paymentsEnv, refundKey, stripeKey)
     providers.set(
       STRIPE_KIND,
       createStripeProvider({
-        env: env.PAYMENTS_ENV ?? '',
+        env: paymentsEnv,
         key: stripeKey,
-        ...(refundKey === undefined || refundKey === '' ? {} : { refundKey }),
+        ...(refundKey === null ? {} : { refundKey }),
       }),
     )
   }
@@ -134,6 +150,24 @@ export function paymentProviders(env: NodeJS.ProcessEnv = process.env): PaymentP
     )
   }
   return providers
+}
+
+/**
+ * The refund key, checked before the provider is built so that a refusal names the setting to fix
+ * (#1191): the provider's own message says only "the refund key" or "the provider key". The
+ * platform key is checked first, as the provider does, so its refusal is not blamed on the refund
+ * key. The messages never carry a key, and neither does the name added here.
+ */
+function checkRefundKey(paymentsEnv: string, refundKey: string, platformKey: string): void {
+  checkStripePlatformKey(paymentsEnv, platformKey)
+  try {
+    checkStripeRefundKey(paymentsEnv, refundKey, platformKey)
+  } catch (error) {
+    if (error instanceof StripeConfigError) {
+      throw new StripeConfigError(`STRIPE_REFUND_KEY: ${error.message}`, { cause: error })
+    }
+    throw error
+  }
 }
 
 /**
