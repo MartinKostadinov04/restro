@@ -567,7 +567,13 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       expect(body?.tags[ids.spicy as TagId]).toEqual({
         label: { bg_BG: 'Люто!', en_US: 'Hot' },
         color: 'accent_text',
+        order: live.indexOf(ids.spicy),
       })
+      // In order: each tag's place is the venue's order of its tags (#817), not its id's.
+      const byPlace = Object.entries(body?.tags ?? {})
+        .sort(([, one], [, other]) => (one.order ?? 0) - (other.order ?? 0))
+        .map(([id]) => id)
+      expect(byPlace).toEqual(live)
       expect(body?.tags[ids.vegan as TagId]).toMatchObject({ color: 'border' })
       // Items carry only ids that are in it.
       for (const item of Object.values(body?.items ?? {})) {

@@ -72,7 +72,10 @@ export interface SnapshotAssetInput {
   readonly variants: AssetVariantWidths
 }
 
-/** One entry of the venue's tag vocabulary (D60): the venue's non-archived tags, from S3-06. */
+/**
+ * One entry of the venue's tag vocabulary (D60): the venue's non-archived tags, from S3-06. The
+ * vocabulary's own key order is the venue's order of its tags, written into the snapshot (#817).
+ */
 export interface TagVocabularyEntry {
   readonly label: LocalizedText
   /** The colour token the face resolves against the theme; left out of the snapshot when absent. */
@@ -438,14 +441,19 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
     }
   }
 
+  // Each tag's place in the venue's own order (#817): the vocabulary comes in that order
+  // (`loadTagVocabulary` reads the tags by their sort key), so the guest's filter lists them as
+  // the owner arranged them, not by id.
+  const place = new Map([...tagIds].map((id, index) => [id, index]))
   const tags: MenuSnapshot['tags'] = {}
   for (const id of [...tagIds].sort(compareText)) {
     const entry = ctx.tagVocabulary[id as TagId]
-    if (entry !== undefined) {
+    const order = place.get(id)
+    if (entry !== undefined && order !== undefined) {
       tags[id] =
         entry.color === undefined
-          ? { label: entry.label }
-          : { label: entry.label, color: entry.color }
+          ? { label: entry.label, order }
+          : { label: entry.label, color: entry.color, order }
     }
   }
 
