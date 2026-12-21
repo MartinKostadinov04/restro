@@ -307,6 +307,7 @@ Decided in #45 (D127, "The guest's bill screen"; Martin read them in the prototy
 | Name | Where | Български | English |
 |---|---|---|---|
 | `splitAmount` | Choosing: beside Pay | Раздели сумата | Split the amount |
+| `leavingEarly` | Choosing: above Pay and "Split the amount", only while "The whole bill" is picked and a split is offered. Not on the share screen, where a running split holds every line (#1196) | Тръгвате преди останалите? Изберете своите артикули и ги платете сега. | Leaving before the others? Tick your items and pay them now. |
 | `partTitle` | Taking a part: the title | Твоята част | Your part |
 | `amountLabel` | Taking a part: the field | Сума | Amount |
 | `rest` | Taking a part: one tap for what is left | Останалото | The rest |

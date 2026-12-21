@@ -340,6 +340,12 @@ export interface SongMoneyStrings {
 export interface ShareStrings {
   /** The button beside Pay under the ticked lines. */
   readonly splitAmount: string
+  /**
+   * Above Pay and "Split the amount" while "The whole bill" is picked, before any split starts: a
+   * guest leaving before the others pays their own items instead (#1196). Not on the share screen,
+   * where a running split holds every line and ticked lines would be refused.
+   */
+  readonly leavingEarly: string
   /** The title of the screen where this guest takes a part. */
   readonly partTitle: string
   /** The amount field's label. */
@@ -1465,6 +1471,7 @@ const EN: Strings = {
       cardFormFailed: 'The card form didn’t load. Try again or ask your waiter.',
       share: {
         splitAmount: 'Split the amount',
+        leavingEarly: 'Leaving before the others? Tick your items and pay them now.',
         partTitle: 'Your part',
         amountLabel: 'Amount',
         rest: 'The rest',
@@ -2223,6 +2230,7 @@ const BG: Strings = {
       cardFormFailed: 'Формата за карта не се зареди. Опитайте отново или попитайте сервитьора.',
       share: {
         splitAmount: 'Раздели сумата',
+        leavingEarly: 'Тръгвате преди останалите? Изберете своите артикули и ги платете сега.',
         partTitle: 'Твоята част',
         amountLabel: 'Сума',
         rest: 'Останалото',
