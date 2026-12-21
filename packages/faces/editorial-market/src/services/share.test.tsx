@@ -99,7 +99,10 @@ describe('the share every phone sees', () => {
     expect(screenOf(sheet)).toBe('open')
     expect(within(sheet).getByText('Paying together')).toBeTruthy()
     expect(sheet.querySelector('[data-slot="share.progress"]')?.textContent).toContain(
-      '€27.50 of €109.00 paid',
+      '€27.50 of €109.00 covered',
+    )
+    expect(sheet.querySelector('[data-slot="share.hold-note"]')?.textContent).toBe(
+      'Reserved on your card, taken only when the bill is covered.',
     )
     expect(sheet.querySelector('[data-slot="share.time"]')?.textContent).toBe('9 min left')
     // The shared lines are the POS's own, marked as being paid, and no payer is ever named.
@@ -330,12 +333,17 @@ describe('every state of the share', () => {
   it('says nothing was charged on every ending, and offers a fresh start only after a bill change', () => {
     const ended = (reason: string) =>
       fakeHost({ ...base(), share: shareView({ state: 'released', reason }) })
-    for (const reason of ['expired', 'cancelled', 'withdrawn', 'bad_weather']) {
+    for (const reason of ['cancelled', 'withdrawn', 'bad_weather']) {
       resetPage()
       const { sheet } = openPay(ended(reason))
       expect(within(sheet).getByText('Nothing was charged.'), reason).toBeTruthy()
       cleanup()
     }
+    // Time ran out has its own line (#1186), read from the live strings.
+    resetPage()
+    const { sheet: expired } = openPay(ended('expired'))
+    expect(within(expired).getByText(enWords.paying.share.expired)).toBeTruthy()
+    cleanup()
     resetPage()
     const host = ended('bill_changed')
     const { sheet } = openPay(host)
@@ -482,7 +490,13 @@ describe('in Bulgarian', () => {
     fireEvent.change(field, { target: { value: '81,30' } })
     expect(blocked()).toContain('Така ще остане по-малко от')
     // Nothing is cut: every drawn line of the share has its words.
-    for (const slot of ['share.progress', 'share.time', 'share.lines', 'share.hold']) {
+    for (const slot of [
+      'share.progress',
+      'share.hold-note',
+      'share.time',
+      'share.lines',
+      'share.hold',
+    ]) {
       expect(
         (sheet.querySelector(`[data-slot="${slot}"]`)?.textContent ?? '').length,
         slot,

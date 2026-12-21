@@ -127,6 +127,9 @@ function Progress({
         <span>{shareProgressText(w, share, o.locale)}</span>
         <b>{money(share.leftMinor)}</b>
       </p>
+      <p className="ro-allergy" data-slot="share.hold-note">
+        {w.share.holdNote}
+      </p>
       {time === null ? null : (
         <p className="ro-allergy" data-slot="share.time">
           {time.kind === 'minutes' ? w.share.minutesLeft(time.minutes) : w.share.timeUp}
