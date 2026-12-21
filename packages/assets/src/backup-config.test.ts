@@ -102,4 +102,37 @@ describe('backupStoreConfig', () => {
     expect(message).toContain('R2_BACKUP_SECRET_ACCESS_KEY')
     expect(message).not.toContain('tiny')
   })
+
+  describe('a blank R2_BACKUP_ENDPOINT', () => {
+    const epOf = (extra: Record<string, string>) => {
+      const config = backupStoreConfig({ ...R2_ENV, ...extra })
+      return config.kind === 'r2' ? config.endpoint : undefined
+    }
+
+    it.each([[undefined], [''], ['   ']])('counts %j as unset, so the default applies', (value) => {
+      const extra: Record<string, string> = value === undefined ? {} : { R2_BACKUP_ENDPOINT: value }
+      expect(epOf(extra)).toBe('https://0123456789abcdef.eu.r2.cloudflarestorage.com')
+    })
+
+    it('keeps a valid https value', () => {
+      expect(epOf({ R2_BACKUP_ENDPOINT: 'https://example.invalid' })).toBe(
+        'https://example.invalid',
+      )
+    })
+
+    it.each([['not a url'], ['http://example.invalid']])(
+      'still refuses %j, naming the setting and never the value',
+      (value) => {
+        let message = ''
+        try {
+          backupStoreConfig({ ...R2_ENV, R2_BACKUP_ENDPOINT: value })
+        } catch (error) {
+          expect(error).toBeInstanceOf(BackupStoreConfigError)
+          message = (error as Error).message
+        }
+        expect(message).toContain('R2_BACKUP_ENDPOINT')
+        expect(message).not.toContain(value)
+      },
+    )
+  })
 })

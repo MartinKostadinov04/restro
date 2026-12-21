@@ -161,6 +161,32 @@ describe('loadConfig', () => {
     expect(lines[0]).not.toContain('AKIAFAKEFAKEFAKE')
   })
 
+  it('treats blank store settings, as compose passes them, as unset', () => {
+    const blank = {
+      DATABASE_URL: URL,
+      DATABASE_URL_BACKUP: 'postgres://restro_backup:pw-for-backup@localhost:54329/restro',
+      BACKUP_STORE: 'r2',
+      R2_ACCOUNT_ID: '0123456789abcdef',
+      R2_BACKUP_BUCKET: 'restro-backups-staging',
+      R2_BACKUP_ACCESS_KEY_ID: 'AKIABACKUPFAKE0',
+      R2_BACKUP_SECRET_ACCESS_KEY: 'backup-not-a-real-secret',
+      R2_BACKUP_ENDPOINT: '',
+      ASSET_STORE: 'local',
+      PUBLISH_STORE: 'local',
+      R2_ENDPOINT: '  ',
+      LOCAL_ASSET_DIR: '',
+      LOCAL_PUBLISH_DIR: '',
+    }
+    expect(loadConfig(blank).backup?.store).toMatchObject({
+      kind: 'r2',
+      endpoint: 'https://0123456789abcdef.eu.r2.cloudflarestorage.com',
+    })
+    const lines = problemsOf({ ...blank, R2_BACKUP_ENDPOINT: 'http://example.invalid' })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('R2_BACKUP_ENDPOINT')
+    expect(lines[0]).not.toContain('example.invalid')
+  })
+
   it('names the backup variables that are wrong, never their values', () => {
     const lines = problemsOf({
       DATABASE_URL: URL,

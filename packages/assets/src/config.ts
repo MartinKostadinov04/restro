@@ -28,12 +28,23 @@ export class AssetStoreConfigError extends Error {
   override name = 'AssetStoreConfigError'
 }
 
+/**
+ * An optional endpoint setting: a blank or whitespace-only value counts as unset, so the default
+ * applies. A deploy file that passes `${R2_ENDPOINT:-}` hands the process an empty string, not an
+ * absent variable. Anything else must still be an https URL.
+ */
+export const optionalHttpsUrl = () =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.url({ protocol: /^https$/ }).optional(),
+  )
+
 const R2Schema = z.object({
   R2_ACCOUNT_ID: z.string().regex(/^[0-9a-zA-Z]{8,64}$/),
   R2_ACCESS_KEY_ID: z.string().min(8),
   R2_SECRET_ACCESS_KEY: z.string().min(8),
   R2_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-  R2_ENDPOINT: z.url({ protocol: /^https$/ }).optional(),
+  R2_ENDPOINT: optionalHttpsUrl(),
 })
 
 /** The repository root (the folder with pnpm-workspace.yaml) above `from`, else `from` itself. */
