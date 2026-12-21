@@ -1,6 +1,7 @@
 // diffSnapshots on hand-made menus (brief S3-05): what counts as a change waiting to be published.
 import { describe, expect, it } from 'vitest'
 
+import type { TagId } from '../ids'
 import { resolve } from '../resolve'
 import { CONTEXT, DocBuilder, eur, nd, ROOT, testId, VENUE_ID } from '../resolve/fixtures'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
@@ -228,5 +229,53 @@ describe('diffSnapshots', () => {
     const diff = diffSnapshots(live(), next)
     expect(diff.priceChanged.map((item) => item.id)).toEqual([NEGRONI, SPRITZ])
     expect(diff.total).toBe(2)
+  })
+
+  describe('tags (#817)', () => {
+    const SIGNATURE = testId('tg', 'signature') as TagId
+    const SOUR = testId('tg', 'sour') as TagId
+    const OLD = testId('tg', 'old') as TagId
+    const label = (text: string) => ({ label: { en_US: text } })
+    // Negroni carries Sour and Signature; the vocabulary's key order is the venue's order.
+    const tagged = (vocabulary: SnapshotContext['tagVocabulary']) =>
+      snapshotOf(
+        bar((b) => b.set(NEGRONI, 'tags', 'manual', [SOUR, SIGNATURE])),
+        context({ tagVocabulary: vocabulary }),
+      )
+    const base = () => tagged({ [SIGNATURE]: label('Signature'), [SOUR]: label('Sour') })
+
+    it('an unused tag added before, archived or moved is not a change', () => {
+      const added = tagged({
+        [OLD]: label('Old'),
+        [SIGNATURE]: label('Signature'),
+        [SOUR]: label('Sour'),
+      })
+      expect(diffSnapshots(base(), added).total).toBe(0)
+
+      const before = tagged({
+        [OLD]: label('Old'),
+        [SIGNATURE]: label('Signature'),
+        [SOUR]: label('Sour'),
+      })
+      const archived = tagged({ [SIGNATURE]: label('Signature'), [SOUR]: label('Sour') })
+      expect(diffSnapshots(before, archived).total).toBe(0)
+
+      const moved = tagged({
+        [SIGNATURE]: label('Signature'),
+        [SOUR]: label('Sour'),
+        [OLD]: label('Old'),
+      })
+      expect(diffSnapshots(before, moved).total).toBe(0)
+    })
+
+    it('two used tags swapping places is a tags change', () => {
+      const swapped = tagged({ [SOUR]: label('Sour'), [SIGNATURE]: label('Signature') })
+      expect(diffSnapshots(base(), swapped).areas).toEqual(['tags'])
+    })
+
+    it("a used tag's label changing is a tags change", () => {
+      const relabelled = tagged({ [SIGNATURE]: label('Our signature'), [SOUR]: label('Sour') })
+      expect(diffSnapshots(base(), relabelled).areas).toEqual(['tags'])
+    })
   })
 })

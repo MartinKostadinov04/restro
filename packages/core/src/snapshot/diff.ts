@@ -93,11 +93,23 @@ function restOf(snapshot: MenuSnapshot, item: SnapshotItem) {
   return { ...rest, modifier_groups: groups }
 }
 
-/** The tags of the vocabulary that an item in `common` uses. */
+/**
+ * The tags of the vocabulary that an item in `common` uses, as the guest sees them (#817). A tag's
+ * `order` is its place among all the venue's tags, unused ones included, so adding, archiving or
+ * moving a tag no item carries shifts it without changing anything the guest sees. So the view
+ * keeps each used tag's place among the used tags only (`rank`), not the raw `order`. Tags with no
+ * `order` go last, ties by id.
+ */
 function tagsView(snapshot: MenuSnapshot, common: ReadonlySet<string>) {
   const used = new Set<string>()
   for (const id of common) for (const tag of snapshot.items[id]?.tags ?? []) used.add(tag)
-  return Object.fromEntries(Object.entries(snapshot.tags).filter(([id]) => used.has(id)))
+  const place = (order: number | undefined) => order ?? Number.POSITIVE_INFINITY
+  const entries = Object.entries(snapshot.tags)
+    .filter(([id]) => used.has(id))
+    .sort(([a, x], [b, y]) => place(x.order) - place(y.order) || (a < b ? -1 : a > b ? 1 : 0))
+  return Object.fromEntries(
+    entries.map(([id, { order: _order, ...entry }], rank) => [id, { ...entry, rank }]),
+  )
 }
 
 /**
