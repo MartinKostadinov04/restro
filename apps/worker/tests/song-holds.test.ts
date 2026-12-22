@@ -25,6 +25,9 @@
 // 7. **The room's queue file follows the hold** (D207): a song joins the queue when its hold stands
 //    and leaves it when the hold ends, so both send `publish-song-queue` with their own command, and
 //    a command that was refused sends nothing.
+// 8. **A card form that is over is cancelled at the provider before it is written `released`**
+//    (#1213): the provider's payment stays open for a card until then, after a decline too, so a
+//    bank that approves late would freeze money on a request that has ended.
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -51,7 +54,7 @@ import {
 } from '@restro/sim-pay'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { recoverPayments } from '../src/jobs/payment-recovery'
+import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import { releaseExpiredSongs, unsweptSongNights } from '../src/jobs/song-nights'
 import type { JobQueue } from '../src/jobs/types'
@@ -428,15 +431,70 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect(queueFileJobs()).toBe(1)
   })
 
-  it('ends a request whose card form ran out, with nothing taken, and writes the queue file (D207)', async () => {
-    const { requestId, paymentId } = await asked('Phone put away')
-    await preparePayment(env(), target(paymentId), deps())
-    await query(
+  /** What the provider itself says of this payment now: the card's own truth, not our record. */
+  const atProvider = async (ref: ReturnType<typeof providerRef>) => {
+    const reading = await provider.readPayment(providerRef(accountRef), ref)
+    if (!reading.complete) throw new Error(reading.reason)
+    return reading.value
+  }
+  /** An ask whose card form is open at the provider. */
+  async function atTheForm(title: string) {
+    const { requestId, paymentId } = await asked(title)
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'awaiting_guest',
+    })
+    const ref = providerRef((await stored(paymentId))?.provider_payment_ref ?? '')
+    return { requestId, paymentId, ref }
+  }
+  /** The form's ten minutes are over (the row's own clock decides). */
+  const formTimeOver = (paymentId: string) =>
+    query(
       `update restro.payments set session_ends_at = now() - interval '1 second' where id = $1`,
       [paymentId],
     )
+  const releaseSteps = async (paymentId: string) =>
+    (await steps(paymentId)).filter((step) => step.startsWith('release'))
+
+  /** The check that finds the form's time over: the cancel is owed, and nothing says it is done. */
+  async function owedACancel(requestId: string, paymentId: string) {
     sent.length = 0
-    await checkPayment(env(), target(paymentId), deps())
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'cancelling',
+    })
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'cancelling',
+      reason: 'card_not_completed',
+      form_values: null,
+    })
+    expect((await moneyLog(paymentId)).at(-1)).toEqual({
+      kind: 'song_request.money',
+      from_state: 'awaiting_guest',
+      to_state: 'cancelling',
+      reason: 'card_not_completed',
+    })
+    // The request ends with the release, never before the provider was asked.
+    expect(await request(requestId)).toMatchObject({ status: 'waiting' })
+    expect(sent.filter((job) => job.name === 'payment-prepare')).toHaveLength(1)
+  }
+  /** The prepare that follows: cancelled at the provider, then written down, and nothing taken. */
+  async function cancelledAndClosed(
+    requestId: string,
+    paymentId: string,
+    ref: ReturnType<typeof providerRef>,
+  ) {
+    sent.length = 0
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await atProvider(ref)).toMatchObject({
+      status: 'released',
+      heldMinor: 0,
+      capturedMinor: 0,
+    })
+    expect(await releaseSteps(paymentId)).toEqual(['release:attempting', 'release:done'])
     expect(await stored(paymentId)).toMatchObject({
       state: 'released',
       reason: 'card_not_completed',
@@ -448,6 +506,119 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       release_by: null,
     })
     expect(queueFileJobs()).toBe(1)
+  }
+
+  it('ends a request whose card form ran out, with nothing taken, and writes the queue file (D207)', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Phone put away')
+    await formTimeOver(paymentId)
+    await owedACancel(requestId, paymentId)
+    await cancelledAndClosed(requestId, paymentId, ref)
+  })
+
+  // The case #1213 is about: written `released` by the check, this hold would stand on the guest's
+  // card until the provider's own authorisation ran out, on a request that has ended.
+  it('lets go of a card approved after the form ran out and before the cancel (#1213)', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Approved too late')
+    await formTimeOver(paymentId)
+    await checkPayment(env(), target(paymentId), deps())
+    engine.guest.pay(ref)
+    expect(await atProvider(ref)).toMatchObject({ status: 'held', heldMinor: PRICE_MINOR })
+
+    await cancelledAndClosed(requestId, paymentId, ref)
+    expect((await steps(paymentId)).some((step) => step.startsWith('capture'))).toBe(false)
+  })
+
+  it('keeps the form open after a decline, and a second card reaches the DJ (#1213)', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Second card')
+    const before = await stored(paymentId)
+    engine.guest.decline(ref)
+    expect(await atProvider(ref)).toMatchObject({ status: 'failed' })
+    sent.length = 0
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'awaiting_guest',
+    })
+    // Nothing changed for the guest: the same form, on a request that is still theirs.
+    expect(await stored(paymentId)).toEqual(before)
+    expect(before?.form_values).not.toBeNull()
+    expect(await request(requestId)).toMatchObject({ status: 'waiting' })
+    // The next look is at the end of the form's time.
+    const checks = sent.filter((job) => job.name === 'payment-check')
+    expect(checks).toHaveLength(1)
+    expect(Number(checks[0]?.options.startAfter)).toBeGreaterThan(540)
+    expect(Number(checks[0]?.options.startAfter)).toBeLessThanOrEqual(600)
+
+    // Room in the DJ's set for this one, whatever the cases before it left there.
+    const setSize = (awaitingSetSize: number) =>
+      apply({ type: 'songs.set_awaiting_size', awaitingSetSize } as unknown as ServiceCommand)
+    await setSize(20)
+    engine.guest.pay(ref)
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'held',
+    })
+    expect(await request(requestId)).toMatchObject({ status: 'with_dj' })
+    await setSize(1)
+  })
+
+  it('ends a declined card nobody followed with another as a form that ran out (#1213)', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Declined and gone')
+    engine.guest.decline(ref)
+    await checkPayment(env(), target(paymentId), deps())
+    expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+    await formTimeOver(paymentId)
+    await owedACancel(requestId, paymentId)
+    await cancelledAndClosed(requestId, paymentId, ref)
+  })
+
+  // The request may close before the cancel is made: another guest leaving in those seconds ends it
+  // (D207). The cancel follows the payment and not the request, so it is made all the same.
+  it('still lets the card go when another guest leaving closes the request first (#1213)', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Closed while cancelling')
+    const sessionHash = randomUUID().replaceAll('-', '').padEnd(64, 'd')
+    await apply(
+      {
+        type: 'song_request.support',
+        actionId: randomUUID(),
+        sessionHash,
+        songRequestId: requestId,
+        handleHash: randomUUID().replaceAll('-', '').padEnd(64, 'e'),
+      } as unknown as ServiceCommand,
+      guest(),
+    )
+    await formTimeOver(paymentId)
+    await checkPayment(env(), target(paymentId), deps())
+    engine.guest.pay(ref)
+    await apply(
+      {
+        type: 'song_request.withdraw',
+        sessionHash,
+        songRequestId: requestId,
+      } as unknown as ServiceCommand,
+      guest(),
+    )
+    expect(await stored(paymentId)).toMatchObject({ state: 'cancelling' })
+    expect(await request(requestId)).toMatchObject({ status: 'released' })
+
+    await cancelledAndClosed(requestId, paymentId, ref)
+  })
+
+  it('writes released at once where the provider has cancelled the payment itself', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Cancelled at the provider')
+    await provider.release({
+      accountRef: providerRef(accountRef),
+      paymentRef: ref,
+      idempotencyKey: `dashboard:${paymentId}`,
+    })
+    expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await request(requestId)).toMatchObject({
+      status: 'released',
+      reason: 'card_not_completed',
+    })
+    expect(await releaseSteps(paymentId)).toEqual([])
   })
 
   it('waits while the DJ can still undo his mark, and queues the moment it may move (D164)', async () => {
@@ -891,6 +1062,90 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       kind: 'at',
       state: 'released',
     })
+  })
+
+  // A declined payment is still open for another card at the provider, so `failed` never proves a
+  // cancel landed (#1213): only `released` does.
+  it('keeps asking when the cancel is refused and the payment reads failed (#1213)', async () => {
+    const { requestId, paymentId, ref } = await atTheForm('Cancel refused')
+    engine.guest.decline(ref)
+    await formTimeOver(paymentId)
+    await checkPayment(env(), target(paymentId), deps())
+    engine.fault('release', { kind: 'refuse' })
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'cancelling',
+    })
+    expect(await atProvider(ref)).toMatchObject({ status: 'failed' })
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'cancelling',
+      reason: 'card_not_completed',
+    })
+    expect(await request(requestId)).toMatchObject({ status: 'waiting' })
+
+    // A recovery pass asks again, as it does for any refused release.
+    expect(await preparedBy()).toContainEqual({ paymentId, after: RELEASE_READ_BACK_SECONDS })
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await releaseSteps(paymentId)).toEqual([
+      'release:attempting',
+      'release:refused',
+      'release:unknown',
+      'release:attempting',
+      'release:done',
+    ])
+    expect(await atProvider(ref)).toMatchObject({ status: 'released', capturedMinor: 0 })
+    expect(await request(requestId)).toMatchObject({ status: 'released' })
+  })
+
+  // The provider keeps a server error under its key and answers it again, so a cancel that a
+  // reading shows did not land is asked again under a new one.
+  it.each(['declined', 'untouched'])(
+    'keeps asking when the cancel has no answer and the card was %s (#1213)',
+    async (card) => {
+      const { requestId, paymentId, ref } = await atTheForm(`Cancel unanswered, ${card}`)
+      if (card === 'declined') engine.guest.decline(ref)
+      await formTimeOver(paymentId)
+      await checkPayment(env(), target(paymentId), deps())
+      engine.fault('release', { kind: 'server_error' })
+      await expect(preparePayment(env(), target(paymentId), deps())).rejects.toThrow()
+      expect(await stored(paymentId)).toMatchObject({ state: 'cancelling' })
+      expect(await request(requestId)).toMatchObject({ status: 'waiting' })
+
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await atProvider(ref)).toMatchObject({ status: 'released', capturedMinor: 0 })
+    },
+  )
+
+  it('cancels a payment found by our id that reads failed, before it is written released (#1213)', async () => {
+    const { requestId, paymentId } = await asked('Found declined')
+    // The hold's call landed with its answer lost, and the search for it fails part-way.
+    engine.fault('createHold', { kind: 'land_then_timeout' })
+    engine.failReads()
+    await expect(preparePayment(env(), target(paymentId), deps())).rejects.toThrow()
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'cancelling',
+      reason: 'hold_unknown',
+      provider_payment_ref: null,
+    })
+    engine.clearFaults()
+    const [made] = engine.paymentsOf(providerRef(accountRef), paymentId as never)
+    if (made === undefined) throw new Error('the hold did not land')
+    const { ref } = made
+    engine.guest.decline(ref)
+
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await atProvider(ref)).toMatchObject({ status: 'released', capturedMinor: 0 })
+    expect(await releaseSteps(paymentId)).toEqual(['release:attempting', 'release:done'])
+    expect(await request(requestId)).toMatchObject({ status: 'released', reason: 'hold_unknown' })
   })
 
   // The hold-unread mark is the payment's own venue's (#1050): the sub-select names the payment's

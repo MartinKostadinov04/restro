@@ -352,6 +352,129 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
     })
   })
 
+  // The provider's payment stays open for a card until it is cancelled there, after a decline too
+  // (#1213). So the form's end owes a cancel, and only the provider's own `released` proves one.
+  describe('a card form that is over at Restro and still open at the provider (#1213)', () => {
+    /** What the worker's check answers for a reading with this status. */
+    async function reads(
+      who: string,
+      id: string,
+      status: 'awaiting_guest' | 'failed' | 'released',
+    ) {
+      const { reading, ...command } = heldReading(await cardOf(world, id, sessionOf(who)))
+      const result = await workerRuns(world, {
+        ...command,
+        reading: { ...reading, status, heldMinor: 0 },
+      })
+      expect(result.status, JSON.stringify(result)).toBe('accepted')
+      return (result as { details: Record<string, unknown> }).details
+    }
+    const formTimeOver = async (who: string, id: string) =>
+      rows(
+        `update restro.payments set session_ends_at = now() - interval '1 second' where id = $1`,
+        [(await cardOf(world, id, sessionOf(who))).id],
+      )
+    const paymentRow = async (who: string, id: string) =>
+      (
+        await rows(
+          'select state, reason, form_values, settled_at from restro.payments where id = $1',
+          [(await cardOf(world, id, sessionOf(who))).id],
+        )
+      )[0]
+
+    it('changes nothing on a decline while the form has time, and takes a second card', async () => {
+      const id = await ask('ana', await freshSong(), 'paid')
+      await form('ana', id)
+      const before = await paymentRow('ana', id)
+      expect(await reads('ana', id, 'failed')).toEqual({ state: 'awaiting_guest', changed: false })
+      expect(await paymentRow('ana', id)).toEqual(before)
+      expect(before?.form_values).not.toBeNull()
+      expect(await statusOf(id)).toBe('waiting')
+      await confirm('ana', id)
+      expect(await statusOf(id)).toBe('with_dj')
+    })
+
+    it.each(['awaiting_guest', 'failed'] as const)(
+      'owes the cancel once the time is over and the provider reads %s, and does not say released',
+      async (status) => {
+        const id = await ask('ana', await freshSong(), 'paid')
+        await form('ana', id)
+        await formTimeOver('ana', id)
+        expect(await reads('ana', id, status)).toMatchObject({ state: 'cancelling', changed: true })
+        expect(await paymentRow('ana', id)).toEqual({
+          state: 'cancelling',
+          reason: 'card_not_completed',
+          form_values: null,
+          settled_at: null,
+        })
+        expect((await logOf(id, 'song_request.money')).at(-1)).toMatchObject({
+          from_state: 'awaiting_guest',
+          to_state: 'cancelling',
+          reason: 'card_not_completed',
+        })
+        // The release is what ends the request, once the provider let the payment go.
+        expect(await statusOf(id)).toBe('waiting')
+        await end('ana', id, 'card_not_completed')
+        expect(await requestRow(id)).toMatchObject({
+          status: 'released',
+          reason: 'card_not_completed',
+        })
+      },
+    )
+
+    it('still counts a card confirmed just after the time was over', async () => {
+      const id = await ask('ana', await freshSong(), 'paid')
+      await form('ana', id)
+      await formTimeOver('ana', id)
+      await confirm('ana', id)
+      expect(await paymentRow('ana', id)).toMatchObject({ state: 'held' })
+      expect(await statusOf(id)).toBe('with_dj')
+    })
+
+    it('writes released at once when that is what the provider reads', async () => {
+      const id = await ask('ana', await freshSong(), 'paid')
+      await form('ana', id)
+      expect(await reads('ana', id, 'released')).toMatchObject({ state: 'released' })
+      expect(await requestRow(id)).toMatchObject({
+        status: 'released',
+        reason: 'card_not_completed',
+      })
+    })
+
+    // Decided against the form's own clock, inside `songs.hold_checked`: asked for from outside, it
+    // would cancel a card form a guest still has time on.
+    it('refuses `card_not_completed` asked for through songs.hold_unknown', async () => {
+      const id = await ask('ana', await freshSong(), 'paid')
+      const card = await form('ana', id)
+      expect(
+        await workerRuns(world, {
+          type: 'songs.hold_unknown',
+          paymentId: card.id,
+          reason: 'card_not_completed',
+        }),
+      ).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await paymentRow('ana', id)).toMatchObject({ state: 'awaiting_guest' })
+    })
+
+    it('closes when the other guest leaves during the cancel, and the hold is still let go', async () => {
+      const song = await freshSong()
+      const id = await ask('ana', song, 'paid')
+      await ask('boris', song, 'paid')
+      await form('ana', id)
+      await formTimeOver('ana', id)
+      await reads('ana', id, 'awaiting_guest')
+      await withdraw('boris', id)
+      expect(await requestRow(id)).toMatchObject({
+        status: 'released',
+        reason: 'card_not_completed',
+      })
+      // The payment still owes its cancel, and the worker's release is still written down.
+      expect(await paymentRow('ana', id)).toMatchObject({ state: 'cancelling', settled_at: null })
+      await end('ana', id, 'card_not_completed')
+      expect(await paymentRow('ana', id)).toMatchObject({ state: 'released' })
+    })
+  })
+
   describe('a request nobody stands behind any more', () => {
     it.each([
       ['the card form runs out', 'card_not_completed'],
