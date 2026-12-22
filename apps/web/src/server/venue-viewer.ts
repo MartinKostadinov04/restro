@@ -55,40 +55,60 @@ export async function reachesEveryVenue(person: VenuePerson): Promise<boolean> {
   return canManageIntegration(person.role) || (await isOperator(person.userId))
 }
 
-/** A role at the venue, and whether it is Staff's rights or fewer there (D157). */
+/**
+ * A role at the venue, whether it is Staff's rights or fewer there (D157), and whether it is the
+ * DJ's own rights and nothing beyond (D171, #526). The last says what the role holds and not what
+ * the venue has switched on: with song requests off a DJ still opens no other screen (#1243).
+ */
 async function venueRoleOf(
   person: VenuePerson,
   venueId: string,
   everyVenue: boolean,
-): Promise<Pick<VenueViewer, 'venueRole' | 'staffOnly'>> {
-  if (everyVenue) return { venueRole: true, staffOnly: false }
+): Promise<Pick<VenueViewer, 'venueRole' | 'staffOnly' | 'songsOnly'>> {
+  if (everyVenue) return { venueRole: true, staffOnly: false, songsOnly: false }
   const access = await readVenueAccess(getPool(), {
     tenantId: person.tenantId,
     venueId,
     actor: { kind: 'user', userId: person.userId, sessionId: person.sessionId },
   })
   // A refused read (an archived venue, an account that is not the organisation's) is no role.
-  if (!access.ok || access.permissions.length === 0) return { venueRole: false, staffOnly: false }
-  return { venueRole: true, staffOnly: holdsStaffRightsOnly(access.permissions) }
+  if (!access.ok || access.permissions.length === 0) {
+    return { venueRole: false, staffOnly: false, songsOnly: false }
+  }
+  return {
+    venueRole: true,
+    staffOnly: holdsStaffRightsOnly(access.permissions),
+    songsOnly: holdsSongRightsOnly(access.permissions),
+  }
 }
 
 /**
- * Whether the person holds the song queue at this venue, and nothing beyond the DJ's own rights
- * (D171, #526). Read only where the module is on: a venue without song requests has no booth.
+ * The same on a shared device: it is its own venue's and no other's (D122 §7), whoever's account
+ * it is, and never staff-only. What its account holds there still says whether it is a DJ's alone.
  */
-async function songRightsOf(
+async function deviceRoleOf(
   person: VenuePerson,
   venueId: string,
-  moduleOn: boolean,
-): Promise<Pick<VenueViewer, 'songs' | 'songsOnly'>> {
-  if (!moduleOn) return { songs: false, songsOnly: false }
+  deviceVenueId: string,
+  everyVenue: boolean,
+): Promise<Pick<VenueViewer, 'venueRole' | 'staffOnly' | 'songsOnly'>> {
+  if (deviceVenueId !== venueId) return { venueRole: false, staffOnly: false, songsOnly: false }
+  const { songsOnly } = await venueRoleOf(person, venueId, everyVenue)
+  return { venueRole: true, staffOnly: false, songsOnly }
+}
+
+/**
+ * Whether the person holds the song queue at this venue (D171, #526). Read only where the module
+ * is on: a venue without song requests has no booth, so its screen is nobody's.
+ */
+async function songsOf(person: VenuePerson, venueId: string, moduleOn: boolean): Promise<boolean> {
+  if (!moduleOn) return false
   const read = await readSongAccess(getPool(), {
     tenantId: person.tenantId,
     venueId,
     actor: { kind: 'user', userId: person.userId, sessionId: person.sessionId },
   })
-  if (!read.ok) return { songs: false, songsOnly: false }
-  return { songs: true, songsOnly: holdsSongRightsOnly(read.access.permissions) }
+  return read.ok
 }
 
 /**
@@ -106,20 +126,19 @@ export async function venueViewerOf(
 ): Promise<VenueViewer> {
   const modules = readModules(venue.settings)
   const [role, reservations, songs] = await Promise.all([
-    // A shared device is its own venue's and no other's (D122 §7), whoever's account it is.
     deviceVenueId !== null
-      ? { venueRole: deviceVenueId === venue.id, staffOnly: false }
+      ? deviceRoleOf(person, venue.id, deviceVenueId, everyVenue)
       : venueRoleOf(person, venue.id, everyVenue),
     offeredReservations === undefined
       ? reservationsOffered({ ...person, venueId: venue.id })
       : offeredReservations.has(venue.id),
-    songRightsOf(person, venue.id, modules.song_requests),
+    songsOf(person, venue.id, modules.song_requests),
   ])
   return {
     sharedDevice: deviceVenueId !== null,
     ...role,
     reservations,
-    ...songs,
+    songs,
     modules,
   }
 }

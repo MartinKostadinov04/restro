@@ -4,8 +4,9 @@
 // no POS call (rule 4's spirit), our ids and public fields only (rule 3). What the actor holds
 // decides what is read at all: a part the actor may not see is refused, never emptied.
 //
-// - sent orders: any role that sees Tonight (D122 §7). Bill amounts are shown; tips are not part
-//   of a sent order.
+// - sent orders: today's to any role; an earlier day's to whoever reads the end of the night, and
+//   one of them by id to whoever reads the Log too, which opens it (#1243). Who sees Tonight at all
+//   is the web app's screen rule. Bill amounts are shown; tips are not part of a sent order.
 // - the Log: `log.view`.
 // - the end of the night: `night.view` (sections 1–3 and part 1's totals, no tips) or
 //   `night.view_full` (all). Money lines of part 2 are carried only for `money.follow_up` together with
@@ -434,10 +435,15 @@ async function sentOrderPage(
   }
 }
 
+/** True when the reader may list the sent orders of `day`: an earlier day is the night screens'. */
+function readsSentOrdersOf(reader: Reader, day: string): boolean {
+  return day === reader.today || canReadNight(reader.held)
+}
+
 /**
  * The service day's sent orders, newest first. `day` other than today is for the end of the night
- * and needs `night.view`. The search matches a reference from its first character, or a table's
- * number or name; it covers the whole day, not only the rows returned.
+ * and needs `night.view` or `night.view_full`. The search matches a reference from its first
+ * character, or a table's number or name; it covers the whole day, not only the rows returned.
  */
 export async function readSentOrders(
   pool: DbPool,
@@ -456,13 +462,7 @@ export async function readSentOrders(
     if (!opened.ok) return opened
     const { reader } = opened
     const day = dayOf(input.day, reader.today)
-    if (
-      day !== reader.today &&
-      !reader.held.has('night.view') &&
-      !reader.held.has('night.view_full')
-    ) {
-      return { ok: false, code: 'permission_denied' } as const
-    }
+    if (!readsSentOrdersOf(reader, day)) return { ok: false, code: 'permission_denied' } as const
     const page = await sentOrderPage(tx, reader, {
       day,
       search: input.search ?? '',
@@ -505,7 +505,11 @@ export interface SentOrderDetail {
   readonly steps: readonly SentOrderStep[]
 }
 
-/** One sent order of the venue, with its lines, notes and steps; null when there is none. */
+/**
+ * One sent order of the venue, with its lines, notes and steps; null when there is none. An earlier
+ * day's needs what that day's list needs, or `log.view`: the Log of an earlier day opens its orders
+ * in this sheet, as it opens its payments (`readPaymentDetail`).
+ */
 export async function readSentOrderDetail(
   pool: DbPool,
   input: ReadInput & { readonly sentOrderId: string },
@@ -529,6 +533,9 @@ export async function readSentOrderDetail(
       .from(sentOrders)
       .where(and(eq(sentOrders.id, input.sentOrderId), eq(sentOrders.venueId, reader.venue.id)))
     if (row === undefined) return { ok: true, access: accessOf(reader), detail: null } as const
+    if (!readsSentOrdersOf(reader, row.serviceDate) && !reader.held.has('log.view')) {
+      return { ok: false, code: 'permission_denied' } as const
+    }
     const page = await sentOrderPage(tx, reader, {
       day: row.serviceDate,
       search: row.reference,

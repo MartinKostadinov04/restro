@@ -100,6 +100,23 @@ const VISITORS = {
   },
   // D157, S4: a member of the organisation without a role at this venue.
   'no role at the venue': { role: 'member', held: [], reservations: false },
+  // A DJ (D171, #526), where the venue's song requests are off, as they are in every row here.
+  'DJ (the song queue alone), song requests off': {
+    role: 'member',
+    held: ['songs.queue'],
+    reservations: false,
+  },
+  'DJ (the song queue and the pause), song requests off': {
+    role: 'member',
+    held: ['songs.queue', 'ordering.pause'],
+    reservations: false,
+  },
+  'shared device holding a DJ’s rights alone, song requests off': {
+    role: 'member',
+    device: true,
+    held: ['songs.queue', 'ordering.pause'],
+    reservations: false,
+  },
   // Restro's admin team keeps today's reach: it manages roles at any venue (D122 §7).
   'Restro team': { role: 'member', operator: true, held: [], reservations: false },
   'shared device': { role: 'owner', device: true, reservations: true },
@@ -185,6 +202,10 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   'staff-only door host (reservations.tonight alone)': serviceOnly('reservations'),
   // D157, S4: no screen without a role at the venue, the 404 of no venue.
   'no role at the venue': EVERY_SCREEN_404,
+  // Their one screen is off with its module, and no other opens in its place: never a bill (#1243).
+  'DJ (the song queue alone), song requests off': EVERY_SCREEN_404,
+  'DJ (the song queue and the pause), song requests off': EVERY_SCREEN_404,
+  'shared device holding a DJ’s rights alone, song requests off': EVERY_SCREEN_404,
   // Its few rights hold no `reservations.tonight`, so the night's list sends it to the Studio.
   'Restro team': { ...EVERY_SCREEN_OPEN, reservations: 'redirect studio' },
   // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
@@ -477,7 +498,7 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
       expect(venueScreenAnswer(screen, off), screen).toEqual({ kind: 'not-found' })
   })
 
-  it('reads the DJ’s rights from the role, as the member, only where the module is on', async () => {
+  it('reads the DJ’s rights from the role, as the member', async () => {
     const owner = { role: 'member' as const, reservations: false }
     visit({ ...owner, held: ['songs.queue', 'ordering.pause'] })
     vi.mocked(getVenue).mockResolvedValue({
@@ -496,12 +517,42 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
       venueId: VENUE,
       actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
     })
+    expect(await answerOf('studio')).toBe(`redirect ${venuePath(VENUE, 'songs')}`)
     // Anything beyond the DJ's own rights is no DJ-only sign-in: the Studio stays open.
+    const more: Permission[] = ['songs.queue', 'tables.open_close']
+    vi.mocked(readVenueAccess).mockResolvedValue({ ok: true, permissions: more, device: false })
     vi.mocked(readSongAccess).mockResolvedValue({
       ok: true,
-      access: { permissions: ['songs.queue', 'tables.open_close'] },
+      access: { permissions: more },
     } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
     expect(await answerOf('studio')).toBe('open')
+  })
+
+  it('is a DJ-only sign-in with the module off too, and has no songs screen then (#1243)', async () => {
+    const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
+    visit({ role: 'member', held: ['songs.queue'], reservations: false })
+    for (const device of [null, VENUE]) {
+      const viewer = await venueViewerOf(person, { id: VENUE }, device, false)
+      expect(viewer).toMatchObject({ songs: false, songsOnly: true, venueRole: true })
+      expect(venueScreensOf(viewer)).toEqual([])
+    }
+    expect(readSongAccess).not.toHaveBeenCalled()
+  })
+
+  it('never makes an owner, an admin or Restro’s team a DJ-only sign-in (#1243)', async () => {
+    // Restro's team may hold a DJ's role at the venue as well: its own reach stays.
+    visit({ role: 'member', held: ['songs.queue'], reservations: false })
+    vi.mocked(readSongAccess).mockResolvedValue({
+      ok: true,
+      access: { permissions: ['songs.queue'] },
+    } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
+    const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
+    for (const song_requests of [false, true]) {
+      const settings = { modules: { ordering: true, reservations: true, song_requests } }
+      const viewer = await venueViewerOf(person, { id: VENUE, settings }, null, true)
+      expect(viewer).toMatchObject({ songs: song_requests, songsOnly: false })
+      expect(opensVenueScreen('tonight', viewer)).toBe(true)
+    }
   })
 })
 

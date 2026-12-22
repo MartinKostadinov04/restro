@@ -2,12 +2,13 @@
 // of the signed-in account for one of its venues, and the try that turns a failed read into one
 // answer. One copy, so a fix to who reads (the person a shared device remembers, the tenant) reaches
 // every read (screen review 11-18, C6). Not a 'use server' file: nothing here is an action.
-import { readModules } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 
 import { logError } from '../log'
 import { requireTenant } from '../session'
 import { rememberedAtSharedDevice } from '../staff/service'
+import { opensVenueScreen } from '../venue-screen-rules'
+import { venuePersonOf, venueViewerFor } from '../venue-viewer'
 import { getVenue } from '../venues'
 import type { NightScope } from './night-load'
 import type { Frame } from './night-view'
@@ -21,24 +22,28 @@ export const FAILED = { ok: false } as const
 
 /**
  * The scope of the signed-in account for one of its venues, or null. The tenant is the person's
- * organisation, never the request's; another tenant's venue comes back as null (row-level security),
- * and so does a venue whose Ordering is off (D155, #461): its screens are refused, and so are their
- * reads.
+ * organisation, never the request's; another tenant's venue comes back as null (row-level security).
+ * So does a venue where the Tonight screen does not open for this person, by the page guard's own
+ * rule (`opensVenueScreen`; D157, D171, #1243): no role there, a DJ-only sign-in, another venue's
+ * shared device, or Ordering off (D155, #461). Each read then checks the rights of its own part.
  */
 export async function scopeOf(id: string): Promise<NightScope | null> {
-  const { organization, user, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
+  const { organization, user, sessionId } = tenant
   const venue = await getVenue(organization.id, id)
-  if (!venue || !readModules(venue.settings).ordering) return null
+  if (!venue) return null
+  const [viewer, remembered, t] = await Promise.all([
+    venueViewerFor(venuePersonOf(tenant), venue),
+    rememberedAtSharedDevice({ tenantId: organization.id, venueId: venue.id, sessionId }),
+    getTranslations('tonight'),
+  ])
+  if (!opensVenueScreen('tonight', viewer)) return null
   return {
     tenantId: organization.id,
     venue,
     actor: { kind: 'user', userId: user.id, sessionId },
-    remembered: await rememberedAtSharedDevice({
-      tenantId: organization.id,
-      venueId: venue.id,
-      sessionId,
-    }),
-    sourceNone: (await getTranslations('tonight'))('source_none'),
+    remembered,
+    sourceNone: t('source_none'),
   }
 }
 

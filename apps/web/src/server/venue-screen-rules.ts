@@ -17,7 +17,8 @@
 // - Song requests is for a role holding `songs.queue`, on a device too (D171, #526). A DJ-only
 //   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
 //   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill — its
-//   Settings included, which holds the prices and is settings-class on purpose (#885).
+//   Settings included, which holds the prices and is settings-class on purpose (#885). With song
+//   requests off it opens no screen (#1243).
 // - Everyone else opens every screen; what they may change on it is each screen's rights (the
 //   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
 //
@@ -61,7 +62,9 @@ export interface VenueViewer {
   readonly songs: boolean
   /**
    * A DJ-only sign-in at this venue (`holdsSongRightsOnly`): the song queue and the pause its door
-   * reuses, and nothing beyond. It opens the DJ's screen and no other.
+   * reuses, and nothing beyond. It opens the DJ's screen and no other, and none at all where the
+   * venue's song requests are off: this says what the role holds, not what is switched on. Never an
+   * owner, an admin or Restro's team.
    */
   readonly songsOnly: boolean
   /** The venue's modules (D155): `readModules(venue.settings)`. */
