@@ -27,7 +27,10 @@ export interface FillEntry {
 
 export type FillCheck = 'checking' | 'failed' | 'ready'
 
-/** The reasons the page has words for; no other can happen while pictures are out. */
+/**
+ * The reasons the page has words for. The picture ones cannot happen while pictures are out; a
+ * language switched off after the list was read has no words, and its text is left out unsaid.
+ */
 const SAID = new Set(['not_a_portion', 'till_portion_gone', 'too_long'])
 
 const saidOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
