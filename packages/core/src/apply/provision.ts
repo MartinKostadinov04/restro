@@ -330,7 +330,7 @@ export async function provisionVenue(
       // An earlier name of a venue of the organisation keeps redirecting to it (D84).
       if ((await reservedBy(tx, checked.slug)) !== null) throw slugTaken(checked.slug, null)
       const venue = await insertVenueRow(tx, tenantId, checked)
-      await trace?.(tx, { venueId: venue.id, what: 'venue' })
+      await trace?.(tx, { venueId: venue.id, what: 'venue_created' })
       return venue
     })
 

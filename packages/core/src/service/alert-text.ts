@@ -215,7 +215,7 @@ interface Strings {
   readonly reminder: (title: string) => string
   readonly digest: (count: number, venue: string) => string
   readonly done: (who: string, time: string) => string
-  /** A person of Restro's team, who is never named (D211). */
+  /** Restro's team after `done`'s "by", instead of the person's name (D211). */
   readonly restroTeam: string
   readonly clearedAtNightEnd: string
   readonly doneButton: string
@@ -616,7 +616,7 @@ const BG: Strings = {
   reminder: (title) => `Напомняне: ${title}`,
   digest: (count, venue) => `${count} сигнала в ${venue}`,
   done: (who, time) => `Готово от ${who}, ${time}`,
-  restroTeam: 'Екип Restro',
+  restroTeam: 'екипа на Restro',
   clearedAtNightEnd: 'Изчистено в края на вечерта',
   doneButton: 'Готово',
   answers: {
@@ -1040,7 +1040,11 @@ export function doneLine(
   return TABLES[locale].done(by, clockOf(at, timeZone))
 }
 
-/** What stands where a name would when a person of Restro's team did it (D211). */
+/**
+ * What stands where a name would in `doneLine` when a person of Restro's team did it (D211). Its
+ * Bulgarian carries the ending that „Готово от“ asks for, so it fits nowhere else: the screens
+ * have their own words for the team.
+ */
 export function restroTeamName(locale: AlertLocale): string {
   return TABLES[locale].restroTeam
 }

@@ -320,7 +320,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     const added = await change((t) => provisionVenue(app, tenantId, input, t))
     const venueId = added.answer.id
     const venue = [{ venueId, what: 'venue' }]
-    expect(added.told).toEqual(venue)
+    expect(added.told).toEqual([{ venueId, what: 'venue_created' }])
     const checks = { openPrepayments: async () => false }
     const rename = (t: ChangeTrace) => renameVenue(app, tenantId, venueId, 'Renamed', t)
     expect((await change(rename)).told).toEqual(venue)
@@ -407,16 +407,24 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       }
     })
 
-    it('a venue deleted and brought back, in its own Log', async () => {
+    it('a venue made, deleted and brought back, in its own Log', async () => {
       const { app, tenantId } = world
       const checks = { openPrepayments: async () => false }
-      const venue = await provisionVenue(app, tenantId, { name: 'Off', slug: testSlug('trace') })
       const jobId = newId('jb')
       const trace = restroTrace({ userId: teamId, jobId })
+      const input = { name: 'Off', slug: testSlug('trace') }
+      const venue = await provisionVenue(app, tenantId, input, trace)
       await archiveVenue(app, tenantId, venue.id, checks, trace)
       await restoreVenue(app, tenantId, venue.id, trace)
       const day = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
       expect(await lines(jobId)).toMatchObject([
+        {
+          venue_id: venue.id,
+          kind: 'restro.venue_created',
+          reason: null,
+          retention: 'record',
+          day,
+        },
         {
           venue_id: venue.id,
           kind: 'restro.venue_deleted',
@@ -433,6 +441,24 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
         },
       ])
     })
+
+    it('a new venue’s line is saved with the venue or not at all', async () => {
+      const { app, tenantId } = world
+      const jobId = newId('jb')
+      const trace = restroTrace({ userId: teamId, jobId })
+      const slug = testSlug('trace')
+      let venueId = ''
+      const made = provisionVenue(app, tenantId, { name: 'Lost', slug }, async (tx, one) => {
+        await trace(tx, one)
+        venueId = one.venueId ?? ''
+        throw new Error('after the line was written')
+      })
+      await expect(made).rejects.toThrow('after the line was written')
+      expect(venueId).not.toBe('')
+      expect(await lines(jobId)).toEqual([])
+      const { rows } = await owner.query('select 1 from restro.venues where id = $1', [venueId])
+      expect(rows).toEqual([])
+    })
   })
 })
 
@@ -440,9 +466,10 @@ describe('the team’s kinds in the Log', () => {
   it('are under Settings and staff', () => {
     expect([
       LOG_KIND_GROUP['restro.changed'],
+      LOG_KIND_GROUP['restro.venue_created'],
       LOG_KIND_GROUP['restro.venue_deleted'],
       LOG_KIND_GROUP['restro.venue_restored'],
-    ]).toEqual(['settings', 'settings', 'settings'])
+    ]).toEqual(['settings', 'settings', 'settings', 'settings'])
   })
 
   it('have a word for every part a writer names', () => {

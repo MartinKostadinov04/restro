@@ -3019,6 +3019,7 @@
     "lg_w_tables_removed": "gone tables removed",
     "lg_w_tables_archived": "gone tables removed automatically",
     "lg_rt_changed": "Restro's team changed: {what}",
+    "lg_rt_venue_created": "Restro's team created the venue",
     "lg_rt_venue_deleted": "Restro's team deleted the venue",
     "lg_rt_venue_restored": "Restro's team restored the venue",
     "lg_rw_menus": "menus",

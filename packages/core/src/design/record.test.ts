@@ -132,10 +132,36 @@ describe('the record’s schema', () => {
     expect(DesignRecordSchema.safeParse(record(both)).success).toBe(false)
   })
 
+  it('reads a record by whoever a change set lets save one (D211)', () => {
+    const actors = ['system', 'user:us_test', 'operator:us_test', 'integration:in_x', 'operator:']
+    for (const actor of actors) {
+      const op = {
+        op: 'setDesign',
+        venueId: newId('vn'),
+        expectedRevision: 0,
+        design: DEFAULT_DESIGN,
+      }
+      const set = {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor,
+        observedAt: '2026-10-30T18:00:00Z',
+        ops: [op],
+      }
+      expect(
+        DesignRecordSchema.safeParse(record({ provenance: { ...provenance, actor } })).success,
+        actor,
+      ).toBe(ChangeSetSchema.safeParse(set).success)
+    }
+    const team = { ...provenance, actor: 'operator:us_test' }
+    expect(DesignRecordSchema.safeParse(record({ provenance: team })).success).toBe(true)
+  })
+
   it('refuses a record without its provenance, or by an actor a design cannot have', () => {
     const { provenance: _none, ...without } = record()
     expect(DesignRecordSchema.safeParse(without).success).toBe(false)
-    for (const actor of ['integration:in_x', 'someone', '']) {
+    for (const actor of ['integration:in_x', 'operator:', 'guest', 'someone', '']) {
       expect(
         DesignRecordSchema.safeParse(record({ provenance: { ...provenance, actor } })).success,
         actor,

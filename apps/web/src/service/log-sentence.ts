@@ -542,6 +542,7 @@ export const SENTENCES = {
   // What Restro's team changed where the change itself names nobody (D211).
   'restro.changed': (l, c) =>
     c.say('lg_rt_changed', { what: c.say(l.changed ? `lg_rw_${l.changed}` : 'lg_w_setting') }),
+  'restro.venue_created': (_l, c) => c.say('lg_rt_venue_created'),
   'restro.venue_deleted': (_l, c) => c.say('lg_rt_venue_deleted'),
   'restro.venue_restored': (_l, c) => c.say('lg_rt_venue_restored'),
   'lease.taken_over': null,

@@ -137,9 +137,10 @@ export const LOG_KINDS = {
   'songs.night_end': 'night',
   'song_settings.changed': 'record',
   // What Restro's team changed at the venue where the change itself stores nobody (D211, #1226;
-  // `restro-trace.ts`): the part it touched as the reason (`CHANGED_PARTS`), and the venue deleted
-  // or brought back. Written for the team only, never for the venue's own people.
+  // `restro-trace.ts`): the part it touched as the reason (`CHANGED_PARTS`), and the venue made,
+  // deleted or brought back. Written for the team only, never for the venue's own people.
   'restro.changed': 'record',
+  'restro.venue_created': 'record',
   'restro.venue_deleted': 'record',
   'restro.venue_restored': 'record',
 } as const satisfies Record<string, LogRetention>

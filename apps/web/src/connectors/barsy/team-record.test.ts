@@ -158,7 +158,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
       return made
     })
     // The new venue's own Log only.
-    expect(lines).toEqual([{ venue: venueId, line: 'restro.changed:venue' }])
+    expect(lines).toEqual([{ venue: venueId, line: 'restro.venue_created' }])
 
     expect(
       await added(() =>

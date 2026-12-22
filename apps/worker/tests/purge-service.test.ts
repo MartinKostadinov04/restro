@@ -1226,9 +1226,13 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
   })
 
   it('keeps what Restro’s team changed for 18 months (D211)', async () => {
-    const { venueId: v } = await venueWithTable('Team Bar')
     const checks = { openPrepayments: async () => false }
-    const kinds = ['restro.changed', 'restro.venue_deleted', 'restro.venue_restored']
+    const kinds = [
+      'restro.venue_created',
+      'restro.changed',
+      'restro.venue_deleted',
+      'restro.venue_restored',
+    ]
     // Noon in Sofia on each day, written as the team's own changes write them.
     for (const day of [RECORD_DUE, RECORD_KEPT]) {
       const trace = restroTrace({
@@ -1236,6 +1240,12 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
         jobId: day,
         now: new Date(`${day}T09:00:00Z`),
       })
+      const { id: v } = await provisionVenue(
+        pool,
+        tenantId,
+        { name: 'Team Bar', slug: testSlug('team') },
+        trace,
+      )
       const area = await createArea(pool, tenantId, v, 'Terrace', trace)
       if (!area.ok) throw new Error(area.reason)
       await archiveVenue(pool, tenantId, v, checks, trace)
@@ -1245,8 +1255,8 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       (
         await query<{ line: string }>(
           `select service_date::text || ' ' || kind as line from restro.log_entries
-            where venue_id = $1 order by seq`,
-          [v],
+            where tenant_id = $1 and actor = 'operator:us_team' order by seq`,
+          [tenantId],
         )
       ).map((row) => row.line)
     const of = (day: string) => kinds.map((kind) => `${day} ${kind}`)

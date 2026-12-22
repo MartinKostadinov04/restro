@@ -292,7 +292,7 @@ export async function addVenueFromTillVenue(
       .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
     // Places read before the venue existed become its areas and tables now (D95).
     await mirrorTillVenueIn(tx, tenantId, integrationId, bid, new Date())
-    await trace?.(tx, { venueId: venue.id, what: 'venue' })
+    await trace?.(tx, { venueId: venue.id, what: 'venue_created' })
     return { ok: true, venue } as const
   })
 }

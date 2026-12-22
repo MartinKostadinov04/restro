@@ -3019,6 +3019,7 @@
     "lg_w_tables_removed": "премахнати изчезнали маси",
     "lg_w_tables_archived": "автоматично премахнати изчезнали маси",
     "lg_rt_changed": "Екипът на Restro промени: {what}",
+    "lg_rt_venue_created": "Екипът на Restro създаде заведението",
     "lg_rt_venue_deleted": "Екипът на Restro изтри заведението",
     "lg_rt_venue_restored": "Екипът на Restro върна заведението",
     "lg_rw_menus": "менютата",

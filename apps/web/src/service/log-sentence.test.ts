@@ -284,11 +284,12 @@ describe("the Log's sentences", () => {
     }
   })
 
-  it('says what Restro’s team changed, and which venue it deleted or brought back (D211)', () => {
+  it('says what Restro’s team changed, and that it made, deleted or brought back the venue (D211)', () => {
     const say = (locale: 'en' | 'bg') => {
       const c = context(locale, new Set())
       return [
         ...TEAM_PARTS.map((changed) => logSentence(line('restro.changed', { changed }), c)),
+        logSentence(line('restro.venue_created'), c),
         logSentence(line('restro.venue_deleted'), c),
         logSentence(line('restro.venue_restored'), c),
       ]
@@ -304,6 +305,7 @@ describe("the Log's sentences", () => {
       "Restro's team changed: sync rules",
       "Restro's team changed: publish rules",
       "Restro's team changed: guest features",
+      "Restro's team created the venue",
       "Restro's team deleted the venue",
       "Restro's team restored the venue",
     ])
@@ -318,6 +320,7 @@ describe("the Log's sentences", () => {
       'Екипът на Restro промени: правилата за синхронизация',
       'Екипът на Restro промени: правилата за публикуване',
       'Екипът на Restro промени: функциите за гостите',
+      'Екипът на Restro създаде заведението',
       'Екипът на Restro изтри заведението',
       'Екипът на Restro върна заведението',
     ])

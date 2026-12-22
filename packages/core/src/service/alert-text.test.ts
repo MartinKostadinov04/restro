@@ -52,7 +52,7 @@ describe('restroTeamName', () => {
     const line = (locale: AlertLocale) =>
       doneLine(restroTeamName(locale), at, 'Europe/Sofia', locale)
     expect(line('en')).toBe('Done by Restro’s team, 23:10')
-    expect(line('bg')).toBe('Готово от Екип Restro, 23:10')
+    expect(line('bg')).toBe('Готово от екипа на Restro, 23:10')
   })
 })
 

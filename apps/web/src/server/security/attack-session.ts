@@ -23,12 +23,14 @@ export const seen = {
   fetches: [] as string[],
   errors: [] as string[],
   warnings: [] as Record<string, string | number>[],
+  infos: [] as Record<string, string | number>[],
   revalidated: [] as string[],
   reset(): void {
     seen.jobs.length = 0
     seen.fetches.length = 0
     seen.errors.length = 0
     seen.warnings.length = 0
+    seen.infos.length = 0
     seen.revalidated.length = 0
   },
 }
@@ -92,7 +94,9 @@ export const logModule = {
   logWarn: (event: string, fields: Record<string, string | number> = {}) => {
     seen.warnings.push({ event, ...fields })
   },
-  logInfo: () => undefined,
+  logInfo: (event: string, fields: Record<string, string | number> = {}) => {
+    seen.infos.push({ event, ...fields })
+  },
 }
 
 export const headersModule = {

@@ -31,8 +31,11 @@ export type ChangedPart = (typeof CHANGED_PARTS)[number]
 export type TracedChange =
   /** Something of one venue; `venueId` null when it is the whole organisation's. */
   | { readonly venueId: string | null; readonly what: ChangedPart }
-  /** The venue itself was deleted (archived, D76) or brought back. */
-  | { readonly venueId: string; readonly what: 'venue_deleted' | 'venue_restored' }
+  /** The venue itself was made, deleted (archived, D76) or brought back. */
+  | {
+      readonly venueId: string
+      readonly what: 'venue_created' | 'venue_deleted' | 'venue_restored'
+    }
 
 /**
  * Records a change inside its own transaction. A writer calls it only when it changed something,

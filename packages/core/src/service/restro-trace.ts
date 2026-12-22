@@ -44,11 +44,11 @@ export function restroTrace(by: {
       throw new Error('a change by the team names a venue that is not there')
     }
     const entry: LogEntryInput =
-      change.what === 'venue_deleted'
-        ? { kind: 'restro.venue_deleted' }
-        : change.what === 'venue_restored'
-          ? { kind: 'restro.venue_restored' }
-          : { kind: 'restro.changed', reason: change.what }
+      change.what === 'venue_created' ||
+      change.what === 'venue_deleted' ||
+      change.what === 'venue_restored'
+        ? { kind: `restro.${change.what}` }
+        : { kind: 'restro.changed', reason: change.what }
     for (const venue of found) {
       await appendLogEntry(
         tx,

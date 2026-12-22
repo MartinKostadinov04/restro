@@ -3,7 +3,9 @@
 // who also holds an `operators` row: the only way the team reaches an organisation before it can
 // enter one. `tenancy-actions.test.ts` fails when an exported action has no entry there, so a new
 // action cannot stay out of this test either: whatever it writes has to name `operator:<id>`, or
-// it is put on one of the two lists below by hand, which are checked both ways.
+// it is put on one of the lists below by hand, which are checked both ways. `OWN_ACCOUNT` and some of
+// `REFUSED_COMMANDS` still name the person: those lists say which and until when. That what is
+// written also reads back is team-read-back.test.ts's.
 //
 // What this cannot see: route handlers and pages (no entry in the table), what the worker writes
 // later from a job (the job's own actor is checked, its writes are not), a branch of an action the
@@ -59,10 +61,13 @@ vi.mock('@/server/jobs', async () => {
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
 /**
- * Service commands and a person's own device: `applyService` stores the account, `user:<id>`, as
- * it does for everybody. A team account can run them only as a member of the organisation, and
- * `operator` holds four permissions (`OPERATOR_PERMISSIONS`), so naming the team here would take
- * rights away. Both change together when the team can enter an organisation (#1226).
+ * What still names the person today, `user:<id>`, although they are on Restro's team: a person's own
+ * device, and the service commands of Tonight, the bookings, the song requests, a table's new code
+ * and sold out in the Studio, which hand `applyService` the account. The owner's settings already
+ * name the team there. Here it would take rights away: `operator` holds four permissions
+ * (`OPERATOR_PERMISSIONS`), and a team account runs these only as a member of the organisation. The
+ * next pull request of #1226, which lets the team in, names the team and widens the permissions
+ * together, and takes these off this list.
  */
 const OWN_ACCOUNT = new Set<string>([
   'subscribePushAction',
@@ -142,12 +147,15 @@ const WRITES_NOTHING = [
   'guestSuggestAction',
   'arrivalChecksAction',
   'loadNewVenueSourcesAction',
-  'purgeVenueAction',
 ]
 
 /**
  * Service commands the seeded organisation refuses, for their state or for the team's four
- * permissions. Their record is not in doubt: `applyService` writes no row without its actor.
+ * permissions, so this test sees no record of them. `applyService` writes no row without an actor,
+ * but which one depends on the screen: the owner's settings and the POS tables' tags hand it
+ * `operator:<id>`, while those of Tonight, the bookings and the song requests hand it `user:<id>`
+ * and would name the person, like `OWN_ACCOUNT` above. The next pull request of #1226 changes the
+ * second kind.
  */
 const REFUSED_COMMANDS = [
   'setRecipientsAction',
@@ -226,6 +234,8 @@ const MADE_BELOW = [
   'importMenuAction (victim to victim)',
   'switchModuleAction (off)',
   'restoreVenueAction',
+  // Erases the venue's Log too, so its record is a line of the server's own log.
+  'purgeVenueAction',
 ]
 
 /** Made for real where their own set-up is: the POS's web folder, and the organisation's own test. */
@@ -446,10 +456,38 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
       ).toMatchObject({ ok: true })
       expect(await venues.restoreVenueAction({ venueId: made.venueId })).toMatchObject({ ok: true })
       expect(await logged(made.venueId)).toEqual([
-        'restro.changed:venue',
+        'restro.venue_created',
         'restro.venue_deleted',
         'restro.venue_restored',
       ])
+    })
+  })
+
+  describe('erasing a venue for good', () => {
+    beforeAll(seed, 30_000)
+
+    /** Deletes the venue and asks for its purge; what the server's log kept of the second. */
+    const purge = async (venue: { readonly id: string; readonly name: string }) => {
+      const input = { venueId: venue.id, confirmName: venue.name }
+      expect(await venues.deleteVenueAction(input)).toMatchObject({ ok: true })
+      seen.reset()
+      expect(await venues.purgeVenueAction(input)).toMatchObject({ ok: true, queued: true })
+      return seen.infos
+    }
+
+    it('is a line of the server’s log with ids only, for the team and nobody else', async () => {
+      const [one, two] = org.venues
+      asked.person = personOf(org)
+      expect(await purge(one)).toEqual([
+        {
+          event: 'venue_purge_by_restro_team',
+          actor: `operator:${org.ownerId}`,
+          tenantId: org.tenantId,
+          venueId: one.id,
+        },
+      ])
+      await owner.query('delete from restro.operators where user_id = $1', [org.ownerId])
+      expect(await purge(two)).toEqual([])
     })
   })
 

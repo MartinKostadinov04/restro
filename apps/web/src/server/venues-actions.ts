@@ -46,7 +46,7 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getPool } from './db'
 import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
-import { logError } from './log'
+import { logError, logInfo } from './log'
 import { menuOfVenue } from './publish/load'
 import { personRecord } from './restro-record'
 import { canDeleteVenue, canManageIntegration } from './roles'
@@ -557,13 +557,16 @@ const PurgeVenueInput = z.strictObject({
  * typed its name. The web app erases nothing itself (the app role cannot delete venue data);
  * the worker's purge job does, through its own role, and tombstones the public code and the
  * table tokens. Without this, the daily purge erases the venue 30 days after its deletion.
+ *
+ * A purge takes the venue's Log with it, so a line there would say nothing. When Restro's team asks
+ * for one (D211), the server's own log keeps who, which organisation and which venue, as ids.
  */
 export async function purgeVenueAction(input: unknown): Promise<PurgeVenueResult> {
   const parsed = PurgeVenueInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, confirmName } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, sessionId, signedInAt, user } = await requireTenant()
     if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
@@ -573,12 +576,16 @@ export async function purgeVenueAction(input: unknown): Promise<PurgeVenueResult
     if (venue === null) return { ok: false, error: 'invalid' }
     if (venue.archivedAt === null) return { ok: false, error: 'not_deleted' }
     if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     let queued = true
     try {
       await enqueueJob(JOB_NAMES.purgeVenue, {
         tenantId: organization.id as TenantId,
         venueId: venueId as VenueId,
       })
+      if (actor.startsWith('operator:')) {
+        logInfo('venue_purge_by_restro_team', { actor, tenantId: organization.id, venueId })
+      }
     } catch (error) {
       logError('venue_purge_not_queued', error)
       queued = false

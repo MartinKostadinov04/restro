@@ -104,6 +104,7 @@ export const LOG_KIND_GROUP = {
   'song_settings.changed': 'settings',
   // What Restro's team changed (D211): every one of these is a change of the venue's set-up.
   'restro.changed': 'settings',
+  'restro.venue_created': 'settings',
   'restro.venue_deleted': 'settings',
   'restro.venue_restored': 'settings',
 } as const satisfies Record<LogKind, LogGroup | null>

@@ -333,7 +333,7 @@ A venue's record of what happened in service, one entry per step: orders and eac
 _Avoid_: history, audit trail, orphaned-orders list, activity feed
 
 **Restro's team**:
-The people of Restro itself, who help an organisation set up and run its venues. The record names the team, never the person. Code: `operator`.
+The people of Restro itself, who help an organisation set up and run its venues. The record of what they change says "Restro's team" and not the person; the commands of Tonight, bookings and song requests, a table's new code and sold out in the Studio still show the person, until the team can enter an organisation (D211). Code: `operator`.
 _Avoid_: operator (in text), support, admin, superuser
 _Interface_: "Restro's team" / „Екип Restro“.
 
