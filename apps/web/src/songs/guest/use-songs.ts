@@ -421,6 +421,7 @@ export function useSongs(
             // song went paid-live, or the venue shut the door, after this screen was read) says
             // "ask for it at the price": that is only true if the choice is gone from the form,
             // not still showing Free selected for the guest to send and be refused again.
+            refresh()
           }
         } catch {
           // The answer was lost: the same tap again is the same request (the action id stays).
