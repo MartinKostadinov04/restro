@@ -145,7 +145,6 @@ export const BOOKING_CSS = `
   cursor: pointer;
   touch-action: manipulation;
 }
-/* The same button under the card form (#1238), clear of the provider's fields. */
 .bk-answer .bk-send {
   margin-top: 16px;
 }
