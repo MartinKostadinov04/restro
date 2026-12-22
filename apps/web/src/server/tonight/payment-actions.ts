@@ -5,7 +5,7 @@
 // its input with Zod, finds who is asking (`requireTenant`) and that the venue is theirs, then reads
 // as that signed-in account; the service read side checks the permission again. The answer to a
 // payment is `answerPaymentAction` (actions.ts), not here.
-import { idSchema } from '@restro/core'
+import { idSchema, readModules } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 import { z } from 'zod'
 
@@ -61,7 +61,9 @@ export async function paymentEvidenceAction(
   try {
     const { organization, user, sessionId } = await requireTenant()
     const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false, error: 'venue_missing' }
+    // An off Ordering (D155, #461) is refused like a missing venue: its screens are gone.
+    if (!venue || !readModules(venue.settings).ordering)
+      return { ok: false, error: 'venue_missing' }
     const identity = await identifyAtSharedDevice({
       tenantId: organization.id,
       venueId: venue.id,
