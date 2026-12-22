@@ -5,6 +5,8 @@
 // guest sees a service only when the platform supports it, the channel is interactive and a table
 // is confirmed too (D71, the shell's R15). The change reaches guests with the next publish.
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { type DbPool, venues } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
@@ -19,6 +21,7 @@ import {
   GuestFeaturesSchema,
   readGuestFeatures,
 } from '../theme'
+import type { ChangeTrace } from './change-trace'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `setGuestFeatures` refused. */
@@ -69,6 +72,7 @@ export async function setGuestFeatures(
   pool: DbPool,
   tenantId: string,
   input: SetGuestFeaturesInput,
+  trace?: ChangeTrace,
 ): Promise<GuestFeatures> {
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) throw new GuestFeaturesError('invalid_input', z.prettifyError(parsed.error))
@@ -103,6 +107,9 @@ export async function setGuestFeatures(
     const { guest_features: _previous, ...others } = locked.venue.settings
     const settings = features === null ? others : { ...others, guest_features: features }
     await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
+    if (!isDeepStrictEqual(settings, locked.venue.settings)) {
+      await trace?.(tx, { venueId, what: 'features' })
+    }
     return readGuestFeatures(settings)
   })
 }

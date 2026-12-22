@@ -21,6 +21,7 @@ import type { AlertLocale } from './alert-text'
 export type EvidenceWho =
   | { readonly kind: 'person'; readonly name: string }
   | { readonly kind: 'restro' }
+  | { readonly kind: 'restro_team' }
   | { readonly kind: 'guest' }
 
 /** Everything the text is made of; the caller reads it, the function words it. */
@@ -105,6 +106,7 @@ interface Words {
   readonly stornoOpen: string
   readonly refundFailed: string
   readonly restro: string
+  readonly restro_team: string
   readonly guest: string
   readonly none: string
   readonly states: Readonly<Record<string, string>>
@@ -141,6 +143,7 @@ const BG: Words = {
   stornoOpen: 'сторното още не е направено',
   refundFailed: 'връщането не е минало',
   restro: 'Restro',
+  restro_team: 'Екип Restro',
   guest: 'гост',
   none: '-',
   states: {
@@ -205,6 +208,7 @@ const EN: Words = {
   stornoOpen: 'storno not done yet',
   refundFailed: "the refund didn't go through",
   restro: 'Restro',
+  restro_team: "Restro's team",
   guest: 'guest',
   none: '-',
   states: {
@@ -260,8 +264,7 @@ export function disputeEvidenceText(input: DisputeEvidenceInput, locale: AlertLo
   const scale = CURRENCY_SCALE[input.currency]
   const money = (minor: number) => `${minorToDecimal(minor, scale)} ${input.currency}`
   const at = (date: Date) => stamp(date, input.timeZone)
-  const who = (by: EvidenceWho) =>
-    by.kind === 'person' ? by.name : by.kind === 'guest' ? w.guest : w.restro
+  const who = (by: EvidenceWho) => (by.kind === 'person' ? by.name : w[by.kind])
   const orNone = (value: string | null) => (value === null || value === '' ? w.none : value)
   const sections: string[][] = []
 

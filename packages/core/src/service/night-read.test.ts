@@ -522,6 +522,23 @@ describe.skipIf(!hasDatabase)(
         expect(await alertsFor(user(operatorId))).toEqual(team)
       })
 
+      it('says Restro’s team for a person of it, never who (D211)', async () => {
+        const teamDay = '2026-01-07'
+        const operatorId = await world.addUser()
+        await addLog({
+          kind: 'restro.changed',
+          reason: 'menus',
+          actor: `operator:${operatorId}`,
+          serviceDate: teamDay,
+        })
+        const read = await readLog(world.app, { ...input(user(managerUser)), day: teamDay })
+        if (!read.ok) throw new Error(read.code)
+        expect(read.page.rows.map((row) => [row.kind, row.reason, row.who])).toEqual([
+          ['restro.changed', 'menus', { kind: 'restro_team' }],
+        ])
+        expect(JSON.stringify(read.page)).not.toContain(operatorId)
+      })
+
       it('names a device by its pairing code until it is paired (#311)', async () => {
         const codeDay = '2026-01-06'
         const deviceId = newId('dv')

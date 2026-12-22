@@ -16,6 +16,8 @@
 // features) are neither read nor rewritten here, so a save that lands at the same time as a design
 // change cannot undo it. The venue row is locked first and must be live (D76, `lockLiveVenue`).
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { type DbPool, venues } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
@@ -28,6 +30,7 @@ import {
   type VenueSyncSettings,
   VenueSyncSettingsSchema,
 } from '../sync-settings'
+import type { ChangeTrace } from './change-trace'
 import { ProvisionError } from './provision'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -35,6 +38,12 @@ const InputSchema = z.strictObject({
   venueId: idSchema('vn'),
   rules: VenuePublishRulesSchema,
 })
+
+/** The rules as stored now, or undefined when there are none a save would keep. */
+function storedRules(publish: unknown): VenuePublishRules | undefined {
+  const after = (publish as { after_sync?: unknown } | null | undefined)?.after_sync
+  return VenuePublishRulesSchema.safeParse({ after_sync: after }).data
+}
 
 /** What `setVenuePublishRules` needs. */
 export type SetVenuePublishRulesInput = z.input<typeof InputSchema>
@@ -49,6 +58,7 @@ export async function setVenuePublishRules(
   pool: DbPool,
   tenantId: string,
   input: SetVenuePublishRulesInput,
+  trace?: ChangeTrace,
 ): Promise<VenuePublishRules> {
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
@@ -70,6 +80,10 @@ export async function setVenuePublishRules(
       .returning({ id: venues.id })
     if (rows.length === 0) {
       throw new ProvisionError('venue_missing', `this tenant has no venue ${venueId}`)
+    }
+    // The Automation card saves both its parts together: only the one that changed is recorded.
+    if (!isDeepStrictEqual(storedRules(locked.venue.settings.publish), rules)) {
+      await trace?.(tx, { venueId, what: 'publish' })
     }
     return rules
   })
@@ -94,6 +108,7 @@ export async function setVenueSyncSettings(
   pool: DbPool,
   tenantId: string,
   input: SetVenueSyncSettingsInput,
+  trace?: ChangeTrace,
 ): Promise<VenueSyncSettings> {
   const parsed = SyncInputSchema.safeParse(input)
   if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
@@ -108,6 +123,9 @@ export async function setVenueSyncSettings(
       .update(venues)
       .set({ settings: sql`${venues.settings} || jsonb_build_object('sync', ${value}::jsonb)` })
       .where(eq(venues.id, venueId))
+    if (!isDeepStrictEqual(locked.venue.settings.sync, sync)) {
+      await trace?.(tx, { venueId, what: 'sync' })
+    }
     return sync
   })
 }
@@ -124,6 +142,7 @@ export async function setVenueAutoPublishPaused(
   tenantId: string,
   venueId: string,
   paused: boolean,
+  trace?: ChangeTrace,
 ): Promise<boolean> {
   if (!idSchema('vn').safeParse(venueId).success) {
     throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
@@ -143,6 +162,7 @@ export async function setVenueAutoPublishPaused(
       })
       .where(eq(venues.id, venueId))
       .returning({ id: venues.id })
+    if (rows.length > 0) await trace?.(tx, { venueId, what: 'publish' })
     return rows.length > 0
   })
 }

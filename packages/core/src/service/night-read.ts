@@ -89,7 +89,10 @@ export const PAGE_SIZE = 100
 /** Who did a step, worded by the screen. */
 export type Who =
   | { readonly kind: 'person'; readonly name: string }
+  /** Restro itself: the worker, a guard, a connector. */
   | { readonly kind: 'restro' }
+  /** A person of Restro's team, never named (D211): the account stays in the record. */
+  | { readonly kind: 'restro_team' }
   | { readonly kind: 'guest' }
 
 /** The refusals of these reads. */
@@ -217,7 +220,7 @@ function like(text: string): string {
   return text.replace(/[\\%_]/g, (char) => `\\${char}`)
 }
 
-/** Who the actors are: a person's name, Restro, or a guest's phone. */
+/** Who the actors are: a person's name, Restro's team, Restro itself, or a guest's phone. */
 export async function whoOf(tx: ReadTx, actors: readonly string[]): Promise<Map<string, Who>> {
   const named = new Map<string, Who>()
   const memberIds: string[] = []
@@ -226,6 +229,7 @@ export async function whoOf(tx: ReadTx, actors: readonly string[]): Promise<Map<
     if (actor === 'guest') named.set(actor, { kind: 'guest' })
     else if (actor.startsWith('staff:')) memberIds.push(actor.slice(6))
     else if (actor.startsWith('user:')) accountIds.push(actor.slice(5))
+    else if (actor.startsWith('operator:')) named.set(actor, { kind: 'restro_team' })
     else named.set(actor, { kind: 'restro' })
   }
   if (memberIds.length > 0 || accountIds.length > 0) {

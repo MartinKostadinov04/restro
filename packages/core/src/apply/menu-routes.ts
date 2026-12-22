@@ -22,6 +22,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { type AreaId, idSchema, type NodeId, type TableId } from '../ids'
+import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -101,6 +102,7 @@ export async function setMenuRoute(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly target: unknown; readonly menuId: string | null },
+  trace?: ChangeTrace,
 ): Promise<MenuRouteResult> {
   const target = TargetSchema.safeParse(input.target)
   if (!idSchema('vn').safeParse(input.venueId).success) {
@@ -111,6 +113,7 @@ export async function setMenuRoute(
     return failure('invalid_input', 'menuId must be an nd_ id, or null')
   }
   const { venueId, menuId } = input
+  const what = 'areaId' in target.data ? 'areas' : 'tables'
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
     const locked = await lockLiveVenue(tx, venueId, 'update')
@@ -159,6 +162,7 @@ export async function setMenuRoute(
     if (existing !== undefined) {
       if (existing.menuId !== menuId) {
         await tx.update(menuRoutes).set({ menuId }).where(where)
+        await trace?.(tx, { venueId, what })
       }
       return { ok: true, route: toRoute({ ...existing, menuId }) }
     }
@@ -169,6 +173,7 @@ export async function setMenuRoute(
       tableId: 'tableId' in target.data ? target.data.tableId : null,
       menuId,
     })
+    await trace?.(tx, { venueId, what })
     return { ok: true, route: { target: target.data, menuId: menuId as NodeId | null } }
   })
 }

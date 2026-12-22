@@ -36,6 +36,7 @@ import { checkMenuName } from '../menus'
 import { sortKeyBetween } from '../sort-keys'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { type ApplyResult, applyInTransaction } from './apply'
+import type { ChangeTrace } from './change-trace'
 import { readMenuDocument } from './load-document'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
@@ -284,6 +285,7 @@ export async function createMenu(
   pool: DbPool,
   tenantId: string,
   input: CreateMenuInput,
+  trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   const name = checkMenuName(input.name)
   if (!name.ok) return failure('invalid_input', name.reason)
@@ -296,6 +298,7 @@ export async function createMenu(
     const row = await insertMenuRow(tx, tenantId, input.venueId, name.name, sortKey)
     const liveMenuId =
       venue.liveMenuId === null ? await adoptLiveMenu(tx, input.venueId, row.id) : venue.liveMenuId
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return { ok: true, menu: toSummary(row, liveMenuId) }
   })
 }
@@ -308,6 +311,7 @@ export async function renameMenu(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly menuId: string; readonly name: unknown },
+  trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   const name = checkMenuName(input.name)
   if (!name.ok) return failure('invalid_input', name.reason)
@@ -324,6 +328,7 @@ export async function renameMenu(
       .set({ name: name.name })
       .where(eq(menus.id, input.menuId))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated
       ? { ok: true, menu: toSummary(updated, venue.liveMenuId) }
       : unknownMenu(input.menuId)
@@ -335,6 +340,7 @@ export async function moveMenu(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly menuId: string; readonly position: unknown },
+  trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   const position = MenuPositionSchema.safeParse(input.position)
   if (!idSchema('nd').safeParse(input.menuId).success) {
@@ -355,6 +361,7 @@ export async function moveMenu(
       .set({ sortKey })
       .where(eq(menus.id, input.menuId))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated
       ? { ok: true, menu: toSummary(updated, venue.liveMenuId) }
       : unknownMenu(input.menuId)
@@ -370,6 +377,7 @@ export async function deleteMenu(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly menuId: string },
+  trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
@@ -387,6 +395,7 @@ export async function deleteMenu(
       .set({ deletedAt: sql`now()` })
       .where(eq(menus.id, input.menuId))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated
       ? { ok: true, menu: toSummary(updated, venue.liveMenuId) }
       : unknownMenu(input.menuId)
@@ -398,6 +407,7 @@ export async function restoreMenu(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly menuId: string },
+  trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
@@ -412,6 +422,7 @@ export async function restoreMenu(
       .set({ deletedAt: null })
       .where(eq(menus.id, input.menuId))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated
       ? { ok: true, menu: toSummary(updated, venue.liveMenuId) }
       : unknownMenu(input.menuId)
@@ -438,6 +449,7 @@ export async function setLiveMenu(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly menuId: string },
+  trace?: ChangeTrace,
 ): Promise<SetLiveMenuResult> {
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
@@ -457,6 +469,7 @@ export async function setLiveMenu(
         return { ok: true, menu: toSummary(row, previous), changed: false, previous }
       }
       await tx.update(venues).set({ liveMenuId: row.id }).where(eq(venues.id, input.venueId))
+      await trace?.(tx, { venueId: input.venueId, what: 'menus' })
       return { ok: true, menu: toSummary(row, row.id), changed: true, previous }
     },
   )
@@ -473,7 +486,7 @@ export interface ImportMenuInput {
   readonly toVenueId: string
   /** The copy's header name; default: the source menu's. */
   readonly name?: unknown
-  /** Who imports (`user:<id>`): the change set's actor. */
+  /** Who imports (`user:<id>` or `operator:<id>`): the change set's actor. */
   readonly actor: unknown
 }
 
@@ -509,7 +522,7 @@ export async function importMenu(
   pool: DbPool,
   tenantId: string,
   input: ImportMenuInput,
-  options: { readonly now?: Date } = {},
+  options: { readonly now?: Date; readonly trace?: ChangeTrace | undefined } = {},
 ): Promise<ImportMenuResult> {
   const name = checkMenuName(input.name)
   if (!name.ok) return failure('invalid_input', name.reason)
@@ -668,6 +681,8 @@ export async function importMenu(
               eventsWritten: 0,
             }
           : await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+      // The menu's own row names nobody, as `createMenu`'s does not.
+      await options.trace?.(tx, { venueId: input.toVenueId, what: 'menus' })
       return { ok: true, menu: toSummary(row, liveMenuId), copied: counts, result }
     },
   )

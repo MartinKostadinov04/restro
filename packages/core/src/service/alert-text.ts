@@ -215,6 +215,8 @@ interface Strings {
   readonly reminder: (title: string) => string
   readonly digest: (count: number, venue: string) => string
   readonly done: (who: string, time: string) => string
+  /** A person of Restro's team, who is never named (D211). */
+  readonly restroTeam: string
   readonly clearedAtNightEnd: string
   readonly doneButton: string
   readonly answers: Readonly<Record<TelegramAnswer, string>>
@@ -415,6 +417,7 @@ const EN: Strings = {
   reminder: (title) => `Reminder: ${title}`,
   digest: (count, venue) => `${count} alerts at ${venue}`,
   done: (who, time) => `Done by ${who}, ${time}`,
+  restroTeam: 'Restro’s team',
   clearedAtNightEnd: 'Cleared at the end of the night',
   doneButton: 'Done',
   answers: {
@@ -613,6 +616,7 @@ const BG: Strings = {
   reminder: (title) => `Напомняне: ${title}`,
   digest: (count, venue) => `${count} сигнала в ${venue}`,
   done: (who, time) => `Готово от ${who}, ${time}`,
+  restroTeam: 'Екип Restro',
   clearedAtNightEnd: 'Изчистено в края на вечерта',
   doneButton: 'Готово',
   answers: {
@@ -1034,6 +1038,11 @@ export function doneLine(
   locale: AlertLocale = 'en',
 ): string {
   return TABLES[locale].done(by, clockOf(at, timeZone))
+}
+
+/** What stands where a name would when a person of Restro's team did it (D211). */
+export function restroTeamName(locale: AlertLocale): string {
+  return TABLES[locale].restroTeam
 }
 
 /** What the bot says back to a person who pressed Done. */
