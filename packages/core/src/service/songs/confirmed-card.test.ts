@@ -980,26 +980,60 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
     )
 
     // The row carries the newest tap's id alone, so an older one that arrives again finds nothing
-    // there. Its payment still does, and it opens no other.
-    it('refuses an earlier tap that arrives again, and opens no payment for it', async () => {
-      const { song, id } = await joined()
-      await withdraw('ana', id)
-      const command = {
-        type: 'song_request.ask',
-        actionId: randomUUID(),
-        sessionHash: sessionOf('ana'),
-        songId: song,
-        handleHash: handleOf('ana'),
-      }
-      expect(await run(command, guest())).toMatchObject({ status: 'accepted' })
-      await withdraw('ana', id)
-      await ask('ana', song, 'paid')
-      await withdraw('ana', id)
-      expect(await run({ ...command, handleHash: handleOf('ana') }, guest())).toMatchObject({
-        status: 'refused',
-        code: 'already_supporting',
-      })
-    })
+    // there. Its payment still does, so it opens no other and makes no request, whatever became of the
+    // song meanwhile. "That request is already over" is true of the ask it once made; "you already
+    // asked for this song" is said only to a guest who still stands behind it.
+    it.each([
+      ['stands', 'live', 'already_supporting'],
+      ['is gone', 'live', 'request_settled'],
+      ['is gone', 'over', 'request_settled'],
+      ['is gone', 'asked for anew by another guest', 'request_settled'],
+    ] as const)(
+      'refuses an earlier tap that arrives again: the guest %s, the request %s',
+      async (who, state, code) => {
+        const { song, id } = await joined()
+        await withdraw('ana', id)
+        const command = {
+          type: 'song_request.ask',
+          actionId: randomUUID(),
+          sessionHash: sessionOf('ana'),
+          songId: song,
+          handleHash: handleOf('ana'),
+        }
+        expect(await run(command, guest())).toMatchObject({ status: 'accepted' })
+        await withdraw('ana', id)
+        await ask('ana', song, 'paid')
+        if (who === 'is gone') await withdraw('ana', id)
+        if (state !== 'live') await withdraw('boris', id)
+        if (state === 'asked for anew by another guest') await ask('boris', song, 'paid')
+
+        const everything = async () =>
+          await rows(
+            `select (select count(*)::int from restro.song_requests where venue_id = $1) as requests,
+                    (select count(*)::int from restro.payments where venue_id = $1) as payments,
+                    (select count(*)::int from restro.log_entries where venue_id = $1) as entries`,
+            [world.venueId],
+          )
+        const before = await everything()
+        const again = { ...command, handleHash: handleOf('ana') }
+        expect(await run(again, guest())).toMatchObject({ status: 'refused', code })
+        // The queue's own "ask for it too" sends its taps by another command.
+        if (state === 'live') {
+          const { songId: _, ...tapped } = again
+          expect(
+            await run({ ...tapped, type: 'song_request.support', songRequestId: id }, guest()),
+          ).toMatchObject({ status: 'refused', code })
+        }
+        // Nor does the same id open a greeting's payment.
+        const { songId: _, ...words } = again
+        const greeting = { type: 'song_request.order_greeting', greetingText: 'Hello' }
+        expect(await run({ ...words, ...greeting }, guest())).toMatchObject({
+          status: 'refused',
+          code: 'request_settled',
+        })
+        expect(await everything()).toEqual(before)
+      },
+    )
   })
 
   describe('two writes at once', () => {

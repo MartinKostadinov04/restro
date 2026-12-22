@@ -503,9 +503,10 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
     it('ends the undo as well, however early it was tapped', async () => {
       const { id } = await playedSong('ana')
       const card = await cardOf(world, id, sessionOf('ana'))
-      await pass(id, MARK_UNDO_MS - 500)
       const send = pg.Client.prototype.query
+      const late = SONG_TAKE_AFTER_MS + 200
       let heldUp = false
+      let sinceTheMark = Number.NaN
       const slow = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
         this: pg.Client,
         ...args: unknown[]
@@ -514,15 +515,33 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
         const text = String((args[0] as { text?: string } | undefined)?.text ?? args[0])
         if (heldUp || !/song_nights.* for update/s.test(text)) return forward()
         heldUp = true
-        return new Promise((resolve) =>
-          setTimeout(resolve, SONG_TAKE_AFTER_MS - MARK_UNDO_MS + 600),
-        ).then(forward)
+        // The mark is dated from this very transaction's own beginning, 59.5 seconds before it, so
+        // that however slow the machine is the undo did begin inside the minute.
+        const holdUp = async () => {
+          const began = (await Reflect.apply(send, this, ['select now() as at'])).rows[0].at as Date
+          await world.owner.query('update restro.song_requests set marked_at = $2 where id = $1', [
+            id,
+            new Date(began.getTime() - (MARK_UNDO_MS - 500)),
+          ])
+          const mark = await world.owner.query(
+            `select extract(epoch from $2::timestamptz - marked_at)::float8 * 1000 as before,
+                    extract(epoch from clock_timestamp() - marked_at)::float8 * 1000 as already
+               from restro.song_requests where id = $1`,
+            [id, began],
+          )
+          sinceTheMark = mark.rows[0]?.before
+          await new Promise((resolve) => setTimeout(resolve, late - mark.rows[0]?.already))
+          return await forward()
+        }
+        return holdUp()
       } as unknown as typeof send)
       try {
         const undoing = undo(id)
         undoing.catch(() => undefined)
-        await vi.waitFor(() => expect(heldUp).toBe(true))
         expect(await undoing).toMatchObject(TOO_LATE)
+        // Refused for how long it waited, and not because its own minute was over.
+        expect(heldUp).toBe(true)
+        expect(sinceTheMark).toBeLessThan(MARK_UNDO_MS)
       } finally {
         slow.mockRestore()
       }

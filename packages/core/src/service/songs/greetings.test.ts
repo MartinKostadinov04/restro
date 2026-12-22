@@ -18,7 +18,7 @@
 // nobody's money (#748).
 import { createHash, randomUUID } from 'node:crypto'
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
@@ -274,6 +274,50 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     expect(read.greetings).toEqual([])
     // The songs' own counts never saw it: the one song in the set is still the only one waiting.
     expect(read.played).toBe(0)
+  })
+
+  // One tap, sent twice before the first was answered: the second waits for the night and then finds
+  // the greeting the first one made.
+  it('answers the same tap sent twice at once with the one greeting it made', async () => {
+    const order = greetingOrder('twice', WORDS)
+    // Both have looked for the tap and found nothing by the time either gets the night.
+    const night = await world.owner.connect()
+    let answers: Awaited<ReturnType<typeof run>>[]
+    try {
+      await night.query('begin')
+      await night.query('select 1 from restro.song_nights where venue_id = $1 for update', [
+        world.venueId,
+      ])
+      const taps = Promise.all([run(order, guest()), run(order, guest())])
+      taps.catch(() => undefined)
+      await vi.waitFor(
+        async () => {
+          const [blocked] = await rows(
+            `select count(*)::int as n from pg_stat_activity
+              where application_name = 'restro-core-songs-greetings-tests'
+                and wait_event_type = 'Lock'`,
+          )
+          expect(blocked?.n).toBe(2)
+        },
+        { timeout: 1_500, interval: 10 },
+      )
+      await night.query('commit')
+      answers = await taps
+    } finally {
+      await night.query('rollback')
+      night.release()
+    }
+    expect(answers.map((answer) => answer.status)).toEqual(['accepted', 'accepted'])
+    const made = answers.map(
+      (answer) => (answer as unknown as { details: { songRequestId: string } }).details,
+    )
+    expect(made[0]?.songRequestId).toBe(made[1]?.songRequestId)
+    expect(made.filter((details) => 'repeated' in details)).toHaveLength(1)
+    await confirmCardIfPaid(world, made[0]?.songRequestId as string, sessionOf('twice'))
+    await accepted(
+      { type: 'songs.mark_played', songRequestId: made[0]?.songRequestId },
+      person(djId),
+    )
   })
 
   it('refuses the fourth greeting a guest has waiting, by name, and holds nothing for it', async () => {
