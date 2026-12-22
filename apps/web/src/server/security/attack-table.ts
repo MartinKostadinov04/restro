@@ -17,6 +17,7 @@ import * as music from '@/music/actions'
 import * as switching from '@/server/actions'
 import * as guestFeatures from '@/server/composer/guest-features-actions'
 import * as design from '@/server/design/actions'
+import * as fill from '@/server/fill/actions'
 import * as integration from '@/server/integration/actions'
 import * as sheet from '@/server/item-sheet/actions'
 import * as menus from '@/server/menus-actions'
@@ -478,6 +479,29 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return sheet.removeItemImageAction({ venueId: x.id, menuId: x.menu }, x.item)
+    },
+  },
+
+  // Fill in from a file.
+  {
+    action: 'loadFillListAction',
+    call: (v) => fill.loadFillListAction({ venueId: v.venues[0].id, menuId: v.venues[0].menu }),
+  },
+  {
+    action: 'previewFillAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return fill.previewFillAction({
+        venueId: x.id,
+        menuId: x.menu,
+        rows: [
+          {
+            cells: { code: x.item, 'description.bg_BG': 'attack' },
+            asset: v.asset,
+            replace: true,
+          },
+        ],
+      })
     },
   },
 
@@ -2265,6 +2289,27 @@ export const MIXED: readonly Attack[] = [
     call: (v, a) => {
       const m = a.venues[0]
       return sheet.setItemSoldOutAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item, true)
+    },
+  },
+  {
+    action: 'loadFillListAction',
+    how: 'my venue, victim menu',
+    call: (v, a) => fill.loadFillListAction({ venueId: a.venues[0].id, menuId: v.venues[0].menu }),
+    refusal: 'not_found',
+  },
+  {
+    action: 'previewFillAction',
+    how: "my menu: victim's item, and victim's picture on my item",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return fill.previewFillAction({
+        venueId: m.id,
+        menuId: m.menu,
+        rows: [
+          { cells: { code: v.venues[0].item, 'description.bg_BG': 'attack' }, replace: true },
+          { cells: { code: m.item, picture: 'x.png' }, asset: v.asset, replace: true },
+        ],
+      })
     },
   },
   {

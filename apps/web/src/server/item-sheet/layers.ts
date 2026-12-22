@@ -4,6 +4,8 @@
 // the same layer, rejected rows are ignored, edition layers are not edited here.
 import type { Layer, MenuDocument, Scope } from '@restro/core'
 
+import type { SheetLoadedValues } from './types'
+
 /** One layer's usable value. */
 export interface LayerEntry {
   readonly value: unknown
@@ -68,4 +70,36 @@ export function layerMap(
     if (entry) map.set(layer, { layer, ...entry })
   }
   return map
+}
+
+/** The value of the field's `master` row in `layer`; null when there is none or it was rejected. */
+export function masterValue(
+  doc: MenuDocument,
+  nodeId: string,
+  fieldKey: string,
+  layer: keyof SheetLoadedValues,
+): unknown | null {
+  return (
+    doc.values.find(
+      (row) =>
+        row.nodeId === nodeId &&
+        row.fieldKey === fieldKey &&
+        row.layer === layer &&
+        row.scope === 'master' &&
+        row.valid,
+    )?.value ?? null
+  )
+}
+
+/**
+ * The field's `master` rows of our two layers, the slots a save writes, and of the till, an
+ * override's basis, as a screen loads them: what a save is compared with (#829, #1165).
+ */
+export function loadedValues(
+  doc: MenuDocument,
+  nodeId: string,
+  fieldKey: string,
+): SheetLoadedValues {
+  const stored = (layer: keyof SheetLoadedValues) => masterValue(doc, nodeId, fieldKey, layer)
+  return { manual: stored('manual'), override: stored('override'), till: stored('till') }
 }
