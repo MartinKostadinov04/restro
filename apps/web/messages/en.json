@@ -3658,7 +3658,7 @@
     "sg_set": "Requests with the DJ at once",
     "sg_set_d": "How many requests sit with the DJ at once. Lower it and the ones already with the DJ stay.",
     "sg_same": "Same song again after",
-    "sg_same_d": "Minutes before a song can be asked again. 0 means no wait.",
+    "sg_same_d": "Minutes before a song can be asked again. With 0 the wait is 1 minute: the DJ's time to undo a mistaken mark.",
     "sg_stop": "Stop requests before the end of the night",
     "sg_stop_d": "Minutes before the planned end. 0 means never. The DJ can still open them again.",
     "sg_free_cap": "Free requests one guest may have waiting",

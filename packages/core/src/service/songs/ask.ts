@@ -34,6 +34,7 @@ import {
   lockLiveRequestForSong,
   lockRequestOnItsNight,
   lockSongNight,
+  MARK_UNDO_MS,
   readSong,
   readSongSettings,
   refuse,
@@ -754,19 +755,24 @@ async function attachmentRefusal(
 }
 
 /**
- * The venue's same-song cooldown (D168, D171: 30 minutes by default). 0 minutes turns it off, which
- * is a venue's choice and not a default.
+ * The venue's same-song cooldown (D168, D171: 30 minutes by default), and never shorter than the
+ * DJ's undo of the play-mark that started it (D209): a song has one live request a night, so a new
+ * one taken while the mark can still be undone would stand in the undo's way. A venue that set 0
+ * therefore still waits that one minute.
+ *
+ * Read off the database's clock, as the mark was written and as the undo is judged: on the web
+ * server's own the two minutes would not end together.
  */
 async function sameSongTooSoon(
   stx: ServiceTx,
   settings: SongSettings,
   songId: string,
 ): Promise<'song_on_cooldown' | null> {
-  if (settings.sameSongMinutes <= 0) return null
   const cooldown = await cooldownOf(stx, stx.serviceDate, songId)
-  if (cooldown === null || cooldown.lastPlayedAt === null) return null
-  const since = stx.now.getTime() - cooldown.lastPlayedAt.getTime()
-  return since < settings.sameSongMinutes * 60_000 ? 'song_on_cooldown' : null
+  if (cooldown === null) return null
+  const since = (await stx.dbNow()).getTime() - cooldown.lastPlayedAt.getTime()
+  const pause = Math.max(settings.sameSongMinutes * 60_000, MARK_UNDO_MS)
+  return since < pause ? 'song_on_cooldown' : null
 }
 
 // ---------------------------------------------------------------------------------------------
