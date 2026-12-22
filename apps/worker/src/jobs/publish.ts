@@ -47,6 +47,7 @@ import { eq } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 import type { z } from 'zod'
 
+import { WAITED_FOR_BACKSTOP_SECONDS } from '../connection'
 import { tillVenueLinks } from '../connectors'
 import { autoPublishIsPaused, queuePublishForAsset, resumeAutoPublish } from '../publish/after-sync'
 import { writeBookingFile } from '../publish/booking'
@@ -99,7 +100,12 @@ export const publishMenuQueue = defineQueue({
       expireInSeconds: 5 * 60,
       deleteAfterSeconds: 24 * 60 * 60,
     },
-    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+    work: {
+      pollingIntervalSeconds: 2,
+      // An automatic publish starts after its merge window, which wakes no one.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      groupConcurrency: 1,
+    },
   },
 })
 
@@ -139,7 +145,12 @@ export const publishLiveQueue = defineQueue({
       retentionSeconds: 10 * 60,
       deleteAfterSeconds: 60 * 60,
     },
-    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+    work: {
+      pollingIntervalSeconds: 1,
+      // A retry in 5 s, which wakes no one: guests still see what sold out.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      groupConcurrency: 1,
+    },
   },
 })
 
@@ -175,7 +186,12 @@ export const publishTableTokensQueue = defineQueue({
       retentionSeconds: 10 * 60,
       deleteAfterSeconds: 60 * 60,
     },
-    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+    work: {
+      pollingIntervalSeconds: 1,
+      // A retry in 10 s, which wakes no one: a new table code does not open yet, an old one does.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      groupConcurrency: 1,
+    },
   },
 })
 
@@ -230,7 +246,12 @@ export const publishSongQueueQueue = defineQueue({
       retentionSeconds: 10 * 60,
       deleteAfterSeconds: 60 * 60,
     },
-    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+    work: {
+      pollingIntervalSeconds: 1,
+      // Every write starts after its merge window, which wakes no one, and guests wait for it.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      groupConcurrency: 1,
+    },
   },
 })
 

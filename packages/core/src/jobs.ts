@@ -665,10 +665,12 @@ export function jobStartAfter<N extends ProducedJobName>(
  * itself, so one key's run never holds up another's and a key never runs twice at once. (Two
  * fetches in the same instant, in two worker processes or with `localConcurrency` above one, could
  * each take a job of one group only when the group has two ready at once: a retry, or a payment's
- * deadline check, beside its waiting job. A table's Send and a probe are never retried; a publish
- * is serialised per menu + venue by its advisory lock (core/apply/publish.ts), the files and the
- * purge are idempotent, and the payment route tolerates two runs, see
- * apps/worker/src/jobs/payments.ts.)
+ * deadline check, beside its waiting job. A sent job wakes all of a queue's fetchers together
+ * (#1202), so inside one worker process the registry does not start the second: it queues that job
+ * again (apps/worker/src/one-run-per-group.ts). Between two processes the jobs hold it themselves: a
+ * table's Send and a probe are never retried; a publish is serialised per menu + venue by its
+ * advisory lock (core/apply/publish.ts), the files and the purge are idempotent, and the payment
+ * route tolerates two runs, see apps/worker/src/jobs/payments.ts.)
  *
  * Not `stately` (#286, #308): pg-boss fetches past the singleton keys of `singleton` and `stately`
  * queues that were active at its monitor's last count (`queue.singletons_active`, written about

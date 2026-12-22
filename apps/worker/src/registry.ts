@@ -1,10 +1,20 @@
 // Registers the jobs from jobs/index.ts with pg-boss: queues, dead-letter queues, workers and
 // schedules. The convention a job author follows is described in jobs/types.ts.
 import { isProducedJob, prepareJob } from '@restro/core'
-import type { Job, JobWithMetadata, PgBoss, QueueOptions, QueuePolicy } from 'pg-boss'
+import { withSystem } from '@restro/db'
+import { sql } from 'drizzle-orm'
+import {
+  fromDrizzle,
+  type Job,
+  type JobWithMetadata,
+  type PgBoss,
+  type QueueOptions,
+  type QueuePolicy,
+} from 'pg-boss'
 
 import { summarizeError } from './errors'
 import type { JobDefinition, QueueDefinition, WorkerContext } from './jobs/types'
+import { type OneRunPerGroup, oneRunPerGroup } from './one-run-per-group'
 
 /** Failed jobs of queue `x` end up in queue `x.dead`. */
 export const DEAD_LETTER_SUFFIX = '.dead'
@@ -50,7 +60,7 @@ export function assertValidJobs(jobs: readonly { readonly name: string }[]): voi
 async function ensureQueue(
   boss: PgBoss,
   name: string,
-  options: QueueOptions & { deadLetter?: string },
+  options: QueueOptions & { deadLetter?: string; notify?: boolean },
   context: WorkerContext,
   policy?: QueuePolicy,
   previousPolicy?: QueuePolicy,
@@ -115,7 +125,8 @@ async function sendAgain(
 
 /**
  * Creates a job's dead-letter queue, then its queue with the job's options and policy. Returns
- * the dead-letter queue's name.
+ * the dead-letter queue's name. The job's queue wakes its workers when a job is sent to it
+ * (`notify`, #1202); nothing works a dead-letter queue, so it wakes no one.
  */
 async function ensureJobQueues(
   boss: PgBoss,
@@ -128,7 +139,7 @@ async function ensureJobQueues(
   await ensureQueue(
     boss,
     name,
-    { ...options.queue, deadLetter },
+    { ...options.queue, deadLetter, notify: true },
     context,
     options.policy,
     options.previousPolicy,
@@ -140,14 +151,25 @@ async function ensureJobQueues(
  * Wraps a job's handler: logs a failure safely and rethrows only a summary, so the error text
  * pg-boss stores in the job record never contains query parameters.
  */
-function guarded(job: JobDefinition, context: WorkerContext) {
+function guarded(
+  boss: PgBoss,
+  job: JobDefinition,
+  context: WorkerContext,
+  alone: OneRunPerGroup | null,
+) {
   const log = context.log.child({ job: job.name })
   const jobContext: WorkerContext = { ...context, log }
   return async (batch: Job<object>[]): Promise<void> => {
     const startedAt = Date.now()
     const ids = batch.map((item) => item.id)
+    const run = () => job.handler(batch, jobContext)
     try {
-      await job.handler(batch, jobContext)
+      if (alone === null) await run()
+      else if (!(await alone(batch[0], run))) {
+        // One job per fetch: a queue with groups fetches no batches.
+        for (const taken of batch) await queueAgain(boss, job.name, taken, jobContext)
+        return
+      }
       log.debug({ jobIds: ids, durationMs: Date.now() - startedAt }, 'job done')
     } catch (error) {
       log.error(
@@ -161,6 +183,63 @@ function guarded(job: JobDefinition, context: WorkerContext) {
       )
       throw new JobFailedError(summarizeError(error))
     }
+  }
+}
+
+/**
+ * Queues a job again that was fetched while a run of its group was going (one-run-per-group.ts), so
+ * that it starts with its whole expiry once the group is free. Its claim ends and the new job is
+ * saved in one transaction: it is neither lost nor run twice. It keeps its key, its group and the
+ * retries it had left, so this costs it none. When a job of its key is already waiting, that one is
+ * the same job (`short`). A claim that has ended meanwhile (the worker is stopping) queues nothing:
+ * pg-boss has the job again.
+ */
+async function queueAgain(
+  boss: PgBoss,
+  name: string,
+  job: Job<object>,
+  context: WorkerContext,
+): Promise<void> {
+  await withSystem(context.pool, async (tx) => {
+    const db = fromDrizzle(tx, sql)
+    // Ends this claim only: pg-boss leaves the job alone once another attempt has it.
+    await boss.complete(name, job, { queuedAgain: true }, { db })
+    const ended = await boss.getJobById(name, job.id, { db })
+    if (ended?.state !== 'completed' || ended.retryCount !== job.retryCount) return
+    await boss.send(name, job.data, {
+      db,
+      ...(ended.singletonKey == null ? {} : { singletonKey: ended.singletonKey }),
+      ...(job.groupId == null ? {} : { group: { id: job.groupId } }),
+      expireInSeconds: job.expireInSeconds,
+      retryLimit: Math.max(0, ended.retryLimit - ended.retryCount),
+    })
+  })
+  context.log.info({ jobId: job.id }, 'a job was queued again: another of its group is running')
+}
+
+/**
+ * Starts the job's fetchers (`localConcurrency` of them), each its own `work` call so that it can
+ * be woken by its id.
+ *
+ * A fetcher that took a job looks for the next one at once (#1202). pg-boss waits out the whole
+ * backstop after every job, and jobs sent together may wake a fetcher only once (Postgres sends
+ * equal notifications of one transaction once), so a queue of waiting jobs would otherwise go
+ * one job per backstop. It also starts a job that waits in the queue for this run of its group.
+ */
+async function startFetchers(boss: PgBoss, job: JobDefinition, context: WorkerContext) {
+  const { localConcurrency = 1, ...work } = job.options.work ?? {}
+  // Shared by the job's fetchers: a wake-up makes them all fetch in the same instant.
+  const handle = guarded(boss, job, context, work.groupConcurrency === 1 ? oneRunPerGroup() : null)
+  for (let fetcher = 0; fetcher < localConcurrency; fetcher++) {
+    let id: string | undefined
+    id = await boss.work(job.name, work, async (batch: Job<object>[]) => {
+      try {
+        await handle(batch)
+      } finally {
+        // pg-boss reads this after it has settled the job, so the next fetch sees the group free.
+        if (id !== undefined) boss.notifyWorker(id)
+      }
+    })
   }
 }
 
@@ -201,7 +280,7 @@ export async function registerJobs(
   assertValidJobs(jobs)
   for (const job of jobs) {
     const deadLetter = await ensureJobQueues(boss, job, context)
-    await boss.work(job.name, job.options.work ?? {}, guarded(job, context))
+    await startFetchers(boss, job, context)
     if (schedules && job.schedule) {
       await boss.schedule(job.name, job.schedule.cron, null, { tz: job.schedule.tz ?? 'UTC' })
     }

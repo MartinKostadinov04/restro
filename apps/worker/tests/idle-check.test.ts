@@ -24,14 +24,20 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { BREAKER_CAUSES, IDLE_CHECK } from '@restro/core/service'
+import { BREAKER, BREAKER_CAUSES, IDLE_CHECK } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { ConnectionBreakers } from '../src/jobs/breaker'
 import { runProbe } from '../src/jobs/connection'
 import { InstanceBudgets } from '../src/jobs/floor'
-import { IdleChecks, idleCheckTargets, queueIdleChecks, runIdleCheck } from '../src/jobs/idle-check'
+import {
+  connectionIdleCheckQueue,
+  IdleChecks,
+  idleCheckTargets,
+  queueIdleChecks,
+  runIdleCheck,
+} from '../src/jobs/idle-check'
 import { createLogger } from '../src/logger'
 import {
   allowSlowSetup,
@@ -119,10 +125,10 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
     return runIdleCheck(env(), ref(), deps())
   }
 
-  const connectionPauses = () =>
+  const connectionPauses = (integrationId: string = demo.integrationId) =>
     query<{ cause: string; lifted_at: Date | null }>(
       `select cause, lifted_at from restro.pauses where scope = 'connection' and target_id = $1`,
-      [demo.integrationId],
+      [integrationId],
     )
   /** Every row the worker could have written for this tenant. */
   const written = async () =>
@@ -150,8 +156,8 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
     await db?.drop()
   })
 
-  beforeEach(async () => {
-    // A fresh instance and venue per test, open on Friday night: no pause, no history.
+  /** A fresh instance and its venue, open on Friday night: no pause, no history. */
+  async function connection() {
     host += 1
     const integrationId = (
       await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9700 + host}` })
@@ -163,7 +169,11 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
     )
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Idle Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
-    demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
+    return { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
+  }
+
+  beforeEach(async () => {
+    demo = await connection()
     at = IN_SERVICE
     sent.length = 0
     answer = LIVE
@@ -220,22 +230,50 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
   })
 
   it('three failed checks at the widest gap still pause by the existing rule', async () => {
-    // The widest draw (20 s), its start rounded up to the queue's second, and the queue's 2 s
-    // polling: checks 22 s apart. At the fourth, 66 s after the first failure, the minute's window
-    // holds three failures.
+    // The widest draw (20 s), its start rounded up to the queue's second, the queue's backstop poll,
+    // since a check that falls due wakes no one (#1202), and a probe that uses its whole time: 28 s
+    // between two failures. Three of them span 56 s, inside the minute's window, so the fourth pauses.
+    const late = (connectionIdleCheckQueue.options.work?.notifyPollingIntervalSeconds ?? 30) * S
     answer = DOWN
     draw = 0.9999
+    during = async () => {
+      at += BREAKER.probeBudgetMs
+    }
     const started = at
     const times: number[] = []
     for (let check = 0; check < 4; check++) {
-      expect(await checkAtItsTime(2 * S)).toEqual({ kind: 'checked', outcome: 'bad' })
+      expect(await checkAtItsTime(late)).toEqual({ kind: 'checked', outcome: 'bad' })
       times.push(at - started)
       const paused = (await connectionPauses()).length > 0
       expect(paused).toBe(check === 3)
     }
-    // 22 s apart: the first check, 22 s, 44 s and 66 s after it.
-    expect(times.map((time) => time - (times[0] ?? 0))).toEqual([0, 22 * S, 44 * S, 66 * S])
+    // The first failure, and those 28 s, 56 s and 84 s after it.
+    expect(times.map((time) => time - (times[0] ?? 0))).toEqual([0, 28 * S, 56 * S, 84 * S])
     expect(await connectionPauses()).toMatchObject([{ cause: BREAKER_CAUSES.unreachable }])
+  })
+
+  it('two dead POSes at once both pause as soon as one alone would', async () => {
+    // Each check starts as late as the queue's options can make it: at the widest gap above, and
+    // behind the other POS's whole probe every time, unless a second fetcher takes it meanwhile.
+    const work = connectionIdleCheckQueue.options.work
+    const probe = BREAKER.probeBudgetMs
+    const refs = [ref(), { tenantId, integrationId: (await connection()).integrationId }]
+    const behind = Math.floor((refs.length - 1) / (work?.localConcurrency ?? 1)) * probe
+    const late = (work?.notifyPollingIntervalSeconds ?? 30) * S + behind
+    answer = DOWN
+    draw = 0.9999
+    during = async () => {
+      at += probe
+    }
+    for (let check = 0; check < 4; check++) {
+      for (const each of refs) {
+        const due = idle.read(each).dueAt ?? IN_SERVICE
+        at = Math.ceil(due / S) * S + late
+        expect(await runIdleCheck(env(), each, deps())).toEqual({ kind: 'checked', outcome: 'bad' })
+        const paused = (await connectionPauses(each.integrationId)).length > 0
+        expect(paused).toBe(check === 3)
+      }
+    }
   })
 
   it('a refusal pauses at once', async () => {

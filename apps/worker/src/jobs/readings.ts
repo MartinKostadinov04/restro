@@ -53,6 +53,7 @@ import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 
 import type { SimPolicy } from '../config'
+import { WAITED_FOR_BACKSTOP_SECONDS } from '../connection'
 import type { Logger } from '../logger'
 import {
   assertSimAllowed,
@@ -344,7 +345,11 @@ export const tableReadQueue = defineQueue({
       retentionSeconds: 10 * 60,
       deleteAfterSeconds: 60 * 60,
     },
-    work: { pollingIntervalSeconds: 1 },
+    work: {
+      pollingIntervalSeconds: 1,
+      // The reading after a sent order starts 2 s later, which wakes no one.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+    },
   },
 })
 

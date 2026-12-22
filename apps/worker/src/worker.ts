@@ -7,7 +7,8 @@
 //      happens BEFORE pg-boss, so a mistaken owner URL never gets to create tables;
 //   3. pg-boss with `createSchema: false` (the migration owner created schema `pgboss`; the app
 //      role may only use and create in it) and `migrate: true` (pg-boss installs and upgrades
-//      its own tables);
+//      its own tables). It listens for new jobs on a connection of its own (#1202) and says in the
+//      log whether that worked; where it did not, every queue is polled instead;
 //   4. the jobs from jobs/index.ts (registry.ts), plus one immediate heartbeat so /health turns
 //      green within seconds instead of after the first cron tick, and one `seal-table-codes` run
 //      (#70) so a deploy moves the table codes still in plain at once, and one payment recovery
@@ -69,6 +70,18 @@ export interface Worker {
   readonly healthPort: number
   /** Stops the worker (see the header). Safe to call more than once. */
   stop(): Promise<void>
+}
+
+/** pg-boss's warning when it cannot listen for new jobs, so it only polls. */
+const NOT_LISTENING_WARNING = 'listen_notify_unavailable'
+
+function saysNotListening(data: unknown): boolean {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    'type' in data &&
+    data.type === NOT_LISTENING_WARNING
+  )
 }
 
 /** Warning payloads can hold SQL and values (pg-boss's slow_query); keep numbers and booleans. */
@@ -163,14 +176,29 @@ export async function startWorker(
       migrate: true,
       max: QUEUE_POOL_MAX,
       application_name: 'restro-worker-queue',
+      // A sent job wakes its queue's workers, which otherwise poll only as a backstop (#1202). Every
+      // queue opts in (registry.ts). A listener lost later is logged as a pg-boss error and made
+      // again by pg-boss; the backstop polls go on meanwhile.
+      useListenNotify: true,
+      // pg-boss's flow resolver reads every queue at this interval (its default: 5 seconds) to
+      // start jobs that depend on other jobs. Restro sends no such job; lower this before one is.
+      flowIntervalSeconds: 60 * 60,
     })
+    let listening = true
     boss.on('error', (error) => log.error({ err: error }, 'pg-boss error'))
-    boss.on('warning', (warning) =>
-      log.warn({ warning: warning.message, ...safeWarningData(warning.data) }, 'pg-boss warning'),
-    )
+    boss.on('warning', (warning) => {
+      if (saysNotListening(warning.data)) listening = false
+      log.warn({ warning: warning.message, ...safeWarningData(warning.data) }, 'pg-boss warning')
+    })
     boss.on('stopped', () => status.setPgBoss('stopped'))
     await boss.start()
     status.setPgBoss('started')
+    // Once per start: pg-boss does not try again to listen when the first try failed.
+    if (listening) {
+      log.info({ listening }, 'listening for new jobs: queues are polled only as a backstop')
+    } else {
+      log.warn({ listening }, 'not listening for new jobs: every queue is polled until a restart')
+    }
 
     const context: WorkerContext = {
       pool,

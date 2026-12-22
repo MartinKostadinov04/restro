@@ -154,7 +154,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 
 import type { SimPolicy } from '../config'
-import { ROUTE_RUNS_AT_ONCE } from '../connection'
+import { ROUTE_RUNS_AT_ONCE, WAITED_FOR_BACKSTOP_SECONDS } from '../connection'
 import type { PaymentProviders } from '../connectors'
 import { EmailSendError, type EmailSender, RECEIPT_CALL_TIMEOUT_MS } from '../email/sender'
 import type { Logger } from '../logger'
@@ -3971,6 +3971,8 @@ export const paymentPrepareQueue = defineQueue({
     queue: { ...paymentStepQueue, expireInSeconds: PAYMENT_PREPARE_EXPIRE_SECONDS },
     work: {
       pollingIntervalSeconds: 1,
+      // A retry and a later step wake no one, and a guest waits at their phone.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
       localConcurrency: ROUTE_RUNS_AT_ONCE,
       groupConcurrency: 1,
     },
@@ -3985,6 +3987,8 @@ export const paymentCheckQueue = defineQueue({
     queue: paymentStepQueue,
     work: {
       pollingIntervalSeconds: 1,
+      // A retry and the deadline check wake no one, and a guest's money is held.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
       localConcurrency: ROUTE_RUNS_AT_ONCE,
       groupConcurrency: 1,
     },
