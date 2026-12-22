@@ -31,7 +31,7 @@ import { sentOrderDetailAction } from '@/server/tonight/night-actions'
 import type { Frame, SentDetailView } from '@/server/tonight/night-view'
 
 import { useMoney } from '@/service/money'
-import { READ_FAILED, readAttempt } from '@/service/read-attempt'
+import { readAttempt, readFailed } from '@/service/read-attempt'
 import { CLOSE_44, FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { SentOrderAnswers } from './sent-order-answers'
@@ -168,14 +168,15 @@ export function SentOrderSheet({
   // this person's role), also after it was shown.
   const [detail, setDetail] = useState<SentDetailView | null | undefined>(undefined)
 
-  // The read never got an answer (no connection): a retry line, not a sheet that loads for ever.
+  // The read broke (no connection, or an error at the server): a retry line, not a sheet that loads
+  // for ever. What was already shown stays.
   const [failed, setFailed] = useState(false)
 
   const load = useCallback(() => {
     setFailed(false)
     void readAttempt(() => sentOrderDetailAction({ venueId: frame.venueId, sentOrderId })).then(
       (result) => {
-        if (result === READ_FAILED) setFailed(true)
+        if (readFailed(result)) setFailed(true)
         else setDetail(result.ok ? result.detail : null)
       },
     )
@@ -186,7 +187,8 @@ export function SentOrderSheet({
     load()
     onChanged()
   }
-  // Answered and not given (#1254). A read with no answer since says that instead, with its retry.
+  const busy = detail === undefined && !failed
+  // Answered and not given (#1254). A read that broke since says that instead, with its retry.
   const notGiven = detail === null && !failed
   const title = detail
     ? t('sh_ref', { ref: detail.row.reference })
@@ -217,7 +219,7 @@ export function SentOrderSheet({
 
   return isMobile ? (
     <Drawer open onOpenChange={(open) => !open && onClose()}>
-      <DrawerContent data-testid="sent-sheet" aria-busy={detail === undefined}>
+      <DrawerContent data-testid="sent-sheet" aria-busy={busy}>
         <DrawerHeader>
           <DrawerTitle className={titleClass}>{title}</DrawerTitle>
           <DrawerDescription>{sub}</DrawerDescription>
@@ -228,7 +230,7 @@ export function SentOrderSheet({
     </Drawer>
   ) : (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent data-testid="sent-sheet" aria-busy={detail === undefined} className={CLOSE_44}>
+      <SheetContent data-testid="sent-sheet" aria-busy={busy} className={CLOSE_44}>
         <SheetHeader className="pr-14">
           <SheetTitle className={titleClass}>{title}</SheetTitle>
           <SheetDescription>{sub}</SheetDescription>

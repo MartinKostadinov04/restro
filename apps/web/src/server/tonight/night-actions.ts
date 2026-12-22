@@ -12,7 +12,7 @@ import { z } from 'zod'
 
 import { loadLog, loadSentOrderDetail, loadSentOrders } from './night-load'
 import type { LogView, SentDetailView, SentListView } from './night-view'
-import { answer, FAILED, type ReadAnswer, scopeOf } from './read-scope'
+import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
 
 const venueId = idSchema('vn')
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -40,11 +40,11 @@ export async function sentOrdersAction(
   input: unknown,
 ): Promise<ReadAnswer<{ list: SentListView }>> {
   const parsed = SentOrders.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   const { venueId: id, ...query } = parsed.data
   return answer('tonight_sent_orders_failed', async () => {
     const scope = await scopeOf(id)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadSentOrders(scope, {
       ...(query.day === undefined ? {} : { day: query.day }),
       ...(query.search === undefined ? {} : { search: query.search }),
@@ -59,10 +59,10 @@ export async function sentOrderDetailAction(
   input: unknown,
 ): Promise<ReadAnswer<{ detail: SentDetailView | null }>> {
   const parsed = SentOrder.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('tonight_sent_order_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadSentOrderDetail(scope, parsed.data.sentOrderId)
   })
 }
@@ -70,11 +70,11 @@ export async function sentOrderDetailAction(
 /** The Log of one service day (screen 3), for those who hold `log.view`. */
 export async function logAction(input: unknown): Promise<ReadAnswer<{ log: LogView }>> {
   const parsed = Log.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   const { venueId: id, ...query } = parsed.data
   return answer('tonight_log_failed', async () => {
     const scope = await scopeOf(id)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     const locale = (await getLocale()) === 'en' ? 'en' : 'bg'
     return loadLog(scope, {
       locale,

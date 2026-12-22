@@ -69,8 +69,9 @@ export async function venuePageGuard(
  * staff-only sign-in; a DJ-only one too, #1254). Answers the session when the person opens them. A
  * shared device is sent to its own venue (#467: it has no sidebar, so a page that only said what it
  * takes would leave Back as the way out), and a staff-only or DJ-only sign-in to the venue it works
- * at; either address opens that venue's first screen. With no single such venue, and for a member with no role at any venue, the
- * 404 of no venue. A layout is never the guard, so each Settings page asks here itself.
+ * at; either address opens that venue's first screen. With no single such venue, and for a member
+ * with no role at any venue, the 404 of no venue. A layout is never the guard, so each Settings
+ * page asks here itself.
  */
 export async function organizationSettingsGuard(): Promise<Tenant> {
   const tenant = await requireTenant()

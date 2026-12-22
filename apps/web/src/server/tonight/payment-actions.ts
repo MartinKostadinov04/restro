@@ -15,7 +15,7 @@ import { identifyAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
 import { loadNightPayments, loadPaymentDetail } from './payment-load'
 import type { PaymentDetailView, PaymentsView } from './payment-view'
-import { answer, FAILED, type ReadAnswer, scopeOf } from './read-scope'
+import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
 import type { TonightResult } from './tables'
 
 const venueId = idSchema('vn')
@@ -34,10 +34,10 @@ export async function nightPaymentsAction(
   input: unknown,
 ): Promise<ReadAnswer<{ payments: PaymentsView }>> {
   const parsed = Payments.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('tonight_payments_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadNightPayments(scope, {
       ...(parsed.data.day === undefined ? {} : { day: parsed.data.day }),
       all: parsed.data.all,
@@ -100,10 +100,10 @@ export async function paymentDetailAction(
   input: unknown,
 ): Promise<ReadAnswer<{ detail: PaymentDetailView | null }>> {
   const parsed = Payment.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('tonight_payment_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadPaymentDetail(scope, parsed.data.paymentId)
   })
 }
