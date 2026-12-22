@@ -168,6 +168,17 @@ describe('a row without a code this menu has', () => {
     }
   })
 
+  it('does not compare a price that none of the items with the name has', () => {
+    const glass = item('nd_glass', ['Вино'], ['Чаши'], '4,00 €')
+    const bottle = item('nd_bottle', ['Вино'], ['Бутилки'], '30,00 €')
+    const row = { name: 'Вино', section: 'Чаши', price: '5.00' }
+    expect(matchRow(row, [glass, bottle])).toEqual(suggested('nd_glass', 'no_known_code'))
+    // With a known code the row is written without asking, so it still waits.
+    expect(matchRow({ ...row, code: 'nd_glass' }, [glass, bottle])).toEqual(
+      suggested('nd_glass', 'namesake'),
+    )
+  })
+
   it('is left out when it has no name either', () => {
     expect(matchRow({ code: 'nd_other', 'description.bg_BG': 'Текст' }, MENU)).toEqual(
       leftOut('no_name'),

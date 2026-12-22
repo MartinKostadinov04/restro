@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest'
 import { rowsOfTable, suggestColumns } from './columns'
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
+const ON = { pictures: true }
 
 describe('the suggested meaning of a column', () => {
-  const suggest = (...headings: string[]) => suggestColumns(headings, LANGUAGES)
+  const suggest = (...headings: string[]) => suggestColumns(headings, LANGUAGES, ON)
 
   it('is our key, in brackets or alone, whatever the label says', () => {
     expect(
@@ -20,17 +21,35 @@ describe('the suggested meaning of a column', () => {
     expect(suggest('Бележка', '', 'Цена на едро')).toEqual([null, null, null])
   })
 
+  it('knows the section, the price and the alternative text, and no code of a person’s own', () => {
+    expect(suggest('Секция', 'Цена', 'Код')).toEqual(['section', 'price', null])
+    expect(suggest('Category', 'Категория')).toEqual(['section', 'ask'])
+    expect(suggest('Alt text', 'Alternative text EN')).toEqual(['alt.bg_BG', 'alt.en_US'])
+    expect(suggest('Алтернативен текст', 'Alt text')).toEqual(['alt.bg_BG', 'ask'])
+  })
+
+  it('offers nothing about pictures when they are switched off', () => {
+    const headings = ['Снимка', 'Alt text', 'x [picture]', 'alt.en_US', 'Описание']
+    expect(suggestColumns(headings, LANGUAGES, { pictures: false })).toEqual([
+      null,
+      null,
+      null,
+      null,
+      'description.bg_BG',
+    ])
+  })
+
   it('takes a description’s language from its heading, else the main one', () => {
     expect(suggest('Описание (EN)', 'Описание')).toEqual(['description.en_US', 'description.bg_BG'])
     expect(suggest('Description', 'Описание, български')).toEqual(['ask', 'description.bg_BG'])
-    expect(suggestColumns(['Описание', 'Описание'], ['en_US'])).toEqual([
+    expect(suggestColumns(['Описание', 'Описание'], ['en_US'], ON)).toEqual([
       'description.en_US',
       'ask',
     ])
   })
 
   it('offers no language the venue has not switched on', () => {
-    expect(suggestColumns(['x [description.en_US]', 'Description EN'], ['bg_BG'])).toEqual([
+    expect(suggestColumns(['x [description.en_US]', 'Description EN'], ['bg_BG'], ON)).toEqual([
       null,
       null,
     ])

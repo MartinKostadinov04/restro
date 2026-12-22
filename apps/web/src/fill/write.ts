@@ -1,5 +1,5 @@
 // The list of a menu as the two files Restro writes (D208; spec "The file"). Runs in the browser.
-import { type FillColumn, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
+import { type FillColumn, type FillPictureSwitch, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
 import type { FillList, FillListItem } from './rows'
 
 /** The words of a written list, in the admin's language. */
@@ -14,12 +14,7 @@ export interface FillWords {
   readonly guide: string
 }
 
-export interface FillWriteOptions {
-  /** Write the columns about pictures too: `picture_now`, `picture` and `alt.*`. */
-  readonly pictures: boolean
-}
-
-function columnsOf({ languages }: FillList, { pictures }: FillWriteOptions): FillColumn[] {
+function columnsOf({ languages }: FillList, { pictures }: FillPictureSwitch): FillColumn[] {
   return [
     'code',
     'section',
@@ -50,7 +45,7 @@ function textOf(item: FillListItem, column: FillColumn, words: FillWords): strin
 export function writeFillCsv(
   list: FillList,
   words: FillWords,
-  options: FillWriteOptions,
+  options: FillPictureSwitch,
 ): Uint8Array<ArrayBuffer> {
   const columns = columnsOf(list, options)
   const cell = (text: string) => {
@@ -69,7 +64,7 @@ export function writeFillCsv(
 export function writeFillJson(
   list: FillList,
   words: FillWords,
-  options: FillWriteOptions,
+  options: FillPictureSwitch,
 ): Uint8Array<ArrayBuffer> {
   const columns = columnsOf(list, options)
   const file = {

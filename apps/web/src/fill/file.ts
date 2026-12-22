@@ -8,6 +8,11 @@ export type FillColumn = FillKey | 'picture_now'
 
 export const FILL_COLUMNS: readonly string[] = [...FILL_KEYS, 'picture_now']
 
+export interface FillPictureSwitch {
+  /** The columns about pictures are there too: `picture_now`, `picture` and `alt.*`. */
+  readonly pictures: boolean
+}
+
 export const JSON_FORMAT = 'restro-fill'
 export const JSON_VERSION = 1
 

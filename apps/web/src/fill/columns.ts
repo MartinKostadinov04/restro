@@ -2,14 +2,14 @@
 // in the browser.
 import type { Locale } from '@restro/core'
 
-import { FILL_COLUMNS, FORMULA } from './file'
+import { FILL_COLUMNS, type FillPictureSwitch, FORMULA } from './file'
 import type { FillTable } from './read'
 import { type FillCell, type FillKey, type FillRow, FillRowSchema } from './rows'
 
 /** A column's suggested meaning; null = not used; `ask` = it waits for the person's choice. */
 export type FillColumnSuggestion = FillKey | null | 'ask'
 
-type Meaning = 'name' | 'description' | 'portion' | 'picture'
+type Meaning = 'name' | 'section' | 'price' | 'description' | 'portion' | 'picture' | 'alt'
 
 /** The words of a person's own headings. */
 const WORDS: Readonly<Record<string, Meaning>> = {
@@ -19,6 +19,13 @@ const WORDS: Readonly<Record<string, Meaning>> = {
   име: 'name',
   артикул: 'name',
   напитка: 'name',
+  category: 'section',
+  секция: 'section',
+  категория: 'section',
+  цена: 'price',
+  'alt text': 'alt',
+  'alternative text': 'alt',
+  'алтернативен текст': 'alt',
   description: 'description',
   описание: 'description',
   portion: 'portion',
@@ -41,7 +48,10 @@ const LANGUAGE_WORDS: Readonly<Record<string, Locale>> = {
 }
 
 /** The meanings a person may choose for a column; `languages` as the list read gives them. */
-export function fillColumnKeys(languages: readonly Locale[]): FillKey[] {
+export function fillColumnKeys(
+  languages: readonly Locale[],
+  { pictures }: FillPictureSwitch,
+): FillKey[] {
   return [
     'code',
     'name',
@@ -49,8 +59,9 @@ export function fillColumnKeys(languages: readonly Locale[]): FillKey[] {
     'price',
     ...languages.map((locale) => `description.${locale}` as const),
     'portion',
-    'picture',
-    ...languages.map((locale) => `alt.${locale}` as const),
+    ...(pictures
+      ? (['picture', ...languages.map((locale) => `alt.${locale}` as const)] as const)
+      : []),
   ]
 }
 
@@ -67,8 +78,9 @@ const ourColumn = (key: string) =>
 export function suggestColumns(
   headings: readonly string[],
   languages: readonly Locale[],
+  options: FillPictureSwitch,
 ): FillColumnSuggestion[] {
-  const offered = fillColumnKeys(languages)
+  const offered = fillColumnKeys(languages, options)
   const suggestions: FillColumnSuggestion[] = headings.map(() => null)
   const taken = new Set<FillKey>()
   const suggest = (at: number, key: string | undefined) => {
@@ -78,8 +90,8 @@ export function suggestColumns(
     taken.add(meaning)
   }
 
-  /** Descriptions whose heading says no language: they come after those that do. */
-  const plain: number[] = []
+  /** Texts whose heading says no language: they come after those that do. */
+  const plain: { at: number; text: 'description' | 'alt' }[] = []
   for (const [at, heading] of headings.entries()) {
     const text = heading.normalize('NFC').trim()
     const column = ourColumn(bracketed(text) ?? text)
@@ -91,13 +103,13 @@ export function suggestColumns(
     const language = words.map((word) => LANGUAGE_WORDS[word]).find(Boolean)
     const rest = words.filter((word) => !LANGUAGE_WORDS[word] && !/^\d+$/.test(word))
     const meaning = WORDS[rest.join(' ')]
-    if (meaning !== 'description') suggest(at, meaning)
-    else if (language === undefined) plain.push(at)
-    else suggest(at, `description.${language}`)
+    if (meaning !== 'description' && meaning !== 'alt') suggest(at, meaning)
+    else if (language === undefined) plain.push({ at, text: meaning })
+    else suggest(at, `${meaning}.${language}`)
   }
   // The venue's main language, when nothing else took it.
   const [main] = languages
-  for (const at of plain) suggest(at, `description.${main}`)
+  for (const { at, text } of plain) suggest(at, `${text}.${main}`)
   return suggestions
 }
 

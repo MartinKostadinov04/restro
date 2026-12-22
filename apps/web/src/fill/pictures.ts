@@ -50,10 +50,19 @@ export function suggestPictures(
     names: [...item.names, ...item.names.map((name) => latinLetters(name.normalize('NFC')))],
   }))
   const names = files.map(sameFile)
+  const seen = new Set<string>()
+  const repeated = new Set(names.filter((name) => seen.size === seen.add(name).size))
+  const rowsNaming = new Map<string, FillNamedPicture[]>()
+  for (const row of named) {
+    const name = sameFile(row.picture)
+    const rows = rowsNaming.get(name)
+    if (rows === undefined) rowsNaming.set(name, [row])
+    else rows.push(row)
+  }
   const matches = files.map((file, at): FillPictureMatch | null => {
-    if (names.indexOf(names[at] ?? '') !== names.lastIndexOf(names[at] ?? '')) return null
-    const rows = named.filter((row) => sameFile(row.picture) === names[at])
-    const [row, ...others] = rows
+    const name = names[at] ?? ''
+    if (repeated.has(name)) return null
+    const [row, ...others] = rowsNaming.get(name) ?? []
     if (row === undefined) return byFileName(file, latin)
     return others.length === 0 && row.itemId !== null ? { itemId: row.itemId, by: 'row' } : null
   })

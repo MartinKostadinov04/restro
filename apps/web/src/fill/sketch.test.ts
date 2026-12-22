@@ -6,6 +6,7 @@ import { type FillCandidate, matchRow } from './match'
 import { suggestPictures } from './pictures'
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
+const ON = { pictures: true }
 
 const MENU: FillCandidate[] = [
   ['mojito', 'Мохито', 'Mojito'],
@@ -23,7 +24,7 @@ const NAMES = ['Мохито', 'Негрони', 'Old Fashioned', 'Джин то
 
 describe('the sketch', () => {
   it('suggests what its columns mean', () => {
-    expect(suggestColumns(HEADINGS, LANGUAGES)).toEqual([
+    expect(suggestColumns(HEADINGS, LANGUAGES, ON)).toEqual([
       'name',
       'description.bg_BG',
       'ask',
@@ -35,7 +36,7 @@ describe('the sketch', () => {
   it('suggests an item for every row, Old Fashioned by its English name', () => {
     const rows = rowsOfTable(
       { headings: HEADINGS, rows: NAMES.map((name) => [name, 'Текст', '', '300 ml', '']) },
-      suggestColumns(HEADINGS, LANGUAGES),
+      suggestColumns(HEADINGS, LANGUAGES, ON),
     )
     expect(rows.map((row) => matchRow(row, MENU))).toMatchObject(
       [

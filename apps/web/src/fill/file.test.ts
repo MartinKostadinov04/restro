@@ -9,6 +9,7 @@ import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './r
 import { type FillWords, writeFillCsv, writeFillJson } from './write'
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
+const ON = { pictures: true }
 
 const WORDS: FillWords = {
   // Labels with what a CSV reader could trip over.
@@ -37,7 +38,8 @@ async function tableOf(bytes: Uint8Array): Promise<FillTable> {
   return read.table
 }
 
-const rowsOf = (table: FillTable) => rowsOfTable(table, suggestColumns(table.headings, LANGUAGES))
+const rowsOf = (table: FillTable) =>
+  rowsOfTable(table, suggestColumns(table.headings, LANGUAGES, ON))
 
 describe('a list written and read back', () => {
   /** Whatever a spreadsheet or a CSV reader could trip over. */
