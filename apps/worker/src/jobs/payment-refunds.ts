@@ -39,6 +39,7 @@ import type { DbPool } from '@restro/db'
 
 import { describeError } from '../errors'
 import type { Logger } from '../logger'
+import { refusalFields } from '../payments/refusal-log'
 import { defineJob, type JobDefinition } from './types'
 
 export interface PaymentRefundDeps {
@@ -168,6 +169,10 @@ export async function runPaymentRefunds(
           continue
         }
         if (!provider.capabilities.lineRefund) {
+          env.log.warn(
+            { refundId: row.refundId, code: 'not_supported' },
+            'the provider offers no line refund here',
+          )
           if (await recordFailed(env, row, 'not_supported')) failed += 1
           continue
         }
@@ -190,7 +195,7 @@ export async function runPaymentRefunds(
         }
         if (answer.kind === 'refused') {
           env.log.warn(
-            { refundId: row.refundId, code: answer.refusal.code, scope: answer.refusal.scope },
+            { refundId: row.refundId, ...refusalFields(answer.refusal) },
             'the provider refused a refund',
           )
           if (await recordFailed(env, row, answer.refusal.code)) failed += 1

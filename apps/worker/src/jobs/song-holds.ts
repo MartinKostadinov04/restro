@@ -53,6 +53,7 @@ import { type DbPool, payments, songRequests, songSupports, venues, withTenant }
 import { and, eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
+import { refusalFields } from '../payments/refusal-log'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
 const PREPARE_STEPS = 6
@@ -256,6 +257,10 @@ async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void>
     return
   }
   if (outcome.kind === 'refused') {
+    kit.log.warn(
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
+      'the provider refused to make a song request’s hold',
+    )
     await step('refused', outcome.refusal.code)
     // The one refusal that says the provider would not take a field of our request: for this call
     // that field is the address the guest left (#915; D189 point 1a). It should not happen - no
@@ -330,6 +335,12 @@ async function capture(kit: SongHoldKit, found: Read): Promise<void> {
   // Refused or unanswered: the provider is read before anything is settled, since an earlier call
   // of ours may have landed with its answer lost.
   const refusal = outcome.kind === 'refused' ? outcome.refusal.code : null
+  if (outcome.kind === 'refused' && refusal !== 'already_captured') {
+    kit.log.warn(
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
+      'the provider refused a song request’s capture',
+    )
+  }
   const reading = await provider.readPayment(accountRef, paymentRef)
   const landed = reading.complete && reading.value.status === 'captured'
   const gone = reading.complete && isOver(reading.value)
@@ -464,7 +475,7 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     await step('refused', outcome.refusal.code)
     if (reading.complete && (await ended(reading.value))) return
     kit.log.error(
-      { paymentId: payment.id, code: outcome.refusal.code },
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a song request’s hold that Restro let go',
     )
     return
