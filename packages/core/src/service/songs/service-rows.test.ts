@@ -37,6 +37,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
+import { confirmCard } from './test-cards'
 
 /** A session hash as the guest page sends one: the sha-256 of its cookie, never the cookie. */
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -185,6 +186,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     // One request parks in a set of one, so every request these tests make stays `waiting`.
     await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 1 }, person(ownerId))
     const parked = await ask('park', 'Park')
+    await confirmCard(world, parked, sessionOf('park'))
     const [park] = await rows('select status from restro.song_requests where id = $1', [parked])
     expect(park).toMatchObject({ status: 'with_dj' })
   }, 180_000)
@@ -416,6 +418,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
 
   it('gives the DJ his night and nothing else: `songs.queue` is its own key', async () => {
     const requestId = await ask('kim', 'Key')
+    await confirmCard(world, requestId, sessionOf('kim'))
     await accepted(
       { type: 'songs.mark_not_played', songRequestId: requestId, reason: 'not_my_set' },
       person(djId),
@@ -458,6 +461,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
     // marks and left nothing to write `refused`: that status is history, and the Log's line for it
     // stays for the rows that carry it.
     const notPlayed = await ask('eve', 'Unplayed')
+    await confirmCard(world, notPlayed, sessionOf('eve'))
     await accepted(
       { type: 'songs.mark_not_played', songRequestId: notPlayed, reason: 'not_my_set' },
       person(djId),

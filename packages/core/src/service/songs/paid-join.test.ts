@@ -280,7 +280,7 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
     // One request parks in the awaiting set, so every request these tests make stays `waiting` —
     // the state a guest may add their ask to, and the state the queue's order is read over.
     await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 1 }, person(ownerId))
-    await ask('parker', await freshSong(), false)
+    await held('parker', await ask('parker', await freshSong(), false))
   }, 180_000)
 
   afterAll(async () => {
@@ -302,7 +302,7 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
 
   // **The case the ticket exists for.** The paid door on a song with a live free request takes the
   // money and moves the song; the guest who asked for it free keeps a free row and no payment.
-  it('charges the paid door on a free song and moves the song to the paid block (D199)', async () => {
+  it('charges the paid door on a free song, and moves it to the paid block once the card holds (D199, D207)', async () => {
     const song = await freshSong()
     const request = await ask('anna', song, true)
     expect(await requestRow(request)).toMatchObject({ is_free: true, amount_minor: 0 })
@@ -320,6 +320,9 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
       currency: 'EUR',
       state: 'priced',
     })
+    // The song is still the free request it was: a card form nobody has finished moves nothing.
+    expect(await requestRow(request)).toMatchObject({ is_free: true, supporters: 2 })
+    await held('boris', request)
     // And the request is a paid one now, naming the price row it was charged from — which the
     // table's own check requires of every paid request (`song_requests_amount`).
     const moved = await requestRow(request)
@@ -481,7 +484,7 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
   // **Only a moved song.** A song asked for *as* paid that loses all its money stays a paid
   // request: turning it free would invent a free request its asker never made and spend a free slot
   // they never used (D199).
-  it('leaves a song asked for as paid in the paid block when its money goes', async () => {
+  it('never turns a song asked for as paid into a free one when its money goes: it ends (D207)', async () => {
     const song = await freshSong()
     const request = await ask('sasha', song, false)
     const payment = await held('sasha', request)
@@ -492,6 +495,10 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
     )
 
     expect(await requestRow(request)).toMatchObject({ is_free: false, amount_minor: 500 })
+    // Nobody stands behind it any more, so it has ended rather than waited on as a paid song with
+    // no money (D207).
+    const [ended] = await rows('select status from restro.song_requests where id = $1', [request])
+    expect(ended).toMatchObject({ status: 'released' })
   })
 
   // **The release clock.** The window is the venue's, counted from the newest money standing on the

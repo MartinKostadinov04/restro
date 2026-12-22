@@ -20,7 +20,8 @@
 // none (it queues behind every paid one, so a number would promise what cannot move, D162).
 //
 // **One definition of the queue.** The places here are counted over the same order the DJ's screen
-// and the guest's own slice are read in (`queueOrder`), over every waiting *song* of the night. A
+// and the guest's own slice are read in (`queueOrder`), over every waiting *song* of the night that
+// stands (`requestStands`, D207): one nobody has paid for yet is in none of the three. A
 // greeting is not one: it is its own order with its own tray beside the songs (D203), it is read
 // out rather than played and it has no title to publish, so it is neither counted nor published. So
 // the number this file gives a guest is the same number their own endpoint gives them, and the two
@@ -47,7 +48,7 @@ import {
 import type { VenueId } from '../../ids'
 import { readModules } from '../../modules'
 import { serviceDate } from '../../service-day'
-import { queueOrder } from './rows'
+import { queueOrder, requestStands } from './rows'
 
 /**
  * One request as the read hands it to the builder: the stored row's own words, backend values and
@@ -204,6 +205,9 @@ export async function readSongQueueFile(
       // A greeting is no place in the song queue (D203): it is its own order in its own tray, so
       // it is neither counted here nor in the guest's own endpoint, and the two still agree.
       eq(songRequests.kind, 'song'),
+      // Nor is a song nobody has paid for yet (D207): the room reads what stands, and the guest's
+      // own endpoint leaves out the same rows, so the places still agree.
+      requestStands(),
     )
     const rows = await tx
       .select(QUEUE_COLUMNS)

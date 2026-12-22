@@ -29,8 +29,9 @@
 //   priced          the worker makes the provider's hold (`createHold`) → `songs.hold_created`, and
 //                   the guest's card form waits; refused or unanswered, the hold ends before it
 //                   began (`songs.hold_unknown`, or a release with the provider's own reason)
-//   awaiting_guest  the reading (`songs.hold_checked`): a hold for exactly the price → `held`; the
-//                   provider's own cancel, or the form's time running out → released
+//   awaiting_guest  the reading (`songs.hold_checked`): a hold for exactly the price → `held`, which
+//                   is the moment the request reaches the DJ's lists (D207); the provider's own
+//                   cancel, or the form's time running out → released
 //   held            `songPaymentStep` decides: the play-mark captures, everything else releases.
 //                   Before the provider's authorisation deadline the hold is read back, so a hold
 //                   the provider has dropped is never mistaken for money still frozen
@@ -39,8 +40,15 @@
 
 import { createHash } from 'node:crypto'
 
-import { alerts, payments, SONG_STANDING_PAYMENT_STATES, songSupports } from '@restro/db'
-import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import {
+  alerts,
+  payments,
+  SONG_STANDING_PAYMENT_STATES,
+  songPrices,
+  songRequests,
+  songSupports,
+} from '@restro/db'
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
 import { PAYMENT_STUCK_KIND, SONG_HOLD_EMAIL_REFUSED_KIND } from '../alert-rules'
@@ -48,12 +56,14 @@ import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import {
+  fillAwaitingSet,
   lockRequestOnItsNight,
   readSongSettings,
   refuse,
   restateStandingMoney,
   SONG_MONEY_REASONS,
   type SongMoneyReason,
+  type SongNight,
   type SongRequest,
   type SongSupport,
   songPaymentStep,
@@ -179,24 +189,82 @@ export async function releaseSongHold(
       currency: payment.currency ?? request.currency,
     },
   })
-  // This money has left the song, so its release time is recounted and a song that only this money
-  // had moved to the paid block goes back to the free one (D199). A request already settled — the
+  // This money has left the request. Where it was the last that could bring it to the DJ, the request
+  // ends with it and the song can be asked for again (D207); otherwise its release time is recounted
+  // and a song that only this money had moved to the paid block goes back to the free one (D199). A
+  // place in the DJ's set is not filled here: only a waiting request can end or be demoted, and a
+  // waiting one holds none. A request already settled — the
   // ninety minutes, the night's sweep, a mark — is left alone by the restate itself: it has gone
   // from the queue, and the hold being let go is the consequence of that, not a reason to demote.
-  await moneyMoved(stx, request)
+  // A venue with no song settings runs no requests at all, so there is nothing to restate.
+  const settings = await readSongSettings(stx)
+  if (settings !== null) await restateStandingMoney(stx, request, settings)
   return accepted(null, { details: { state: 'released' } })
 }
 
 /**
- * The song's own row restated after the money behind it moved (D199): what a waiting song's release
- * time now counts from, and the kind of a song another guest's money had moved to the paid block.
- * The caller holds the request's lock (`lockSongPayment`). A venue with no song settings runs no
- * requests at all, so there is no window to count from and nothing to restate.
+ * **A free song becomes a paid one when a paying guest's card is confirmed** (D199, moved from the
+ * tap to here by D207), and this is the one write that does it. Answers what the request is
+ * afterwards, or null where it did not move: already paid, already over, or a guest who has taken
+ * their ask back and whose money is on its way back with it.
+ *
+ * The kind of a request lives in `is_free` alone and `queueOrder` splits its two blocks on it. The
+ * first asker's own `song_supports` row is untouched and stays free: they are never charged, and
+ * what they gain is a place number, because every paid request has one and no free one does (D162).
+ * A song the DJ already has becomes paid too — the hold is as good and is taken when it plays — and
+ * its place does not change, the set having no order inside it (D164).
+ *
+ * The amount is this guest's own, and the price row is the one it was charged from: the row that
+ * stood when they tapped, whatever the venue has done to its price since. `now()` is a
+ * transaction's start, so a price written a moment after the tap's transaction began may have been
+ * the one it read; the row therefore has to carry the amount that was charged, the one standing at
+ * the tap comes first, and the nearest one after it is the answer to that race. Compared in the
+ * database, where a moment keeps its microseconds.
+ *
+ * No such row cannot happen, price rows never being deleted or re-priced. If it did, the song stays
+ * in the free block: a hold the provider has made must be written down whatever else is unclear.
  */
-async function moneyMoved(stx: ServiceTx, request: SongRequest): Promise<void> {
-  const settings = await readSongSettings(stx)
-  if (settings === null) return
-  await restateStandingMoney(stx, request, settings)
+async function moveToPaid(
+  stx: ServiceTx,
+  payment: typeof payments.$inferSelect,
+  request: SongRequest,
+  support: SongSupport,
+): Promise<SongRequest | null> {
+  if (!request.isFree || request.settledAt !== null || support.withdrawnAt !== null) return null
+  const stoodAtTheTap = sql`(${songPrices.startedAt} <= ${payments.createdAt}
+    and (${songPrices.endedAt} is null or ${songPrices.endedAt} > ${payments.createdAt}))`
+  const [price] = await stx.tx
+    .select({ id: songPrices.id })
+    .from(songPrices)
+    .innerJoin(
+      payments,
+      and(eq(payments.tenantId, songPrices.tenantId), eq(payments.venueId, songPrices.venueId)),
+    )
+    .where(
+      and(
+        eq(songPrices.venueId, stx.venueId),
+        eq(payments.id, payment.id),
+        eq(songPrices.requestMinor, support.amountMinor),
+      ),
+    )
+    .orderBy(
+      desc(stoodAtTheTap),
+      sql`abs(extract(epoch from ${songPrices.startedAt} - ${payments.createdAt}))`,
+    )
+    .limit(1)
+  if (price === undefined) return null
+  const [moved] = await stx.tx
+    .update(songRequests)
+    .set({
+      isFree: false,
+      amountMinor: support.amountMinor,
+      priceId: price.id,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(songRequests.id, request.id))
+    .returning()
+  return moved ?? null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -411,7 +479,9 @@ export async function songHoldCreated(
  *   answer says `capture_not_due` and the worker raises it: money moved that no play-mark justifies.
  * - **At the card form**: a hold for exactly the price, in the right currency, becomes `held` and
  *   records the provider's authorisation deadline, which is what the reconciliation later reads.
- *   A payment the provider dropped, or a form whose time has run out, releases.
+ *   This is the moment the request stands (D207): a free song this guest pays for becomes a paid
+ *   one, and the DJ's set is filled, which is how a paid song reaches the DJ at all. A payment the
+ *   provider dropped, or a form whose time has run out, releases.
  * - **Held**: a hold the provider no longer holds is released `hold_expired` — and it is released
  *   only on a reading that shows it gone, never on a release Restro merely asked for (the ticket's
  *   "never confuse a pending release with money already back").
@@ -422,7 +492,7 @@ export async function songHoldChecked(
 ): Promise<ServiceResult> {
   const locked = await lockSongPayment(stx, command.paymentId)
   if ('refusal' in locked) return refuse(locked.refusal)
-  const { payment, request } = locked
+  const { payment, request, night, support } = locked
   const read = command.reading
   if (payment.providerPaymentRef !== null && payment.providerPaymentRef !== read.ref) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
@@ -478,6 +548,7 @@ export async function songHoldChecked(
         updatedAt: sql`now()`,
       })
       .where(eq(payments.id, payment.id))
+    const moved = await moveToPaid(stx, payment, request, support)
     await stx.log({
       kind: 'song_request.money',
       songRequestId: request.id,
@@ -488,12 +559,22 @@ export async function songHoldChecked(
         amountMinor: payment.amountMinor ?? 0,
         currency: payment.currency,
         captureBefore: read.captureBefore,
+        // The one entry that says this song changed block (D199), free to paid being the only way
+        // a guest's money can move it.
+        ...(moved === null ? {} : { moved: true }),
       },
     })
     // Money now stands behind this song, and a waiting song's release time counts from the newest
     // of it (D199): this guest's own tap, so their money gets the whole window the venue set, even
-    // on a song somebody else asked for free hours earlier.
-    await moneyMoved(stx, request)
+    // on a song somebody else asked for free hours earlier. Then the set: a song that stands from
+    // this moment goes to the DJ in this same transaction where there is room for it (D207). The
+    // night is the one `lockSongPayment` already holds. A venue with no song settings runs no
+    // requests at all, so there is neither a window nor a set.
+    const settings = await readSongSettings(stx)
+    if (settings !== null) {
+      await restateStandingMoney(stx, moved ?? request, settings)
+      await fillAwaitingSet(stx, night, settings)
+    }
     return accepted(null, {
       details: { state: 'held', changed: true, captureBefore: read.captureBefore },
     })
@@ -718,7 +799,8 @@ async function cardAlreadyStands(
 /**
  * Locks the payment, then its request's night, then its request, in the fixed order
  * (`lock-order.ts`: a payment ranks before the rows it is for, as a prepayment's does), and reads
- * the guest's own row with them.
+ * the guest's own row with them. The night is handed on, so a command that then fills the DJ's set
+ * uses the row it already holds.
  */
 async function lockSongPayment(
   stx: ServiceTx,
@@ -726,6 +808,7 @@ async function lockSongPayment(
 ): Promise<
   | {
       readonly payment: typeof payments.$inferSelect
+      readonly night: SongNight
       readonly request: SongRequest
       readonly support: SongSupport
     }
@@ -760,7 +843,7 @@ async function lockSongPayment(
       ),
     )
   if (support === undefined) return { refusal: 'support_payment_missing' }
-  return { payment, request: locked.request, support }
+  return { payment, night: locked.night, request: locked.request, support }
 }
 
 /**

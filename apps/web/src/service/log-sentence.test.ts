@@ -707,6 +707,28 @@ describe("a greeting order's own Log lines (D203)", () => {
     }
   })
 
+  // A request nobody stands behind any more (D207): no window ran out, so it never borrows the line
+  // of one that did, and a greeting's line is its own.
+  it('says a song or a greeting was let go because no payment went through, in both languages', () => {
+    expect(SONG_STATUS_SENTENCES.not_confirmed).toBe('lg_sq_not_confirmed')
+    expect(SONG_GREETING_STATUS_SENTENCES.not_confirmed).toBe('lg_sq_greet_not_confirmed')
+    const entry = { songStatus: 'not_confirmed' }
+    const en = context('en', new Set())
+    expect(logSentence(song('song_request.status', entry), en)).toBe(
+      'Song request let go because no payment went through: nothing taken',
+    )
+    expect(logSentence(greeting('song_request.status', entry), en)).toBe(
+      'Greeting let go because no payment went through: nothing taken',
+    )
+    const bg = context('bg', new Set())
+    expect(logSentence(song('song_request.status', entry), bg)).toBe(
+      'Заявката е освободена, защото няма успешно плащане: нищо не е взето',
+    )
+    expect(logSentence(greeting('song_request.status', entry), bg)).toBe(
+      'Поздравът е освободен, защото няма успешно плащане: нищо не е взето',
+    )
+  })
+
   it("says the greeting's money was taken, or let go, in both languages", () => {
     const en = context('en', new Set())
     expect(logSentence(greeting('song_request.money', { songStatus: 'captured' }), en)).toBe(

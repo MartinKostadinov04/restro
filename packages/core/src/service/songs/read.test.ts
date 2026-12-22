@@ -22,6 +22,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readSongAccess, readSongQueue } from './read'
+import { confirmCard } from './test-cards'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -77,6 +78,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
   }
   const titlesOf = (list: readonly { title: string | null }[]) => list.map((row) => row.title)
 
+  /** A paid ask with its card confirmed, which is when it reaches the DJ (D207). */
   async function ask(who: string, title: string): Promise<string> {
     const details = await accepted(
       {
@@ -89,11 +91,12 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
       guest(),
     )
     const id = details.songRequestId as string
+    await confirmCard(world, id, sessionOf(who))
     requests.set(title, id)
     return id
   }
 
-  /** A greeting of its own (D203), with one of this guest's own songs to be read with or none. */
+  /** A paid greeting of its own (D203), read with one of this guest's songs or none; its card holds. */
   async function orderGreeting(who: string, words: string, attachedToId?: string): Promise<string> {
     const details = await accepted(
       {
@@ -106,7 +109,9 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
       },
       guest(),
     )
-    return details.songRequestId as string
+    const id = details.songRequestId as string
+    await confirmCard(world, id, sessionOf(who))
+    return id
   }
 
   beforeAll(async () => {
