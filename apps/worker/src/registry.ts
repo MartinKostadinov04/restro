@@ -5,6 +5,7 @@ import type { Job, JobWithMetadata, PgBoss, QueueOptions, QueuePolicy } from 'pg
 
 import { summarizeError } from './errors'
 import type { JobDefinition, QueueDefinition, WorkerContext } from './jobs/types'
+import { type OneRunPerGroup, oneRunPerGroup } from './one-run-per-group'
 
 /** Failed jobs of queue `x` end up in queue `x.dead`. */
 export const DEAD_LETTER_SUFFIX = '.dead'
@@ -50,7 +51,7 @@ export function assertValidJobs(jobs: readonly { readonly name: string }[]): voi
 async function ensureQueue(
   boss: PgBoss,
   name: string,
-  options: QueueOptions & { deadLetter?: string },
+  options: QueueOptions & { deadLetter?: string; notify?: boolean },
   context: WorkerContext,
   policy?: QueuePolicy,
   previousPolicy?: QueuePolicy,
@@ -115,7 +116,8 @@ async function sendAgain(
 
 /**
  * Creates a job's dead-letter queue, then its queue with the job's options and policy. Returns
- * the dead-letter queue's name.
+ * the dead-letter queue's name. The job's queue wakes its workers when a job is sent to it
+ * (`notify`, #1202); nothing works a dead-letter queue, so it wakes no one.
  */
 async function ensureJobQueues(
   boss: PgBoss,
@@ -128,7 +130,7 @@ async function ensureJobQueues(
   await ensureQueue(
     boss,
     name,
-    { ...options.queue, deadLetter },
+    { ...options.queue, deadLetter, notify: true },
     context,
     options.policy,
     options.previousPolicy,
@@ -140,14 +142,15 @@ async function ensureJobQueues(
  * Wraps a job's handler: logs a failure safely and rethrows only a summary, so the error text
  * pg-boss stores in the job record never contains query parameters.
  */
-function guarded(job: JobDefinition, context: WorkerContext) {
+function guarded(job: JobDefinition, context: WorkerContext, inTurn: OneRunPerGroup | null) {
   const log = context.log.child({ job: job.name })
   const jobContext: WorkerContext = { ...context, log }
   return async (batch: Job<object>[]): Promise<void> => {
     const startedAt = Date.now()
     const ids = batch.map((item) => item.id)
+    const run = () => job.handler(batch, jobContext)
     try {
-      await job.handler(batch, jobContext)
+      await (inTurn === null ? run() : inTurn(batch[0], run))
       log.debug({ jobIds: ids, durationMs: Date.now() - startedAt }, 'job done')
     } catch (error) {
       log.error(
@@ -161,6 +164,32 @@ function guarded(job: JobDefinition, context: WorkerContext) {
       )
       throw new JobFailedError(summarizeError(error))
     }
+  }
+}
+
+/**
+ * Starts the job's fetchers (`localConcurrency` of them), each its own `work` call so that it can
+ * be woken by its id.
+ *
+ * A fetcher that took a job looks for the next one at once (#1202). pg-boss waits out the whole
+ * backstop after every job, and jobs sent together may wake a fetcher only once (Postgres sends
+ * equal notifications of one transaction once), so a queue of waiting jobs would otherwise go
+ * one job per backstop. It also starts a job that waited behind this run of its group.
+ */
+async function startFetchers(boss: PgBoss, job: JobDefinition, context: WorkerContext) {
+  const { localConcurrency = 1, ...work } = job.options.work ?? {}
+  // Shared by the job's fetchers: a wake-up makes them all fetch in the same instant.
+  const handle = guarded(job, context, work.groupConcurrency === 1 ? oneRunPerGroup() : null)
+  for (let fetcher = 0; fetcher < localConcurrency; fetcher++) {
+    let id: string | undefined
+    id = await boss.work(job.name, work, async (batch: Job<object>[]) => {
+      try {
+        await handle(batch)
+      } finally {
+        // pg-boss reads this after it has settled the job, so the next fetch sees the group free.
+        if (id !== undefined) boss.notifyWorker(id)
+      }
+    })
   }
 }
 
@@ -201,7 +230,7 @@ export async function registerJobs(
   assertValidJobs(jobs)
   for (const job of jobs) {
     const deadLetter = await ensureJobQueues(boss, job, context)
-    await boss.work(job.name, job.options.work ?? {}, guarded(job, context))
+    await startFetchers(boss, job, context)
     if (schedules && job.schedule) {
       await boss.schedule(job.name, job.schedule.cron, null, { tz: job.schedule.tz ?? 'UTC' })
     }

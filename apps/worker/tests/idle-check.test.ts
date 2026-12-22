@@ -31,7 +31,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ConnectionBreakers } from '../src/jobs/breaker'
 import { runProbe } from '../src/jobs/connection'
 import { InstanceBudgets } from '../src/jobs/floor'
-import { IdleChecks, idleCheckTargets, queueIdleChecks, runIdleCheck } from '../src/jobs/idle-check'
+import {
+  connectionIdleCheckQueue,
+  IdleChecks,
+  idleCheckTargets,
+  queueIdleChecks,
+  runIdleCheck,
+} from '../src/jobs/idle-check'
 import { createLogger } from '../src/logger'
 import {
   allowSlowSetup,
@@ -220,21 +226,22 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
   })
 
   it('three failed checks at the widest gap still pause by the existing rule', async () => {
-    // The widest draw (20 s), its start rounded up to the queue's second, and the queue's 2 s
-    // polling: checks 22 s apart. At the fourth, 66 s after the first failure, the minute's window
-    // holds three failures.
+    // The widest draw (20 s), its start rounded up to the queue's second, and the queue's backstop
+    // poll, since a check that falls due wakes no one (#1202): checks 25 s apart. At the fourth,
+    // 75 s after the first failure, the minute's window holds three failures.
+    const late = (connectionIdleCheckQueue.options.work?.notifyPollingIntervalSeconds ?? 30) * S
     answer = DOWN
     draw = 0.9999
     const started = at
     const times: number[] = []
     for (let check = 0; check < 4; check++) {
-      expect(await checkAtItsTime(2 * S)).toEqual({ kind: 'checked', outcome: 'bad' })
+      expect(await checkAtItsTime(late)).toEqual({ kind: 'checked', outcome: 'bad' })
       times.push(at - started)
       const paused = (await connectionPauses()).length > 0
       expect(paused).toBe(check === 3)
     }
-    // 22 s apart: the first check, 22 s, 44 s and 66 s after it.
-    expect(times.map((time) => time - (times[0] ?? 0))).toEqual([0, 22 * S, 44 * S, 66 * S])
+    // 25 s apart: the first check, 25 s, 50 s and 75 s after it.
+    expect(times.map((time) => time - (times[0] ?? 0))).toEqual([0, 25 * S, 50 * S, 75 * S])
     expect(await connectionPauses()).toMatchObject([{ cause: BREAKER_CAUSES.unreachable }])
   })
 

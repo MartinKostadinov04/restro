@@ -65,7 +65,10 @@ function fakeBoss(
     ) => {
       calls.push(['work', name, options])
       handlers.set(name, handler)
-      return 'worker-id'
+      return `fetcher-${calls.filter(([method]) => method === 'work').length}`
+    },
+    notifyWorker: (id: string) => {
+      calls.push(['notifyWorker', id])
     },
   } as unknown as PgBoss
   return { boss, calls, handlers }
@@ -123,7 +126,8 @@ describe('registerJobs', () => {
       ctx,
     )
     expect(deadLetterName('menu-publish')).toBe('menu-publish.dead')
-    const queue = { retryLimit: 3, deadLetter: 'menu-publish.dead' }
+    // The job's queue wakes its workers (#1202); the dead-letter queue has none.
+    const queue = { retryLimit: 3, deadLetter: 'menu-publish.dead', notify: true }
     expect(calls.filter(([method]) => method !== 'getSchedules')).toEqual([
       ['createQueue', 'menu-publish.dead', { retentionSeconds: 2592000 }],
       ['updateQueue', 'menu-publish.dead', { retentionSeconds: 2592000 }],
@@ -172,6 +176,40 @@ describe('registerJobs', () => {
     ])
   })
 
+  it('starts one fetcher per `localConcurrency`, and each looks again after its own job (#1202)', async () => {
+    const { boss, calls, handlers } = fakeBoss()
+    const { ctx } = await context()
+    const work = { localConcurrency: 3, pollingIntervalSeconds: 1 }
+    let fails = false
+    await registerJobs(
+      boss,
+      [
+        job('order-send', {
+          options: { queue: {}, work },
+          async handler() {
+            calls.push(['ran'])
+            if (fails) throw new Error('no')
+          },
+        }),
+      ],
+      ctx,
+    )
+    expect(calls.filter(([method]) => method === 'work')).toEqual(
+      Array(3).fill(['work', 'order-send', { pollingIntervalSeconds: 1 }]),
+    )
+    calls.length = 0
+    // The handler the last of the three was given.
+    await handlers.get('order-send')?.(batch('j1'))
+    fails = true
+    await expect(handlers.get('order-send')?.(batch('j2'))).rejects.toThrow(JobFailedError)
+    expect(calls).toEqual([
+      ['ran'],
+      ['notifyWorker', 'fetcher-3'],
+      ['ran'],
+      ['notifyWorker', 'fetcher-3'],
+    ])
+  })
+
   it('refuses an invalid list before calling pg-boss', async () => {
     const { boss, calls } = fakeBoss()
     const { ctx } = await context()
@@ -213,7 +251,7 @@ describe('a queue whose policy changed (#286)', () => {
     expect(calls).toContainEqual([
       'createQueue',
       'order-send',
-      { deadLetter: 'order-send.dead', policy: 'short' },
+      { deadLetter: 'order-send.dead', notify: true, policy: 'short' },
     ])
     expect(lines.join('\n')).toContain('queue created again with its new policy')
   })
@@ -323,7 +361,13 @@ describe('createIdleQueues: the queue of a job this worker does not run (#1021)'
     expect(idle.calls).toContainEqual([
       'createQueue',
       'payment-prepare',
-      { retryLimit: 5, expireInSeconds: 360, deadLetter: 'payment-prepare.dead', policy: 'short' },
+      {
+        retryLimit: 5,
+        expireInSeconds: 360,
+        deadLetter: 'payment-prepare.dead',
+        notify: true,
+        policy: 'short',
+      },
     ])
   })
 

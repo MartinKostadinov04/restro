@@ -37,7 +37,7 @@ Each layer takes the most widely used tool that has a free or usage-priced tier,
 | Web framework | Next.js 16.4.x, the newest minor of the 16.x line (16.x is Active LTS); security patches applied within 48 hours | Most example code of any framework; server-rendered first paint for weak basement signal | Vite + Hono: two apps to wire together |
 | UI | Tailwind CSS, shadcn/ui, react-hook-form + Zod for forms, TanStack Table, Recharts for owner stats | AI writes these reliably; light on the guest's phone | Heavy component suites |
 | Validation | Zod | One validator for the editor, the Barsy adapter, the publisher and the API (checks V1–V12) | — |
-| Database | Postgres 17 on Supabase (EU, Ireland, D43, D54; database host only, Data API, Auth and Storage off; Pro before money flows), pinned | Relational and transactional, as the data model requires; one small instance covers pilot traffic | Serverless Postgres: the worker polls, so it never sleeps and costs more |
+| Database | Postgres 17 on Supabase (EU, Ireland, D43, D54; database host only, Data API, Auth and Storage off; Pro before money flows), pinned | Relational and transactional, as the data model requires; one small instance covers pilot traffic | Serverless Postgres: the worker listens for new jobs and polls as a backstop, so it never sleeps and costs more |
 | Data access | Drizzle ORM + drizzle-kit migrations | Reads like SQL, so queries can be reviewed; row-level security policies live in the schema | Prisma: heavier, hides the SQL |
 | Background jobs | pg-boss 12, inside the same Postgres | No extra service; cron schedules, retries with backoff, dead-letter queues, debounce; jobs are queued in the same transaction as the data write (Drizzle adapter) | Inngest or Trigger.dev: another vendor; BullMQ: needs Redis |
 | Files and CDN | Cloudflare R2 (EU jurisdiction) behind Cloudflare's CDN | No egress fees; snapshots, image variants and backups fit the free tier | S3 + CloudFront: egress fees |
@@ -154,6 +154,8 @@ Every non-negotiable rule in `data-architecture.md` is backed by a check that fa
 ## Background jobs
 
 All background work runs as pg-boss queues in the worker. A job that depends on a data change is queued in the same transaction as that change, so a crash can never leave one without the other.
+
+**How a job reaches the worker (#1202).** The worker listens for new jobs (Postgres `LISTEN`, on one connection of its own): a job sent inside a transaction wakes it at the commit, and a rolled back one never does. Polling is the backstop, every 30 seconds per queue. A job that starts later or is retried wakes no one when it falls due, so the queues where a guest, a waiter or money waits for such a job are polled every 5 seconds, and no queue faster; `order-send`, never late itself, every 10 in case a wake-up is lost (`apps/worker/src/jobs/backstops.test.ts` holds the list). When the worker cannot listen at its start, its log says so and it polls every queue at the queue's own `pollingIntervalSeconds` until it is restarted; the idle database traffic is then several times higher. `LISTEN` needs a direct connection or the pooler's session mode.
 
 The queue names are `JOB_NAMES` in `packages/core/src/jobs.ts`; each job's file in `apps/worker/src/jobs/` says what starts it. Schedules run in Europe/Sofia time.
 

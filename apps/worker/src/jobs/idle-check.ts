@@ -65,6 +65,7 @@ import {
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 
+import { WAITED_FOR_BACKSTOP_SECONDS } from '../connection'
 import { tillVenueLinks } from '../connectors'
 import {
   assertSimAllowed,
@@ -439,7 +440,13 @@ export const connectionIdleCheckQueue = defineQueue({
       retentionSeconds: 10 * 60,
       deleteAfterSeconds: 60 * 60,
     },
-    work: { pollingIntervalSeconds: 2, groupConcurrency: 1 },
+    work: {
+      pollingIntervalSeconds: 2,
+      // Every check starts later, which wakes no one. At 10 s or more, checks 20 s apart could miss
+      // the breaker's rule of three failures within a minute, and a dead POS would never pause.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      groupConcurrency: 1,
+    },
   },
 })
 

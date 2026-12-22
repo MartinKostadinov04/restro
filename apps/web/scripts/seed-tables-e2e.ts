@@ -493,7 +493,7 @@ async function worker(): Promise<void> {
   const store = await createPublishStore(publishStoreConfig(process.env))
   try {
     const since = readMark()
-    // The real worker takes the jobs (polling every second): wait until none is waiting or running
+    // The real worker takes the jobs as they are sent: wait until none is waiting or running
     // and the files in the store are what the database says (a job can still be on its way to the
     // store when the queue looks empty, and the test reads the files next).
     const deadline = Date.now() + 30_000

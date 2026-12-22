@@ -44,6 +44,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
 
 import type { SimPolicy } from '../config'
+import { WAITED_FOR_BACKSTOP_SECONDS } from '../connection'
 import {
   assertSimAllowed,
   ServiceConnectorRefused,
@@ -303,7 +304,12 @@ export const connectionProbeQueue = defineQueue({
       retentionSeconds: 10 * 60,
       deleteAfterSeconds: 60 * 60,
     },
-    work: { pollingIntervalSeconds: 1, groupConcurrency: 1 },
+    work: {
+      pollingIntervalSeconds: 1,
+      // The next probe starts later, which wakes no one, and a table's orders wait for it.
+      notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      groupConcurrency: 1,
+    },
   },
 })
 

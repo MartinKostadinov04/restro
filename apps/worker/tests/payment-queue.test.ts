@@ -19,6 +19,7 @@ import {
   hasDatabase,
   SETUP_TIMEOUT_MS,
   type TestDatabase,
+  withOwnerClient,
 } from './database'
 
 allowSlowSetup()
@@ -154,6 +155,53 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
     await waitFor('the waiting job and the retry', () => (runs.get(key) ?? 0) >= 3, 15_000)
     expect(beside).toBe(0)
   }, 30_000)
+
+  // #1202: a sent job wakes every fetcher of the queue in the same instant. When a payment's retry
+  // has fallen due and its phone asks again, two fetchers can each take one of its jobs before
+  // either sees the other's run.
+  it('a retry that fell due and a job sent beside it wake the workers together: one at a time', async () => {
+    const keys = Array.from({ length: 12 }, (_, index) => `pay-retry-meets-send-${index}`)
+    for (const key of keys) {
+      const slowly = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
+      scripts.set(key, [
+        async () => {
+          throw new Error('a step concluded nothing')
+        },
+        slowly,
+        slowly,
+      ])
+    }
+    for (const key of keys) {
+      await send(JOB_NAMES.paymentPrepare, key)
+      await waitFor('the failed run', () => runs.get(key) === 1)
+      await withOwnerClient(db.ownerUrl, async (client) => {
+        const retry = [JOB_NAMES.paymentPrepare, key]
+        const waiting = `from pgboss.job where name = $1 and singleton_key = $2 and state = 'retry'`
+        while ((await client.query(`select id ${waiting}`, retry)).rowCount === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        // The retry falls due now, and the phone's job is sent in the same moment.
+        await client.query('begin')
+        await client.query(
+          `update pgboss.job set start_after = now() - interval '1 second'
+            where id in (select id ${waiting})`,
+          retry,
+        )
+        await worker.boss.send(
+          JOB_NAMES.paymentPrepare,
+          { key },
+          {
+            singletonKey: key,
+            group: { id: key },
+            db: { executeSql: (text, values) => client.query(text, values) },
+          },
+        )
+        await client.query('commit')
+      })
+      await waitFor('both runs', () => runs.get(key) === 3)
+    }
+    expect(beside).toBe(0)
+  }, 60_000)
 
   // RR-61: one hung run must not hold the others.
   it.each([

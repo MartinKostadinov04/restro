@@ -16,6 +16,10 @@
 //     its last retry is moved to `<name>.dead` (visible in the pg-boss dashboard);
 //   - applies `options.queue` to the queue on every start, so a changed option takes effect on
 //     the next deploy;
+//   - wakes the job's workers when a job is sent to its queue (#1202), so `work` needs no fast
+//     polling. A job that starts later (`startAfter`) or is retried after `retryDelay` wakes no one
+//     when it falls due: it waits for the queue's next backstop poll, 30 seconds apart unless
+//     `work.notifyPollingIntervalSeconds` says less (never under 5; jobs/backstops.test.ts);
 //   - catches an error thrown by `handler`, logs it safely, and rethrows only a one-line summary
 //     (so that the job record pg-boss stores never holds query parameters);
 //   - for a job with a `schedule`, upserts the schedule; a schedule whose job was removed from
@@ -72,7 +76,7 @@ export interface JobOptions {
   /**
    * Settings of the queue: retries (`retryLimit`, `retryDelay`, `retryBackoff`), how long a run
    * may take (`expireInSeconds`) and how long finished jobs are kept (`deleteAfterSeconds`,
-   * `retentionSeconds`). `deadLetter` is set by the registry.
+   * `retentionSeconds`). `deadLetter` and `notify` are set by the registry.
    */
   readonly queue: Omit<QueueOptions, 'deadLetter'>
   /**
@@ -89,7 +93,11 @@ export interface JobOptions {
    * one-off for a change of policy: remove it once every database has the queue on its new one.
    */
   readonly previousPolicy?: QueuePolicy
-  /** How the worker fetches: `batchSize`, `localConcurrency`, `pollingIntervalSeconds`. */
+  /**
+   * How the worker fetches: `batchSize`, `localConcurrency`, `pollingIntervalSeconds` (only while
+   * the worker cannot listen for new jobs) and `notifyPollingIntervalSeconds` (the backstop while it
+   * listens; default 30, see connection.ts).
+   */
   readonly work?: WorkOptions
 }
 
