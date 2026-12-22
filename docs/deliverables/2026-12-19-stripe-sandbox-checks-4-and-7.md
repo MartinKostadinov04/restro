@@ -1,10 +1,11 @@
-# Stripe sandbox checks 4 and 7 (#117)
+# Stripe sandbox checks 4, 5 and 7, and a refund on staging (#117)
 
-Payments area lead, 12-18 to 12-19. These checks ran in Stripe's sandbox (test mode, never a live account). Check 4 ran against staging. Check 7 ran locally, from the pay harness against the connected test account. This file records the object and request ids, so anyone can look each step up in the Stripe dashboard. No key is printed here. Both restricted keys are `rk_test_`, 107 characters long.
+Payments area lead, 12-18 to 12-22 (check 5 and the refund on staging were added 12-22). These checks ran in Stripe's sandbox (test mode, never a live account). Checks 4 and 5 and the refund ran against staging. Check 7 ran locally, from the pay harness against the connected test account. This file records the object and request ids, so anyone can look each step up in the Stripe dashboard. No key is printed here. Both restricted keys are `rk_test_`, 107 characters long.
 
 - Platform: `acct_1UUOR7H6CXk2cWJd` (Restro Sandbox).
-- Connected test account: `acct_1UUjd8H6CXJeKV2v`.
-- Check 5 is still open. It waits on #1021 (the worker creates every queue) and on the staging worker redeploy with `STRIPE_REFUND_KEY`.
+- Connected test account of checks 4 and 7: `acct_1UUjd8H6CXJeKV2v`.
+- Connected test account of check 5 and the refund on staging: `acct_1UizlmH6CX5cwsOI` (Club Biad on staging).
+- Still open from check 5: Google Pay on a real Android phone.
 
 ## Check 4: the provider's notices reach staging. PASSED (12-18)
 
@@ -78,3 +79,31 @@ What happened when time ran out:
 2. **Wording, for Menu design:**
    - A share that ran out of time ends on the general "Nothing was charged.". A single payment that ran out says "Your time ran out. Nothing was charged.", which is D127's words.
    - While parts are only held, the share header reads "€11.00 of €32.50 paid", although nothing is charged yet.
+
+## Check 5: a wallet on a real phone, on staging. PASSED for Apple Pay (12-21); Google Pay not tried
+
+Martin paid for one item at Table 32 from their phone with Apple Pay. The guest screen showed the payment number and offered the receipt.
+
+- Payment intent `pi_3Up6j1H6CX5cwsOI0kEbUN3y`: `livemode: false`, manual capture, `succeeded`, captured in full (`req_XBCBEuaTSkC4bN`).
+- Charge `ch_3Up6j1H6CX5cwsOI0P97bXC5`: Stripe records the wallet as `apple_pay`. The hold was placed at 2026-12-21T13:34:16Z and its `capture_before` is 2026-12-28T13:34:16Z, exactly 7 days later (`req_Wqzb9uzKhO9BEo`).
+- The domain `restro.leventdev.com` is registered on the connected account: enabled, with Apple Pay and Google Pay both `active` (`req_VKnqbYQXCTJSYs`).
+- An earlier attempt, `pi_3Up6goH6CX5cwsOI0WqEx6fV`, got no card. Restro cancelled it two minutes later and nothing was charged (`req_1intkLo33in7Bz`).
+- **Not covered:** nobody has paid with Google Pay on a phone.
+
+## A line marked "Not served" is refunded on staging. PASSED (12-22), after three failures
+
+This is check 7b's refund, run through the deployed web app and worker for a payment with one card.
+
+| When (Sofia) | Payment intent | Result |
+|---|---|---|
+| 12-21 15:37 | `pi_3Up6j1H6CX5cwsOI0kEbUN3y` | failed, 0 refunds at Stripe |
+| 12-21 15:52 | the same | failed, 0 refunds at Stripe (`req_niQWFFKmWNa0qk`) |
+| 12-22 12:43 | `pi_3UpQVnH6CX5cwsOI1bbVuvu1` | failed, 0 refunds at Stripe (`req_lnH2FMWLCA1OPm`) |
+| 12-22 14:12 | the same | **refunded in full**: `re_3UpQVnH6CX5cwsOI1WGE62c1`, `succeeded`, stamped with our refund row (`req_1XmeB2x45Vha6S`) |
+
+- **Restro's Log at 14:12** showed the three steps in order: asked for by staff, sent to Stripe, confirmed by Stripe. The three failures each said the refund did not go through, and no money moved.
+- **The cause was the setting, not the code.** The staging worker's `STRIPE_REFUND_KEY` was 106 characters long, as read inside the running worker (reported through the Guide session); the working key has 107. One character was lost in pasting. With the key pasted again and the worker redeployed, the same line on the same payment was refunded.
+- **The key passed the worker's own checks at start,** because they look at its prefix and not at whether Stripe accepts it.
+- **The key itself was proven apart from the app:** a separate sandbox payment on the same account, `pi_3UpQZMH6CX5cwsOI0OK8femn`, was refunded with it from a developer's PC (`re_3UpQZMH6CX5cwsOI0Mm5htei`, `req_vqygrCegNF0x6j`). It is no payment of Restro's.
+- **What made it slow to find:** the worker logged only `access_lost`. Since #1197 the log also carries Stripe's error type, HTTP status, code and request id. `docs/runbooks/staging-coolify.md` §9 says how to read them.
+- **A refund must be sent the same service night.** Restro refuses one after the night has ended (`refund_not_tonight`), so the 12-21 payment was not refunded and the last two tries needed a new one.
