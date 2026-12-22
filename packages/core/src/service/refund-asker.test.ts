@@ -433,7 +433,7 @@ describe.skipIf(!hasDatabase)('who asked for a refund (as the restro_app role)',
     )
     expect.soft(read.lines[1]).toBe('Ann')
 
-    // Boris asked for a line again at another time: his is shown for the one that stands.
+    // Boris asked for a line again at another time: theirs is shown for the one that stands.
     const next = await paid()
     const a = refundIdOf(await tap(next.id, annId))
     await sentFailed(a)
